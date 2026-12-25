@@ -15,7 +15,7 @@ import {
     middleTruncate,
     shortContextText,
 } from "./composer-forms";
-import { computeComposerRows, rowsCost } from "./composer-row-layout";
+import { lineCost } from "./composer-lines";
 
 // The strip at about 420 px: the runtime trigger, the account, the context reading with Compact, and Shell.
 const FULL = { runtime: 168, auth: 152, ctx: 256, hostShell: 72 };
@@ -67,18 +67,13 @@ describe("chooseCompactKeys", () => {
         expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(640))]).toEqual(["auth"]);
     });
 
-    it("counts the anchor row's own wrap: Shell goes compact when that brings the runtime trigger and Shell inside the strip", () => {
-        // The real layout, not a stand-in: the runtime trigger and Shell stay in one anchor row that CSS wraps when it is
-        // wider than the strip. At 320 px that row is 280 + 8 + 64 = 352 with Shell full and 312 with it compact.
-        const full = { runtime: 280, auth: 80, ctx: 100, hostShell: 64 };
-        const compact = { auth: 24, ctx: 40, hostShell: 24 };
-        const cost = (widths: Record<string, number>) => {
-            const slots = Object.entries(widths).map(([key, width]) => ({ key, width }));
-            const rows = computeComposerRows(slots, "hostShell", 320, 8, "runtime", [{ leftKey: "auth", rightKey: "ctx" }]);
-            return rowsCost(rows, widths, 8, 320);
-        };
-        expect(cost({ ...full, hostShell: 24 })).toBeLessThan(cost(full));
-        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, cost)]).toEqual(["hostShell"]);
+    it("counts a slot wider than the strip by how far it overruns, so a shorter form of it is worth taking", () => {
+        // The real count, not a stand-in. At 320 px the context reading alone overruns by 80, and short still by 20.
+        const full = { runtime: 280, auth: 80, ctx: 400, hostShell: 64 };
+        const compact = { ctx: 340 };
+        const cost = (widths: Record<string, number>) => lineCost(Object.entries(widths).map(([key, width]) => ({ key, width })), 320, 8);
+        expect(cost({ ...full, ctx: 340 })).toBeLessThan(cost(full));
+        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, cost)]).toEqual(["ctx"]);
     });
 
     it("never touches a slot with no compact form", () => {
@@ -337,7 +332,7 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
     });
 });
 
-describe("chooseForms: the seat never shrinks anything else", () => {
+describe("chooseForms: the seat shrinks another only to save a line", () => {
     // The account ("Logged in"), then the seat's tag: "Leader · product", or "Leader".
     const full = { runtime: 168, auth: 152, seat: 200, ctx: 256, hostShell: 72 };
     const compact = { auth: 32, seat: 90, ctx: 112, hostShell: 32 };
@@ -345,14 +340,42 @@ describe("chooseForms: the seat never shrinks anything else", () => {
     const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 30 + b * 8])) };
     const widths = Array.from({ length: 176 }, (_, i) => 200 + i * 4);
 
-    it("leaves every other slot as it is without a seat, at every width", () => {
+    /** The widths in these forms, the seat left out. */
+    const applied = (forms: ReturnType<typeof chooseForms>): Record<string, number> => {
+        const out: Record<string, number> = { ...without };
+        for (const k of forms.keys) if (k !== "seat") out[k] = compact[k as keyof typeof compact];
+        if (forms.budget !== undefined) out.auth = ranked.middle[forms.budget];
+        return out;
+    };
+    /** The rows the seat takes beside these forms, in whichever of its own two forms is better. */
+    const seated = (forms: ReturnType<typeof chooseForms>, rows: (w: Record<string, number>) => number) =>
+        Math.min(rows({ ...applied(forms), seat: full.seat }), rows({ ...applied(forms), seat: compact.seat }));
+
+    it("leaves every other slot as it is without a seat, where the seat then costs no line", () => {
+        let checked = 0;
         for (const width of widths) {
-            const withSeat = chooseForms(COMPACT_ORDER, full, compact, rowsAt(width), ranked);
-            const alone = chooseForms(COMPACT_ORDER, without, compact, rowsAt(width), ranked);
+            const rows = rowsAt(width);
+            const alone = chooseForms(COMPACT_ORDER, without, compact, rows, ranked);
+            if (seated(alone, rows) > rows(applied(alone))) continue;
+            checked++;
+            const withSeat = chooseForms(COMPACT_ORDER, full, compact, rows, ranked);
             withSeat.keys.delete("seat");
             expect([...withSeat.keys].sort(), `${width} px`).toEqual([...alone.keys].sort());
             expect(withSeat.budget, `${width} px`).toBe(alone.budget);
         }
+        expect(checked).toBeGreaterThan(0);
+    });
+
+    it("lets the others shorten where the seat would cost a line and that saves it", () => {
+        let saved = 0;
+        for (const width of widths) {
+            const rows = rowsAt(width);
+            const alone = chooseForms(COMPACT_ORDER, without, compact, rows, ranked);
+            const chosen = chooseForms(COMPACT_ORDER, full, compact, rows, ranked);
+            expect(seated(chosen, rows), `${width} px`).toBeLessThanOrEqual(seated(alone, rows));
+            if (seated(chosen, rows) < seated(alone, rows)) saved++;
+        }
+        expect(saved).toBeGreaterThan(0);
     });
 
     it("drops the area only where that saves a row", () => {

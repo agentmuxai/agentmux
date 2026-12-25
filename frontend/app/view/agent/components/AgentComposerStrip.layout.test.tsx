@@ -11,11 +11,12 @@
  * fallback and the slots' content are in AgentComposerStrip.test.tsx.
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { SETTLE_MS } from "./composer-lines-view";
 
 vi.mock("../runtime-apply", () => ({ applyRuntimeChange: vi.fn().mockResolvedValue(undefined) }));
 
@@ -188,13 +189,14 @@ describe("AgentComposerStrip — measured row layout", () => {
         expect(layout(container)).toEqual(TWO_ROWS);
     });
 
-    it("splits into three rows, one slot alone on a side, in a very narrow strip", () => {
+    it("gives each item a line of its own in a very narrow strip", () => {
         const { container } = renderStrip();
         resizeTo(container, 150);
         expect(layout(container)).toEqual([
             { left: ["auth"], right: [] },
             { left: [], right: ["ctx"] },
-            { left: ["runtime"], right: ["hostShell"] },
+            { left: ["runtime"], right: [] },
+            { left: [], right: ["hostShell"] },
         ]);
     });
 
@@ -263,7 +265,7 @@ describe("AgentComposerStrip — measured row layout", () => {
         const { container } = renderStrip();
         resizeTo(container, 300);
         expect(layout(container)).toEqual([
-            { left: ["ctx"], right: [] },
+            { left: [], right: ["ctx"] },
             { left: ["runtime", "auth"], right: ["hostShell"] },
         ]);
     });
@@ -277,54 +279,61 @@ describe("AgentComposerStrip — a hidden slot", () => {
         resizeTo(container, 300);
         expect(layout(container)).toEqual([
             { left: ["auth"], right: [] },
-            { left: ["runtime"], right: ["hostShell", "ctx"] },
+            { left: ["runtime"], right: ["ctx", "hostShell"] },
         ]);
     });
 });
 
-describe("AgentComposerStrip — where the stats zone sits", () => {
-    it("shares the single row's line when everything fits on it", () => {
-        const { container, strip } = renderStrip();
-        resizeTo(container, 1000);
-        expect(strip.querySelectorAll(".agent-composer-strip-stats-zone").length).toBe(1);
-        expect(strip.querySelector(":scope > .agent-composer-strip-stats-zone")).toBeNull();
-        expect(container.querySelector(".agent-composer-strip-rows .agent-composer-strip-row > .agent-composer-strip-stats-zone")).not.toBeNull();
-    });
-
-    it("moves above the rows once the strip needs more than one", () => {
-        const { container, strip } = renderStrip();
-        resizeTo(container, 400);
-        expect(strip.querySelectorAll(".agent-composer-strip-stats-zone").length).toBe(1);
-        expect(strip.querySelector(":scope > .agent-composer-strip-stats-zone")).not.toBeNull();
-        expect(strip.firstElementChild?.classList.contains("agent-composer-strip-stats-zone")).toBe(true);
-    });
-});
-
-describe("AgentComposerStrip — the anchors stay put", () => {
-    it("keeps the runtime trigger and the Shell button the same elements when the row count changes", () => {
+describe("AgentComposerStrip — what stays put", () => {
+    it("keeps the model button and Shell the same elements when the line count changes", () => {
         const { container } = renderStrip();
         resizeTo(container, 1000);
         const runtime = container.querySelector(".agent-runtime-dropup-trigger");
         const shell = container.querySelector(".agent-composer-strip-log-btn");
         expect(runtime).not.toBeNull();
-        resizeTo(container, 400);
-        expect(layout(container).length).toBe(2);
-        expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
-        expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
-        resizeTo(container, 150);
-        expect(layout(container).length).toBe(3);
-        expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
-        expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
+        for (const [width, lines] of [[400, 2], [150, 4], [1000, 1]]) {
+            resizeTo(container, width);
+            expect(layout(container).length).toBe(lines);
+            expect(container.querySelector(".agent-runtime-dropup-trigger")).toBe(runtime);
+            expect(container.querySelector(".agent-composer-strip-log-btn")).toBe(shell);
+        }
     });
 
-    it("puts the anchors in the last row, however many rows there are", () => {
+    it("keeps Shell on the last line, and the model button with it where the two fit", () => {
         const { container } = renderStrip();
         for (const w of [1000, 400, 150]) {
             resizeTo(container, w);
-            const rows = layout(container);
-            const last = rows[rows.length - 1];
-            expect([...last.left, ...last.right]).toEqual(expect.arrayContaining(["runtime", "hostShell"]));
+            const last = layout(container).at(-1)!;
+            expect(last.right.at(-1), `at ${w}`).toBe("hostShell");
+            expect(last.left.includes("runtime"), `at ${w}`).toBe(w > 150);
         }
+    });
+
+    it("moves nothing while the pointer is on it, and catches up when it leaves", () => {
+        vi.useFakeTimers();
+        const [tokens, setTokens] = createSignal(50_000);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} contextTokens={tokens()} />);
+        const strip = container.querySelector(".agent-composer-strip") as HTMLElement;
+        Object.defineProperty(strip, "clientWidth", { configurable: true, value: 100 });
+        resizeTo(container, 514);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        expect(layout(container).length).toBe(1);
+        fireEvent.pointerEnter(strip);
+        widths.ctxReading = 120;
+        setTokens(51_000);
+        expect(layout(container).length).toBe(1);
+        fireEvent.pointerLeave(strip);
+        expect(layout(container).length).toBe(2);
+        vi.useRealTimers();
+    });
+
+    it("keeps focus on a button that is moved to another line", () => {
+        const { container } = renderStrip();
+        resizeTo(container, 1000);
+        const compact = real(container, ".agent-composer-strip-compact-btn");
+        compact.focus();
+        resizeTo(container, 150);
+        expect(document.activeElement).toBe(compact);
     });
 });
 

@@ -19,7 +19,7 @@ interface FormSlot {
     compact?: boolean;
     /** Character budgets between full and compact, widest first: while compact, `render` gets the one it may use (none: the compact form). */
     budgets?: readonly number[];
-    render: (rowSide: "left" | "right", compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
+    render: (compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 }
 
 interface SlotForms {
@@ -166,15 +166,15 @@ export function useSlotForms(
                     {(key) => (
                         <>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:full`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => false, undefined, true))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render(() => false, undefined, true))}
                             </span>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:compact`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, undefined, true))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render(() => true, undefined, true))}
                             </span>
                             <For each={untrack(() => slots().find((s) => s.key === key)?.budgets) ?? []}>
                                 {(budget) => (
                                     <span class="agent-composer-strip-probe" data-probe={`${key}:b${budget}`}>
-                                        {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, () => budget, true))}
+                                        {untrack(() => slots().find((s) => s.key === key)?.render(() => true, () => budget, true))}
                                     </span>
                                 )}
                             </For>

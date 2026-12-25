@@ -171,15 +171,48 @@ export function chooseForms(
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
     if (!((full[SEAT_KEY] ?? 0) > 0)) return chooseRest(order, full, compact, rowCount, ranked);
-    // The seat is fitted into what the others leave: they take the forms they would have without it, and it drops
-    // its area only where that saves a row. With no room beside them it has a row of its own.
-    const forms = chooseRest(order, { ...full, [SEAT_KEY]: 0 }, compact, rowCount, ranked);
+    // The seat is fitted into what the others leave: they take the forms they would have without it. Only where it
+    // would then cost a line do they make room for it, and only where that saves the line.
+    const without = { ...full, [SEAT_KEY]: 0 };
+    const spare = chooseRest(order, without, compact, rowCount, ranked);
+    const fitted = withSeat(spare, full, compact, rowCount, ranked);
+    const alone = Math.ceil(rowCount(applied(spare, without, compact, ranked)) - 1e-9);
+    if (Math.ceil(fitted.rows - 1e-9) <= alone) return fitted.forms;
+    const made = withSeat(chooseRest(order, full, compact, rowCount, ranked), full, compact, rowCount, ranked);
+    return Math.ceil(made.rows - 1e-9) < Math.ceil(fitted.rows - 1e-9) ? made.forms : fitted.forms;
+}
+
+type Forms = { keys: Set<string>; budget: number | undefined };
+
+/** The widths the slots have in these forms. */
+function applied(forms: Forms, full: Record<string, number>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
     const widths = { ...full };
-    for (const k of forms.keys) widths[k] = compact[k] ?? full[k];
+    for (const k of forms.keys) if (widths[k] > 0) widths[k] = compact[k] ?? full[k];
     if (ranked && forms.budget !== undefined) widths[ranked.key] = ranked.middle[forms.budget]!;
+    return widths;
+}
+
+/** The seat beside the others' forms: it drops its area only where that saves a row. */
+function withSeat(
+    others: Forms,
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): { forms: Forms; rows: number } {
+    const keys = new Set(others.keys);
+    keys.delete(SEAT_KEY);
+    const widths = applied({ keys, budget: others.budget }, full, compact, ranked);
     const narrow = compact[SEAT_KEY];
-    if (narrow !== undefined && rowCount({ ...widths, [SEAT_KEY]: narrow }) < rowCount(widths)) forms.keys.add(SEAT_KEY);
-    return forms;
+    let rows = rowCount(widths);
+    if (narrow !== undefined) {
+        const short = rowCount({ ...widths, [SEAT_KEY]: narrow });
+        if (short < rows) {
+            keys.add(SEAT_KEY);
+            rows = short;
+        }
+    }
+    return { forms: { keys, budget: others.budget }, rows };
 }
 
 /** `chooseForms` for every slot but the seat. */
