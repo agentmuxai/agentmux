@@ -8,6 +8,8 @@
 
 import type { SelectOption } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { Rich } from "@/app/i18n/rich";
 import {
     Button,
@@ -808,7 +810,7 @@ function GroupingControl(props: { model: TowerViewModel }) {
                 {
                     value: "app" as const,
                     label: tr("tower.view.groupApp"),
-                    title: tr("tower.view.groupAppTitle"),
+                    title: tr(keyForSystem(knownSrvPlatform(), "tower.view.groupAppTitle", { win32: "tower.view.groupAppTitle.win32" })),
                 },
                 {
                     value: "type" as const,

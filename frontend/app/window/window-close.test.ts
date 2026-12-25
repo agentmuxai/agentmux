@@ -230,6 +230,41 @@ describe("the close warning", () => {
     });
 });
 
+describe("closing the last window while AgentMux stays running", () => {
+    const floats = [[], [{ label: "floating-1", windowId: "winF" }]];
+    beforeEach(() => {
+        h.windows = 1;
+        h.keepsRunning = true;
+        h.agents = [agent("Korp", true)];
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("asks nothing, its agents keep running (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        expect(closeKeepsAgentsRunning({}, 1, true)).toBe(true);
+        await requestCloseWindow();
+        expect(h.modals).toHaveLength(0);
+        expect(h.calls).toEqual(["agents:win-1", "close"]);
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("says AgentMux keeps running when its agents stop (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.settings = { "agents:always_available": false };
+        expect(closeKeepsAgentsRunning(h.settings, 1, true)).toBe(false);
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain(
+            "This stops 1 agent. AgentMux keeps running; the window stays in Default Workspace and comes back with the next window you open."
+        );
+        expect(h.modals[0].props.description).not.toContain("AgentMux closes");
+    });
+
+    it.each(floats.map((f) => [f.length, f] as const))("keeps its words when AgentMux ends with the window (%i floating)", async (_n, floating) => {
+        h.floating = floating;
+        h.keepsRunning = false;
+        await requestCloseWindow();
+        expect(h.modals[0].props.description).toContain("This stops 1 agent. AgentMux closes;");
+    });
+});
+
 describe("removing a window that holds unsaved Editor text", () => {
     const other = { windowId: "win-2", label: "window-2" };
     const remove = () => requestRemoveWindow(other, undefined, undefined, ask, { name: "Window 2" });

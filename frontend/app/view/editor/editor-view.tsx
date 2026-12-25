@@ -313,7 +313,7 @@ function EditorMainColumn(props: {
                 </Show>
 
                 <EditorUnsavedPanel model={model} />
-                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined)}>
+                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined) || model.diskConflicts.isGone(model.activeIdAtom() ?? undefined)}>
                     <EditorDiskConflictPanel model={model} />
                 </Show>
 

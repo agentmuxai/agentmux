@@ -470,6 +470,9 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
             Ok((before, row.state))
         }
         "merged" => {
+            if let Some(why) = crate::server::work_done::unmet_refusal(store, id) {
+                return Err(format!("REFUSED: {why}"));
+            }
             let moved = store.work_accept(id, now).map_err(store_err)?.ok_or("REFUSED: only a task in review can be accepted")?;
             // As the Kanban's own Accept writes it: an agent's acceptance is one the person can reopen.
             let own = task.item.claimed_by == who.1 || (!who.0.is_empty() && task.item.claimed_by_uid == who.0);

@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
 import type { ChatMessage, ChatPrincipal } from "./chat-model";
@@ -23,6 +23,15 @@ import {
     sendMessage,
 } from "./chat-store";
 
+/** What the store asked to have run after the websocket reconnects. */
+const reconnect = vi.hoisted(() => new Set<() => void>());
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        reconnect.add(refresh);
+        return () => void reconnect.delete(refresh);
+    },
+}));
+
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -43,6 +52,114 @@ afterEach(() => {
 });
 
 describe("the chat store", () => {
+    it("keeps the older messages read so far over a reconnect", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        const [first, ...rest] = fake.messages.get("gen")!;
+        fake.messages.set("gen", [{ ...first, body: "m0, edited meanwhile" }, ...rest, missed]);
+        for (const run of reconnect) run();
+        await settle();
+        const bodies = messagesOf("gen").map((m) => m.body);
+        expect(bodies).toHaveLength(CHAT_PAGE + 11);
+        expect([bodies[0], bodies[bodies.length - 1]]).toEqual(["m0, edited meanwhile", "while down"]);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
+    it("keeps the older messages when a conversation is opened while a reconnect is still reading it", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            if (q.before) await held;
+            return page;
+        };
+        for (const run of reconnect) run();
+        const opened = loadMessages("gen");
+        await settle();
+        answer();
+        await opened;
+        await settle();
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
+    it("keeps a change pushed to a page already read while the pages before it are read after a reconnect", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}`, created: 1_700_000_000_000 + n });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const newest = messagesOf("gen").at(-1)!;
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            if (q.before) await held;
+            return page;
+        };
+        for (const run of reconnect) run();
+        await settle();
+        await fake.edit(newest.id, "edited meanwhile");
+        answer();
+        await settle();
+        fake.read = real;
+        expect(messagesOf("gen").at(-1)?.body).toBe("edited meanwhile");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+    });
+
+    it("still reads as far back after the read a reconnect started has failed", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        const real = fake.read;
+        fake.read = async () => {
+            throw new Error("not back yet");
+        };
+        for (const run of reconnect) run();
+        await settle();
+        fake.read = real;
+        await loadMessages("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+    });
+
+    it("takes nothing from a read that a later reconnect has replaced", async () => {
+        await loadMessages("gen");
+        const real = fake.read;
+        const answers: (() => void)[] = [];
+        fake.read = async (q) => {
+            const page = await real(q);
+            await new Promise<void>((r) => answers.push(r));
+            return page;
+        };
+        for (const run of reconnect) run();
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), { id: "01J99999999", conversation: "gen", author: ann, body: "between", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() }]);
+        for (const run of reconnect) run();
+        await settle();
+        for (const answer of answers) {
+            answer();
+            await settle();
+        }
+        expect(messagesOf("gen").map((m) => m.body)).toContain("between");
+    });
+
+    it("reads what was posted while the connection was down, without the pane closing", async () => {
+        await loadMessages("gen");
+        // Stored by srv, but its event never reached this window.
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), missed]);
+        for (const run of reconnect) run();
+        await settle();
+        expect(messagesOf("gen").map((m) => m.body)).toContain("while down");
+        release();
+        expect(reconnect.size).toBe(0);
+    });
+
     it("says it is unavailable with no client, and loads the conversations and who you are with one", async () => {
         expect(chatStatus()).toBe("ready");
         expect(chatConversations().map((c) => c.id)).toEqual(["gen", "dm1"]);

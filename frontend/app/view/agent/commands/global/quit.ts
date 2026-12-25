@@ -18,6 +18,8 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { shutDownKeepingTyped } from "@/app/view/agent/shutdown/keeping-typed";
 import { beginShutdownLog, endShutdownLog } from "@/app/view/agent/shutdown/shutdown-log";
@@ -57,7 +59,13 @@ export function quitNoticeDetails(s: QuitSummary): string[] {
     if (s.released_claims > 0) parts.push(t("quitNotice.released", { count: s.released_claims }));
     if (s.stopped_shells > 0) parts.push(t("quitNotice.stopped", { count: s.stopped_shells }));
     if (s.survivors?.length) {
-        parts.push(t("quitNotice.survivors", { count: s.survivors.length, list: s.survivors.join(", ") }));
+        // The processes are on the server's computer, so its own way of ending one is named.
+        const advice = keyForSystem(knownSrvPlatform(), "quitNotice.survivors", {
+            win32: "quitNotice.survivors.win32",
+            darwin: "quitNotice.survivors.darwin",
+            linux: "quitNotice.survivors.linux",
+        });
+        parts.push(t(advice, { count: s.survivors.length, list: s.survivors.join(", ") }));
     }
     if (s.containers_left?.length) {
         parts.push(t("quitNotice.containers", { count: s.containers_left.length, list: s.containers_left.join(", ") }));

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
     files: new Map<string, string>(),
     writes: [] as string[],
     refused: null as string | null,
+    deleted: new Set<string>(),
 }));
 
 vi.mock("@/app/store/global", async (orig) => ({
@@ -18,7 +19,10 @@ vi.mock("@/app/store/global", async (orig) => ({
 vi.mock("@/app/store/rpc-api", () => {
     const specific: Record<string, (c: unknown, req: any) => Promise<unknown>> = {
         FileProbeCommand: async () => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" } }),
-        ReadEditorFileCommand: async (_c, req) => ({ content: h.files.get(req.path) ?? "" }),
+        ReadEditorFileCommand: async (_c, req) => {
+            if (h.deleted.has(req.path)) throw new Error("not found");
+            return { content: h.files.get(req.path) ?? "" };
+        },
         WriteEditorFileCommand: async (_c, req) => {
             if (req.path === h.refused) throw new Error("permission denied");
             h.writes.push(req.path);
@@ -71,6 +75,7 @@ beforeEach(() => {
     h.files.set("/home/u/b.txt", "two");
     h.writes.length = 0;
     h.refused = null;
+    h.deleted.clear();
 });
 afterEach(() => {
     for (const model of models.splice(0)) model.dispose();
@@ -109,6 +114,20 @@ describe("saveUnsaved", () => {
         expect(h.writes).toEqual(["/home/u/a.txt"]);
         expect(dirty(model)).toEqual(["/tmp/scratch-1.md"]);
         expect(inFront(model)).toBe("/tmp/scratch-1.md");
+    });
+
+    it("writes back a file that was deleted on disk, though it is not the one in front", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        await typed(model, "/home/u/b.txt");
+        h.files.delete("/home/u/a.txt");
+        h.deleted.add("/home/u/a.txt");
+        // What the file watcher brings when the file is removed.
+        await (model as any)._handleExternalFileChanged("/home/u/a.txt", true);
+        expect(dirty(model)).toEqual(["/home/u/a.txt", "/home/u/b.txt"]);
+        await expect(model.saveUnsaved()).resolves.toBeNull();
+        expect(h.files.get("/home/u/a.txt")).toBe("one");
+        expect(dirty(model)).toEqual([]);
     });
 
     it("does not write over a file that changed on disk", async () => {

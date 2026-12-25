@@ -1624,14 +1624,14 @@ impl AgentMuxHandler {
         // alive), so Task Manager keeps them grouped until they exit.
         if let Some(window_id) = backend_window_id {
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
+            let stays = self.state.stays_running_after_close();
             // Safe to report here (reagent P1 on PR #1965): we already
             // resolved the window_id, so there's no pending retry left
             // to race against.
             let unregister_lbl = label.clone();
             dlog(&format!("spawning backend_close_window thread for window_id={}", window_id));
             std::thread::spawn(move || {
-                backend_close_window(&web_endpoint, &auth_key, &window_id);
+                backend_close_window(&web_endpoint, &window_id, stays);
                 if let Some(lbl) = unregister_lbl {
                     crate::launcher_ipc::report_backend_window_id_unregistered(lbl);
                 }
@@ -1654,7 +1654,6 @@ impl AgentMuxHandler {
             // docs/specs/SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY_2026_07_04.md.
             let state = self.state.clone();
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
             std::thread::spawn(move || {
                 let sleep_fn = |d: std::time::Duration| std::thread::sleep(d);
                 match retry_backend_window_id_lookup(
@@ -1668,7 +1667,7 @@ impl AgentMuxHandler {
                             "backend_window_id({:?}) resolved on retry — spawning backend_close_window",
                             lbl
                         ));
-                        backend_close_window(&web_endpoint, &auth_key, &window_id);
+                        backend_close_window(&web_endpoint, &window_id, state.stays_running_after_close());
                         // Report the unregister only now (reagent P1 on
                         // PR #1965) — the retry just succeeded using
                         // this mapping, so it's safe to tell the
