@@ -70,6 +70,9 @@ pub enum SpawnGateError {
     ModelRouteUnusable { route: String, model: String },
     /// The agent has a saved model route that can't be read or checked.
     ModelRouteUnreadable,
+    /// The turn gate enforces and the CLI, started as the agent is set up, would run no hook. `what` names the flag or
+    /// the variable.
+    HooklessStart { what: String },
 }
 
 impl std::fmt::Display for SpawnGateError {
@@ -137,6 +140,11 @@ impl std::fmt::Display for SpawnGateError {
                 "this agent's model route can't be used: its saved route can't be read. Pick a model for the agent again; \
                  it is not started on your own account instead.",
             ),
+            SpawnGateError::HooklessStart { what } => write!(
+                f,
+                "this agent's turn was not started. The turn gate is on enforce, and with {what} Claude Code runs no hook, \
+                 the gate's among them. Take it out, then send again.",
+            ),
             SpawnGateError::ClaudeMdSeedFailed { provider, dir, error } => write!(
                 f,
                 "could not isolate this agent's {provider} config directory ({dir}): \
@@ -153,12 +161,12 @@ impl std::error::Error for SpawnGateError {}
 pub const MODEL_ROUTE_UNUSABLE_MARK: &str = "model route can't be used";
 
 impl SpawnGateError {
-    /// The error of a turn this refused, as whoever sent it is told. Every refusal but an unusable model route begins
-    /// "identity spawn gate", which reads as signed out (`reactive::is_spawn_gate_refusal`): messages wait for a sign-in. No
-    /// sign-in clears a route whose model is gone, so that one is told as it is.
+    /// The error of a turn this refused, as whoever sent it is told. A refusal begins "identity spawn gate", which reads
+    /// as signed out (`reactive::is_spawn_gate_refusal`): messages wait for a sign-in. No sign-in clears a route whose model
+    /// is gone, or a setting that takes the gate's hook away, so those are told as they are.
     pub fn turn_error(&self) -> String {
         match self {
-            SpawnGateError::ModelRouteUnusable { .. } | SpawnGateError::ModelRouteUnreadable => self.to_string(),
+            SpawnGateError::ModelRouteUnusable { .. } | SpawnGateError::ModelRouteUnreadable | SpawnGateError::HooklessStart { .. } => self.to_string(),
             other => format!("identity spawn gate: {other}"),
         }
     }
@@ -174,6 +182,8 @@ mod turn_error_tests {
         let gone = SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }.turn_error();
         assert!(!is_spawn_gate_refusal(&gone) && gone.contains(super::MODEL_ROUTE_UNUSABLE_MARK) && gone.contains("gone/model"), "{gone}");
         assert!(is_spawn_gate_refusal(&SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }.turn_error()));
+        let hookless = SpawnGateError::HooklessStart { what: "the flag `--bare`".into() }.turn_error();
+        assert!(!is_spawn_gate_refusal(&hookless) && hookless.contains("`--bare`"), "{hookless}");
     }
 }
 

@@ -522,3 +522,28 @@ describe("the MCP servers a host agent is not given from its folder's own file",
         expect(cliNoticeText(parseCliNoticeFrame(counted({}), 0) as CliNoticeNode).detail).not.toContain("Not started");
     });
 });
+
+describe("an agent whose tools run without the turn gate", () => {
+    const frame = (extra: Record<string, unknown> = {}) => ({
+        type: "system",
+        subtype: "agentmux_gate_missing",
+        event_id: "g-1",
+        provider: "claude",
+        timestamp: TS,
+        ...extra,
+    });
+
+    it("is a warning row, so no switch hides it, saying what stops and what brings it back", () => {
+        const node = parseCliNoticeFrame(frame(), 0) as CliNoticeNode;
+        expect(node).toMatchObject({ kind: "gate_missing", id: "gate-missing-g-1" });
+        expect(cliNoticeText(node)).toEqual({
+            label: "This agent's tools are running without the turn gate",
+            detail: "Messages that need you are not given to it. Restart the agent to start it again with the gate",
+            tone: "warn",
+        });
+    });
+
+    it("ignores a frame without an id", () => {
+        expect(parseCliNoticeFrame(frame({ event_id: undefined }), 0)).toBeNull();
+    });
+});

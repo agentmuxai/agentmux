@@ -529,7 +529,7 @@ export interface SessionOutcomeNode {
 export interface CliNoticeNode {
     type: "cli_notice";
     id: string;
-    kind: "install" | "version_changed" | "compaction_failed" | "mcp_health" | "mcp_left_out" | "container_start" | "container_image" | "container_limit" | "container_caches" | "agent_ready";
+    kind: "install" | "version_changed" | "compaction_failed" | "mcp_health" | "mcp_left_out" | "container_start" | "container_image" | "container_limit" | "container_caches" | "agent_ready" | "gate_missing";
     /** Provider id, e.g. `"claude"`. */
     provider: string;
     /** `install`: the version being installed. */

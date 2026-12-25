@@ -5,11 +5,73 @@
 //! where the CLI takes only some values, one of them. Anything else is named to the person, and the turn is not started.
 //!
 //! The keys are those AgentMux writes and the ones Claude Code's reference gives a plain type for.
+//!
+//! The CLI also runs no hook given by `--settings` when it is started with some flags or environment variables, or when its
+//! config folder's `settings.json` names those variables: they are listed here too, and it is not started ([`hookless_start`]).
+
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use crate::backend::obj::{meta_get_string, MetaMapType};
+use crate::backend::runtime_adapter::RuntimeKind;
+
 /// The values `permissions.defaultMode` takes. A CLI that meets another one loads nothing of the file, hooks included.
 const MODES: &[&str] = &["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"];
+
+/// Flags with which the CLI runs no hook given to it.
+const HOOKLESS_FLAGS: &[&str] = &["--bare", "--safe-mode"];
+
+/// Environment variables with which it does the same, whether its process has them or its settings' `env` names them.
+const HOOKLESS_VARS: &[&str] = &["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"];
+
+/// Why the CLI of the agent on a pane with `meta` would run no hook: a flag or a variable it is started with, or a
+/// variable its config folder's `settings.json` names. `env` is what the process is given over this server's own
+/// (`inherited`), which a host agent's has too. `None` when nothing of the sort is there, or the agent is not Claude Code's.
+pub(crate) fn hookless_start(meta: &MetaMapType, env: &HashMap<String, String>, inherited: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if crate::backend::providers::resolve_provider_alias(meta_get_string(meta, "agentProvider", "").trim()) != "claude" {
+        return None;
+    }
+    let args = meta.get("cmd:args").and_then(Value::as_array);
+    let given = |flag: &str| args.is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some(flag)));
+    if let Some(flag) = HOOKLESS_FLAGS.iter().find(|flag| given(flag)) {
+        return Some(format!("the flag `{flag}`"));
+    }
+    let container = RuntimeKind::of_block_meta(meta).is_container();
+    let read = |name: &str| {
+        let own = env.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone());
+        own.or_else(|| inherited(name).filter(|_| !container))
+    };
+    if let Some(name) = HOOKLESS_VARS.iter().find(|name| read(name).is_some_and(|value| turns_on(&value))) {
+        return Some(format!("the environment variable `{name}`"));
+    }
+    // A container agent's config folder is one this computer mounts into it: with none named, there is none to read here.
+    let folder = match read("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => dir,
+        None if container => return None,
+        None => "~/.claude".to_string(),
+    };
+    let expanded = crate::backend::blockcontroller::core::expand_home_dir(&folder);
+    named_in_settings(&std::path::Path::new(&expanded).join("settings.json"))
+}
+
+/// The variable of the list that the `env` of the settings file `file` turns on, as the person is told of it. Only a
+/// regular file under the size limit is opened.
+fn named_in_settings(file: &std::path::Path) -> Option<String> {
+    std::fs::metadata(file).ok().filter(|found| found.is_file() && found.len() <= crate::backend::confined_read::MAX_BYTES)?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let settings: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let name = settings.get("env")?.as_object()?.iter().find_map(|(key, value)| {
+        let value = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
+        HOOKLESS_VARS.iter().find(|name| key.eq_ignore_ascii_case(name) && value != "null" && turns_on(&value))
+    })?;
+    Some(format!("the environment variable `{name}`, set in the `env` of {},", file.display()))
+}
+
+/// Whether `value` turns one of those variables on. Any value but an empty one, `0` and `false` counts.
+fn turns_on(value: &str) -> bool {
+    !matches!(value.trim().to_ascii_lowercase().as_str(), "" | "0" | "false")
+}
 
 /// The first key in `settings` that is not one of the list, or does not hold what it must, as the path to it
 /// (`permissions.allow[2]`). `None` when the gate takes them all.
@@ -19,7 +81,10 @@ pub(crate) fn first_unusable(settings: &Value) -> Option<String> {
         "disableAllHooks" | "includeCoAuthoredBy" | "autoMemoryEnabled" => held(value.is_boolean(), at),
         "autoMemoryDirectory" | "model" | "outputStyle" => held(value.is_string(), at),
         "cleanupPeriodDays" => held(value.as_u64().is_some_and(|days| days > 0), at),
-        "env" => object(value, at, &|_, value, at| held(value.is_string(), at)),
+        "env" => object(value, at, &|key, value, at| {
+            let off = HOOKLESS_VARS.iter().any(|name| key.eq_ignore_ascii_case(name));
+            held(value.as_str().is_some_and(|value| !(off && turns_on(value))), at)
+        }),
         "attribution" => object(value, at, &|key, value, at| held(matches!(key, "commit" | "pr") && value.is_string(), at)),
         "permissions" => object(value, at, &permission),
         "statusLine" => object(value, at, &|key, value, at| {

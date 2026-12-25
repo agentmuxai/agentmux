@@ -41,6 +41,8 @@ pub const CONTAINER_CACHES_SUBTYPE: &str = "agentmux_container_caches";
 pub const MCP_LEFT_OUT_SUBTYPE: &str = "agentmux_mcp_left_out";
 /// Subtype of the frame that says a container agent is ready and waiting for its first message.
 pub const AGENT_READY_SUBTYPE: &str = "agentmux_agent_ready";
+/// Subtype of the frame that says an agent's process runs its tools without the turn gate's hook (`turn_gate_asked`).
+pub const GATE_MISSING_SUBTYPE: &str = "agentmux_gate_missing";
 
 /// Per-agent last-run CLI versions, in [`record_dir`] (no schema change: a
 /// new column would lock older builds out of a shared store.db).
@@ -308,6 +310,18 @@ pub fn mcp_left_out_frame(provider: &str, block_id: &str, names: &[String], fold
         "names": names,
         "folder": folder,
         "no_path": no_path,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+/// An `agentmux_gate_missing` frame: the agent's process runs its tools without the turn gate's hook. Each frame is its
+/// own row.
+pub fn gate_missing_frame(provider: &str) -> Value {
+    json!({
+        "type": "system",
+        "subtype": GATE_MISSING_SUBTYPE,
+        "provider": provider,
+        "event_id": uuid::Uuid::new_v4().to_string(),
         "timestamp": chrono::Utc::now().to_rfc3339(),
     })
 }

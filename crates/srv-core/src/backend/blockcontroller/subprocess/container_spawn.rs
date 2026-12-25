@@ -364,7 +364,7 @@ impl SubprocessController {
         let mut stop_ungated = false;
 
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            stop_ungated = crate::backend::turn_gate_asked::observe(block_id, &parsed).is_some_and(|unasked| unasked.marked);
+            stop_ungated = crate::backend::turn_gate_asked::observe(block_id, &parsed, broker.as_deref(), filestore.as_ref(), global_output_zone).is_some_and(|unasked| unasked.marked);
             // Capture session_id from provider init event.
             if let Some(sid) = parsed.get(session_id_field).and_then(|v| v.as_str()) {
                 let changed = SubprocessController::record_captured_session_id_inner(inner, sid);

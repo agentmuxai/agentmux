@@ -1239,6 +1239,8 @@
     "cliNotice.ready.labelTook": "Ready ({{seconds}} s): send a message to start",
     "cliNotice.ready.label": "Ready: send a message to start",
     "cliNotice.ready.detail": "{{name}} is installed and the container is running",
+    "cliNotice.gateMissing.label": "This agent's tools are running without the turn gate",
+    "cliNotice.gateMissing.detail": "Messages that need you are not given to it. Restart the agent to start it again with the gate",
     "cliNotice.install.installing": "Installing {{name}} {{version}}…",
     "cliNotice.install.startsAfter": "The agent starts once it's installed",
     "cliNotice.install.installedTook": "Installed {{name}} {{version}} ({{seconds}} s)",

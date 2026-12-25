@@ -155,7 +155,22 @@ pub async fn build_persistent_spawn_env(
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     apply_cli_switches(&mut env_vars, block_id, block_meta);
 
-    Ok(env_vars)
+    unless_hookless(block_meta, env_vars).await
+}
+
+/// `env_vars`, unless the turn gate enforces and the CLI started with them would run no hook (`claude_settings_check`).
+async fn unless_hookless(block_meta: &crate::backend::obj::MetaMapType, env_vars: std::collections::HashMap<String, String>) -> Result<std::collections::HashMap<String, String>, crate::identity::resolver::SpawnGateError> {
+    use crate::identity::resolver::SpawnGateError;
+    if !crate::backend::turn_gate::enforcing() {
+        return Ok(env_vars);
+    }
+    let (meta, env) = (block_meta.clone(), env_vars.clone());
+    let found = tokio::task::spawn_blocking(move || crate::backend::claude_settings_check::hookless_start(&meta, &env, &|name| std::env::var(name).ok())).await;
+    match found {
+        Ok(None) => Ok(env_vars),
+        Ok(Some(what)) => Err(SpawnGateError::HooklessStart { what }),
+        Err(e) => Err(SpawnGateError::InjectionUnavailable { detail: e.to_string() }),
+    }
 }
 
 /// The switches of the agent's CLI that AgentMux sets through its environment, over the agent's own values.

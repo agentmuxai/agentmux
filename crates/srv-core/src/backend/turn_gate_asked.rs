@@ -3,13 +3,16 @@
 
 //! That the turn gate's hook is running in an agent's process, while the gate enforces. The hook asks srv before each of
 //! the CLI's own gated tools and names the call; the CLI's stream names the calls it made. A gated call that ran and was
-//! never asked about means the process has no gate: in a marked turn the turn is stopped, and otherwise the agent is given
-//! no message that would mark it until a new process of its CLI starts.
+//! never asked about means the process has no gate: its pane says so once, a marked turn is stopped, and the agent is
+//! given no message that would mark it until a new process of its CLI starts.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Once};
 
 use serde_json::Value;
+
+use crate::backend::mps::Broker;
+use crate::backend::storage::filestore::FileStore;
 
 /// Why a turn was stopped, as its pane says it.
 pub const ENDED: &str = "a tool ran without the turn gate's hook being asked first, so nothing could hold it";
@@ -27,8 +30,6 @@ const MOST_ASKED: usize = 4096;
 struct Pane {
     asked: HashSet<String>,
     asked_in_order: VecDeque<String>,
-    /// Asks that named no call (a hook that sends no id): each accounts for one call.
-    unnamed: u32,
     /// Gated calls seen in the stream whose result has not come.
     running: HashMap<String, String>,
     ungated: bool,
@@ -41,12 +42,18 @@ fn with_pane<T>(block_id: &str, f: impl FnOnce(&mut Pane) -> T) -> T {
     f(panes.get_or_insert_with(HashMap::new).entry(block_id.to_string()).or_default())
 }
 
-/// The hook of the agent in `block_id` asked about the call `id`.
+/// Said once: an ask that names no call.
+static NAMELESS: Once = Once::new();
+
+/// The hook of the agent in `block_id` asked about the call `id`. An ask that names no call accounts for none: the hook
+/// program and this server ship together.
 pub fn asked(block_id: &str, id: &str) {
+    if id.is_empty() {
+        NAMELESS.call_once(|| tracing::warn!(block_id, "[gate] an ask named no call, so it accounts for none: the hook program is older than this server"));
+        return;
+    }
     with_pane(block_id, |pane| {
-        if id.is_empty() {
-            pane.unnamed = pane.unnamed.saturating_add(1);
-        } else if pane.asked.insert(id.to_string()) {
+        if pane.asked.insert(id.to_string()) {
             pane.asked_in_order.push_back(id.to_string());
             if pane.asked_in_order.len() > MOST_ASKED {
                 if let Some(old) = pane.asked_in_order.pop_front() {
@@ -71,7 +78,7 @@ pub fn is_ungated(block_id: &str) -> bool {
 
 /// End the turn of the agent in `block_id` where the controller runs one CLI per turn: say why in its output, and stop
 /// the CLI off the reader's task.
-pub fn end_turn(block_id: &str, broker: Option<&crate::backend::mps::Broker>, filestore: Option<&std::sync::Arc<crate::backend::storage::filestore::FileStore>>, zone: Option<&str>) {
+pub fn end_turn(block_id: &str, broker: Option<&Broker>, filestore: Option<&Arc<FileStore>>, zone: Option<&str>) {
     if let Some(broker) = broker {
         let line = serde_json::json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "result": format!("Stopped by AgentMux: {ENDED}.") }).to_string();
         crate::backend::transcript::append::append_output_line(broker, block_id, &line, filestore, zone);
@@ -91,19 +98,25 @@ pub struct Unasked {
     pub marked: bool,
 }
 
-/// Feed one line of Claude Code's stream of the agent in `block_id`. Only while the gate enforces.
-pub fn observe(block_id: &str, frame: &Value) -> Option<Unasked> {
+/// Feed one line of Claude Code's stream of the agent in `block_id`. Only while the gate enforces. The first time a
+/// process is found to have no gate, its pane is told, whether or not the turn is marked.
+pub fn observe(block_id: &str, frame: &Value, broker: Option<&Broker>, filestore: Option<&Arc<FileStore>>, zone: Option<&str>) -> Option<Unasked> {
     if !super::turn_gate::enforcing() {
         return None;
     }
-    let tool = unasked(block_id, frame)?;
+    let (tool, first) = unasked(block_id, frame)?;
+    if let Some(broker) = broker.filter(|_| first) {
+        let line = crate::backend::cli_notice::gate_missing_frame("claude").to_string();
+        crate::backend::transcript::append::append_output_line(broker, block_id, &line, filestore, zone);
+    }
     let marked = super::turn_gate::mark_of(block_id).is_some();
     tracing::warn!(block_id, tool = %tool, marked, "[gate] a tool ran without the gate's hook being asked: this process has no gate");
     Some(Unasked { tool, marked })
 }
 
-/// The tool of the first call in `frame` that ran with no ask. Calls of subagents are in the same stream.
-fn unasked(block_id: &str, frame: &Value) -> Option<String> {
+/// The tool of the first call in `frame` that ran with no ask, and whether it is the first one seen of this process.
+/// Calls of subagents are in the same stream.
+fn unasked(block_id: &str, frame: &Value) -> Option<(String, bool)> {
     let kind = frame.get("type").and_then(Value::as_str)?;
     let blocks = frame.get("message")?.get("content")?.as_array()?;
     let text = |block: &Value, key: &str| block.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -125,12 +138,8 @@ fn unasked(block_id: &str, frame: &Value) -> Option<String> {
                 if refused_before_it_ran || pane.asked.contains(&id) {
                     return None;
                 }
-                if pane.unnamed > 0 {
-                    pane.unnamed -= 1;
-                    return None;
-                }
-                pane.ungated = true;
-                Some(tool)
+                let first = !std::mem::replace(&mut pane.ungated, true);
+                Some((tool, first))
             })
         }),
         _ => None,

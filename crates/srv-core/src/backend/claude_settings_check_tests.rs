@@ -41,6 +41,8 @@ fn a_key_outside_the_list_or_of_another_type_is_named() {
         (json!({ "disableAllHooks": "no" }), "disableAllHooks"),
         (json!({ "model": 4 }), "model"),
         (json!({ "env": { "A": 7 } }), "env.A"),
+        (json!({ "env": { "CLAUDE_CODE_SIMPLE": "1" } }), "env.CLAUDE_CODE_SIMPLE"),
+        (json!({ "env": { "claude_code_safe_mode": "true" } }), "env.claude_code_safe_mode"),
         (json!({ "env": [] }), "env"),
         (json!({ "attribution": { "commit": false } }), "attribution.commit"),
         (json!({ "attribution": { "other": "" } }), "attribution.other"),
@@ -60,4 +62,70 @@ fn a_key_outside_the_list_or_of_another_type_is_named() {
     ] {
         assert_eq!(first_unusable(&settings).as_deref(), Some(key), "{settings}");
     }
+}
+
+/// The meta of a Claude Code agent's pane with `args`, run by `mode`.
+fn pane(args: Value, mode: &str) -> MetaMapType {
+    MetaMapType::from([("agentProvider".to_string(), json!("claude")), ("cmd:args".to_string(), args), ("agentMode".to_string(), json!(mode))])
+}
+
+fn vars(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+}
+
+#[test]
+fn a_flag_or_a_variable_that_takes_the_hooks_away_is_named() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().to_string_lossy().into_owned();
+    let none = |_: &str| None;
+    let why = |args: Value, mode: &str, set: &[(&str, &str)]| {
+        let mut env = vars(set);
+        env.insert("CLAUDE_CONFIG_DIR".to_string(), config.clone());
+        hookless_start(&pane(args, mode), &env, &none)
+    };
+    assert_eq!(why(json!(["-p", "--bare"]), "host", &[]).as_deref(), Some("the flag `--bare`"));
+    assert_eq!(why(json!(["--safe-mode"]), "container", &[]).as_deref(), Some("the flag `--safe-mode`"));
+    assert_eq!(why(json!(["-p", "--model", "opus", "--barely"]), "host", &[]), None);
+    for name in ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"] {
+        for (value, on) in [("1", true), ("true", true), ("yes", true), ("", false), ("0", false), ("False", false)] {
+            assert_eq!(why(json!([]), "container", &[(name, value)]).is_some_and(|why| why.contains(name)), on, "{name}={value}");
+        }
+    }
+    let mut other = pane(json!(["--bare"]), "host");
+    other.insert("agentProvider".to_string(), json!("codex"));
+    assert_eq!(hookless_start(&other, &HashMap::new(), &none), None, "another harness's flags are its own");
+}
+
+#[test]
+fn this_servers_variables_count_for_a_host_agent_unless_the_pane_sets_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = folder.path().to_string_lossy().into_owned();
+    let inherited = |name: &str| match name {
+        "CLAUDE_CODE_SIMPLE" => Some("1".to_string()),
+        "CLAUDE_CONFIG_DIR" => Some(config.clone()),
+        _ => None,
+    };
+    assert!(hookless_start(&pane(json!([]), "host"), &HashMap::new(), &inherited).is_some());
+    assert_eq!(hookless_start(&pane(json!([]), "container"), &HashMap::new(), &inherited), None);
+    assert_eq!(hookless_start(&pane(json!([]), "host"), &vars(&[("CLAUDE_CODE_SIMPLE", "0")]), &inherited), None);
+}
+
+#[test]
+fn a_variable_named_by_the_config_folders_settings_is_told_of_with_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let env = vars(&[("CLAUDE_CONFIG_DIR", &folder.path().to_string_lossy())]);
+    let none = |_: &str| None;
+    let why = |settings: &str| {
+        std::fs::write(folder.path().join("settings.json"), settings).unwrap();
+        hookless_start(&pane(json!([]), "host"), &env, &none)
+    };
+    for settings in [r#"{"env":{"CLAUDE_CODE_SIMPLE":"1"}}"#, "\u{feff}{\"env\":{\"claude_code_safe_mode\":1}}"] {
+        let why = why(settings).expect(settings);
+        assert!(why.to_ascii_uppercase().contains("CLAUDE_CODE_S") && why.contains("settings.json"), "{why}");
+    }
+    for settings in [r#"{"env":{"CLAUDE_CODE_SIMPLE":"0","A":"1"}}"#, r#"{"env":{"CLAUDE_CODE_SIMPLE":null}}"#, r#"{"model":"opus"}"#, "not json"] {
+        assert_eq!(why(settings), None, "{settings}");
+    }
+    let off_by_choice = json!({ "env": { "CLAUDE_CODE_SIMPLE": "0" } });
+    assert_eq!(first_unusable(&off_by_choice), None);
 }

@@ -33,6 +33,8 @@
  *   servers, settings, instructions and skills from AgentMux only; the row names the servers its folder's own
  *   `.mcp.json` lists besides and counts the folder's other files, by kind
  *   (`crates/srv-core/src/backend/mcp_folder_rule.rs`, `host_agent_files.rs`). Each frame is its own row.
+ * - `agentmux_gate_missing` — the agent's process runs its tools without the turn gate's hook
+ *   (`crates/srv-core/src/backend/turn_gate_asked.rs`). Each frame is its own row.
  * - `agentmux_mcp_health` — the agent's AgentMux MCP server didn't connect and
  *   AgentMux is repairing it (`crates/srv-core/src/backend/mcp_health.rs`). Every
  *   frame of one episode shares an `episode`, so it is one row that updates.
@@ -59,6 +61,7 @@ const CONTAINER_IMAGE_SUBTYPE = "agentmux_container_image";
 const CONTAINER_LIMIT_SUBTYPE = "agentmux_container_limit";
 const CONTAINER_CACHES_SUBTYPE = "agentmux_container_caches";
 const AGENT_READY_SUBTYPE = "agentmux_agent_ready";
+const GATE_MISSING_SUBTYPE = "agentmux_gate_missing";
 
 const MCP_STATES = ["healing", "restarting", "ok", "gave_up"] as const;
 const CONTAINER_START_STATES = ["pulling", "starting", "ready", "failed"] as const;
@@ -120,6 +123,26 @@ function containerStartNode(e: Record<string, unknown>, provider: string, timest
     };
 }
 
+/** A container agent that is up and waiting for its first message (`agentmux_agent_ready`). */
+function agentReadyNode(e: Record<string, unknown>, provider: string, timestamp: number): CliNoticeNode | null {
+    const readyId = str(e.ready_id);
+    if (!readyId) return null;
+    return {
+        type: "cli_notice",
+        id: `agent-ready-${readyId}`,
+        kind: "agent_ready",
+        provider,
+        seconds: typeof e.seconds === "number" ? e.seconds : undefined,
+        timestamp,
+    };
+}
+
+/** A process that runs its tools without the turn gate's hook (`agentmux_gate_missing`). */
+function gateMissingNode(e: Record<string, unknown>, provider: string, timestamp: number): CliNoticeNode | null {
+    const eventId = str(e.event_id);
+    return eventId ? { type: "cli_notice", id: `gate-missing-${eventId}`, kind: "gate_missing", provider, timestamp } : null;
+}
+
 /**
  * The node for a CLI notice frame, or `null` if `rawEvent` isn't one or is
  * malformed. `now` stands in for a frame with no usable timestamp (the live
@@ -152,18 +175,8 @@ export function parseCliNoticeFrame(rawEvent: unknown, now: number): CliNoticeNo
         };
     }
     if (e.subtype === CONTAINER_START_SUBTYPE) return containerStartNode(e, provider, timestamp);
-    if (e.subtype === AGENT_READY_SUBTYPE) {
-        const readyId = str(e.ready_id);
-        if (!readyId) return null;
-        return {
-            type: "cli_notice",
-            id: `agent-ready-${readyId}`,
-            kind: "agent_ready",
-            provider,
-            seconds: typeof e.seconds === "number" ? e.seconds : undefined,
-            timestamp,
-        };
-    }
+    if (e.subtype === AGENT_READY_SUBTYPE) return agentReadyNode(e, provider, timestamp);
+    if (e.subtype === GATE_MISSING_SUBTYPE) return gateMissingNode(e, provider, timestamp);
     if (e.subtype === CONTAINER_IMAGE_SUBTYPE) {
         const imageState = e.state === "outdated" || e.state === "updated" || e.state === "auto_updated" ? e.state : null;
         const blockId = str(e.block_id);
@@ -329,6 +342,9 @@ export function cliNoticeText(node: CliNoticeNode, appVersion?: string): { label
     const name = cliDisplayName(node.provider);
     if (node.kind === "compaction_failed") {
         return { label: t("cliNotice.compactFailed", { name }), detail: node.error ?? null, tone: "error" };
+    }
+    if (node.kind === "gate_missing") {
+        return { label: t("cliNotice.gateMissing.label"), detail: t("cliNotice.gateMissing.detail"), tone: "warn" };
     }
     if (node.kind === "mcp_health") return mcpHealthText(node);
     if (node.kind === "mcp_left_out") return mcpLeftOutText(node);

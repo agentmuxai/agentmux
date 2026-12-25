@@ -440,7 +440,7 @@ impl SubprocessController {
                         let mut stop_ungated = false;
 
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                            stop_ungated = crate::backend::turn_gate_asked::observe(&block_id_read, &parsed).is_some_and(|unasked| unasked.marked);
+                            stop_ungated = crate::backend::turn_gate_asked::observe(&block_id_read, &parsed, broker_read.as_deref(), filestore_read.as_ref(), global_output_zone.as_deref()).is_some_and(|unasked| unasked.marked);
                             // Try to capture session/thread ID from the provider's init event.
                             // Claude: {"type":"system","subtype":"init","session_id":"..."}
                             // Gemini: {"type":"init","session_id":"..."}
