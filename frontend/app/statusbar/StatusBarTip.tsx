@@ -50,6 +50,7 @@ const TipBalloon = (props: TipBalloonProps): JSX.Element => (
     <AnchoredPopover
         anchor={props.target}
         placement="top"
+        overlayKeys={false}
         class="status-bar-tip-balloon tip-panel"
         shellClass="status-bar-tip-shell"
     >
