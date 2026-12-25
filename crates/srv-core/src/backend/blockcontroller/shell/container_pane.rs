@@ -3,14 +3,15 @@
 //! A container agent's Shell drawer runs in its container, never on the host.
 //!
 //! The drawer's shell is a sub-block of the agent's pane. When that pane belongs to a container agent
-//! (`agentMode` "container"), the shell is `docker exec -it <container> bash` in the agent's workspace
-//! mount, so what the person types runs where the agent's own commands run. The CLI is pointed at the
+//! (`agentMode` "container"), the shell is `docker exec -it <container> ... bash` in the agent's workspace
+//! mount, with the installed CLIs on `PATH`, so what the person types runs where the agent's own commands run. The CLI is pointed at the
 //! daemon the container manager found (`DOCKER_HOST`; a Podman socket speaks Docker's API), not at whatever
 //! context the CLI would pick. If docker or the container is not there, the exec fails and says so in the
 //! terminal: it never falls back to a host shell. An explicit SSH or WSL connection on the shell wins over this.
 
 use portable_pty::CommandBuilder;
 
+use crate::backend::container::acp_start::harness_argv;
 use crate::backend::container::{container_of_meta, CONTAINER_WORKSPACE_DIR};
 use crate::backend::obj;
 use crate::backend::storage::store::Store;
@@ -42,7 +43,10 @@ fn exec_args(container: &str, carried: &[(&str, &str)]) -> Vec<String> {
     for (name, _) in carried {
         args.extend(["-e".to_string(), name.to_string()]);
     }
-    args.extend([container.to_string(), "bash".to_string()]);
+    args.push(container.to_string());
+    // `docker exec` gives the image's own `PATH` alone. The installed CLIs have folders of their own, which a turn
+    // appends too: without them `claude auth login` is not found here.
+    args.extend(harness_argv("bash", &[]));
     args
 }
 
