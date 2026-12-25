@@ -107,6 +107,7 @@ impl PersistentSubprocessController {
             claim: resume_claim,
         } = self.resume_spawn(config)?;
         cmd.args(&spawn_args);
+        cmd.args(crate::backend::native_suggestion::spawned(&self.block_id, &config.cli_command, &config.env_vars, &spawn_args));
 
         self.prepare_command(&mut cmd, config);
 
@@ -319,6 +320,7 @@ impl PersistentSubprocessController {
             if inner.settings_readback {
                 if let Some(tx) = inner.stdin_tx.as_ref() {
                     let _ = tx.try_send(crate::backend::agent_runtime::settings_request_line());
+                    let _ = crate::backend::native_suggestion::at_start(&self.block_id).map(|off| tx.try_send(off));
                     // And where it will auto-compact (agent_context_usage.rs),
                     // answered before the first message too.
                     let _ = tx.try_send(

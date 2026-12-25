@@ -360,6 +360,13 @@ impl StdoutReader {
     /// capture, resume tracking and failure classification.
     fn handle_frame(&mut self, line: &str, parsed: &serde_json::Value) -> FrameOutcome {
         self.cli_native.observe(parsed, &crate::backend::cli_native::live::LiveEnv);
+        // Claude Code's own suggestion: switched off again with the turn's result, and no part of the conversation.
+        if let Some(line) = crate::backend::native_suggestion::observe(&self.block_id_read, parsed) {
+            PersistentSubprocessController::push_stdin(&self.inner_read, line);
+        }
+        if parsed.get("type").and_then(|v| v.as_str()) == Some("prompt_suggestion") {
+            return FrameOutcome { skip: true, ..FrameOutcome::default() };
+        }
         // Control-protocol frames (can_use_tool / AskUserQuestion) are
         // NOT conversation output — handle them and skip the blockfile
         // so the frontend stream never sees them.

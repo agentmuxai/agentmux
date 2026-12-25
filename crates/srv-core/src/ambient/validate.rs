@@ -284,6 +284,14 @@ pub fn is_usable_title(stored: &str) -> bool {
     accept_line(stored, &STORED_TITLE).is_some()
 }
 
+/// Claude Code's own suggestion, shown as it wrote it (a short question is the person's to ask): `None` unless it
+/// is one short line that names no risky command.
+pub fn accept_native_prompt(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    let one_line = !text.is_empty() && !text.contains('\n') && text.chars().count() <= NEXT_PROMPT.max_chars;
+    (one_line && !has_any(&normalized(text), RISKY_PHRASES)).then(|| text.to_string())
+}
+
 /// Returns the suggestion to show, or `None` if the answer is not a usable next
 /// prompt: anything [`accept_line`] rejects, a question, or a risky command.
 pub fn accept_next_prompt(raw: &str) -> Option<String> {
@@ -428,6 +436,14 @@ mod tests {
         for s in ["", "   ", "...", "-", "None", "N/A", "none.", "(empty)", "null"] {
             assert_eq!(accept_next_prompt(s), None, "{s:?}");
             assert_eq!(accept_line(s, &NAME), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn claude_codes_own_suggestion_keeps_its_words_and_the_risky_filter() {
+        assert_eq!(accept_native_prompt(" should I replace the drive now? ").as_deref(), Some("should I replace the drive now?"));
+        for refused in ["", "two\nlines", "force push the branch", &"x".repeat(200)] {
+            assert_eq!(accept_native_prompt(refused), None, "{refused}");
         }
     }
 

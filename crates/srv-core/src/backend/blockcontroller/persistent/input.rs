@@ -239,7 +239,7 @@ impl PersistentSubprocessController {
             // failure, the one entry written is an older queued one and this
             // message was taken back (#4401).
             let label = if failure.is_none() && written.len() == 1 { origin } else { None };
-            let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label));
+            let was_active = (!written.is_empty()).then(|| self.mark_written_locked(&inner, label));
             (written, was_active, !inner.deferred_deliveries.is_empty(), failure)
         };
         // Anything still queued needs a guaranteed way out. Called after EVERY
@@ -306,12 +306,7 @@ impl PersistentSubprocessController {
     /// flip is never behind the write that caused it. Lock order is `inner` →
     /// `health_monitor`, matching the turn-end handler in `stdout_reader.rs`;
     /// `health_monitor` never takes `inner`, so this cannot deadlock. Returns
-    /// the pre-call value.
-    fn mark_turn_active_locked(&self) -> bool {
-        self.health_monitor.mark_turn_active_returning_was_active()
-    }
-
-    /// [`Self::mark_turn_active_locked`] with the input's provenance; `None`
+    /// the pre-call value. With the input's provenance; `None`
     /// is exactly the unlabelled mark.
     fn mark_turn_active_locked_from(
         &self,
@@ -566,7 +561,7 @@ impl PersistentSubprocessController {
                     return WatchdogStep::Continue;
                 }
                 // Flip inside the lock, exactly as the send path does.
-                (Some((written, self.mark_turn_active_locked())), Vec::new())
+                (Some((written, self.mark_written_locked(&inner, None))), Vec::new())
             }
         };
 
@@ -924,6 +919,18 @@ impl PersistentSubprocessController {
             resume_msg,
             &TOOL_DECISION_DEAD_AIR_LOGS,
         )
+    }
+
+    /// Marks the turn for what was just written, under the caller's lock, and has Claude Code's own suggestions
+    /// follow who it is from (`native_suggestion`). Returns whether a turn was already running.
+    fn mark_written_locked(&self, inner: &PersistentInner, origin: Option<crate::backend::blockcontroller::health::TurnInput>) -> bool {
+        let by_person = origin.as_ref().is_some_and(|i| i.origin() == crate::backend::blockcontroller::health::TurnOrigin::User);
+        let was_active = self.mark_turn_active_locked_from(origin);
+        let line = crate::backend::native_suggestion::input_written(&self.block_id, by_person, !was_active);
+        if let (Some(line), Some(tx)) = (line, inner.stdin_tx.as_ref()) {
+            let _ = tx.try_send(line);
+        }
+        was_active
     }
 
     /// Push a raw NDJSON line to the live stdin (used to emit control_responses

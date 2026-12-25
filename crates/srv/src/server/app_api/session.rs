@@ -1,5 +1,6 @@
 use super::*;
 use crate::ambient;
+use crate::backend::native_suggestion;
 use crate::backend::rpc_types::RpcContext;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -501,6 +502,22 @@ fn empty_suggestion_result() -> NextPromptSuggestionResult {
     NextPromptSuggestionResult { suggestion: String::new(), tokens: None }
 }
 
+/// The person's switch, then Claude Code's own suggestion for the turn: the answer when either settles it,
+/// `None` when AgentMux's own call is to make one.
+async fn settled_without_a_call(block_id: &str, meta: &obj::MetaMapType) -> Option<NextPromptSuggestionResult> {
+    // With the CLI's own switch turned off, no suggestion from either source.
+    if native_suggestion::turned_off_in(meta) {
+        return Some(empty_suggestion_result());
+    }
+    // Switched on for this turn, the CLI's answer is the answer, also when it has none.
+    let theirs = native_suggestion::for_last_turn(block_id).await?;
+    let suggestion = theirs.and_then(|text| ambient::validate::accept_native_prompt(&text)).unwrap_or_default();
+    if !suggestion.is_empty() {
+        native_suggestion::shown(block_id, true);
+    }
+    Some(NextPromptSuggestionResult { suggestion, tokens: None })
+}
+
 fn register_session_next_prompt_suggestion(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_SESSION_NEXT_PROMPT_SUGGESTION, move |cmd: CommandNextPromptSuggestionData, _ctx| {
@@ -516,7 +533,14 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     // How the suggestion before this one ended, reported by the pane: counted whether or not this
     // request goes on to make a call.
     if let Some(label) = cmd.previous.as_deref().and_then(ambient::suggestion::feedback_label) {
-        ambient::outcome::record_feedback(ambient::purpose::NEXT_PROMPT_SUGGESTION.tag, label);
+        ambient::outcome::record_feedback(ambient::purpose::NEXT_PROMPT_SUGGESTION.tag, native_suggestion::counted_as(&cmd.block_id, label));
+    }
+
+    // Claude Code's own suggestion, or the person's switch, settles it with no call of ours.
+    if let Ok(Some(block)) = mstore.get::<Block>(&cmd.block_id) {
+        if let Some(result) = settled_without_a_call(&cmd.block_id, &block.meta).await {
+            return Ok(result);
+        }
     }
 
     // Same admission discipline and interactive class as activity_summary.
@@ -593,6 +617,9 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         })
         .await;
 
+    if !reply.text.is_empty() {
+        native_suggestion::shown(&cmd.block_id, false);
+    }
     // The tokens were spent either way, so they are still reported;
     // only the text is withheld when it is not a usable next prompt.
     Ok(NextPromptSuggestionResult { suggestion: reply.text, tokens: reply.tokens })
