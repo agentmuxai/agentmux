@@ -24,8 +24,9 @@ pub const ENABLE_VAR: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 const REQUEST_PREFIX: &str = "agentmux-suggest-";
 /// The first version known to take `--prompt-suggestions`; an older one would not start with it.
 const FIRST_VERSION: (u32, u32, u32) = (2, 1, 287);
-/// How long a suggestion is waited for, once the turn it is for has ended.
-const WAIT: Duration = Duration::from_secs(8);
+/// How long a suggestion is waited for once its turn has ended: a long conversation takes a few seconds, and
+/// waiting longer shows the person nothing different. Under the pane's own limit on the request.
+const WAIT: Duration = Duration::from_secs(20);
 /// This many turns in a row with the switch on and no suggestion is logged as a warning.
 const SILENT_RUN: u32 = 5;
 
