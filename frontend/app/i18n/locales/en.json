@@ -52,6 +52,7 @@
     "agentPicker.filters.none": "No agent is {{filters}}.",
     "agentPicker.filters.clear": "Clear filters",
     "agentPicker.filterBar.placeholder": "Filter",
+    "agentPicker.filterBar.ariaLabel": "Filter agents",
     "agentPicker.filterBar.sort": "Sort",
     "agentPicker.filterBar.sortBy": "Sort My Agents by",
     "agentPicker.filterBar.recent": "Recent",

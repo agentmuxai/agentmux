@@ -52,6 +52,7 @@ export const AgentPickerFilterBar = (props: AgentPickerFilterBarProps): JSX.Elem
                 onInput={props.onInput}
                 onClear={props.onClear}
                 placeholder={t("agentPicker.filterBar.placeholder")}
+                ariaLabel={t("agentPicker.filterBar.ariaLabel")}
                 testId="agent-picker-filter"
             />
             <label class="agent-picker-sort" data-testid="agent-picker-sort">

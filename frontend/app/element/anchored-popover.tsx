@@ -188,8 +188,17 @@ function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement 
         // Or to a question open inside it (ConfirmPanel): the innermost open thing, whose Escape cancels it alone.
         const asking = e.target instanceof Element ? e.target.closest("[data-takes-escape]") : null;
         if (asking && shell()?.contains(asking)) return;
-        // Or to a menu or submenu that `keepOpenOn` counts as inside: it closes on its own Escape, the panel stays.
-        if (e.target instanceof Node && props.keepOpenOn?.(e.target)) return;
+        // Or to a menu mounted apart that `keepOpenOn` names and that handles Escape itself (ui/Menu marks its body
+        // data-handles-escape): it closes itself and this panel stays. A target inside this panel's own body
+        // (FlyoutMenu's .menu body, for one) is this panel's to close, not another menu's.
+        if (
+            e.target instanceof Element &&
+            !shell()?.contains(e.target) &&
+            props.keepOpenOn?.(e.target) &&
+            e.target.closest("[data-handles-escape]")
+        ) {
+            return;
+        }
         e.stopPropagation();
         props.onDismiss?.("escape");
     };
