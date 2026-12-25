@@ -1,0 +1,142 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The card for a request that goes ahead on its own, measured in a real browser. It says "Starts in 0:22 unless you
+ * stop it", so Stop has to be on screen before any scrolling, and no button may cover the headline or the countdown.
+ *
+ * Compiles the real stylesheets and lays the card out as the pane's request stack does. Skips where there is no usable
+ * browser (layout-browser.ts findBrowser).
+ */
+
+import { join } from "node:path";
+import * as sass from "sass";
+import { beforeAll, describe, expect, it } from "vitest";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "../view/agent/components/layout-browser";
+
+const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
+
+const APP = join(__dirname, "..");
+const css = [
+    join(__dirname, "agent-notice-card.scss"),
+    join(APP, "view/agent/pane-requests/pane-requests.scss"),
+    join(APP, "element/ui/prompt-frame.scss"),
+    join(APP, "element/ui/ui.scss"),
+]
+    .map((f) => sass.compile(f, { loadPaths: [APP] }).css)
+    .join("\n");
+
+const TOKENS = `:root{
+  --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;--modal-bg-color:#1c1c1c;
+  --main-bg-color:#111;--hover-bg-color:#333;--error-text-color:#eb755d;--font-sans:Arial,sans-serif;--text-2xs:10px;
+  --text-xs:11px;--text-sm:12px;--text-base:13px;--text-md:14px;--font-weight-medium:500;--leading-tight:1.2;
+  --space-1:4px;--space-1-5:6px;--space-2:8px;--space-3:12px;--space-4:16px;--radius-sm:0;--radius-md:0;
+  --ui-font-size:12px;--ui-font-weight:500;--ui-pad-y:4px;--ui-pad-x:12px;--ui-gap:6px;--ui-height:26px;--ui-icon-size:12px;
+}
+body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
+/* The agent pane's own font is monospace and wraps far more than Arial. */
+.view,.view button{font-family:Consolas,'DejaVu Sans Mono','Liberation Mono',monospace;letter-spacing:.055em}
+.case{margin:0 0 8px;overflow:hidden}`;
+
+/** Pane sizes in px. `tall` is the narrow pane of the Linux look; `short` leaves the card about 130 px. */
+const CASES = [
+    { id: "narrow-tall", width: 237, height: 741 },
+    { id: "narrow-short", width: 237, height: 330 },
+    { id: "wide", width: 600, height: 741 },
+];
+
+const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
+
+function pane(id: string, width: number, height: number): string {
+    return `<div class="case" style="width:${width}px;height:${height}px"><div id="${id}" class="view" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
+<div style="flex:1 1 auto;min-height:0;background:#181818"></div>
+<div class="agent-request-stack"><div class="pane-request-dock">
+<section class="agent-notice-card" data-prompt-class="permit">
+<div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
+<h3 class="agent-notice-title">Korp wants to start Camper</h3>
+<p class="agent-notice-deadline">Starts in 0:22 unless you stop it</p>
+<div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
+<div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
+<div class="agent-notice-actions">${button("Stop it")}${button("Always allow starts by Korp")}${button("Start now")}</div>
+</section></div></div>
+<div style="flex:none;height:60px"></div></div></div>`;
+}
+
+const MEASURE = `
+// The share of an element's height that is inside every box that clips or scrolls it.
+const shown = (el) => {
+  const r = el.getBoundingClientRect();
+  let top = r.top, bottom = r.bottom;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflowY === 'visible') continue;
+    const b = p.getBoundingClientRect();
+    top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+  }
+  return Math.max(0, bottom - top) / r.height;
+};
+const over = (a, b) => {
+  const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+  return Math.max(0, Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top));
+};
+const result = {};
+for (const view of document.querySelectorAll('.view')) {
+  const q = (s) => view.querySelector(s);
+  const card = q('.agent-notice-card');
+  const buttons = [...card.querySelectorAll('button')];
+  const title = q('.agent-notice-title');
+  const deadline = q('.agent-notice-deadline');
+  result[view.id] = {
+    cardHeight: card.getBoundingClientRect().height,
+    title: shown(title),
+    deadline: shown(deadline),
+    body: shown(q('.agent-notice-body p')),
+    buttons: buttons.map(shown),
+    covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
+    pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
+  };
+}
+const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
+
+interface Measured {
+    cardHeight: number;
+    title: number;
+    deadline: number;
+    body: number;
+    buttons: number[];
+    covered: number;
+    pastRight: number;
+}
+
+let measured: Record<string, Measured> = {};
+
+beforeAll(async () => {
+    if (!BROWSER) return;
+    const html = CASES.map((c) => pane(c.id, c.width, c.height)).join("");
+    measured = await measureInBrowser<Record<string, Measured>>(
+        BROWSER,
+        `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
+        { width: 800, height: 2000 }
+    );
+}, 90_000);
+
+describe.skipIf(!BROWSER)("the notice card with a countdown", () => {
+    for (const c of CASES) {
+        it(`${c.id}: the headline, the countdown and Stop are on screen before any scrolling, uncovered`, () => {
+            const m = measured[c.id];
+            const seen = JSON.stringify(m);
+            expect(m.title, seen).toBeGreaterThan(0.99);
+            expect(m.deadline, seen).toBeGreaterThan(0.99);
+            // Enough of Stop to read and click: on the shortest card a few of its pixels can be under the edge,
+            // and how many depends on the platform's font.
+            expect(m.buttons[0], seen).toBeGreaterThan(0.75);
+            expect(m.covered, seen).toBeLessThanOrEqual(1);
+            expect(m.pastRight, seen).toBeLessThanOrEqual(1);
+        });
+    }
+
+    it("a tall narrow card shows what is being started as well as Stop", () => {
+        const m = measured["narrow-tall"];
+        expect(m.body, JSON.stringify(m)).toBeGreaterThan(0.3);
+    });
+});

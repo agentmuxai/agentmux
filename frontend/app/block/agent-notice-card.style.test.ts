@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** In a very narrow card (a narrow pane, or a high app zoom) the stacked buttons don't pin over the headline and text.
- *  Component tests don't load SCSS, so this compiles the real stylesheet. */
+/** In a very narrow card (a narrow pane, or a high app zoom) the buttons don't pin over the headline and text.
+ *  Component tests don't load SCSS, so this compiles the real stylesheet; where each button lands is measured in
+ *  agent-notice-card.layout.test.ts. */
 
 import { join } from "node:path";
 import * as sass from "sass";
@@ -11,11 +12,12 @@ import { describe, expect, it } from "vitest";
 const css = sass.compile(join(__dirname, "agent-notice-card.scss"), { loadPaths: [join(__dirname, "..", "..")] }).css;
 
 describe("the narrow notice card", () => {
-    it("lets its stacked buttons scroll with the card", () => {
+    it("pins nothing: the first button goes before the text, the others after it", () => {
         const narrow = css.slice(css.indexOf("@container (max-width: 280px)"));
-        const actions = narrow.match(/\.agent-notice-actions\s*\{([^}]*)\}/)?.[1] ?? "";
-        expect(actions).toMatch(/flex-direction:\s*column;/);
-        expect(actions).toMatch(/position:\s*static;/);
-        expect(actions).toMatch(/margin-bottom:\s*0;/);
+        const rule = (selector: string) => narrow.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+        expect(rule("\\.agent-notice-actions")).toMatch(/display:\s*contents;/);
+        expect(rule("\\.agent-notice-body")).toMatch(/order:\s*1;/);
+        expect(rule("\\.agent-notice-actions > button:not\\(:first-child\\)")).toMatch(/order:\s*2;/);
+        expect(narrow).not.toMatch(/position:\s*sticky/);
     });
 });
