@@ -700,6 +700,15 @@
     // In a narrower pane still, the second button goes below the first.
     flex-wrap: wrap;
     gap: var(--space-2);
+    min-width: 0;
+
+    // Narrower than a button's own words, they wrap inside it instead of running past the pane's edge.
+    > .ui-button {
+        max-width: 100%;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
 }
 
 .editor-lsp-banner-row {
