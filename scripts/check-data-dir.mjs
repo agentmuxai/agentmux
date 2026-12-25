@@ -11,8 +11,9 @@
 //   node scripts/check-data-dir.mjs --list     the names found and where
 //
 // The answers: `carried` (copied by migrations/carry_forward.rs, which must name it), `adopted`
-// (moved over by backend/old_versions.rs) or `left` (remade, temporary or a log, so losing it costs
-// nothing). `why` says which.
+// (moved over by backend/old_versions.rs), `kept` (a person's work: not copied, so backend/agent_folders.rs,
+// which must name it, keeps the old version that holds it) or `left` (remade, temporary or a log, so losing
+// it costs nothing). `why` says which.
 //
 // What is found: a `.join(…)` straight after the data folder (`get_mux_data_dir()`, `data_dir`,
 // `data_home`, `data_root`), with a string, a `format!` with a fixed start, or a constant. A name
@@ -26,7 +27,8 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "scripts/data-dir.json";
 const CARRY_RS = "crates/srv-core/src/migrations/carry_forward.rs";
-const ANSWERS = ["carried", "adopted", "left"];
+const KEEP_RS = "crates/srv-core/src/backend/agent_folders.rs";
+const ANSWERS = ["carried", "adopted", "kept", "left"];
 const JOIN =
     /(?:\b(?:get_mux_data_dir|get_data_dir)\(\)|\b(?:data_dir|data_home|data_root)\b(?:\(\))?)\s*\.join\(\s*(?:"([^"]+)"|&?format!\(\s*"([^"{]+)|&?((?:[a-z_]+::)*[A-Z][A-Z0-9_]+)\b)/g;
 const CONST = /\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"]*)"/g;
@@ -103,7 +105,7 @@ export function namesIn(files) {
 }
 
 /** What is wrong, as lines; none when every name has its answer. */
-export function problemsOf(found, entries, carrySource) {
+export function problemsOf(found, entries, carrySource, keepSource = "") {
     const problems = [];
     const listed = new Map();
     for (const e of entries) {
@@ -115,6 +117,9 @@ export function problemsOf(found, entries, carrySource) {
         listed.set(e.name, e);
         if (e.answer === "carried" && !carrySource.includes(`"${e.name}"`)) {
             problems.push(`"${e.name}" is listed as carried, and ${CARRY_RS} does not name it`);
+        }
+        if (e.answer === "kept" && !keepSource.includes(`"${e.name}"`)) {
+            problems.push(`"${e.name}" is listed as kept, and ${KEEP_RS} does not name it`);
         }
         if (!e.unseen && !found.has(e.name)) problems.push(`${MANIFEST}: nothing puts "${e.name}" under the data folder any more`);
     }
@@ -139,7 +144,8 @@ function main() {
         return;
     }
     const { entries } = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), "utf8"));
-    const problems = problemsOf(found, entries, fs.readFileSync(path.join(root, CARRY_RS), "utf8"));
+    const source = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+    const problems = problemsOf(found, entries, source(CARRY_RS), source(KEEP_RS));
     if (problems.length) {
         console.error(`ERROR: check-data-dir:\n  ${problems.join("\n  ")}`);
         process.exit(1);
