@@ -341,15 +341,16 @@ impl AcpController {
                         return;
                     }
                     inner.stdin_tx = None;
-                    inner.current_pid = None;
                     inner.option_switches.clear();
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
                     let (reservations, vertex_usage) = take_open_vertex_prompts(&mut inner);
+                    let refusal = super::refusal_check(&inner, reservations.len(), vertex_usage.as_ref());
+                    inner.current_pid = None;
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
-                    settle_vertex_reservations(reservations, vertex_usage);
+                    settle_vertex_reservations(reservations, vertex_usage, super::stopped_unanswered(refusal));
                     health_wait.set_active_turn(false);
                     settle_prompts(&block_id_wait, &outstanding_prompt_ids_wait, broker_wait.as_deref(), -1);
                 }
@@ -379,12 +380,13 @@ impl AcpController {
                         inner.agy_vertex = None;
                     }
                     let (reservations, vertex_usage) = take_open_vertex_prompts(&mut inner);
+                    let refusal = super::refusal_check(&inner, reservations.len(), vertex_usage.as_ref());
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     // A stop takes the kill channel; the harness can still end by itself before the kill reaches it.
                     let stop_asked = inner.kill_tx.is_none();
                     let in_container = inner.in_container;
                     drop(inner);
-                    settle_vertex_reservations(reservations, vertex_usage);
+                    settle_vertex_reservations(reservations, vertex_usage, super::stopped_unanswered(refusal));
 
                     let turn_was_active = health_wait.is_active_turn();
                     if turn_was_active && !stop_asked {
@@ -942,8 +944,15 @@ impl AcpStdoutReader {
                 // What the answer says the turn used, else what its last `usage_update` said.
                 let usage = vertex_turn_usage(json).or(last_usage);
                 let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
+                // A turn cancelled while the harness was still retrying a 429 was answered by no call either.
+                let cancelled = json.pointer("/result/stopReason").and_then(serde_json::Value::as_str) == Some("cancelled");
+                let refusal = cancelled.then(|| {
+                    let inner = self.inner_clone.lock().unwrap();
+                    super::refusal_check(&inner, inner.vertex_reservations.len() + 1, usage.as_ref())
+                });
+                let unanswered = super::stopped_unanswered(refusal.flatten());
                 // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
-                if release_vertex_booking(busy_refusal, usage.as_ref()) {
+                if release_vertex_booking(busy_refusal || unanswered, usage.as_ref()) {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
                     crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
@@ -1142,11 +1151,17 @@ fn take_open_vertex_prompts(inner: &mut AcpInner) -> (Vec<u64>, Option<crate::ba
 }
 
 /// The prompts that were open when the agent stopped are settled: the one that ran first with what its last `usage_update`
-/// said it had used, the others (queued, never sent) at their estimates.
-pub(super) fn settle_vertex_reservations(mut reservations: Vec<u64>, usage: Option<crate::backend::agy_vertex::usage::TurnUsage>) {
+/// said it had used, the others (queued, never sent) at their estimates. One that was `unanswered` (every call refused
+/// with a 429, `agy_vertex::refused`) is given back.
+pub(super) fn settle_vertex_reservations(mut reservations: Vec<u64>, usage: Option<crate::backend::agy_vertex::usage::TurnUsage>, unanswered: bool) {
     reservations.sort_unstable();
     for (index, reservation) in reservations.into_iter().enumerate() {
-        crate::backend::agy_vertex::spend::settle_prompt(reservation, if index == 0 { usage } else { None });
+        let usage = if index == 0 { usage } else { None };
+        if release_vertex_booking(unanswered, usage.as_ref()) {
+            crate::backend::agy_vertex::spend::release_prompt(reservation);
+        } else {
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
+        }
     }
 }
 

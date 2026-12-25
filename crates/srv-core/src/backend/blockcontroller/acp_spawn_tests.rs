@@ -1099,6 +1099,19 @@ fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_repor
 }
 
 #[test]
+fn a_stopped_turn_is_looked_up_in_the_harness_log_only_when_it_is_the_one_open_and_reported_nothing() {
+    let c = AcpController::new("tab".into(), "refused-block".into(), None, None, None, None);
+    let used = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    inner.current_pid = Some(77);
+    assert_eq!(refusal_check(&inner, 1, None), None, "not a Vertex launch: no log to read");
+    inner.agy_log_dir = Some(std::path::PathBuf::from("logs"));
+    assert_eq!(refusal_check(&inner, 1, None), Some((std::path::PathBuf::from("logs"), 77)));
+    assert_eq!(refusal_check(&inner, 1, Some(&used)), None, "a call was answered");
+    assert_eq!(refusal_check(&inner, 2, None), None, "the log can't say which of two was refused");
+}
+
+#[test]
 fn a_late_usage_update_after_an_answer_is_not_taken_for_the_next_turn() {
     let c = AcpController::new("tab".into(), "late-usage-block".into(), None, None, None, None);
     let late = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 500, cached_read_tokens: 0, cached_write_tokens: 0, output_tokens: 50 };
