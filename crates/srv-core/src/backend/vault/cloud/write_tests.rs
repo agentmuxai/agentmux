@@ -163,3 +163,23 @@ fn a_push_is_not_built_on_a_copy_the_mark_has_not_checked() {
     let add = [item(FIRST, &now, Content::Body(b"one"))];
     assert_eq!(changes(&SEED, &got.mark, &from, &add).err(), Some(NotBuilt::Failed));
 }
+
+#[test]
+fn a_change_older_than_what_the_copy_holds_is_not_written_over_it() {
+    let (older, held) = (version(1), version(2));
+    let got = founded(&[item(FIRST, &held, Content::Body(b"newer"))]);
+    let from = copy_of(&got.push);
+    let stale = [item(FIRST, &older, Content::Body(b"older"))];
+    assert!(changes(&SEED, &got.mark, &from, &stale).ok().is_none());
+}
+
+#[test]
+fn a_later_change_made_without_what_the_copy_holds_is_not_written_over_it() {
+    let (first, held, later) = (version(1), version(2), version(3));
+    let got = founded(&[item(FIRST, &held, Content::Body(b"theirs"))]);
+    let from = copy_of(&got.push);
+    for base in [None, Some(&first)] {
+        let apart = [Item { base, ..item(FIRST, &later, Content::Body(b"mine")) }];
+        assert!(changes(&SEED, &got.mark, &from, &apart).ok().is_none(), "{base:?}");
+    }
+}
