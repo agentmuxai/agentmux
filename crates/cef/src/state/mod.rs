@@ -497,7 +497,7 @@ pub struct AppState {
     /// HWND. Pruned to live labels each call to bound size.
     pub pane_clip_cache: Mutex<std::collections::HashMap<String, u64>>,
 
-    /// Linux/macOS only — OverlayControllers awaiting deferred destroy.
+    /// Linux/macOS only — OverlayControllers awaiting deferred destroy, each with its window (whose close waits).
     ///
     /// Calling `OverlayController::destroy()` synchronously on the same UI
     /// tick as `BrowserHost::close_browser(force=1)` races CEF/Chromium's
@@ -516,8 +516,6 @@ pub struct AppState {
     /// then drains this map and runs `destroy()` — by that point the
     /// Browser is fully torn down and Chromium has drained the queued
     /// tasks that referenced its View, so destroy can't race anything.
-    ///
-    /// Each with the window it is in: that window's close waits for it (`ui_tasks::close_after_panes`).
     pub pending_overlay_destroy:
         Mutex<std::collections::HashMap<String, (String, cef::OverlayController)>>,
 
