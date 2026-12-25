@@ -33,6 +33,12 @@ pub(super) fn with_turn_key<'a>(line: &'a str, turn: &str) -> Cow<'a, str> {
     }
 }
 
+/// Stores the lines of one turn under one key.
+pub(super) fn tagger() -> impl Fn(&str) -> String {
+    let key = new_turn_key();
+    move |line: &str| with_turn_key(line, &key).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

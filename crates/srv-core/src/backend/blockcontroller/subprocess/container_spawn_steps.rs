@@ -565,9 +565,7 @@ impl Turn {
         // Read stdout — accumulate bytes into lines.
         let mut line_buf = String::new();
         let mut stats = session_stats::SessionStatsAccumulator::new(block_id.clone());
-        // This exec is one turn: its Codex item lines are stored under one key.
-        let turn_key = crate::backend::blockcontroller::subprocess::codex_turn_key::new_turn_key();
-        let tagged = |line: &str| crate::backend::blockcontroller::subprocess::codex_turn_key::with_turn_key(line, &turn_key).into_owned();
+        let tagged = crate::backend::blockcontroller::subprocess::codex_turn_key::tagger(); // one exec is one turn
         let session_id_field = self.session_id_field.clone();
         let mut read = Read::default();
 
