@@ -273,7 +273,7 @@ pub(super) async fn verify_lan_signature(state: &AppState, req: &mut InjectionRe
 
 mod channel_v2; mod detached;
 mod flow_notes;
-mod forward_tiers;
+mod forward_tiers; mod person_send;
 pub(super) mod peer_hold;
 pub(crate) mod lan_signer;
 mod registration_flags;
@@ -518,6 +518,10 @@ pub(crate) async fn deliver(
         Err(answer) => return flow_notes::noted(state, &req, answer),
     };
     if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
+    // `name@handle` is another person's agent: it goes to that person's computer and nowhere else.
+    if auth_via != super::ReactiveAuthVia::LanKey && req.chat.is_none() {
+        if let Some((name, handle)) = person_send::address(&req.target_agent) { return Box::pin(person_send::send(state, caller_uid, &req, &mut replay, name, handle)).await; }
+    }
 
     // 1. Try local ReactiveHandler first (fast path — same instance).
     let resp = super::lan_watch::during("local delivery", super::cron::inject_here_following_runs(state, &req)).await;

@@ -1,0 +1,218 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A send to `name@handle` (`server/reactive/person_send.rs`), through `deliver` as a local agent's send goes: what reaches
+//! the other person's computer, and what is refused before anything leaves. The stand-in for that computer records every
+//! body it is sent.
+
+use std::sync::{Arc, Mutex};
+
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+use super::address;
+use crate::backend::lan::discovery::LanInstance;
+use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::tests::test_state;
+use crate::server::{AppState, ReactiveAuthVia};
+
+const INSTALL: &str = "aaaa-install-of-dana";
+
+struct Fixture {
+    state: AppState,
+    wan: Arc<WanIdentityStore>,
+    got: Arc<Mutex<Vec<serde_json::Value>>>,
+    port: u16,
+    _dir: tempfile::TempDir,
+    _peer: tokio_util::sync::DropGuard,
+}
+
+fn now() -> i64 {
+    agentmux_common::time::now_secs()
+}
+
+fn pairing(install: &str, relation: Relation, person: &str, nickname: &str) -> Pairing {
+    Pairing {
+        install_id: install.into(),
+        public_key: String::new(),
+        host_hint: "host-b".into(),
+        person_id: person.into(),
+        person_name: "Dana".into(),
+        nickname: nickname.into(),
+        relation,
+        made: Made::Code,
+        paired_at: now(),
+        last_seen_at: now(),
+        seal: String::new(),
+    }
+}
+
+fn define(state: &AppState, uid: &str, slug: &str) {
+    let mut def = crate::backend::storage::agents::test_agent_def(uid, slug, "claude", "agent", 1, "");
+    def.slug = slug.to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+}
+
+fn announced(port: u16) -> LanInstance {
+    serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "host-b", "version": "0.60.7", "address": "127.0.0.1", "port": port, "auth_key": "k",
+        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": INSTALL
+    }))
+    .unwrap()
+}
+
+/// This computer, with agents `korp` and `lark`, paired with Dana, who shares `willow` and `Zed Bot`; `korp` is shared
+/// with Dana. Dana's computer is on the network.
+async fn paired() -> Fixture {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    wan.instance_ensure("host-a").unwrap();
+    state.mstore.set_wan_identity(wan.clone());
+    define(&state, "uid-korp", "korp");
+    define(&state, "uid-lark", "lark");
+
+    wan.lan_pairing_put(&pairing(INSTALL, Relation::Other, "loc:dana", "dana")).unwrap();
+    wan.lan_shares_set("loc:dana", "agent", &["korp".to_string()], now()).unwrap();
+    let key = BASE64.encode([5u8; 32]);
+    wan.lan_person_agents_set(INSTALL, &[("willow".to_string(), key.clone()), ("Zed Bot".to_string(), key)], now()).unwrap();
+
+    let got: Arc<Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = got.clone();
+    let app = axum::Router::new().route(
+        "/agentmux/reactive/inject",
+        axum::routing::post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            seen.lock().unwrap().push(body.clone());
+            async move { axum::Json(serde_json::json!({ "success": true, "request_id": body["request_id"], "block_id": "theirs" })) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let token = tokio_util::sync::CancellationToken::new();
+    let child = token.clone();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).with_graceful_shutdown(async move { child.cancelled().await }).await;
+    });
+    state.lan_discovery.seed_peers_for_test(vec![announced(port)]);
+    Fixture { state, wan, got, port, _dir: dir, _peer: token.drop_guard() }
+}
+
+/// A send by the agent whose token is `uid`, as `name`.
+async fn send_as(f: &Fixture, uid: &str, name: &str, to: &str, change: impl FnOnce(&mut InjectionRequest)) -> serde_json::Value {
+    let mut req = InjectionRequest { target_agent: to.into(), source_agent: Some(name.into()), message: "hello".into(), ..Default::default() };
+    change(&mut req);
+    crate::server::reactive::deliver(&f.state, ReactiveAuthVia::FullAuthKey, uid, req).await
+}
+
+async fn send(f: &Fixture, to: &str) -> serde_json::Value {
+    send_as(f, "uid-korp", "korp", to, |_| {}).await
+}
+
+fn refusal(answer: &serde_json::Value) -> &str {
+    assert_eq!((answer["success"].as_bool(), answer["refused"].as_bool()), (Some(false), Some(true)), "{answer}");
+    answer["error"].as_str().unwrap()
+}
+
+fn nothing_left(f: &Fixture) {
+    assert!(f.got.lock().unwrap().is_empty(), "something was sent: {:?}", f.got.lock().unwrap());
+}
+
+#[test]
+fn only_a_name_and_a_handle_together_are_another_persons_agent() {
+    assert_eq!(address("willow@dana"), Some(("willow", "dana")));
+    for plain in ["willow", "@dana", "willow@", ""] {
+        assert_eq!(address(plain), None, "{plain:?}");
+    }
+}
+
+#[tokio::test]
+async fn it_goes_to_that_computer_addressed_by_the_bare_name_and_signed_for_it() {
+    let f = paired().await;
+    let answer = send(&f, "Willow@Dana").await;
+    assert_eq!(answer["success"], true, "{answer}");
+    let got = f.got.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    let body = &got[0];
+    assert_eq!((body["target_agent"].as_str(), body["source_agent"].as_str()), (Some("willow"), Some("korp")), "{body}");
+    // What the other computer checks: the sender's signature over the name it was sent, under the key shared with it.
+    let key = BASE64.decode(f.state.mstore.agent_lan_public_key_load("korp").unwrap().unwrap()).unwrap();
+    let text = |k: &str| body[k].as_str().unwrap_or_default();
+    assert!(agentmux_common::jekt_sign::verify_lan_jekt(&key, text("request_id"), "korp", "willow", body["ts_secs"].as_i64().unwrap(), "hello", text("lan_sig")), "{body}");
+    // This computer's id for the sender stays here.
+    assert!(body.get("source_uid").is_none() && body.get("lan_sig_v2").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_shared_under_a_display_name_is_reached_by_its_address() {
+    let f = paired().await;
+    for to in ["Zed-Bot@dana", "Zed Bot@dana"] {
+        let answer = send(&f, to).await;
+        assert_eq!(answer["success"], true, "{to}: {answer}");
+    }
+    assert!(f.got.lock().unwrap().iter().all(|b| b["target_agent"] == "Zed-Bot"));
+}
+
+#[tokio::test]
+async fn a_sender_that_is_not_shared_is_told_so_whatever_it_writes_to() {
+    let f = paired().await;
+    for to in ["willow@dana", "nobody@dana"] {
+        let answer = send_as(&f, "uid-lark", "lark", to, |_| {}).await;
+        assert_eq!(refusal(&answer), "lark isn't shared with dana; share it to message their agents. Nothing was sent.");
+    }
+    nothing_left(&f);
+}
+
+#[tokio::test]
+async fn an_agent_they_do_not_share_is_not_looked_for_anywhere_else() {
+    let f = paired().await;
+    // `lark` is an agent of this computer: the bare name is not fallen back to.
+    let answer = send(&f, "lark@dana").await;
+    assert_eq!(refusal(&answer), "dana isn't sharing an agent called lark with you. Nothing was sent.");
+    nothing_left(&f);
+}
+
+#[tokio::test]
+async fn a_handle_that_is_not_one_paired_person_is_refused() {
+    let f = paired().await;
+    assert!(refusal(&send(&f, "willow@pat").await).starts_with("nobody is paired with this computer as @pat"));
+    // A machine of my own is not a person.
+    f.wan.lan_pairing_put(&pairing("bbbb-mine", Relation::Own, "loc:me", "laptop")).unwrap();
+    assert!(refusal(&send(&f, "willow@laptop").await).starts_with("nobody is paired"));
+    // Two pairings that come to one handle: neither is guessed.
+    f.wan.lan_pairing_put(&pairing("cccc-first", Relation::Other, "loc:kim", "kim")).unwrap();
+    f.wan.lan_pairing_put(&pairing("cccc-second", Relation::Other, "loc:kim2", "kim")).unwrap();
+    assert!(refusal(&send(&f, "willow@kim-cccc").await).starts_with("two paired computers answer to @kim-cccc"));
+    nothing_left(&f);
+}
+
+#[tokio::test]
+async fn a_computer_that_is_off_the_network_is_said_and_the_message_is_not_kept() {
+    let f = paired().await;
+    f.state.lan_discovery.seed_peers_for_test(Vec::new());
+    let answer = send(&f, "willow@dana").await;
+    assert!(refusal(&answer).starts_with("dana's computer isn't on the network now"), "{answer}");
+    assert!(answer.get("held").is_none(), "{answer}");
+    f.state.lan_discovery.seed_peers_for_test(vec![announced(f.port)]);
+    nothing_left(&f);
+}
+
+#[tokio::test]
+async fn what_another_persons_computer_does_not_take_is_refused_here() {
+    let f = paired().await;
+    let urgent = send_as(&f, "uid-korp", "korp", "willow@dana", |r| r.priority = Some("urgent".into())).await;
+    assert!(refusal(&urgent).contains("without urgent"), "{urgent}");
+    // Without this computer's token for the sender, nothing can be signed as it.
+    let unsigned = send_as(&f, "", "korp", "willow@dana", |_| {}).await;
+    assert!(refusal(&unsigned).contains("could not sign"), "{unsigned}");
+    nothing_left(&f);
+}
+
+#[tokio::test]
+async fn a_request_that_came_over_the_network_is_never_passed_on_to_a_person() {
+    let f = paired().await;
+    let req = InjectionRequest { target_agent: "willow@dana".into(), source_agent: Some("korp".into()), message: "hello".into(), ..Default::default() };
+    let answer = crate::server::reactive::deliver(&f.state, ReactiveAuthVia::LanKey, "", req).await;
+    assert_ne!(answer["success"], true, "{answer}");
+    nothing_left(&f);
+}

@@ -160,7 +160,9 @@ async fn person_target_refusal(state: &AppState, base_url: &str, target: &str) -
     if classify::classify(state, &id).await.state != PeerState::PairedPerson {
         return None;
     }
-    let shared = wan.lan_person_agents_list(&pairing.install_id).unwrap_or_default().iter().any(|(name, _)| name.eq_ignore_ascii_case(target.trim()));
+    // By the name it was shared under, or the name it is addressed by (`Zed Bot` is addressed as `Zed-Bot`).
+    let named = |name: &str| name.eq_ignore_ascii_case(target.trim()) || agentmux_common::slug::agent_route_name(name).eq_ignore_ascii_case(target.trim());
+    let shared = wan.lan_person_agents_list(&pairing.install_id).unwrap_or_default().iter().any(|(name, _)| named(name));
     (!shared).then(|| "that agent is not shared with you".to_string())
 }
 
