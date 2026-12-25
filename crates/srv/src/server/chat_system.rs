@@ -206,7 +206,7 @@ pub(crate) fn post(state: &AppState, me: &ChatPrincipal, conversation: &str, rep
     let text = crate::server::coord_channel_handlers::clean_text(body).ok_or_else(|| ChatError::Invalid("nothing to post".to_string()))?;
     // The person's words are refused rather than cut: they keep the message and can shorten it.
     if let Some(over) = crate::server::coord_channel_handlers::cut_by_limits(body) {
-        return Err(ChatError::Invalid(format!("not posted: {over}")));
+        return Err(ChatError::Invalid(over));
     }
     if let Some(word) = post_refusal_reason(&text) {
         return Err(ChatError::Invalid(format!(

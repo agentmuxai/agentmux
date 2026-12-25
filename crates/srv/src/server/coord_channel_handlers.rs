@@ -112,7 +112,8 @@ pub(crate) fn cut_by_limits(s: &str) -> Option<String> {
         .collect();
     let chars = lines.join("\n").chars().count();
     (lines.len() > MAX_LINES || chars > MAX_TEXT).then(|| {
-        format!("a channel post holds {MAX_LINES} lines and {MAX_TEXT} characters, and this has {} lines and {chars} characters. Shorten it, or send it in parts.", lines.len())
+        let lines = if lines.len() == 1 { "1 line".to_string() } else { format!("{} lines", lines.len()) };
+        format!("a channel post holds {MAX_LINES} lines and {MAX_TEXT} characters, and this has {lines} and {chars} characters. Shorten it, or send it in parts.")
     })
 }
 
