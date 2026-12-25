@@ -50,7 +50,7 @@ type DiagnosticsHandler = (params: LspPublishDiagnosticsParams) => void;
 
 /** The documents open on each server, shared by the panes that use it: the server knows one document per address, so it
  *  is opened by the first pane, closed by the last, and its version only rises. */
-const openDocuments = new Map<string, { panes: number; version: number }>();
+const openDocuments = new Map<string, { panes: number; version: number; reported?: LspPublishDiagnosticsParams }>();
 
 /** Test hook: forget the open documents, as a new page does. */
 export const resetOpenDocumentsForTests = (): void => openDocuments.clear();
@@ -204,6 +204,9 @@ export class LspClient {
     /** Wire a callback for publishDiagnostics. */
     onDiagnostics(handler: DiagnosticsHandler): () => void {
         this.diagnosticsHandler = handler;
+        // What the server already reported for the file, for another pane: shown now, not at its next report.
+        const reported = this.held ? openDocuments.get(this.held)?.reported : undefined;
+        if (reported) handler(reported);
         return () => {
             if (this.diagnosticsHandler === handler) this.diagnosticsHandler = null;
         };
@@ -358,8 +361,10 @@ export class LspClient {
         }
         if (method === "textDocument/publishDiagnostics") {
             const p = params as LspPublishDiagnosticsParams;
-            if (this.diagnosticsHandler && sameFileUri(p?.uri, this.openedFileUri)) {
-                this.diagnosticsHandler(p);
+            if (sameFileUri(p?.uri, this.openedFileUri)) {
+                const doc = this.held ? openDocuments.get(this.held) : undefined;
+                if (doc) doc.reported = p;
+                this.diagnosticsHandler?.(p);
             }
             return;
         }

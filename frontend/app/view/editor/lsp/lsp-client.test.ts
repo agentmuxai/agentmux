@@ -422,6 +422,19 @@ describe("one file open in two panes of one server", () => {
         expect(methods().at(-1)).toBe("didClose");
     });
 
+    it("shows a pane that joins the errors the server already reported for the file, at once", async () => {
+        aServer();
+        const first = await aReadyClient();
+        await first.didOpen("/proj/src/shared.ts", "a", "typescript");
+        const published = { uri: "file:///proj/src/shared.ts", diagnostics: [{ message: "nope" }] };
+        hear({ server_id: "srv-1", message: { jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: published } });
+        const second = await aReadyClient();
+        await second.didOpen("/proj/src/shared.ts", "a", "typescript");
+        const seen: unknown[] = [];
+        second.onDiagnostics((params) => seen.push(params));
+        expect(seen).toEqual([published]);
+    });
+
     it.each([SERVER_EXITED_NOTICE, NOT_ON_HOST_NOTICE])("opens the document anew on the server that follows one gone with %s", async (method) => {
         aServer();
         const first = await aReadyClient();
