@@ -5627,7 +5627,7 @@
     "lowDisk.freeOn": "{{free}} free on {{label}}, {{percent}}% of {{total}}.",
     "lowDisk.whyCritical": "When the volume is full, saving files fails and so do AgentMux's own saves, agents' included.",
     "lowDisk.whyWarn": "On a nearly full volume, saves slow down and can start to fail.",
-    "lowDisk.how": "Delete files you no longer need. If this workspace runs in AgentMux Cloud, you can make the data volume bigger on its card in the Cloud Console.",
+    "lowDisk.how": "Delete files you no longer need.",
     "lowDisk.space": "Agents' history is kept on this volume; the History pane shows how much space it takes.",
     "maintenanceRows.getVersion": "Get v{{version}}",
     "maintenanceRows.updateInStore": "Update in the Store",
