@@ -34,6 +34,10 @@ export const IN_FLIGHT_TEXT_BUDGET = 512 * 1024;
 /** How often a pass runs while the pane is over its text budget. */
 export const BUDGET_PASS_MS = 10_000;
 
+/** Reads one line of the pane's output, from generation `gen` only. */
+const outputLineReader = (blockId: string) => (offset: number, gen: string) =>
+    RpcApi.BlockfileReadRangeCommand(TabRpcClient, { block_id: blockId, filename: "output", offset, limit: 1, expect_gen: gen }, { timeout: 15_000 });
+
 export function useLiveFeedRollOff(opts: {
     blockId: string;
     paneModel: AgentPaneModel;
@@ -279,9 +283,7 @@ export function useLiveFeedRollOff(opts: {
 
     /** Reads an unloaded tool result back from its transcript line (§3.4). */
     const loadToolResult: ToolResultLoader = async (node) => {
-        const result = await readToolResult(node, outputFormat(), (offset) =>
-            RpcApi.BlockfileReadRangeCommand(TabRpcClient, { block_id: opts.blockId, filename: "output", offset, limit: 1 }, { timeout: 15_000 }),
-        );
+        const result = await readToolResult(node, outputFormat(), outputLineReader(opts.blockId));
         if (!result) return false;
         paneModel.dispatchDoc({ type: "ResultLoaded", nodeId: node.id, result });
         return true;
