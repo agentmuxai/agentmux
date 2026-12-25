@@ -123,6 +123,7 @@ mod tests {
             "ssh_approval_decide",
             "ssh_approval_pending",
             "widget_approval",
+            "pack_approval_decide",
             "browser_bypass",
             "get_ipc_token",
             "",

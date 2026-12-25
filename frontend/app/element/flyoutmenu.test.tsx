@@ -93,6 +93,30 @@ describe("FlyoutMenu", () => {
         expect(menuOpen()).toBe(false);
     });
 
+    it("closes on Escape from inside the open menu", () => {
+        render(() => (
+            <FlyoutMenu items={[{ label: "Plain" }]}>
+                <button type="button">Open menu</button>
+            </FlyoutMenu>
+        ));
+        open();
+        fireEvent.keyDown(screen.getByText("Plain"), { key: "Escape" });
+        expect(menuOpen()).toBe(false);
+    });
+
+    it("closes on Escape from inside an open submenu", async () => {
+        render(() => (
+            <FlyoutMenu items={[{ label: "Parent", subItems: [{ label: "Child" }] }]}>
+                <button type="button">Open menu</button>
+            </FlyoutMenu>
+        ));
+        open();
+        fireEvent.mouseEnter(screen.getByText("Parent").closest(".menu-item")!);
+        const child = await screen.findByText("Child");
+        fireEvent.keyDown(child, { key: "Escape" });
+        expect(menuOpen()).toBe(false);
+    });
+
     it("moves a getter-based checkmark without remounting the row", () => {
         const [picked, setPicked] = createSignal("a");
         const items = ["a", "b"].map((id) => ({

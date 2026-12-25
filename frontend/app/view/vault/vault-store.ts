@@ -755,6 +755,8 @@ export const updateVault = (id: string, name: string, agents?: VaultAgents) => c
 export const shareLan = (id: string) => call<unknown>("share_lan", { id });
 /** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
 export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
+/** How many entries a shared Vault has and how many would stay here if this computer stopped now; nothing changes. */
+export const stopPreview = (id: string) => call<{ entries: number; stay: number }>("sync_stop_preview", { id });
 
 /** The person allows a machine that asked to join the shared Vault `id`. */
 export const allowJoin = (id: string, machine: string) => call<unknown>("sync_join_allow", { id, machine });
@@ -762,8 +764,14 @@ export const allowJoin = (id: string, machine: string) => call<unknown>("sync_jo
 export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
 /** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
 export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
+/** Keeps a machine whose removal didn't go through and nobody can sign again, so what waited is shared. */
+export const keepMachine = (id: string, machine: string) => call<unknown>("sync_keep_machine", { id, machine });
+/** The person's answer to which computers leave a Vault the computers disagree about. */
+export const answerQuestion = (id: string, asked: string[], out: string[]) => call<unknown>("sync_answer", { id, asked, out });
 /** A machine that was removed from a shared Vault asks to join it again: a person on a machine that is in it allows it. */
 export const askRejoin = (id: string) => call<unknown>("sync_rejoin", { id });
+/** The answer for an entry only this computer still has: kept, the others get it again; deleted, it goes here. */
+export const answerOnlyHere = (id: string, entry: string, keep: boolean) => call<unknown>("sync_only_here", { id, entry, keep });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */

@@ -327,9 +327,16 @@ fn audit_shot_json(file: &str) -> Result<Value, String> {
     Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
 }
 
+/// A list of ids in a host op's body.
+fn ids_arg(body: &Value, key: &str) -> Vec<String> {
+    body.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
 /// The person turns a Vault on for their other machines on this network (`share_lan`), or stops this machine taking part in one
 /// (`stop_sync`: a Vault that arrived loses its copy here), or takes another machine out of one (`sync_remove_machine`: a new key it is never
-/// given, and the entries it could read). The person's own act, never an agent's.
+/// given, and the entries it could read), or keeps one whose removal did not go through and cannot be signed again
+/// (`sync_keep_machine`), or answers which computers leave a Vault they disagree about (`sync_answer`). The person's own act,
+/// never an agent's.
 fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let vault_id = text_arg(body, "id");
     let vault_id = vault_id.as_str();
@@ -341,6 +348,25 @@ fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), Str
     if op == "sync_rejoin" {
         super::remote_ops::vault_share::ask_rejoin(state, vault_id)?;
         return Ok((json!({}), true));
+    }
+    // A machine back after a long time away: its person keeps or deletes an entry only it still has.
+    if op == "sync_only_here" {
+        let keep = body.get("keep").and_then(Value::as_bool).ok_or("say whether to keep the entry")?;
+        super::remote_ops::vault_share::answer_only_here(state, vault_id, &text_arg(body, "entry"), keep)?;
+        return Ok((json!({}), true));
+    }
+    // The computers disagree about which of them are in the Vault: the person says which leave.
+    if op == "sync_answer" {
+        super::remote_ops::vault_share::answer_question(state, vault_id, &ids_arg(body, "asked"), &ids_arg(body, "out"))?;
+        return Ok((json!({}), true));
+    }
+    if op == "sync_stop_preview" {
+        let (entries, stay) = super::remote_ops::vault_share::stop_preview(state, vault_id)?;
+        return Ok((json!({ "entries": entries, "stay": stay }), false));
+    }
+    if op == "sync_keep_machine" {
+        let name = super::remote_ops::vault_share::keep_machine(state, vault_id, &text_arg(body, "machine"))?;
+        return Ok((json!({ "machine": name }), true));
     }
     if op == "sync_remove_machine" {
         let done = super::remote_ops::vault_share::remove_machine(state, vault_id, &text_arg(body, "machine"))?;
@@ -379,7 +405,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::vaults::move_entry(store, &s("id"), &s("vault_id"))?;
             Ok((json!({}), true))
         }
-        "share_lan" | "stop_sync" | "sync_remove_machine" | "sync_rejoin" => lan_op(state, op, &body),
+        "share_lan" | "stop_sync" | "sync_remove_machine" | "sync_keep_machine" | "sync_answer" | "sync_rejoin" | "sync_only_here" | "sync_stop_preview" => lan_op(state, op, &body),
         "sync_join_allow" => join_op(state, &s("id"), &s("machine")),
         // The person shares a login with an agent's own browser profile, or stops (spec section 5). The agent is
         // named by its permanent uid, `*` for every agent.
@@ -540,7 +566,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_rejoin" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_keep_machine" | "sync_answer" | "sync_rejoin" | "sync_only_here" | "sync_stop_preview" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
