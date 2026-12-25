@@ -10,7 +10,9 @@
 //! can neither click nor forge. A send is checked twice: the draft is read and shown, and read
 //! again after the yes, and a draft that changed in between is not sent.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -71,7 +73,10 @@ pub async fn gmail_write<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets, A: Approv
         Ok(_) => write_with(deps, approver, &access, def, action, args, now).await,
         Err(e) => Err(e.clone()),
     };
-    log_call(deps, &access, def, Service::Gmail, action, ids, &result, now);
+    // A refused update is answered as a result, so the draft's text in it is marked untrusted like
+    // any mail; the log has it as refused, without that text.
+    let refused = result.as_ref().ok().and_then(|r| r["refused"].as_str()).map(|why| Err(why.to_string()));
+    log_call(deps, &access, def, Service::Gmail, action, ids, refused.as_ref().unwrap_or(&result), now);
     drop(asking);
     result.map(|r| json!({ "account": access.email(), "result": r }))
 }
@@ -116,12 +121,23 @@ async fn write_with<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets, A: Approver>(
             let reply = match thread {
                 Some(t) => {
                     let headers = send(deps, access, &write::reply_fetch_plan(t)?).await?.body;
-                    Some(write::reply_of(&headers).ok_or("that thread's last message has no Message-ID to reply to")?)
+                    if write::only_drafts(&headers) {
+                        None
+                    } else {
+                        Some(write::reply_of(&headers).ok_or("that thread's last message has no Message-ID to reply to")?)
+                    }
                 }
                 None => None,
             };
             let req = write::draft_plan(action, args, reply.as_ref())?;
+            if action == "update_draft" {
+                if let Some(refusal) = refuse_changed_draft(deps, access, def, args).await? {
+                    return Ok(refusal);
+                }
+            }
             let reply = send(deps, access, &req).await?;
+            let key = seen_key(deps, access, def, gmail::s(&reply.body, "/id"));
+            remember_draft(key, gmail::s(&reply.body, "/message/id"));
             Ok(shape_draft(&reply.body))
         }
         "label_thread" => {
@@ -170,10 +186,69 @@ fn shape_draft(body: &Value) -> Value {
     })
 }
 
+/// Store, account, agent and draft.
+type SeenKey = (usize, String, String, String);
+
+/// The most drafts whose stored message is remembered; past it they are forgotten together.
+const DRAFTS_REMEMBERED: usize = 1000;
+
+/// The stored message each agent last wrote for a draft. Kept while srv runs: a
+/// draft that isn't here counts as changed.
+fn drafts_seen() -> MutexGuard<'static, HashMap<SeenKey, String>> {
+    static SEEN: OnceLock<Mutex<HashMap<SeenKey, String>>> = OnceLock::new();
+    SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn seen_key(deps: &CallDeps<'_, impl GoogleHttp, impl OAuthHttp, impl TokenSecrets>, access: &Access, def: &AgentDefinition, draft_id: &str) -> SeenKey {
+    (Arc::as_ptr(deps.identity_store) as usize, access.account.id.clone(), def.id.clone(), draft_id.to_string())
+}
+
+fn remember_draft(key: SeenKey, message_id: &str) {
+    if key.3.is_empty() || message_id.is_empty() {
+        return;
+    }
+    let mut seen = drafts_seen();
+    if seen.len() >= DRAFTS_REMEMBERED && !seen.contains_key(&key) {
+        seen.clear();
+    }
+    seen.insert(key, message_id.to_string());
+}
+
+const HAS_FILES: &str = "not updated: the draft has files or pictures in it, which update_draft would remove. Ask the person to make the change, or write a new draft with create_draft";
+const CHANGED: &str = "not updated: the draft is not as you last wrote it (the person may have edited it). What it holds is below: put their changes (recipients, subject and text) into yours, then call update_draft again with this draft_version";
+
+/// `update_draft` replaces the whole draft, so it goes ahead only on a draft with no files that is still
+/// what this agent last wrote, or whose `draft_version` it sends back from a refusal: the same call sent
+/// again must not pass. Otherwise: why not, with the draft as it is.
+/// Gmail has no conditional write, so a save between this read and that one is still lost.
+async fn refuse_changed_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets>(
+    deps: &CallDeps<'_, G, O, S>,
+    access: &Access,
+    def: &AgentDefinition,
+    args: &GmailArgs,
+) -> Result<Option<Value>, String> {
+    let view = read_draft(deps, access, &write::draft_fetch_plan(args)?).await?;
+    let key = seen_key(deps, access, def, &view.id);
+    let shown = args.draft_version.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let why = if !view.attachments.is_empty() {
+        HAS_FILES
+    } else if shown == Some(view.message_id()) || drafts_seen().get(&key).is_some_and(|m| m == view.message_id()) {
+        return Ok(None);
+    } else {
+        CHANGED
+    };
+    Ok(Some(json!({
+        "updated": false,
+        "refused": why,
+        "draft_id": view.id,
+        "draft_version": view.message_id(),
+        "now": { "to": view.to, "cc": view.cc, "bcc": view.bcc, "subject": view.subject, "body": view.body, "html_version": view.html, "attachments": view.attachments },
+    })))
+}
+
 /// Questions in flight, per account and agent: a call is logged only when it ends, so calls made at
 /// once would all pass the limits before any was counted.
-fn in_flight() -> std::sync::MutexGuard<'static, std::collections::HashMap<(usize, String, String), usize>> {
-    use std::sync::{Mutex, OnceLock};
+fn in_flight() -> MutexGuard<'static, std::collections::HashMap<(usize, String, String), usize>> {
     static PENDING: OnceLock<Mutex<std::collections::HashMap<(usize, String, String), usize>>> = OnceLock::new();
     PENDING.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -203,7 +278,7 @@ impl Drop for Asking {
 fn reserve(deps: &CallDeps<'_, impl GoogleHttp, impl OAuthHttp, impl TokenSecrets>, access: &Access, def: &AgentDefinition, now: DateTime<Utc>, send: bool) -> Result<Asking, String> {
     let ms = now.timestamp_millis();
     // Per store as well as account and agent: one store in srv, one per test.
-    let key = (std::sync::Arc::as_ptr(deps.identity_store) as usize, access.account.id.clone(), def.id.clone());
+    let key = (Arc::as_ptr(deps.identity_store) as usize, access.account.id.clone(), def.id.clone());
     let mut pending = in_flight();
     let count = |actions: &[&str], since: i64, which: CallsCounted| {
         deps.identity_store.google_calls_count(&access.account.id, &def.id, "gmail", actions, since, which).map_err(|e| format!("store: {e}"))
@@ -295,7 +370,7 @@ async fn read_draft<G: GoogleHttp, O: OAuthHttp, S: TokenSecrets>(
     load_external_text(deps.google, &token, &mut thread).await;
     draft["message"] = thread["messages"][0].clone();
     if gmail::has_unloaded_text(draft.pointer("/message/payload").unwrap_or(&Value::Null)) {
-        return Err("part of this draft's text is too large to show the person, so it was not sent: send a shorter mail".to_string());
+        return Err("part of this draft's text is too large to show the person, so it was neither sent nor changed: write a shorter mail".to_string());
     }
     Ok(DraftView::of(&draft))
 }

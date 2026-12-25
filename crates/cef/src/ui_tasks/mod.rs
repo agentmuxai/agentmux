@@ -34,6 +34,7 @@ mod linux_activate;
 #[cfg(not(target_os = "windows"))]
 mod window_maximized;
 mod drag;
+mod drain_floaters;
 mod pool;
 #[allow(dead_code)]
 pub(crate) mod floater_focus;

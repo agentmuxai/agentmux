@@ -1086,10 +1086,11 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
-/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+/** Tell the host which srv window this page is, start saying how many unsaved files it holds, and answer a closing window that asks about them. */
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {
