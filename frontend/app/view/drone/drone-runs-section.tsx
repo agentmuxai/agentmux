@@ -201,6 +201,12 @@ function waitsForAgent(row: RunRow): boolean {
     return row.result === "pending" && row.ended_at_ms == null && row.reason === "target_stopped";
 }
 
+/** A Message step that ended with its message kept for later (srv: executor/blocks/message.rs): nothing was delivered. */
+function heldMessage(output: unknown): boolean {
+    const out = output as { delivered?: unknown; held?: unknown } | null | undefined;
+    return out?.held === true && out.delivered === false;
+}
+
 function tookText(row: RunRow): string {
     if (row.ended_at_ms != null) return fmtTook(row, row.ended_at_ms);
     if (waitsForAnswer(row)) return t("drone.runs.waitingForAnswer");
@@ -315,15 +321,21 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                         {([blockId, st]) => {
                             // The try that found no agent isn't a failed step while the run still waits.
                             const unsent = () => st.status === "error" && waitsForAgent(row());
-                            const status = () => (unsent() ? "waiting" : st.status);
+                            const held = () => st.status === "done" && heldMessage(st.output);
+                            const status = () => (unsent() || held() ? "waiting" : st.status);
+                            const text = () => {
+                                if (unsent()) return t("drone.runs.notSentYet");
+                                if (held()) return t("drone.runs.heldForAgent");
+                                return st.error || stepText(st.output);
+                            };
                             return (
                                 <div class="drone-runs-step">
                                     <span class="drone-runs-step-id">{blockId}</span>
                                     <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
                                         <OutcomeGlyph result={status()} animateKey={`step:${row().id}:${blockId}:${status()}`} />
-                                        {status()}
+                                        {held() ? "held" : status()}
                                     </Pill>
-                                    <span class="drone-runs-step-text">{unsent() ? t("drone.runs.notSentYet") : st.error || stepText(st.output)}</span>
+                                    <span class="drone-runs-step-text">{text()}</span>
                                 </div>
                             );
                         }}

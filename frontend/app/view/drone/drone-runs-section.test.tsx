@@ -90,6 +90,20 @@ describe("a run's details", () => {
         expect(text).not.toContain("Waiting for the agent");
     });
 
+    it("say a held message was not delivered, and a delivered one is done", () => {
+        const held = { delivered: false, held: true, held_reason: "not_running", to: "x", id: "m1" };
+        const sent = { delivered: true, held: false, to: "y", id: "m2" };
+        shown.steps = { block_states: { kept: { status: "done", output: held }, sent: { status: "done", output: sent } } };
+        detailOf({ result: "done", ended_at_ms: 2_000 });
+        const [kept, delivered] = [...document.querySelectorAll(".drone-runs-step")].map((s) => s.textContent);
+        expect(kept).toContain("Not delivered when this run ended. It is held for the agent for up to 24 hours.");
+        expect(kept).toContain("held");
+        expect(kept).not.toContain("done");
+        expect(kept).not.toContain("held_reason");
+        expect(delivered).toContain("done");
+        expect(delivered).toContain(JSON.stringify(sent));
+    });
+
     it("offer the person the answers on a run that stopped mid-step", () => {
         const text = detailOf({ drone_run_id: "dr1", links: { needs_answer: { since: 1, asked: 1 } } });
         expect(text).toContain("Run the step again");
