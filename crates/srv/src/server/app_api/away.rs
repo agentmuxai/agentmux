@@ -261,7 +261,11 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     // Kept before the code is shown: a browser is admitted only on a pairing id this computer made.
     let now = agentmux_common::time::now_ms();
     // It also ends every earlier pairing the person has not confirmed: only the newest can be compared and confirmed.
-    let earlier = state.mstore.away_offer_start(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?.unwrap_or_default();
+    let started = state.mstore.away_offer_start(&made.pairing_id, &nonce, now).map_err(|e| format!("away.offer: {e}"))?;
+    let Some(earlier) = started else {
+        tracing::warn!("away: AgentMux Cloud answered an offer with a pairing id already used here; it is refused");
+        return Err("UNAVAILABLE: AgentMux Cloud did not make a new code; try again".to_string());
+    };
     tell_ended(state, earlier);
     // The nonces of codes nobody claimed in time go.
     let _ = state.mstore.away_commit_sweep(now - COMMIT_KEEP_MS);
@@ -499,6 +503,9 @@ async fn tell_confirmed(state: &AppState, mine: &str, listed: &[RelayPairing]) {
 /// The person compared the check codes and says they match. `typed` is the code the panel showed; it is worked out again from what
 /// the cloud reports now (the key the browser holds is the one the code names), so a key that changed since is refused.
 async fn confirm(state: &AppState, pairing_id: &str, typed: &str) -> Result<(), String> {
+    if !away_allowed(state) {
+        return Err(OFF.to_string());
+    }
     let computer = computer_id()?;
     if !state.mstore.away_offer_live(pairing_id).unwrap_or(false) {
         return Err("NOT_FOUND: that browser was not paired from this computer, or was disconnected".to_string());

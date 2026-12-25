@@ -36,13 +36,16 @@ impl Store {
     pub fn away_offer_start(&self, pairing_id: &str, nonce: &[u8], now_ms: i64) -> Result<Option<Vec<String>>, StoreError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
+        let known: i64 = tx.query_row("SELECT COUNT(*) FROM db_away_offers WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
+        if known > 0 {
+            return Ok(None);
+        }
         let earlier: Vec<String> = {
             let mut stmt = tx.prepare(
-                "SELECT pairing_id FROM db_away_offers WHERE pairing_id <> ?1
-                 AND pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)
+                "SELECT pairing_id FROM db_away_offers WHERE pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)
                  AND pairing_id NOT IN (SELECT pairing_id FROM db_away_compared)",
             )?;
-            let rows = stmt.query_map(params![pairing_id], |row| row.get(0))?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
             let ids = rows.collect::<Result<Vec<String>, rusqlite::Error>>()?;
             ids
         };
@@ -50,9 +53,9 @@ impl Store {
             tx.execute("INSERT OR IGNORE INTO db_away_ended (pairing_id, ended_ms) VALUES (?1, ?2)", params![id, now_ms])?;
             tx.execute("DELETE FROM db_away_commit WHERE pairing_id = ?1", params![id])?;
         }
-        tx.execute("INSERT OR IGNORE INTO db_away_offers (pairing_id, created_ms) VALUES (?1, ?2)", params![pairing_id, now_ms])?;
+        tx.execute("INSERT INTO db_away_offers (pairing_id, created_ms) VALUES (?1, ?2)", params![pairing_id, now_ms])?;
         tx.execute(
-            "INSERT OR IGNORE INTO db_away_commit (pairing_id, nonce, created_ms) VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO db_away_commit (pairing_id, nonce, created_ms) VALUES (?1, ?2, ?3)",
             params![pairing_id, nonce, now_ms],
         )?;
         tx.commit()?;
