@@ -130,7 +130,7 @@ impl ShellSessionRegistry {
     }
 
     /// Makes a shell known, as running, before its runner is scheduled: `shell.create` answers with the id at once,
-    /// and a status asked right after must not read as ended. [`Self::register_full`] replaces this with the live one.
+    /// and a status asked right after must not read as ended. The runner's `register_started` puts the live status in.
     pub fn reserve(&self, shell_id: &str, block_id: &str, cmd: &str, title: &str) {
         let status = ShellStatusInfo {
             running: true,
@@ -328,16 +328,10 @@ impl ShellSessionRegistry {
     /// distinguishing "genuinely unknown" from "known, and not running."
     ///
     /// Needed by the `shellstatus` RPC command (unlike the MCP tool above,
-    /// which is fine collapsing "unknown" into "not running"): `register_full`
-    /// only runs after the runner task spawns the child process, but
-    /// `shell_node_create` is published to the frontend BEFORE that task is
-    /// even scheduled (`handle_shell_create` in server/mod.rs). A caller that
-    /// checks status immediately after seeing `shell_node_create` can race
-    /// ahead of registration — reagent P1 on PR #2770: collapsing that race
-    /// window into `running: false` was indistinguishable from a genuinely
-    /// already-exited shell, so a fast, still-registering, genuinely LIVE
-    /// shell (e.g. a real `task dev`) could be shown as failed in the
-    /// Activity Dock for its entire run.
+    /// which is fine collapsing "unknown" into "not running"):
+    /// `shell_node_create` reaches the frontend just before `create_shell`
+    /// reserves the id, and a status asked in between must not read as ended,
+    /// or a live shell shows as failed for its whole run (PR #2770).
     pub fn get_status_if_known(&self, shell_id: &str) -> Option<ShellStatusInfo> {
         self.status_map.lock().get(shell_id).map(|arc| arc.lock().clone())
     }
