@@ -327,6 +327,23 @@ async fn archiving_nothing_answers_an_empty_zone_and_no_time_and_a_fresh_agent_h
     assert!(listed.is_empty());
 }
 
+/// Start a new session archives the agent's conversation: an open from My Agents, or by another agent, resumed it all the same.
+#[tokio::test]
+async fn an_archived_conversation_is_not_resumed_by_the_next_open() {
+    let (state, id, slug) = zone_agent("ended");
+    let ran = crate::backend::storage::InstanceUpdate { session_id: Some("sess-old".to_string()), ..Default::default() };
+    state.mstore.instance_update_partial(&id, &ran).unwrap();
+    let next = || crate::server::app_api::agent_open::newest_session(&state.mstore, &id);
+    let archive = CommandAgentSessionArchiveData { definition_id: id.clone() };
+
+    zone::archive(&state.filestore, &state.mstore, &as_agent("someone-else"), &archive).unwrap_err();
+    assert_eq!(next().as_deref(), Some("sess-old"), "another agent can't end it");
+
+    zone::archive(&state.filestore, &state.mstore, &as_agent(&slug), &archive).unwrap();
+    assert_eq!(next(), None);
+    assert_eq!(state.mstore.instance_get(&id).unwrap().unwrap().session_id, "", "what My Agents opens it with");
+}
+
 #[tokio::test]
 async fn a_row_says_where_an_agent_went_and_says_nothing_for_one_that_is_here() {
     let state = test_state();
