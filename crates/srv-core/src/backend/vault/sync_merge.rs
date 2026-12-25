@@ -194,12 +194,6 @@ pub fn merge(held: Option<&Held>, change: &Change) -> Decision {
     }
 }
 
-/// After a full resync: the records only this machine has (`mine`, against `theirs`, the ids every other member holds).
-/// They are shown to the person as "Only on this machine: keep or delete", never brought back or deleted silently.
-pub fn only_here(mine: &[String], theirs: &[String]) -> Vec<String> {
-    mine.iter().filter(|id| !theirs.contains(id)).cloned().collect()
-}
-
 #[cfg(test)]
 #[path = "sync_merge_tests.rs"]
 mod tests;

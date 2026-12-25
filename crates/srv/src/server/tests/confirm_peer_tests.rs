@@ -35,17 +35,28 @@ impl Drop for Running {
 /// A process whose parent has exited, so nothing in its chain says who started it.
 struct Detached(u32);
 
+/// Run by `Detached::start` as a process of its own that only waits.
+#[test]
+#[ignore]
+fn waiting_child() {
+    if std::env::var_os("CONFIRM_PEER_TEST_WAIT").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
 impl Detached {
     fn start(env: &[(&str, &str)]) -> Detached {
         let out = Command::new("sh")
-            .args(["-c", "sleep 60 >/dev/null 2>&1 </dev/null & echo $!"])
+            .args(["-c", "\"$0\" --ignored --exact server::confirm_peer::tests::waiting_child >/dev/null 2>&1 </dev/null & echo $!"])
+            .arg(std::env::current_exe().expect("this test's program"))
+            .env("CONFIRM_PEER_TEST_WAIT", "1")
             .envs(env.iter().copied())
             .output()
             .expect("start sh");
         let left = Detached(String::from_utf8_lossy(&out.stdout).trim().parse().expect("a pid"));
-        // Until it runs `sleep` it is still the shell that forked it, and a read in between can come back without its environment.
+        // Until it runs this test's program it is still the shell that forked it, and a read in between can come back without its environment.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !agentmux_procstats::snapshot().expect("the process table").iter().any(|p| p.pid == left.0 && p.name == "sleep") {
+        while !agentmux_procstats::snapshot().expect("the process table").iter().any(|p| p.pid == left.0 && p.name.starts_with("agentmux")) {
             assert!(std::time::Instant::now() < until, "the process did not start");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
