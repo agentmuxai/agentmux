@@ -32,6 +32,11 @@
     user-select: none;
 }
 
+// Only a row that wraps makes a box of these two: see `--labeled-actions` below.
+.pane-row-lead {
+    display: contents;
+}
+
 .pane-row-sigil {
     flex: 0 0 auto;
     color: var(--secondary-text-color);
@@ -94,18 +99,30 @@
 // before it kicked in. When everything fits, the row is still one line with the
 // buttons right-aligned; when it doesn't, the buttons that no longer fit drop
 // onto their own line(s).
-.pane-row--labeled-actions > .pane-row-summary {
+//
+// `--wrap` is the same for a row without such buttons whose title has to be read whole.
+.pane-row--labeled-actions > .pane-row-summary,
+.pane-row--wrap > .pane-row-summary {
     flex-wrap: wrap;
     row-gap: var(--space-1);
     padding-block: var(--space-1);
     white-space: normal;
 
-    // The title takes the slack instead of the buttons' `margin-left: auto`, so
+    // The sigil and the title take the slack instead of the buttons' `margin-left: auto`, so
     // the cluster stays right-aligned on one line but flows left once wrapped
-    // (an auto margin would push a wrapped button to the far right).
-    .pane-row-title {
+    // (an auto margin would push a wrapped button to the far right). They are one item: on its own
+    // a long title would leave the sigil alone on the line above. The sigil stays on its first line.
+    .pane-row-lead {
+        display: flex;
+        align-items: baseline;
+        gap: var(--space-1-5);
         flex: 1 1 auto;
         min-width: 0;
+    }
+
+    .pane-row-title {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .pane-row-action:first-of-type { margin-left: 0; }

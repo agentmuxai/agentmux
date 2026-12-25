@@ -128,6 +128,36 @@ describe("a running language server that may no longer serve a file", () => {
         await client.didChange("/proj/src/b.ts", "x");
         expect(send.mock.calls.length).toBe(calls);
     });
+
+    it("does not send a stop after the server exited by itself", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({ server_id: "srv-1", message: { jsonrpc: "2.0", method: SERVER_EXITED_NOTICE, params: {} } });
+        expect(client.getState()).toEqual({ kind: "crashed", error: "the language server exited" });
+        stop.mockClear();
+        await client.dispose();
+        expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("does not send a stop after srv stopped the server for a container folder", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({ server_id: "srv-1", message: { jsonrpc: "2.0", method: NOT_ON_HOST_NOTICE, params: {} } });
+        expect(client.getState()).toEqual({ kind: "notOnHost" });
+        stop.mockClear();
+        await client.dispose();
+        expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("still sends a stop after an ordinary crash", async () => {
+        aServer((m) => (m.method === "textDocument/didChange" ? "the pipe is closed" : null));
+        const client = await aReadyClient();
+        await client.didChange("/proj/src/a.ts", "x");
+        await settle();
+        expect(client.getState().kind).toBe("crashed");
+        await client.dispose();
+        expect(stop).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("a file's address as the server is given it", () => {

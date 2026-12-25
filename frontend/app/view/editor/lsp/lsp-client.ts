@@ -69,6 +69,7 @@ export class LspClient {
     private unheldVersion = 1;
     private openedFileUri: string | null = null;
     private disposed = false;
+    private serverEnded = false;
 
     constructor(
         readonly language: string,
@@ -250,7 +251,7 @@ export class LspClient {
                 textDocument: { uri: this.openedFileUri },
             });
         }
-        if (this.serverId) {
+        if (this.serverId && !this.serverEnded) {
             try {
                 await RpcApi.LspStopCommand(TabRpcClient, { server_id: this.serverId });
             } catch {
@@ -341,12 +342,15 @@ export class LspClient {
     private handleNotification(method: string, params: unknown): void {
         if (method === NOT_ON_HOST_NOTICE) {
             // srv stopped the server: no more is sent to it, and the Editor shows the folder as a container agent's.
+            this.serverEnded = true;
             if (this.state.kind === "ready" || this.state.kind === "initializing") {
                 this.setState({ kind: "notOnHost" });
             }
             return;
         }
         if (method === SERVER_EXITED_NOTICE) {
+            // srv already removed this server and cleared its holds; a stale stop must not hit a replacement on the same key.
+            this.serverEnded = true;
             if (this.state.kind === "ready" || this.state.kind === "initializing") {
                 this.setState({ kind: "crashed", error: "the language server exited" });
             }

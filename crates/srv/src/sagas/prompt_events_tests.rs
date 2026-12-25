@@ -10,12 +10,14 @@ use serde_json::json;
 use super::agent_notice::{GrantsEvent, NoticeView, EVENT_AGENT_GRANTS, EVENT_AGENT_NOTICE};
 use super::pane_confirm::{PaneConfirmView, EVENT_PANE_CONFIRM};
 use super::sensitive_window::{SensitiveClearedEvent, SensitiveView, EVENT_SENSITIVE_CLEARED, EVENT_SENSITIVE_PENDING};
+use crate::backend::prompt_events::{SensitiveUnknownEvent, EVENT_SENSITIVE_UNKNOWN};
 use crate::drone::executor::RunEvent;
 
 #[test]
 fn the_event_names_are_what_the_frontend_listens_for() {
     assert_eq!(EVENT_SENSITIVE_PENDING, "sensitive:pending");
     assert_eq!(EVENT_SENSITIVE_CLEARED, "sensitive:cleared");
+    assert_eq!(EVENT_SENSITIVE_UNKNOWN, "sensitive:unknown");
     assert_eq!(EVENT_AGENT_NOTICE, "agent:notice");
     assert_eq!(EVENT_AGENT_GRANTS, "agent:grants");
     assert_eq!(EVENT_PANE_CONFIRM, "pane:confirm");
@@ -56,6 +58,10 @@ fn a_sensitive_view_omits_what_is_absent_and_carries_what_is_set() {
     assert_eq!(
         serde_json::to_value(SensitiveClearedEvent { request_id: "req-1".into(), outcome: "vetoed".into() }).unwrap(),
         json!({ "request_id": "req-1", "outcome": "vetoed" })
+    );
+    assert_eq!(
+        serde_json::to_value(SensitiveUnknownEvent { request_id: "req-1".into(), text: "It was under way.".into(), open: true }).unwrap(),
+        json!({ "request_id": "req-1", "text": "It was under way.", "open": true })
     );
 }
 

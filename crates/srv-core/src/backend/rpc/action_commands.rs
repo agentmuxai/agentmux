@@ -238,6 +238,7 @@ pub const ALWAYS: &[&str] = &[
     "runclilogin",
     "rundrone",
     "sensitive.decide",
+    "sensitive.seen",
     "services.ask.answer",
     "session:archive",
     "session:export",
