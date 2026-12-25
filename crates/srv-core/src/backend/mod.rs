@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod agent_folders;
 pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
@@ -23,6 +24,7 @@ pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
 pub mod agy_signin;
+pub mod gemini_signin;
 pub mod agy_vertex;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;

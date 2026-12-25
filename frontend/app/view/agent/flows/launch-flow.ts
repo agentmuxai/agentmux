@@ -60,6 +60,7 @@ import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
 import { withAccountEnv } from "./agy-account";
+import { geminiCheckEnv } from "./gemini-sign-in";
 import type { ProviderDefinition } from "../providers";
 
 import type { LogFn } from "../../../agent-model/types";
@@ -247,6 +248,7 @@ function noSignInResult(provider: ProviderDefinition, blockId: string, onKey: bo
 const AGY_ROUTE_VARS = ["GEMINI_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 function authCheckEnv(provider: ProviderDefinition, blockId: string, authEnv: Record<string, string> | undefined) {
+    if (provider.id === "gemini") return geminiCheckEnv(blockId, authEnv);
     if (provider.id !== "agy") return authEnv;
     const env = blockEnv(blockId);
     return { ...Object.fromEntries(AGY_ROUTE_VARS.filter((name) => env[name]?.trim()).map((name) => [name, env[name]])), ...authEnv };
@@ -360,7 +362,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         }
         if (provider.authType === "oauth" && !linkedAccountId && !noSignInResult(provider, blockId, false, await routeLookup)) {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
             log("auth", "no account linked: waiting for the user to start a login");
             await markLaunchBlockedOnSignIn(blockId);
             return "auth_failed";
@@ -470,10 +472,10 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
         // for why first-login and auth-expired still get different wording.
         if (existingAccountId) {
             setPhase({ kind: "auth-expired" });
-            notify(`Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
+            notify(provider.signInHelp ?? `Your ${provider.displayName} login has expired. Sign in again to continue.`, "warning", "sign-in");
         } else {
             setPhase({ kind: "first-login" });
-            notify(`${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
+            notify(provider.signInHelp ?? `${provider.displayName} needs you to sign in before this agent can start. Sign in to continue.`, "info", "sign-in");
         }
         log("auth", "not authenticated — waiting for the user to start a login");
         await markLaunchBlockedOnSignIn(blockId);

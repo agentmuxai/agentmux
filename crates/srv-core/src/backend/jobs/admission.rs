@@ -28,6 +28,15 @@ use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_runs::{infra, reason, state, JobRun};
 use crate::backend::storage::store::Store;
 
+/// The summary of a stopped run: a joined turn is said to be left running.
+pub(super) fn stop_words(run: &JobRun, summary: &str) -> String {
+    if run.cost_partial {
+        format!("{summary}; its turn also held other work, so it was left running")
+    } else {
+        summary.to_string()
+    }
+}
+
 /// Whether a disabled job is done rather than paused: a one-time job after its
 /// time, or one that reached its fire count or age. Its last run may still be
 /// waiting for a place, and must get one.
@@ -281,9 +290,9 @@ impl RunLedger {
             self.request_remote_stop(run, infra_status, why, summary);
             return false;
         }
-        match self.store.job_run_stop(&run.id, infra_status, why, summary, now_ms()) {
+        match self.store.job_run_stop(&run.id, infra_status, why, &stop_words(run, summary), now_ms()) {
             Ok(true) => {
-                self.interrupt_block(&run.block_id);
+                self.interrupt_run(run);
                 if let Some(drone_run) = run.links["drone_run_id"].as_str() {
                     crate::backend::drone_cancel::cancel_run(drone_run, summary);
                 }
@@ -297,6 +306,14 @@ impl RunLedger {
                 tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't stop a run");
                 false
             }
+        }
+    }
+
+    /// Interrupt `run`'s turn, unless the run only joined it: the turn also holds other work (a person's, say), which a
+    /// job's limit must not stop.
+    pub(super) fn interrupt_run(&self, run: &JobRun) {
+        if !run.cost_partial {
+            self.interrupt_block(&run.block_id);
         }
     }
 
@@ -384,6 +401,8 @@ impl RunLedger {
         }
         let now = now_ms();
         let mut out = Vec::new();
+        // How many of each job's fires this pass has started: none is counted on the job until it has.
+        let mut picked: std::collections::HashMap<String, i64> = Default::default();
         for run in self.store.job_runs_waiting().unwrap_or_default() {
             // The ledger is shared by every instance, the jobs store is not: a
             // run another instance recorded is its to start or end.
@@ -395,6 +414,20 @@ impl RunLedger {
                 self.run_changed(&run.id);
                 continue;
             };
+            // Events that came in before the first of them ran all wait: only as many start as the maximum allows. A
+            // Run now and a retry aren't fires. Reaching the maximum also switches the job off, so this is asked first.
+            let is_fire = run.trigger != super::TRIGGER_MANUAL && run.trigger != TRIGGER_RETRY;
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count >= max) {
+                let _ = self.store.job_run_skip(&run.id, reason::MAX_FIRES, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
+            // A one-time job given another time: this run was for the old one.
+            if is_fire && policy::once_retimed(&job, run.scheduled_for_ms) {
+                let _ = self.store.job_run_skip(&run.id, reason::EXPIRED, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
             // A paused job's scheduled runs end; a Run now, asked for by a person, and
             // the last run of a job whose schedule is done still get their place.
             if !job.enabled && run.trigger != super::TRIGGER_MANUAL && !schedule_finished(&job, now) {
@@ -409,6 +442,11 @@ impl RunLedger {
             if run.reason == reason::DELAY_WAIT && run.links["due_at_ms"].as_i64().unwrap_or(0) > now {
                 continue;
             }
+            // The runs this pass started aren't counted on the job until they have: one more waits to see whether they do.
+            let started = picked.get(&job.id).copied().unwrap_or(0);
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count + started >= max) {
+                continue;
+            }
             let decision = self.decide(&job, true);
             self.ask_remote_stops(&job, decision);
             match decision {
@@ -419,6 +457,9 @@ impl RunLedger {
                     } else if self.store.job_run_admit(&run.id, &run.reason, now).unwrap_or(false) {
                         self.note_account(&run.id, &gate.account);
                         self.cancel_started(&job);
+                        if is_fire {
+                            *picked.entry(job.id.clone()).or_default() += 1;
+                        }
                         out.push((run, job));
                     }
                 }
@@ -429,6 +470,26 @@ impl RunLedger {
             }
         }
         out
+    }
+
+    /// Somebody paused `job`. A one-time job that has fired is switched off already, so the sweeps can't tell its pause
+    /// from that: the pause itself ends the run waiting for its agent and one waiting for its place. A Run now stays.
+    pub fn end_waiting_on_pause(&self, job: &CronJob) {
+        if job.trigger_kind != "once" {
+            return;
+        }
+        let now = now_ms();
+        // Whichever instance recorded them: a job two of them share is paused for both.
+        if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
+        }
+        let waiting = self.store.job_runs_waiting().unwrap_or_default();
+        for run in waiting.iter().filter(|r| r.job_id == job.id && r.trigger != super::TRIGGER_MANUAL) {
+            if let Err(e) = self.store.job_run_skip_waiting(&run.id, reason::PAUSED, now) {
+                tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't end a paused job's waiting run");
+            }
+        }
+        self.changed(&job.id);
     }
 
     /// Whether a pending catch-up delivery of `job` may start now: the same

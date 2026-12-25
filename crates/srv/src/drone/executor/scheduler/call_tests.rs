@@ -9,9 +9,12 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::super::{execute, Limits};
+use super::super::{execute, resume, Limits};
 use super::MAX_DEPTH;
+use crate::drone::checkpoint::{Checkpoint, GraphRef};
+use crate::drone::executor::blocks::run_host::NOT_WHEN_CALLED;
 use crate::drone::executor::engine::{Cancel, RunEnd, RunEvent};
+use crate::drone::recorder::{load, MemorySink, Persist};
 use crate::drone::host::DroneLookup;
 use crate::drone::types::{DroneGraph, FlowEdge, FlowNode, NodePosition};
 
@@ -347,4 +350,51 @@ async fn a_callee_stopped_in_the_middle_of_a_wait_ends_the_wait_on_the_callers_s
     assert_eq!(ran.result, Ok(json!("went on")));
     let kinds: Vec<&str> = ran.events.iter().filter_map(|e| match e { RunEvent::Waiting { .. } => Some("waiting"), RunEvent::WaitEnded { .. } => Some("ended"), _ => None }).collect();
     assert_eq!(kinds, vec!["waiting", "ended"], "the run is not left showing a wait the callee no longer holds");
+}
+
+/// A drone with one step on this computer. Only its settings are read here: nothing is looked for on the disk.
+fn on_this_computer() -> DroneGraph {
+    let folder = std::env::temp_dir();
+    let step = json!({ "kind": "run", "where": "host", "command": [folder.join("program").display().to_string()], "cwd": folder.display().to_string() });
+    DroneGraph { nodes: vec![node("run", step)], edges: vec![] }
+}
+
+#[tokio::test]
+async fn a_step_on_this_computer_does_not_run_in_a_called_drone() {
+    let drones = || saved(vec![("host", on_this_computer())]);
+    let why = run_as("main", caller_of("host"), Value::Null, drones()).await.result.unwrap_err();
+    assert!(why.contains(NOT_WHEN_CALLED), "{why}");
+    // Its own run gets past this, and is then held to the person's say-so.
+    let why = run_as("host", on_this_computer(), Value::Null, drones()).await.result.unwrap_err();
+    assert!(!why.contains(NOT_WHEN_CALLED), "{why}");
+}
+
+/// Resume, skip and rerun_step all take a run up from a checkpoint: a caller taken up again is still a caller.
+async fn taken_up_again() {
+    let graph = caller_of("host");
+    let lookup = || saved(vec![("host", on_this_computer())]);
+    let sink = Arc::new(MemorySink::default());
+    let persist = Persist { sink: sink.clone(), graph: GraphRef { version: 1, hash: "h".to_string() } };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let limits = Limits { lookup: lookup(), persist: Some(persist), ..Limits::default() };
+    let _ = execute("run-1", (&graph, Value::Null, limits, "main"), &tx, &states).await;
+    let first: Checkpoint = load(&sink.rows_of("run-1")[..1]).unwrap().unwrap();
+    let limits = Limits { lookup: lookup(), ..Limits::default() };
+    let why = match resume((&graph, &first, limits), &tx, &states).await {
+        Err(RunEnd::Failed(why) | RunEnd::Cancelled(why)) => why,
+        Ok(v) => panic!("the run went through: {v}"),
+    };
+    assert!(why.contains(NOT_WHEN_CALLED), "{why}");
+}
+
+/// The same stack as `run_as`, for the same reason.
+#[test]
+fn a_caller_taken_up_again_does_not_run_it_either() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime").block_on(taken_up_again()))
+        .expect("a test thread")
+        .join()
+        .expect("the test");
 }
