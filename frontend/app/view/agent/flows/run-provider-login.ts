@@ -425,6 +425,19 @@ async function waitForWizardEnd(isCancelled: () => boolean, terminal?: number): 
     return "timeout";
 }
 
+/** Opens the Sign in pane for this login, or nothing when none could be opened. On a reconnect the old sign-in's stamp
+ *  is read first, before the pane can write anything. */
+async function openSignInPane(p: RunProviderLoginParams, env: Record<string, string>, reconnect: boolean): Promise<{ terminal?: number; stampBefore?: string } | undefined> {
+    const stampBefore = reconnect ? await currentSignInStamp(p, env) : undefined;
+    try {
+        const args = accountLoginArgs(p.provider.id, p.provider.authLoginCommand, env, p.provider.authConfigDirEnvVar);
+        return { terminal: await loginBackend().openTerminal(p.cliPath, args, env, p.loginId), stampBefore };
+    } catch (err: any) {
+        p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
+        return undefined;
+    }
+}
+
 /** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
 function terminalOutcome(wait: CliAuthWait, signedIn: ProviderLoginOutcome = "terminal-success"): ProviderLoginOutcome {
     if (wait === "ready") return signedIn;
@@ -742,16 +755,9 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         Object.assign(terminalEnv, withAccountEnv(p.provider.id, { ...terminalEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar));
     }
 
-    // Read before the Sign in pane can write anything.
-    const stampBefore = minted && p.existingAccountId ? await currentSignInStamp(p, terminalEnv) : undefined;
-
-    let terminal: number | undefined;
-    try {
-        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv, p.loginId);
-    } catch (err: any) {
-        p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
-        return "terminal-unavailable";
-    }
+    const pane = await openSignInPane(p, terminalEnv, !!(minted && p.existingAccountId));
+    if (!pane) return "terminal-unavailable";
+    const { terminal, stampBefore } = pane;
     p.log("auth", "the Sign in pane opened — complete the login there");
     // Matches pollForCliAuthReady's own default timeoutMs below (the call passes no custom one) — if that default ever changes, this display value
     // must move with it. It used to name a second sibling,
