@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // srv's calls for AgentMux Packs. Staging only reads and checks; installing, updating and removing are the person's
-// answer and go through the host (`approvals.decidePack`), which agents can't call.
+// answer and go through the host's approval relay, which agents can't call.
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";

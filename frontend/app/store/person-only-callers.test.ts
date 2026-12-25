@@ -239,6 +239,8 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
     "app/view/browser/browser-model.ts": ["app/view/browser/browser-attention.tsx"],
     "app/view/browser/browser-credential-approval.tsx": ["app/view/browser/browser-credential-approval.tsx"],
     "app/block/ssh-approvals.tsx": ["app/block/ssh-approvals.tsx"],
+    "app/view/toolchain/packs/PackAskPanel.tsx": ["app/view/toolchain/packs/PackAskPanel.tsx"],
+    "app/view/toolchain/packs/PacksSection.tsx": ["app/view/toolchain/packs/PackRemovePanel.tsx"],
     "app/view/settings/sections/remembered-signins.tsx": ["app/view/settings/sections/remembered-signins.tsx"],
     "app/store/app-update.ts": ["app/statusbar/RestartToUpdatePopover.tsx", "app/statusbar/MaintenanceSection.tsx"],
     "app/statusbar/maintenance-store.ts": ["app/statusbar/MaintenanceSection.tsx"],
