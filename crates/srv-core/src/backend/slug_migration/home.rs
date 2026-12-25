@@ -66,10 +66,16 @@ impl Home {
 
     /// The host-wide stores that hold name-keyed rows: `store.db` (cron jobs,
     /// MuxBus credentials) and `identity-store.db` (the work queue), plus an
-    /// install's own `identity-store.db` under isolated auth.
+    /// install's own `identity-store.db` under isolated auth, and its own
+    /// `work-store.db` (`registry::work_store`): in the install's folder, or in
+    /// a version's `db/` after a bare run.
     pub fn host_stores(&self, installs: &[Install]) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = ["store.db", "identity-store.db"].iter().map(|f| self.shared.join(f)).collect();
-        out.extend(installs.iter().map(|i| i.dir.join("identity-store.db")));
+        for i in installs {
+            out.push(i.dir.join("identity-store.db"));
+            out.push(i.dir.join("work-store.db"));
+            out.extend(i.versions.iter().map(|v| v.data.join("db").join("work-store.db")));
+        }
         out.retain(|p| p.is_file());
         out
     }
