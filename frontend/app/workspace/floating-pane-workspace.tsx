@@ -961,7 +961,13 @@ function installMouseMoveTracking(s: FloaterDragState, env: FloaterEnv): () => v
 // ── Redock ──────────────────────────────────────────────────────
 
 async function tryRedockAtCursor(s: FloaterDragState, env: FloaterEnv, screenX: number, screenY: number, expectedTarget: string | null) {
-    const redocked = await holdRedock(() => tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget));
+    const redocked = await holdRedock(async () => {
+        const label = await tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget);
+        // The window that took the pane comes forward, as after the Redock button: else closing this one hands the
+        // keyboard to whatever app was in front before the drag.
+        if (label) await getApi().focusWindow(label).catch(console.error);
+        return Boolean(label);
+    });
     // The pane is docked: the window goes now, from here, not from the update that emptied its tab (which can throw).
     if (redocked && !s.cleaned) await closeFloaterAfterRedock(env.tabId(), env.windowLabel(), "redock by drag");
 }
@@ -1107,11 +1113,10 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
         // → the auto-close watcher dismisses the floater.
         // Signal "a redock happened" so the caller keeps the redock
         // guard open through the floater's close + node teardown.
-        return true;
+        return target.label;
     } catch (e) {
         console.error("[floating-pane] RedockFloatingPane failed", e);
     }
-    return false;
 }
 
 // Double-click on the header maximizes or restores the floater, as on any
