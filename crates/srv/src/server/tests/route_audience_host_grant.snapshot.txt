@@ -279,6 +279,7 @@
 /api/v1/host/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/pack_approval	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/shutdown	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/vault	refused: this route is for the AgentMux app itself, not for agents.

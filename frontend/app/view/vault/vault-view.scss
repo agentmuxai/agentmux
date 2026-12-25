@@ -1506,6 +1506,16 @@
     overflow-wrap: anywhere;
 }
 
+// Which computer leaves: a box of its own, so the question does not read as more of the sync line.
+.vault-question {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
 // A machine's question panel sits a little below its line (the macOS look check).
 .vault-machine > .ui-confirm-panel {
     margin-top: var(--space-2);
