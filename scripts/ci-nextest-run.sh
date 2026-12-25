@@ -332,6 +332,12 @@ attempt() {
     # come from the cache; a PR that changes the lock file compiles them here with one job.
     # shellcheck disable=SC2086
     CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG" || return $?
+    # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
+    # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
+    # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
+    # shellcheck disable=SC2086
+    cargo nextest run --profile ci $pkgs -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
+    bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
     # shellcheck disable=SC2086
     cargo nextest run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG"
 }
