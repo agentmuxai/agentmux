@@ -19,6 +19,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
+import { shutDownKeepingTyped } from "@/app/view/agent/shutdown/keeping-typed";
 import { beginShutdownLog, endShutdownLog } from "@/app/view/agent/shutdown/shutdown-log";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -81,7 +82,10 @@ export const quitCommand: SlashCommand = {
         beginShutdownLog(ctx.blockId);
         let summary: QuitSummary;
         try {
-            summary = (await RpcApi.AgentQuitCommand(TabRpcClient, { blockid: ctx.blockId })) as QuitSummary;
+            summary = await shutDownKeepingTyped(
+                ctx.blockId,
+                async () => (await RpcApi.AgentQuitCommand(TabRpcClient, { blockid: ctx.blockId })) as QuitSummary
+            );
         } catch (e) {
             endShutdownLog(ctx.blockId);
             return { kind: "error", message: t("slashCmd.shutdown.failed", { error: e instanceof Error ? e.message : String(e) }) };
