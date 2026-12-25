@@ -44,7 +44,7 @@ pub fn is_gemini_cli(cli_path: &str) -> bool {
 
 /// What was found for the agent whose environment is `auth_env` (over this process's, which the CLI inherits), and how.
 pub fn check(auth_env: &HashMap<String, String>) -> (SignIn, Option<&'static str>) {
-    check_in(auth_env, |name| std::env::var(name).ok(), dirs::home_dir())
+    check_in(auth_env, |name| std::env::var(name).ok(), agentmux_common::home::dir())
 }
 
 fn check_in(

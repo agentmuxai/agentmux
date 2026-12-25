@@ -12,6 +12,8 @@
 // This binary must hold this checkout's code (`agentmux_common::checkout`).
 agentmux_common::checkout_guard!();
 
+mod own_files;
+
 fn b64(s: &str) -> String {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,10 +23,12 @@ fn b64(s: &str) -> String {
 async fn run(cmd: &str) -> String {
     let bin = env!("CARGO_BIN_EXE_agentmux-bashwrap");
     let out = tokio::process::Command::new(bin)
+        .envs(own_files::vars())
         .args(["exec", "--tool-id=test-pty-output-clean", &format!("--b64-cmd={}", b64(cmd))])
         .output()
         .await
         .expect("run the real agentmux-bashwrap binary");
+    own_files::assert_used();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

@@ -6,6 +6,9 @@
 //! stdout and that it ends when its input does. Pinned so `run` can be split without changing
 //! any of it.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};

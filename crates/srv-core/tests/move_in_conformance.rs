@@ -6,6 +6,9 @@
 //! fixture and compared with its ground truth. A mismatch here is a generator or parser bug and blocks the
 //! build.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
