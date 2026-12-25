@@ -40,8 +40,8 @@ pub struct SyncLine {
     // machine holds entries back until something is settled there), `unshared` (changes made here wait for a machine to be
     // removed), `unsent` (changes made
     // here that another machine does not hold yet), `new_key` (they wait for a new key: the machine to be removed is no longer listed), or `no_agent` or `no_key`
-    // when this machine cannot share at all. `unreadable` (entries here cannot be opened and are not shared) and `stalled`
-    // (this machine's passes keep failing).
+    // when this machine cannot share at all. `unreadable` (entries here cannot be opened and are not shared), `stalled`
+    // (this machine's passes keep failing) and `key_wait` (a change made here waits for this machine to have the new key).
     pub state: String,
     // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `unsent`, how many made here are not with another machine; for `review`, `unshared`, `new_key` and `unreadable`, how many entries wait.
     pub behind: u32,
@@ -306,8 +306,12 @@ pub fn not_yet(conn: &Connection, collection: &str, me: &str, line: Option<SyncL
 /// left out because they cannot be opened.
 fn unfinished_here(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
     let line = |state: &str, behind: u32| SyncLine { state: state.into(), behind, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false };
-    if sync_capture::passes_failing(conn) || sync_capture::waits_for_key(conn, collection) {
+    if sync_capture::passes_failing(conn) {
         return Some(line("stalled", 0));
+    }
+    // A change made here can't be sealed until this computer has the key the member list is at now.
+    if sync_capture::waits_for_key(conn, collection) {
+        return Some(line("key_wait", 0));
     }
     let unreadable = sync_capture::unreadable(conn, collection);
     (unreadable > 0).then(|| line("unreadable", unreadable))

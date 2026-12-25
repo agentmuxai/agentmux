@@ -1799,8 +1799,8 @@ fn a_vault_with_no_key_for_its_change_waits_alone() {
     let pass = a.pass(NOW + 1);
     assert_eq!(pass.captured.written, 1, "the other Vault goes on");
     let state = |collection: &str| crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), collection, false, NOW + 1).map(|l| l.state);
-    assert_eq!(state(&work).as_deref(), Some("stalled"));
-    assert_ne!(state(&home).as_deref(), Some("stalled"));
+    assert_eq!(state(&work).as_deref(), Some("key_wait"), "said for what it is, not as a pass that did not finish");
+    assert_ne!(state(&home).as_deref(), Some("key_wait"));
 }
 
 #[test]

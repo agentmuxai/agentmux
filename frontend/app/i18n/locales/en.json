@@ -3740,6 +3740,7 @@
     "vault.sharing.syncUnreadable.one": "Not in sync: {{count}} entry on this computer can't be read, so it isn't shared",
     "vault.sharing.syncUnreadable.other": "Not in sync: {{count}} entries on this computer can't be read, so they aren't shared",
     "vault.sharing.syncStalled": "Not in sync: syncing didn't finish on this computer. It tries again.",
+    "vault.sharing.syncKeyWait": "Not in sync: a change made here waits for the Vault's new key. It is shared once this computer has it.",
     "vault.sharing.syncWaiting.one": "{{count}} change could not be applied here yet",
     "vault.sharing.syncWaiting.other": "{{count}} changes could not be applied here yet",
     "vault.sharing.syncReview.one": "Not in sync: {{count}} entry is only on this computer. Keep or delete it first.",

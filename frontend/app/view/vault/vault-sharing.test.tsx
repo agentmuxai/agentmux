@@ -421,6 +421,7 @@ describe("how this computer stands with the others", () => {
             [{ state: "unreadable", behind: 1, at }, /^Not in sync: 1 entry on this computer can't be read, so it isn't shared$/],
             [{ state: "unreadable", behind: 2, at }, /^Not in sync: 2 entries on this computer can't be read, so they aren't shared$/],
             [{ state: "stalled", behind: 0, at }, /^Not in sync: syncing didn't finish on this computer\. It tries again\.$/],
+            [{ state: "key_wait", behind: 0, at }, /^Not in sync: a change made here waits for the Vault's new key\. It is shared once this computer has it\.$/],
             [{ state: "waiting", behind: 1, at }, /^1 change could not be applied here yet$/],
             [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
             [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop holds entries back until something is settled there\.$/],

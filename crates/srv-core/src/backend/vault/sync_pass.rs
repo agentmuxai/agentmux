@@ -139,7 +139,10 @@ fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms
             let wrote = match sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms) {
                 Ok(captured) => Some(captured),
                 // A change that cannot be sealed yet: this Vault waits for its key, and the others go on.
-                Err(_) if m.keyless => None,
+                Err(e) if m.keyless => {
+                    tracing::warn!(collection = %m.sharing.collection, error = %e, "vault sync: a change waits to be written for want of the key");
+                    None
+                }
                 Err(e) => return Err(e),
             };
             sync_capture::note_no_key(ctx.conn, &m.sharing.collection, wrote.is_none())?;
