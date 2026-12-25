@@ -69,7 +69,7 @@ const CASES: Array<{ id: string; width: number; height: number; zoom: number; st
     { id: "narrow-100", width: 372, height: 744, zoom: 1, startsWithOptions: true, readable: true },
     { id: "narrow-150", width: 372, height: 744, zoom: 1.5, startsWithOptions: true, readable: true },
     // At 200% the pane is 186 px wide: the compact header and answers leave the question and the first option in the
-    // first view (#47842).
+    // first view (#47842). The full card does not show the recommended answer whole there.
     { id: "narrow-200", width: 372, height: 744, zoom: 2, startsWithOptions: true, readable: false },
     { id: "wide-100", width: 700, height: 744, zoom: 1, startsWithOptions: true, readable: true },
 ];
@@ -193,8 +193,9 @@ describe.skipIf(!BROWSER)("Question panel in a narrow, zoomed pane", () => {
                 expect(m.atStart.option.visible, JSON.stringify(m.atStart)).toBeGreaterThanOrEqual(24);
             });
 
-            // At 200% the recommended answer's name wraps past the fold: the pick waits for the person there.
-            it(c.readable ? "can be read, so the automatic pick runs here" : "cuts the recommended answer, so nothing is picked here", () => {
+            // At 200% the recommended answer's name wraps past the fold, so the compact card is drawn there
+            // (question-panel-readable.layout.test.ts).
+            it(c.readable ? "shows the recommended answer as the full card" : "cuts the recommended answer as the full card", () => {
                 expect(measured[c.id].readable, JSON.stringify(measured[c.id])).toBe(c.readable);
             });
 

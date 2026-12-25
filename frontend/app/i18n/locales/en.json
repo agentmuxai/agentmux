@@ -8069,6 +8069,8 @@
     "questionPanel.cancel": "Cancel",
     "questionPanel.acceptRecommended": "Accept Recommended",
     "questionPanel.submit": "Submit answer",
+    "questionPanel.submitShort": "Submit",
+    "questionPanel.waitsForScroll": "Scroll to read the question; the recommended answer waits.",
     "questionPanel.groupLabel": "Agent question",
     "historyNav.unknownTime": "unknown time",
     "historyNav.session": "Session {{id}}",
