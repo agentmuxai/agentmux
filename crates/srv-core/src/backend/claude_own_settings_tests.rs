@@ -28,6 +28,11 @@ fn given(meta: &MetaMapType, settings: &str) -> String {
     out[2].clone()
 }
 
+/// The flags of a turn that is refused, were it built all the same.
+fn gate_alone() -> Vec<String> {
+    flags(&crate::backend::turn_gate_rows::gate_settings())
+}
+
 fn assert_gated(text: &str) {
     let settings: Value = serde_json::from_str(text).unwrap();
     assert_eq!(settings["disableAllHooks"], json!(false), "{text}");
@@ -67,7 +72,7 @@ fn an_agents_own_settings_in_its_agentmux_folder_are_given_with_the_gates_hook()
             let meta = pane("host", &home, broken);
             let why = refusal_if(true, &meta).expect(broken);
             assert!(why.contains("--settings") && !why.contains("secret-value"), "{why}");
-            assert_eq!(with_gate_if(true, &meta, flags(broken)), flags(broken));
+            assert_eq!(with_gate_if(true, &meta, flags(broken)), gate_alone());
             assert_untouched(&meta, broken, &home.join(broken));
         }
     });
@@ -102,7 +107,7 @@ fn a_container_agents_own_settings_go_by_the_path_the_container_sees() {
             let meta = pane("container", &home, named);
             let why = refusal_if(true, &meta).expect(named);
             assert!(why.contains(named) && why.contains("/workspace"), "{why}");
-            assert_eq!(with_gate_if(true, &meta, flags(named)), flags(named));
+            assert_eq!(with_gate_if(true, &meta, flags(named)), gate_alone());
             assert_untouched(&meta, named, &mine);
         }
     });
@@ -123,7 +128,7 @@ fn a_container_agent_in_a_persons_project_is_given_a_copy_from_the_folder_it_can
         for named in ["/home/agent/.agentmux/mcp/claude-settings-merged-anything.json", "/home/agent/.agentmux/mcp/claude-settings-merged-/../../.."] {
             let meta = pane("container", project.path(), named);
             assert!(refusal_if(true, &meta).is_some(), "{named}");
-            assert_eq!(with_gate_if(true, &meta, flags(named)), flags(named));
+            assert_eq!(with_gate_if(true, &meta, flags(named)), gate_alone());
         }
         let name = shown.strip_prefix("/home/agent/.agentmux/mcp/").expect("the mounted folder");
         assert_gated(&std::fs::read_to_string(config.parent().unwrap().join(name)).unwrap());
@@ -159,5 +164,27 @@ fn a_link_out_of_a_containers_folder_is_not_read() {
         let meta = pane("container", &home, "mine.json");
         assert!(refusal_if(true, &meta).is_some());
         assert!(!home.join(IN_WORKSPACE).exists(), "nothing of it reaches the folder");
+    });
+}
+
+#[test]
+fn an_agents_own_settings_that_hold_what_the_gate_does_not_take_are_named() {
+    let data = tempfile::tempdir().unwrap();
+    let home = data.path().join("agents").join("aria");
+    std::fs::create_dir_all(&home).unwrap();
+    with_data_home(data.path(), || {
+        for (own, key) in [(r#"{"permissions":{"defaultMode":"banana"}}"#, "permissions.defaultMode"), (r#"{"env":{"A":"secret-value"},"theme":"dark"}"#, "theme")] {
+            let mine = home.join("mine.json");
+            std::fs::write(&mine, own).unwrap();
+            for named in ["mine.json", own] {
+                for mode in ["host", "container"] {
+                    let meta = pane(mode, &home, named);
+                    let why = refusal_if(true, &meta).expect(named);
+                    assert!(why.contains(&format!("`{key}`")) && !why.contains("secret-value"), "{why}");
+                    assert_eq!(with_gate_if(true, &meta, flags(named)), gate_alone());
+                    assert_untouched(&meta, named, &mine);
+                }
+            }
+        }
     });
 }

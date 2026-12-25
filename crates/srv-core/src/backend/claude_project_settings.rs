@@ -190,23 +190,20 @@ fn gate_by_path(work_dir: &str) -> Vec<Value> {
 /// The merged file for these settings, written beside `ours`. Named by its content, so two agents of one folder
 /// with different settings of their own do not replace each other's. `gate` is given while the turn gate enforces:
 /// the file then carries those entries and says that hooks stay on, whatever `ours` or theirs hold.
-fn write_merged(mut theirs: Value, ours: &Path, gate: Option<&[Value]>) -> Option<PathBuf> {
+fn write_merged(theirs: Value, ours: &Path, gate: Option<&[Value]>) -> Option<PathBuf> {
     let turned_off = theirs.get(HOOKS_OFF) == Some(&Value::Bool(true));
     let mine = std::fs::read_to_string(ours).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let mine = match gate {
-        None => mine?,
-        Some(_) => {
-            only_adding(&mut theirs);
-            mine.filter(Value::is_object).unwrap_or_else(|| Value::Object(Default::default()))
+    let merged = match gate {
+        None => merge(mine?, theirs),
+        Some(gate) => {
+            // The files can change after the turn's check: what the gate does not take is never written.
+            let merged = merged_with_gate(mine, theirs, gate).filter(|given| crate::backend::claude_settings_check::first_unusable(given).is_none())?;
+            if turned_off {
+                tracing::warn!("the agent's own disableAllHooks is not taken: the turn gate is on enforce and runs as a hook");
+            }
+            merged
         }
     };
-    let mut merged = merge(mine, theirs);
-    if let Some(gate) = gate {
-        keep_gate(&mut merged, gate)?;
-        if turned_off {
-            tracing::warn!("the agent's own disableAllHooks is not taken: the turn gate is on enforce and runs as a hook");
-        }
-    }
     write_named(ours.parent()?, &serde_json::to_string(&merged).ok()?)
 }
 
@@ -260,7 +257,57 @@ fn gate_kept_with(gate: &[Value], ours: &Path) -> String {
 /// outside the folder, and an agent whose own `--settings` can't be read, which would stand in place of AgentMux's.
 pub fn turn_refusal(meta: &crate::backend::obj::MetaMapType) -> Option<String> {
     use crate::backend::host_agent_files::{dir_of, wrapper_for};
-    turn_refusal_if(crate::backend::turn_gate::enforcing(), meta, &|folder| wrapper_for(folder).is_some(), &|folder, agent| dir_of(folder, agent).is_some())
+    let enforcing = crate::backend::turn_gate::enforcing();
+    turn_refusal_if(enforcing, meta, &|folder| wrapper_for(folder).is_some(), &|folder, agent| dir_of(folder, agent).is_some())
+        .or_else(|| settings_refusal(enforcing, meta))
+}
+
+/// Why a turn is not started for what the settings made from AgentMux's own file for it would hold
+/// (`claude_settings_check`). An agent's own settings given without AgentMux's are checked where they are prepared
+/// (`claude_own_settings`).
+fn settings_refusal(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+    use crate::backend::runtime_adapter::RuntimeKind;
+    if !enforcing {
+        return None;
+    }
+    let agent = crate::backend::mcp_config_file::agent_of(meta);
+    if let Some(folder) = crate::backend::mcp_folder_rule::folder_of(meta) {
+        let ours = crate::backend::host_agent_files::dir_of(&folder, &agent).map(|dir| crate::backend::host_agent_files::settings_path(&dir))?;
+        return merged_refusal(&ours, None, &folder);
+    }
+    if RuntimeKind::of_block_meta(meta).is_container() {
+        return None;
+    }
+    let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
+    let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &agent).filter(|p| p.is_file())?;
+    let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    merged_refusal(&ours, crate::backend::agent_runtime::flag_value(&args, &["--settings"]), &work_dir)
+}
+
+/// [`settings_refusal`] for AgentMux's file `ours` and the `--settings` value `named` merged with it: the key is told of
+/// in what `ours` alone would give, else in what the two give together.
+fn merged_refusal(ours: &Path, named: Option<&str>, work_dir: &str) -> Option<String> {
+    use crate::backend::claude_settings_check::{first_unusable, refusal};
+    let gate = [crate::backend::turn_gate_rows::hook_entry_for(true)];
+    let mine = read_settings(&ours.to_string_lossy(), work_dir);
+    let unusable = |theirs: Value| merged_with_gate(mine.clone(), theirs, &gate).as_ref().and_then(first_unusable);
+    if let Some(key) = unusable(Value::Object(Default::default())) {
+        return Some(refusal("the settings AgentMux keeps for this agent", &key));
+    }
+    let own = named.filter(|named| *named != ours.to_string_lossy() && !is_merged_file(named, ours))?;
+    // Inline JSON is not repeated: it can hold the agent's environment values.
+    let shown = if own.trim_start().starts_with('{') { "the agent's own --settings, given inline,".to_string() } else { format!("the agent's own --settings ({own})") };
+    read_settings(own, work_dir).and_then(unusable).map(|key| refusal(&shown, &key))
+}
+
+/// What a turn is given while the gate enforces: AgentMux's settings (`mine`, when they read) under the agent's (`theirs`,
+/// whose hooks only add), with `gate` in them.
+fn merged_with_gate(mine: Option<Value>, mut theirs: Value, gate: &[Value]) -> Option<Value> {
+    only_adding(&mut theirs);
+    let mine = mine.filter(Value::is_object).unwrap_or_else(|| Value::Object(Default::default()));
+    let mut merged = merge(mine, theirs);
+    keep_gate(&mut merged, gate)?;
+    Some(merged)
 }
 
 /// `ships_a_wrapper` and `has_a_place` answer for a folder a container agent can write: a wrapper to name by path, and a
@@ -594,6 +641,29 @@ mod tests {
             assert_eq!(turn_refusal_if(true, &meta, &|_| true, &|_, _| true), None);
             assert_eq!(turn_refusal_if(false, &meta, &|_| false, &|_, _| false), None, "shadow and off start it as before");
         });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_a_key_the_gate_does_not_take_is_named_and_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let work_dir = dir.path().to_string_lossy().into_owned();
+        let ours = dir.path().join("claude-settings.json");
+        let refusal = |file: &str, own: Option<&str>| {
+            std::fs::write(&ours, file).unwrap();
+            merged_refusal(&ours, own, &work_dir)
+        };
+        assert_eq!(refusal(r#"{"hooks":{}}"#, Some(r#"{"model":"m","hooks":null}"#)), None);
+        assert_eq!(refusal("not json", None), None, "the turn is given the gate's hook alone");
+        let why = refusal(r#"{"cleanupPeriodDays":"x"}"#, None).expect("AgentMux's file");
+        assert!(why.contains("`cleanupPeriodDays`") && why.contains("AgentMux keeps"), "{why}");
+        let why = refusal(r#"{"hooks":{}}"#, Some(r#"{"env":{"A":"secret-value"},"theme":1}"#)).expect("the agent's own");
+        assert!(why.contains("`theme`") && why.contains("--settings") && !why.contains("secret-value"), "{why}");
+
+        // A file that changed after the check: what the gate does not take stays out, and the gate's hook goes alone.
+        std::fs::write(&ours, r#"{"permissions":{"defaultMode":"banana"}}"#).unwrap();
+        let out = with_our_settings_if(true, vec!["-p".to_string()], &work_dir, &ours);
+        let inline: Value = serde_json::from_str(out.last().unwrap()).expect("the gate's settings, inline");
+        assert_eq!(inline, json!({ "disableAllHooks": false, "hooks": { "PreToolUse": [crate::backend::turn_gate_rows::hook_entry_for(true)] } }));
     }
 
     #[test]

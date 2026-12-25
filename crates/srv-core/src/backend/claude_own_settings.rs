@@ -31,7 +31,9 @@ pub fn with_gate(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
 fn with_gate_if(enforcing: bool, meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
     match prepared(enforcing, meta, &args) {
         Some(Ok(given)) => project::with_only(args, given),
-        _ => args,
+        // The turn is refused (`refusal_if`); what is built all the same carries the gate's hook alone.
+        Some(Err(_)) => project::with_only(args, crate::backend::turn_gate_rows::gate_settings()),
+        None => args,
     }
 }
 
@@ -60,7 +62,8 @@ fn prepared(enforcing: bool, meta: &MetaMapType, args: &[String]) -> Option<Resu
     }
     if named.trim_start().starts_with('{') {
         // Inline JSON is not repeated: it can hold the agent's environment values.
-        return Some(parsed(named).and_then(with_the_gate).ok_or_else(|| refusal("the JSON given inline", "it can't be read as settings", "Fix it")));
+        let unreadable = || refusal("the JSON given inline", "it can't be read as settings", "Fix it");
+        return Some(parsed(named).ok_or_else(unreadable).and_then(|theirs| with_the_gate(theirs, "the agent's own --settings, given inline,")?.ok_or_else(unreadable)));
     }
     Some(if container { in_container(named, &work_dir, &agent) } else { on_host(named, &work_dir, &agent) })
 }
@@ -73,17 +76,23 @@ fn parsed(text: &str) -> Option<Value> {
     serde_json::from_str::<Value>(text).ok().filter(Value::is_object)
 }
 
-/// `theirs` with the gate's hook in it, the wrapper by name.
-fn with_the_gate(mut theirs: Value) -> Option<String> {
+/// `theirs` with the gate's hook in it, the wrapper by name, when what that gives holds only what the gate takes; else
+/// what the person is told, naming the key. `Ok(None)` when the hook can't be added to it.
+fn with_the_gate(mut theirs: Value, shown: &str) -> Result<Option<String>, String> {
     project::only_adding(&mut theirs);
-    project::keep_gate(&mut theirs, &[crate::backend::turn_gate_rows::hook_entry_for(true)])?;
-    serde_json::to_string(&theirs).ok()
+    if project::keep_gate(&mut theirs, &[crate::backend::turn_gate_rows::hook_entry_for(true)]).is_none() {
+        return Ok(None);
+    }
+    match crate::backend::claude_settings_check::first_unusable(&theirs) {
+        Some(key) => Err(crate::backend::claude_settings_check::refusal(shown, &key)),
+        None => Ok(serde_json::to_string(&theirs).ok()),
+    }
 }
 
 fn on_host(named: &str, work_dir: &str, agent: &str) -> Result<String, String> {
-    let text = project::read_settings(named, work_dir)
-        .and_then(with_the_gate)
-        .ok_or_else(|| refusal(named, "AgentMux can't read it as a settings file", "Fix the file"))?;
+    let unreadable = || refusal(named, "AgentMux can't read it as a settings file", "Fix the file");
+    let theirs = project::read_settings(named, work_dir).ok_or_else(unreadable)?;
+    let text = with_the_gate(theirs, &format!("the agent's own --settings ({named})"))?.ok_or_else(unreadable)?;
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
     agentmux_common::mcp_config_path::host_only_dir_for(Path::new(&expanded), agent)
         .and_then(|dir| project::write_named(&dir, &text))
@@ -119,7 +128,8 @@ fn in_container(named: &str, work_dir: &str, agent: &str) -> Result<String, Stri
             (PathBuf::from(&expanded), folder.resolve(rel).map_err(|_| unreadable())?)
         }
     };
-    let text = read_confined(&file, &inside).and_then(|text| parsed(&text)).and_then(with_the_gate).ok_or_else(unreadable)?;
+    let theirs = read_confined(&file, &inside).and_then(|text| parsed(&text)).ok_or_else(unreadable)?;
+    let text = with_the_gate(theirs, &format!("the agent's own --settings ({named})"))?.ok_or_else(unreadable)?;
 
     let unwritten = || refusal(named, "AgentMux has nowhere to write the copy it would give the container", "Start the agent again");
     // A person's project: the copy goes to the mounted folder.
