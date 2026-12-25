@@ -346,7 +346,7 @@ fn a_note_carries_no_marker_and_no_line_of_its_own_from_a_name() {
 fn the_act_words_are_the_four_and_no_other() {
     assert_eq!([Act::parse("verify"), Act::parse("confirm"), Act::parse("dismiss"), Act::parse("raise")], [Some(Act::Verify), Some(Act::Confirm), Some(Act::Dismiss), Some(Act::Raise)]);
     assert_eq!([Act::parse("Confirm"), Act::parse(""), Act::parse("approve")], [None, None, None]);
-    assert_eq!(act(&store(), &Fake::new(), "uid-agenty", Act::Verify, "  ", NOW), Err("name the message: msgid is the id its marker showed".to_string()));
+    assert_eq!(act(&store(), &Fake::new(), "uid-agenty", Act::Confirm, "  ", NOW), Err("name the message: msgid is the id its marker showed".to_string()));
 }
 
 #[test]
