@@ -12,10 +12,7 @@ import { Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import type { JektMessageNode } from "../../../agent-model/types";
 import { JEKT_DELIVERY_ICONS, JEKT_TIER_ICONS } from "../../../agent-model/types";
-import { SIG_EXPIRED_TEXT } from "./jekt-trust-wording";
-
-/** Nothing proved a jekt's sender (anything but a `*-verified` trust): shown as a warning. */
-export const unproven = (trust: string): boolean => !trust.endsWith("-verified");
+import { SIG_EXPIRED_TEXT, unproven } from "./jekt-trust-wording";
 
 export function formatTimestamp(ts: number): string {
     return new Date(ts).toLocaleString();

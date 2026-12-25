@@ -10,6 +10,24 @@
  */
 
 import type { OriginSig } from "@/types/rpc/OriginSig";
+import type { JektMessageNode } from "../../../agent-model/types";
+
+/** Nothing proved a jekt's sender (anything but a `*-verified` trust): shown as a warning. One not checked is neither. */
+export const unproven = (trust: string): boolean => trust !== "not-checked" && !trust.endsWith("-verified");
+
+/**
+ * A jekt read from a record with no origin srv verified: its marker's words alone don't show the sender as verified.
+ * What the marker says that claims nothing, or warns, is kept.
+ */
+export function notChecked(node: JektMessageNode): JektMessageNode {
+    const { sig, escalate, ...rest } = node;
+    return {
+        ...rest,
+        ...(node.trust.endsWith("-verified") ? { trust: "not-checked" as const } : {}),
+        ...(sig === "invalid" ? { sig } : {}),
+        ...(escalate === "required" ? { escalate } : {}),
+    };
+}
 
 export const SIG_EXPIRED_TEXT = "signature expired (arrived late)";
 
