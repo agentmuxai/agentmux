@@ -190,7 +190,7 @@ impl ExportContext {
     /// WAN instance id if it has one, now.
     pub fn live(include_resume: bool) -> Self {
         Self {
-            home: dirs::home_dir(),
+            home: agentmux_common::home::dir(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             instance: crate::backend::storage::wan_identity::global()
                 .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())

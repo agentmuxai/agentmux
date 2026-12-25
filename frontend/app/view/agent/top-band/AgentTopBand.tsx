@@ -15,6 +15,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { BAND_SLOTS, layoutTopBand, type BandItemSize, type BandLayout } from "./top-band-layout";
 import { releaseTopBand, topBandItems, type TopBandItem } from "./top-band-registry";
+import { claimForBlock } from "@/util/pane-claim";
 
 /** The gap between items when the row's own style cannot be read (no layout engine). */
 const DEFAULT_GAP_PX = 8;
@@ -27,7 +28,8 @@ const formKey = (id: string, form: "full" | "compact") => `${id}:${form}`;
 
 export function AgentTopBand(props: AgentTopBandProps): JSX.Element {
     const items = topBandItems(props.blockId);
-    onCleanup(() => releaseTopBand(props.blockId));
+    const stillMine = claimForBlock("top-band", props.blockId);
+    onCleanup(() => stillMine() && releaseTopBand(props.blockId));
     return (
         <Show when={items().length > 0}>
             <div class="agent-top-band" data-zoom-scope="chrome">
