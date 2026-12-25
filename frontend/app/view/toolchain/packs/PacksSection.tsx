@@ -68,6 +68,8 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
     const [busy, setBusy] = createSignal(false);
     const [removing, setRemoving] = createSignal<string | null>(null);
     const shown = () => packsMatching(props.filter());
+    // The grid builds an open card's details and its question once, so they look the row up in the list as it is now.
+    const current = (row: PackRow) => packs().find((p) => p.id === row.id) ?? row;
 
     const stage = async (read: () => Promise<{ ask: PackAsk } | null>) => {
         setBusy(true);
@@ -130,7 +132,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
                         selectedKey={props.openKey()}
                         renderDetail={(pack) => (
                             <PackDetail
-                                pack={pack}
+                                pack={current(pack)}
                                 inApp={inApp}
                                 busy={busy()}
                                 onStage={stage}
@@ -140,7 +142,7 @@ export function PacksSection(props: PacksSectionProps): JSX.Element {
                         askKey={removing() ? `pack:${removing()}` : null}
                         renderAsk={(pack) => (
                             <PackRemovePanel
-                                pack={pack}
+                                pack={current(pack)}
                                 onRemove={(alsoDelete) => remove(pack, alsoDelete)}
                                 onCancel={() => setRemoving(null)}
                             />

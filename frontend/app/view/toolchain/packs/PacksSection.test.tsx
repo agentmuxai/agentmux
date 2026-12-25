@@ -20,7 +20,7 @@ vi.mock("@/store/global", () => ({
 import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 import { PacksSection } from "./PacksSection";
 import type { PackAsk, PackList, PackRow } from "./packs-api";
-import { resetPacksForTests, startPacks } from "./packs-store";
+import { refreshPacks, resetPacksForTests, startPacks } from "./packs-store";
 
 const signed = { state: "signed" as const, publisher: "acme", fingerprint: "ab12", pinned: "ab12" };
 const unsigned = { state: "unsigned" as const, publisher: "acme", fingerprint: null, pinned: null };
@@ -269,6 +269,23 @@ describe("AgentMux Packs", () => {
         show();
         await open();
         expect(await screen.findByText(/The folder it was installed from is gone/)).toBeInTheDocument();
+    });
+
+    it("shows the pack as it is now in a card and a question that are already open", async () => {
+        srv({ packs: [row({ newer: "1.1.0" })] });
+        show();
+        await open();
+        expect(await screen.findByRole("button", { name: "Update to 1.1.0…" })).toBeInTheDocument();
+        fireEvent.click(button("Remove…"));
+        await screen.findByText("Its panes go: Board.");
+
+        const updated = { id: "acme.board", name: "Planner", version: "1.1.0", permissions: [], hasData: true };
+        srv({ packs: [row({ version: "1.1.0", widgets: [updated] })] });
+        await refreshPacks();
+
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Update to 1.1.0…" })).toBeNull());
+        expect(screen.getByText("Planner")).toBeInTheDocument();
+        expect(screen.getByText("Its panes go: Planner.")).toBeInTheDocument();
     });
 
     it("in a browser offers nothing that would need the app, and says so", async () => {
