@@ -1162,6 +1162,18 @@ describe("rechecking the login after a bind", () => {
         }
     });
 
+    it("does not stay blocked when a harness with no sign-in command answers that it can't tell", async () => {
+        hub.provider = claude({ id: "gemini", authCheckCommand: [], signInHelp: "add a key" });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        hub.checkCliAuth.mockRejectedValue(new Error("can't tell"));
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
     it("trusts a container agent's bind and clears the stale state without a host check", async () => {
         setMeta("agentMode", "container");
         hub.runLaunchFlow.mockResolvedValue("auth_failed");

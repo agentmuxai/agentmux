@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The first-run factory card. It stays within 60% of its pane so the board or the New-tab
-// tiles under it keep the rest; the title and the links stay in view and the type list
+// The first-run factory card. It stays within 60% of its pane so the board under it
+// keeps the rest; the title and the links stay in view and the type list
 // absorbs the remaining height and scrolls on its own. In a short pane the line goes first.
 
 .factory-offer {

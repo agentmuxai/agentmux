@@ -138,7 +138,7 @@ fn payload_fact(input: &Value) -> String {
     }
     let text = input.to_string();
     let digest = Sha256::digest(text.as_bytes());
-    format!("{} bytes, sha256 {}", text.len(), digest.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>())
+    format!("{} bytes, sha256 {}", text.len(), digest.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// The calls the graph makes to an outside host, as the banner shows them: each API node by method and place, the ones that
