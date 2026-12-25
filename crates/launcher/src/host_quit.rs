@@ -331,9 +331,6 @@ mod tests {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([test.split_once("::").unwrap().1, "--exact", "--nocapture"])
                 .env(ALONE, "1")
-                // What it says is logged under the home folder: not the real one.
-                .env("HOME", dir.path())
-                .env("USERPROFILE", dir.path())
                 .output()
                 .unwrap();
             let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
