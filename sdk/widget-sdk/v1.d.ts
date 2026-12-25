@@ -132,6 +132,36 @@ export interface AgentInfo {
     state: "working" | "idle" | "stopped";
 }
 
+/** An agent, as `agents:details` shows it: never its messages, prompts, folder or account's email. A fact nobody has is
+ *  `null`, which is not zero: an agent on another computer has only its name, state and seat. */
+export interface AgentDetails {
+    /** What `agents.send` and a task's `agent` call it; `name@computer` for one on another computer. */
+    id: string;
+    name: string;
+    /** `assistant`: one of an outside vendor the user connected. */
+    kind: "agent" | "assistant";
+    /** The other computer it is on; `null` for this one. */
+    computer: string | null;
+    /** `waiting`: on the user. `limited`: out of quota. `connected` and `paused` are an assistant's. */
+    state: "working" | "waiting" | "idle" | "starting" | "stopped" | "limited" | "signed_out" | "error" | "connected" | "paused";
+    /** `leads`: the main lead first; empty when it reports to the user. */
+    seat: { role: string; qualifier: string | null; area: string | null; leads: string[] } | null;
+    /** What it says it is doing, or the title of the task it claimed, and when it was set. */
+    line: { text: string; state: "working" | "blocked" | "waiting" | "done" | null; at: number } | null;
+    /** The tasks it holds, named as `TaskInfo.ref`. */
+    tasks: string[] | null;
+    /** For an agent paid by use. `stopped`: its cap for today is used up. */
+    spend: { todayUsd: number; capUsd: number | null; stopped: boolean } | null;
+    /** The account it runs on. Agents with the same `account` number share one, and its windows. */
+    plan: {
+        account: number;
+        /** Needs `agents:accounts` as well. */
+        accountName?: string;
+        /** `observedAt`: when the percentage was read, which can be hours ago. */
+        windows: { name: string; usedPercent: number; resetsAt: number | null; observedAt: number | null }[];
+    } | null;
+}
+
 /** A Kanban task, as `tasks:read` shows it: not its prompt, the user's words or its result. */
 export interface TaskInfo {
     /** The task's number on its board, `#12`. */
@@ -256,6 +286,8 @@ export interface AgentMux {
     agents: {
         /** Needs `agents:read`, else `permission_denied`. */
         list(): Promise<AgentInfo[]>;
+        /** Needs `agents:details`, else `permission_denied`. Every agent, running or not. */
+        details(): Promise<AgentDetails[]>;
         /** Needs `agents:send`, else `permission_denied`. Returns the message id. An agent that isn't running on this computer
          *  is `not_found`. Over 8 KB, or over 10 messages a minute from all the widget's panes, is `limit_exceeded`
          *  (`message`, `rate`). */

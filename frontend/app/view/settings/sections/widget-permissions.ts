@@ -28,6 +28,12 @@ export function describePermission(permission: string): PermissionText {
             return { text: "Open other kinds of panes" };
         case "agents:read":
             return { text: "See your agents' names and whether they're working" };
+        case "agents:details":
+            return {
+                text: "See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only names, states and seats.",
+            };
+        case "agents:accounts":
+            return { text: "See the names you gave the accounts your agents run on, never an email" };
         case "tasks:read":
             return { text: "See the Kanban's tasks: their titles, who is on them and where they stand" };
         case "agents:send":

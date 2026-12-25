@@ -248,6 +248,7 @@ export async function connect(options = {}) {
         },
         agents: {
             list: async () => (await call("agents.list")).agents,
+            details: async () => (await call("agents.details")).agents,
             send: async (agent, text) => (await call("agents.send", { agent, text })).id,
         },
         tasks: {
