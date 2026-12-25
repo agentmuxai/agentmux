@@ -21,6 +21,8 @@
 //! program, which also leaves the usual prefix free for a person who starts their own tmux
 //! inside ours.
 
+use agentmux_remote::locale::UTF8_CTYPE_SH;
+
 use super::version::Version;
 
 /// The `TERM` a pane's pty is given, which is also the tmux server's `default-terminal` (the
@@ -157,6 +159,16 @@ pub fn attach_words(name: &SessionName, term: &str, version: Version) -> Vec<Str
     let mut words = super::socket::Socket::agentmux().options();
     words.extend(attach_argv(name, term, version));
     words
+}
+
+/// [`attach_words`] behind a POSIX shell that gives a far machine with no locale a UTF-8 character set
+/// ([`UTF8_CTYPE_SH`]) before it becomes the tmux `program`: the server this starts hands it to the session's shell.
+/// Returns the command and its arguments, as `ssh::launch` takes them.
+pub fn with_utf8_ctype(program: &str, words: Vec<String>) -> (&'static str, Vec<String>) {
+    let script = format!("{UTF8_CTYPE_SH}; exec \"$0\" \"$@\"");
+    let mut args = vec!["-c".to_string(), script, program.to_string()];
+    args.extend(words);
+    ("sh", args)
 }
 
 /// The words that end a pane's session (`kill-session`), run over a short ssh command when the

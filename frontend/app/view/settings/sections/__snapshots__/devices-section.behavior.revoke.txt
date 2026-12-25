@@ -89,6 +89,9 @@ ViewerRevokeCommand {"device_id":"d2"}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
+      "Lobby"
+    <div data-stand="ContactLobby">
+    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -175,6 +178,9 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
+    <h3 data-stand="SectionHeader">
+      "Lobby"
+    <div data-stand="ContactLobby">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
@@ -265,6 +271,9 @@ ViewerRevokeCommand {"device_id":"d1"}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
+      "Lobby"
+    <div data-stand="ContactLobby">
+    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -354,6 +363,9 @@ ViewerRevokeCommand {"device_id":"d1"}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
+      "Lobby"
+    <div data-stand="ContactLobby">
+    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -427,6 +439,9 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
+    <h3 data-stand="SectionHeader">
+      "Lobby"
+    <div data-stand="ContactLobby">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">

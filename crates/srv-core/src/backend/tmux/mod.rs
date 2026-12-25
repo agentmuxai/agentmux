@@ -72,7 +72,7 @@ pub(crate) use probe::{clear_scripted_probe, script_probe_failure};
 pub use quote::quote_argv;
 pub use run::{run, Output, RunError, DEFAULT_TIMEOUT, MAX_OUTPUT, PROBE_TIMEOUT};
 pub use session::{
-    attach_argv, attach_words, kill_session_argv, valid_term, SessionName, SessionNameError,
+    attach_argv, attach_words, kill_session_argv, valid_term, with_utf8_ctype, SessionName, SessionNameError,
     PANE_TERM,
 };
 pub use settings::{control_enabled, path_override};

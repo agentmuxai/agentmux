@@ -218,10 +218,9 @@
     @include line.line-control;
     @include line.tone(neutral);
     position: relative;
-    margin-left: -1px;
-
     // Joined borders: each option overlaps its left neighbour's line, and the
     // hovered or selected one is raised so its full line shows.
+    margin-left: -1px;
 
     &:hover,
     &[aria-checked="true"],
