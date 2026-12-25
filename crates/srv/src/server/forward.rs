@@ -11,7 +11,8 @@ pub(super) struct ForwardPeer<'a> {
     pub url: &'a str,
     /// `X-AuthKey` value; skipped entirely when empty.
     pub auth_key: &'a str,
-    /// Which tier resolved this candidate — log field only.
+    /// Which tier resolved this candidate. It says whether this is a LAN peer (`is_lan_forward_kind`) and whether that
+    /// peer is another person's computer (`person_send::KIND`); else it is a log field.
     pub kind: &'a str,
     /// Channel the candidate came from, for the cross-channel registry tier.
     /// `None` where the notion doesn't apply.

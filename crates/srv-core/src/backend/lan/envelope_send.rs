@@ -33,7 +33,7 @@ pub fn attach_streamed(builder: RequestBuilder, base_url: &str, method: &str, pa
 
 /// Whether a forward of a jekt goes to another machine on the LAN (`forward::ForwardPeer::kind`): a first try, or a held message's retry.
 pub fn is_lan_forward_kind(kind: &str) -> bool {
-    matches!(kind, "lan-peer" | "lan-peer-held")
+    matches!(kind, "lan-peer" | "lan-peer-held" | "lan-person")
 }
 
 /// The forward of a jekt (`reactive::forward_inject_to_peer`): to another machine on the LAN it carries the envelope. `files_head` is the first part
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_held_messages_retry_carries_the_envelope_like_the_first_try() {
-        assert!(is_lan_forward_kind("lan-peer") && is_lan_forward_kind("lan-peer-held"));
+        assert!(is_lan_forward_kind("lan-peer") && is_lan_forward_kind("lan-peer-held") && is_lan_forward_kind("lan-person"));
         for other in ["host", "channel", "sibling", "cloud", ""] {
             assert!(!is_lan_forward_kind(other), "{other}");
         }

@@ -293,6 +293,10 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.ends_with(" id=1-2-3") && !t.contains("  ") && !t.contains("not running"), "{t:?}");
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "request_id": "1-2-3" }));
     assert!(t.contains("its machine"), "{t}");
+    // Kept by another person's computer, not by this one.
+    let t = ok(json!({ "success": false, "held": true, "held_reason": "their_computer", "request_id": "1-2-3" }));
+    assert!(t.starts_with("HELD for Camper (their_computer)") && t.contains("Their computer has it"), "{t}");
+    assert!(t.ends_with(" id=1-2-3") && !t.contains("this AgentMux") && !t.contains("  "), "{t:?}");
     // A send to many files every hold under `held`, whatever the reason; only what srv did not keep is a failure.
     let held = |body: serde_json::Value| crate::tool_helpers::held_for(&body);
     for reason in ["idle", "quota", "needs_login", "usage_limit", "api_offline", "peer_offline"] {
@@ -398,7 +402,7 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
 fn message_send_description_lists_every_answer() {
     let v: Value = serde_json::from_str(MESSAGE_TOOL).unwrap();
     let d = v["description"].as_str().unwrap();
-    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (model_route)", "HELD for X (peer_offline)", "HELD for X (usage_limit", "(unavailable)",
+    for s in ["Delivered to X", "QUEUED for X — their agent cannot take it yet", "HELD for X (not_running)", "HELD for X (needs_login)", "HELD for X (model_route)", "HELD for X (peer_offline)", "HELD for X (their_computer)", "HELD for X (usage_limit", "(unavailable)",
               "via the cloud relay (unconfirmed", "signed in from your account", "(needs_login)", "(not_found)", "id="] {
         assert!(d.contains(s), "missing {s:?}");
     }

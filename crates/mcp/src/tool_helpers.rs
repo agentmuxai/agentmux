@@ -514,6 +514,13 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
              held copy is dropped. Otherwise do not resend it.{id}"
         ));
     }
+    // Kept by another person's computer, not here: srv passes on none of their words about it.
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some("their_computer") {
+        return Ok(format!(
+            "HELD for {to} (their_computer) — not delivered yet. Their computer has it and delivers it when that agent \
+             can take it. Do not resend it.{id}"
+        ));
+    }
     if shown_reason(result) == Some("model_route") {
         return Ok(format!(
             "HELD for {to} (model_route) — not delivered yet. {to}'s saved model route can't be \

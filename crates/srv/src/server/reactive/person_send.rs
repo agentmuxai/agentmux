@@ -7,6 +7,9 @@
 //!
 //! Both agents must be shared: theirs with this machine, and the sender with them, so that each person chose which of their
 //! agents talk and the answer has a way back. Everything that can be known here is said before anything leaves.
+//!
+//! Nothing that person or their computer writes is said as AgentMux's own words: they are called by their handle, and
+//! what their computer answers is replaced by [`own_answer`] before anything reads it.
 
 use super::{flow_notes, forward_inject_to_peer, lan_v2, replay, EchoTrust, ForwardOutcome, ForwardPeer};
 use crate::backend::message_flow::MessageFlowVia;
@@ -15,13 +18,41 @@ use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::server::lan_gate::people;
 use crate::server::AppState;
 
+/// The forward kind of a send to another person's computer (`envelope_send::is_lan_forward_kind` knows it).
+pub(super) const KIND: &str = "lan-person";
+
+/// What the sender is told in place of `theirs`, the answer of another person's computer. They choose every byte of it and
+/// a tool's answer carries no TRUST mark, so this reads only yes-or-no facts and reason codes on our own list, and writes
+/// the rest itself, under our own message id. The sender's echo is made from this too.
+pub(super) fn own_answer(req: &InjectionRequest, theirs: &serde_json::Value) -> serde_json::Value {
+    let yes = |key: &str| theirs.get(key).and_then(|v| v.as_bool()) == Some(true);
+    let request_id = req.request_id.clone().unwrap_or_default();
+    if yes("held") {
+        return serde_json::json!({ "success": false, "held": true, "held_reason": "their_computer", "request_id": request_id });
+    }
+    let reason = theirs.get("refused_reason").and_then(|v| v.as_str());
+    if reason.is_some() || yes("refused") {
+        let (code, why) = match reason {
+            Some("not_paired") => ("not_paired", "their computer doesn't take it for that agent: check that you both still share these agents"),
+            Some("not_running_here") => ("not_running_here", "that agent isn't running on their computer"),
+            _ => ("refused_by_peer", "their computer refused it"),
+        };
+        return serde_json::json!({ "success": false, "refused": true, "refused_reason": code, "request_id": request_id, "error": why });
+    }
+    if yes("success") {
+        // `block_id` only says it was written to an agent; theirs is not passed on. Another person's is never above `coord`.
+        return serde_json::json!({ "success": true, "request_id": request_id, "block_id": "their-computer", "deferred": yes("deferred"), "effective_tier": "coord", "requires_stop": false });
+    }
+    serde_json::json!({ "success": false, "request_id": request_id })
+}
+
 /// `(name, handle)` when `target` is written as another person's agent.
 pub(super) fn address(target: &str) -> Option<(&str, &str)> {
     let (name, handle) = target.trim().rsplit_once('@')?;
     (!name.is_empty() && !handle.is_empty()).then_some((name, handle))
 }
 
-/// Where a `name@handle` send goes: the pairing, what the person is called, and the name their computer knows the agent by.
+/// Where a `name@handle` send goes: the pairing, the person's handle, and the name their computer knows the agent by.
 struct Route {
     pairing: Pairing,
     person: String,
@@ -37,12 +68,13 @@ fn route(state: &AppState, sender: &str, name: &str, handle: &str) -> Result<Rou
     let Ok(pairings) = wan.lan_pairings_list() else { return Err("the pairings could not be read".to_string()) };
     let mut matches = pairings.iter().filter(|p| p.relation == Relation::Other && people::handle_for(state, p, &pairings).eq_ignore_ascii_case(handle));
     let Some(pairing) = matches.next() else {
-        return Err(format!("nobody is paired with this computer as @{handle}: Pairing lists the people who are, and what they share"));
+        return Err(format!("nobody is paired with this computer as @{handle}: Pairing lists the people who are, and what they share. An agent on a computer of your own is reached by its plain name, {name}"));
     };
     if matches.next().is_some() {
         return Err(format!("two paired computers answer to @{handle}: give one of them a different nickname in Pairing"));
     }
-    let person = if pairing.nickname.trim().is_empty() { &pairing.person_name } else { &pairing.nickname }.trim().to_string();
+    // Their name is their own free text: the handle is what this computer made of it.
+    let person = people::handle_for(state, pairing, &pairings);
     if !people::shared_with(state, pairing, sender) {
         return Err(format!("{sender} isn't shared with {person}; share it to message their agents"));
     }
@@ -140,7 +172,7 @@ async fn deliver_to_person(state: &AppState, caller_uid: &str, req: &InjectionRe
         let peer = ForwardPeer {
             url,
             auth_key: key,
-            kind: "lan-peer",
+            kind: KIND,
             channel: None,
             trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified },
         };
