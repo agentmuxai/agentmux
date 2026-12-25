@@ -9,7 +9,7 @@
 //! down. So this machine leaves its bridges out, and a call to a peer is not tied to the one address
 //! the peer happens to be listed at.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -119,15 +119,25 @@ async fn first_that_answers(addresses: Vec<String>, port: u16, wait: Duration) -
 
 /// Every address a message for `peer` may go to, best first: the one it is listed at and the others announced under
 /// its install id. A peer that advertises no install id has only the listed one.
-fn addresses_of(peer: &LanInstance) -> Vec<String> {
-    let announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).get(&peer.install_id).cloned().unwrap_or_default();
-    candidates(&peer.address, announced)
+///
+/// Another of the peer's addresses that is one of `ours` is left out: two computers often have the same bridge
+/// address, and calling it would reach this computer's own server. The listed one is never left out (a peer on this
+/// computer has only our addresses), but when it is one of ours the peer's others go first.
+fn addresses_of(peer: &LanInstance, ours: &HashSet<IpAddr>) -> Vec<String> {
+    let mut announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).get(&peer.install_id).cloned().unwrap_or_default();
+    announced.retain(|a| !ours.contains(a));
+    let mut out = candidates(&peer.address, announced);
+    if peer.address.parse().is_ok_and(|a: IpAddr| ours.contains(&a)) {
+        out.sort_by_key(|a| *a == peer.address);
+    }
+    out
 }
 
 /// The address to call the peer at: the listed one, or another it has announced when that one does not answer.
 /// Nothing is sent to find out, so a message still goes once.
 pub async fn address_to_call(peer: &LanInstance) -> String {
-    let address = first_that_answers(addresses_of(peer), peer.port, Duration::from_secs(2)).await;
+    let ours = if_addrs::get_if_addrs().unwrap_or_default().into_iter().map(|i| i.ip()).collect();
+    let address = first_that_answers(addresses_of(peer, &ours), peer.port, Duration::from_secs(2)).await;
     if address != peer.address {
         tracing::info!(listed = %peer.address, using = %address, "lan: calling a peer at an address other than the listed one");
     }
@@ -208,15 +218,31 @@ mod tests {
         listed_address(&announcement(ONE, "198.51.100.1"));
         listed_address(&announcement(OTHER, "198.51.100.1"));
         listed_address(&announcement(OTHER, "192.0.2.2"));
-        assert_eq!(addresses_of(&peer(ONE, &listed)), ["192.0.2.1", "198.51.100.1"]);
-        assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2")), ["192.0.2.2", "198.51.100.1"]);
+        assert_eq!(addresses_of(&peer(ONE, &listed), &HashSet::new()), ["192.0.2.1", "198.51.100.1"]);
+        assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2"), &HashSet::new()), ["192.0.2.2", "198.51.100.1"]);
     }
 
     #[test]
     fn a_peer_with_no_install_id_has_only_its_listed_address() {
         let listed = listed_address(&announcement("", "192.0.2.21"));
         listed_address(&announcement("", "192.0.2.22"));
-        assert_eq!(addresses_of(&peer("", &listed)), ["192.0.2.21"]);
+        assert_eq!(addresses_of(&peer("", &listed), &HashSet::new()), ["192.0.2.21"]);
+    }
+
+    /// The peer's other address is one this computer has too, so it is not a candidate.
+    #[test]
+    fn an_address_of_this_computer_is_not_fallen_back_on() {
+        const THIRD: &str = "cccccccccccccccccccccccccc";
+        let shared = "198.51.100.9";
+        let listed = listed_address(&announcement(THIRD, "192.0.2.31"));
+        listed_address(&announcement(THIRD, shared));
+        let ours = HashSet::from([ip(shared)]);
+        assert_eq!(addresses_of(&peer(THIRD, &listed), &ours), ["192.0.2.31"]);
+        // Listed at it: still tried, after the address that is the peer's alone.
+        assert_eq!(addresses_of(&peer(THIRD, shared), &ours), ["192.0.2.31", shared]);
+        // A peer on this computer has only our addresses, and is called at the listed one.
+        let both = HashSet::from([ip(shared), ip("192.0.2.31")]);
+        assert_eq!(addresses_of(&peer(THIRD, shared), &both), [shared]);
     }
 
     #[tokio::test]
