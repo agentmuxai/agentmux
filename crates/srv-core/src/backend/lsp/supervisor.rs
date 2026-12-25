@@ -276,20 +276,27 @@ impl LspSupervisor {
             .take()
             .ok_or_else(|| LspError::SpawnFailed("no stderr".to_string()))?;
 
-        let handshake = SharedHandshake::default();
         let handle = Arc::new(ServerHandle {
             stdin: Mutex::new(stdin),
             refcount: std::sync::atomic::AtomicUsize::new(1),
             child: Mutex::new(child),
-            handshake: handshake.clone(),
+            handshake: SharedHandshake::default(),
         });
 
+        self.watch(stdout, stderr, &handle, key, server_id);
+
+        Ok(handle)
+    }
+
+    /// The tasks that read a new server: what it says goes to its clients, and its end is noticed.
+    fn watch(&self, stdout: ChildStdout, stderr: ChildStderr, handle: &Arc<ServerHandle>, key: &(String, String), server_id: &str) {
+        let handshake = handle.handshake.clone();
         // Spawn the stdout reader. Each framed message becomes an
         // `lsp:message` WSEvent broadcast for the frontend to dispatch.
         let event_bus = self.event_bus.clone();
         let server_id_for_stdout = server_id.to_string();
         let key_for_stdout = key.clone();
-        let weak_handle = Arc::downgrade(&handle);
+        let weak_handle = Arc::downgrade(handle);
         let servers_for_stdout = self.servers.clone();
         let holds_for_stdout = self.holds.clone();
         let bus_for_exit = self.event_bus.clone();
@@ -313,8 +320,6 @@ impl LspSupervisor {
         tokio::spawn(async move {
             drain_lsp_stderr(stderr, server_id_for_stderr).await;
         });
-
-        Ok(handle)
     }
 
     async fn start_owned(&self, connection: Option<&str>, args: StartArgs) -> Result<StartResult, LspError> {
