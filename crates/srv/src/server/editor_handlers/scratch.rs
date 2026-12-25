@@ -181,7 +181,7 @@ fn mint_scratch(
 }
 
 /// The refusal for a destination the Editor may not write: the same limit as its saves.
-const OUTSIDE_HOME: &str = "The Editor saves only inside your home folder.";
+pub(super) const OUTSIDE_HOME: &str = "The Editor saves only inside your home folder.";
 
 /// A failed save as a sentence for the person.
 pub(super) fn save_error(err: &io::Error, name: &str) -> String {
