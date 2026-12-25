@@ -81,10 +81,19 @@ pub fn quit_from_tray(data_dir: &Path, dir_hash: &str) {
         if let Some(q) = &question {
             crate::log(&format!("quit: {} of {} agents working; asking", q.working.len(), q.agents));
         }
-        let go = goes_ahead(question.as_ref(), confirm, crate::log);
+        let mut no_dialog = false;
+        let ask = |body: &str| {
+            let said = confirm(body);
+            no_dialog = said.is_err();
+            said
+        };
+        let go = goes_ahead(question.as_ref(), ask, crate::log);
         ASKING.store(false, Ordering::SeqCst);
         if go {
             crate::host_quit::quit_host(&dir, &hash);
+        } else if no_dialog {
+            // Nobody saw a question, so without this the Quit would look like it did nothing.
+            crate::host_quit::say_quit_held();
         }
     });
     if spawned.is_err() {

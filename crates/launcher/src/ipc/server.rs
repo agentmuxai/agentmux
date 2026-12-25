@@ -846,6 +846,7 @@ async fn enforce_register_first(
             ("NotifySrvLatency before Register (wrong direction)".to_string(), false)
         }
         Command::QuitApp => ("QuitApp before Register (wrong direction)".to_string(), false),
+        Command::QuitHeld => ("QuitHeld before Register (wrong direction)".to_string(), false),
         Command::Goodbye => ("Goodbye before Register".to_string(), true),
         Command::ReportWindowOpened { .. } => {
             ("ReportWindowOpened before Register".to_string(), true)

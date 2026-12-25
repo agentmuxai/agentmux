@@ -76,6 +76,8 @@ pub enum Command {
     },
     /// Launcher → host: quit gracefully, as the host's `quit_app` command does (tray Quit, agreed upgrade restart).
     QuitApp,
+    /// Launcher → host: a Quit was held, with files unsaved and no dialog to ask with. The host tells its windows.
+    QuitHeld,
     /// Graceful disconnect. Server logs and closes the connection.
     /// In B.3+ this becomes `Quit { reason }` with shutdown semantics;
     /// for B.2 it's just a polite goodbye.
