@@ -5301,7 +5301,7 @@
     "editor.unsavedClose.message": "Unsaved changes in {{names}} are lost if you go on.",
     "editor.unsavedClose.discard": "Discard and continue",
     "editor.unsavedClose.keep": "Keep editing",
-    "editor.closeRefused.message": "An agent asked to close this pane. It stays open: {{names}} has unsaved changes.",
+    "editor.closeRefused.message": "An agent asked to close this pane. It stays open because of unsaved changes in {{names}}.",
     "ui.button.working": "Working",
     "docTabs.pinned": "Pinned",
     "editor.lsp.dismissBanner": "Dismiss banner for this session",
