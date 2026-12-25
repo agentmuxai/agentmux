@@ -294,6 +294,11 @@ export function codeLineOf(
 
 const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
+/** The "not signed in" record from before any turn: the sign-in check said so, no provider refused anything. */
+function notStarted(f: UnavailableFacts): boolean {
+    return f.verdict === "active" && f.failure?.code === "auth" && f.failure.turnAttempted === false;
+}
+
 function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
 }
@@ -318,7 +323,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "signed_out":
             return {
-                sentence: t("unavailable.sentence.signedOut", { provider }),
+                sentence: t(notStarted(f) ? "unavailable.sentence.notSignedIn" : "unavailable.sentence.signedOut", { provider }),
                 suffix: containerSuffix(f),
             };
         case "route_credits":
@@ -424,6 +429,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
         };
     }
     const signedOut = kind === "signed_out";
+    const signedOutDetail = notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
     return {
         tone: signedOut ? "error" : "warning",
         sigil: "🔑",
@@ -435,7 +441,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             "details",
             "dismiss",
         ],
-        detail: t(signedOut ? "unavailable.detail.signedOut" : "unavailable.detail.signInExpired", { provider: f.provider }),
+        detail: t(signedOut ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
         codeLine: codeLineOf(failure),
         dismissible: true,
         dismissKey: `${kind}:${failure?.at ?? ""}`,
@@ -683,11 +689,11 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     if (runtime?.desired === "stopped") return describe("stopped", f);
 
     // 3–5. The account: no account, expired, or refused. The pre-launch "not signed in" record (no turn was
-    // attempted) is "no account yet"; a real turn's 401 is a refused sign-in.
+    // attempted) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.turnAttempted === false) return describe("no_account", f);
+        if (failure.turnAttempted === false && !f.account?.linked) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {
