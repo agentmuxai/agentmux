@@ -550,6 +550,9 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     }
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
+        // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
+        let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));
         // The layout's "which agent goes here" hint is spent.
         p.insert(crate::backend::layout_file::META_LAYOUT_AGENT.to_string(), serde_json::Value::Null);
     }
