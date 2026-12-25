@@ -147,7 +147,13 @@ fn seal_path(store: &Store, provider: &str, account_id: &str, role: &str, path: 
         }
     }
     match store.sealed_signin_put(provider, account_id, role, &sealed) {
-        Ok(()) => Sealed::Stored,
+        Ok(()) => {
+            // The file goes away between runs; the account's id is made from the workspace it names.
+            if let Some(dir) = path.parent().filter(|_| provider == "codex") {
+                crate::identity::account_identity_files::keep_codex_workspace(dir, &text);
+            }
+            Sealed::Stored
+        }
         Err(e) => {
             tracing::warn!(target: "identity", provider, account_id, role, error = %e, "sign-in: could not store the sealed value; keeping the file");
             Sealed::Failed

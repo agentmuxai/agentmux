@@ -61,6 +61,7 @@ import {
     type MountResult,
 } from "@/app/store/launch-phase-state";
 import type { LoginStep } from "@/app/store/launch-phase-state/types";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 
 import type { LogFn } from "../../../agent-model/types";
 import { ensureProviderAuthDir } from "../agent-launch-env";
@@ -840,7 +841,8 @@ export function useAgentControllerStatus(
     const c: ControllerCtx = { opts, store, dispatch: store.dispatch };
 
     // Derived spinner state — caller wires this into the AgentFooter loading prop
-    const isLoading = createMemo(() => store.mountRunning() || !store.agentReady());
+    // A remote pane launches nothing here, so it is never waiting for a launch.
+    const isLoading = createMemo(() => !isRemotePane(opts.blockId) && (store.mountRunning() || !store.agentReady()));
 
     // Pane closed: cancel the sign-in this pane asked for, if it asked for one. Its id is recorded before the CLI
     // starts, so a CLI spawned before loginWaiting() turns true is not orphaned; and the cancel names it, so a sign-in

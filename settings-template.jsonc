@@ -544,8 +544,8 @@
     // by path only. Bounds the size of Claude Code's own transcript. Default 50.
     // "attachments:claudesessioninlinemb": 50,
 
-    // Days an attachment's files are kept after last use. Images that were never sent are
-    // removed after 7 days (or this, if shorter). Default 30.
+    // A file that was never sent is removed after 7 days, or after this many days if that is
+    // fewer. A file that was sent is not removed by age. Default 30.
     // "attachments:retentiondays": 30,
 
     // -- Agents --
@@ -1645,8 +1645,8 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
-    // agy:vertex:confirmed_project: The Google Cloud project ID the person confirmed for local
-    // billing guardrails.
+    // agy:vertex:confirmed_project: The Google Cloud project IDs the person confirmed for local
+    // billing guardrails: a list, or the one ID an earlier version wrote.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity
     // Vertex account.
     // agy:vertex:service_account: The service account (authentication principal) of the
