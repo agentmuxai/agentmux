@@ -29,6 +29,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
+use super::documents::{document_message, Documents};
 use super::handshake::{FromClient, Handshake};
 use crate::backend::eventbus::EventBus;
 
@@ -91,6 +92,19 @@ struct ServerHandle {
     refcount: std::sync::atomic::AtomicUsize,
     child: Mutex<Child>, // hold ownership; kill_on_drop fires when the last holder lets go
     handshake: SharedHandshake,
+    documents: std::sync::Mutex<Documents>,
+}
+
+/// How long a server is given to take the news that a window's files are closed.
+const CLOSE_WITHIN: Duration = Duration::from_secs(2);
+
+/// One message to a server, framed as the protocol has it: `Content-Length: <bytes>\r\n\r\n` and the body.
+async fn write_message(stdin: &mut ChildStdin, message_json: &str) -> std::io::Result<()> {
+    let body = message_json.as_bytes();
+    let header = format!("Content-Length: {}\r\n\r\n", body.len());
+    stdin.write_all(header.as_bytes()).await?;
+    stdin.write_all(body).await?;
+    stdin.flush().await
 }
 
 /// One server's `initialize`, seen by `send` and by the task reading the server.
@@ -103,6 +117,22 @@ fn broadcast_message(event_bus: &EventBus, server_id: &str, message: serde_json:
 }
 
 impl ServerHandle {
+    /// `window` has none of the server's files open any more: the server is told of those no other window has.
+    async fn forget_window(&self, window: &str) {
+        let told = tokio::time::timeout(CLOSE_WITHIN, async {
+            let mut stdin = self.stdin.lock().await;
+            let closed = self.documents.lock().unwrap_or_else(|e| e.into_inner()).window_gone(window);
+            for message in closed {
+                write_message(&mut stdin, &message.to_string()).await?;
+            }
+            Ok::<(), std::io::Error>(())
+        })
+        .await;
+        if !matches!(told, Ok(Ok(()))) {
+            tracing::warn!("LSP: a server did not take the closing of a window's files");
+        }
+    }
+
     /// Ends the process now. Taking the handle out of the map is not enough: a `send` that is writing to the
     /// server holds the handle too (and may wait on a server that reads nothing), and the child lives as long
     /// as any holder does.
@@ -281,6 +311,7 @@ impl LspSupervisor {
             refcount: std::sync::atomic::AtomicUsize::new(1),
             child: Mutex::new(child),
             handshake: SharedHandshake::default(),
+            documents: Default::default(),
         });
 
         self.watch(stdout, stderr, &handle, key, server_id);
@@ -370,8 +401,13 @@ impl LspSupervisor {
         })
     }
 
-    /// Forward an LSP message (pre-serialized JSON) to the server's stdin.
+    /// Forward an LSP message (pre-serialized JSON) to the server's stdin, from no window in particular.
     pub async fn send(&self, server_id: &str, message_json: &str) -> Result<(), LspError> {
+        self.send_for("", server_id, message_json).await
+    }
+
+    /// Forward an LSP message that `connection`'s window sent.
+    pub async fn send_for(&self, connection: &str, server_id: &str, message_json: &str) -> Result<(), LspError> {
         let key = parse_server_id(server_id)?;
         // A server is given a file only by `didOpen`, and a running server is shared by every file under its
         // root: the file is asked about here, as `start` asks about the first one, so a file that is a link
@@ -410,13 +446,20 @@ impl LspSupervisor {
                 }
             }
         }
+        // A document is open at the server once, however many windows have it. What it is told is decided and
+        // written under the one lock, so it gets a document's versions in order.
         let mut stdin = handle.stdin.lock().await;
-        let body = message_json.as_bytes();
-        // LSP header: Content-Length: <bytes>\r\n\r\n
-        let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        stdin.write_all(header.as_bytes()).await?;
-        stdin.write_all(body).await?;
-        stdin.flush().await?;
+        let rewritten;
+        let message_json = match document_message(message_json) {
+            Some(message) => {
+                let to_server = handle.documents.lock().unwrap_or_else(|e| e.into_inner()).from_client(connection, message);
+                let Some(to_server) = to_server else { return Ok(()) };
+                rewritten = to_server.to_string();
+                rewritten.as_str()
+            }
+            None => message_json,
+        };
+        write_message(&mut stdin, message_json).await?;
         Ok(())
     }
 
@@ -451,7 +494,7 @@ impl LspSupervisor {
             }
             Some(remaining)
         });
-        let Some(_remaining) = held else {
+        let Some(remaining) = held else {
             return Ok(());
         };
         if holds.get(connection).is_some_and(|by_key| by_key.is_empty()) {
@@ -464,11 +507,16 @@ impl LspSupervisor {
             }
             holds.retain(|_, by_key| !by_key.is_empty());
         }
+        // The window's last hold: it has no file of this server's open, whether or not it said so.
+        let left = servers.get(&key).filter(|_| remaining == 0).cloned();
         drop(holds);
         drop(servers);
         if let Some(handle) = ended {
             tracing::info!(server_id = %server_id, "LSP: shutting down (refcount=0)");
             handle.end().await;
+        }
+        if let Some(handle) = left {
+            handle.forget_window(connection).await;
         }
         Ok(())
     }
@@ -482,11 +530,14 @@ impl LspSupervisor {
         };
         let mut ended = Vec::new();
         let mut ended_keys = Vec::new();
+        let mut left = Vec::new();
         for (key, count) in held {
             if let Some(handle) = release_server_count(&mut servers, &key, count) {
                 tracing::info!(server_id = %make_server_id(&key.0, &key.1), "LSP: shutting down (connection closed)");
                 ended.push(handle);
                 ended_keys.push(key);
+            } else if let Some(handle) = servers.get(&key) {
+                left.push(handle.clone());
             }
         }
         if !ended_keys.is_empty() {
@@ -501,6 +552,9 @@ impl LspSupervisor {
         drop(servers);
         for handle in ended {
             handle.end().await;
+        }
+        for handle in left {
+            handle.forget_window(connection).await;
         }
     }
 
@@ -834,6 +888,7 @@ mod tests {
             refcount: std::sync::atomic::AtomicUsize::new(users),
             child: Mutex::new(child),
             handshake: SharedHandshake::default(),
+            documents: Default::default(),
         });
         let root = root.to_string_lossy().into_owned();
         supervisor.servers.lock().await.insert((root.clone(), language.to_string()), handle.clone());
@@ -849,6 +904,29 @@ mod tests {
     fn did_open(file: &std::path::Path) -> String {
         let uri = url::Url::from_file_path(file).unwrap().to_string();
         serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": { "uri": uri, "languageId": "typescript", "version": 1, "text": "" } } }).to_string()
+    }
+
+    /// A window that closes, or lets go of the server, leaves no file open at it for itself.
+    #[tokio::test]
+    async fn a_window_that_goes_away_has_no_file_open_any_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        a_project(tmp.path());
+        let supervisor = LspSupervisor::new(Arc::new(EventBus::new()));
+        let (id, handle) = running_with_users(&supervisor, tmp.path(), "typescript", 3).await;
+        let key = parse_server_id(&id).unwrap();
+        let file = tmp.path().join("src").join("a.ts");
+        let uri = url::Url::from_file_path(&file).unwrap().to_string();
+        let open_on = |handle: &Arc<ServerHandle>| handle.documents.lock().unwrap().windows_on(&uri);
+        for window in ["conn-a", "conn-b"] {
+            supervisor.record_hold(Some(window), &key).await;
+            supervisor.send_for(window, &id, &did_open(&file)).await.unwrap();
+        }
+        assert_eq!(open_on(&handle), 2);
+
+        supervisor.release_connection("conn-a").await;
+        assert_eq!(open_on(&handle), 1);
+        supervisor.stop_for("conn-b", &id).await.unwrap();
+        assert_eq!(open_on(&handle), 0);
     }
 
     fn link_file(to: &std::path::Path, at: &std::path::Path) -> bool {
