@@ -47,7 +47,8 @@ pub struct AwayPairingsResult {
     pub list_error: Option<String>,
 }
 
-/// `away.revoke`: end one pairing for good. `mismatch` says the person ended it because the check codes did not match.
+/// `away.revoke`: end one pairing for good. `mismatch` says the person ended it because the check codes did not match, `dismiss`
+/// that the row they pressed said it was stopped for safety: only that takes such a pairing off the list.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAwayRevokeData {
@@ -55,6 +56,9 @@ pub struct CommandAwayRevokeData {
     #[serde(default)]
     #[ts(optional)]
     pub mismatch: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub dismiss: Option<bool>,
 }
 
 /// `away.confirm`: the person compared the check codes and says they match. `code` is the code the panel showed; it is worked

@@ -87,6 +87,11 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
  * so, and stays until the person has dismissed it.
  */
 function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.Element {
+    // What the row says when it is pressed: only a row that says it was stopped for safety is dismissed.
+    const end = () => {
+        const { pairing_id: id, stopped_for_safety: stopped } = props.pairing;
+        return stopped ? props.away.dismiss(id) : props.away.disconnect(id);
+    };
     const open = () => awayAllowed() && !props.pairing.ended_here && !props.pairing.stopped_for_safety;
     const label = () => {
         if (props.pairing.stopped_for_safety) return "statusBar.hostPanel.awayStoppedForSafety";
@@ -100,7 +105,7 @@ function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.El
                     variant="link"
                     data-testid="away-disconnect"
                     style={{ "margin-left": "auto" }}
-                    onClick={() => props.away.disconnect(props.pairing.pairing_id)}
+                    onClick={() => end()}
                 >
                     {t(props.pairing.revoked ? "statusBar.hostPanel.awayDismiss" : "statusBar.hostPanel.awayDisconnect")}
                 </Button>

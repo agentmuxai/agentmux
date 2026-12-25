@@ -82,7 +82,7 @@ function createLaterRead(read: () => void) {
 }
 
 /** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
-function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>, expectEnding: () => void, ended: (pairingId: string) => void) {
+function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>, expectEnding: () => void, dismissed: (pairingId: string) => void) {
     const act = async (call: () => Promise<unknown>): Promise<void> => {
         setError(null);
         try {
@@ -93,25 +93,30 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
         await refresh();
     };
 
-    /** "Disconnect": ends one pairing. `mismatch` says the codes did not match, which srv logs as such. */
-    const disconnect = (pairingId: string, mismatch?: boolean) => {
+    const end = (pairingId: string, how: { mismatch?: true; dismiss?: true } = {}) => {
         expectEnding();
         return act(async () => {
-            await RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId });
-            ended(pairingId);
+            await RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId, ...how });
+            if (how.dismiss) dismissed(pairingId);
         });
     };
+
+    /** "Disconnect": ends one pairing. One that was stopped for safety meanwhile stays listed, saying so. */
+    const disconnect = (pairingId: string) => end(pairingId);
+
+    /** Ends a pairing whose row says it was stopped for safety, and takes it off the list. */
+    const dismiss = (pairingId: string) => end(pairingId, { dismiss: true });
 
     /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
     const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
 
     /** "It doesn't match": the codes differ, so this pairing is ended for good (srv logs it as a possible interception). */
-    const noMatch = (pairingId: string) => disconnect(pairingId, true);
+    const noMatch = (pairingId: string) => end(pairingId, { mismatch: true });
 
     /** "Allow viewing": lets a browser whose viewing the person stopped watch again. */
     const allowViewing = (deviceId: string) => act(() => RpcApi.ViewerStopWatchingCommand(TabRpcClient, { device_id: deviceId, resume: true }));
 
-    return { disconnect, confirm, noMatch, allowViewing };
+    return { disconnect, dismiss, confirm, noMatch, allowViewing };
 }
 
 /**
@@ -248,7 +253,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         }
     };
 
-    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh, expectEnding, dismissed);
+    const { disconnect, dismiss, confirm, noMatch, allowViewing } = createGestures(setError, refresh, expectEnding, dismissed);
 
     /** AgentMux Away is off: no code and no polling. The paired browsers stay listed, to be disconnected. */
     const turnedOff = () => {
@@ -259,7 +264,7 @@ export function createAwayPanel(allowed: () => boolean, now: () => number = Date
         setListError(null);
     };
 
-    return { code, left, pairings, places, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
+    return { code, left, pairings, places, error, listError, busy, refresh, pair, confirm, noMatch, disconnect, dismiss, allowViewing, turnedOff, setError };
 }
 
 /** What `createAwayPanel` returns. */
