@@ -54,6 +54,22 @@ function paneField(waiting = false): HTMLTextAreaElement {
     return field;
 }
 
+/** The agent picker as a new pane shows it: a filter box, and a card that takes the caret once the agents are listed. */
+function picker(): { card: HTMLDivElement; filter: HTMLInputElement } {
+    const pane = document.createElement("div");
+    pane.setAttribute("data-blockid", "p1");
+    const filter = document.createElement("input");
+    filter.type = "text";
+    filter.setAttribute("data-pane-focus", "");
+    filter.addEventListener("keydown", (e) => e.key === "Enter" && typed.push("Enter"));
+    const card = document.createElement("div");
+    card.setAttribute("data-types-to-filter", "");
+    card.tabIndex = 0;
+    pane.append(filter, card);
+    document.body.appendChild(pane);
+    return { card, filter };
+}
+
 describe("keys typed into a new floating window before its pane can take them", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -203,6 +219,35 @@ describe("keys typed into a new floating window before its pane can take them", 
         paneField().focus();
         vi.advanceTimersByTime(0);
         expect(typed).toEqual([]);
+    });
+
+    it("go into the filter box when a picker card takes the caret, which would send letters there itself", () => {
+        load();
+        type("hello ");
+        const { card, filter } = picker();
+        card.focus();
+        vi.advanceTimersByTime(0);
+        expect(document.activeElement).toBe(filter);
+        expect(typed).toEqual(["hello "]);
+    });
+
+    it("leave a picker card the caret when nothing was typed before it", () => {
+        load();
+        const { card } = picker();
+        card.focus();
+        vi.advanceTimersByTime(0);
+        expect(document.activeElement).toBe(card);
+        expect(typed).toEqual([]);
+    });
+
+    it("go into the filter box only up to an Enter, so keys typed ahead start no agent", () => {
+        load();
+        type("ko");
+        press("Enter");
+        type("rp");
+        picker().card.focus();
+        vi.advanceTimersByTime(0);
+        expect(typed).toEqual(["ko"]);
     });
 
     it("are left alone in every other window", () => {

@@ -100,6 +100,19 @@
     function insert(text) {
         if (text) document.execCommand("insertText", false, text);
     }
+    /** A card of the agent picker takes the caret and sends typed letters on to the pane's filter box: that box. */
+    function filterBehind(at) {
+        return at.closest("[data-types-to-filter]") && at.closest("[data-blockid]").querySelector("input[data-pane-focus]");
+    }
+    /** Put what was kept into that box. Nothing from an Enter on: there it could start an agent. */
+    function filterWith(box, keys) {
+        var enter = keys.indexOf("Enter");
+        var text = (enter < 0 ? keys : keys.slice(0, enter)).join("");
+        // With nothing typed, the card keeps the caret, and Enter starts its agent as before.
+        if (!text) return;
+        box.focus({ preventScroll: true });
+        insert(text);
+    }
     function pressEnter(el) {
         var init = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
         // Unhandled, it is a new line, as the key itself would be.
@@ -112,6 +125,8 @@
         var el = focusedField();
         var keys = kept;
         stop();
+        var box = !el && filterBehind(document.activeElement);
+        if (box) return filterWith(box, keys);
         // The pane's field takes what was kept. On anything else of its own, a button or a read-only view, it is dropped.
         if (!el || el.readOnly) return;
         var text = "";
