@@ -197,6 +197,9 @@ pub enum CheckpointError {
     /// A diff applied to a checkpoint it does not follow (another run, or `from_step` is not its step).
     #[error("checkpoint: the diff does not follow this checkpoint ({0})")]
     DoesNotFollow(String),
+    /// The run ended long enough ago that its bodies were removed (`storage::drone_retention`).
+    #[error("checkpoint: what the run read was removed 30 days after the run ended, so it can be read but not replayed")]
+    BodiesRemoved,
 }
 
 /// A checkpoint as bytes (UTF-8 JSON, so a person can read one in a bug report).

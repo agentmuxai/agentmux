@@ -124,6 +124,36 @@ fn kind_of(node: &FlowNode) -> Result<BlockKind, String> {
     BlockKind::parse(kind).ok_or_else(|| format!("unknown block kind: {kind}"))
 }
 
+/// Where a run says what it is doing: its events, its steps' states and its id.
+pub(super) type Says<'a> = (&'a mpsc::UnboundedSender<RunEvent>, &'a States, &'a str);
+
+/// A shared agent slot for the step `block_id`, or `None` once the run is stopped. A step that has to wait for one is
+/// `pending`, and the run says so and says when it has one: otherwise it only looks as if it were running.
+pub(super) async fn take_slot(
+    capacity: &Arc<AgentCapacity>,
+    owner: &str,
+    cancel: &Cancel,
+    (tx, states, run_id): Says<'_>,
+    block_id: &str,
+) -> Option<AgentSlot> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    if let Some(slot) = capacity.try_acquire(owner) {
+        return Some(slot);
+    }
+    let say = |waiting: bool| async move {
+        if let Some(state) = states.lock().await.get_mut(block_id) {
+            state.status = if waiting { "pending" } else { "running" }.to_string();
+        }
+        let _ = tx.send(RunEvent::AgentSlot { run_id: run_id.to_string(), block_id: block_id.to_string(), waiting });
+    };
+    say(true).await;
+    let slot = capacity.acquire(owner, cancel).await?;
+    say(false).await;
+    Some(slot)
+}
+
 /// Whether a block starts an agent (an Agent block runs one; a Spawn block opens a worker).
 pub(super) fn starts_an_agent(kind: BlockKind) -> bool {
     matches!(kind, BlockKind::Agent | BlockKind::Spawn)
@@ -615,7 +645,7 @@ impl<'a> Scheduler<'a> {
         let (stubbed, result) = match self.stub_of(node, kind) {
             Some(said) => (true, said),
             None => {
-                let (slot, result) = match self.acquire_agent_slot(kind).await {
+                let (slot, result) = match self.acquire_agent_slot(&node.id, kind).await {
                     Ok(slot) => (slot, self.guarded(node, kind).await),
                     Err(e) => {
                         self.cancelled = true;
@@ -635,12 +665,11 @@ impl<'a> Scheduler<'a> {
 
     /// Take a shared agent slot for `kind` when it starts an agent; stopped with the run when
     /// cancellation arrives while waiting for one.
-    async fn acquire_agent_slot(&self, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
+    async fn acquire_agent_slot(&self, block_id: &str, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
         if !starts_an_agent(kind) {
             return Ok(None);
         }
-        self.capacity
-            .acquire(&self.capacity_owner, &self.cancel)
+        take_slot(&self.capacity, &self.capacity_owner, &self.cancel, (self.tx, self.states, self.run_id), block_id)
             .await
             .map(Some)
             .ok_or_else(|| format!("stopped: {}", self.cancel.reason()))
