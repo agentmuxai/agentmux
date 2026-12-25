@@ -9,11 +9,16 @@
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const hub = vi.hoisted(() => ({ agentIds: vi.fn(), agentInput: vi.fn() }));
+const hub = vi.hoisted(() => ({ agentIds: vi.fn(), agentInput: vi.fn(), draft: vi.fn(), settings: {} as Record<string, unknown> }));
+vi.mock("@/store/config-signals", async (original) => ({
+    ...(await original<typeof import("@/store/config-signals")>()),
+    settingsAtom: () => hub.settings,
+}));
 vi.mock("@/app/view/term/termagent", () => ({ handleAgentIdChange: hub.agentIds }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputCommand: (_client: unknown, data: unknown) => hub.agentInput(data),
+        AgentInputDraftCommand: async (_client: unknown, data: { text?: string }) => (hub.draft(data), { text: data.text ?? null }),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -24,6 +29,7 @@ import { getPaneModel } from "@/app/store/agent-pane-registration";
 import { getBlockTurnPhase } from "@/app/store/agentActivity";
 import { useAgentCommands } from "./useAgentCommands";
 import { usePaneRegistration } from "./usePaneRegistration";
+import { registerComposerRestore } from "../composer-restore";
 import { useHeldMessageDelivery } from "./useTurnReconciliation";
 
 const BLOCK_ID = "block-moved";
@@ -47,6 +53,8 @@ afterEach(() => {
     for (const gone of mounted.splice(0).reverse()) gone();
     hub.agentIds.mockClear();
     hub.agentInput.mockReset();
+    hub.draft.mockReset();
+    hub.settings = {};
 });
 
 describe("a pane moved to another tab, the new one mounted before the old one goes", () => {
@@ -124,5 +132,68 @@ describe("a message typed on a moved pane, still loading, while its agent works"
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         expect(hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message)).toEqual(["typed after the move"]);
+    });
+});
+
+/** A pane as its component mounts it: registered, then its commands, both disposed together. */
+function component() {
+    return createRoot((gone) => {
+        mounted.push(gone);
+        const pane = usePaneRegistration({ blockId: BLOCK_ID, agentId: "agent-one", agentName: () => "Agent One" });
+        const commands = useAgentCommands({
+            blockId: BLOCK_ID,
+            model: pane.paneModel,
+            block: () => ({ oid: BLOCK_ID, meta: { agentId: "agent-one" } }) as any,
+            provider: () => undefined,
+            documentNodes: () => [],
+            log: () => {},
+            canRetry: () => false,
+            loginWaiting: () => false,
+        } as any);
+        return { gone, commands, paneModel: pane.paneModel };
+    });
+}
+
+/** Queue "held" on a working pane, move the pane, and return what the old one then did. */
+async function moveWithOneHeld(beforeGone: () => void = () => {}) {
+    const older = component();
+    startTurn(older as any);
+    await older.commands.sendMessage("held", true, null, []);
+    const newer = component();
+    beforeGone();
+    older.gone();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { newer, sent: hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message) };
+}
+
+describe("a message queued on a pane before it moves to another tab", () => {
+    it("reaches the agent, once", async () => {
+        hub.agentInput.mockResolvedValue(undefined);
+
+        const { newer, sent } = await moveWithOneHeld();
+
+        expect(sent).toEqual(["held"]);
+        expect(newer.commands.hasHeldMessages()).toBe(false);
+    });
+
+    it("reaches it where agents end with their panes too: this pane only moved", async () => {
+        hub.agentInput.mockResolvedValue(undefined);
+        hub.settings = { "agents:always_available": false };
+
+        const { sent } = await moveWithOneHeld();
+
+        expect(sent).toEqual(["held"]);
+    });
+
+    it("goes into the new pane's box when it can't be sent, not into a draft that box has already read", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block"));
+        const box = vi.fn();
+        let unregister = () => {};
+
+        await moveWithOneHeld(() => (unregister = registerComposerRestore(BLOCK_ID, box)));
+        unregister();
+
+        expect(box.mock.calls).toEqual([["held"]]);
+        expect(hub.draft).not.toHaveBeenCalled();
     });
 });
