@@ -959,9 +959,10 @@ async fn a_slot_that_passed_while_the_job_was_paused_is_not_caught_up() {
 async fn pausing_a_job_while_it_fires_leaves_no_open_run() {
     let rig = rig();
     let mut job = rig.job("j-paused-mid-fire", CATCH_UP_SKIP);
-    // Due at once, so the timer itself fires.
+    // Due in a moment, so the timer itself fires. Stored too: the timer reads the job again when it wakes.
     job.trigger_kind = "once".to_string();
-    job.once_at_ms = Some(agentmux_common::time::now_ms() + 50);
+    job.once_at_ms = Some(agentmux_common::time::now_ms() + 500);
+    assert!(rig.store.cron_update_definition(&job).unwrap());
     let slow = CronScheduler::new(Some(rig.store.clone()), reqwest::Client::new(), String::new(), String::new(), rig.broker.clone());
     slow.install_runs(rig.ledger.clone());
     let (go, wait) = tokio::sync::watch::channel(false);
