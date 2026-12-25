@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     heard: undefined as undefined | ((cleared: { outcome: string }) => void),
     scope: "",
-    names: [] as string[],
 }));
 
 vi.mock("@/app/store/mps", () => ({
@@ -20,16 +19,26 @@ vi.mock("@/app/store/mps", () => ({
         return () => (h.heard = undefined);
     },
 }));
-vi.mock("./editor-unsaved", () => ({ unsavedNames: () => h.names }));
 
+// The pane's real state, so that a save and an edit reach the notice as they do in the app.
+import { dispatch, registerEditorPane, resetAllSlots, snapshot } from "@/app/store/editor-pane-state-store";
 import { EditorCloseRefused } from "./editor-close-refused";
 
 const notice = () => screen.queryByText(/It stays open/);
+let tabId = "";
+const edit = () => dispatch("b1", { type: "MarkDirty", tabId });
+const save = () => dispatch("b1", { type: "ClearDirty", tabId });
 
 beforeEach(() => {
-    h.names = ["notes.txt"];
+    registerEditorPane("b1");
+    dispatch("b1", { type: "OpenFile", path: "/work/notes.txt" });
+    tabId = snapshot("b1")!.activeTabId!;
+    edit();
 });
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    resetAllSlots();
+});
 
 describe("EditorCloseRefused", () => {
     it("says why the pane stayed when its close fails with text unsaved", () => {
@@ -37,7 +46,7 @@ describe("EditorCloseRefused", () => {
         expect(h.scope).toBe("block:b1");
         expect(notice()).toBeNull();
         h.heard!({ outcome: "failed" });
-        expect(notice()?.textContent).toContain("notes.txt");
+        expect(notice()?.textContent).toContain("unsaved changes in notes.txt");
     });
 
     it("says nothing for a close that is only starting or was kept", () => {
@@ -47,17 +56,30 @@ describe("EditorCloseRefused", () => {
         expect(notice()).toBeNull();
     });
 
-    it("says nothing when the text is saved, so something else failed", () => {
-        h.names = [];
+    it("says nothing of a failure with nothing unsaved, also once something is typed", () => {
+        save();
         render(() => <EditorCloseRefused blockId="b1" />);
         h.heard!({ outcome: "failed" });
         expect(notice()).toBeNull();
+        edit();
+        expect(notice()).toBeNull();
     });
 
-    it("goes when dismissed", () => {
+    it("goes when the text is saved, and the next edit does not bring it back", () => {
+        render(() => <EditorCloseRefused blockId="b1" />);
+        h.heard!({ outcome: "failed" });
+        save();
+        expect(notice()).toBeNull();
+        edit();
+        expect(notice()).toBeNull();
+    });
+
+    it("goes when dismissed, and stays gone as the text changes", () => {
         render(() => <EditorCloseRefused blockId="b1" />);
         h.heard!({ outcome: "failed" });
         fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+        save();
+        edit();
         expect(notice()).toBeNull();
     });
 });
