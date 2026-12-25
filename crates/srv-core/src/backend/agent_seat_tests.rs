@@ -28,6 +28,7 @@ fn a_valid_seat_is_normalized_and_stamped() {
         also_leads: None,
         area: Some(" agent pane,\n identity ".into()),
         lane: Some(String::new()),
+        steward: None,
     };
     let got = check("a", &seat, &[]).unwrap();
     assert_eq!(
