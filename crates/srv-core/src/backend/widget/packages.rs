@@ -163,6 +163,16 @@ pub fn valid_id(id: &str) -> bool {
     id.len() <= 64 && matches!(id.split_once('.'), Some((a, b)) if is_slug(a) && is_slug(b))
 }
 
+/// Whether `view` names a widget's pane: `ext:<publisher>.<name>/<pane>` under the rules a manifest is held to, or a
+/// `widgets.json` module's own `ext:<name>` ([`implied_from_v1`]).
+pub fn is_widget_view(view: &str) -> bool {
+    let Some(rest) = view.strip_prefix("ext:") else { return false };
+    match rest.split_once('/') {
+        Some((id, pane)) => valid_id(id) && is_slug(pane) && pane.len() <= 64,
+        None => !rest.is_empty() && rest.len() <= 64 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+    }
+}
+
 /// A Font Awesome name: lowercase letters, digits and `-`.
 pub(crate) fn valid_icon(icon: &Option<String>) -> bool {
     icon.as_deref().is_none_or(|i| i.len() <= 60 && is_slug(i))
@@ -1131,9 +1141,10 @@ pub fn start(
     }
     // Before the first scan: a pack change that was stopped half way is finished or taken back.
     crate::backend::pack::store::repair_at_start(&dir);
-    WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
+    let service = WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
     let packages = refresh(&config_watcher, &event_bus, &broker);
     tracing::info!(dir = %dir.display(), count = packages.len(), "widget packages scanned");
+    service.ask_again_for_waiting(); // a UI reads the requests when it starts (`widgets.requests`)
 
     let mut events = pool.events();
     let _sub = pool.subscribe_dir_recursive(&dir);

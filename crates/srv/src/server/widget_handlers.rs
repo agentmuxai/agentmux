@@ -261,6 +261,9 @@ pub(crate) async fn widgets_install(st: &AppState, req: WidgetInstallReq) -> Res
         .await
         .map_err(|e| e.to_string())??;
     start_clean(st, s, &gone, &id).await?;
+    if s.supersede_waiting(&id) {
+        super::widget_agent_handlers::publish_requests(st);
+    }
     tracing::info!(id = %id, "widget package installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     Ok(WidgetInstallResult { id, packages })
@@ -276,18 +279,36 @@ pub(crate) async fn widgets_catalog() -> Result<WidgetCatalogResult, String> {
 
 /// widgets.catalog.install: download a catalog widget, check it against
 /// the (freshly fetched and checked) index, and copy it in. Like any
-/// install, it doesn't run until the user approves it.
+/// install, it doesn't run until the user approves it; an update of an
+/// approved widget leaves that version running until then.
 pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> Result<WidgetInstallResult, String> {
     use crate::backend::widget::catalog as wc;
     let entries = wc::fetch(wc::DEFAULT_CATALOG_URL).await?;
     let entry = entries.iter().find(|e| e.id == req.id).ok_or(format!("the catalog doesn't list {}", req.id))?;
     let s = svc()?;
     let gone = s.gone();
-    let id = wc::install(&s.widgets_dir, entry).await?;
+    let keep_approved = s.list().iter().any(|p| p.id == req.id && p.state == packages::WidgetState::Approved);
+    let id = wc::install(&s.widgets_dir, entry, keep_approved).await?;
     start_clean(st, s, &gone, &id).await?;
     tracing::info!(id = %id, version = %entry.version, "catalog widget installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
+    let mut asks_changed = !keep_approved && s.supersede_waiting(&id);
+    if let Some(ask) = catalog_ask(s.waiting(&id), keep_approved) {
+        drop(requests::requests().ask(ask));
+        asks_changed = true;
+    }
+    if asks_changed {
+        super::widget_agent_handlers::publish_requests(st);
+    }
     Ok(WidgetInstallResult { id, packages })
+}
+
+/// The question a catalog install raises: about a version now waiting beside the approved one, which the list doesn't
+/// show. None when the new files took the installed one's place.
+fn catalog_ask(waiting: Option<WidgetPackageInfo>, keep_approved: bool) -> Option<requests::WidgetInstallRequest> {
+    use packages::WidgetState::{Approved, Invalid};
+    let pkg = waiting.filter(|w| keep_approved && !matches!(w.state, Approved | Invalid))?;
+    Some(requests::WidgetInstallRequest::from_source(&pkg, requests::WidgetAskSource::Catalog))
 }
 
 /// widgets.uninstall: delete the package folder and its approval. A v1
@@ -666,6 +687,42 @@ mod tests {
         widgets_rescan(&st).await.unwrap();
         let new = install(&st, source(tmp.path(), id, "new", again)).await;
         (new, st.mstore.widget_storage_get(id, "note").unwrap())
+    }
+
+    /// `id` installed and approved, with a second version waiting beside it and the person asked about that one.
+    async fn with_an_update_waiting(st: &AppState, root: &std::path::Path, id: &str) -> std::sync::Arc<packages::WidgetPackages> {
+        let svc = packages::WidgetPackages::for_tests().clone();
+        let old = install(st, source(root, id, "old", None)).await;
+        svc.approve(id, &old.hash, "").unwrap();
+        widgets_rescan(st).await.unwrap();
+        let next = std::path::PathBuf::from(source(root, id, "next", None));
+        packages::pending::offer(&svc.widgets_dir, true, |into| packages::install(into, &next, true)).unwrap();
+        let pkg = svc.waiting(id).unwrap();
+        drop(requests::requests().ask(requests::WidgetInstallRequest::from_source(&pkg, requests::WidgetAskSource::Waiting)));
+        svc
+    }
+
+    #[tokio::test]
+    async fn a_catalog_install_asks_only_about_a_version_waiting_beside_an_approved_one() {
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = with_an_update_waiting(&st, tmp.path(), "asks-catalog.a").await;
+        let ask = catalog_ask(svc.waiting("asks-catalog.a"), true).unwrap();
+        assert_eq!((ask.id.as_str(), ask.source), ("asks-catalog.a", Some(requests::WidgetAskSource::Catalog)));
+        // Nothing approved was kept: whatever waits there isn't what the catalog just brought.
+        assert!(catalog_ask(svc.waiting("asks-catalog.a"), false).is_none());
+        assert!(catalog_ask(None, true).is_none());
+    }
+
+    #[tokio::test]
+    async fn installing_a_folder_over_a_widget_drops_the_update_that_was_waiting() {
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "picked-folder.a";
+        let svc = with_an_update_waiting(&st, tmp.path(), id).await;
+        widgets_install(&st, WidgetInstallReq { path: source(tmp.path(), id, "picked", None), replace: true }).await.unwrap();
+        assert!(svc.waiting(id).is_none());
+        assert!(requests::requests().list().iter().all(|r| r.id != id));
     }
 
     #[tokio::test]
