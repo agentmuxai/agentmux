@@ -558,17 +558,13 @@ impl Turn {
     ) -> Read {
         use bollard::container::LogOutput;
         let inner_arc = &self.inner_arc;
-        let broker = &self.broker;
-        let event_bus = &self.event_bus;
         let mstore = &self.mstore;
-        let filestore = &self.filestore;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
         // Read stdout — accumulate bytes into lines. A line is decoded only when whole: a frame can end inside a letter.
         let mut line_buf: Vec<u8> = Vec::new();
         let mut stats = session_stats::SessionStatsAccumulator::new(block_id.clone());
         let tagged = crate::backend::blockcontroller::subprocess::codex_turn_key::tagger(); // one exec is one turn
-        let session_id_field = self.session_id_field.clone();
         let mut read = Read::default();
 
         // A compaction boundary was seen and its summary hasn't followed yet: the memory card parked for it
@@ -603,8 +599,7 @@ impl Turn {
                             // Stream ended — flush any remaining partial line.
                             let line = String::from_utf8_lossy(&line_buf).into_owned();
                             if !line.trim().is_empty() {
-                                SubprocessController::publish_line(&tagged(&line), block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                self.note_pass_frame(&line, &mut read);
+                                self.take_line(&line, &tagged, &mut stats, global_output_zone.as_deref(), &mut parked_notices_due, &mut read);
                             }
                             tracing::info!(block_id = %block_id, "container exec output EOF");
                             break;
@@ -633,8 +628,7 @@ impl Turn {
                                         if let Some(real) = super::super::session::route_result_line(mstore, block_id, line.trim()) {
                                             line = real;
                                         }
-                                        SubprocessController::publish_line(&tagged(&line), block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                        self.note_pass_frame(&line, &mut read);
+                                        self.take_line(&line, &tagged, &mut stats, global_output_zone.as_deref(), &mut parked_notices_due, &mut read);
                                     }
                                     line_buf.clear();
                                 } else {
@@ -650,6 +644,20 @@ impl Turn {
         tracing::info!(block_id = %block_id, "container exec output reader exiting");
 
         read
+    }
+
+    /// One whole line of the exec's output: published under the turn's key, then read for a pass boundary.
+    fn take_line(
+        &self,
+        line: &str,
+        tagged: &dyn Fn(&str) -> String,
+        stats: &mut session_stats::SessionStatsAccumulator,
+        global_output_zone: Option<&str>,
+        parked_notices_due: &mut bool,
+        read: &mut Read,
+    ) {
+        SubprocessController::publish_line(&tagged(line), &self.block_id, &self.session_id_field, &self.inner_arc, &self.mstore, &self.event_bus, &self.broker, &self.filestore, stats, global_output_zone, &mut read.last_result_frame, &mut read.last_inband_error, parked_notices_due);
+        self.note_pass_frame(line, read);
     }
 
     /// The CLI's own pass boundaries, read from its frames, as the host's persistent reader reads them: a `result` ends the
