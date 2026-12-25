@@ -101,6 +101,41 @@ fn a_delta_leaves_an_unchanged_claimed_task_out_and_the_count_uses_the_same_wind
 }
 
 #[test]
+fn a_delta_resends_a_claimed_task_when_only_its_done_points_or_their_marks_change() {
+    use crate::backend::storage::work_done_rules::PointKind;
+    use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
+
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    let age = || {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 900", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 900", []).unwrap();
+    };
+    let sent = || s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap().0.len();
+    age();
+    assert_eq!(sent(), 0);
+    s.work_done_set("c", &[(PointKind::Evidence, "the build runs".to_string())], false).unwrap();
+    assert_eq!(sent(), 1, "new points change the card");
+    age();
+    let mark = NewMark {
+        board: "main".to_string(),
+        gate: "done-1".to_string(),
+        work_id: "c".to_string(),
+        state: mark_state::PASSED.to_string(),
+        by: "Loap-3".to_string(),
+        ..Default::default()
+    };
+    s.factory_gate_mark(&mark, 2000).unwrap();
+    assert_eq!(sent(), 1, "a verdict on a point changes the card");
+    age();
+    s.factory_gate_reset_task("c", 3000).unwrap();
+    assert_eq!(sent(), 1, "undoing the verdict changes the card");
+}
+
+#[test]
 fn a_matching_read_filters_before_it_cuts() {
     let (s, _d) = store();
     for (id, at) in [("old", 1000), ("new-1", 5000), ("new-2", 6000), ("new-3", 7000)] {
