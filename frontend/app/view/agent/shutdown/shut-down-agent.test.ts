@@ -9,7 +9,12 @@ const openPaneModal = vi.hoisted(() => vi.fn());
 const pushNotification = vi.hoisted(() => vi.fn());
 const beginShutdownLog = vi.hoisted(() => vi.fn());
 const endShutdownLog = vi.hoisted(() => vi.fn());
-const pane = vi.hoisted(() => ({ take: vi.fn(), save: vi.fn(), putBack: vi.fn() }));
+const pane = vi.hoisted(() => ({
+    // A pane that holds nothing, unless a test says otherwise.
+    take: vi.fn(() => ({ agentId: null, messages: [] })),
+    save: vi.fn(async () => ({ returned_typed: 0, unsaved_typed: 0, returned_files: false })),
+    putBack: vi.fn(),
+}));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {

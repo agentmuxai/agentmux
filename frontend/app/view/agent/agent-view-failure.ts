@@ -18,8 +18,7 @@ import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
 import { refusedSendOf } from "./failure/refused-send";
-import { useKeptSendReturn } from "./failure/useKeptSendReturn";
-import { useSignInDoneElsewhere } from "./failure/useSignInDoneElsewhere";
+import { useSignInFollowUps } from "./failure/useSignInFollowUps";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
@@ -66,9 +65,6 @@ export function useFailureHandling(p: {
     // Pre-launch auth failure -> the "Not signed in" failure row (failure/useAuthHealth.ts).
     useSyntheticAuthRow({ canRetry: status.canRetry, paneModel });
 
-    // A refused message whose sign-in row went away with no Retry or Dismiss (failure/useKeptSendReturn.ts).
-    useKeptSendReturn({ blockId: model.blockId, loginWaiting: status.loginWaiting, paneModel });
-
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
@@ -88,17 +84,8 @@ export function useFailureHandling(p: {
     });
     late.declareAuthHealthy = declareAuthHealthy;
 
-    // Signed in from outside while this pane's own sign-in was pending (failure/useSignInDoneElsewhere.ts).
-    useSignInDoneElsewhere({
-        blockId: model.blockId,
-        paneModel,
-        signedOut: () => loginStatus() === "unauthenticated",
-        signInPending: status.signInPending,
-        onSignedIn: () => {
-            status.endSignInDoneElsewhere();
-            declareAuthHealthy(true);
-        },
-    });
+    // A refused message given back, and a sign-in made from outside (failure/useSignInFollowUps.ts).
+    useSignInFollowUps({ blockId: model.blockId, paneModel, loginStatus, status, declareAuthHealthy });
 
     // The failure row and its actions: per-class buttons and a bounded auto-retry ladder for transient
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).

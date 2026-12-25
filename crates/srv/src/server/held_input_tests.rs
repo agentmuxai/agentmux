@@ -172,6 +172,6 @@ fn a_send_that_failed_is_held_again_but_a_later_send_is_left_alone() {
 #[test]
 fn shut_down_reads_the_texts_held_for_this_blocks_agent() {
     let m = meta(held(json!([msg("a"), msg("b")])), false);
-    assert_eq!(held_texts(&m), ["text a", "text b"]);
-    assert!(held_texts(&MetaMapType::new()).is_empty());
+    assert_eq!(held_typed(&m), [("text a".to_string(), false), ("text b".to_string(), false)]);
+    assert!(held_typed(&MetaMapType::new()).is_empty());
 }

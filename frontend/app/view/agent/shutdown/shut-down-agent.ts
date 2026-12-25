@@ -21,7 +21,7 @@ import { quitNoticeMessage, type QuitSummary } from "../commands/global/quit";
 import { openPaneModal } from "@/app/store/pane-requests";
 import { beginShutdownLog, endShutdownLog } from "./shutdown-log";
 import { ShutdownConfirm } from "./shutdown-confirm";
-import { returnUnsentBeforeShutdown } from "./return-unsent";
+import { putBackUnsent, saveUnsent, takeUnsentForShutdown, type ReturnedTyped } from "./return-unsent";
 
 /** What srv says a shutdown would end (`self_quit::ShutdownPreview`). */
 export type ShutdownPreview = { working: boolean; claims: number; crons_targeting: string[] };
@@ -43,16 +43,27 @@ export function shutdownConfirmText(name: string, p: ShutdownPreview): { title: 
     return { title: t("shutDownAgent.confirmTitle", { name }), description: parts.join(" ") };
 }
 
+/** srv's summary with what became of the pane's own unsent messages added to it. */
+function withPaneMessages(summary: QuitSummary, mine: ReturnedTyped): QuitSummary {
+    return {
+        ...summary,
+        returned_typed: (summary.returned_typed ?? 0) + mine.returned_typed,
+        unsaved_typed: (summary.unsaved_typed ?? 0) + mine.unsaved_typed,
+        returned_files: summary.returned_files || mine.returned_files,
+    };
+}
+
 async function shutDown(blockId: string, name: string, stopBackground: boolean): Promise<void> {
     beginShutdownLog(blockId);
+    const unsent = takeUnsentForShutdown(blockId);
     try {
-        const returned = await returnUnsentBeforeShutdown(blockId);
         const summary = (await RpcApi.AgentShutdownCommand(TabRpcClient, { blockid: blockId, stop_background: stopBackground })) as QuitSummary;
+        const mine = await saveUnsent(unsent);
         if (summary?.status === "already_quitting") return;
         pushNotification({
             icon: "fa-power-off",
             title: t("shutDownAgent.done", { name: summary?.agent || name }),
-            message: quitNoticeMessage({ ...summary, returned_typed: returned + (summary?.returned_typed ?? 0) }),
+            message: quitNoticeMessage(withPaneMessages(summary, mine)),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + (summary?.crons_targeting?.length ? 15_000 : 6_000),
@@ -60,6 +71,7 @@ async function shutDown(blockId: string, name: string, stopBackground: boolean):
         });
     } catch (e) {
         endShutdownLog(blockId);
+        await putBackUnsent(blockId, unsent);
         pushNotification({
             icon: "fa-triangle-exclamation",
             title: t("shutDownAgent.failed", { name }),

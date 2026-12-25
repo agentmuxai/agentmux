@@ -33,7 +33,7 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
-import { registerUnsentTaker } from "../shutdown/return-unsent";
+import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -1358,10 +1358,10 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
 }
 
 /** Every held message of the person's, oldest first, each taken back as ArrowUp takes one. For Shut down. */
-function takeAllHeld(opts: UseAgentCommandsOptions, s: CommandsState): string[] {
-    const texts: string[] = [];
-    for (let held = recallLatestHeld(opts, s); held; held = recallLatestHeld(opts, s)) texts.unshift(held.text);
-    return texts;
+function takeAllHeld(opts: UseAgentCommandsOptions, s: CommandsState): UnsentMessage[] {
+    const messages: UnsentMessage[] = [];
+    for (let held = recallLatestHeld(opts, s); held; held = recallLatestHeld(opts, s)) messages.unshift(held);
+    return messages;
 }
 
 /** What taking back a message srv holds needs from this pane. */

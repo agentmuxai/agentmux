@@ -1296,6 +1296,8 @@
     "slashCmd.shutdown.description": "Shut this agent down and close its tab (it stops; the conversation is kept)",
     "quitNotice.kept": "Conversation kept — reopen the agent to resume it.",
     "quitNotice.typedKept": "What you typed and hadn't been sent is in this agent's message box.",
+    "quitNotice.typedUnsaved": "Something you typed couldn't be saved to the message box; the up arrow in the box brings back what you sent.",
+    "quitNotice.typedFiles": "Files that went with it aren't in the box: attach them again.",
     "quitNotice.released.one": "Released {{count}} work claim.",
     "quitNotice.released.other": "Released {{count}} work claims.",
     "quitNotice.stopped.one": "Stopped {{count}} shell.",

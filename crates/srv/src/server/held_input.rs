@@ -55,10 +55,22 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
     held.get("messages")?.as_array().filter(|m| !m.is_empty())
 }
 
-/// The texts held for this block's agent, oldest first: Shut down puts them back in the message box, as the block goes.
-pub(crate) fn held_texts(meta: &HashMap<String, Value>) -> Vec<String> {
-    let messages = held_messages(meta).into_iter().flatten();
-    messages.filter_map(|m| m.get("text").and_then(Value::as_str)).filter(|t| !t.is_empty()).map(str::to_string).collect()
+/// What is held for this block's agent, oldest first, as (text, whether it has files): Shut down puts the texts back in
+/// the message box, as the block goes.
+pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<(String, bool)> {
+    let typed = |m: &Value| {
+        let files = m.get("attachments").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        (m.get("text").and_then(Value::as_str).unwrap_or_default().to_string(), files)
+    };
+    held_messages(meta).into_iter().flatten().map(typed).collect()
+}
+
+/// The held list is no longer needed: its texts are in the message box.
+pub(crate) fn forget_held(state: &AppState, block_id: &str) {
+    if let Err(e) = state.mstore.set_person_text(block_id, HELD_INPUT_META_KEY, None) {
+        tracing::warn!(block_id, error = %e, "held input: couldn't drop what went to the message box");
+    }
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 fn is_parked(meta: &HashMap<String, Value>) -> bool {
