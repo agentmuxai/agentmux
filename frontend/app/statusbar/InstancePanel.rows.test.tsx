@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
     caps: new Set<string>(),
     live: new Map<string, number>(),
     windows: {} as Record<string, { meta: Record<string, unknown>; workspaceid?: string }>,
+    loading: new Set<string>(),
 }));
 
 const [entries, setEntries] = createSignal<Array<{ label: string; windowId: string | null }>>([]);
@@ -48,8 +49,8 @@ vi.mock("@/app/store/launcher-event-store", () => ({ reconcileKnownEntriesFromSn
 vi.mock("@/util/launcher-events", () => ({ launcherEventsActive: () => true }));
 vi.mock("@/app/element/anchored-popover", () => ({ AnchoredPopover: (p: { children: unknown }) => <div data-testid="panel">{p.children as any}</div> }));
 vi.mock("@/util/clipboard", () => ({ writeText: vi.fn() }));
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getMuxObjectLoadingAtom: (o: string) => () => (h.loading.has(o) ? null : false), getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getMuxObjectLoadingAtom: (o: string) => () => (h.loading.has(o) ? null : false), getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/store/services", () => ({
     ObjectService: { UpdateObjectMeta: h.updateMeta },
     WorkspaceService: { RenameUserWorkspace: vi.fn(async () => {}), Flush: vi.fn() },
@@ -60,7 +61,7 @@ vi.mock("@/app/store/services", () => ({
     WorkspaceService: { RenameUserWorkspace: vi.fn(async () => {}), Flush: vi.fn() },
     WindowService: { ListClosedWindows: vi.fn(async () => []), PlaceWindowSlots: vi.fn(async (k: string[]) => k) },
 }));
-vi.mock("@/app/window/window-close", () => ({ requestRemoveWindow: h.removeOpen, reopenClosedWindow: vi.fn(), removeClosedWindow: vi.fn() }));
+vi.mock("@/app/window/window-close", () => ({ requestRemoveWindow: h.removeOpen, reopenClosedWindow: vi.fn(), requestRemoveClosedWindow: vi.fn() }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: vi.fn() }));
 vi.mock("@/app/store/window-opacity-store", () => ({ liveWindowOpacity: (label: string) => h.live.get(label) ?? null, setWindowOpacityFor: h.setOpacity }));
 vi.mock("@/app/store/window-appearance", () => ({ opacityFor: (meta?: Record<string, unknown>) => (meta?.["window:opacity"] as number | undefined) ?? 1, openNewWindowFromHere: vi.fn() }));
@@ -80,6 +81,7 @@ const rows = () => Array.from(document.querySelectorAll<HTMLElement>(".instance-
 
 beforeEach(() => {
     h.caps.clear();
+    h.loading.clear();
     h.live.clear();
     h.windows = { win1: { meta: {}, workspaceid: "w1" }, win2: { meta: { "window:displayname": "Reviews" }, workspaceid: "w2" } };
     setEntries([
@@ -184,13 +186,29 @@ describe("an open window's row", () => {
     });
 });
 
+describe("a window the host still lists after it closed", () => {
+    it("is not listed as open once srv has deleted its record", async () => {
+        delete h.windows.win2;
+        await renderPanel();
+        expect(rows()).toHaveLength(1);
+        expect(rows()[0].classList.contains("instance-panel-window-row-current")).toBe(true);
+    });
+
+    it("stays while its record is still being read", async () => {
+        delete h.windows.win2;
+        h.loading.add("window:win2");
+        await renderPanel();
+        expect(rows()).toHaveLength(2);
+    });
+});
+
 describe("an open window's remove button", () => {
     const remove = (row: HTMLElement) => row.querySelector<HTMLButtonElement>(".instance-panel-row-action")!;
 
     it("removes the window from the workspace, without focusing it", async () => {
         await renderPanel();
         const button = remove(rows()[1]);
-        expect(button.getAttribute("aria-label")).toBe("Remove from workspace");
+        expect(button.getAttribute("aria-label")).toBe("Remove Reviews from workspace");
         fireEvent.click(button);
         expect(h.removeOpen.mock.calls[0][0]).toEqual({ windowId: "win2", label: "window-2" });
         expect(h.focusWindow).not.toHaveBeenCalled();

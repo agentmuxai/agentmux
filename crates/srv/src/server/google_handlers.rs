@@ -186,11 +186,23 @@ pub(crate) async fn handle_google_gmail(
         id_store: &state.id_store,
         identity_store: &state.identity_store,
     };
+    gmail_answer(&deps, &HostApprover { state: &state, action: body.action.trim() }, &def, &body).await
+}
+
+/// [`handle_google_gmail`] once it knows the caller, with what reaches Google, the token store and the person passed in,
+/// so that a test can stand in for them.
+async fn gmail_answer<G, O, S, A>(deps: &CallDeps<'_, G, O, S>, approver: &A, def: &AgentDefinition, body: &GmailBody) -> Response
+where
+    G: crate::backend::google::GoogleHttp,
+    O: crate::identity::oauth_tokens::OAuthHttp,
+    S: crate::identity::oauth_tokens::TokenSecrets,
+    A: Approver,
+{
     let action = body.action.trim();
     let result = if WRITE_ACTIONS.contains(&action) {
-        gmail_write(&deps, &HostApprover { state: &state }, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_write(deps, approver, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     } else {
-        gmail_read(&deps, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_read(deps, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     };
     match result {
         Ok(v) => Json(v).into_response(),
@@ -198,38 +210,79 @@ pub(crate) async fn handle_google_gmail(
     }
 }
 
-/// Tells the person in the agent's own pane that it is about to act, with a countdown that goes ahead
-/// on its own (`agent_notice`): they can stop it, hurry it, or say "Always" for this agent. With no
-/// pane for the agent there is nowhere to tell them and nothing is done.
+/// Tells the person in the agent's own pane that it is about to act (`agent_notice`). Trashing goes ahead when the
+/// countdown ends unless they stop it, and they can say "Always" for this agent. Sending mail waits for their click
+/// ([`send_answer`]). With no pane for the agent there is nowhere to tell them and nothing is done.
 struct HostApprover<'a> {
     state: &'a AppState,
+    /// The Gmail write being asked about.
+    action: &'a str,
 }
 
 impl Approver for HostApprover<'_> {
     async fn ask(&self, def: &AgentDefinition, title: String, message: String, _yes: &str, _no: &str) -> Result<Answer, String> {
-        use crate::sagas::agent_notice::{self, Kind, Notice, Outcome};
+        use crate::sagas::agent_notice::{self, Outcome};
         let block = super::app_api::agent_block::find_agent_block_by_uid(&self.state.mstore, &def.id)?
             .ok_or("you have no pane open to tell the person in, so this can't go ahead")?
             .block
             .oid;
-        let notice = Notice {
-            kind: Kind::Google,
-            block_id: block.clone(),
-            agent_id: def.id.clone(),
-            agent: def.name.clone(),
-            connection: String::new(),
-            headline: title,
-            body: message,
-            quote: String::new(),
-            always_label: format!("Always allow {} to do this", super::app_api::connections::one_line(&def.name, 40)),
-            waived: None,
-        };
-        let outcome = agent_notice::announce(self.state, notice, || super::app_api::agent_spawn::requester_here(self.state, &block)).await;
+        let notice = gmail_notice(self.action, def, block.clone(), title, message);
+        let sending = notice.kind == agent_notice::Kind::GoogleSend;
+        // Silence sends nothing, so a send gives the person time to read the draft.
+        let window = if sending { SEND_WAIT } else { agent_notice::COUNTDOWN };
+        let outcome = agent_notice::announce_for(self.state, notice, || super::app_api::agent_spawn::requester_here(self.state, &block), window).await;
+        if sending {
+            return send_answer(outcome);
+        }
         Ok(match outcome {
             Outcome::Go(_) => Answer::Yes,
             Outcome::Stopped => Answer::No,
             Outcome::Gone => Answer::Unanswered,
         })
+    }
+}
+
+/// How long a send question waits for the person's click. The agent's own call waits longer (`agentmux-mcp`).
+const SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Whether a send goes: only on the person's click. A countdown that ends unanswered is a no, and with no window to
+/// ask in it is refused with the reason.
+fn send_answer(outcome: crate::sagas::agent_notice::Outcome) -> Result<Answer, String> {
+    use crate::sagas::agent_notice::{Go, Outcome};
+    match outcome {
+        Outcome::Go(Go::Now) => Ok(Answer::Yes),
+        Outcome::Go(Go::Headless) => Err("no AgentMux window is open to ask the person in, so sending was not done".to_string()),
+        Outcome::Stopped => Ok(Answer::No),
+        _ => Ok(Answer::Unanswered),
+    }
+}
+
+/// The question as the pane shows it. Sending mail is asked every time, as the Google connector spec says: it names no
+/// agent an "Always" could belong to, so none is offered and an earlier one doesn't answer it. Every other question's
+/// "Always" leaves sending out, and says so.
+fn gmail_notice(action: &str, def: &AgentDefinition, block_id: String, title: String, message: String) -> crate::sagas::agent_notice::Notice {
+    use crate::sagas::agent_notice::Kind;
+    let (kind, agent_id, always_label, terms) = match action {
+        "send_draft" => (Kind::GoogleSend, String::new(), String::new(), "Sending mail is asked every time, and waits for your answer."),
+        _ => (
+            Kind::Google,
+            def.id.clone(),
+            format!("Always allow {} to do this", super::app_api::connections::one_line(&def.name, 40)),
+            "\"Always\" does not cover sending mail, which is asked every time.",
+        ),
+    };
+    crate::sagas::agent_notice::Notice {
+        kind,
+        block_id,
+        agent_id,
+        agent: def.name.clone(),
+        connection: String::new(),
+        headline: title,
+        // First, so a long draft below doesn't push it out of sight.
+        body: format!("{terms}\n\n{message}"),
+        quote: String::new(),
+        always_label,
+        waived: None,
     }
 }
 
@@ -616,10 +669,7 @@ pub(crate) fn grant_as(
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
     let target_def = match target {
         None => yourself.cloned().ok_or("agent is required: name the agent on this computer to grant")?,
-        Some(t) => defs
-            .into_iter()
-            .find(|d| d.id == t || d.name.eq_ignore_ascii_case(t))
-            .ok_or_else(|| format!("no agent \"{t}\""))?,
+        Some(t) => agent_meant(state, defs, t)?,
     };
     // The same email can be connected twice (each connection has its own consent). Take the one that
     // can back the level asked for; to turn a service off, the one the agent holds it on.
@@ -678,6 +728,16 @@ pub(crate) fn grant_as(
     Ok(json!({ "account": email, "agent": target_def.name, "service": service.as_str(), "level": level_name }))
 }
 
+/// The agent `asked` names: its id or slug, else its name when one agent has it. A name two agents share is
+/// refused, with their ids, so a grant or ungrant never lands on the other one.
+fn agent_meant(state: &AppState, defs: Vec<AgentDefinition>, asked: &str) -> Result<AgentDefinition, String> {
+    let id = match defs.iter().any(|d| d.id == asked) {
+        true => asked.to_string(),
+        false => crate::backend::agent_resolve::resolve_agent_named(&state.mstore, asked)?,
+    };
+    defs.into_iter().find(|d| d.id == id).ok_or_else(|| format!("no agent \"{asked}\""))
+}
+
 /// Set an agent's grant on `chosen`, one of the connections of an email (`same_email`, all of them). The agent
 /// names an email, so one grant per email: the service is cleared on the email's other connections, or an
 /// ungrant (or a change of level) would leave an older grant usable.
@@ -717,6 +777,10 @@ fn grant_notice(
 
 #[path = "google_connect.rs"]
 pub(crate) mod connect;
+
+#[cfg(test)]
+#[path = "google_gmail_draft_tests.rs"]
+mod draft_tests;
 
 #[cfg(test)]
 #[path = "google_handlers_tests.rs"]

@@ -347,6 +347,21 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
         });
     });
 
+    it("drops the countdown when a fresh message takes the row away, so that message is not sent again", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { model } = mkUI(onRetry);
+            await Promise.resolve();
+
+            failingTurn(); // the countdown is running
+            simulateFreshTurnStartClearingFailure(model);
+            vi.advanceTimersByTime(600000);
+            expect(onRetry).not.toHaveBeenCalled();
+
+            dispose();
+        });
+    });
+
     it("does NOT reset the budget when Retry itself clears the row (same episode)", async () => {
         await createRoot(async (dispose) => {
             const onRetry = vi.fn();
@@ -1228,6 +1243,147 @@ describe("useAgentFailure follows the live state (SPEC_AGENT_PANE_FAILURE_ROW_FO
             fire("agentfailure", transient());
             expect(ui.verdict()).toBe("lapsed");
             expect(ui.row()!.accent).toBe("idle");
+            dispose();
+        });
+    });
+});
+
+// srv keeps a pane's last failure event and sends it again to a window that subscribes anew: after a reload, a
+// reconnect, or a pane moved to another window. That copy says `replayed`, and when it was recorded (`atMs`).
+describe("useAgentFailure — a replayed failure event is not a new failure (#52719)", () => {
+    const NOW = Date.UTC(2026, 11, 24, 12, 0, 0);
+    const replayed = (f: AgentFailure, atMs: number) => ({ ...f, atMs, replayed: true });
+    const limit = (): AgentFailure => ({
+        code: "usage_limit", title: "Usage limit reached", detail: "", retryable: false, resetsAtMs: NOW + 3600_000,
+    });
+    const overAllRungs = () => vi.advanceTimersByTime(LADDER_MS.reduce((a, b) => a + b, 0) * 2);
+
+    beforeEach(() => {
+        hub.handlers.clear();
+        hub.persistedFailure = null;
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const mkWithAccount = (state: AccountState) => {
+        const { model, failure } = makeFakeModel();
+        const [account] = createSignal<AccountState>(state);
+        const ui = useAgentFailure({
+            blockId: BLOCK_ID, model, failure, liveAccount: account,
+            onRetry() {}, onLoginAgain() {}, onLoginViaTerminal() {}, onOpenAccounts() {}, onNewSession() {},
+        });
+        return { ui, model };
+    };
+
+    it("after a reload, an old transient failure that is over shows nothing and sends nothing", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { ui } = mkUI(onRetry);
+            await Promise.resolve();
+            fire("agentfailure", replayed(transient(), NOW - 600_000));
+            expect(ui.row()).toBeNull();
+            overAllRungs();
+            expect(onRetry).not.toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("after a reload, a usage limit that is over is not raised again", async () => {
+        await createRoot(async (dispose) => {
+            const { ui } = mkWithAccount("can_work");
+            await Promise.resolve();
+            fire("agentfailure", replayed(limit(), NOW - 600_000));
+            expect(ui.row()).toBeNull();
+            dispose();
+        });
+    });
+
+    it("after a reload, the stored failure stays as stored: the replay arms no retry over it", async () => {
+        hub.persistedFailure = { ...transient(), atMs: NOW - 600_000 } as AgentFailure;
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { ui } = mkUI(onRetry);
+            await Promise.resolve();
+            fire("agentfailure", replayed(transient(), NOW - 600_000));
+            expect(hasRetryCountdown(ui)).toBe(false);
+            overAllRungs();
+            expect(onRetry).not.toHaveBeenCalled();
+            expect(ui.row()).not.toBeNull();
+            dispose();
+        });
+    });
+
+    it("one recorded while the pane was up and missed is shown, without a retry of its own", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { ui } = mkUI(onRetry);
+            await Promise.resolve();
+            vi.advanceTimersByTime(60_000);
+            fire("agentfailure", replayed(transient(), Date.now() - 1000));
+            expect(ui.row()).not.toBeNull();
+            expect(hasRetryCountdown(ui)).toBe(false);
+            overAllRungs();
+            expect(onRetry).not.toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("the replay of a failure the pane already had changes nothing", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { ui } = mkUI(onRetry);
+            await Promise.resolve();
+            vi.advanceTimersByTime(60_000);
+            const atMs = Date.now();
+            fire("agentfailure", { ...transient(), atMs });
+            ui.row()!.actions.find((a) => a.close)!.onClick!(undefined as unknown as MouseEvent);
+            fire("agentfailure", replayed(transient(), atMs));
+            expect(ui.row()).toBeNull();
+            overAllRungs();
+            expect(onRetry).not.toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("one missed while the pane was up whose cause is over is not raised", async () => {
+        await createRoot(async (dispose) => {
+            const { ui, model } = mkWithAccount("can_work");
+            await Promise.resolve();
+            vi.advanceTimersByTime(60_000);
+            fire("agentfailure", replayed(limit(), Date.now() - 1000));
+            expect(ui.row()).toBeNull();
+            expect(model.dispatchPane).not.toHaveBeenCalledWith(expect.objectContaining({ type: "FailureObserved" }));
+            dispose();
+        });
+    });
+
+    it("a replay does not overtake a stored failure still waiting for srv's state", async () => {
+        hub.persistedFailure = { ...limit(), atMs: NOW - 600_000 } as AgentFailure;
+        await createRoot(async (dispose) => {
+            const { ui } = mkWithAccount("unknown");
+            await Promise.resolve();
+            fire("agentfailure", replayed(limit(), NOW - 600_000));
+            expect(ui.row()).toBeNull();
+            vi.advanceTimersByTime(SEED_WAIT_MS);
+            expect(ui.row()).not.toBeNull();
+            dispose();
+        });
+    });
+
+    it("a live failure still arms its retry", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { ui } = mkUI(onRetry);
+            await Promise.resolve();
+            fire("agentfailure", { ...transient(), atMs: Date.now() });
+            expect(hasRetryCountdown(ui)).toBe(true);
+            vi.advanceTimersByTime(LADDER_MS[0]);
+            expect(onRetry).toHaveBeenCalledTimes(1);
             dispose();
         });
     });

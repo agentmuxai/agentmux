@@ -59,6 +59,8 @@ struct ExitRecord {
     is_current_generation: bool,
     effects: Vec<persistent_resume::ResumeEffect>,
     respawn_after_restart: bool,
+    /// The process left a turn unfinished, and nobody asked it to stop.
+    turn_cut_off: bool,
 }
 
 impl PersistentSubprocessController {
@@ -123,7 +125,7 @@ impl ProcessWaiter {
         stderr_reader_handle: Option<tokio::task::JoinHandle<()>>,
         stdout_reader_handle: tokio::task::JoinHandle<()>,
     ) {
-        let exit_code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        let (exit_code, signal) = status.map(|s| (s.code().unwrap_or(-1), core::exit_signal(&s))).unwrap_or((-1, None));
         super::segments::record_segment_end(
             &self.segment,
             crate::backend::continuity_segments::exit_reason(exit_code),
@@ -132,6 +134,7 @@ impl ProcessWaiter {
         tracing::info!(
             block_id = %self.block_id,
             exit_code = exit_code,
+            signal = signal,
             "persistent process exited"
         );
 
@@ -141,6 +144,9 @@ impl ProcessWaiter {
         let record = self.record_exit(exit_code);
         self.publish_process_gone(record.is_current_generation);
 
+        // Before the turn's end is published: whoever reacts to that end reads the block's failure.
+        self.surface_cut_off_turn(&record, exit_code, signal);
+
         if record.is_current_generation {
             // The process is gone — nothing is waiting on the user
             // any more (Phase 5 notifications).
@@ -149,6 +155,7 @@ impl ProcessWaiter {
             }
             // Notify health monitor so Stalled/Dead watchdog stops.
             self.health.set_exited(exit_code);
+            self.end_background_subagents();
 
             self.deregister_from_muxbus();
 
@@ -159,6 +166,21 @@ impl ProcessWaiter {
         self.apply_exit_effects(exit_code, record.effects);
 
         self.respawn_if_due(record.respawn_after_restart);
+    }
+
+    /// The failure of a turn its process left unfinished. An error line this exit still flushes says more, when it is one that is
+    /// surfaced; a prompt that is sent again (`FireRetry`) has not failed.
+    fn surface_cut_off_turn(&self, record: &ExitRecord, exit_code: i32, signal: Option<i32>) {
+        use persistent_resume::ResumeEffect::{FireRetry, FlushErrorLine, PersistImmediately};
+        let spoken_for = record.effects.iter().any(|effect| match effect {
+            FireRetry { .. } => true,
+            FlushErrorLine(line) | PersistImmediately(line) => classify_exit_line(Some(exit_code), line).is_some(),
+            _ => false,
+        });
+        if record.turn_cut_off && !spoken_for {
+            let failure = crate::agents::failure::classify_cut_off(exit_code, signal, "");
+            surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
+        }
     }
 
     /// Give the stderr and stdout readers their bounded chance to finish after the process exited.
@@ -292,6 +314,7 @@ impl ProcessWaiter {
         // muxbus/registry/session-recovery registration while
         // it kept running.
         let is_current_generation = inner.spawn_generation == self.generation;
+        let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
         }
@@ -318,7 +341,7 @@ impl ProcessWaiter {
         // `on_kill`; a stale-resume retry spawning first supersedes it.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off }
     }
 
     /// This generation's process is gone: drop the handles and the lease the exit or the kill made
@@ -334,6 +357,20 @@ impl ProcessWaiter {
         // This process no longer drives the agent: release
         // its single-live-instance lease (on the last `Arc`).
         inner.agent_lease = None;
+    }
+
+    /// A subagent the gone process ran in the background ended with it (`subagent_watcher`). Call it once
+    /// the turn is recorded as over: the pass leaves alone a session whose turn is running.
+    fn end_background_subagents(&self) {
+        let session_id = {
+            let inner = self.inner.lock().unwrap();
+            // A fresh session has taken the id; the one it ended is kept as poisoned.
+            inner.session_id.clone().or_else(|| inner.resume_poisoned.clone())
+        };
+        if let (Some(sid), Some(watcher)) = (session_id, crate::backend::subagent_watcher::global()) {
+            let block_id = self.block_id.clone();
+            tokio::task::spawn_blocking(move || watcher.reconcile_stale_subagents(&block_id, &sid));
+        }
     }
 
     /// The process is gone: say so, whatever else the arm publishes.
@@ -560,6 +597,7 @@ impl ProcessWaiter {
         }
     }
 
+    #[track_caller]
     fn append_output_line(&self, line: &str) {
         if let Some(ref broker) = self.broker {
             super::super::shell::handle_append_block_file(
@@ -662,6 +700,7 @@ impl ProcessWaiter {
             // generations, gated the same way as in
             // `on_exited`.
             self.health.set_exited(-1);
+            self.end_background_subagents();
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.
@@ -792,7 +831,7 @@ impl ProcessWaiter {
         // before then still wins.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off: false }
     }
 
     fn flush_stop_effects(&self, effects: Vec<persistent_resume::ResumeEffect>) {

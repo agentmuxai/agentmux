@@ -151,6 +151,31 @@ pub fn compute_and_ensure_bundle_dir(
 /// swept out from under it.
 const ORPHAN_SWEEP_MIN_AGE_SECS: u64 = 30 * 60;
 
+/// Before a fresh account's folder is made: removes the folders earlier abandoned sign-ins left. The sweep reads a folder with no
+/// row in `store` as an orphan, so `store` must be the one those folders' accounts are in: the shared store. A channel's own store
+/// (srv without the shared one: another version holds it, or it can't be opened) has none of the accounts added since they
+/// moved there, and every real account's folder would look orphaned. When in doubt, nothing is swept.
+fn sweep_before_a_fresh_mint(store: &Store, paths: &agentmux_common::DataPaths, provider_id: &str, account_id: &str, min_age_secs: u64) {
+    if !store.holds_shared_accounts() {
+        tracing::info!(
+            target: "identity",
+            provider_id,
+            "auth.start (direct-account): no orphan sweep, this store is not the shared one that holds the accounts of these folders"
+        );
+        return;
+    }
+    let removed = crate::identity::cleanup::sweep_orphaned_account_dirs(store, &paths.identities_dir(), min_age_secs);
+    if !removed.is_empty() {
+        tracing::info!(
+            target: "identity",
+            provider_id,
+            account_id,
+            swept = removed.len(),
+            "auth.start (direct-account): swept orphaned account dirs before minting a fresh one"
+        );
+    }
+}
+
 /// Returns `(account_id, dir)` — `account_id` is always populated (even
 /// on a dir-resolution failure, so the caller can still log/track it);
 /// `dir` is `None` on the same gate/registry/fs failures
@@ -161,6 +186,17 @@ pub fn compute_and_ensure_account_dir(
     existing_account_id: &str,
     provider_id: &str,
     auth_env: &mut std::collections::HashMap<String, String>,
+) -> (String, Option<String>) {
+    compute_account_dir_swept_at(store, existing_account_id, provider_id, auth_env, ORPHAN_SWEEP_MIN_AGE_SECS)
+}
+
+/// [`compute_and_ensure_account_dir`] with the age a folder must reach before the sweep may remove it.
+fn compute_account_dir_swept_at(
+    store: &Store,
+    existing_account_id: &str,
+    provider_id: &str,
+    auth_env: &mut std::collections::HashMap<String, String>,
+    sweep_min_age_secs: u64,
 ) -> (String, Option<String>) {
     let account_id = if existing_account_id.is_empty() {
         uuid::Uuid::new_v4().to_string()
@@ -205,20 +241,7 @@ pub fn compute_and_ensure_account_dir(
         }
     };
     if existing_account_id.is_empty() {
-        let removed = crate::identity::cleanup::sweep_orphaned_account_dirs(
-            store,
-            &paths.identities_dir(),
-            ORPHAN_SWEEP_MIN_AGE_SECS,
-        );
-        if !removed.is_empty() {
-            tracing::info!(
-                target: "identity",
-                provider_id,
-                account_id,
-                swept = removed.len(),
-                "auth.start (direct-account): swept orphaned account dirs before minting a fresh one"
-            );
-        }
+        sweep_before_a_fresh_mint(store, &paths, provider_id, &account_id, sweep_min_age_secs);
     }
     // identity_dir is already generic (not bundle-specific) — same
     // unsafe-path-segment rejection applies to account_id here.
@@ -363,6 +386,78 @@ mod tests {
         for (k, _) in paths.to_env_vars() {
             std::env::remove_var(k);
         }
+    }
+
+    /// Isolated data folders for a test: the env the folders are read from, undone at the end.
+    fn isolated(run: impl FnOnce(&agentmux_common::DataPaths)) {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::env::set_var("AGENTMUX_HOME_OVERRIDE", tmp.path());
+        let paths = agentmux_common::DataPaths::resolve("0.0.0-test", &agentmux_common::RuntimeMode::Installed).unwrap();
+        paths.ensure_dirs().unwrap();
+        for (k, v) in paths.to_env_vars() {
+            std::env::set_var(k, v);
+        }
+        run(&paths);
+        std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+        for (k, _) in paths.to_env_vars() {
+            std::env::remove_var(k);
+        }
+    }
+
+    /// A saved sign-in of an account called `id`, in the shared identities folder.
+    fn saved_sign_in(paths: &agentmux_common::DataPaths, id: &str) -> std::path::PathBuf {
+        let file = paths.identity_dir(id).unwrap().join("claude").join(".credentials.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"saved").unwrap();
+        file
+    }
+
+    /// srv that runs without the shared store (another version holds it, or it can't be opened) has a store of its own with
+    /// none of the accounts added since they moved to the shared one. A new sign-in must not read every real account's
+    /// folder as an orphan and delete it.
+    #[test]
+    fn a_new_sign_in_never_sweeps_the_accounts_folders_with_a_store_that_is_not_the_shared_one() {
+        isolated(|paths| {
+            let (one, two) = (saved_sign_in(paths, "real-1"), saved_sign_in(paths, "real-2"));
+            let own = Store::open_in_memory().unwrap();
+            assert!(!own.holds_shared_accounts());
+            let mut env = std::collections::HashMap::new();
+            // Age zero: both folders count as old enough, as a real one's would after half an hour.
+            let (account_id, dir) = compute_account_dir_swept_at(&own, "", "claude", &mut env, 0);
+            assert!(!account_id.is_empty() && dir.is_some(), "the new sign-in still gets its folder");
+            assert!(one.is_file() && two.is_file(), "the saved sign-ins of the accounts the store does not list are untouched");
+        });
+    }
+
+    /// With the shared store the sweep still runs: a folder no account of that store owns is an orphan.
+    #[test]
+    fn a_new_sign_in_still_sweeps_an_orphaned_folder_with_the_shared_store() {
+        isolated(|paths| {
+            let orphan = saved_sign_in(paths, "abandoned");
+            // The sweep acts only on the shared store beside the identities folder.
+            let shared = Store::open_shared(&paths.identities_dir().parent().unwrap().join("store.db")).unwrap();
+            assert!(shared.holds_shared_accounts());
+            // Some other account: a sweep may remove nothing from a store that lists none.
+            shared
+                .identity_upsert(&crate::backend::storage::store::IdentityAccount {
+                    id: "another-account".to_string(),
+                    name: "another-account".to_string(),
+                    provider: "claude".to_string(),
+                    kind: "oauth".to_string(),
+                    display_name: String::new(),
+                    secret_ref: crate::backend::storage::store::SecretRef::OAuthConfigDir { dir: "elsewhere".to_string() },
+                    context: serde_json::json!({}),
+                    status: "valid".to_string(),
+                    created_at: 0,
+                    updated_at: 0,
+                })
+                .unwrap();
+            let mut env = std::collections::HashMap::new();
+            let (_, dir) = compute_account_dir_swept_at(&shared, "", "claude", &mut env, 0);
+            assert!(dir.is_some());
+            assert!(!orphan.exists(), "an abandoned sign-in's folder is swept");
+        });
     }
 
     #[test]

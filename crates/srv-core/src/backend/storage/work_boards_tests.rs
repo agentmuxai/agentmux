@@ -99,6 +99,37 @@ fn renaming_a_board_bumps_its_tasks_for_the_incremental_list() {
 }
 
 #[test]
+fn making_another_board_the_default_puts_both_boards_tasks_in_the_incremental_list() {
+    let (s, _d) = store();
+    let work = s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    let other = s.work_board_create(&edit("Other"), "t", 1).unwrap();
+    file(&s, "m1", "");
+    file(&s, "w1", &work.id);
+    file(&s, "o1", &other.id);
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 1000", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 1000", []).unwrap();
+    }
+    s.work_board_set_default("work", 2000).unwrap();
+    let (after, _) = s.work_board_list_since_in(None, 0, 1001, 10, 2000).unwrap();
+    let mut refs: Vec<(&str, &str)> = after.iter().map(|t| (t.item.id.as_str(), t.card.task_ref.as_str())).collect();
+    refs.sort_unstable();
+    assert_eq!(refs, [("m1", "main#1"), ("w1", "#1")], "both boards' numbers are written differently now; no other card changed");
+}
+
+#[test]
+fn a_board_list_names_an_agent_in_any_letter_case() {
+    let (s, _d) = store();
+    // What a board saved earlier holds is the agent's route name; a claim sends its slug.
+    let team = s.work_board_create(&BoardEdit { agents: Some(vec!["Opaz".into()]), ..edit("Team") }, "t", 1).unwrap();
+    assert!(team.visible_to("opaz", ""));
+    assert!(!team.visible_to("opaz-2", ""), "another agent's slug is still another agent");
+    file(&s, "t1", &team.id);
+    assert_eq!(claim(&s, "opaz").map(|t| t.id).as_deref(), Some("t1"));
+}
+
+#[test]
 fn a_board_keeps_its_latest_history_lines_and_loses_them_with_the_board() {
     let (s, _d) = store();
     let line = |n: i64| BoardEvent {
@@ -265,7 +296,10 @@ fn the_default_board_cannot_be_archived_or_deleted_and_only_archived_boards_go()
     let b2 = s.work_board_create(&edit("Old"), "t", 10).unwrap();
     file(&s, "o1", &b2.id);
     s.work_board_archive("old", true, 11).unwrap();
-    let Deletion::Pending(at) = s.work_board_delete("old", 20).unwrap() else { panic!("a board with a task waits") };
+    let Deletion::Pending { at, tasks, in_progress } = s.work_board_delete("old", 20).unwrap() else { panic!("a board with a task waits") };
+    assert_eq!((tasks, in_progress.len()), (1, 0));
+    // Reading the boards, as opening the Kanban does, never finishes a delete.
+    assert!(s.work_boards_list(true, at + 1).unwrap().iter().any(|b| b.slug == "old"));
     assert_eq!(at, 20 + DELETE_COUNTDOWN_MS);
     assert!(s.work_boards_finish_deletes(at - 1).unwrap().is_empty());
     s.work_board_cancel_delete("old", at - 1).unwrap();

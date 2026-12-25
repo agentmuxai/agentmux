@@ -81,6 +81,13 @@ describe("agentEntries", () => {
         expect(entries([{ ...row("x", "A"), provider: "", icon: "" }])[0]).toMatchObject({ icon: "robot", provider: undefined });
     });
 
+    it("keeps a namespaced icon (custom@, solid@, regular@, brands@) instead of falling back to the provider logo", () => {
+        for (const icon of ["custom@factory", "solid@shield", "regular@star", "brands@discord"]) {
+            const [e] = entries([{ ...row("x", "A"), provider: "claude", icon }]);
+            expect(e.icon, icon).toBe(icon);
+        }
+    });
+
     it("runs go with the agent's id and name when selected", () => {
         const go = vi.fn();
         entries([row("k", "Korp")], go)[0].execute();

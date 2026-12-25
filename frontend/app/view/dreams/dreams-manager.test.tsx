@@ -31,7 +31,7 @@ vi.mock("./dream-metrics-manager", () => ({ DreamMetricsManager: (p: { embedded?
 import type { MemorySection } from "@/app/store/section-panes";
 import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import { DreamsManager } from "./dreams-manager";
-import { REFRESH_MS } from "./dreams-model";
+import { REFRESH_MS, SECOND_MODEL_MS } from "./dreams-model";
 
 function dream(over: Record<string, unknown> = {}) {
     return {
@@ -165,6 +165,27 @@ describe("Memory → Dreams", () => {
         }
     });
 
+    it("reads an open dream the first page no longer holds by itself, and then stops", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "queued" })] });
+            render(() => <DreamsManager />);
+            expect(await screen.findByText("Queued")).toBeTruthy();
+
+            // Newer dreams have pushed it out of the newest page.
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+            rpc.DreamGetCommand.mockResolvedValue({ dream: dream({ state: "ready" }), ops: [] });
+            vi.advanceTimersByTime(REFRESH_MS);
+            expect(await screen.findByText("Ready for review")).toBeTruthy();
+            expect(rpc.DreamGetCommand).toHaveBeenCalledWith({}, { id: "d1" });
+
+            vi.advanceTimersByTime(REFRESH_MS * 3);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("does not read the list again on a timer when nothing waits", async () => {
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
         try {
@@ -173,6 +194,20 @@ describe("Memory → Dreams", () => {
             expect(await screen.findByText("Applied")).toBeTruthy();
             vi.advanceTimersByTime(REFRESH_MS * 3);
             expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("asks again whether a second model can check while no dream waits", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: false });
+            render(() => <DreamsManager />);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(SECOND_MODEL_MS);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+            expect(rpc.DreamsListCommand).toHaveBeenLastCalledWith({}, { limit: 1 });
         } finally {
             vi.useRealTimers();
         }
@@ -396,9 +431,21 @@ describe("Memory → Dreams: checks and one operation at a time", () => {
 
     it("shows what a restore would write when an undo stops at an edited file, and writes it only when chosen", async () => {
         await open(dream({ state: "applied" }), [checked({ applied_version_id: "v1" })]);
-        rpc.DreamRevertCommand.mockResolvedValueOnce({ state: "applied", steps: 0, stale: ["notes.md"] });
+        rpc.DreamRevertCommand.mockResolvedValueOnce({
+            state: "applied",
+            steps: 0,
+            stale: ["notes.md"],
+            restore_plan: [
+                { file: "notes.md", current: "edited by hand", restored: "what the pass read" },
+                { file: "new.md", current: "added by the pass", restored: null },
+            ],
+        });
         fireEvent.click(screen.getByRole("button", { name: "Undo" }));
         expect(await screen.findByText(/edited after the dream: notes.md/)).toBeTruthy();
+        // Each file it changes is shown against what it holds now, not what the pass wrote.
+        expect(screen.getByText(/edited by hand/)).toBeTruthy();
+        expect(screen.getByText(/what the pass read/)).toBeTruthy();
+        expect(screen.getByText("new.md: restoring removes this file")).toBeTruthy();
         expect(rpc.DreamRevertCommand).toHaveBeenCalledTimes(1);
         rpc.DreamRevertCommand.mockResolvedValueOnce({ state: "applied", steps: 1, stale: [] });
         await enabled("Restore as a new version");

@@ -60,14 +60,9 @@ pub(super) fn spawn_base(block: &Block) -> SpawnBase {
     // A pane stored without --model/--effort (saved before the launch fixes, or
     // written by a path that forgot) would spawn on the CLI default; fill what
     // its `agent:runtime` says. Never overrides a flag already there.
-    // A container agent's turns are one-shot and read `cmd:args` again each time; its runtime picker records the
-    // choice in `agent:runtime` alone, so the model and effort stored at launch must not outrank it.
-    let cli_args = if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).is_container() {
-        crate::backend::agent_runtime::runtime_over_stale_flags(&block.meta, cli_args)
-    } else {
-        cli_args
-    };
-    let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
+    // A container agent's runtime picker records the choice in `agent:runtime` alone, so what was stored at launch
+    // must not outrank it (`turn_flags`).
+    let cli_args = crate::backend::agent_runtime::turn_flags(&block.meta, cli_args);
     let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
     SpawnBase { cli_command, cli_args, working_dir }
 }
@@ -349,6 +344,10 @@ pub(crate) fn rehome_for_container(
         item.note = item.note.map(|note| rehome_text_companion(&note, &workdir, &container_root));
         rehomed.push(item);
     }
+    // The copies are for the agent to read, never part of the project.
+    if !rehomed.is_empty() {
+        crate::backend::git_exclude::keep_out_of_git(std::path::Path::new(host_cwd), &[CONTAINER_ATTACHMENTS_SUBDIR]);
+    }
     (rehomed, missing)
 }
 
@@ -491,12 +490,24 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// A continuation of the Supervisor is looked at once more after the awaits that prepare a turn (the spawn environment, a
+/// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, it is dropped
+/// with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.
+pub(super) fn refuse_dropped_continuation(from: &crate::backend::message_origin::MessageOrigin, block_id: &str) -> Result<(), String> {
+    let supervisor = from.kind == crate::backend::blockcontroller::health::TriggerKind::Supervisor;
+    if supervisor && !crate::backend::supervisor::watcher::continuation_wanted(block_id) {
+        return Err(crate::backend::supervisor::send_gate::NO_LONGER_WANTED.to_string());
+    }
+    Ok(())
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,
     subprocess_ctrl: &blockcontroller::subprocess::SubprocessController,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
+    let from = turn.from.clone();
     let Turn { deps, block, block_id, base, mut env_vars, session_id_field, message, message_id, joins_turn, record, .. } = turn;
     let SpawnBase { cli_command, cli_args, working_dir } = base;
     let AgentTurnDeps { mstore, container_manager, broker, filestore_gate, .. } = deps.clone();
@@ -530,6 +541,8 @@ pub(super) async fn dispatch_subprocess(
         RuntimeKind::Host => RuntimeKind::Host.adapter(),
         RuntimeKind::Container => {
             let cm = runtime_for_turn(deps, block_id).await?;
+            // Acquiring the runtime can take minutes: the person may have turned the Supervisor off meanwhile.
+            refuse_dropped_continuation(&from, block_id)?;
             // Starting the container takes minutes the first time, so it runs in the turn's own task: this
             // handler is dropped after five seconds. The pre-start builds the same one.
             let adapter = super::container_turn::container_adapter_for_block(

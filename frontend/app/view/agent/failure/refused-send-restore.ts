@@ -11,11 +11,12 @@
 
 import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { restoreToComposer } from "../composer-restore";
-import { forgetRefusedSend, refusedSendOf } from "./refused-send";
+import { forgetRefusedSend, oweStartupDocument, refusedSendOf } from "./refused-send";
 
 export async function restoreRefusedSend(blockId: string): Promise<void> {
     const kept = refusedSendOf(blockId);
     if (!kept) return;
+    oweStartupDocument(blockId);
     forgetRefusedSend(blockId);
     // AgentMux's own document is not the person's to edit and send as theirs.
     if (kept.system) return;

@@ -98,7 +98,13 @@ pub(super) async fn open_pane_floating(
     meta: MetaMapType,
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
-    let open_already = floaters_under_the_cap(state, cmd).await?;
+    let (ahead, slot) = floaters_under_the_cap(state, cmd).await?;
+    // A background session's place, under caps of its own. Each place is held until `note_opened` has recorded the
+    // pane, or the open failed.
+    let background_slot = match cmd.opener.as_deref().filter(|_| cmd.background) {
+        Some(agent) => Some(super::floater_place::reserve_background(state, agent).await?),
+        None => None,
+    };
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -129,22 +135,47 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
-    let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
-    announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
+    // On the agent's record now, which the caps count.
+    drop(slot);
+    drop(background_slot);
+    let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id.clone(), view, true);
+    if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, ahead).await {
+        drop_refused_floater(state, &new_tab_id, &new_ws_id, &block_id).await;
+        return Err(format!("pane.open: floating: the window could not open it ({why}); nothing was opened"));
+    }
     Ok(result)
 }
 
-/// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
-/// it has open now.
-async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
-    let open_already = match cmd.opener.as_deref() {
-        Some(agent) => super::floater_place::live_floaters(state, agent).await,
-        None => Vec::new(),
-    };
-    if open_already.len() >= super::floater_place::MAX_FLOATERS {
-        return Err(super::floater_place::limit_text(&open_already));
+/// Undo an agent's floating open that the window refused: the pane, the workspace made for it, and its place under
+/// the agent's cap.
+async fn drop_refused_floater(state: &AppState, tab_id: &str, workspace_id: &str, block_id: &str) {
+    if let Err(e) = crate::sagas::delete_block::run(state, tab_id.to_string(), block_id.to_string()).await {
+        tracing::warn!(block = %block_id, "pane.open: floating: the refused pane could not be closed: {e}");
+        return;
     }
-    Ok(open_already)
+    crate::server::pane_openers::forget(block_id);
+    delete_floater_workspace(state, workspace_id).await;
+}
+
+/// Remove the workspace a floating pane was given and no window ever showed.
+pub(crate) async fn delete_floater_workspace(state: &AppState, workspace_id: &str) {
+    let command = agentmux_common::ipc::Command::DeleteWorkspace { workspace_id: workspace_id.to_string(), force: false };
+    let events = crate::server::service::dispatch_to_reducer(state, command).await;
+    for event in &events {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore) {
+            tracing::warn!(workspace = %workspace_id, "floating pane: its empty workspace could not be removed: {e}");
+        }
+    }
+    crate::server::service::publish_events(state, &events);
+}
+
+/// An agent has at most `MAX_FLOATERS` floating panes open: a place is taken before anything is made. Returns how
+/// many are ahead of this one, and the place. The person's own opens take none, and neither does a background
+/// session: no screen shows it, and it has caps of its own.
+async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<(usize, Option<super::floater_place::Slot>), String> {
+    let Some(agent) = cmd.opener.as_deref().filter(|_| !cmd.background) else { return Ok((0, None)) };
+    let (ahead, slot) = super::floater_place::reserve(state, agent).await?;
+    Ok((ahead, Some(slot)))
 }
 
 /// Create the block through the reducer (NOT wcore-direct) so it lands in
@@ -181,7 +212,7 @@ async fn tear_off_into_floater(state: &AppState, block_id: &str, source_tab_id: 
 
 /// Tell the source window to open the floater. For an agent's open the event carries what it asked for, and
 /// the open waits for the window to say where the pane went (`placed`), or says `queued` when it does not
-/// answer in time.
+/// answer in time. An error is the window saying it could not open it: the caller undoes the float.
 pub(crate) async fn announce_floater(
     state: &AppState,
     source_ws_id: &str,
@@ -189,14 +220,14 @@ pub(crate) async fn announce_floater(
     cmd: &CommandPaneOpenData,
     result: &mut PaneOpenResult,
     already_open: usize,
-) {
+) -> Result<(), String> {
     let window_id = {
         let s = state.srv_state.lock().await;
         s.windows.iter().find(|(_, w)| w.workspace_id == source_ws_id).map(|(id, _)| id.clone())
     };
     let Some(win) = window_id else {
         tracing::warn!(source_ws = %source_ws_id, "pane.open: floating: no window mapped to source workspace — floater not opened");
-        return;
+        return Ok(());
     };
     let (place, waiting) = match cmd.opener {
         Some(_) => {
@@ -210,15 +241,19 @@ pub(crate) async fn announce_floater(
     };
     let open = crate::backend::mps_events::OpenFloatingPaneEvent { block_id: result.block_id.clone(), workspace_id: new_ws_id.to_string(), place };
     state.broker.publish_event::<crate::backend::mps_events::OpenFloatingPane>(&open, vec![win], 0);
-    let Some((id, rx)) = waiting else { return };
+    let Some((id, rx)) = waiting else { return Ok(()) };
     match tokio::time::timeout(super::floater_place::WAIT, rx).await {
         Ok(Ok(Ok(placed))) => result.placed = Some(placed),
-        Ok(Ok(Err(why))) => tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}"),
+        Ok(Ok(Err(why))) => {
+            tracing::warn!(block = %result.block_id, "pane.open: floating: the window could not open it: {why}");
+            return Err(why);
+        }
         _ => {
             super::floater_place::forget(&id);
             result.queued = true;
         }
     }
+    Ok(())
 }
 
 /// The title the opener gave the pane. A browser pane also records the address it was opened at, so it keeps
@@ -273,7 +308,7 @@ fn files_meta(meta: &mut MetaMapType, cmd: &CommandPaneOpenData) -> Result<(), S
         .filter(|s| !s.is_empty())
         .or_else(|| cmd.cwd.as_deref().filter(|s| !s.is_empty()))
         .map(str::to_string)
-        .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+        .or_else(|| agentmux_common::home::dir().map(|h| h.to_string_lossy().into_owned()))
         .ok_or_else(|| "MISSING_ARG: view=files requires 'file' (no home directory to default to)".to_string())?;
     meta.insert("view".to_string(), json!("files"));
     meta.insert("files:path".to_string(), json!(path));
@@ -408,7 +443,7 @@ const META_OFFSET: &str = "editor:offset";
 const META_PAGE: &str = "editor:page";
 
 /// The viewers the Editor opens a file in (frontend `VIEWER_IDS`).
-const VIEWERS: [&str; 7] = ["text", "large", "image", "media", "pdf", "hex", "info"];
+const VIEWERS: [&str; 8] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
 
 /// pane.open's `viewer`, checked against the Editor's viewers.
 pub(crate) fn requested_viewer(cmd: &CommandPaneOpenData) -> Result<Option<&'static str>, String> {
@@ -627,7 +662,7 @@ pub(crate) fn resolve_placement(
 /// when the user started the current turn, nothing else got in, and the
 /// quote is theirs (§6.3). The quit then waits for the turn to end (§4.2):
 /// 202 now, the tab closes after. Anything else is an external shutdown: 202
-/// `pending_user_override`, and the user has 15 s to keep the agent (§6.5).
+/// `pending_user_override`, and the user has 10 s to keep the agent (§6.5).
 pub(crate) async fn handle_quit_self(
     axum::extract::State(state): axum::extract::State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -647,7 +682,7 @@ pub(crate) async fn handle_quit_self(
 /// An agent ending its own session — `QuitSelf`, or `ClosePane` with no
 /// arguments (§7), which has no quote and so always asks the user. A
 /// user-started, untainted turn with the user's quote quits when the turn
-/// ends; anything else waits 15 s for the user to keep it (§6.5).
+/// ends; anything else waits 10 s for the user to keep it (§6.5).
 fn quit_self(
     state: &AppState,
     block_id: &str,
@@ -669,7 +704,7 @@ fn quit_self(
     }
     let provenance = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_provenance());
     if let Err(refusal) = self_quit::gate(provenance.as_ref(), user_instruction) {
-        // Not the user's own ask: the user decides, within 15 s (§6.5). Audited
+        // Not the user's own ask: the user decides, within 10 s (§6.5). Audited
         // with why the gate didn't pass (§4.4); the outcome is audited too.
         let pending = crate::sagas::pending_shutdown::request(
             state,
@@ -727,7 +762,7 @@ pub(crate) async fn handle_shutdown_status(
     // FleetBulkStop target): that instance holds the answer.
     if let Some(remote) = crate::sagas::pending_shutdown::remote_for(&request_id) {
         let url = format!("{}/api/v1/agent/shutdown/{request_id}", remote.local_url.trim_end_matches('/'));
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !remote.auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, &remote.auth_key);
         }
@@ -760,7 +795,7 @@ pub(crate) async fn handle_close_pane(
 
     // No arguments: the agent closing itself. That is `QuitSelf` without its
     // quote (§7): its own tab only, siblings keep running, and only after the
-    // user's 15 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
+    // user's 10 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
     if req.block_id.is_none() {
         let reason = req.reason.clone().unwrap_or_default();
         return quit_self(&state, &verified_own_block_id, &caller_agent_id, "ClosePane", reason.trim(), "");
@@ -786,7 +821,7 @@ async fn closes_its_pane(state: &AppState, target: &str) -> Option<bool> {
     Some(stack.iter().all(|m| m == target || !s.blocks.contains_key(m)))
 }
 
-/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 30 s for its
+/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 10 s for its
 /// user to keep it (§6.5) and answers 202 with the pending request, which names the tab and
 /// says whether the pane closes with it (`pane_closes`: it was the pane's last tab). The
 /// pane's other tabs stay. That includes a tab the caller is in: closing it ends the caller
@@ -849,18 +884,16 @@ pub(crate) async fn close_pane_as(
         return (StatusCode::CONFLICT, json!({ "error": err }));
     }
 
-    // Its user has 30 s to keep it (§6.5; 10 s for a browser pane, which holds no conversation), whoever's tab it
+    // Its user has 10 s to keep it (§6.5), whoever's tab it
     // is. A tab the caller is in is no exception: closing it would end the caller without QuitSelf's check.
     let reason = reason.unwrap_or_default().to_string();
-    let window = crate::sagas::pending_shutdown::close_window(state, &pane_block_ids);
-    let pending = crate::sagas::pending_shutdown::request_within(
+    let pending = crate::sagas::pending_shutdown::request(
         state,
         &target_block_id,
         &caller_agent_id,
         via,
         &reason,
         crate::sagas::pending_shutdown::Action::ClosePane { block_ids: pane_block_ids },
-        window,
     );
     // `Stop pane` doesn't wait for the window: it is told by a note if the user keeps the pane.
     if via == "ClosePane" {
@@ -947,7 +980,7 @@ mod close_pane_tests {
     }
 
     /// §7: with no arguments, ClosePane is the agent quitting itself — no
-    /// quote, so always the user's 15 s window, then its own tab only.
+    /// quote, so always the user's 10 s window, then its own tab only.
     #[tokio::test]
     async fn no_argument_close_is_a_self_quit_behind_the_user_s_window() {
         let state = test_state();
@@ -1041,7 +1074,7 @@ mod close_pane_tests {
         assert!(reason.starts_with("shut_down") && reason.contains("verifying the fix"), "{reason}");
     }
 
-    /// A browser pane has no conversation to lose: its user has 10 s to keep it, an agent's or any other pane 30 s.
+    /// A browser pane's user has 10 s to keep it, as with any other pane.
     #[tokio::test]
     async fn a_browser_pane_close_gives_its_user_ten_seconds() {
         let state = test_state();
@@ -1085,7 +1118,7 @@ mod close_pane_tests {
         assert_eq!(resp.status(), axum::http::StatusCode::ACCEPTED);
         let body = body_json(resp).await;
         assert_eq!(body["status"], "pending_user_override");
-        assert!((29_000..=30_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
+        assert!((9_000..=10_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
         let request_id = body["request_id"].as_str().unwrap().to_string();
 
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &target_block, &request_id), "kept_by_user");

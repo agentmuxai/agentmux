@@ -89,6 +89,12 @@ describe("the stored history", () => {
         expect(estimatedLoadMs("https://unseen.test/")).toBeUndefined();
         expect(estimatedLoadMs("about:blank")).toBeUndefined();
     });
+    it("keeps nothing of a load in an Incognito tab", () => {
+        const before = JSON.stringify({ ...globalThis.localStorage });
+        recordLoad("https://incognito-only.test/a", 1200, "incognito:0f0e2d1c-aaaa-bbbb");
+        expect(estimatedLoadMs("https://incognito-only.test/a")).toBeUndefined();
+        expect(JSON.stringify({ ...globalThis.localStorage })).toBe(before);
+    });
     it("survives a damaged store", () => {
         localStorage.setItem("agentmux:browser-load-history", "{not json");
         expect(estimatedLoadMs("https://github.com/")).toBeUndefined();

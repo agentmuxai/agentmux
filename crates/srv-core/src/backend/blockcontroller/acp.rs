@@ -236,6 +236,10 @@ struct AcpInner {
     pending_failed_write: bool,
     /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
     last_prompt: Option<String>,
+    /// The busy turn waiting to be sent again (`acp_busy`): the ticket its timer must still find here.
+    busy_retry: Option<u64>,
+    /// The person dropped that wait: the next busy turn starts its ladder over.
+    busy_retry_dropped: bool,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
     /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
     pending_model_choice: Option<PendingModelChoice>,
@@ -330,6 +334,12 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     .map(Some)
 }
 
+/// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
+fn kept(may_wait: bool) -> Result<(), String> {
+    let refusal = "the agent can't take a message right now, and one from another person is not kept waiting: send it again later";
+    may_wait.then_some(()).ok_or_else(|| refusal.to_string())
+}
+
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
 /// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
 pub const TURN_RUNNING: &str = "a turn is running";
@@ -411,6 +421,8 @@ pub struct AcpController {
     mstore: Option<Arc<Store>>,
     /// The identity store, where the Vault is: for the `vault:` keys in the agent's own environment.
     identity_store: Option<Arc<Store>>,
+    /// The agent store, which names an agent's provider; `mstore` stands in without it.
+    id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Monotonically increasing JSON-RPC request ID.
@@ -454,6 +466,11 @@ impl AcpController {
         self
     }
 
+    pub fn with_id_store(mut self, id_store: Option<Arc<Store>>) -> Self {
+        self.id_store = id_store;
+        self
+    }
+
     pub fn new(
         tab_id: String,
         block_id: String,
@@ -478,6 +495,8 @@ impl AcpController {
                 pending_prompt: None,
                 pending_failed_write: false,
                 last_prompt: None,
+                busy_retry: None,
+                busy_retry_dropped: false,
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
@@ -503,6 +522,7 @@ impl AcpController {
             event_bus,
             mstore,
             identity_store: None,
+            id_store: None,
             filestore,
             health_monitor,
             next_rpc_id: Arc::new(AtomicU64::new(1)),
@@ -588,8 +608,8 @@ impl AcpController {
         }
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
-        self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
+        let stdout_reader = self.spawn_stdout_reader(stdout);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), stdout_reader, kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -647,7 +667,10 @@ impl AcpController {
     /// (`prompt_record`) once the agent has them; with no `record` nothing is stored.
     pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         let words = record.map(|_| message.clone());
-        let outcome = self.submit_input(BlockInputUnion::data(message.into_bytes()))?;
+        // What waits here is joined into one prompt, so another person's message is not kept waiting for a turn or a
+        // session: it could not be taken out again if they were removed.
+        let may_wait = !record.is_some_and(RecordOrigin::from_other_person);
+        let outcome = self.submit(BlockInputUnion::data(message.into_bytes()), may_wait)?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }
@@ -661,6 +684,11 @@ impl AcpController {
     /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
     /// start (`Deferred`: no session yet) or for the turn in flight to end.
     fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
+        self.submit(input, true)
+    }
+
+    /// [`Self::submit_input`]; with `may_wait` false a message that would have to wait is refused instead.
+    fn submit(&self, input: BlockInputUnion, may_wait: bool) -> Result<SendOutcome, String> {
         let mut outcome = SendOutcome::Sent;
         if let Some(data) = input.input_data {
             // Raw input from the frontend — treat as a user message.
@@ -672,6 +700,7 @@ impl AcpController {
 
             if !self.is_running() {
                 // Process not running — stash as pending so start() picks it up.
+                kept(may_wait)?;
                 let mut inner = self.inner.lock().unwrap();
                 inner.queue(message);
                 return Err("ACP process not running — message queued for next start()".to_string());
@@ -684,6 +713,9 @@ impl AcpController {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
+                        if inner.pending_model_choice.is_some() {
+                            kept(may_wait)?;
+                        }
                         if inner.hold_for_model_choice(&message) {
                             return Ok(SendOutcome::Deferred);
                         }
@@ -695,6 +727,7 @@ impl AcpController {
                                 if is_compact_command(&message) {
                                     return Err(TURN_RUNNING.to_string());
                                 }
+                                kept(may_wait)?;
                                 inner.queue(message);
                                 return Ok(SendOutcome::Deferred);
                             }
@@ -733,6 +766,7 @@ impl AcpController {
                         if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
                             return Err(error);
                         }
+                        kept(may_wait)?;
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);
                     }
@@ -742,12 +776,32 @@ impl AcpController {
         }
 
         if let Some(sig) = input.sig_name {
+            if sig == "SIGINT" && self.drop_waiting_retry() {
+                return Ok(SendOutcome::Sent);
+            }
             if sig == "SIGTERM" || sig == "SIGINT" {
                 return self.stop(true, STATUS_DONE).map(|()| SendOutcome::Sent);
             }
         }
 
         Ok(outcome)
+    }
+
+    /// Stop pressed while a busy turn waits to be sent again (`acp_busy`): the wait is dropped and the harness kept
+    /// running. `false` with no such wait, or once a newer prompt is in flight, so the signal does what it always did.
+    fn drop_waiting_retry(&self) -> bool {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.busy_retry.is_none() || inner.pending_prompt.is_some() || !self.outstanding_prompt_ids.lock().unwrap().is_empty() {
+                return false;
+            }
+            inner.busy_retry = None;
+            inner.busy_retry_dropped = true;
+        }
+        // Errs with no open session, after forgetting the prompt, which is all a waiting retry needs.
+        let _ = self.cancel_turn();
+        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+        true
     }
 
     /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
@@ -968,7 +1022,7 @@ impl AcpController {
     /// M4b-2. agentmux-mcp, which ACP agents get in `session/new`
     /// (`acp_mcp`), runs as the agent's child and so carries it.
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
-        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key)
+        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
 }
 
@@ -978,6 +1032,7 @@ pub(super) fn session_agent_env(
     block_meta: &super::super::obj::MetaMapType,
     block_id: &str,
     mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
     identity_store: &Option<Arc<Store>>,
     auth_key: &str,
 ) -> HashMap<String, String> {
@@ -990,7 +1045,7 @@ pub(super) fn session_agent_env(
         crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
         // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
-        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
+        crate::backend::model_gateway::launch::carry_for_block(mstore, id_store.as_deref().unwrap_or(mstore), block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);
@@ -1064,10 +1119,11 @@ impl Controller for AcpController {
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
         // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let agent = crate::backend::mcp_config_file::agent_of(&block_meta);
         let mcp_json = if in_container {
-            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd), &agent)
         } else {
-            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd), &agent)
         };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {
@@ -1132,6 +1188,8 @@ impl Controller for AcpController {
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
             inner.agy_vertex = None;
+            // A change still waiting for the harness's answer ends now: dropping it tells its caller the agent stopped.
+            inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };
@@ -1198,3 +1256,7 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "acp_killed_tests.rs"]
+mod killed_tests;

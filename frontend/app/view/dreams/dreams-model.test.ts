@@ -110,6 +110,11 @@ describe("what the person can decide about a dream", () => {
     it("is apply or reject for a ready personal dream, revert for an applied one", () => {
         expect(decisionsFor({ state: "ready", memory_kind: "personal" })).toEqual(["apply", "reject"]);
         expect(decisionsFor({ state: "applied", memory_kind: "personal" })).toEqual(["revert"]);
+        // An apply that stopped part way: the mark, or an operation noted as applied.
+        const stopped = { state: "ready", memory_kind: "personal" };
+        expect(decisionsFor({ ...stopped, hold_reason: "applying" })).toEqual(["apply", "revert"]);
+        expect(decisionsFor(stopped, [{ applied_version_id: "" }, { applied_version_id: "v1" }])).toEqual(["apply", "revert"]);
+        expect(decisionsFor(stopped, [{ applied_version_id: "" }])).toEqual(["apply", "reject"]);
     });
 
     it("is the same for a Global Memory dream: apply or reject when ready, revert once applied", () => {

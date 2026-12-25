@@ -68,17 +68,11 @@ pub fn extract(tool: &str, session_id: &str, text: &str) -> Option<Thread> {
 
 fn classify(text: &str, is_last: bool) -> Option<&'static str> {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("failing test")
-        || lower.contains("tests fail")
-        || lower.contains("test failed")
-        || lower.contains("tests are failing")
-        || lower.contains("test is failing")
-        || lower.contains("not passing")
-    {
+    if says_any(&lower, &FAILING_TEST) {
         return Some("failing_test");
     }
     let trimmed = lower.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '*' | '>' | '#'));
-    if lower.contains("todo") || trimmed.starts_with("[ ]") || trimmed.starts_with("- [ ]") {
+    if says_any(&lower, &["todo", "todos"]) || trimmed.starts_with("[ ]") || trimmed.starts_with("- [ ]") {
         return Some("todo");
     }
     if trimmed.starts_with("next:") || trimmed.starts_with("next :") || trimmed.starts_with("next step:") || lower.contains(" next: ") {
@@ -88,6 +82,33 @@ fn classify(text: &str, is_last: bool) -> Option<&'static str> {
         return Some("question");
     }
     None
+}
+
+const FAILING_TEST: [&str; 11] = [
+    "failing test", "failing tests", "test fails", "test failed", "test failing", "tests fail", "tests failed",
+    "tests failing", "tests are failing", "test is failing", "not passing",
+];
+
+/// Whether `lower` says one of `phrases` in whole words, and not as something there is none of.
+fn says_any(lower: &str, phrases: &[&str]) -> bool {
+    let in_a_word = |c: char| c.is_alphanumeric() || c == '_';
+    phrases.iter().any(|phrase| {
+        lower.match_indices(phrase).any(|(at, found)| {
+            let (before, after) = (&lower[..at], &lower[at + found.len()..]);
+            !before.chars().next_back().is_some_and(in_a_word) && !after.chars().next().is_some_and(in_a_word) && !none_of(before)
+        })
+    })
+}
+
+/// Whether "no", "zero" or "0" is one of the two words before, in the same clause.
+fn none_of(before: &str) -> bool {
+    let clause = before.rsplit([',', ';', ':', '!', '?', '(', ')']).next().unwrap_or_default();
+    let clause = clause.rsplit(". ").next().unwrap_or_default();
+    clause
+        .split_whitespace()
+        .rev()
+        .take(2)
+        .any(|word| matches!(word.trim_matches(|c: char| !c.is_alphanumeric()), "no" | "zero" | "0"))
 }
 
 fn is_question(text: &str) -> bool {
@@ -162,6 +183,30 @@ mod tests {
             failing.suggested_turn.starts_with("Look into the failing test from codex session s1"),
             "the failing test names its source"
         );
+    }
+
+    #[test]
+    fn work_said_to_be_done_or_a_word_inside_another_gets_no_card() {
+        for done in [
+            "No TODOs remain.",
+            "There are no failing tests.",
+            "All tests pass, no failing tests.",
+            "0 tests failed.",
+            "Zero TODOs left.",
+            "The mastodon client works.",
+        ] {
+            let card = extract("codex", "s1", &stored(&[("assistant", done)]));
+            assert!(card.is_none(), "{done}: {card:?}");
+        }
+        for (open, kind) in [
+            ("Two tests failed in auth.", "failing_test"),
+            ("The login test fails on Windows.", "failing_test"),
+            ("No failing tests, but one TODO: the docs.", "todo"),
+            ("Shipped 1.0 TODO(ana): write the notes.", "todo"),
+        ] {
+            let card = extract("codex", "s1", &stored(&[("assistant", open)])).unwrap_or_else(|| panic!("no card for {open}"));
+            assert_eq!(card.kind, kind, "{open}");
+        }
     }
 
     #[test]

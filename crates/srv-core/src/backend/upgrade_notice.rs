@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// The last AgentMux version this channel ran, in its folder.
-pub const RECORD_FILE: &str = "agentmux-last-version.json";
+pub const RECORD_FILE: &str = agentmux_common::data_paths::LAST_VERSION_FILE;
 /// How long after an upgrade resumed agents are still told.
 pub const PENDING_FOR: Duration = Duration::from_secs(60 * 60);
 /// Where the note waits for the agent's next turn.
@@ -90,6 +90,11 @@ fn read(dir: &Path) -> Option<Record> {
 /// The version that last started in the channel folder `dir`.
 pub(crate) fn last_started_version(dir: &Path) -> Option<String> {
     read(dir).map(|r| r.version)
+}
+
+/// The version that last started in the channel folder `dir`, and when (ms since 1970).
+pub(crate) fn last_start(dir: &Path) -> Option<(String, i64)> {
+    read(dir).map(|r| (r.version, r.at))
 }
 
 /// Replace the record (`std::fs::rename` replaces an existing file on
@@ -210,9 +215,7 @@ fn record_notified(dir: &Path, block_id: &str) {
 
 /// " at 14:17", the local time of `ms`.
 fn at_text(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format(" at %H:%M").to_string())
-        .unwrap_or_default()
+    crate::backend::person_zone::format(ms, " at %H:%M").unwrap_or_default()
 }
 
 /// The tools line. The resumed session keeps the description of every tool the

@@ -59,8 +59,7 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
             "Copy",
             "Paste",
             "-",
-            "Split Right",
-            "Split Down",
+            "Split",
             "-",
             "Close Pane",
             "-",
@@ -72,7 +71,7 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
         devMode.on = false;
         try {
             const menu = buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 } }));
-            expect(shape(menu)).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Close Pane"]);
+            expect(shape(menu)).toEqual(["Copy", "Paste", "-", "Split", "-", "Close Pane"]);
             const only = buildPaneContextMenu(termBlock, opts({ inspectAt: { x: 1, y: 2 }, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) }));
             expect(shape(only)).toEqual([]);
         } finally {
@@ -82,7 +81,7 @@ describe("buildPaneContextMenu — baseline (no omit)", () => {
 
     it("agent pane has no Paste; no inspectAt means no Inspect", () => {
         const menu = buildPaneContextMenu(agentBlock, opts());
-        expect(shape(menu)).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Close Pane"]);
+        expect(shape(menu)).toEqual(["Copy", "-", "Split", "-", "Close Pane"]);
     });
 });
 
@@ -94,8 +93,7 @@ describe("buildPaneContextMenu — icons (SPEC_CONTEXT_MENU_ICONS_2026_10_25.md 
         expect(icons(menu)).toEqual({
             Copy: "copy",
             Paste: "paste",
-            "Split Down": "table-rows",
-            "Split Right": "table-columns",
+            Split: undefined,
             "Close Pane": "xmark",
             "Inspect Element": "bug",
         });
@@ -105,9 +103,9 @@ describe("buildPaneContextMenu — icons (SPEC_CONTEXT_MENU_ICONS_2026_10_25.md 
 describe("buildPaneContextMenu — omit", () => {
     it("omitting only Copy keeps Paste: the header menu has no selection to copy", () => {
         const menu = buildPaneContextMenu(termBlock, opts({ omit: new Set<PaneMenuSection>(["copy"]) }));
-        expect(shape(menu)).toEqual(["Paste", "-", "Split Right", "Split Down", "-", "Close Pane"]);
+        expect(shape(menu)).toEqual(["Paste", "-", "Split", "-", "Close Pane"]);
         const agent = buildPaneContextMenu(agentBlock, opts({ omit: new Set<PaneMenuSection>(["copy"]) }));
-        expect(shape(agent)).toEqual(["Split Right", "Split Down", "-", "Close Pane"]);
+        expect(shape(agent)).toEqual(["Split", "-", "Close Pane"]);
     });
 
     it("drops Clipboard and Split, keeping Close/Inspect grouped correctly", () => {
@@ -149,14 +147,14 @@ describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conv
 
     it("without a tail, Pin sits among the pane actions, as it always did", () => {
         const s = shape(buildPaneContextMenu(termBlock, opts({ pinItems: pin })));
-        expect(s).toEqual(["Copy", "Paste", "-", "Split Right", "Split Down", "-", "Pin to window tab", "Close Pane"]);
+        expect(s).toEqual(["Copy", "Paste", "-", "Split", "-", "Pin to window tab", "Close Pane"]);
     });
 
     it("with a tail, Pin is directly above it as the menu's last two rows, and Close can be left out", () => {
         const s = shape(
             buildPaneContextMenu(agentBlock, opts({ pinItems: pin, tail, onMinimizeToHeader: () => {}, omit: new Set<PaneMenuSection>(["close"]) }))
         );
-        expect(s).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Minimize to Header", "-", "Pin to window tab", "More"]);
+        expect(s).toEqual(["Copy", "-", "Split", "-", "Minimize to Header", "-", "Pin to window tab", "More"]);
     });
 
     it("keeps More the very last row, below Inspect Element", () => {
@@ -166,12 +164,23 @@ describe("buildPaneContextMenu — a view's tail and the Pin row (the agent conv
 
     it("`magnify` drops Minimize to Header, and no separator is left before Close Pane", () => {
         const withMinimize = (omit: PaneMenuSection[]) => shape(buildPaneContextMenu(agentBlock, opts({ onMinimizeToHeader: () => {}, omit: new Set(omit) })));
-        expect(withMinimize([])).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Minimize to Header", "Close Pane"]);
-        expect(withMinimize(["magnify"])).toEqual(["Copy", "-", "Split Right", "Split Down", "-", "Close Pane"]);
+        expect(withMinimize([])).toEqual(["Copy", "-", "Split", "-", "Minimize to Header", "Close Pane"]);
+        expect(withMinimize(["magnify"])).toEqual(["Copy", "-", "Split", "-", "Close Pane"]);
     });
 
     it("a pane that can't be pinned (no pin rows) still ends with the tail", () => {
         expect(shape(buildPaneContextMenu(agentBlock, opts({ tail, omit: new Set<PaneMenuSection>(["clipboard", "split", "magnify", "close"]) })))).toEqual(["More"]);
+    });
+});
+
+/** The buttons of the menu's split row. */
+const splitActions = (block: Block) => buildPaneContextMenu(block, opts()).find((i) => i.label === "Split")!.actions!;
+
+describe("the split row", () => {
+    it("is one row with left, right, up and down, each with a picture", () => {
+        const actions = splitActions(termBlock);
+        expect(actions.map((a) => a.label)).toEqual(["Split Left", "Split Right", "Split Up", "Split Down"]);
+        expect(actions.every((a) => typeof a.art === "function")).toBe(true);
     });
 });
 
@@ -196,13 +205,18 @@ describe("split — a Shortcuts pane, whatever the pane is", () => {
         },
     } as unknown as Record<string, Block>;
 
-    it("both directions open a Shortcuts pane that names the source and copies none of its meta", async () => {
+    it("every side opens a Shortcuts pane there that names the source and copies none of its meta", async () => {
         const g = (await import("@/app/store/block-layout-actions")) as any;
-        const expected: Record<string, any> = { "Split Down": g.createBlockSplitVertically, "Split Right": g.createBlockSplitHorizontally };
+        const expected: Record<string, [any, "before" | "after"]> = {
+            "Split Left": [g.createBlockSplitHorizontally, "before"],
+            "Split Right": [g.createBlockSplitHorizontally, "after"],
+            "Split Up": [g.createBlockSplitVertically, "before"],
+            "Split Down": [g.createBlockSplitVertically, "after"],
+        };
         for (const source of Object.values(sources)) {
-            for (const [label, fn] of Object.entries(expected)) {
-                buildPaneContextMenu(source, opts())
-                    .find((i) => i.label === label)!
+            for (const [label, [fn, side]] of Object.entries(expected)) {
+                splitActions(source)
+                    .find((a) => a.label === label)!
                     .click!();
                 await Promise.resolve();
                 const [blockDef, targetId, position] = fn.mock.calls.at(-1);
@@ -210,7 +224,7 @@ describe("split — a Shortcuts pane, whatever the pane is", () => {
                     label,
                     { meta: { view: "shortcuts", "shortcuts:from": source.oid } },
                     source.oid,
-                    "after",
+                    side,
                 ]);
             }
         }

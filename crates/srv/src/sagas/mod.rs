@@ -61,11 +61,14 @@ pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
 #[cfg(test)]
+mod late_blocks_tests;
+#[cfg(test)]
 mod run_saga_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;
 pub mod pending_shutdown;
 pub mod redock_floating_pane;
+mod return_typed;
 pub mod self_quit;
 pub mod sensitive_fallback;
 pub mod sensitive_runners;

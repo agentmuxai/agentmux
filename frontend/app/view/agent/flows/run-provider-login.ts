@@ -82,11 +82,13 @@ import { sleep } from "@/util/util";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { mergeBlockEnv } from "@/app/store/block-meta";
 import { forceProviderLogin, type ForceLoginParams } from "./force-login";
+import { newLoginId } from "./login-owner";
 import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
 import { companionCliEnv } from "../providers/companion-env";
 import { accountLoginArgs, mintsAccountDir, withAccountEnv } from "./agy-account";
+import { geminiCheckEnv } from "./gemini-sign-in";
 
 export interface RunProviderLoginParams extends ForceLoginParams {
     provider: ForceLoginParams["provider"] & {
@@ -94,6 +96,7 @@ export interface RunProviderLoginParams extends ForceLoginParams {
         authConfigDirEnvVar: string;
         authCheckCommand: string[];
         authType?: string;
+        signInHelp?: string;
     };
     /** Polled during the tier-3 wait; return true to abort early (e.g. the user hit Cancel). */
     isCancelled?: () => boolean;
@@ -190,7 +193,8 @@ export type ProviderLoginOutcome =
     | "terminal-wizard-ended" // tier 3, cli-managed provider with no status command (Hermes' wizard): its terminal closed; nothing says it took
     | "terminal-timeout" // tier 3: terminal opened, but no login within 5 min (or cancelled)
     | "terminal-closed" // tier 3: the person closed the terminal before a login was detected
-    | "terminal-unavailable"; // tier 3 itself couldn't open (e.g. unsupported platform)
+    | "terminal-unavailable" // tier 3 itself couldn't open (e.g. unsupported platform)
+    | "no-sign-in"; // the harness has no sign-in command, and what it signs in with is not there (`signInHelp` says what to add)
 
 async function prepareLoginAuthEnv(p: RunProviderLoginParams) {
     const minted = mintsAccountDir(p.provider.id, p)
@@ -221,7 +225,7 @@ async function completeInAppLogin(
         isCancelled,
     );
     if (!superseded) {
-        await loginBackend().cancel().catch(() => {});
+        await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     }
     if (!completed) return inAppFailure(ended, notStored);
     let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
@@ -301,6 +305,31 @@ export async function persistAndLinkAccount(
         return true;
     }
     return false;
+}
+
+/** A harness with no sign-in command (Gemini CLI): nothing is run. Its account is saved when what it signs in with is
+ *  already there (a key in the agent's environment), or when the check can't tell, so that an agent with none linked can
+ *  start. */
+async function linkWithoutSignIn(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+    const { minted, authEnvForTiers } = await prepareLoginAuthEnv(p);
+    // Gemini CLI is the one such harness: its check is told the agent's folder too, so that a project's `.env` is seen.
+    const checkEnv = geminiCheckEnv(p.linkTarget?.blockId, authEnvForTiers);
+    try {
+        const result = await RpcApi.CheckCliAuthCommand(
+            TabRpcClient,
+            { cli_path: p.cliPath, auth_check_args: p.provider.authCheckCommand, auth_env: checkEnv },
+            { timeout: 10000 },
+        );
+        if (!result.authenticated) return "no-sign-in";
+    } catch {
+        // Can't tell: not a reason to hold the agent back.
+    }
+    // With no account registered, callers report "inapp-success" as "couldn't save the account".
+    if (minted && (await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log))) {
+        p.onAccountRegistered?.(minted.accountId, minted.dir);
+        await finalizeAccount(p, minted.accountId, minted.dir);
+    }
+    return "inapp-success";
 }
 
 /** Poll `CheckCliAuthCommand` against a login that was told to write
@@ -579,12 +608,21 @@ function inAppFailure(ended?: boolean, notStored?: NotStoredWhy): ProviderLoginO
 }
 
 /** A container agent's sign-in that gave no link has no terminal of this computer to fall back to: the host's CLI is not the agent's. */
-async function endContainerSignIn(): Promise<ProviderLoginOutcome> {
-    await loginBackend().cancel().catch(() => {});
+async function endContainerSignIn(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
     return "inapp-ended";
 }
 
-export async function runProviderLogin(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+/** No tier is left for this sign-in: its CLI is ended, and the caller told there is no browser to use. */
+async function endUnavailable(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
+    return "browser-unavailable";
+}
+
+export async function runProviderLogin(params: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+    // Every tier, and every cancel below, is about this one sign-in: a late clean-up must not end a newer one.
+    const p = { ...params, loginId: params.loginId ?? newLoginId() };
+    if (p.provider.signInHelp) return linkWithoutSignIn(p);
     // Mint the account dir ONCE, up front — before ANY tier runs — for
     // EVERY oauth-class provider, not just Claude. Account minting itself
     // (ensureAccountDir / persistSeededAccount) has always been
@@ -624,11 +662,8 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
-            if (p.containerBlockId) return endContainerSignIn();
-            if (!p.allowTerminalFallback) {
-                await loginBackend().cancel().catch(() => {});
-                return "browser-unavailable";
-            }
+            if (p.containerBlockId) return endContainerSignIn(p.loginId);
+            if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
         }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
@@ -645,10 +680,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         }
     }
 
-    if (!p.allowTerminalFallback) {
-        await loginBackend().cancel().catch(() => {});
-        return "browser-unavailable";
-    }
+    if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
     // getApi().runCliLogin) is left running/abandoned when it doesn't
@@ -657,7 +689,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // same config dir. cancelCliLogin is idempotent and host-side (safe to
     // call even if nothing is running — see useAgentControllerStatus.ts's
     // and launch-flow.ts's existing best-effort uses of the same call).
-    await loginBackend().cancel().catch(() => {});
+    await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     // Whatever the caller displayed for tier 1 (a URL-capture countdown, or
     // nothing if skipTier1) is stale now — tier 3 from here can run for
     // up to 5 more minutes with zero further signal otherwise.
@@ -674,7 +706,6 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
     // Tier 1 (in-app) → tier 3 (terminal) is now the whole ladder, and tier 3
     // treats Claude exactly like every other oauth provider.
-
     p.log("auth", "opening the Sign in pane for a fresh login…");
 
     const terminalEnv: Record<string, string> = { ...companionCliEnv(p.provider.id, p.cliPath), ...p.authEnv };
@@ -697,7 +728,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
 
     let terminal: number | undefined;
     try {
-        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv, p.loginId);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";

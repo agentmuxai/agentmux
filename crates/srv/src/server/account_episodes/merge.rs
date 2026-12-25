@@ -18,7 +18,7 @@
 
 use crate::backend::storage::store::{IdentityAccount, SecretRef};
 use crate::identity::account_merge::{plan, Merge};
-use crate::identity::account_email::identity_key_from_oauth_dir;
+use crate::identity::account_email::merge_key_from_oauth_dir;
 use crate::server::AppState;
 
 use super::key_account::is_link_of;
@@ -36,7 +36,7 @@ pub(super) fn is_actor(actor: &str) -> bool {
 
 fn key_of(a: &IdentityAccount) -> Option<String> {
     match &a.secret_ref {
-        SecretRef::OAuthConfigDir { dir } => identity_key_from_oauth_dir(&a.provider, dir),
+        SecretRef::OAuthConfigDir { dir } => merge_key_from_oauth_dir(&canonical(&a.provider), dir),
         _ => None,
     }
 }
@@ -82,6 +82,10 @@ fn merge(state: &AppState, root: Option<&std::path::Path>, all: &[IdentityAccoun
         let linked = agents_on(state, &dup.id);
         let mut moved = Vec::new();
         for agent in &linked {
+            // A container agent's sign-in is its own (`container::own_login`): it stays where it is, and the login it is linked to stays too.
+            if super::switch::runs_in_container(state, agent) {
+                continue;
+            }
             match standing(state, agent, &keep.id) {
                 // Someone asked for a move to another account and it hasn't landed: it stays theirs,
                 // and the next pass tries again.
@@ -131,7 +135,7 @@ enum Standing {
 }
 
 /// A pane the person (or an agent) stopped on purpose stays stopped.
-fn stopped(block: &crate::backend::obj::Block) -> bool {
+pub(super) fn stopped(block: &crate::backend::obj::Block) -> bool {
     crate::server::app_api::agent_attach::desired_of(block).as_deref() == Some(crate::server::app_api::agent_attach::DESIRED_STOPPED)
         || crate::server::app_api::agent_attach::stopped_this_run(&block.oid)
 }

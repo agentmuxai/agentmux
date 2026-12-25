@@ -218,6 +218,16 @@ pub(super) enum ShellFamily {
     Pwsh,
 }
 
+/// What to call a drawer terminal's shell in an answer: the syntax its variables are read with.
+fn family_label(family: ShellFamily) -> &'static str {
+    match family {
+        ShellFamily::Cmd => "cmd.exe",
+        ShellFamily::Posix => "a POSIX shell",
+        ShellFamily::Fish => "fish",
+        ShellFamily::Pwsh => "PowerShell",
+    }
+}
+
 /// The family of a local terminal, which srv starts itself (cmd.exe on
 /// Windows, `$SHELL` elsewhere); `None` for a remote one, which is probed.
 fn local_family(connection: Option<&str>) -> Option<ShellFamily> {
@@ -852,7 +862,7 @@ pub(super) fn tail(text: &str, lines: usize) -> String {
 }
 
 /// Whether the last non-empty line looks like the shell's prompt: cmd's
-/// `C:\path>`, PowerShell's `PS C:\path>`, or a Unix prompt ending in $ # % > ❯.
+/// `C:\path>`, PowerShell's `PS C:\path>`, a Unix prompt ending in $ # % > ❯, or oh-my-zsh's default one.
 pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
     let Some(last) = text.lines().rev().find(|l| !l.trim().is_empty()) else { return false };
     let last = last.trim_end();
@@ -862,7 +872,25 @@ pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
             (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && last.ends_with('>'))
                 || (last.starts_with("PS ") && last.ends_with('>'))
         }
-        ShellFamily::Posix | ShellFamily::Fish => ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)),
+        ShellFamily::Posix | ShellFamily::Fish => {
+            ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)) || at_arrow_prompt(last)
+        }
+    }
+}
+
+/// oh-my-zsh's default prompt ends in the folder's name: `➜  folder`, or `➜  folder git:(branch)` with `✗` when there
+/// are changes. Only that exact shape, because a command typed there and still running follows it on the same line.
+fn at_arrow_prompt(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('➜') else { return false };
+    let mut words = rest.split_whitespace();
+    if words.next().is_none() {
+        return false;
+    }
+    match words.next() {
+        None => true,
+        Some(git) => {
+            git.starts_with("git:(") && git.ends_with(')') && matches!(words.next(), None | Some("✗")) && words.next().is_none()
+        }
     }
 }
 
@@ -1076,9 +1104,9 @@ fn gives_secrets(arguments: &Value) -> bool {
 const NEVER_STARTED: Duration = Duration::from_secs(15);
 
 mod secrets_shell;
-use secrets_shell::say_which_shell;
+use secrets_shell::{job_shell_label, say_which_shell};
 #[cfg(test)]
-use secrets_shell::{JobShell, job_shell, job_shell_label, secrets_note, unexpanded_forms};
+use secrets_shell::{JobShell, job_shell, secrets_note, unexpanded_forms};
 
 /// `run` with `secrets`, not in the background: starts the job (srv asks the person
 /// first), waits for it to end, and returns its output as srv cleaned it of the
@@ -1231,6 +1259,7 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     let mut out = json!({
         "terminal": id,
         "kind": "background",
+        "shell": job_shell_label(arg_str(arguments, "connection")),
         "note": "Runs as a background job; its output streams into a shell row in this conversation. \
                  wait with until \"exit\" waits for it; close stops it.",
     });
@@ -1304,6 +1333,7 @@ async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> R
             let output = lines[lines.len().saturating_sub(MAX_RUN_LINES)..].join("\n");
             return Ok(json!({
                 "terminal": id,
+                "shell": family_label(family),
                 "exit_code": exit_code,
                 "output": output,
                 "truncated": truncated,
@@ -1314,6 +1344,7 @@ async fn run_action(arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> R
         if Instant::now() >= deadline {
             let mut out = json!({
                 "terminal": id,
+                "shell": family_label(family),
                 "how": "timeout",
                 "note": "Still running (or waiting for input). Read it, type into it, or send keys [\"Ctrl+C\"].",
                 "tail": tail(&text, 20),

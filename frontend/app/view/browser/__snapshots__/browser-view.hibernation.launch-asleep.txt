@@ -1,4 +1,4 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 diag [hibernate] launch-asleep
 model.hibernate launch memory=undefined
 model.clearSleepKept

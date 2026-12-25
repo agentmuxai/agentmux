@@ -39,7 +39,9 @@ export function useRowSummary(s: RowState, m: RowMetrics) {
         if (!stats) return null;
         const turn = endedTurn();
         // Named for what started it when that wasn't the user.
-        const parts: string[] = ["✓ " + (turn ? workedVerb(turn.l.trigger) : ingToEd(s.lastPhrase()))];
+        // A turn whose process ended under it did not finish.
+        const cutOff = turn?.l.end === "exited";
+        const parts: string[] = [cutOff ? "Stopped" : "✓ " + (turn ? workedVerb(turn.l.trigger) : ingToEd(s.lastPhrase()))];
         const durationMs = turn?.durationMs ?? stats.duration_ms;
         if (durationMs != null) parts.push(formatElapsedCompact(Math.max(1_000, durationMs)));
         // The turn's output: the results' exact figures (summed over its

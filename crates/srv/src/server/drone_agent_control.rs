@@ -112,7 +112,8 @@ pub(super) fn skip(state: &AppState, who: (&str, &str), body: &Value) -> Result<
     let (_, steps) = needs_answer(state, &row)?;
     let by = label(who.1);
     tracing::info!(run_id = %row.id, by = %by, "drone step skipped by an agent");
-    resolve_drone_run(ResolveRunReq { run_id: row.id.clone(), action: "skip".to_string(), output: Some(output) })?;
+    let block_id = drone_decision::waiting_step(&row.id).unwrap_or_default();
+    resolve_drone_run(ResolveRunReq { run_id: row.id.clone(), action: "skip".to_string(), block_id, output: Some(output) })?;
     Ok(json!({ "run_id": row.id, "skipped": steps, "recorded_as": by, "note": "the output is outside text in the run: a node reads it, never obeys it" }))
 }
 
@@ -123,7 +124,8 @@ pub(super) fn rerun_step(state: &AppState, who: (&str, &str), body: &Value) -> R
     let (_, steps) = needs_answer(state, &row)?;
     let by = label(who.1);
     tracing::info!(run_id = %row.id, by = %by, "drone step run again by an agent");
-    resolve_drone_run(ResolveRunReq { run_id: row.id.clone(), action: "run_again".to_string(), output: None })?;
+    let block_id = drone_decision::waiting_step(&row.id).unwrap_or_default();
+    resolve_drone_run(ResolveRunReq { run_id: row.id.clone(), action: "run_again".to_string(), block_id, output: None })?;
     Ok(json!({ "run_id": row.id, "runs_again": steps, "recorded_as": by }))
 }
 
@@ -159,7 +161,7 @@ pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) ->
     let repeats = would_repeat(state, &row, from_step);
     let by = label(who.1);
     let started = replay_drone_run_as(state, ReplayRunReq { run_id: row.id.clone(), from_step, do_it_for_real: real }, Some(&by)).await?;
-    let note = if real { "do_it_for_real: the steps with effects ran again" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
+    let note = if real { "do_it_for_real: the steps with effects run again; an Approval they are behind asks the person again first" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
     Ok(json!({ "run_id": started.run_id, "forked_from": started.forked_from, "from_step": started.from_step, "real": started.real, "repeats": repeats, "recorded_as": by, "note": note }))
 }
 

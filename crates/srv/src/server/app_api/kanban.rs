@@ -39,7 +39,7 @@ use crate::server::work_tasks::{clean, record, resolve_after, resolve_id};
 use super::AppState;
 
 /// The lease of a task the operator starts on an agent; a live holder keeps it.
-const LEASE_MS: i64 = 120_000;
+pub(crate) const LEASE_MS: i64 = 120_000;
 use crate::backend::kanban::{self, FINISHED_WINDOW_MS};
 /// The most tasks one list returns.
 const LIST_LIMIT: usize = 500;
@@ -113,42 +113,6 @@ fn color_of(mstore: &crate::backend::storage::store::Store, uid: &str) -> Option
     crate::backend::agent_color::is_valid_agent_color(c.trim()).then(|| c.trim().to_string())
 }
 
-/// Who is accepting or sending back a task in Review. The operator does it
-/// from the Kanban; any agent may do it too (`server/work_delegate.rs`). Both
-/// run the same moves below, and the history names who.
-pub(crate) struct Decider<'a> {
-    /// Whose name the history carries: `operator`, or the agent's id.
-    pub actor: &'a str,
-    /// `operator`, or `delegate` for an agent.
-    pub kind: &'static str,
-    /// The task was the deciding agent's own work.
-    pub own_work: bool,
-}
-
-impl<'a> Decider<'a> {
-    pub(crate) fn operator() -> Decider<'static> {
-        Decider { actor: OPERATOR, kind: OPERATOR, own_work: false }
-    }
-
-    pub(crate) fn agent(name: &'a str, own_work: bool) -> Self {
-        Decider { actor: name, kind: "delegate", own_work }
-    }
-
-    /// The history line's body: the note, and plainly when an agent decided on its own work.
-    fn body(&self, text: &str) -> String {
-        match (self.own_work, text.is_empty()) {
-            (false, _) => text.to_string(),
-            (true, true) => "its own work".to_string(),
-            (true, false) => format!("its own work ({text})"),
-        }
-    }
-
-    /// How the holder is told who sent its task back.
-    fn sender(&self) -> String {
-        if self.kind == OPERATOR { "the operator".to_string() } else { quote_in_system_note(self.actor) }
-    }
-}
-
 /// Who makes a Kanban move: the operator from the Kanban, or an agent. The history carries the name, and a
 /// message to another agent arrives as that agent's, never as the operator's.
 pub(crate) struct Actor {
@@ -189,73 +153,12 @@ impl Actor {
     }
 }
 
-/// Review to done, and what that unlocks. The one Accept, whoever decides.
-pub(crate) fn accept_task(state: &AppState, t: &BoardTask, by: &Decider<'_>, note: &str, now: i64) -> Result<Value, String> {
-    let store = &state.work_store;
-    let m = store.work_accept(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a task in Review can be accepted")?;
-    record(state, &t.item.id, by.actor, by.kind, "accepted", &m.from, &m.to, &by.body(note));
-    let unlocked = crate::backend::kanban::notify_unlocked(store, &state.mstore, &t.item.id);
-    Ok(json!({ "ok": true, "unlocked": unlocked }))
-}
-
-/// Review back to its holder with the reason, or to the Backlog when the
-/// holder is gone. The one Send back, whoever decides.
-pub(crate) async fn send_back_task(
-    state: &AppState,
-    regs: &[AgentRegistration],
-    t: &BoardTask,
-    by: &Decider<'_>,
-    reason: &str,
-    now: i64,
-) -> Result<Value, String> {
-    let store = &state.work_store;
-    if t.item.state != work_state::REVIEW {
-        return Err("only a task in Review can be sent back".into());
-    }
-    match holder_of(regs, &t.item).cloned().filter(alive) {
-        Some(reg) => {
-            let m = store.work_send_back(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?.ok_or("it moved meanwhile")?;
-            let msg = send_back_text(t, by, reason);
-            let from = Actor { name: by.actor.to_string(), uid: String::new(), is_operator: by.kind == OPERATOR };
-            if let Err(e) = tell(state, &reg, &from, msg).await {
-                tracing::info!(error = %e, "kanban: send-back not delivered");
-            }
-            record(state, &t.item.id, by.actor, by.kind, "sent_back", &m.from, &m.to, &by.body(reason));
-        }
-        None => {
-            let m = store.work_send_back_waiting(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("it moved meanwhile")?;
-            record(state, &t.item.id, by.actor, by.kind, "sent_back", &m.from, &m.to, &by.body(reason));
-        }
-    }
-    // Sending a task back undoes its factory gate marks (the store does it): tell the watchers of a gate that was the last failure.
-    super::factory_gates::after_send_back_notes(state.work_store.clone(), t.item.id.clone());
-    Ok(json!({ "ok": true }))
-}
-
-/// What the holder receives when its task is sent back. From the Kanban it arrives as the operator's
-/// turn; from an agent it arrives as that agent's, and the reason is that agent's text, quoted.
-fn send_back_text(t: &BoardTask, by: &Decider<'_>, reason: &str) -> String {
-    let why = match (by.kind == OPERATOR, reason.is_empty()) {
-        (_, true) => ": see the Kanban".to_string(),
-        (true, false) => format!(": {reason}"),
-        (false, false) => format!("; {}
-{}", crate::backend::kanban_delegate::RELAYED_REASON_MARK, quoted(reason)),
-    };
-    format!(
-        "Task {} \"{}\" was sent back from review by {}{}
-
-Fix that before anything else, then submit it again (id {}, attempt {}).",
-        t.card.name(),
-        quote_in_system_note(&t.item.title),
-        by.sender(),
-        why,
-        t.card.id_arg(),
-        t.item.attempts
-    )
-}
+pub(crate) use super::kanban_decide::{accept_task, send_back_task, Decider};
+#[cfg(test)]
+use super::kanban_decide::send_back_text;
 
 /// The registration holding a task, by UID when the task has one.
-pub(super) fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> Option<&'a AgentRegistration> {
+pub(crate) fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> Option<&'a AgentRegistration> {
     if item.claimed_by.is_empty() && item.claimed_by_uid.is_empty() {
         return None;
     }
@@ -268,14 +171,18 @@ pub(super) fn holder_of<'a>(regs: &'a [AgentRegistration], item: &WorkItem) -> O
     })
 }
 
-/// A Done task an agent accepted, for its card and Reopen.
-type DelegateAccepts = std::collections::HashMap<String, (String, String, i64)>;
+/// The recently accepted tasks, for a Done card's Reopen and the line that says an agent accepted it.
+type Accepts = std::collections::HashMap<String, (String, String, i64, String)>;
 
-fn task_json(t: &BoardTask, holder: Option<Value>, unavailable: Option<Value>, accepts: &DelegateAccepts, names: &Names) -> Value {
+fn task_json(t: &BoardTask, holder: Option<Value>, unavailable: Option<Value>, accepts: &Accepts, names: &Names) -> Value {
     let mut v = serde_json::to_value(&t.item).unwrap_or_else(|_| json!({}));
     if let Some(o) = v.as_object_mut() {
-        if let Some((name, said, at)) = accepts.get(&t.item.id).filter(|_| t.item.state == work_state::DONE) {
-            o.insert("accepted_by".into(), json!({ "name": name, "said": said, "at": at }));
+        if let Some((name, said, at, kind)) = accepts.get(&t.item.id).filter(|_| t.item.state == work_state::DONE) {
+            o.insert("reopen_by".into(), json!({ "name": name, "you": kind == "operator" }));
+            // Only an agent's acceptance is named on the card.
+            if kind == "delegate" {
+                o.insert("accepted_by".into(), json!({ "name": name, "said": said, "at": at }));
+            }
         }
         o.insert("card".into(), serde_json::to_value(&t.card).unwrap_or_default());
         o.insert("holder".into(), holder.unwrap_or(Value::Null));
@@ -397,7 +304,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             fill_media_paths(t);
         }
         super::kanban_tokens::mark_not_measured(&work, &mstore, &id_store, &mut tasks);
-        let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
+        let accepts = work.work_recent_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
         // Only a holder's matters, and only when it is limited or signed out.
         let unavailable: Vec<Option<Value>> = regs
@@ -443,7 +350,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
         Ok(super::kanban_audit::logged(json!({
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "names": names, "stamp": stamp, "now": now,
-            "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
+            "boards": boards.iter().map(|b| crate::server::work_boards::board_listed(&work, &mstore, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
             "default_board": default_board,
             "partial": partial, "page": if page { Some("finished") } else { None },
             "finished_more": finished_more, "task_total": task_total,
@@ -496,7 +403,7 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     fill_media_paths(&mut t);
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
-    let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
+    let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
     // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
@@ -559,6 +466,9 @@ struct ActRequest {
     /// ui_change: whether the task changes the UI (then it needs media to be handed in for review).
     #[serde(default)]
     ui_change: Option<bool>,
+    /// create, edit: the "done means" points (`work_done.rs`); edit replaces them, `[]` clears them.
+    #[serde(default)]
+    done_when: Option<Vec<Value>>,
     /// pr_link, pr_unlink, pr_dismiss: the pull request, as an address or `owner/repo#12`; or by `repo` and `number`.
     #[serde(default)]
     pr: Option<String>,
@@ -602,14 +512,14 @@ fn after_words(store: &crate::backend::storage::store::Store, ids: &[String]) ->
     format!("starts after {}", nums.join(", "))
 }
 
-const OPERATOR: &str = "operator";
+pub(super) const OPERATOR: &str = "operator";
 
 fn changed(state: &AppState) {
     crate::server::work_queue::publish_changed(state);
 }
 
 /// The agent of this instance with this name (or UID), if exactly one.
-fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
+pub(crate) fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
     let name = name.trim();
     if let Some(r) = regs.iter().find(|r| r.uid.as_deref() == Some(name)) {
         return Some(r.clone());
@@ -638,7 +548,7 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
 }
 
 /// Whether this agent's process runs, so a message reaches it.
-pub(super) fn alive(reg: &AgentRegistration) -> bool {
+pub(crate) fn alive(reg: &AgentRegistration) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(&reg.block_id)
         .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
 }
@@ -655,7 +565,7 @@ pub(super) async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor
 }
 
 /// Text another agent wrote, quoted line by line so it reads as theirs.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     neutralize_markers(&sanitize_message(text)).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 
@@ -703,6 +613,7 @@ fn create_one(
     now: i64,
 ) -> Result<(String, i64), String> {
     let payload = crate::server::work_tasks::payload_text(payload)?;
+    let done_when = crate::server::work_done::parse_done_when(req.done_when.as_deref())?;
     let store = &state.work_store;
     // The operator sees every board; an archived one takes no new tasks.
     let board = crate::server::work_tasks::pick_board(state, req.board.as_deref(), None, true)?;
@@ -762,6 +673,10 @@ fn create_one(
     let first = if req.hold == Some(true) { work_state::HELD } else { work_state::OPEN };
     let body = if after.is_empty() { String::new() } else { after_words(store, after) };
     record(state, &item.id, OPERATOR, OPERATOR, "created", "", first, &body);
+    // Of a spec and its build, the points are the build's.
+    if let Some(points) = done_when.filter(|p| !p.is_empty() && !(req.first.is_some() && kanban::is_research_kind(kind))) {
+        crate::server::work_done::set_points(state, &item.id, &points, (OPERATOR, OPERATOR), false)?;
+    }
     crate::server::task_flow_notes::note(state, &item.id, crate::backend::task_flow::TaskFlowKind::Filed, OPERATOR, &item.target_agent);
     Ok((item.id, num))
 }
@@ -1256,15 +1171,22 @@ mod tests {
         let events = state.identity_store.work_events(&id, 10).unwrap();
         assert!(events.iter().any(|e| e.kind == "reopened" && e.actor_kind == "operator"), "{events:?}");
 
-        // Their own Accept then stands, and can't be reopened as an agent's.
+        // A reopened task waits for someone's accept: a merge does not close it.
+        let pr = crate::backend::kanban::prs::PrRef { repo: "o/r".into(), number: 41 };
+        assert!(!crate::backend::kanban::prs::close_merged(&state.identity_store, &id, &pr, now_ms() + 1000, now_ms()));
+        assert_eq!(task_of(&state, &id).await["state"], "review");
+
+        // Their own Accept can be reopened too, and no card says an agent accepted it.
         act(&state, json!({"action": "accept", "id": id})).await.unwrap();
-        assert!(task_of(&state, &id).await["accepted_by"].is_null());
-        let err = act(&state, json!({"action": "reopen", "id": id})).await.unwrap_err();
-        assert!(err.contains("an agent accepted"), "{err}");
+        let t = task_of(&state, &id).await;
+        assert!(t["accepted_by"].is_null(), "{t}");
+        assert_eq!(t["reopen_by"]["you"], true, "{t}");
+        act(&state, json!({"action": "reopen", "id": id})).await.unwrap();
+        assert!(state.identity_store.work_reopened(&id).unwrap());
     }
 
     #[tokio::test]
-    async fn only_an_agents_acceptance_within_the_week_can_be_reopened() {
+    async fn only_an_acceptance_within_the_week_can_be_reopened() {
         let state = test_state();
         let id = in_review(&state, "Naki-2").await;
         let by = Decider::agent("AgentY", false);

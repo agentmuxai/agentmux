@@ -114,6 +114,35 @@ fn the_account_env_is_read_as_dotenv_reads_a_plain_file() {
 }
 
 #[test]
+fn the_account_env_takes_the_last_assignment_and_expands_references_as_dotenv_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    std::fs::create_dir_all(&shared).unwrap();
+    let file = "OPENAI_API_KEY=old\nOPENAI_API_KEY=new\nTWICE_49793=1\nTWICE_49793=2\nBASE_KEY=x\nANTHROPIC_API_KEY=${BASE_KEY}\nMINE=file\n\
+                REFS=a-${BASE_KEY}-${TWICE_49793}-${MINE}-$BASE_KEY\nGONE=<${NOT_SET_ANYWHERE_49793}>\n\
+                BACK=${NOT_SET_ANYWHERE_49793:-fallback}\nBASE_KEY=${BASE_KEY}2\nOPEN=${BASE_KEY\nODD=${a:b}\n";
+    std::fs::write(shared.join(".env"), file).unwrap();
+    let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u"), ("MINE", "the launch's")]);
+    prepare_home(&mut env).unwrap();
+    let got = |key: &str| env[key].as_str();
+    assert_eq!(got("OPENAI_API_KEY"), "new", "the last assignment of a key");
+    assert_eq!(got("ANTHROPIC_API_KEY"), "x", "a reference reads what the file assigned above it");
+    assert_eq!(got("REFS"), "a-x-2-the launch's-$BASE_KEY", "the launch's own value wins; a bare $NAME is text");
+    assert_eq!((got("GONE"), got("BACK")), ("<>", "fallback"));
+    assert_eq!((got("BASE_KEY"), got("MINE")), ("x2", "the launch's"));
+    assert_eq!((got("OPEN"), got("ODD")), ("${BASE_KEY", "${a:b}"), "text that is no reference stays");
+}
+
+#[test]
+fn a_reference_reads_the_file_before_the_inherited_environment() {
+    let launch = |name: &str| (name == "MINE").then(|| "launch".to_string());
+    let inherited = |name: &str| Some(format!("inherited-{name}"));
+    let pairs = [("BASE", "file"), ("MINE", "file"), ("REF", "${BASE}-${MINE}-${ELSE}")].map(|(k, v)| (k.to_string(), v.to_string()));
+    let got = resolve_dotenv(pairs.to_vec(), &launch, &inherited);
+    assert_eq!(got[2].1, "file-launch-inherited-ELSE");
+}
+
+#[test]
 fn a_moved_home_that_holds_copies_of_the_sign_in_has_them_taken_out_once() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");
@@ -305,4 +334,34 @@ fn a_route_agents_gateway_token_reaches_hermes_by_reference_and_never_lands_in_t
     assert!(text.contains("  api_key: \"${OPENAI_API_KEY}\"\n"), "Hermes sends no-key-required to a custom endpoint unless the file names the key: {text}");
     assert!(!text.contains("amxg_secret_token"), "the token stays in the environment: {text}");
     assert_eq!(env["OPENAI_API_KEY"], "amxg_secret_token", "and the environment still carries it");
+}
+
+#[test]
+fn a_moved_agent_takes_its_memory_to_the_new_account_and_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = |name: &str| dir.path().join("identities").join(name).join("hermes");
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(account(name)).unwrap();
+        std::fs::write(account(name).join("config.yaml"), format!("display:\n  name: {name}\n")).unwrap();
+    }
+    let launch = |name: &str| {
+        let mut env = env_of(&[("HERMES_HOME", account(name).to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
+        prepare_home(&mut env).unwrap();
+        PathBuf::from(&env["HERMES_HOME"])
+    };
+    let first = launch("a");
+    std::fs::create_dir_all(first.join("memories")).unwrap();
+    std::fs::write(first.join("memories").join("MEMORY.md"), "learned").unwrap();
+    std::fs::write(first.join("auth.json"), "{}").unwrap();
+
+    let second = launch("b");
+    assert_eq!(second, account("b").join("profiles").join("u"));
+    assert_eq!(read(&second.join("memories").join("MEMORY.md")), "learned");
+    assert!(!second.join("auth.json").exists(), "the sign-in does not move");
+    assert!(read(&second.join("config.yaml")).contains("name: b"), "the new account's settings");
+    assert!(!first.exists(), "one home, not two that drift apart");
+    // And back again, with the sign-in the agent made for itself under the first account.
+    let back = launch("a");
+    assert_eq!(read(&back.join("memories").join("MEMORY.md")), "learned");
+    assert_eq!(read(&back.join("auth.json")), "{}");
 }

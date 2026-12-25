@@ -73,5 +73,6 @@ jobs:
           for format in deb rpm; do
             fpm -s dir -t "$format" --name tiny --version 1.0.0 --package "$work/tiny.$format" -C "$work/root" .
           done
-          dpkg-deb --contents "$work/tiny.deb" | grep -q 'opt/tiny/file'
+          contents="$(dpkg-deb --contents "$work/tiny.deb")"
+          grep -q 'opt/tiny/file' <<< "$contents"
           rpm -qpl "$work/tiny.rpm" | grep -x /opt/tiny/file

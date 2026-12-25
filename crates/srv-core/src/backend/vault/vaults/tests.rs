@@ -90,6 +90,31 @@ fn moving_an_entry_keeps_its_id_and_grants_and_is_recorded() {
 }
 
 #[test]
+fn an_entry_under_a_vault_that_is_gone_is_closed_to_every_agent() {
+    let s = store();
+    let v = create(&s, "Work", VaultAgents::All).unwrap();
+    remove(&s, &v.id).unwrap();
+    assert!(!entry_row_usable(&s, &v.id, Some("builder")).unwrap() && !entry_row_usable(&s, &v.id, None).unwrap());
+    let id = create_in(&s, key("Arrived"), "personal").unwrap();
+    s.vault_move_entry(&id, &v.id).unwrap();
+    assert!(!entry_usable(&s, &id, Some("builder")).unwrap());
+    assert!(list_for_agent(&s, Some("builder")).unwrap().iter().all(|e| e.id != id));
+}
+
+#[test]
+fn a_vault_that_is_shared_is_not_deleted_until_it_stops_syncing() {
+    let s = store();
+    let v = create(&s, "Work", VaultAgents::All).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        crate::backend::vault::sharing::list(&conn).unwrap();
+        conn.execute("INSERT INTO db_vault_sharing (vault_id, collection, role, from_machine, from_label, changed_at) VALUES (?1, 'vsync-x', 'origin', '', '', 1)", [&v.id]).unwrap();
+    }
+    assert!(remove_by_person(&s, &v.id).unwrap_err().contains("stop syncing"));
+    assert!(s.vault_info(&v.id).unwrap().is_some());
+}
+
+#[test]
 fn a_vault_with_entries_cannot_be_deleted_and_personal_never() {
     let s = store();
     let v = create(&s, "Work", VaultAgents::All).unwrap();
@@ -114,6 +139,19 @@ fn names_are_unique_without_case_and_checked() {
     update(&s, &v.id, "Side projects", VaultAgents::None).unwrap();
     assert_eq!(list(&s).unwrap().iter().find(|i| i.id == v.id).unwrap().name, "Side projects");
     update(&s, &v.id, "Side projects", VaultAgents::All).unwrap();
+}
+
+#[test]
+fn a_rename_with_no_agents_keeps_who_may_use_the_vault() {
+    let s = store();
+    let v = create(&s, "Side", named(&["a"])).unwrap();
+    for stored in [named(&["b"]), VaultAgents::None, VaultAgents::All] {
+        update(&s, &v.id, "Side", stored.clone()).unwrap();
+        update(&s, &v.id, "Renamed", None).unwrap();
+        let now = list(&s).unwrap().into_iter().find(|i| i.id == v.id).unwrap();
+        assert_eq!((now.name.as_str(), now.agents), ("Renamed", stored));
+    }
+    assert!(update(&s, "vault-nothing", "Other", None).is_err());
 }
 
 #[test]

@@ -35,6 +35,11 @@
     p {
         margin: 0 0 var(--space-2);
     }
+
+    // srv's paragraphs and lines, as sent: a mail to be sent shows To, Subject and text apart.
+    p:not(.agent-notice-quote) {
+        white-space: pre-wrap;
+    }
 }
 
 .agent-notice-quote {
@@ -78,14 +83,26 @@
     justify-content: flex-end;
     gap: var(--space-2);
     flex-shrink: 0;
+    // The buttons stay at the card's bottom edge while the rest scrolls behind them: the answer is
+    // always reachable, however long the body and short the pane.
+    position: sticky;
+    bottom: calc(-1 * var(--space-3));
+    margin-bottom: calc(-1 * var(--space-3));
+    padding: var(--space-1) 0 var(--space-3);
+    background: var(--modal-bg-color);
 
     // A long label wraps inside the button instead of running past the card's edge.
-    > button {
+    button {
         box-sizing: border-box;
         max-width: 100%;
         white-space: normal;
         text-align: center;
     }
+}
+
+// Stop's own row: one with the others, except in a very narrow card (below).
+.agent-notice-stop {
+    display: contents;
 }
 
 .agent-notice-line {
@@ -150,15 +167,56 @@
         line-clamp: 2;
     }
 
-    // The buttons stay at the card's bottom edge while the rest scrolls behind them, so Stop it and
-    // Start now are always reachable.
+    // Stacked buttons are tall: pinned at the bottom they would cover the headline and text of a short card
+    // (a high app zoom), and left at the end they are all out of sight in a tall one. So the first button
+    // (Stop) comes right after the countdown that names it and the others after the text.
     .agent-notice-actions {
-        flex-direction: column;
-        align-items: stretch;
+        display: contents;
+
+        > button {
+            flex-shrink: 0;
+            order: 2;
+        }
+    }
+
+    // Stop alone stays at the card's bottom edge when the card is too short to reach it (a question open beside
+    // it). Its row is the card's own colour, a gap above and below, so text ends above it and none shows under.
+    .agent-notice-stop {
+        display: block;
+        flex-shrink: 0;
         position: sticky;
         bottom: calc(-1 * var(--space-3));
-        margin-bottom: calc(-1 * var(--space-3));
-        padding: var(--space-2) 0 var(--space-3);
-        background: var(--modal-bg-color);
+        margin: calc(-1 * var(--space-1)) 0;
+        padding: var(--space-1) 0;
+        background: var(--prompt-surface, var(--modal-bg-color));
+
+        > button {
+            width: 100%;
+        }
+    }
+
+    .agent-notice-body {
+        order: 1;
+    }
+
+    // With a question open too the card is very short: the class row gives its place to the headline and the
+    // countdown. The card's coloured edge still says what kind it is.
+    .agent-request-stack:has(.agent-question-panel) .agent-notice-card {
+        padding-top: var(--space-1);
+
+        > .prompt-frame__head {
+            display: none;
+        }
+
+        // Two lines of the headline at most: a longer one (a long name, a wider font) pushed the countdown's line
+        // under Stop's row.
+        > .agent-notice-title {
+            flex-shrink: 0;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow: hidden;
+        }
     }
 }

@@ -158,6 +158,36 @@ impl PersistentSubprocessController {
         Ok(())
     }
 
+    /// [`crate::backend::blockcontroller::Controller::take_waiting_typed`] for this controller's two queues.
+    pub(super) fn take_typed(&self) -> Vec<String> {
+        use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words_of_line};
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut words = Vec::new();
+        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes));
+        take_from(&mut inner.pending_send_messages, &mut words, |m| {
+            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+        });
+        words
+    }
+
+    /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let before = inner.deferred_deliveries.len() + inner.pending_send_messages.len();
+        inner.deferred_deliveries.retain(|d| {
+            let theirs = d.record.from_other_person_in(person_ids);
+            if theirs {
+                // srv's own notes that went with it are held again for the next message.
+                crate::backend::reactive::held_notes::put_back(&self.block_id, d.notes.clone());
+            }
+            !theirs
+        });
+        inner.pending_send_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+        before - inner.deferred_deliveries.len() - inner.pending_send_messages.len()
+    }
+
     /// Releases the exclusive spawn claim taken by `decide_send_action`
     /// returning `BecomeSpawner`. `spawn_succeeded` distinguishes two very
     /// different situations:

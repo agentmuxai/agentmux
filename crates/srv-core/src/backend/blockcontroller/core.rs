@@ -19,6 +19,17 @@ use crate::backend::storage::store::Store;
 /// `--resume` value so the CLI picks up the prior conversation.
 pub const META_SESSION_ID: &str = "agent:sessionid";
 
+/// The signal that ended a process, when one did: its exit code is then not reported.
+pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(status);
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
 /// Block metadata key for the last classified agent failure.
 /// Written on every non-zero / in-band-error exit; cleared on clean success.
 /// The frontend reads this on pane mount so the recovery banner survives
@@ -106,7 +117,7 @@ pub fn expand_home_dir(dir: &str) -> String {
         return under_override.to_string_lossy().to_string();
     }
     if dir.starts_with("~/") || dir == "~" {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             return home
                 .join(dir.trim_start_matches("~/"))
                 .to_string_lossy()

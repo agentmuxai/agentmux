@@ -212,6 +212,9 @@ pub struct State {
     /// on close. Will become host-side authoritative through the
     /// standard a→b→c→d→e ratchet.
     pub backend_window_ids: HashMap<String, String>,
+    /// Labels listed for a host that has gone: set when a host registers, taken off as that host reports them again,
+    /// and the rest dropped once it has the snapshot it opens them from (`reducer::window`).
+    pub dead_host_labels: HashSet<String>,
     /// Monotonic counter for `Event.version`. Bumped by `bump_version()`.
     pub event_version: u64,
     /// Monotonic counter for client_id (returned in Registered events).
@@ -265,11 +268,20 @@ pub struct State {
     /// (now potentially long) resting period instead of the few seconds it
     /// used to.
     pub background_service_enabled: bool,
+    /// The host said it is quitting because its last window was closed. Cleared when a host registers.
+    pub host_closed_last_window: bool,
     // F.7 cleanup audit: removed unused `launcher_start_ms: Option<u64>`
     // field. It was set in Default but no reducer arm or consumer
     // ever read it — the WRR observability path uses the OnceLock-
     // backed `launcher_start_ms()` helper in `ipc::server` directly,
     // not a state field. Genuine leftover from the early B.9.1 sketch.
+}
+
+impl State {
+    /// The listed windows that keep the app open: all but floating panes, which go with the last of these.
+    pub fn app_windows(&self) -> impl Iterator<Item = &WindowMirror> {
+        self.windows.values().filter(|w| w.kind != WindowKind::FloatingPane)
+    }
 }
 
 /// Phase B.9.1 — transient HWND record held until the reducer can
@@ -301,12 +313,14 @@ impl Default for State {
             },
             next_instance_num: 2,
             backend_window_ids: HashMap::new(),
+            dead_host_labels: HashSet::new(),
             event_version: 0,
             next_client_id: 1,
             monitors: Vec::new(),
             pending_hwnds: HashMap::new(),
             just_promoted_labels: HashSet::new(),
             background_service_enabled: false,
+            host_closed_last_window: false,
         }
     }
 }

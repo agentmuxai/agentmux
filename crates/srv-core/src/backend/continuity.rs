@@ -22,7 +22,10 @@ const PACKET_CLOSE: &str = "</agentmux-continuation>";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Turn {
+    /// What the person wrote.
     User(String),
+    /// A user line someone else wrote: another agent, or AgentMux itself.
+    Relayed(String),
     Assistant { text: String, tools: Vec<String> },
 }
 
@@ -84,7 +87,7 @@ fn parse_stream(tail: &[u8], starts_mid_line: bool) -> (Vec<Turn>, Vec<Vec<ToolS
                     continue;
                 }
                 hiding = false;
-                turns.push(Turn::User(said));
+                turns.push(if is_from_another(&v, &said) { Turn::Relayed(said) } else { Turn::User(said) });
                 steps.push(Vec::new());
             }
             Some("assistant") if !hiding => {
@@ -212,9 +215,14 @@ pub(crate) fn defuse_delimiters(text: &str) -> String {
     out
 }
 
-/// A message another agent relayed through the bus, not one a person typed.
-pub(crate) fn is_relayed(text: &str) -> bool {
-    text.starts_with("[JEKT:")
+/// Whether the user line `record`, saying `said`, is someone else's than the person's: by the origin recorded on it, and
+/// for a line from before origins were recorded by the mark it starts with.
+fn is_from_another(record: &Value, said: &str) -> bool {
+    match record["amx"]["origin"]["kind"].as_str() {
+        Some("user" | "broadcast") => false,
+        Some(_) => true,
+        None => ["[JEKT:", "[KANBAN:", "[AgentMux] "].iter().any(|mark| said.starts_with(mark)),
+    }
 }
 
 /// `text` redacted, then cut to `TURN_CAP_CHARS`. In that order: a cut
@@ -226,7 +234,7 @@ fn capped_turn_text(text: &str) -> String {
 
 pub(crate) fn render(turn: &Turn) -> String {
     match turn {
-        Turn::User(t) if is_relayed(t) => format!("[agent message, historical]\n{}", capped_turn_text(t)),
+        Turn::Relayed(t) => format!("[agent message, historical]\n{}", capped_turn_text(t)),
         Turn::User(t) => format!("[user]\n{}", capped_turn_text(t)),
         Turn::Assistant { text, tools } => {
             let body = if text.is_empty() { "(no reply text)".to_string() } else { capped_turn_text(text) };
@@ -297,7 +305,7 @@ fn identifiers(turns: &[Turn]) -> Vec<String> {
     let mut out = Vec::new();
     for turn in turns.iter().rev() {
         let text = match turn {
-            Turn::User(t) => t,
+            Turn::User(t) | Turn::Relayed(t) => t,
             Turn::Assistant { text, .. } => text,
         };
         let redacted = redact_secrets(text);
@@ -466,9 +474,9 @@ pub(crate) fn build_continuation_packet(
     let (turns, steps) = parse_stream(tail, starts_mid_line);
     let last_user = turns
         .iter()
-        .rposition(|t| matches!(t, Turn::User(u) if !is_relayed(u)))
-        .or_else(|| turns.iter().rposition(|t| matches!(t, Turn::User(_))))?;
-    let Turn::User(last_request) = &turns[last_user] else { return None };
+        .rposition(|t| matches!(t, Turn::User(_)))
+        .or_else(|| turns.iter().rposition(|t| matches!(t, Turn::Relayed(_))))?;
+    let (Turn::User(last_request) | Turn::Relayed(last_request)) = &turns[last_user] else { return None };
     // Only the turn right after the request is its reply; anything later
     // answers some other message.
     let answered = matches!(turns.get(last_user + 1), Some(Turn::Assistant { text, .. }) if !text.is_empty());

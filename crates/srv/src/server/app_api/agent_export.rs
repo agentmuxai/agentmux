@@ -56,12 +56,16 @@ pub(crate) struct ExportRequest {
     /// the tool: only the move sets it.
     #[serde(skip)]
     hand_over_to: Option<String>,
+    /// The file is a move's own, kept in AgentMux's data folder for the owner alone and not in any agent's folder. Not an
+    /// argument of the tool: only the move sets it.
+    #[serde(skip)]
+    kept_by_move: bool,
 }
 
 impl ExportRequest {
     /// The export a move makes: the agent stopped, marked handed over to the computer `to`, and written to a file.
     pub(super) fn for_move(agent: &str, to: &str) -> Self {
-        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()), kept_by_move: true }
     }
 
     /// Whether the key-shape pass runs: on for a saved file, off for a move, unless the request says.
@@ -145,10 +149,14 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
             "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
         ));
     }
+    // Before anything is stopped or marked.
+    route_to_copy(state, &target, "export or move it")?;
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
-    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let kept_in = req.kept_by_move.then(super::agent_move_archive::dir);
+    let hand_over_to = req.hand_over.then(|| req.hand_over_to.clone().unwrap_or_else(|| "a file".to_string()));
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape), kept_in.as_deref(), hand_over_to).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {
@@ -180,23 +188,45 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         "signed": signed,
         "key_shapes_withheld": scrub_shape,
         "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, skills and picked instruction sets, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
 }
 
-/// Builds and writes the file: under the caller's working folder, from a frozen read of the agent's stores.
+/// The model route a copy of `target` carries. One that is saved and can't be read refuses the export or the move: the copy
+/// would arrive with none, on its harness's own sign-in, and nothing would say so. `then` is what the caller does once a model
+/// is picked, for the refusal to say.
+pub(super) fn route_to_copy(state: &AppState, target: &crate::backend::storage::AgentDefinition, then: &str) -> Result<Option<crate::backend::model_gateway::launch::Choice>, Refusal> {
+    crate::backend::model_gateway::launch::saved_choice(&state.mstore, &target.id)
+        .map_err(|e| refuse(StatusCode::CONFLICT, format!("{}'s saved model route can't be read ({e}). Pick a model for it, then {then}.", target.name)))
+}
+
+/// Builds and writes the file from a frozen read of the agent's stores: under the caller's working folder, or, for a move,
+/// in `kept_in` (AgentMux's own folder for move archives, readable by this user alone).
 async fn write_archive(
     state: &AppState,
     target: &crate::backend::storage::AgentDefinition,
     caller_def: &crate::backend::storage::AgentDefinition,
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
+    kept_in: Option<&Path>,
+    hand_over_to: Option<String>,
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
-    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
+    if let Some(dir) = kept_in {
+        let private = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
+        super::agent_move_archive::make_dir_private(dir).map_err(private)?;
+        let file = super::agent_move_archive::file_in(dir, &target.slug, stamp);
+        let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
+        if let Err(e) = super::agent_move_archive::make_file_private(&file) {
+            let _ = std::fs::remove_file(&file);
+            return Err(private(e));
+        }
+        return Ok((file, report, bytes));
+    }
+    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let to = to.map(|t| host_path_for(caller_def, &base, t));
     let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
-    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
     Ok((file, report, bytes))
 }
 
@@ -207,13 +237,14 @@ pub(super) async fn write_archive_file(
     target: &crate::backend::storage::AgentDefinition,
     file: &Path,
     (memory, history, scrub_shape): (bool, bool, bool),
+    hand_over_to: Option<String>,
 ) -> Result<(build::Report, u64), Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };
-    let opts = Options { memory, history, scrub_shape, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
+    let opts = Options { memory, history, scrub_shape, hand_over_to, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
     let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
@@ -329,7 +360,7 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
             StatusCode::CONFLICT,
-            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+            format!("{} has not stopped yet: its user has {} seconds to keep it running. Try again once it has stopped; nothing was written.", target.name, crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         ));
     }
     // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output
@@ -582,7 +613,7 @@ mod tests {
 
     #[test]
     fn a_move_carries_memory_and_history_as_they_are_and_a_saved_file_withholds_key_shapes() {
-        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None };
+        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None, kept_by_move: false };
         assert!(!ExportRequest::for_move("a", "narko").scrubs(), "a move runs no key-shape pass");
         assert!(!ask(None, true).scrubs(), "a move by file runs none either");
         assert!(ask(None, false).scrubs(), "an ordinary export keeps its default");
