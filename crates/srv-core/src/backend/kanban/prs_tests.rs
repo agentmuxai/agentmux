@@ -360,3 +360,20 @@ fn the_poll_writes_what_github_says_into_the_cards_list_without_double_counting(
     let row = &s.work_card_prs("t").unwrap()[0];
     assert_eq!((row.state.as_str(), row.source.as_str()), ("merged", "holder"), "the holder's link stays the holder's");
 }
+
+#[test]
+fn a_pull_request_a_person_puts_in_place_of_the_only_one_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    assert!(link(&s, "t", &PrRef { repo: "o/r".into(), number: 12 }, PrSource::Holder, 2500));
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 3000).unwrap().unwrap();
+    assert!(s.work_card_pr_unlink("t", "o/r", 12, 4000).unwrap());
+    assert!(s.work_card_pr_link("t", "o/r", 13, PrSource::Person, 5000).unwrap());
+    let tasks = watch_list(&s, 6000).unwrap();
+    let asked: Vec<_> = due(&tasks, &Checked::default(), 6000).into_iter().map(|(id, pr)| (id, pr.number)).collect();
+    assert_eq!(asked, [("t".to_string(), 13)]);
+}
