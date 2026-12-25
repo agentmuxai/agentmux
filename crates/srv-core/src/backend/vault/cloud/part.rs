@@ -13,7 +13,7 @@ pub const MAX_PARTS: usize = 64;
 /// The most record headers a Vault may have.
 pub const MAX_RECORDS: usize = 2_000;
 
-const LENGTH_BYTES: usize = 4;
+pub(super) const LENGTH_BYTES: usize = 4;
 
 /// Why a Vault does not fit the cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

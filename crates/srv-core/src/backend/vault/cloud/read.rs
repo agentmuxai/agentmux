@@ -62,12 +62,19 @@ pub struct Record {
     pub body: Option<Zeroizing<Vec<u8>>>,
 }
 
+/// The copy of one generation as the service gives it: its head, every record header and every part.
+pub struct Snapshot {
+    pub head: Head,
+    pub headers: Vec<RecordHeader>,
+    pub parts: BTreeMap<u32, Vec<u8>>,
+}
+
 /// What a read found.
 pub enum Fetched {
     /// The head is the one this machine has checked: nothing is new.
     Same,
-    /// A later head, checked, with every record it names.
-    Newer { mark: Box<Mark>, records: Vec<Record> },
+    /// A later head, checked, with every record it names and the copy they were in.
+    Newer { mark: Box<Mark>, records: Vec<Record>, copy: Box<Snapshot> },
 }
 
 /// Why nothing was read.
@@ -116,8 +123,9 @@ pub fn at_generation(rows: &[Row], generation: u64) -> Vec<RecordHeader> {
     latest.into_values().map(Row::header).collect()
 }
 
-/// Every record of `head`, the head `mark` has checked, opened with this machine's own sealed copy of the key.
-pub fn open(seed: &[u8; 32], head: &Head, mark: &Mark, headers: &[RecordHeader], parts: &BTreeMap<u32, Vec<u8>>) -> Result<Vec<Record>, Refused> {
+/// Every record of `copy`, whose head `mark` has checked, opened with this machine's own sealed copy of the key.
+pub fn open(seed: &[u8; 32], copy: &Snapshot, mark: &Mark) -> Result<Vec<Record>, Refused> {
+    let Snapshot { head, headers, parts } = copy;
     if head.hash().as_deref() != Some(mark.head_hash.as_str()) {
         return Err(Refused::Fork);
     }
@@ -153,6 +161,26 @@ pub async fn since(client: &Client, sign_in: &SignIn, mark: &Mark) -> Result<Fet
     }
 }
 
+/// The copy at `mark` and its records, when the service's head is still the one the mark checked: what a push is built
+/// on when there is nothing newer to read.
+pub async fn current(client: &Client, sign_in: &SignIn, mark: &Mark) -> Result<(Snapshot, Vec<Record>), NotRead> {
+    let head = client.head(sign_in, &mark.members.collection).await?;
+    mark.same(&head)?;
+    let copy = fetch(client, sign_in, head).await?;
+    let records = open(client.seed(), &copy, mark)?;
+    Ok((copy, records))
+}
+
+/// The record headers and parts that `head` names.
+async fn fetch(client: &Client, sign_in: &SignIn, head: Head) -> Result<Snapshot, Failed> {
+    let headers = at_generation(&client.records(sign_in, &head.collection).await?, head.generation);
+    let mut parts = BTreeMap::new();
+    for wanted in &head.parts {
+        parts.insert(wanted.n, client.part(sign_in, &head.collection, wanted.n, &wanted.version_id).await?);
+    }
+    Ok(Snapshot { head, headers, parts })
+}
+
 /// The mark after every head the service holds past `mark`, and the last of them.
 async fn follow(client: &Client, sign_in: &SignIn, mark: &Mark) -> Result<(Mark, Option<Head>), NotRead> {
     let collection = mark.members.collection.as_str();
@@ -183,11 +211,7 @@ async fn once(client: &Client, sign_in: &SignIn, mark: &Mark) -> Result<Fetched,
     }
     let (at, last) = follow(client, sign_in, mark).await?;
     let head = last.filter(|head| head.generation >= current.generation).ok_or(Refused::Gap)?;
-    let headers = at_generation(&client.records(sign_in, collection).await?, head.generation);
-    let mut parts = BTreeMap::new();
-    for wanted in &head.parts {
-        parts.insert(wanted.n, client.part(sign_in, collection, wanted.n, &wanted.version_id).await?);
-    }
-    let records = open(client.seed(), &head, &at, &headers, &parts)?;
-    Ok(Fetched::Newer { mark: Box::new(at), records })
+    let copy = fetch(client, sign_in, head).await?;
+    let records = open(client.seed(), &copy, &at)?;
+    Ok(Fetched::Newer { mark: Box::new(at), records, copy: Box::new(copy) })
 }

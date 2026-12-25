@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::chain::Mark;
 use super::ids::IdSecret;
-use super::push::Founding;
+use super::push::{Founding, Push};
 use super::wire::MemberList;
 use crate::backend::user_sync::vault_keys::overwriting;
 use crate::backend::vault::seal::{self, Key};
@@ -275,6 +275,29 @@ pub fn begin(conn: &Connection, marks: &dyn KeptStore, vault_key: &Key, vault_id
     let kept = Kept { collection: collection.to_string(), account: account.to_string(), seen: None, pending: Some(head_hash.to_string()) };
     if !marks.write(vault_id, &kept) {
         drop_rows(conn, vault_id).map_err(db)?;
+        return Err(KEYCHAIN_UNWRITTEN.to_string());
+    }
+    Ok(body)
+}
+
+/// Keeps a push on a founded copy before it is sent, and gives the bytes to send. It must start from the head this
+/// machine last saw taken, with no other push on its way. On an error nothing is kept and nothing may be sent.
+pub fn begin_next(conn: &Connection, marks: &dyn KeptStore, vault_id: &str, account: &str, push: &Push, now_ms: i64) -> Result<Vec<u8>, String> {
+    match next(conn, marks, vault_id, account, now_ms)? {
+        Next::Ready { collection } if collection == push.head.collection => {}
+        _ => return Err("this Vault's cloud copy is not ready for a push".to_string()),
+    }
+    let mut kept = kept_of(marks, vault_id)?;
+    if kept.seen.as_ref().map(|seen| seen.head_hash.as_str()) != Some(push.head.prev.as_str()) {
+        return Err("the push does not start from the head this computer last saw".to_string());
+    }
+    let head_hash = push.head.hash().ok_or("a head that cannot be hashed")?;
+    let body = serde_json::to_vec(push).map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO db_vault_cloud_pending (vault_id, head_hash, body, made_at) VALUES (?1, ?2, ?3, ?4)", params![vault_id, head_hash, body, now_ms])
+        .map_err(db)?;
+    kept.pending = Some(head_hash);
+    if !marks.write(vault_id, &kept) {
+        drop_pending(conn, vault_id).map_err(db)?;
         return Err(KEYCHAIN_UNWRITTEN.to_string());
     }
     Ok(body)

@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use super::chain::Refused;
 use super::client::{Client, SignIn};
 use super::push::{self, Founder, Founding, Item};
-use super::read::{self, at_generation, open, step, Fetched, NotRead, Row};
+use super::read::{self, at_generation, open, step, Fetched, NotRead, Row, Snapshot};
 use super::record::{self, Content, Plain};
 use super::wire::{self, key_id, Head, HeadKind, Member, MemberKind, MemberList, PartRef, RecordHeader};
 use super::{canon, keys, part};
@@ -124,7 +124,8 @@ fn a_later_write_is_followed_and_every_record_opens() {
     let founding = founded();
     let (head, rows, bytes) = written(&founding);
     let mark = step(&founding.mark, &head, &[]).unwrap();
-    let records = open(&SEED, &head, &mark, &at_generation(&rows, 2), &BTreeMap::from([(0, bytes)])).unwrap();
+    let copy = Snapshot { head, headers: at_generation(&rows, 2), parts: BTreeMap::from([(0, bytes)]) };
+    let records = open(&SEED, &copy, &mark).unwrap();
 
     let mut got: Vec<(String, Option<Vec<u8>>, u64)> =
         records.iter().map(|r| (r.id.clone(), r.body.as_ref().map(|b| b.to_vec()), r.seq)).collect();
@@ -151,16 +152,18 @@ fn one_thing_that_does_not_check_refuses_the_whole_read() {
     let founding = founded();
     let (head, rows, bytes) = written(&founding);
     let mark = step(&founding.mark, &head, &[]).unwrap();
-    let headers = at_generation(&rows, 2);
-    let parts = BTreeMap::from([(0, bytes.clone())]);
+    let copy = || Snapshot { head: head.clone(), headers: at_generation(&rows, 2), parts: BTreeMap::from([(0, bytes.clone())]) };
 
-    let mut altered = bytes;
-    altered[10] ^= 1;
-    assert_eq!(open(&SEED, &head, &mark, &headers, &BTreeMap::from([(0, altered)])).err(), Some(Refused::Contents));
-    assert_eq!(open(&SEED, &head, &mark, &headers, &BTreeMap::new()).err(), Some(Refused::Contents));
-    assert_eq!(open(&SEED, &head, &mark, &headers[1..], &parts).err(), Some(Refused::Contents));
-    assert_eq!(open(&SEED, &head, &founding.mark, &headers, &parts).err(), Some(Refused::Fork), "not the head the mark checked");
-    assert_eq!(open(&[4u8; 32], &head, &mark, &headers, &parts).err(), Some(Refused::Members), "a machine that is not in the list");
+    let mut altered = copy();
+    altered.parts.get_mut(&0).unwrap()[10] ^= 1;
+    assert_eq!(open(&SEED, &altered, &mark).err(), Some(Refused::Contents));
+    let partless = Snapshot { parts: BTreeMap::new(), ..copy() };
+    assert_eq!(open(&SEED, &partless, &mark).err(), Some(Refused::Contents));
+    let mut short = copy();
+    short.headers.pop();
+    assert_eq!(open(&SEED, &short, &mark).err(), Some(Refused::Contents));
+    assert_eq!(open(&SEED, &copy(), &founding.mark).err(), Some(Refused::Fork), "not the head the mark checked");
+    assert_eq!(open(&[4u8; 32], &copy(), &mark).err(), Some(Refused::Members), "a machine that is not in the list");
 }
 
 #[test]
@@ -265,7 +268,7 @@ async fn a_newer_copy_is_fetched_and_opened() {
     let (head, rows, bytes) = written(&founding);
     let (base, sent) = service(holding(&head, &rows, &bytes)).await;
     let client = Client::stand_in(&base, &SEED, ISSUER);
-    let Ok(Fetched::Newer { mark, records }) = read::since(&client, &sign_in(), &founding.mark).await else { panic!("nothing was read") };
+    let Ok(Fetched::Newer { mark, records, .. }) = read::since(&client, &sign_in(), &founding.mark).await else { panic!("nothing was read") };
     assert_eq!((mark.generation, mark.head_hash.clone(), records.len()), (2, head.hash().unwrap(), 3));
     let asked = lines(&sent);
     assert_eq!(asked.len(), 4, "{asked:?}");

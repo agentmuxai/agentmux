@@ -10,7 +10,11 @@ use rusqlite::Connection;
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::backend::vault::cloud::push::{founding, Founder};
+use crate::backend::vault::cloud::push::{founding, Founder, Item};
+use crate::backend::vault::cloud::read::Snapshot;
+use crate::backend::vault::cloud::record::Content;
+use crate::backend::vault::cloud::write::{self, Written};
+use crate::backend::vault::sync_seal::Version;
 
 const VAULT: &str = "vault-made-up";
 const ACCOUNT: &str = "account-a";
@@ -278,4 +282,39 @@ fn the_mark_never_goes_back() {
     later.generation = 2;
     taken(&case.conn, &case.marks, VAULT, &later).unwrap();
     assert_eq!(case.marks.entry().seen.map(|s| s.generation), Some(2));
+}
+
+/// A push that adds one record to the empty copy of `case`.
+fn one_more(case: &Case) -> Written {
+    let from = Snapshot { head: case.founding.push.head.clone(), headers: Vec::new(), parts: BTreeMap::new() };
+    let version = Version::new(1_800_000_000_000, 0, "machine-a");
+    let add = Item { id: "e_0000000000000001", version: &version, base: None, seq: 1, content: Content::Body(b"made-up") };
+    write::changes(&[3u8; 32], &case.founding.mark, &from, &[add]).ok().expect("it is built")
+}
+
+#[test]
+fn a_later_push_is_kept_until_it_is_taken_and_starts_from_the_head_last_seen() {
+    let case = Case::new();
+    case.begin().unwrap();
+    case.taken();
+    let written = one_more(&case);
+    let send = || begin_next(&case.conn, &case.marks, VAULT, ACCOUNT, &written.push, NOW);
+    let body = send().unwrap();
+    assert_eq!(body, serde_json::to_vec(&written.push).unwrap());
+    assert_eq!(case.next(), case.resend(&body));
+    assert!(send().is_err(), "one push at a time");
+    taken(&case.conn, &case.marks, VAULT, &written.mark).unwrap();
+    assert_eq!(case.next(), Next::Ready { collection: case.collection.clone() });
+    assert!(send().is_err(), "it starts from a head that is no longer the last seen");
+}
+
+#[test]
+fn a_later_push_the_keychain_cannot_record_is_not_kept() {
+    let case = Case::new();
+    case.begin().unwrap();
+    case.taken();
+    case.marks.stuck.set(true);
+    let written = one_more(&case);
+    assert!(begin_next(&case.conn, &case.marks, VAULT, ACCOUNT, &written.push, NOW).is_err());
+    assert_eq!(case.rows("db_vault_cloud_pending"), 0);
 }

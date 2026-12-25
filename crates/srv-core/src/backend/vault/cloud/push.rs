@@ -106,6 +106,8 @@ pub enum NotBuilt {
     TooLarge(TooLarge),
     /// A record is named twice, or something could not be sealed or signed.
     Failed,
+    /// Nothing given differs from what the copy holds.
+    Nothing,
 }
 
 type Sealed = Vec<(String, Vec<u8>)>;

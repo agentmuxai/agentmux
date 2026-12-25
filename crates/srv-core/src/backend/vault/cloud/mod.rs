@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! A Vault's copy in AgentMux Cloud, as this machine writes and reads it: the encoding that is signed and hashed, the
-//! signed documents, the sealed records, the framing of a sealed part, the reading of a copy and the calls to the
-//! service. Only [`client`] talks to a network and only [`store`] keeps anything. A record is sealed with keys the caller
+//! signed documents, the sealed records, the framing of a sealed part, the reading and writing of a copy and the
+//! calls to the service. Only [`client`] talks to a network and only [`store`] keeps anything. A record is sealed with keys the caller
 //! hands in; [`read`] opens this machine's own copy of them from the member list it has checked.
 
 pub mod canon;
@@ -18,6 +18,7 @@ pub mod record;
 pub mod request;
 pub mod store;
 pub mod wire;
+pub mod write;
 
 #[cfg(test)]
 mod chain_tests;
