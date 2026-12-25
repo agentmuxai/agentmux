@@ -264,6 +264,7 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             vi.useRealTimers();
             forgetRefusedSend(BLOCK_ID);
             setComposerDraft(BLOCK_ID, "");
+            getAttachmentDraft(BLOCK_ID).removeAll();
         });
 
         // Else the pane, which gives an unoffered message back to the composer, would give back one that is being sent.
@@ -298,13 +299,23 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
 
-        it("with a failure row is kept for its Retry, and the composer is left alone", async () => {
-            await refuse((model) =>
-                raiseFailure(model, { source: "live", failure: { code: "spawn_failure", title: "t", detail: "", retryable: true } as AgentFailure, at: Date.now() }),
-            );
+        const row = (code: AgentFailure["code"]) => (model: AgentPaneModel) =>
+            raiseFailure(model, { source: "live", failure: { code, title: "t", detail: "", retryable: false } as AgentFailure, at: Date.now() });
+
+        it.each(["rate_limited", "auth", "unknown_non_zero"] as const)("with a row that can send it (%s) is kept, and the composer is left alone", async (code) => {
+            await refuse(row(code));
             await vi.advanceTimersByTimeAsync(2_000);
             expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "see this", attachments: [file] });
             expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+        });
+
+        // `spawn_failure` is what a container agent gets while Docker is not running.
+        it.each(["spawn_failure", "context_exceeded", "agent_deleted"] as const)("with a row that has no way to send it (%s) goes back to the composer", async (code) => {
+            await refuse(row(code));
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(getComposerDraft(BLOCK_ID)).toBe("see this");
+            expect(getAttachmentDraft(BLOCK_ID).items().map((i) => i.name)).toEqual(["shot.png"]);
+            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
         });
     });
 

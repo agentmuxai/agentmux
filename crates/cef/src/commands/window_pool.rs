@@ -1991,10 +1991,7 @@ pub fn promote_pool_window(
     let _ = snapshot; // Windows only for now (phase 3.1)
     // Atomic pop from the pool queue via reducer. Returns None if empty
     // — caller falls back to cold path.
-    let dispatch = state.host_dispatch(
-        crate::reducer::HostCommand::PopAndPromoteFrontPoolWindow,
-    );
-    let label = dispatch.promoted_pool_label?;
+    let label = super::promote_report::pop_tab_pool_window(state)?;
 
     tracing::info!(
         target: "dnd:tearoff:pool",
@@ -2016,6 +2013,7 @@ pub fn promote_pool_window(
         cleanup_failed_promote_orphan_cross_platform(state, &label);
         return None;
     }
+    super::promote_report::report_promoted_window(state, &label);
 
     // Compute window position. Tab anchor (outer top-left of new window so
     // the cursor lands on the dragged tab) takes priority; otherwise place
@@ -2156,10 +2154,7 @@ pub fn promote_pool_window_for_new_window(
                 None,
             );
         }
-        let dispatch = state.host_dispatch(
-            crate::reducer::HostCommand::PopAndPromoteFrontPoolWindow,
-        );
-        let label = dispatch.promoted_pool_label?;
+        let label = super::promote_report::pop_tab_pool_window(state)?;
 
         tracing::info!(
             target: "pool:new-window",
@@ -2180,6 +2175,7 @@ pub fn promote_pool_window_for_new_window(
             cleanup_failed_promote_orphan_cross_platform(state, &label);
             return None;
         }
+        super::promote_report::report_promoted_window(state, &label);
 
         // Workstream 0 Phase 1 prerequisite #2 — the `pool:new-window`
         // promote reaches the same renderer-side path (`awaitPoolPromote`

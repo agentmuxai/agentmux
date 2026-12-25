@@ -191,6 +191,16 @@ impl Ids {
         self.at_home(self.swapped(person), name)
     }
 
+    /// [`Self::to_local`] for a person the peer's install tells of, with the name it gives. Its own person it names as it
+    /// names itself ("You"), so that one takes the name the pairing has for it (`peer_name`).
+    pub fn told_of(&self, person: &str, name: &str, peer_name: &str) -> Option<ChatPrincipal> {
+        let who = self.to_local(person, name)?;
+        match self.author(peer_name) {
+            Some(peer) if peer.id == who.id => Some(peer),
+            _ => Some(who),
+        }
+    }
+
     /// What that machine calls itself is the person its pairing is kept under here. When the two ids differ, whoever here has the
     /// id it calls itself (another person, or me) is named to it by the kept one, so no two people share a wire id. Its own
     /// inverse; nothing to do for my own machine.
