@@ -10,6 +10,7 @@
 //! terminal: it never falls back to a host shell. An explicit SSH or WSL connection on the shell wins over this.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use portable_pty::CommandBuilder;
 
@@ -52,16 +53,24 @@ fn exec_args(container: &str, carried: &[(&str, &str)]) -> Vec<String> {
     args
 }
 
-/// The `docker` to start.
-fn docker_program(_windows: bool, _path_var: &str) -> OsString {
-    "docker".into()
+/// The `docker` to start. Given a bare name on Windows, the terminal library takes the first file on `PATH` called exactly
+/// that, and Docker Desktop keeps a shell script named `docker` beside `docker.exe`, which Windows cannot start. So the
+/// `.exe` is looked for by its whole name; elsewhere the bare name is right.
+fn docker_program(windows: bool, path_var: &str) -> OsString {
+    if !windows {
+        return "docker".into();
+    }
+    agentmux_common::find_on_path("docker.exe", path_var).into_iter().next().map_or_else(|| "docker.exe".into(), PathBuf::into_os_string)
 }
 
 /// `docker exec` into `container`, run on a PTY like an SSH pane's `ssh`.
 pub(super) fn command(container: &str, block_id: &str, env: &std::collections::HashMap<String, String>) -> CommandBuilder {
     tracing::info!(block_id, container, "container shell spawn");
     let carried = carried_env(env);
-    let mut c = CommandBuilder::new(docker_program(cfg!(windows), ""));
+    let mut c = CommandBuilder::new("docker");
+    // Looked for on the `PATH` this command starts with, as the terminal library would.
+    let path = c.get_env("PATH").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    c.get_argv_mut()[0] = docker_program(cfg!(windows), &path);
     c.args(exec_args(container, &carried));
     crate::backend::pane_env::sanitize_pty_command(&mut c);
     for (name, value) in carried {
