@@ -270,8 +270,7 @@ async fn a_failed_check_is_left_to_the_agentmux_that_has_the_holder_and_names_on
     let done = t.card.done.unwrap();
     assert_eq!((t.item.state.as_str(), done.rounds), ("open", 1));
     // The merge point is only waiting: it gets no round and is not called "not met".
-    assert!(done.sent_back.starts_with("point 1: "), "{}", done.sent_back);
-    assert!(!done.sent_back.contains("Pull request"), "{}", done.sent_back);
+    assert_eq!(done.sent_back, "point 1 (a) not met: the checks fail or a reviewer failed it");
 }
 
 #[tokio::test]
