@@ -191,6 +191,10 @@
             "method": "SensitiveDecideCommand"
         },
         {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
+        },
+        {
             "command": "agent.notice.decide",
             "method": "AgentNoticeDecideCommand"
         },
@@ -2042,6 +2046,10 @@
             "method": "HistoryAgentSessionsCommand"
         },
         {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
+        },
+        {
             "command": "audit.query",
             "method": "AuditQueryCommand"
         },
@@ -2515,6 +2523,12 @@
         {
             "command": "notifications.notice_set",
             "method": "NotificationsNoticeSetCommand"
+        },
+        {
+            "command": "vault.deepseek_key",
+            "method": "VaultDeepSeekKeyCommand",
+            "dataType": "{ op: \"save\" | \"decline\" | \"request\"; key?: string; request_id?: string }",
+            "returns": "import(\"@/app/view/vault/vault-store\").DeepSeekKeyAnswer"
         }
     ]
 }

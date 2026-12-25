@@ -393,6 +393,10 @@ pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Valu
             mark_parked_in_record(&st.mstore, from, &ws_id, &parked);
         }
         let stopping = crate::sagas::park_agents::not_parked(&block_ids, &parked);
+        // What their agents left running goes with the panes. A quit has recorded it already, as the quit's.
+        if !quit_under_way(&st.mstore) {
+            crate::backend::background_work::record_closing(&stopping).await;
+        }
         crate::sagas::agent_teardown::run_many(&st, &stopping, crate::sagas::agent_teardown::Policy::close()).await;
         // Lifts each block's respawn guard; the blocks stay, so nothing is purged.
         for block_id in &block_ids {

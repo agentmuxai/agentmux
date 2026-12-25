@@ -58,6 +58,7 @@ export const BACKDROP_ALIASES: Readonly<Record<string, string>> = {
     "--seat-super": "var(--attention-color)",
     "--seat-analyst": "var(--info-color)",
     "--model-other": "var(--secondary-text-color)",
+    "--seat-foreman-edge": "color-mix(in srgb, var(--seat-foreman) 60%, var(--main-text-color))",
     "--seat-leader-edge": "color-mix(in srgb, var(--seat-leader) 60%, var(--main-text-color))",
     "--seat-super-edge": "color-mix(in srgb, var(--seat-super) 60%, var(--main-text-color))",
     "--seat-specialist-edge": "color-mix(in srgb, var(--seat-specialist) 60%, var(--main-text-color))",

@@ -42,21 +42,21 @@ fn refused(report: &Report) -> String {
     format!("INVALID_ARG: the graph was not saved, because the check found {n} problem(s): {}", report.to_json())
 }
 
-/// A host Run step needs a named allowance this build does not give: an agent makes container steps.
-fn refuse_host_run(graph: &DroneGraph) -> Result<(), String> {
-    let host: Vec<&str> = graph
-        .nodes
-        .iter()
-        .filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("run") && n.data.get("where").and_then(Value::as_str) == Some("host"))
-        .map(|n| n.id.as_str())
-        .collect();
-    if host.is_empty() {
-        return Ok(());
+/// A step on this computer is for a native agent, on a drone nothing outside this computer starts (`drone_host_run`).
+fn refuse_host_run(state: &AppState, graph: &DroneGraph, agent: &str, triggers: &[DroneTrigger]) -> Result<(), String> {
+    let outside = crate::drone::executor::blocks::run_host::starts_outside(triggers);
+    match crate::server::drone_host_run::refusal_for_save(state, agent, graph, outside) {
+        Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
+        None => Ok(()),
     }
-    Err(format!(
-        "INVALID_ARG: node(s) {} run on the host, which needs a named allowance this build does not give yet; use where: container, or ask a person to make the step",
-        host.join(", ")
-    ))
+}
+
+/// A step on this computer does not run in a called drone, so a graph that calls one is not saved.
+fn refuse_host_call(state: &AppState, graph: &DroneGraph) -> Result<(), String> {
+    match crate::server::drone_host_run::refusal_for_calls(state, graph) {
+        Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
+        None => Ok(()),
+    }
 }
 
 /// A container agent gives a Run step only host folders inside its own mounts (`run_mounts::inside_folders`).
@@ -257,7 +257,8 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
     if let Some(other) = name_taken(state, &drone.name, "") {
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
-    refuse_host_run(&drone.graph)?;
+    refuse_host_run(state, &drone.graph, who.1, drone.triggers())?;
+    refuse_host_call(state, &drone.graph)?;
     refuse_foreign_folders(state, &drone.graph, who.1)?;
     refuse_unusable_vault(state, &drone.graph, who.1)?;
     let fields = match trigger_fields_of(body)? {
@@ -431,9 +432,14 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
     if let Some(t) = new_triggers {
         next.triggers = Some(t);
     }
+    // The graph as it stays is held to it too: when a drone with a step on this computer runs is part of the step.
+    if new_graph.is_none() {
+        refuse_host_run(state, &next.graph, who.1, next.triggers())?;
+    }
     let report = match new_graph {
         Some(mut graph) => {
-            refuse_host_run(&graph)?;
+            refuse_host_run(state, &graph, who.1, next.triggers())?;
+            refuse_host_call(state, &graph)?;
             refuse_foreign_folders(state, &graph, who.1)?;
             refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
@@ -523,7 +529,10 @@ pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition
     }
     match change {
         Change::Update(next) => {
-            refuse_host_run(&next.graph)?;
+            refuse_host_run(state, &next.graph, slug, next.triggers())?;
+            if graph_hash(&next.graph) != graph_hash(&drone.graph) {
+                refuse_host_call(state, &next.graph)?;
+            }
             refuse_foreign_folders(state, &next.graph, slug)?;
             refuse_unusable_vault(state, &next.graph, slug)?;
             let report = check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id));

@@ -44,6 +44,7 @@ const makeMockModel = (): AgentPaneModel & {
     const docEvents: any[] = [];
     const m: any = {
         blockId: "blk-1",
+        document: () => [],
         disposed: false,
         dispatchPane: (cmd: any) => {
             paneEvents.push(cmd);

@@ -573,6 +573,11 @@ div.drone-trigger-tile {
     max-width: 100%;
 }
 
+.drone-trigger-turn-on {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
 .drone-trigger-note-error {
     color: var(--error-text-color);
 }
@@ -963,6 +968,7 @@ div.drone-trigger-tile {
         color: var(--accent-color);
     }
     &--waiting,
+    &--waiting-for-slot,
     &--pending,
     &--skipped {
         color: var(--secondary-text-color);
@@ -1140,7 +1146,7 @@ div.drone-trigger-tile {
 
 .drone-runpanel-row {
     display: grid;
-    grid-template-columns: 80px 80px 1fr;
+    grid-template-columns: minmax(80px, max-content) 80px 1fr;
     gap: 8px;
     padding: 4px 12px;
     font-size: var(--text-xs);
@@ -1148,6 +1154,39 @@ div.drone-trigger-tile {
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
     &--ok .drone-runpanel-status { color: var(--success-text-color); }
     &--err .drone-runpanel-status { color: var(--error-text-color); }
+}
+
+.drone-runpanel .drone-run-answer {
+    padding: 6px 12px 8px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+}
+
+.drone-run-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--text-xs);
+}
+
+.drone-run-answer-skip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.drone-run-answer-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-run-answer-step {
+    margin: 0;
+}
+
+.drone-run-answer-error {
+    margin: 0;
+    color: var(--error-text-color);
 }
 
 .drone-runpanel-status {

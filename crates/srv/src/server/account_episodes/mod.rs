@@ -655,6 +655,8 @@ fn after_clearing() {
 /// doesn't call this. Runs off the async workers; does nothing before
 /// [`install`].
 pub fn after_sign_in(account_id: &str) {
+    // The Supervisor tries a sign-in of this account again that a judge call had found unusable.
+    crate::backend::supervisor::runner::sign_in_confirmed(account_id);
     let Some(rt) = RUNTIME.get() else { return };
     let account_id = account_id.to_string();
     let run = move || {

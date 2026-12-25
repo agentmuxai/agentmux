@@ -52,15 +52,13 @@ document.body.appendChild(out);
 
 let measured: Record<number, { picker: number; link: number }>;
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${uiCss}\n${paneCss}</style>${WIDTHS.map(pane).join("")}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1100, height: 900 });
 }, 90_000);
 
-describe("the Factory toolbar with a long factory name", () => {
+describe.skipIf(!BROWSER)("the Factory toolbar with a long factory name", () => {
     it.each(WIDTHS)("stays inside a %ipx pane", (width) => {
-        if (!BROWSER) return;
         expect(measured[width].picker, "picker past the right edge").toBeLessThanOrEqual(0);
         expect(measured[width].link, "board link past the right edge").toBeLessThanOrEqual(0);
     });

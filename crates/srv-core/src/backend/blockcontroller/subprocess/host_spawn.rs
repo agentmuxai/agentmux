@@ -56,12 +56,14 @@ impl SubprocessController {
                 Ok(args)
             })
         };
+        let config = &super::one_turn(config.clone());
         let mcp = self.codex_mcp(config);
         let route = codex_route::overrides(&config.env_vars);
         let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
         let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
+        env.extend(config.env_vars.get_key_value(super::PER_TURN_VAR).map(|(k, v)| (k.clone(), v.clone())));
         Ok(TurnArgv { args, logged, env })
     }
 }
@@ -425,6 +427,9 @@ impl SubprocessController {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        // On a model route the line that ends the turn says what the gateway was charged.
+                        let real = super::session::route_result_line(&mstore_read, &block_id_read, trimmed);
+                        let trimmed = real.as_deref().unwrap_or(trimmed);
 
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
@@ -861,6 +866,8 @@ impl TurnEnd {
                 );
             }
         }
+        // This turn's process echoes nothing more. Before the lock goes, so a next turn's words are not taken.
+        crate::backend::transcript::origin_ledger::forget(&self.block_id);
         self.run_lock.store(false, Ordering::SeqCst);
     }
 

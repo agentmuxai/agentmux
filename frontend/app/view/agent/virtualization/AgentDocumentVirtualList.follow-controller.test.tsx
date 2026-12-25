@@ -532,6 +532,17 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(s.scrollRef.querySelector(".agent-load-earlier button")?.textContent).toBe("Load earlier messages");
     });
 
+    it("stays at the bottom when the offer takes its room", async () => {
+        const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        // The box's height joins the content's, with no size observation to say so.
+        s.g.set({ scrollHeight: 342 });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        flushRaf();
+        expectAt(s.g.top, 42);
+    });
+
     it("the button starts another pass; a taller viewport or enough content ends the offer", async () => {
         const s = setup({ geo: short, hasOlder: true, loadOlder: async () => {} });
         await settle(60);
@@ -554,17 +565,37 @@ describe("a pane too short to scroll fills itself from older history", () => {
         expect(button()).toBeNull();
     });
 
-    it("offers the button only while the pane follows the bottom", async () => {
-        const s = setup({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+    const scrolledUp = async (opts: Parameters<typeof setup>[0]) => {
+        const s = setup(opts);
         await settle(60);
-        const button = () => s.scrollRef.querySelector(".agent-load-earlier button");
-        expect(button()).not.toBeNull();
         s.wheel(-300);
-        s.g.set({ scrollTop: 100 });
-        s.scrollRef.dispatchEvent(new Event("scroll"));
-        flushRaf();
+        s.scrollTo(100);
         expect(s.following()).toBe(false);
-        expect(button()).toBeNull();
+        return s;
+    };
+
+    it("stays offered, as part of what scrolls, while the reader is away from the bottom", async () => {
+        const s = await scrolledUp({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+        expect(s.scrollRef.querySelector(".agent-load-earlier button")).not.toBeNull();
+    });
+
+    it("keeps a scrolled-up reader's place when they click it", async () => {
+        const s = await scrolledUp({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
+        const before = s.onLoadOlder.mock.calls.length;
+        s.onLoadOlder.mockImplementation(() => new Promise<void>(() => {})); // still loading
+        s.viewState.clearHeadAnchor?.();
+        s.scrollRef.querySelector<HTMLButtonElement>(".agent-load-earlier button")!.click();
+        expect(s.onLoadOlder.mock.calls.length).toBe(before + 1);
+        expect(s.viewState.headAnchor()).not.toBeNull();
+    });
+
+    it("goes once no older history is left", async () => {
+        const [older, setOlder] = createSignal(true);
+        const s = setup({ geo: short, hasOlder: older, loadOlder: async () => {} });
+        await settle(60);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).not.toBeNull();
+        setOlder(false);
+        expect(s.scrollRef.querySelector(".agent-load-earlier")).toBeNull();
     });
 
     it("asks for no page after the list is gone", async () => {

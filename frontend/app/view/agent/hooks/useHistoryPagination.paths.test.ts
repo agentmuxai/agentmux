@@ -54,7 +54,11 @@ vi.mock("../../../agent-model/task-outcomes", async (original) => ({
 vi.mock("../parseHistoryLines", async (original) => {
     const actual = await original<typeof import("../parseHistoryLines")>();
     hub.actualParse = actual.parseHistoryLines as never;
-    return { ...actual, parseHistoryLines: (...args: unknown[]) => hub.parse(...args) };
+    return {
+        ...actual,
+        parseHistoryLines: (...args: unknown[]) => hub.parse(...args),
+        parseHistoryLinesInSlices: async (...args: unknown[]) => hub.parse(...args),
+    };
 });
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
@@ -79,6 +83,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: Event) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: Event) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;
@@ -193,6 +198,7 @@ describe("the usual open", () => {
         const model = {
             blockId: "blk-1",
             disposed: false,
+            document: () => [],
             dispatchPane: (cmd: Event) => (events.push(cmd.type), []),
             dispatchDoc: () => [],
         } as unknown as AgentPaneModel;

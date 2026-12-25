@@ -455,6 +455,10 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
     if crate::backend::agy_signin::is_agy_cli(&cmd.cli_path) {
         return Ok(agy_auth_result(&cmd).await);
     }
+    // Gemini CLI has no sign-in command: words given to it are a prompt for the model. What is there is looked at instead.
+    if crate::backend::gemini_signin::is_gemini_cli(&cmd.cli_path) {
+        return gemini_auth_result(&cmd);
+    }
 
     let (authenticated, email, auth_method, raw_output) =
         run_auth_check(&cmd.cli_path, &cmd.auth_check_args, &cmd.auth_env).await?;
@@ -504,6 +508,19 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
     CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
+}
+
+/// Gemini CLI's check (`gemini_signin`). An error is "can't tell": the pane then starts the agent as it would otherwise.
+fn gemini_auth_result(cmd: &CommandCheckCliAuthData) -> Result<CheckCliAuthResult, String> {
+    use agentmux_common::sign_in::SignIn;
+    match crate::backend::gemini_signin::check(&cmd.auth_env) {
+        (SignIn::Unknown, _) => Err("can't tell whether Gemini CLI has a way to sign in".to_string()),
+        (found, how) => Ok(CheckCliAuthResult {
+            authenticated: found == SignIn::SignedIn,
+            auth_method: how.map(str::to_string),
+            ..CheckCliAuthResult::signed_out("")
+        }),
+    }
 }
 
 /// Phase 1 of the Claude auth check: `Some(result)` answers "signed out" without
