@@ -90,6 +90,7 @@ import { registerBlockComponentModel, unregisterBlockComponentModel } from "@/ap
 import { setFullConfigAtom } from "@/app/store/config-signals";
 import { MOS, useBlockAtom } from "@/app/store/global";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import * as util from "@/util/util";
 import { BlockFrame, computeBlockActiveBorderColor, computeBlockIdentityColor } from "./blockframe";
@@ -379,6 +380,37 @@ describe("the header", () => {
     it("shows no tmux chip for a pane whose durable session the helper holds", () => {
         const t = setup({ noHeader: false, meta: { view: "term", "remote:backend": "helper" } });
         expect(q(t.view.container, ".block-frame-backend-tag")).toBeNull();
+    });
+});
+
+describe("the header's text tooltip and a pane's menu", () => {
+    afterEach(() => setOpenMenuAt(null));
+    const shown = () => document.querySelector(".anchored-popover--tooltip")?.textContent ?? "";
+    const header = () => {
+        const t = setup({ noHeader: false, meta: { view: "term", "frame:text": "user@host:~" } });
+        return q(t.view.container, ".block-frame-default-header") as HTMLElement;
+    };
+
+    it("goes when a menu opens, and stays away while the pointer rests there", () => {
+        const el = header();
+        fireEvent.mouseEnter(el);
+        expect(shown()).toContain("user@host:~");
+        setOpenMenuAt(() => {});
+        expect(shown()).toBe("");
+        setOpenMenuAt(null);
+        expect(shown()).toBe("");
+        fireEvent.mouseLeave(el);
+        fireEvent.mouseEnter(el);
+        expect(shown()).toContain("user@host:~");
+    });
+
+    it("does not show while a menu is open, however the pointer comes back", () => {
+        const el = header();
+        setOpenMenuAt(() => {});
+        fireEvent.mouseEnter(el);
+        fireEvent.mouseLeave(el);
+        fireEvent.mouseEnter(el);
+        expect(shown()).toBe("");
     });
 });
 

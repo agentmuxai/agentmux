@@ -423,7 +423,8 @@ pub(crate) fn apply_shadow_projection(state: &std::sync::Arc<crate::state::AppSt
                 .lock()
                 .insert(label.clone(), *num);
         }
-        Event::WindowOpened { label, kind, parent_label, .. } => {
+        // A floating pane's kind is only the launcher's: the host's own record says how its window was made.
+        Event::WindowOpened { label, kind, parent_label, .. } if *kind != crate::state::WindowKind::FloatingPane => {
             // Phase B.5 (window_meta step b) — shadow projection
             // + drift compare. The wire `WindowKind` IS the host's
             // `crate::state::WindowKind` (a re-export, `state/window_meta.rs`),

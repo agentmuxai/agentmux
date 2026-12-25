@@ -2133,6 +2133,25 @@
     }
   },
   {
+    "command": "attachments.save-as",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsSaveAsData",
+    "requestName": "CommandAttachmentsSaveAsData",
+    "requestTs": {
+      "imports": [
+        "CommandAttachmentsSaveAsData"
+      ],
+      "name": "CommandAttachmentsSaveAsData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "attachments.sent-files",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
@@ -4904,6 +4923,25 @@
     }
   },
   {
+    "command": "fs.op.running",
+    "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningReq",
+    "requestName": "FsOpRunningReq",
+    "requestTs": {
+      "imports": [
+        "FsOpRunningReq"
+      ],
+      "name": "FsOpRunningReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningResult",
+    "responseName": "FsOpRunningResult",
+    "responseTs": {
+      "imports": [
+        "FsOpRunningResult"
+      ],
+      "name": "FsOpRunningResult"
+    }
+  },
+  {
     "command": "fs.op.start",
     "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpStartReq",
     "requestName": "FsOpStartReq",
@@ -5756,6 +5794,25 @@
         "HistoryAgents"
       ],
       "name": "HistoryAgents"
+    }
+  },
+  {
+    "command": "history.entry_location",
+    "request": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocationReq",
+    "requestName": "HistoryEntryLocationReq",
+    "requestTs": {
+      "imports": [
+        "HistoryEntryLocationReq"
+      ],
+      "name": "HistoryEntryLocationReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocation",
+    "responseName": "HistoryEntryLocation",
+    "responseTs": {
+      "imports": [
+        "HistoryEntryLocation"
+      ],
+      "name": "HistoryEntryLocation"
     }
   },
   {
@@ -9187,6 +9244,23 @@
     }
   },
   {
+    "command": "sensitive.seen",
+    "request": "agentmux_srv::sagas::sensitive_window::CommandSensitiveSeenData",
+    "requestName": "CommandSensitiveSeenData",
+    "requestTs": {
+      "imports": [
+        "CommandSensitiveSeenData"
+      ],
+      "name": "CommandSensitiveSeenData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "services.ask.answer",
     "request": "agentmux_srv_core::backend::rpc_types::service_asks::CommandServicesAskAnswerData",
     "requestName": "CommandServicesAskAnswerData",
@@ -10536,6 +10610,25 @@
         "Bundle"
       ],
       "name": "Bundle"
+    }
+  },
+  {
+    "command": "vault.deepseek_key",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {

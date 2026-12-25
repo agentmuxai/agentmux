@@ -136,6 +136,9 @@ pub struct Job {
     #[serde(default, rename = "dreamId", skip_serializing)]
     pub legacy_dream_id: Option<String>,
     pub updated_ms: i64,
+    /// Undo removed this job's agent: the job is here only so its passes can still be undone.
+    #[serde(default)]
+    pub agent_removed: bool,
 }
 
 impl Job {
@@ -434,7 +437,7 @@ pub fn build_state(
         .map(|state| state.domains.iter().map(|d| (d.id.as_str(), d.private)).collect())
         .unwrap_or_default();
     let marked = domains.map(Marked::of);
-    let jobs = ready
+    let mut jobs: Vec<Job> = ready
         .agents
         .iter()
         .map(|agent| {
@@ -454,6 +457,9 @@ pub fn build_state(
             Job { all_left_out, ..job_for(plan_id, &agent, private, checkpoint, fs, price, max_input_tokens, now_ms, previous) }
         })
         .collect();
+    if let Some(state) = existing {
+        jobs.extend(without_removed(state, ready).jobs.into_iter().filter(|job| job.agent_removed));
+    }
     State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs }
 }
 
@@ -525,6 +531,22 @@ pub fn sends_marked_work(data_dir: &Path, scope: &Scope) -> Result<bool, String>
     Ok(false)
 }
 
+/// `existing` after Undo removed the agents in `ready.removed`: a removed agent's job stays only when it ran a
+/// pass, marked so that no pass is started or applied for an agent that is gone.
+pub fn without_removed(existing: &State, ready: &ReadyState) -> State {
+    let jobs = existing
+        .jobs
+        .iter()
+        .filter_map(|job| {
+            if !ready.removed.iter().any(|agent| agent.proposed_id == job.proposed_id) {
+                return Some(job.clone());
+            }
+            (!job.pass_ids().is_empty()).then(|| Job { agent_removed: true, ..job.clone() })
+        })
+        .collect();
+    State { jobs, ..existing.clone() }
+}
+
 /// One job for a created agent, with its estimate read from the imported store.
 #[allow(clippy::too_many_arguments)]
 fn job_for(
@@ -564,6 +586,7 @@ fn job_for(
         dream_ids,
         legacy_dream_id: None,
         updated_ms: now_ms,
+        agent_removed: false,
     }
 }
 
@@ -607,7 +630,9 @@ mod tests {
                 name: name.into(),
                 bytes: 1,
                 source_session_id: source.into(),
+                source_hash: String::new(),
             }],
+            replaced: Vec::new(),
         }
     }
 
@@ -744,7 +769,7 @@ mod tests {
             sessions: vec![session],
             created_ms: 5,
         };
-        ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created] }
+        ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created], removed: Vec::new() }
     }
 
     fn sample_build(fs: &FileStore, domains: Option<&DomainState>, existing: Option<&State>) -> State {
@@ -790,8 +815,37 @@ mod tests {
                 dream_ids: vec!["dream-0".into(), "dream-1".into()],
                 legacy_dream_id: None,
                 updated_ms: 1,
+                agent_removed: false,
             }],
         };
+        // Undo removed the agent but could not finish: the job with passes stays, for the retry to take back.
+        let gone = |existing: &State| {
+            let mut ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: Vec::new(), removed: Vec::new() };
+            ready.removed.push(CreatedAgent {
+                proposed_id: "a-1".into(),
+                domain_id: "d-1".into(),
+                domain_name: "Site".into(),
+                definition_id: "def-1".into(),
+                slug: "webby".into(),
+                name: "Webby".into(),
+                provider: "claude".into(),
+                workspace: "/w/site".into(),
+                workspace_created: false,
+                instance_stub_id: None,
+                sessions: Vec::new(),
+                created_ms: 5,
+            });
+            let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+            build_state("p1", &ready, None, &checkpoint, &fs, None, 120_000, 9, Some(existing))
+        };
+        let kept = gone(&existing);
+        assert_eq!(kept.jobs.len(), 1);
+        assert_eq!(kept.jobs[0].dream_ids, existing.jobs[0].dream_ids);
+        assert!(kept.jobs[0].agent_removed);
+        let mut no_passes = existing.clone();
+        no_passes.jobs[0].dream_ids.clear();
+        assert!(gone(&no_passes).jobs.is_empty(), "a removed agent with no pass has nothing left to undo");
+
         let state = sample_build(&fs, None, Some(&existing));
         assert_eq!(state.jobs.len(), 1);
         assert_eq!(state.jobs[0].dream_ids, vec!["dream-0".to_string(), "dream-1".to_string()], "the whole pass history survives a rebuild");

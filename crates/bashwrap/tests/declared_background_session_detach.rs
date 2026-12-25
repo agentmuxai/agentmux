@@ -27,7 +27,11 @@
 agentmux_common::checkout_guard!();
 
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long either test waits for the wrapper to get somewhere. A busy runner starts the binary late.
+const PATIENCE: Duration = Duration::from_secs(10);
+const AGAIN: Duration = Duration::from_millis(5);
 
 fn b64(s: &str) -> String {
     use base64::Engine as _;
@@ -57,15 +61,20 @@ async fn declared_background_invocation_detaches_into_its_own_session() {
 
     let bashwrap_pid = child.id().expect("spawned child must have a pid") as libc::pid_t;
 
-    // Give detach_declared_background_session (the very first thing run()
-    // does) a moment to actually execute before we query.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-
     // SAFETY: getsid() is a well-defined POSIX syscall; both pids are
     // valid live processes at this point (this test process itself, and
     // the child we just spawned and haven't waited on yet).
     let own_sid = unsafe { libc::getsid(0) };
-    let bashwrap_sid = unsafe { libc::getsid(bashwrap_pid) };
+    // The wrapper detaches as the first thing it does with the command, but it has its own start to get
+    // through before that, so ask until it leads a session.
+    let asked = Instant::now();
+    let bashwrap_sid = loop {
+        let sid = unsafe { libc::getsid(bashwrap_pid) };
+        if sid == bashwrap_pid || asked.elapsed() >= PATIENCE {
+            break sid;
+        }
+        tokio::time::sleep(AGAIN).await;
+    };
 
     assert_ne!(
         bashwrap_sid, -1,
@@ -75,9 +84,10 @@ async fn declared_background_invocation_detaches_into_its_own_session() {
     assert_ne!(
         bashwrap_sid, own_sid,
         "a --declared-background bashwrap invocation must detach into its own \
-         session (setsid()) — found it still sharing this test process's \
+         session (setsid()) — after {:?} it still shared this test process's \
          session ({own_sid}), meaning it (and anything it PTY-spawns) is still \
-         exposed to SIGHUP if this test process's session leader were killed"
+         exposed to SIGHUP if this test process's session leader were killed",
+        asked.elapsed()
     );
     // Session id of a session leader equals its own pid — confirms setsid()
     // specifically (not just "some other session"), matching the exact
@@ -102,7 +112,10 @@ async fn declared_background_invocation_detaches_into_its_own_session() {
 #[tokio::test]
 async fn ordinary_invocation_does_not_detach_its_session() {
     let bin = env!("CARGO_BIN_EXE_agentmux-bashwrap");
-    let b64_cmd = b64("sleep 5");
+    // The command leaves a file when it starts: by then the wrapper is past the place where it would detach.
+    let started = std::env::temp_dir().join(format!("bashwrap-detach-fg-{}", std::process::id()));
+    let _ = std::fs::remove_file(&started);
+    let b64_cmd = b64(&format!(": > '{}'; sleep 5", started.display()));
 
     let mut child = tokio::process::Command::new(bin)
         .args(["exec", "--tool-id=test-session-detach-fg", &format!("--b64-cmd={b64_cmd}")])
@@ -112,7 +125,11 @@ async fn ordinary_invocation_does_not_detach_its_session() {
         .expect("spawn the real agentmux-bashwrap binary");
 
     let bashwrap_pid = child.id().expect("spawned child must have a pid") as libc::pid_t;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = Instant::now();
+    while !started.exists() {
+        assert!(asked.elapsed() < PATIENCE, "the wrapped command had not started after {:?}", asked.elapsed());
+        tokio::time::sleep(AGAIN).await;
+    }
 
     let own_sid = unsafe { libc::getsid(0) };
     let bashwrap_sid = unsafe { libc::getsid(bashwrap_pid) };
@@ -125,4 +142,5 @@ async fn ordinary_invocation_does_not_detach_its_session() {
 
     let _ = child.kill().await;
     let _ = child.wait().await;
+    let _ = std::fs::remove_file(&started);
 }

@@ -54,6 +54,11 @@ export interface LauncherEventState {
      */
     recentlyClosed: ReadonlyMap<string, number>;
     /**
+     * Labels whose open the launcher announced, so it reports their close too. Such a window keeps its row when it gives
+     * up its id: that report can be a late one about the label's previous window.
+     */
+    announced: ReadonlySet<string>;
+    /**
      * Derived from `knownEntries`: filtered + sorted view that the
      * projection layer writes to atoms. Stored on state so consumers
      * (and tests) get a single coherent snapshot per command.
@@ -66,6 +71,7 @@ export const initialState = (): LauncherEventState => ({
     seedHasHappened: false,
     closedBeforeSeed: new Set(),
     recentlyClosed: new Map(),
+    announced: new Set(),
     instances: [],
 });
 

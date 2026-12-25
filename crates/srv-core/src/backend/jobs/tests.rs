@@ -528,6 +528,44 @@ async fn latest_keeps_one_pending_fire_and_delivers_it_once() {
     assert_eq!(rig.fire_count("j-latest"), 1, "a delivered pending fire counts");
 }
 
+/// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one
+/// that still reaches no one waits again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_drone_fire_is_retried_through_its_action() {
+    let rig = rig();
+    let mut job = test_job("j-drone", "stale text", "AgentY", "uid-y", "uid-creator");
+    job.expression = "0 * * * *".to_string();
+    job.catch_up = CATCH_UP_LATEST.to_string();
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    let away = Arc::new(Mutex::new(true));
+    let (gone, ledger) = (away.clone(), rig.ledger.clone());
+    rig.sched.install_actions(Arc::new(move |_, run_id| {
+        // As the server's: the drone run attaches to the row before its message is tried.
+        ledger.drone_attached(&run_id, &format!("dr-{run_id}"), &serde_json::Value::Null, agentmux_common::time::now_ms());
+        let away = *gone.lock().unwrap();
+        Box::pin(async move {
+            if away {
+                crate::backend::cron::ActionOutcome::TargetStopped
+            } else {
+                crate::backend::cron::ActionOutcome::MessageDelivered { block_id: Some("b1".to_string()) }
+            }
+        })
+    }));
+    let now = agentmux_common::time::now_ms();
+    let run = rig.sched.fire(&job, Slot::Scheduled(now - now % HOUR)).await.run_id.unwrap();
+    *rig.present.lock().unwrap() = true;
+
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.state.as_str(), r.ended_at_ms), (state::PENDING, None), "it waits again");
+
+    *away.lock().unwrap() = false;
+    assert_eq!(rig.sched.deliver_pending().await, 1);
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().state, state::RUNNING);
+    assert!(rig.seen.lock().unwrap().is_empty(), "the row's own prompt is never sent");
+}
+
 /// A pending fire whose delivery answers with something the held-jekt replay
 /// retries (the agent still starting, not signed in) stays pending for the
 /// next wake; a refusal that isn't transient closes it.
@@ -562,6 +600,16 @@ async fn a_pending_fire_survives_a_try_again_answer() {
     rig.sched.deliver_pending().await;
     let r = rig.store.job_run_get(&refused).unwrap().unwrap();
     assert_eq!((r.state.as_str(), r.infra.as_str()), (state::FINISHED, infra::ERROR));
+}
+
+/// A pending fire refused for the agent's model route waits, as a held message does: the person can pick another
+/// model, and a saved route that could not be read may read the next time.
+#[test]
+fn a_pending_fire_waits_when_the_model_route_refuses_it() {
+    use crate::identity::resolver::SpawnGateError;
+    for refusal in [SpawnGateError::ModelRouteUnreadable, SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }] {
+        assert!(retry_later(&refusal.turn_error()), "{refusal:?}");
+    }
 }
 
 /// A job one fire short of max_fires whose pending fire is delivered is
@@ -694,6 +742,162 @@ async fn startup_case(policy: &str, never_fired: bool, fires: usize) -> (Vec<Job
     }
     rig.sched.cancel_job(&job.id);
     (runs, delivered)
+}
+
+/// A one-time job that came due while AgentMux was off runs late even though the job skips missed fires: it has no
+/// later slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_due_while_off_runs_late() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.start_at(now_dt).await;
+    for _ in 0..1_000 {
+        if !rig.seen.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    rig.sched.cancel_job(&job.id);
+    let seen = rig.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one fire");
+    assert!(seen[0].message.contains("(late)"), "{}", seen[0].message);
+    assert!(rig.runs("j-once").iter().all(|r| r.state != state::SKIPPED));
+}
+
+/// A one-time job whose age limit passed while AgentMux was off does not run late.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_past_its_age_limit_does_not_run_late() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once-old", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    job.max_age_secs = Some(90 * 60);
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.start_at(now_dt).await;
+    // The job's own loop switches it off once the catch-up is settled.
+    for _ in 0..1_000 {
+        if !rig.store.cron_get(&job.id).unwrap().unwrap().enabled {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!rig.store.cron_get(&job.id).unwrap().unwrap().enabled);
+    assert!(rig.seen.lock().unwrap().is_empty(), "nothing sent");
+    let runs = rig.runs("j-once-old");
+    assert!(runs.iter().all(|r| r.state == state::SKIPPED) && !runs.is_empty(), "{runs:?}");
+}
+
+/// At startup no agent is registered yet: the late run of a one-time job waits for its agent, whatever its catch-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_one_time_job_whose_agent_is_away_is_delivered_when_it_is_back() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once-away", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    rig.store.cron_create(&job).unwrap();
+    rig.answer(NOT_FOUND);
+    rig.sched.start_at(now_dt).await;
+    for _ in 0..1_000 {
+        if rig.runs("j-once-away").iter().any(|r| r.state == state::PENDING) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(rig.runs("j-once-away").iter().any(|r| r.state == state::PENDING), "{:?}", rig.runs("j-once-away"));
+
+    rig.answer(DELIVERED);
+    *rig.present.lock().unwrap() = true;
+    // The scheduler's own pass may get there first.
+    for _ in 0..1_000 {
+        rig.sched.deliver_pending().await;
+        if rig.fire_count("j-once-away") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    rig.sched.cancel_job(&job.id);
+    assert_eq!(rig.fire_count("j-once-away"), 1);
+    assert_eq!(rig.seen.lock().unwrap().len(), 2, "tried once at startup, delivered once after");
+}
+
+/// A one-time job due a minute ago whose run waits for its agent: its id.
+async fn once_waiting_for_its_agent(rig: &Rig, id: &str) -> (crate::backend::storage::cron::CronJob, String) {
+    let at = agentmux_common::time::now_ms() - MIN;
+    let mut job = test_job(id, "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(at);
+    rig.store.cron_create(&job).unwrap();
+    rig.answer(NOT_FOUND);
+    let run = rig.sched.fire(&job, Slot::Scheduled(at)).await.run_id.unwrap();
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().state, state::PENDING);
+    *rig.present.lock().unwrap() = true;
+    rig.answer(DELIVERED);
+    (job, run)
+}
+
+/// Given another time while its run waits, a one-time job sends at the new time only.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_waiting_run_ends_when_the_job_is_given_another_time() {
+    let rig = rig();
+    let (mut job, run) = once_waiting_for_its_agent(&rig, "j-redated").await;
+    job.once_at_ms = Some(agentmux_common::time::now_ms() + HOUR);
+    rig.store.cron_update_definition(&job).unwrap();
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::EXPIRED, true));
+}
+
+/// A one-time job past its age limit sends nothing, though its agent is back within the day.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_waiting_run_ends_at_the_jobs_age_limit() {
+    let rig = rig();
+    let (mut job, run) = once_waiting_for_its_agent(&rig, "j-aged").await;
+    job.max_age_secs = Some(0);
+    rig.store.cron_update_definition(&job).unwrap();
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::EXPIRED, true));
+}
+
+/// A pause calls the message off, though a one-time job that fired was switched off already.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_one_time_job_ends_the_run_that_waits_for_its_agent() {
+    let rig = rig();
+    let (job, run) = once_waiting_for_its_agent(&rig, "j-called-off").await;
+    rig.store.cron_set_enabled(&job.id, false).unwrap();
+    rig.ledger.end_waiting_on_pause(&job);
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.reason.as_str(), r.ended_at_ms.is_some()), (reason::PAUSED, true));
+}
+
+/// A run cut by a restart is an infrastructure failure: the job's retries are used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cut_by_a_restart_is_retried() {
+    let rig = rig();
+    let mut job = test_job("j-crash", "p", "AgentY", "uid-y", "c");
+    job.expression = "0 * * * *".into();
+    job.policy.retries = 1;
+    rig.store.cron_create(&job).unwrap();
+    let run = rig.sched.fire(&job, Slot::Scheduled(1_800_000_000_000)).await.run_id.unwrap();
+    assert_eq!(rig.ledger.recover_after_restart_except(&Default::default()), 1);
+    let runs = rig.runs("j-crash");
+    assert_eq!(runs.len(), 2, "the next attempt is filed");
+    let next = runs.iter().find(|r| r.id != run).unwrap();
+    assert_eq!((next.trigger.as_str(), next.attempt), (TRIGGER_RETRY, 2));
 }
 
 /// Startup: a job that missed slots while AgentMux was off gets one

@@ -29,6 +29,14 @@ describe("ConfirmPanel", () => {
         expect(buttons).toEqual(["Cancel", "Delete account"]);
     });
 
+    it("has its class header unless the caller leaves it out", () => {
+        panel();
+        expect(screen.getByRole("group").querySelector("[data-prompt-head]")).not.toBeNull();
+        cleanup();
+        panel({ headless: true });
+        expect(screen.getByRole("group").querySelector("[data-prompt-head]")).toBeNull();
+    });
+
     it("is marked as the person's own only when the caller says so, around the confirming button", () => {
         panel({ operatorOnly: true });
         expect(screen.getByRole("button", { name: "Delete account" }).closest("[data-operator-only]")).toBe(screen.getByRole("group"));

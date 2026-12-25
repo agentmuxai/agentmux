@@ -296,7 +296,7 @@ async fn a_bad_seat_the_same_size_and_shape_limits_as_the_windows_are_refused() 
 #[test]
 fn the_audit_summary_of_a_seat_change_says_when_an_agent_changed_its_own() {
     use crate::registry::AgentSeat;
-    let planned = |seat| PlannedSeat { agent_id: "uid-1".into(), name: "Tansy".into(), slug: "tansy".into(), seat, also_leads_before: Vec::new() };
+    let planned = |seat| PlannedSeat { agent_id: "uid-1".into(), name: "Tansy".into(), slug: "tansy".into(), seat, steward: None, also_leads_before: Vec::new() };
     let seat = Some(AgentSeat { role: "worker".into(), qualifier: Some("docs".into()), ..Default::default() });
     assert_eq!(summary_of(&planned(seat.clone()), "uid-2"), "set the seat of Tansy (uid-1) to worker / docs, reports to the operator");
     assert_eq!(summary_of(&planned(seat), "uid-1"), "set its own seat to worker / docs, reports to the operator");
@@ -337,6 +337,18 @@ async fn the_agents_lead_a_leader_and_the_super_agent_may_change_its_seat() {
         assert_eq!(status, StatusCode::OK, "{area}: {body}");
         assert_eq!(seat_of(&state, &target).unwrap().area.as_deref(), Some(area));
     }
+}
+
+#[tokio::test]
+async fn a_foreman_changes_any_seat_as_a_leader_does_and_no_agent_makes_itself_one() {
+    let (state, _dir) = seated_state();
+    let (foreman, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let (status, body) = call(&state, Some(&target), json!({ "seats": [{ "agent": target.slug, "seat": { "role": "foreman" } }] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    set_role(&state, &foreman, "foreman");
+    let (status, body) = call(&state, Some(&foreman), json!({ "seats": [{ "agent": target.slug, "seat": { "role": "leader" } }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seat_of(&state, &target).unwrap().role, "leader");
 }
 
 #[tokio::test]
@@ -534,7 +546,7 @@ async fn a_further_lead_on_another_machine_is_checked_against_the_lan_like_a_lea
 fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
     use crate::backend::rpc_types::SeatSummary;
     use std::collections::BTreeMap;
-    let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, also_leads: None, area: None })]);
+    let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, also_leads: None, area: None, steward: None })]);
     let (leader_seats, worker_seats, none) = (seats("leader"), seats("worker"), BTreeMap::new());
     // Two installs on one host name list the same agent name: the caller's own install decides, the other one lends nothing.
     let both = [("narko", "inst-a", &worker_seats), ("NARKO", "inst-b", &leader_seats)];
@@ -576,4 +588,35 @@ async fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mu
     state.mstore.agent_seat_set(&worker.id, Some(&far)).unwrap();
     let remote = |who: &str| may_change_seat(&state.mstore, &defs, SeatCaller::Remote { who, role: None }, &worker.id, Some("worker"));
     assert!(remote("tester@lab").is_err(), "a further lead on another machine does not change the seat");
+    // Clearing a stale state, asked by an agent on another machine (`remote:slug@machine`): its primary lead may, anyone else may not.
+    let far_primary = crate::registry::AgentSeat { role: "worker".into(), lead: Some("Tester@lab".into()), also_leads: vec!["Helper@lab".into()], ..Default::default() };
+    state.mstore.agent_seat_set(&worker.id, Some(&far_primary)).unwrap();
+    let remote_may_clear = |uid: &str| crate::server::account_episodes::clear_stale::may_clear(&state, uid, &worker.id);
+    assert!(remote_may_clear("remote:Tester@lab") && remote_may_clear("remote:tester@lab"), "the lead on another machine clears it");
+    assert!(!remote_may_clear("remote:Helper@lab"), "a further lead on another machine does not");
+    assert!(!remote_may_clear("remote:Stranger@lab") && !remote_may_clear("remote:Tester@elsewhere"), "nor does another agent or the same name on another machine");
+}
+
+/// The duty is given and taken by whoever may change the seat: a newcomer can't take it from the present steward alone.
+#[tokio::test]
+async fn the_steward_duty_is_taken_from_its_holder_only_by_who_may_change_the_holders_seat() {
+    let (state, _dir) = seated_state();
+    let (holder, newcomer, ldr) = (agent(&state, "host", false), agent(&state, "host", false), leader(&state, "host"));
+    let give = |who: &AgentDefinition| json!({ "agent": who.slug, "seat": { "role": "worker", "steward": true } });
+    let take = json!({ "agent": holder.slug, "seat": { "role": "worker", "steward": false } });
+    // Nobody holds it: an agent may take it itself, as it sets its own seat.
+    let (status, body) = call(&state, Some(&holder), json!({ "seats": [give(&holder)] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(state.mstore.agent_steward_get(&holder.id));
+
+    let (status, body) = call(&state, Some(&newcomer), json!({ "seats": [give(&newcomer)] })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("already this computer's steward"), "{body}");
+    let (status, body) = call(&state, Some(&newcomer), json!({ "seats": [take.clone(), give(&newcomer)] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(state.mstore.agent_steward_get(&holder.id) && !state.mstore.agent_steward_get(&newcomer.id), "nothing written");
+
+    let (status, body) = call(&state, Some(&ldr), json!({ "seats": [take, give(&newcomer)] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!state.mstore.agent_steward_get(&holder.id) && state.mstore.agent_steward_get(&newcomer.id));
 }

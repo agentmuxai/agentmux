@@ -967,3 +967,19 @@ fn the_second_check_is_priced_and_bounded_as_its_call_is_made() {
     assert!((us.output_per_million - global.output_per_million * 1.1).abs() < 1e-9);
     assert!((us.input_per_million - global.input_per_million * 1.1).abs() < 1e-9);
 }
+
+#[tokio::test]
+async fn a_queued_automatic_dream_is_held_when_its_agent_has_left_the_scope_since() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:never": [AGENT] })).unwrap());
+    let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
+    assert!(got.is_none(), "no pass ran");
+    let held = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(held.state, dstate::HELD);
+    assert!(held.hold_reason.contains("never to dream"), "{}", held.hold_reason);
+    // One the person asked for is theirs.
+    let asked = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), |_, _| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(got.map(|(id, _)| id), Some(asked));
+}

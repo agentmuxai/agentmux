@@ -227,6 +227,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -306,6 +307,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -423,6 +425,7 @@ impl Store {
         check_schema_compat(&conn, OBJECT_SCHEMA_VERSION, "objects.db")?;
         run_object_schema(&conn)?;
         conn.execute_batch(super::user_workspaces::SCHEMA)?;
+        conn.execute_batch(super::approvals::SCHEMA)?;
         // `id_store` is this store when there is no shared one, and the record of memory passes is read through it.
         super::dreams::apply_schema(&conn)?;
         stamp_version(&conn, OBJECT_SCHEMA_VERSION)?;
@@ -652,6 +655,7 @@ impl Store {
 
         let conn = self.conn.lock().unwrap();
         let table = Self::table_name::<T>();
+        let data = super::person_text::keep(&conn, &self.held, T::get_otype(), &oid, data)?;
         self.held.write_with(T::get_otype(), &oid, data, |data| {
             conn.execute(
                 &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
@@ -678,6 +682,7 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let table = Self::table_name::<T>();
 
+        let data = super::person_text::keep(&conn, &self.held, T::get_otype(), &oid, data)?;
         // Optimistic locking: increment version and return new value.
         // Matches Go: `UPDATE ... SET version = version+1 ... RETURNING version`
         let new_version: i64 = self.held.write_with(T::get_otype(), &oid, data, |data| {
@@ -714,6 +719,7 @@ impl Store {
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
         let table = format!("db_{}", otype);
+        let data = super::person_text::keep(&conn, &self.held, otype, oid, data)?;
         let new_version: i64 = self.held.write_with(otype, oid, data, |data| {
             let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
             Ok::<_, StoreError>(conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
@@ -890,7 +896,8 @@ impl<'a> StoreTx<'a> {
 
         obj.set_version(1);
         let table = Self::table_name::<T>();
-        self.held.write_with(T::get_otype(), &oid, mux_obj_to_json(obj)?, |data| {
+        let data = super::person_text::keep(self.conn, self.held, T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
+        self.held.write_with(T::get_otype(), &oid, data, |data| {
             self.conn.execute(
                 &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
                 params![oid, data],
@@ -907,9 +914,24 @@ impl<'a> StoreTx<'a> {
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
         }
+        let data = super::person_text::keep(self.conn, self.held, T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
+        self.write_update(obj, &oid, data)
+    }
 
+    /// [`Self::update`] for the person's window's and srv's own writes of `person_text::KEYS`: the block is
+    /// stored as given.
+    pub fn update_person_text(&self, block: &mut crate::backend::obj::Block) -> Result<i64, StoreError> {
+        let oid = block.oid.clone();
+        if oid.is_empty() {
+            return Err(StoreError::EmptyOID);
+        }
+        let data = mux_obj_to_json(block)?;
+        self.write_update(block, &oid, data)
+    }
+
+    fn write_update<T: StoreObj>(&self, obj: &mut T, oid: &str, data: Vec<u8>) -> Result<i64, StoreError> {
         let table = Self::table_name::<T>();
-        let new_version: i64 = self.held.write_with(T::get_otype(), &oid, mux_obj_to_json(obj)?, |data| {
+        let new_version: i64 = self.held.write_with(T::get_otype(), oid, data, |data| {
             let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
             Ok::<_, StoreError>(self.conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
         })?;

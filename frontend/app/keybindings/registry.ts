@@ -292,13 +292,15 @@ export function resolveKey(
     platform: KeyPlatform,
     chordLeader?: string
 ): ResolvedBinding | null {
+    // The leader is compared as keys, not as text: rows write the same modifiers in different orders.
+    const leader = chordLeader == null ? null : parseKey(chordLeader, platform);
     for (const c of rowsFor(platform)) {
         // A pane row is matched by its pane (matchPaneKey), never globally.
         if (c.row.pane) continue;
         if (ctx.terminalFocus && !c.row.skipShell) continue;
         if (!evalWhen(c.row.when, ctx)) continue;
-        if (chordLeader != null) {
-            if (c.steps.length === 2 && c.source.split(" ")[0] === chordLeader && matchKey(e, c.steps[1])) {
+        if (leader) {
+            if (c.steps.length === 2 && sameKey(c.steps[0], leader) && matchKey(e, c.steps[1])) {
                 return { row: c.row, chordStart: false };
             }
             continue;
