@@ -7,13 +7,14 @@
  * pane told the user why; Move here sends it, and the row shows what was not sent.
  *
  * AgentMux's own document and the person's message are kept apart: only the person's words ever go back to the box,
- * and each is sent again as what it is.
+ * and each is sent again as what it is. A start-up document left behind that way goes ahead of the person's next message.
  *
  * Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.5.
  */
 
 import { createSignal } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { STARTUP_HEADING_RE } from "../stream-parser";
 
 interface RefusedSend {
     text: string;
@@ -82,6 +83,29 @@ export function forgetRefusedSend(blockId: string): void {
         next.delete(blockId);
         return next;
     });
+}
+
+/** Each pane's refused start-up document that no failure row offers any more. It is not shown, and not the box's. */
+const owed = new Map<string, RefusedSend>();
+
+/** The kept words are about to go back to the box: a start-up document kept beside them stays with the pane. */
+export function oweStartupDocument(blockId: string): void {
+    const document = refused().get(blockId)?.system;
+    if (document && STARTUP_HEADING_RE.test(document.text)) owed.set(blockId, document);
+}
+
+/** The start-up document pane `blockId` still has to send, ahead of the person's next message. */
+export function owedDocumentOf(blockId: string): RefusedSend | undefined {
+    return owed.get(blockId);
+}
+
+export function forgetOwedDocument(blockId: string): void {
+    owed.delete(blockId);
+}
+
+/** A start-up document is on its way, this one or a newly written one: none is owed. */
+export function noteSystemSend(blockId: string, text: string): void {
+    if (STARTUP_HEADING_RE.test(text)) owed.delete(blockId);
 }
 
 /** All that is kept, AgentMux's document first, and kept no more. Taken before any is sent: one going through would

@@ -33,7 +33,13 @@ import { isBangCommand, parseBangCommand } from "../bang-command";
 import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { isOpenInOtherPaneError, rememberRefusedSend, takeKeptIfSending } from "../failure/refused-send";
+import {
+    isOpenInOtherPaneError,
+    noteSystemSend,
+    owedDocumentOf,
+    rememberRefusedSend,
+    takeKeptIfSending,
+} from "../failure/refused-send";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { rowCanSendKept } from "../failure/failure-accessory";
@@ -736,6 +742,7 @@ async function sendMessage(
     if (system) s.systemMessages.add(messageId);
     if (resend) s.resendMessages.add(messageId);
     takeKeptIfSending(opts.blockId, message, attachments);
+    if (system) noteSystemSend(opts.blockId, message);
 
     queuePendingMessage(opts, call, messageId);
 
@@ -1419,6 +1426,15 @@ function stopRetrying(opts: UseAgentCommandsOptions): void {
 }
 
 function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[] = [], system = false, resend = false): Promise<void> {
+    const send = () => startSend(opts, s, message, attachments, system, resend);
+    // A start-up document refused while signed out goes ahead of the person's next words to the agent (not a command).
+    const isCommand = attachments.length === 0 && /^[!/]/.test(message.trim());
+    const owed = system || isCommand ? undefined : owedDocumentOf(opts.blockId);
+    if (!owed) return send();
+    return startSend(opts, s, owed.text, owed.attachments, true, false).then(send);
+}
+
+function startSend(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[], system: boolean, resend: boolean): Promise<void> {
     if (isBangCommand(message)) opts.model.dispatchPane({ type: "DetailsExpand" }, "user");
     // Read before `TurnStart`, which clears the failure and moves the phase: the queue marks a
     // message `enqueuedWhileBusy` from the first, and a rejected send puts the auth row back from
