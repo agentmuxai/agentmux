@@ -9,6 +9,7 @@
  * any action.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { OriginSig } from "@/types/rpc/OriginSig";
 import type { JektMessageNode } from "../../../agent-model/types";
 
@@ -31,6 +32,19 @@ export function notChecked(node: JektMessageNode): JektMessageNode {
 
 export const SIG_EXPIRED_TEXT = "signature expired (arrived late)";
 
+/** A jekt's trust as its origin row says it: "not-checked" is said in words, never shown as it is. */
+export const trustDetail = (trust: string): string =>
+    trust === "not-checked" ? t("jektParts.notChecked") : t("jektParts.trust", { trust });
+
+/** The delivery tag's detail: how it came, and how far the sender was proven. */
+export function deliveryDetail(node: JektMessageNode): string {
+    const { deliveryTier: tier, trust, sig } = node;
+    if (sig === "expired") return t("jektParts.deliveryExpired", { tier, trust, sig: SIG_EXPIRED_TEXT });
+    return trust === "not-checked"
+        ? t("jektParts.deliveryNotChecked", { tier })
+        : t("jektParts.delivery", { tier, trust });
+}
+
 /** The card's state for a notice: a proven sender, an expired signature, or a sender nothing proved. */
 export type TrustState = "proven" | "expired" | "unproven";
 
@@ -41,6 +55,7 @@ export function trustState(trust: string, sig: OriginSig | undefined): TrustStat
 
 /** The Needs-you card's line: how far the sender was proven. */
 export function trustLine(trust: string, sig: OriginSig | undefined): string {
+    if (trust === "not-checked") return t("jektParts.notChecked");
     switch (trustState(trust, sig)) {
         case "expired":
             return `Signature expired (arrived late), trust: ${trust}`;

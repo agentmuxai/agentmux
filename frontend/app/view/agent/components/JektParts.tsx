@@ -12,7 +12,7 @@ import { Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import type { JektMessageNode } from "../../../agent-model/types";
 import { JEKT_DELIVERY_ICONS, JEKT_TIER_ICONS } from "../../../agent-model/types";
-import { SIG_EXPIRED_TEXT, unproven } from "./jekt-trust-wording";
+import { deliveryDetail, SIG_EXPIRED_TEXT, trustDetail, unproven } from "./jekt-trust-wording";
 
 export function formatTimestamp(ts: number): string {
     return new Date(ts).toLocaleString();
@@ -37,11 +37,7 @@ export function JektTags(props: { node: JektMessageNode }): JSX.Element {
             </Tag>
             <Tag
                 tone={unproven(props.node.trust) && props.node.sig !== "expired" ? "warn" : "neutral"}
-                detail={
-                    props.node.sig === "expired"
-                        ? t("jektParts.deliveryExpired", { tier: props.node.deliveryTier, trust: props.node.trust, sig: SIG_EXPIRED_TEXT })
-                        : t("jektParts.delivery", { tier: props.node.deliveryTier, trust: props.node.trust })
-                }
+                detail={deliveryDetail(props.node)}
             >
                 {JEKT_DELIVERY_ICONS[props.node.deliveryTier]} {props.node.deliveryTier}
             </Tag>
@@ -56,7 +52,7 @@ export function JektMeta(props: { node: JektMessageNode }): JSX.Element {
             <span class="agent-origin-meta-item">{t("jektParts.from", { from: props.node.from })}</span>
             <span class="agent-origin-meta-item">{t("jektParts.to", { to: props.node.to })}</span>
             <span class="agent-origin-meta-item">{t("jektParts.msgId", { id: props.node.msgId || "—" })}</span>
-            <span class="agent-origin-meta-item">{t("jektParts.trust", { trust: props.node.trust })}</span>
+            <span class="agent-origin-meta-item">{trustDetail(props.node.trust)}</span>
             <Show when={props.node.sig === "expired"}>
                 <span class="agent-origin-meta-item">{t("jektParts.signature", { sig: SIG_EXPIRED_TEXT })}</span>
             </Show>
