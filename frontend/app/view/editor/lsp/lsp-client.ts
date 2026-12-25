@@ -56,7 +56,9 @@ const openDocuments = new Map<string, { panes: number; version: number; reported
 export const resetOpenDocumentsForTests = (): void => openDocuments.clear();
 
 export class LspClient {
-    private nextRequestId = 1;
+    // Every client of a shared server hears every answer, so their request ids must not meet: each counts from a
+    // place of its own, below 2^31 as the protocol's integer is 32-bit.
+    private nextRequestId = 1 + Math.floor(Math.random() * 0x7fff0000);
     private serverId: string | null = null;
     private workspaceRoot: string | null = null;
     private state: LspState = { kind: "starting" };
@@ -326,6 +328,11 @@ export class LspClient {
             if (envelope.server_id !== this.serverId) return;
             // srv forwards the server's JSON-RPC message as it came.
             const msg = envelope.message as LspMessageEnvelope["message"];
+            // A message with a method is the server's own (a notification, or a request of it), never an answer.
+            if ("method" in msg) {
+                this.handleNotification(msg.method, msg.params);
+                return;
+            }
             if ("id" in msg && typeof msg.id === "number") {
                 // Response to one of our requests
                 const resolver = this.pending.get(msg.id);
@@ -333,11 +340,6 @@ export class LspClient {
                     this.pending.delete(msg.id);
                     resolver(msg as LspResponse);
                 }
-                return;
-            }
-            if ("method" in msg) {
-                // Server-pushed notification
-                this.handleNotification(msg.method, msg.params);
             }
         });
     }

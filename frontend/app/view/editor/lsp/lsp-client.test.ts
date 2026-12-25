@@ -395,6 +395,57 @@ describe("diagnostics for a Windows file", () => {
     });
 });
 
+describe("answers on a server two clients share", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+    });
+
+    /** A server that answers nothing by itself; the ids of the `initialize` requests sent to it. */
+    function aSilentServer(): number[] {
+        const asked: number[] = [];
+        start.mockResolvedValue({ server_id: "srv-1", workspace_root: "/proj" });
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") asked.push(req.message.id!);
+        });
+        return asked;
+    }
+
+    async function twoStarting() {
+        const clients = [new LspClient("typescript", "/proj/src/a.ts"), new LspClient("typescript", "/proj/src/a.ts")];
+        clients.forEach((c) => void c.start());
+        await settle();
+        return clients;
+    }
+
+    const answer = (id: number) => hear({ server_id: "srv-1", message: { jsonrpc: "2.0", id, result: { capabilities: {} } } });
+
+    it("settles only the client that asked", async () => {
+        const asked = aSilentServer();
+        const [first, second] = await twoStarting();
+        expect(new Set(asked).size).toBe(2);
+        for (const id of asked) expect(id).toBeGreaterThan(0);
+        for (const id of asked) expect(id).toBeLessThan(2 ** 31);
+        answer(asked[0]);
+        await settle();
+        expect(first.getState().kind).toBe("ready");
+        expect(second.getState().kind).toBe("initializing");
+    });
+
+    it("does not take a request of the server's own for an answer", async () => {
+        const asked = aSilentServer();
+        const [first] = await twoStarting();
+        hear({ server_id: "srv-1", message: { jsonrpc: "2.0", id: asked[0], method: "workspace/configuration", params: {} } });
+        await settle();
+        expect(first.getState().kind).toBe("initializing");
+        answer(asked[0]);
+        await settle();
+        expect(first.getState().kind).toBe("ready");
+    });
+});
+
 describe("one file open in two panes of one server", () => {
     beforeEach(() => {
         start.mockReset();
