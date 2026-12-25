@@ -9,7 +9,7 @@
 //!
 //! Functions take a `&Connection` so the whole layer is tested against in-memory stores of fake machines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,35 @@ pub(crate) const SCHEMA: &str = "
         PRIMARY KEY (collection, record)
     );
     CREATE TABLE IF NOT EXISTS db_sync_recheck (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_waiting (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_waiting_for (
+        collection TEXT NOT NULL,
+        target     TEXT NOT NULL,
+        signer     TEXT NOT NULL,
+        at         INTEGER NOT NULL,
+        beside     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (collection, target, signer)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_lost_held (
+        collection TEXT NOT NULL,
+        entry      TEXT NOT NULL,
+        target     TEXT NOT NULL,
+        signer     TEXT NOT NULL,
+        epoch      INTEGER NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (collection, entry, target)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_aside (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
         seq        INTEGER NOT NULL,
@@ -160,6 +189,7 @@ pub struct Signer<'a> {
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(super::floor::SCHEMA)?;
+    conn.execute_batch(super::away::SCHEMA)?;
     conn.execute_batch(super::lock::SCHEMA)?;
     conn.execute_batch(super::chain_store::SCHEMA)?;
     conn.execute_batch(super::declined::SCHEMA)?;
@@ -227,7 +257,8 @@ pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vect
 }
 
 /// Whether each row of the collection counts: it is at the collection's epoch, or within the end its origin had at its
-/// own epoch. (A row at any other epoch is void: kept so its origin's sequence is unbroken, and changing nothing.)
+/// own epoch, and it was not set aside for its date (`aside`). (A row that does not count is kept so its origin's sequence
+/// is unbroken, and changes nothing.)
 fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u64), bool>> {
     let mut stmt = conn.prepare(
         "SELECT l.origin, l.seq, (l.epoch = (SELECT epoch FROM db_sync_collections WHERE id = ?1)
@@ -236,7 +267,11 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
          FROM db_sync_log l WHERE l.collection = ?1",
     )?;
     let rows = stmt.query_map(params![id], |r| Ok(((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64), r.get::<_, bool>(2)?)))?;
-    rows.collect()
+    let mut out: BTreeMap<(String, u64), bool> = rows.collect::<Result<_, _>>()?;
+    for row in super::aside::all(conn, id)? {
+        out.insert(row, false);
+    }
+    Ok(out)
 }
 
 /// Settles the records that a change of the epoch ends moved rows in or out of ([`reset_epochs`] notes them): a write
@@ -246,6 +281,13 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
 /// epoch, which supersedes it). Answers how many records' state moved.
 pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
+    let moved = settle_noted(&tx, collection, me, adapter)?;
+    tx.commit()?;
+    Ok(moved)
+}
+
+/// [`recheck`] inside the caller's transaction.
+fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let records: Vec<String> = {
         let mut stmt = tx.prepare(
             "SELECT DISTINCT l.record FROM db_sync_recheck r
@@ -255,7 +297,8 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         let rows = stmt.query_map(params![collection], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    let standing = standing(&tx, collection)?;
+    let standing = standing(tx, collection)?;
+    let set_aside = super::aside::all(tx, collection)?;
     let mut moved = 0;
     for record in records {
         let mut counted: Vec<Record> = {
@@ -263,7 +306,10 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
             let rows = stmt.query_map(params![collection, record], record_of)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        counted.retain(|r| r.header.origin == me || standing.get(&(r.header.origin.clone(), r.header.seq)).copied().unwrap_or(false));
+        counted.retain(|r| {
+            let row = (r.header.origin.clone(), r.header.seq);
+            !set_aside.contains(&row) && (r.header.origin == me || standing.get(&row).copied().unwrap_or(false))
+        });
         counted.sort_by(|a, b| a.header.version.cmp(&b.header.version));
         let mut state: Option<&Header> = None;
         for r in &counted {
@@ -272,11 +318,11 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
                 Merge::KeptLocal | Merge::Conflict { current: Side::Local } => {}
             }
         }
-        let was = current(&tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
+        let was = current(tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
         if was != state.map(|h| (h.origin.clone(), h.seq)) {
             moved += 1;
             match state {
-                Some(h) => point_state(&tx, h)?,
+                Some(h) => point_state(tx, h)?,
                 None => {
                     tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
                 }
@@ -284,13 +330,12 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         }
     }
     tx.execute("DELETE FROM db_sync_recheck WHERE collection = ?1", params![collection])?;
-    tx.commit()?;
     Ok(moved)
 }
 
 /// The last sequence its origin had written at the epoch `h` is at, as the membership change that ended the epoch
 /// named it; none if that epoch ended without the origin being a remaining member.
-fn epoch_end(conn: &Connection, h: &Header) -> rusqlite::Result<Option<i64>> {
+pub(super) fn epoch_end(conn: &Connection, h: &Header) -> rusqlite::Result<Option<i64>> {
     conn.query_row(
         "SELECT last_seq FROM db_sync_epoch_cut WHERE collection = ?1 AND epoch = ?2 AND origin = ?3",
         params![h.collection, h.epoch, h.origin],
@@ -527,7 +572,7 @@ pub fn rewound(me: &str, mine: &Vector, theirs: &Vector) -> bool {
     theirs.get(me).copied().unwrap_or(0) > mine.get(me).copied().unwrap_or(0)
 }
 
-fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
+pub(super) fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
     let h = &rec.header;
     let base = h.base.as_ref();
     conn.execute(
@@ -543,7 +588,7 @@ fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+pub(super) fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO db_sync_state (collection, record, origin, seq) VALUES (?1, ?2, ?3, ?4)",
         params![h.collection, h.record, h.origin, h.seq as i64],
@@ -589,10 +634,11 @@ pub fn live_elsewhere(conn: &Connection, collection: &str, record: &str) -> rusq
     Ok(n > 0)
 }
 
-/// The highest version this store holds in a collection, from any origin.
-fn max_version(conn: &Connection, collection: &str) -> rusqlite::Result<Option<Version>> {
+/// The highest version this store holds in a collection, from any origin, leaving out what was set aside for its date.
+pub(super) fn max_version(conn: &Connection, collection: &str) -> rusqlite::Result<Option<Version>> {
     conn.query_row(
-        "SELECT wall_ms, counter, machine FROM db_sync_log WHERE collection = ?1
+        "SELECT wall_ms, counter, machine FROM db_sync_log l WHERE collection = ?1
+         AND NOT EXISTS (SELECT 1 FROM db_sync_aside a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)
          ORDER BY wall_ms DESC, counter DESC, machine DESC LIMIT 1",
         params![collection],
         |r| Ok(Version { wall_ms: r.get(0)?, counter: r.get(1)?, machine: r.get(2)? }),
@@ -683,6 +729,9 @@ pub fn append_local_after(
     let tx = conn.unchecked_transaction()?;
     insert_log(&tx, &rec)?;
     point_state(&tx, &rec.header)?;
+    // Lower than one this machine signed before only after a clock put back; what that was the state of is settled by the next round.
+    super::aside::supersede(&tx, &rec.header)?;
+    super::reseal::hold_if_waiting(&tx, &rec.header)?;
     tx.commit()?;
     Ok(rec)
 }
@@ -752,12 +801,14 @@ pub fn apply_remote_floored(
         // machine's clock (its next writes would be refused as ahead by the others).
         clock.clone().observe(&h.version, now_ms).map_err(Refused::Skew)?;
         let tx = conn.unchecked_transaction()?;
+        give_up_earlier(&tx, h, clock, now_ms, adapter)?;
         insert_log(&tx, rec)?;
         tx.commit()?;
         return Ok(Outcome::Void);
     }
     clock.observe(&h.version, now_ms).map_err(Refused::Skew)?;
     let tx = conn.unchecked_transaction()?;
+    give_up_earlier(&tx, h, clock, now_ms, adapter)?;
     insert_log(&tx, rec)?;
     let local = current(&tx, &h.collection, &h.record)?.map(|r| r.header);
     let merge = adapter.merge(local.as_ref(), h);
@@ -770,6 +821,27 @@ pub fn apply_remote_floored(
         Merge::KeptLocal => Outcome::KeptLocal,
         Merge::Conflict { .. } => Outcome::Conflict,
     })
+}
+
+/// Before the record headed `h` is taken in: sets aside what it shows was dated wrong (`aside::supersede`) and settles what
+/// those were the state of.
+fn give_up_earlier(tx: &Connection, h: &Header, clock: &mut Clock, now_ms: i64, adapter: &dyn Adapter) -> rusqlite::Result<()> {
+    if super::aside::supersede(tx, h)? > 0 {
+        settle_noted(tx, &h.collection, clock.machine(), adapter)?;
+        // The clock may have taken in a date that no longer counts.
+        clock.settle(now_ms);
+    }
+    Ok(())
+}
+
+/// Takes a record in set aside (`aside::apply_in_batch`): kept, and changes nothing but what it sets aside itself.
+pub(super) fn keep_aside(conn: &Connection, rec: &Record, clock: &mut Clock, now_ms: i64, adapter: &dyn Adapter) -> rusqlite::Result<()> {
+    let h = &rec.header;
+    let tx = conn.unchecked_transaction()?;
+    give_up_earlier(&tx, h, clock, now_ms, adapter)?;
+    insert_log(&tx, rec)?;
+    tx.execute("INSERT OR IGNORE INTO db_sync_aside (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+    tx.commit()
 }
 
 /// Whether `origin` has as many void records in the collection as it may, or this one of `size` bytes would take it over the bytes it may.
@@ -791,24 +863,27 @@ fn void_is_full(conn: &Connection, collection: &str, origin: &str, size: i64) ->
 pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize) -> rusqlite::Result<Vec<Record>> {
     let mut origins = conn.prepare("SELECT DISTINCT origin FROM db_sync_log WHERE collection = ?1 ORDER BY origin")?;
     let names: Vec<String> = origins.query_map(params![collection], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    let mut out = Vec::new();
+    let mut queues: Vec<VecDeque<Record>> = Vec::new();
     for origin in names {
         let after = vector.get(&origin).copied().unwrap_or(0) as i64;
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq > ?3
              AND (epoch = (SELECT epoch FROM db_sync_collections WHERE id = ?1)
                   OR EXISTS (SELECT 1 FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = ?2 AND c.epoch = db_sync_log.epoch))
+             AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = ?1 AND w.origin = ?2 AND w.seq = db_sync_log.seq)
              ORDER BY seq LIMIT ?4"
         ))?;
         let rows = stmt.query_map(params![collection, origin, after, limit as i64], record_of)?;
-        for r in rows {
-            out.push(r?);
-        }
+        queues.push(rows.collect::<Result<_, _>>()?);
     }
-    // Oldest version first, so a record arrives after the ones it replaced (an origin's own versions rise with its
-    // sequence, so each origin's records still come in sequence, and a cut at `limit` keeps a prefix of each).
-    out.sort_by(|a, b| a.header.version.cmp(&b.header.version));
-    out.truncate(limit);
+    // Oldest version first, so a record arrives after the ones it replaced, and each origin's own in sequence, so a cut at
+    // `limit` keeps a prefix of each. An origin's versions rise with its sequence except where its clock was put back.
+    let mut out = Vec::new();
+    while out.len() < limit {
+        let next = queues.iter_mut().filter(|q| !q.is_empty()).min_by(|a, b| a[0].header.version.cmp(&b[0].header.version));
+        let Some(queue) = next else { break };
+        out.extend(queue.pop_front());
+    }
     Ok(out)
 }
 
@@ -834,11 +909,25 @@ pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Res
     conn.query_row(
         "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
                 l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
-         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0
+           AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq)
+         ORDER BY l.seq LIMIT 1",
         params![collection, epoch],
         record_of,
     )
     .optional()
+}
+
+/// The rows of the collection written at any of `epochs`, each origin's in its own sequence.
+pub(super) fn at_epochs(conn: &Connection, collection: &str, epochs: &[u32]) -> rusqlite::Result<Vec<Record>> {
+    let mut stmt = conn.prepare(&format!("SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND epoch = ?2 ORDER BY origin, seq"))?;
+    let mut out = Vec::new();
+    for epoch in epochs.iter().collect::<std::collections::BTreeSet<_>>() {
+        for row in stmt.query_map(params![collection, epoch], record_of)? {
+            out.push(row?);
+        }
+    }
+    Ok(out)
 }
 
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still
@@ -850,6 +939,7 @@ pub fn cut_off(conn: &Connection, collection: &str, origin: &str) -> rusqlite::R
          FROM db_sync_state s JOIN db_sync_log l ON l.collection = s.collection AND l.origin = s.origin AND l.seq = s.seq
          WHERE s.collection = ?1 AND l.origin = ?2 AND l.epoch < (SELECT epoch FROM db_sync_collections WHERE id = ?1)
            AND l.seq > COALESCE((SELECT last_seq FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = ?2 AND c.epoch = l.epoch), l.seq)
+           AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq)
          ORDER BY l.seq",
     )?;
     let rows = stmt.query_map(params![collection, origin], record_of)?;
