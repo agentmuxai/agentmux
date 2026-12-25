@@ -170,15 +170,67 @@ line for the agent. **Told:** only the text above; AgentMux cannot see it.
 A reminder costs no extra turn, goes to the agent and never to the person, and is given once per task or target, not on
 every call. **A reminder never names a role nobody holds:** it names the agents there are, or is not given. This spec adds **no new refusals** and no "only the person may" gates.
 
-## 6. Editing the rules
+## 6. Two layers: AgentMux rules and workspace rules
 
-Each part of section 3 is a built-in instruction entry, one for the common part and one per role, shown in Global Memory
-like the other operator instructions.
+Every line AgentMux ships is in one of two layers.
 
-- **Your additions.** Each part has its own box for the person's (or their foreman's) extra lines, added after the
-  built-in text. Built-in text keeps updating with releases. This is the way the screen offers.
-- **Replacing a part.** Editing the built-in text works as it does for operator instructions today: the edit is kept and
-  releases no longer change it. Such a part is marked "newer text available", with **Use the new text**.
+- **AgentMux rules** are the same in every install: who is speaking and how far a message is trusted, never presenting
+  words as the operator's, secrets, what a role is and whom it answers to, and how the app itself works. Nobody can
+  edit, replace, turn off or delete them, neither a person nor an agent. They change only with a release. Everyone can
+  read them.
+- **Workspace rules** are the person's, and their agents'. They are softer: they add to and refine the AgentMux rules,
+  and where one contradicts an AgentMux rule, the AgentMux rule holds.
+
+The test for which layer: would it be right in every install, whatever the person's project or taste? A habit (a spec
+before building, how a report reads, how much a leader builds) fails it, and ships as a workspace default.
+
+### 6.1 The order, said once at the top of an agent's startup text
+
+1. AgentMux rules.
+2. What the operator tells the agent directly.
+3. Workspace rules.
+4. The repository's own instruction files (`CLAUDE.md`, `AGENTS.md` and the like), for work in that repository.
+
+A workspace rule may make an AgentMux rule stricter, never looser. A repository's files say how work is done in that
+repository (build, style, tests) and hold there where no workspace rule sets a limit: a cloned repository is often
+someone else's text, and must not outrank the person's own limits on money, privacy or what to ask first.
+
+Personal Memory is the agent's own notes. It informs; it overrides nothing above.
+
+### 6.2 AgentMux rules
+
+They are composed from the app itself, never from a stored entry. So nothing written to the store can change what an
+agent is given: not the Memory screen, a MuxAPI call, an import, a dream, fleet sync, a pack, or an older AgentMux
+sharing the store. Calls that would write, revert or delete a built-in entry are refused. Each of those routes has a
+test that tries, and finds the composed text unchanged. Memory shows the rules read-only.
+
+An older AgentMux sharing the store still composes from its stored entries, as it did before.
+
+### 6.3 Workspace rules
+
+- **Global Memory entries**, as today.
+- **Defaults**: the habits AgentMux suggests, one text for everyone and one for each role. The person or an agent may
+  add to one, rewrite it or empty it. A rewritten default is kept, is marked when AgentMux ships a newer one, and can be
+  taken again with **Use the new text**.
+- What an agent wrote carries its name, so it is never read as the operator's words.
+
+### 6.4 Edits already made to built-in instructions
+
+Nothing is lost. For each built-in entry a person or agent has edited, the lines that differ from the text AgentMux
+last wrote go into a workspace rule named after the entry, and the whole edited text stays in the entry's history. A
+built-in line they had removed comes back, and the new workspace rule says which.
+
+### 6.5 What is held and what is only told
+
+**Held:** the text of the AgentMux rules, and that every agent is given it. The refusals in section 5 stay as they are.
+**Told:** that AgentMux rules win is a sentence a model reads; nothing makes it obey. An agent can edit the copy of its
+startup file on disk until AgentMux writes it again.
+
+### 6.6 Length
+
+Splitting the text into two layers must not make startup longer. The order replaces today's opening paragraph, and
+the sentence each built-in entry opens with is said once. A test holds an agent with no seat to no more text than
+before.
 
 ## 7. One agent and no crew
 
@@ -219,7 +271,8 @@ machine. Pass or fail each; it ships when all pass and none that passed before n
    another system's lines out of the built-in instructions.
 2. The note on a seat change, and the re-send after compaction.
 3. The reminders in tool answers, one test each, including that nothing is said without a seat.
-4. The additions boxes and the "newer text" mark. Visual change: macOS and Linux look checks.
+4. The two layers (section 6): the AgentMux rules composed from the app and refused to every write, the workspace
+   defaults with their screen, and earlier edits moved. Visual change: macOS and Linux look checks.
 
 ## 11. Decided
 
@@ -229,7 +282,7 @@ machine. Pass or fail each; it ships when all pass and none that passed before n
 | D2 | May a leader build? | Only when handing over costs more, or no one answers to it |
 | D3 | Spec first for every change? | No: for more than a quick fix |
 | D4 | Reminders only, no new refusals? | Yes |
-| D5 | Editing: additions, with replacing still possible? | Yes |
+| D5 | Editing | Two layers: AgentMux rules cannot be edited; workspace rules can (section 6) |
 | D6 | Nothing added while no agent has a seat? | Yes |
 | D7 | Who approves a spec? | The lead reads it. A new feature goes on to the operator through the foreman; a fix needs only the lead |
 
