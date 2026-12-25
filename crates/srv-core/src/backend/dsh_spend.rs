@@ -8,12 +8,13 @@
 //! `assistant/message` record with the call's own `usage`: uncached input, output, cache-read and cache-write tokens, and
 //! the model that answered. That log is `<DSH_HOME>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`, one zstd
 //! stream of JSON lines whose first record (`type: "session"`) names the working folder. An agent's day is every call
-//! logged today in the sessions that ran in the agent's working folder, priced with DeepSeek's published rates.
+//! logged today in its own sessions that ran in its working folder, priced with DeepSeek's published rates. Where no other
+//! agent on the harness runs in that folder, a session nobody is recorded for is its own too ([`Sessions`]).
 //!
 //! The figure is read, never added to: reading the same log twice gives the same day, so a restart or a re-read counts
 //! nothing twice. Only the numbers are read; the conversation in a log is neither kept nor shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -141,6 +142,30 @@ pub fn same_folder(a: &str, b: &str) -> bool {
     !a.is_empty() && norm(a) == norm(b)
 }
 
+/// Which of the session logs in a folder are one agent's. The default, for an agent alone in its folder with nothing
+/// recorded, is all of them.
+#[derive(Debug, Default)]
+pub struct Sessions {
+    /// The session ids recorded as this agent's.
+    pub own: HashSet<String>,
+    /// The ones recorded as other agents'.
+    pub others: HashSet<String>,
+    /// Another agent on the harness runs in this folder, so a session nobody is recorded for is no one's.
+    pub shared_folder: bool,
+}
+
+impl Sessions {
+    fn counts(&self, log: &Path) -> bool {
+        let id = session_of(log);
+        self.own.contains(&id) || (!self.shared_folder && !self.others.contains(&id))
+    }
+}
+
+/// The session a log is of, which its folder names: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
+fn session_of(log: &Path) -> String {
+    log.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`: those not read yet today
 /// first, then the newest first. One never read is missing all of its spend, one that grew only its latest calls, so a
 /// log that keeps growing does not use a read's whole total before the others have had a turn.
@@ -263,15 +288,20 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64, left: &mut
 /// What the agent whose working folder is `cwd` has used today: every call of every session log under `dsh_home` that ran
 /// in that folder.
 pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
-    today_within(dsh_home, cwd, now_ms, MAX_READ)
+    today_of(dsh_home, cwd, now_ms, &Sessions::default())
 }
 
-/// [`today`], unpacking no more than `left` bytes of logs.
-fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64) -> Spend {
+/// [`today`], of the logs that are the agent's by `sessions`.
+pub fn today_of(dsh_home: &Path, cwd: &str, now_ms: i64, sessions: &Sessions) -> Spend {
+    today_within(dsh_home, cwd, now_ms, MAX_READ, sessions)
+}
+
+/// [`today_of`], unpacking no more than `left` bytes of logs.
+fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64, sessions: &Sessions) -> Spend {
     let mut sum = Spend::default();
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
         let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(&path) {
             continue;
         }
         add(&mut sum, &spend);
@@ -312,8 +342,7 @@ fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
 
 /// Appends the calls of the log at `path` made on `day` that were not handed out before.
 fn gained(path: &Path, calls: &[Call], day: i64, found: &mut Vec<FoundCall>) {
-    // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
-    let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let session = session_of(path);
     let from = {
         let mut handed = handed_out().lock().unwrap();
         let from = handed.get(path).copied().unwrap_or(0).min(calls.len());
@@ -330,12 +359,17 @@ fn gained(path: &Path, calls: &[Call], day: i64, found: &mut Vec<FoundCall>) {
 /// the log, which only grows, so a restart (which forgets what was handed out) counts nothing twice: the ledger keeps each
 /// id it counted. Earlier days are not read: the tally starts the day the reader does.
 pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
+    found_today_of(dsh_home, cwd, now_ms, &Sessions::default())
+}
+
+/// [`found_today`], of the logs that are the agent's by `sessions`.
+pub fn found_today_of(dsh_home: &Path, cwd: &str, now_ms: i64, sessions: &Sessions) -> Vec<FoundCall> {
     let day = now_ms.div_euclid(DAY_MS);
     let mut found = Vec::new();
     let mut left = MAX_READ;
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
         let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
+        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) || !sessions.counts(&path) {
             continue;
         }
         gained(&path, &calls, day, &mut found);
