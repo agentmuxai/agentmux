@@ -10,7 +10,7 @@ export type CommandAgentSetSeatData = {
 /**
  * The agent's uid (`AgentDefinition.id`).
  */
-agent_id: string, seat: SeatInput | null,
+agent_id: string, seat: SeatInput | null, 
 /**
  * With a `foreman` seat: the present foreman becomes a leader in the same save, instead of the change being refused.
  */
