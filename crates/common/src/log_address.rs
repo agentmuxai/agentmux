@@ -138,7 +138,9 @@ fn trim_one(word: &str) -> String {
     let opened = word.len() - word.trim_start_matches(OPEN).len();
     // An address written without `://` may carry another one in its query: it starts where it does, not at that one.
     let head = &word[..word.find(['?', '#']).unwrap_or(word.len())];
-    let own = (!head.contains("://")).then(|| web_start(head).or_else(|| holds_password(&head[opened.min(head.len())..]).then_some(opened))).flatten();
+    let bare = &head[opened.min(head.len())..];
+    let written_bare = || holds_password(bare) || (head.len() < word.len() && host_and_path(bare));
+    let own = (!head.contains("://")).then(|| web_start(head).or_else(|| written_bare().then_some(opened))).flatten();
     let start = match own.map_or_else(|| word.find("://"), |_| None) {
         // Back over the scheme, so that `page=https://…` keeps its `page=`.
         Some(i) => word[..i]
@@ -179,9 +181,13 @@ fn looks_like_an_address(word: &str) -> bool {
     if holds_password(word.trim_end_matches(CLOSE)) {
         return true;
     }
+    host_and_path(word) && word.contains(['?', '#'])
+}
+
+/// A dotted host and a path, written with no scheme (`example.com/a`).
+fn host_and_path(word: &str) -> bool {
     let Some((host, _)) = word.split_once('/') else { return false };
-    let dotted = host.split('.').count() > 1 && host.split('.').all(|label| label.starts_with(|c: char| c.is_alphanumeric()));
-    dotted && word.contains(['?', '#'])
+    host.split('.').count() > 1 && host.split('.').all(|label| label.starts_with(|c: char| c.is_alphanumeric()))
 }
 
 #[cfg(test)]
@@ -237,6 +243,8 @@ mod tests {
             ("page=https:u:s3cret@a.example/p?r=https://x.example", "page=https://a.example/p"),
             ("(u:s3cret@a.example/p?r=https://x.example/q?s3cret).", "(a.example/p)."),
             ("https:/a.example/p?r=https://u:s3cret@b.example", "https:/a.example/p"),
+            ("evil.test/?token=s3cret&r=https://x.example", "evil.test/"),
+            ("page?u=https://a.example/p?s3cret", "page?u=https://a.example/p"),
         ] {
             assert_eq!(trim_addresses(text), kept, "{text}");
         }
