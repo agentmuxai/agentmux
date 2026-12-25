@@ -196,6 +196,13 @@ fn ensure_controller(
     Ok(())
 }
 
+/// Record a started agent as wanted running and send its block to the open windows. The write alone
+/// reaches the store, not a pane, which went on saying the agent was stopped while it ran.
+fn want_running(state: &AppState, block_id: &str) {
+    set_desired(&state.mstore, block_id, DESIRED_RUNNING);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+}
+
 /// Bring the window to the pane that shows `block_id` in `tab_id`: `block.reveal` makes it its pane's
 /// visible member and tells its window to restore, un-magnify and focus it; where that finds no open
 /// window, its tab is made active and its pane focused here.
@@ -281,7 +288,7 @@ pub(super) async fn reuse_existing_pane(
     match found.tab_id {
         Some(shown_in) if !tab_id.is_empty() && shown_in == tab_id => {
             ensure_controller(state, agent, provider, &block_id, tab_id, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            want_running(state, &block_id);
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         // A layout import fills a placeholder; it does not move or start an agent that is somewhere else.
@@ -297,7 +304,7 @@ pub(super) async fn reuse_existing_pane(
         None => {
             if headless {
                 ensure_controller(state, agent, provider, &block_id, "", true)?;
-                set_desired(mstore, &block_id, DESIRED_RUNNING);
+                want_running(state, &block_id);
                 return Ok(Some(result(&block_id, "", &agent.provider)));
             }
             dispatch_all(state, Command::AttachBlock { block_id: block_id.clone(), dst_tab_id: tab_id.to_string(), dst_index: u32::MAX })
@@ -312,13 +319,13 @@ pub(super) async fn reuse_existing_pane(
                 tracing::warn!("agent.open: placing the attached pane failed: {e}");
             }
             ensure_controller(state, agent, provider, &block_id, tab_id, true)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            want_running(state, &block_id);
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         Some(shown_in) => {
             tracing::info!(agent = %agent.id, block_id = %block_id, tab_id = %shown_in, "agent.open: the agent already has a pane in another tab: reusing it");
             ensure_controller(state, agent, provider, &block_id, &shown_in, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            want_running(state, &block_id);
             if !headless && cmd.focus.unwrap_or(true) {
                 focus_shown(state, &shown_in, &block_id).await;
             }
