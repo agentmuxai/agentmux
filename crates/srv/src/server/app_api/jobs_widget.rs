@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `jobs.list`: what a sandboxed widget granted `jobs:read` reads about the user's jobs and drones
+//! `drones.list`: what a sandboxed widget granted `drones:read` reads about the user's drones and what is scheduled
 //! (docs/specs/SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §6.3, §6.4).
 //!
 //! It is the Jobs section's own list with each field named here, so one added to that list later does not reach a widget by
@@ -15,12 +15,12 @@ use super::jobs::{self, JobView};
 use crate::backend::storage::job_runs::reason;
 use crate::server::AppState;
 
-pub(in crate::server) const JOBS: &str = "jobs:read";
+pub(in crate::server) const DRONES: &str = "drones:read";
 
 pub(in crate::server) async fn list_for_widget(state: &AppState) -> Result<Value, String> {
     let list = jobs::list(state).await?;
     Ok(json!({
-        "jobs": list.jobs.iter().map(row).collect::<Vec<_>>(),
+        "drones": list.jobs.iter().map(row).collect::<Vec<_>>(),
         "allPaused": list.paused_all.is_some(),
         "allPausedSince": list.paused_all.as_ref().map(|p| p.set_at_ms),
     }))
@@ -47,6 +47,8 @@ fn why(recorded: &str) -> Option<&'static str> {
     })
 }
 
+/// Its name is one somebody gave it, never made from what it tells its agent: a schedule can't be saved without a name, and
+/// a trigger that has none is called after its drone (`drone_triggers::normalize`).
 fn row(j: &JobView) -> Value {
     let last = j.recent.first().map(|r| {
         json!({ "state": r.run.state, "failed": r.failed, "reason": why(&r.run.reason), "startedAt": r.run.started_at_ms, "endedAt": r.run.ended_at_ms })

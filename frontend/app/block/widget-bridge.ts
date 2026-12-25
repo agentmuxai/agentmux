@@ -181,7 +181,7 @@ export function permissionFor(method: string, params: Record<string, unknown>, p
     if (method === "agents.send") return "agents:send";
     if (method === "tasks.list") return "tasks:read";
     if (method.startsWith("waiting.")) return "waiting:read";
-    if (method === "jobs.list") return "jobs:read";
+    if (method === "drones.list") return "drones:read";
     if (method === "panes.open") {
         const own = pkg.panes.some((p) => p.view === params.view);
         return own ? null : "panes";
@@ -276,7 +276,7 @@ const SRV_METHODS: ReadonlySet<string> = new Set([
     "agents.details",
     "agents.send",
     "tasks.list",
-    "jobs.list",
+    "drones.list",
     "net.fetch",
 ]);
 

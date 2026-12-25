@@ -5,6 +5,7 @@ use super::*;
 use crate::backend::cron::test_job;
 use crate::backend::jobs::RunLedger;
 use crate::backend::storage::job_runs::{infra, state as run_state, JobRun};
+use crate::drone::types::{DroneDefinition, DroneTrigger};
 
 /// A state whose cron store and run ledger are its test store.
 fn state() -> AppState {
@@ -35,7 +36,7 @@ fn finished(state: &AppState, job_id: &str, how: &str, cost: Option<f64>) {
 }
 
 fn of<'a>(list: &'a Value, id: &str) -> &'a Value {
-    list["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap_or_else(|| panic!("{id} in {list}"))
+    list["drones"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap_or_else(|| panic!("{id} in {list}"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -67,6 +68,17 @@ async fn a_job_never_carries_its_brief_a_runs_answer_or_an_internal_id() {
     let mut keys: Vec<&str> = of(&list, "j").as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
     assert_eq!(keys, ["action", "agent", "caps", "cost", "failing", "id", "lastRun", "missed", "name", "nextRunAt", "owner", "source", "state", "trigger"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_with_no_name_is_called_after_its_drone_never_after_what_it_says() {
+    let state = state();
+    let unnamed = DroneTrigger { id: "t1".into(), kind: "cron".into(), cron: "0 9 * * *".into(), tz: "UTC".into(), ..Default::default() };
+    let drone = DroneDefinition { name: "Nightly".into(), description: "PRIVATE words".into(), triggers: Some(vec![unnamed]), ..Default::default() };
+    crate::server::drone_handlers::upsert_drone(&state, drone).unwrap();
+    let list = list_for_widget(&state).await.unwrap();
+    assert_eq!(of(&list, "t1")["name"], "Nightly on a schedule");
+    assert!(!list.to_string().contains("PRIVATE"), "{list}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

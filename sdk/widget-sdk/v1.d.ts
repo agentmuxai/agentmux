@@ -199,11 +199,11 @@ export interface WaitingInfo {
     count: number;
 }
 
-/** A scheduled job or a drone, as `jobs:read` shows it: not its brief, nor what a run answered. */
-export interface JobInfo {
+/** A drone, or a schedule of one, as `drones:read` shows it: not what it tells its agent, nor what a run answered. */
+export interface DroneInfo {
     id: string;
     name: string;
-    /** `cloud`: an approved job that runs elsewhere and reports in. */
+    /** `cloud`: an approved drone that runs elsewhere and reports in. */
     source: "cron" | "drone" | "cloud";
     /** What a run does: messages an agent, files a task, starts a worker, runs a drone. */
     action: "message" | "task" | "spawn" | "drone" | "cloud";
@@ -212,7 +212,7 @@ export interface JobInfo {
     /** The agent it messages. */
     agent: string | null;
     trigger: { kind: "cron" | "every" | "once" | "manual"; cron: string | null; timezone: string | null; everySecs: number | null; onceAt: number | null };
-    /** `paused_all`: the user paused every job. `ended`: it reached its own limit. */
+    /** `paused_all`: the user paused every drone. `ended`: it reached its own limit. */
     state: "active" | "paused" | "paused_all" | "ended";
     nextRunAt: number | null;
     /** `null` when it never ran. */
@@ -354,9 +354,9 @@ export interface AgentMux {
          *  longer waits is `not_found`. */
         open(id: string): Promise<void>;
     };
-    jobs: {
-        /** Needs `jobs:read`, else `permission_denied`. */
-        list(): Promise<{ jobs: JobInfo[]; allPaused: boolean; allPausedSince: number | null }>;
+    drones: {
+        /** Needs `drones:read`, else `permission_denied`. */
+        list(): Promise<{ drones: DroneInfo[]; allPaused: boolean; allPausedSince: number | null }>;
     };
     tasks: {
         /** Needs `tasks:read`, else `permission_denied`. The Kanban's unfinished tasks and those finished in the last 7 days;

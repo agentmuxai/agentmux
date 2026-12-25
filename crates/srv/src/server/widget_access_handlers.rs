@@ -192,8 +192,8 @@ async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq)
             access::require(&pkg, "tasks:read")?;
             tasks(st).await
         }
-        "jobs.list" => {
-            access::require(&pkg, jobs_widget::JOBS)?;
+        "drones.list" => {
+            access::require(&pkg, jobs_widget::DRONES)?;
             jobs_widget::list_for_widget(st).await.map_err(AccessError::internal)
         }
         "agents.send" => {
@@ -414,7 +414,7 @@ mod tests {
             ("agents.details", json!({}), "agents:details"),
             ("agents.send", json!({ "agent": "a", "text": "t" }), "agents:send"),
             ("tasks.list", json!({}), "tasks:read"),
-            ("jobs.list", json!({}), "jobs:read"),
+            ("drones.list", json!({}), "drones:read"),
             ("net.fetch", json!({ "url": "https://api.github.com/user" }), "net:https://api.github.com"),
         ];
         for (method, params, permission) in cases {
