@@ -272,7 +272,11 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         match changes::unnamed(&state.identity_store, &space, uid.as_deref()) {
             Ok(changes::Unnamed::Of(user)) if !user.is_empty() => (username, filled) = (Zeroizing::new(user), true),
             Ok(found) => unclear = found == changes::Unnamed::Unclear,
-            Err(e) => tracing::warn!(error = %e, "[change] couldn't read the saved sign-ins"),
+            // Not being able to read them is not knowing whose it is.
+            Err(e) => {
+                unclear = true;
+                tracing::warn!(error = %e, "[change] couldn't read the saved sign-ins");
+            }
         }
     }
     // The same password sent again is the same change; after another one, what came of the last can't be told.

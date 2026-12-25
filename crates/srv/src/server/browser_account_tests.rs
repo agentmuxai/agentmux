@@ -762,6 +762,24 @@ async fn a_sign_up_that_was_sent_is_another_account_for_a_change() {
     change_form(&s, "sam@example.com", "the one that works");
     takes_unnamed(&s, "the new one");
     assert_eq!(accounts(&s), [pair("alex@example.com", &made), pair("sam@example.com", "the one that works")]);
+    // What is left to ask is the sign-up's own question: whether its password worked.
+    let strip = strip_of(&s);
+    let shown = (strip["update"].as_bool(), strip["saved"].as_bool(), strip["unconfirmed"].as_bool(), strip["user"].as_str());
+    assert_eq!(shown, (Some(false), Some(false), Some(true), Some("al***")), "{strip}");
+}
+
+/// The sign-ins can't be read while the change is looked at, and can again by the time the site answers.
+#[tokio::test]
+async fn a_change_with_no_user_name_keeps_nothing_when_the_sign_ins_cannot_be_read() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    change_form(&s, "sam@example.com", "another");
+    let rename = |from: &str, to: &str| s.state.identity_store.conn().lock().unwrap().execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}")).unwrap();
+    rename("db_vault_signin_vaults", "away");
+    person_sends(&s, "", "the new one");
+    rename("away", "db_vault_signin_vaults");
+    site_answers(&s, false, true);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works"), pair("sam@example.com", "another")]);
     assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
 }
 
