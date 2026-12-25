@@ -76,9 +76,17 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     Ok(())
 }
 
+/// What a stop that has not finished wrote down, and when.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Judged {
+    at: i64,
+    held: Vec<(String, String)>,
+}
+
 /// Each of `entries` that the other machines now in `collection` are known to have as it is here ([`only_here`] has the rest),
 /// with the hash it was judged by. The answer is written down before the sync state goes: a try that follows one which ended
-/// part-way finds nothing left to judge by, and reads it.
+/// part-way finds nothing left to judge by, and reads it. It says what the others had then, so it counts only for
+/// [`status::STALE_MS`]: taken up later, or with no time on it, every entry is kept.
 fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str, entries: &[(String, Option<String>)], now_ms: i64, maker_shares: bool) -> Result<Vec<(String, Option<String>)>, ShareError> {
     let forgotten = log::collection_epoch(conn, collection).map_err(db)?.is_none();
     let saved: Option<String> = conn
@@ -86,14 +94,15 @@ fn held_elsewhere(conn: &Connection, me: &str, vault_id: &str, collection: &str,
         .optional()
         .map_err(db)?;
     if let Some(saved) = saved.filter(|_| forgotten) {
-        let held: Vec<(String, String)> = serde_json::from_str(&saved).map_err(|e| ShareError::Layer(e.to_string()))?;
-        return Ok(held.into_iter().map(|(id, hash)| (id, Some(hash))).collect());
+        let fresh = serde_json::from_str::<Judged>(&saved).ok().filter(|j| (0..=status::STALE_MS).contains(&(now_ms - j.at)));
+        return Ok(fresh.map_or_else(Vec::new, |j| j.held.into_iter().map(|(id, hash)| (id, Some(hash))).collect()));
     }
     let only = only_here(conn, me, collection, entries, now_ms, maker_shares).map_err(db)?;
-    let held: Vec<(&String, &String)> = entries.iter().filter(|(id, _)| !only.contains(id)).filter_map(|(id, hash)| hash.as_ref().map(|h| (id, h))).collect();
-    let written = serde_json::to_string(&held).map_err(|e| ShareError::Layer(e.to_string()))?;
+    let held: Vec<(String, String)> = entries.iter().filter(|(id, _)| !only.contains(id)).filter_map(|(id, hash)| hash.as_ref().map(|h| (id.clone(), h.clone()))).collect();
+    let judged = Judged { at: now_ms, held };
+    let written = serde_json::to_string(&judged).map_err(|e| ShareError::Layer(e.to_string()))?;
     conn.execute("INSERT OR REPLACE INTO db_vault_stopping (vault_id, held) VALUES (?1, ?2)", params![vault_id, written]).map_err(db)?;
-    Ok(held.into_iter().map(|(id, hash)| (id.clone(), Some(hash.clone()))).collect())
+    Ok(judged.held.into_iter().map(|(id, hash)| (id, Some(hash))).collect())
 }
 
 /// Which of `entries` (id, the hash of what it holds now) of `collection` are not sure to be kept by a machine other than this

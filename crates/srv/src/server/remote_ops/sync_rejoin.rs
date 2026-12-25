@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 
-use super::sync_loop::{answer_of, seen_on_lan, tell_again_after, Mine, Peer, REASON};
+use super::sync_loop::{again_after, answer_of, called_back, seen_on_lan, Mine, Peer, REASON};
 use super::{fleet_sync, send, sync_ops};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
@@ -34,6 +34,7 @@ pub(super) struct Told {
     done: bool,
     retry_at: Option<Instant>,
     failures: u32,
+    tried_at: Option<Instant>,
 }
 
 /// What the loop keeps between looks for these two calls.
@@ -45,6 +46,18 @@ pub(super) struct Memory {
     asked: HashMap<(String, String), Instant>,
     /// The answers not taken that the pane has been told of, by collection and machine.
     not_taken: HashSet<(String, String)>,
+}
+
+impl Memory {
+    /// A removed computer that calls is told sooner: it is sharing again ([`super::sync_loop::heard`]).
+    pub(super) fn call_back(&mut self, calls: &[(String, Option<String>)]) {
+        for ((collection, machine, _), told) in self.told.iter_mut().filter(|(_, t)| !t.done) {
+            if let Some(at) = told.tried_at.and_then(|tried| called_back(calls, machine, collection, tried)) {
+                told.retry_at = told.retry_at.map(|retry| retry.min(at));
+                told.failures = 0;
+            }
+        }
+    }
 }
 
 /// Whether this install holds any collection at all: one that holds none never asks for the computer's sync lock, which another install of this
@@ -112,11 +125,12 @@ pub(super) async fn tell_removed(state: &AppState, memory: &mut Memory) {
         }
         if done.as_ref().is_some_and(|r| matches!(r.ended, Ended::Synced)) {
             tracing::info!(collection = %collection, peer = %peer.host, "sync: a machine this machine removed from a Vault was told it was removed");
-            memory.told.insert(key, Told { done: true, retry_at: None, failures: 0 });
+            memory.told.insert(key, Told { done: true, retry_at: None, failures: 0, tried_at: None });
         } else {
             let failures = failures.saturating_add(1);
             let stopped = done.as_ref().is_some_and(|r| matches!(r.ended, Ended::NotAMemberThere));
-            memory.told.insert(key, Told { done: false, retry_at: Some(Instant::now() + tell_again_after(failures, stopped)), failures });
+            let tried = Instant::now();
+            memory.told.insert(key, Told { done: false, retry_at: Some(tried + again_after(failures, stopped)), failures, tried_at: Some(tried) });
         }
     }
 }

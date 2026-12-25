@@ -6,7 +6,7 @@
 // Vault that arrived came from, and the card that tells the person a Vault arrived and that agents here cannot use it yet. Every
 // question is a panel inside the element that asked, never a window over the pane.
 
-import { createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 
 import { Button, ConfirmPanel, Field, Notice, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -140,7 +140,7 @@ function RemovedNotice(props: { vault: VaultInfo; done: MachineRemoved; onDone: 
                 </Button>
             }
         >
-            {t("vault.sharing.removedBody", { count: String(props.done.held.length) })}
+            {t("vault.sharing.removedBody", { count: props.done.held.length })}
             <Show when={labels().length > 0}>
                 <ul class="vault-machine-held">
                     <For each={labels()}>{(label) => <li>{label}</li>}</For>
@@ -153,16 +153,26 @@ function RemovedNotice(props: { vault: VaultInfo; done: MachineRemoved; onDone: 
     );
 }
 
+/** How often the line's "5 min ago" is counted again while it stays on screen. */
+const COUNT_EVERY_MS = 30_000;
+
 /** How this computer stands with the others, from the last rounds: in sync, behind, or the others not reached. */
 function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
+    const [tick, setTick] = createSignal(0);
+    const timer = setInterval(() => setTick((n) => n + 1), COUNT_EVERY_MS);
+    onCleanup(() => clearInterval(timer));
+    const ago = (at: number) => {
+        tick();
+        return formatWhen(at);
+    };
     return (
         <Show when={props.sharing.sync}>
             {(line) => (
                 <p class="vault-sync-line warden-manager-dim" data-state={line().state}>
-                    <Show when={line().state === "in_sync"}>{t("vault.sharing.syncInSync", { when: formatWhen(line().at) })}</Show>
+                    <Show when={line().state === "in_sync"}>{t("vault.sharing.syncInSync", { when: ago(line().at) })}</Show>
                     <Show when={line().state === "behind"}>{t("vault.sharing.syncBehind", { count: line().behind })}</Show>
                     <Show when={line().state === "unsent"}>{t("vault.sharing.syncUnsent", { count: line().behind })}</Show>
-                    <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: formatWhen(line().at) })}</Show>
+                    <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: ago(line().at) })}</Show>
                     <Show when={line().state === "no_agent"}>{t("vault.sharing.syncNoAgent")}</Show>
                     <Show when={line().state === "no_key"}>{t("vault.sharing.syncNoKey")}</Show>
                     <Show when={line().state === "clock"}>{t("vault.sharing.syncClock")}</Show>
@@ -174,6 +184,7 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "paused"}>{t("vault.sharing.syncPaused")}</Show>
                     <Show when={line().state === "holding"}>{t("vault.sharing.syncHolding")}</Show>
                     <Show when={line().state === "not_reached"}>{t("vault.sharing.syncNotReached", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
+                    <Show when={line().state === "not_listed"}>{t("vault.sharing.syncNotListed", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
                     <Show when={line().state === "peer_review"}>{t("vault.sharing.syncPeerReview", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
                     <Show when={line().state === "new_key"}>
                         {t("vault.sharing.syncNewKey", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}

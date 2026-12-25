@@ -258,9 +258,10 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             return Err(Ended::Distrusted("a membership answer over the cap".into()));
         }
         out.entries_given += taken_count(&ans.taken);
-        let (took, aside, now, removed, unsound) = lent(s, |ctx| {
+        let (took, grew, aside, now, removed, unsound) = lent(s, |ctx| {
             let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
             let before = chain.beside();
+            let long = chain.entries.len();
             let mut taken: Vec<Result<Taken, MemberError>> = Vec::new();
             let mut unsound = None;
             let mut lost = Vec::new();
@@ -290,10 +291,11 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 taken.push(t);
             }
             let aside = newly_aside(&before, chain);
+            let grew = chain.entries.len() > long;
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
             let removed = if is_member(ctx, collection) { None } else { Some(removed_by(&ctx.chains[collection].entries, ctx.me.id).unwrap_or_default()) };
-            Ok((taken_count(&taken), aside, ctx.chains[collection].entries.len() as u64, removed, unsound))
+            Ok((taken_count(&taken), grew, aside, ctx.chains[collection].entries.len() as u64, removed, unsound))
         })??;
         out.entries_taken += took;
         out.set_aside |= aside;
@@ -303,8 +305,9 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
         if let Some(by) = removed {
             return Err(Ended::Removed { by });
         }
-        // Another ask only when the peer has more of its chain than it sent and this machine advanced.
-        if ans.entries.is_empty() || now >= ans.n {
+        // Another ask only when the peer has more of its chain than it sent and this machine advanced: two that disagree
+        // send each other entries that change nothing, and asking again would bring the same ones.
+        if ans.entries.is_empty() || now >= ans.n || !(grew || took > 0) {
             break;
         }
         peer_n = peer_n.max(now.min(ans.n));

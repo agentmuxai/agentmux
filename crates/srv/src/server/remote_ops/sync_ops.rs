@@ -189,9 +189,13 @@ where
     let collection = params.get("collection").and_then(Value::as_str).map(str::to_string);
     let (req, wan, proven, machine) = prelude::<Req>(state, caller, op, params).await?;
     let stores = stores(state);
+    let (theirs, who, about) = (proven.proves(), machine.clone(), collection.clone());
     let answer = tokio::task::spawn_blocking(move || exec(&store_for(&stores, collection.as_deref()), &wan, &machine, proven, req, f))
         .await
         .map_err(|e| failed(format!("{op} did not finish: {e}")))??;
+    if theirs {
+        super::sync_loop::heard(&who, about.as_deref());
+    }
     serde_json::to_value(answer).map_err(failed)
 }
 
@@ -214,6 +218,7 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
     }
     let gate = vault_gate(state);
     let stores = stores(state);
+    let (theirs, who) = (proven.proves(), machine.clone());
     let answer = tokio::task::spawn_blocking(move || -> Result<HelloAns, RemoteRefusal> {
         let mut held = Vec::new();
         for (at, store) in stores.iter().enumerate() {
@@ -235,6 +240,11 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
     })
     .await
     .map_err(|e| failed(format!("sync.hello did not finish: {e}")))??;
+    if theirs {
+        for h in &answer.held {
+            super::sync_loop::heard(&who, Some(&h.collection));
+        }
+    }
     serde_json::to_value(answer).map_err(failed)
 }
 

@@ -152,14 +152,20 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
         .collect();
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return out };
     let mut names: BTreeMap<String, String> = BTreeMap::new();
+    // An answer names again a computer a removal already put out.
+    let mut gone: std::collections::BTreeSet<String> = Default::default();
     for entry in &chain.entries {
         match &entry.change {
             Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => {
+                gone.remove(&member.id);
                 names.insert(member.id.clone(), clean_label(&member.sealed_label));
             }
             other => {
                 let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.chars().take(8).collect());
                 for id in other.puts_out() {
+                    if !gone.insert(id.to_string()) {
+                        continue;
+                    }
                     out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
                 }
             }
@@ -242,9 +248,8 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
     if let Some(line) = unfinished_here(conn, collection, now_ms) {
         return Some(line);
     }
-    // "-" is the note that none of them is on the network.
     let listed = super::sharing_remove::machines(conn, collection);
-    Some(match status::line_among(collection, now_ms, |peer| peer == "-" || listed.iter().any(|m| m.id == peer))? {
+    Some(match status::line_among(collection, now_ms, |peer| listed.iter().any(|m| m.id == peer))? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
         Line::InSync { at_ms } => match sync_capture::not_applied(conn, collection) {
             0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
@@ -252,8 +257,12 @@ pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64
         },
         Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
+        Line::NotListed { peer, at_ms } => {
+            let name = listed.iter().find(|m| m.id == peer).map(|m| m.name.clone());
+            SyncLine { state: "not_listed".into(), behind: 0, at: at_ms, machine: name, stuck_id: None, stuck_name: None, stuck_gone: false }
+        }
         Line::PeerAsks { peer, at_ms } => {
-            let name = super::sharing_remove::machines(conn, collection).into_iter().find(|m| m.id == peer).map(|m| m.name);
+            let name = listed.iter().find(|m| m.id == peer).map(|m| m.name.clone());
             SyncLine { state: "peer_review".into(), behind: 0, at: at_ms, machine: name, stuck_id: None, stuck_name: None, stuck_gone: false }
         }
         Line::Unsent { by, at_ms } => SyncLine { state: "unsent".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },

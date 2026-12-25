@@ -27,6 +27,8 @@ pub enum Line {
     PeerAsks { peer: String, at_ms: i64 },
     /// No machine answered.
     Unreachable { at_ms: i64 },
+    /// The machine `peer` answered that it does not share this collection with this machine.
+    NotListed { peer: String, at_ms: i64 },
     /// A machine that answered took not all it was given, or gave what was not taken; `clock` when for a date ahead.
     Refused { clock: bool, at_ms: i64 },
 }
@@ -44,6 +46,8 @@ struct Seen {
     asks: bool,
     /// Changes made here that the peer did not hold (`Round::unsent`).
     unsent: u64,
+    /// The peer answered that it does not list this machine. Kept past [`STALE_MS`]: it is asked again only hours later.
+    left_out: bool,
 }
 
 static SEEN: Mutex<BTreeMap<(String, String), Seen>> = Mutex::new(BTreeMap::new());
@@ -80,11 +84,12 @@ pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64
     note_same(collection, peer, at_ms, ended);
     let reached = match ended {
         Ended::Synced | Ended::Paused | Ended::Distrusted(_) => true,
-        Ended::Unreachable(_) | Ended::PeerIdle => false,
+        Ended::Unreachable(_) | Ended::PeerIdle | Ended::NotAMemberThere => false,
         _ => return,
     };
+    let left_out = matches!(ended, Ended::NotAMemberThere);
     let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, paused: matches!(ended, Ended::Paused), behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0 });
+    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, paused: matches!(ended, Ended::Paused), behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0, left_out });
 }
 
 /// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
@@ -193,7 +198,44 @@ pub fn forget(collection: &str) {
     restored_map().remove(collection);
     seen().retain(|(c, _), _| c != collection);
     same().retain(|(c, _), _| c != collection);
+    told().remove(collection);
     LAST_ENDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _), _| c != collection);
+}
+
+/// What the pane was last told of each collection: its line, without the time, and the machines reached.
+type Shown = (Option<Line>, std::collections::BTreeSet<String>);
+static TOLD: Mutex<BTreeMap<String, Shown>> = Mutex::new(BTreeMap::new());
+
+fn told() -> MutexGuard<'static, BTreeMap<String, Shown>> {
+    TOLD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether what the rounds say of `collection` differs from what it was at the last call: the pane reads it again only when told to, so
+/// a computer that stops answering has to be told of. A later time alone is no difference.
+pub fn changed_since_told(collection: &str, now_ms: i64) -> bool {
+    let mut line = line(collection, now_ms);
+    if let Some(line) = line.as_mut() {
+        line.forget_time();
+    }
+    let shown = (line, reached(collection, now_ms));
+    let mut told = told();
+    let changed = told.get(collection) != Some(&shown);
+    told.insert(collection.to_string(), shown);
+    changed
+}
+
+impl Line {
+    fn forget_time(&mut self) {
+        match self {
+            Line::InSync { at_ms }
+            | Line::Behind { at_ms, .. }
+            | Line::Unsent { at_ms, .. }
+            | Line::PeerAsks { at_ms, .. }
+            | Line::Unreachable { at_ms }
+            | Line::NotListed { at_ms, .. }
+            | Line::Refused { at_ms, .. } => *at_ms = 0,
+        }
+    }
 }
 
 /// The machines a round of `collection` has reached within [`STALE_MS`].
@@ -208,11 +250,12 @@ pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
 
 /// [`line`] from the rounds with the peers `listed` answers for: one that is no longer in the collection says nothing of it.
 pub fn line_among(collection: &str, now_ms: i64, listed: impl Fn(&str) -> bool) -> Option<Line> {
-    let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, peer), s)| c == collection && listed(peer) && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
+    let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, peer), s)| c == collection && listed(peer) && (s.left_out || now_ms - s.at_ms <= STALE_MS)).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
     let newest = recent.iter().map(|s| s.at_ms).max()?;
     let answered: Vec<&Seen> = recent.iter().filter(|s| s.reached).collect();
+    let left_out = peers.iter().zip(&recent).filter(|(_, s)| s.left_out).max_by_key(|(_, s)| s.at_ms).map(|(peer, s)| Line::NotListed { peer: peer.clone(), at_ms: s.at_ms });
     if answered.is_empty() {
-        return Some(Line::Unreachable { at_ms: newest });
+        return Some(left_out.unwrap_or(Line::Unreachable { at_ms: newest }));
     }
     // A date ahead is said first: the person can put it right.
     if let Some((clock, at_ms)) = answered.iter().filter_map(|s| s.refused.map(|clock| (clock, s.at_ms))).max() {
@@ -222,6 +265,9 @@ pub fn line_among(collection: &str, now_ms: i64, listed: impl Fn(&str) -> bool) 
     let at_ms = answered.iter().map(|s| s.at_ms).max().unwrap_or(newest);
     if by > 0 {
         return Some(Line::Behind { by, at_ms });
+    }
+    if left_out.is_some() {
+        return left_out;
     }
     let asks = peers.into_iter().zip(&recent).filter(|(_, s)| s.reached && s.asks).max_by_key(|(_, s)| s.at_ms);
     let unsent = answered.iter().map(|s| s.unsent).max().unwrap_or(0);
