@@ -290,6 +290,24 @@ mod tests {
         assert_eq!(remembered.effort.as_deref(), Some("medium"));
     }
 
+    /// A pane stores a Claude alias until a model is picked. On another CLI it names no model, so the Fleet row shows none;
+    /// the CLI's own model names stand, and Claude keeps its aliases.
+    #[test]
+    fn claudes_placeholder_is_no_model_of_another_harness() {
+        use super::super::asked_by_pane;
+        for provider in ["gemini", "codex", "copilot"] {
+            for alias in ["sonnet", "opus", "haiku"] {
+                assert_eq!(asked_by_pane(provider, Some(alias)), None, "{provider} {alias}");
+            }
+        }
+        assert_eq!(asked_by_pane("gemini", Some("gemini-2.5-pro")), Some("gemini-2.5-pro"), "its own model stands");
+        for provider in ["claude", "claude-code", ""] {
+            assert_eq!(asked_by_pane(provider, Some("opus")), Some("opus"), "{provider:?}");
+        }
+        let m = resolve(&Inputs { meta_model: asked_by_pane("gemini", Some("sonnet")), running: true, ..Default::default() });
+        assert_eq!((m.id, m.label, m.source), (None, None, ModelSource::Unknown));
+    }
+
     /// The DeepSeek Harness's agent, which showed "Sonnet" (its pane's placeholder, source requested) for the model the harness
     /// itself names: the harness's name is what shows, and nothing says it differs from a model nobody asked for.
     #[test]

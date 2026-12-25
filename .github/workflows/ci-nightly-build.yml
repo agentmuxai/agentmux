@@ -137,8 +137,8 @@ jobs:
     # with the cache, the `srv` leg compiles in 53 to 88 minutes and runs its tests in 20 to 27 (12-24 and 12-25).
     # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): Windows now builds the workspace one rustc at a
     # time (its step is 150), and the agentmux-cef step (60) needs its room after it, with about 30 minutes for the
-    # setup steps and slack. Linux keeps its three-job cap and fits well inside. A timeout is a hang bound only
-    # (GitHub's own cap is 360).
+    # setup steps and slack. Linux builds one rustc at a time too since 2026-12-25 and fits inside the same limits.
+    # A timeout is a hang bound only (GitHub's own cap is 360).
     timeout-minutes: 240
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
@@ -303,14 +303,13 @@ jobs:
       # Without it cargo stops at the first failing binary, and on macOS one
       # failing remote test kept srv's whole suite from running for six nights.
       #
-      # The srv unit test binaries and the binary are built first, one command each (Linux and Windows both ran out
-      # of memory without it): a workspace run compiles the server core twice at once (as the library the binary
-      # srv's integration tests start via CARGO_BIN_EXE_agentmux-srv link, and as the unit test binary), and the
-      # binary itself, each rustc growing to ~8 GB. The workspace run below re-resolves features for the whole
-      # workspace, so it can still rebuild them; CARGO_BUILD_JOBS on that step is what guarantees one rustc at a
-      # time there (the Windows nightly of 12-08 died compiling the srv binary with three of them at once,
-      # 48049280597). A [resources] line every 5 seconds (memory, swap, free disk, biggest process) goes to the
-      # log, so if a runner still goes the log says why.
+      # One rustc at a time (CARGO_BUILD_JOBS=1): the server core's unit test binary alone takes most of the runner's
+      # memory, so no second one fits beside it (the Windows nightly of 12-08 died compiling with three at once,
+      # 48049280597, and the Linux nightly of 12-25 with three). On Linux everything is built in one call with the run's
+      # own selection, so nothing is compiled twice: cargo resolves features per call, and a call that names one crate
+      # builds the server core with other features than the workspace run, which then builds it again. Windows still
+      # builds the two server test binaries first. A [resources] line every 5 seconds (memory, swap, free disk, biggest
+      # process) goes to the log on Linux, so if a runner still goes the log says why.
       #
       # The macOS leg's steps are cut before the job is, so the cache is saved. A job that reaches its own timeout is cancelled
       # in the middle of its cache upload (12-03: the macOS test leg compiled for the whole 240 minutes, the post step sent the
@@ -323,11 +322,7 @@ jobs:
         timeout-minutes: 150
         shell: bash
         env:
-          # Windows: one rustc at a time. The workspace run re-resolves features and rebuilds the srv binary and
-          # the two server test binaries, and three of those at once (each ~8 GB, the runner has 16 GB and no
-          # swap) is what ran it out of memory on 12-08 ("rustc-LLVM ERROR: out of memory", nightly 48049280597).
-          # Linux keeps three: it has swap and has not gone the same way since ci-pr.yml's cap.
-          CARGO_BUILD_JOBS: ${{ matrix.os == 'windows-latest' && 1 || 3 }}
+          CARGO_BUILD_JOBS: 1
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             (while true; do
@@ -337,10 +332,12 @@ jobs:
             monitor=$!
             trap 'kill $monitor 2>/dev/null' EXIT
           fi
-          # One after the other on every OS: two rustc of the server core at once are what ran the Windows runner out of
-          # memory ("rustc-LLVM ERROR: out of memory", nightly 12-02) as they did the Linux one.
-          cargo test --no-run -p agentmux-srv-core --lib
-          cargo test --no-run -p agentmux-srv --bin agentmux-srv
+          if [ "$RUNNER_OS" = Linux ]; then
+            cargo test --workspace --no-run
+          else
+            cargo test --no-run -p agentmux-srv-core --lib
+            cargo test --no-run -p agentmux-srv --bin agentmux-srv
+          fi
           cargo test --workspace --no-fail-fast -- --test-threads=1
 
       # macOS: the compile and the run are two steps, and the run is nextest (as the PR lane's is), not `cargo test`.
