@@ -25,6 +25,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
+import { rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 
@@ -116,9 +117,8 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
                 trail("agent:dispatch:TurnStart:done", { messageId });
                 opts.onTurnStartFromQueue?.();
             }
-            // Append as a normal user_message so it joins the
-            // conversation stream. Keeps the same id so the new
-            // node ties back to the pending entry 1:1.
+            // Append as a normal user_message so it joins the conversation
+            // stream. Keeps the same id so the new node ties back to the entry.
             // The optimistic-acceptance path goes through the
             // same `handleSendMessage` pipeline as the startup
             // injection (see agent-view.tsx `onReadyFn`). Apply
@@ -130,6 +130,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
             // Codex P1 round 2 on PR #1020.
             // A message sent again (a Retry) is the conversation's already: taken off the queue, it adds no node.
             if (pending.resend) return;
+            rememberOwnSend(opts.blockId, pending); // What a retry of this turn may send again (own-send.ts).
             const node: UserMessageNode = {
                 type: "user_message",
                 id: pending.id,

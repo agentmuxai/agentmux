@@ -188,6 +188,16 @@ pub(super) fn s3_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
 /// Rows matching a filter: `(table, sql filter, params)`.
 type Rows = [(String, String, Vec<String>)];
 
+/// The columns `table` has both live and in the attached backup, as a SQL
+/// list. A later build may have added one since the backup was taken.
+fn shared_columns(c: &Connection, table: &str) -> Result<String, String> {
+    let mut stmt = c
+        .prepare("SELECT name FROM pragma_table_info(?1, 'main') WHERE name IN (SELECT name FROM pragma_table_info(?1, 'bk'))")
+        .map_err(err)?;
+    let names: Vec<String> = stmt.query_map([table], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    Ok(names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "))
+}
+
 /// Delete `clear`, then put `rows` back from the backup copy of `db`, then
 /// run `extra`, in one transaction.
 fn restore_rows(ctx: &Ctx, db: &Path, clear: &Rows, rows: &Rows, extra: impl FnOnce(&Connection) -> Result<(), String>) -> Result<usize, String> {
@@ -205,9 +215,9 @@ fn restore_rows(ctx: &Ctx, db: &Path, clear: &Rows, rows: &Rows, extra: impl FnO
         }
         let mut restored = 0;
         for (table, filter, args) in rows {
-            restored += c
-                .execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM bk.{table} WHERE {filter}"), rusqlite::params_from_iter(args))
-                .map_err(err)?;
+            let columns = shared_columns(c, table)?;
+            let sql = format!("INSERT OR IGNORE INTO main.{table} ({columns}) SELECT {columns} FROM bk.{table} WHERE {filter}");
+            restored += c.execute(&sql, rusqlite::params_from_iter(args)).map_err(err)?;
         }
         extra(c)?;
         Ok(restored)

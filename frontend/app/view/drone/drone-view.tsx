@@ -35,7 +35,7 @@ import {
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { DroneChangedNotice } from "./drone-changed-notice";
+import { DroneChangedNotice, DroneLeaveNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { WhenToRunCard } from "./drone-trigger-card";
@@ -92,6 +92,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                         <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                             <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
                             <DroneChangedNotice model={m} />
+                            <DroneLeaveNotice model={m} />
                             <div class="drone-stage">
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
@@ -147,8 +148,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 <Button
                     class="drone-btn"
                     onClick={() => {
-                        m.newDrone();
-                        focusWhenRendered(() => nameEl, { select: true });
+                        m.newDrone(() => focusWhenRendered(() => nameEl, { select: true }));
                     }}
                 >
                     {t("drone.view.new")}
