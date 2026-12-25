@@ -545,10 +545,10 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
 /// zone live (the per-channel store holds none of them). `None` when there is no global store: nothing is swept then.
 pub fn sweep_global(roots: &Roots, policy: &Policy, now_ms: i64, registry: Option<Arc<crate::registry::Registry>>) -> Option<Report> {
     let global = crate::backend::agent_session::global_transcript_store()?;
-    // A session's file may be the only other place that holds what a damaged page held.
+    // A session's file may be the only other place that holds what a damaged page held, so nothing goes before the first check.
     let sound = global.integrity().map(|i| i.problem.is_none());
     if crate::registry::resolve_shared_transcripts_dir().is_some_and(|d| repair::unfinished(&d.join("filestore.db"), sound)) {
-        tracing::info!("provider session sweep: left for later, the history store is damaged or its repair is not finished");
+        tracing::info!("provider session sweep: left for later, the history store is damaged, not repaired yet or not checked yet");
         return None;
     }
     let admit = Admission::new(registry)?;

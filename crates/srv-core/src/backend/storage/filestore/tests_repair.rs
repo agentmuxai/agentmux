@@ -404,7 +404,8 @@ fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("filestore.db");
     let last = |l: &repair::Last| std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(l).unwrap()).unwrap();
-    assert!(!repair::unfinished(&path, None) && !repair::unfinished(&path, Some(true)));
+    assert!(!repair::unfinished(&path, Some(true)));
+    assert!(repair::unfinished(&path, None), "not known before this process's first check has ended");
     assert!(repair::unfinished(&path, Some(false)), "this process's check found a problem");
     repair::request(&path, "read", None, 1).unwrap();
     assert!(repair::unfinished(&path, Some(true)), "a repair is asked for, whatever the check says");
@@ -412,8 +413,7 @@ fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
     last(&repair::Last { restore_pending: true, ..Default::default() });
     assert!(repair::unfinished(&path, Some(true)), "conversations are still to be put back");
     last(&repair::Last { error: Some("no".into()), ..Default::default() });
-    assert!(repair::unfinished(&path, None), "given up, and not checked yet");
-    assert!(!repair::unfinished(&path, Some(true)), "a check that passes since then settles it");
+    assert!(!repair::unfinished(&path, Some(true)), "given up, and a check that passed since then settles it");
     last(&repair::Last::default());
-    assert!(!repair::unfinished(&path, None), "repaired");
+    assert!(!repair::unfinished(&path, Some(true)), "repaired");
 }

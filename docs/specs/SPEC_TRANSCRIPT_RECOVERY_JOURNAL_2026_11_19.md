@@ -82,7 +82,7 @@ After a repair that lost rows of an agent's conversation, for each session that 
 
 **What it does not give:** a finished session whose file has been removed; and harnesses other than Claude Code, for which there is no matcher.
 
-**Order that must hold:** the hourly removal of ended sessions waits while the store is known to be damaged or its repair is not finished, and skips an agent whose own zone is marked damaged, so the file isn't removed while it may be the only source. A failed proof already removes nothing; this makes it certain.
+**Order that must hold:** the hourly removal of ended sessions waits while the store is damaged, its repair is not finished, or it has not been checked yet since the start, and skips an agent whose own zone is marked damaged, so the file isn't removed while it may be the only source. A failed proof already removes nothing; this makes it certain.
 
 ### 5.2 What the check finds is acted on
 

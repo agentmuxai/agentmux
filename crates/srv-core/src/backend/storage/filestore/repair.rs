@@ -177,11 +177,11 @@ pub fn request_by_check(db: &Path, now_ms: u64) -> std::io::Result<bool> {
     request(db, "quick_check", None, now_ms).map(|()| true)
 }
 
-/// Whether the store is damaged as far as is known, and not repaired: a repair is asked for or has not put back yet what other
-/// copies hold, or this process's check (`sound`, `None` before it has ended) found a problem, or, before that check, the last
-/// repair was given up. What else holds a conversation is not removed meanwhile.
+/// Whether the store is not known to be whole: a repair is asked for or has not put back yet what other copies hold, or this
+/// process's last check (`sound`) found a problem or has not ended yet (`None`). What else holds a conversation is not removed
+/// meanwhile. In a process whose checks never run that is never, which is the safe side.
 pub fn unfinished(db: &Path, sound: Option<bool>) -> bool {
-    needs_start(db) || !sound.unwrap_or_else(|| read_json::<Last>(&Paths::for_db(db).last).is_none_or(|l| l.error.is_none()))
+    needs_start(db) || sound != Some(true)
 }
 
 /// Whether a repair was asked for.
