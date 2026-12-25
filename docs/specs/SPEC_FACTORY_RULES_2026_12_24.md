@@ -218,8 +218,7 @@ built-in line they had removed comes back, and the new workspace rule says which
 ### 6.5 What is held and what is only told
 
 **Held:** the text of the AgentMux rules, and that every agent is given it. The refusals in section 5 stay as they are.
-**Told:** that AgentMux rules win is a sentence a model reads; nothing makes it obey. An agent can edit the copy of its
-startup file on disk until AgentMux writes it again.
+**Told:** which rules win over which is said to the agent in its startup text.
 
 ### 6.6 Length
 
