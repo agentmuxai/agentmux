@@ -37,6 +37,9 @@
  *    and the text streams at 30 Hz, which the eye does not tell from 60.
  *  - Input already queued when a frame starts (`navigator.scheduling.isInputPending`, where the browser has it)
  *    is handled first: that frame's flushes wait for the next one, unless the oldest has waited STARVATION_MS.
+ *  - While a border is dragged, every pane takes the "hidden" rate. The pointer's moves are not input to the
+ *    rule above, and a flush costs more than a frame often enough (script, then the pane's style and layout)
+ *    to make the border lag. The text catches up within HIDDEN_DELAY_MS of the release.
  *  - Starvation: while the oldest due request has waited STARVATION_MS, the
  *    interacting budget is MAX_PANES_PER_FRAME_WHILE_INTERACTING (2) instead of
  *    one; and a request that has waited MAX_WAIT_MS goes first whatever its
@@ -51,7 +54,9 @@
  * stopping the other panes' flushes in the same frame.
  */
 
+import { gestureOn } from "@/app/drag/gesture";
 import { tabSwitchCoverFading, tabSwitchCoverHoldsPanes, whenTabSwitchCoverNotFading } from "@/app/store/tab-switch-cover";
+import { untrack } from "solid-js";
 
 /** How often a pane flushes: see the policy above. */
 export type FlushRate = "full" | "background" | "hidden";
@@ -176,7 +181,10 @@ function dueIn(id: string, req: Request, t: number, interacting: boolean): numbe
     return at - t;
 }
 
-const rateOf = (req: Request): FlushRate => req.rate?.() ?? "full";
+/** The rate a pane flushes at now: its own, or the slow one while a border is dragged. */
+const rateOf = (req: Request): FlushRate =>
+    // Untracked: a request can come from inside an effect, which must not re-run when a drag starts.
+    untrack(() => gestureOn("splitter")) ? "hidden" : (req.rate?.() ?? "full");
 const delayOf = (rate: FlushRate): number =>
     rate === "hidden" ? HIDDEN_DELAY_MS : rate === "background" ? BACKGROUND_DELAY_MS : 0;
 const RANK: Record<FlushRate, number> = { full: 0, background: 1, hidden: 2 };

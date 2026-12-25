@@ -193,9 +193,14 @@ function onMountFinished(state: LaunchPhaseState, command: Cmd<"MountFinished">)
         // `agentReady` false reads as still launching ("Working…"), so every ending sets it. After a fatal one
         // (no CLI, no container runtime) a message goes to the backend, which says what is wrong.
         case "error":
-        case "fatal":
             next = { ...state, agentReady: true };
             break;
+        case "fatal": {
+            // Nothing will run: end the spinner and keep the reason on screen (the phase goes with MountEnded).
+            const why = state.phase?.kind === "failed" ? ` ${state.phase.reason}` : " See the Log panel for why.";
+            next = { ...state, agentReady: true, authNotice: `The agent could not start.${why}` };
+            break;
+        }
     }
     return { state: next, events: [{ type: "mount-finished", result: command.result }] };
 }
