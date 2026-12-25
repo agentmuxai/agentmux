@@ -313,9 +313,20 @@ impl WanIdentityStore {
     }
 
     /// The key the agent `agent` of the paired install `install_id` signs with, if that install shares it with this machine (case-insensitive).
+    /// `agent` is the name it was shared under, or the name it is addressed by: an agent shared as `Zed Bot` signs as `Zed-Bot`. None when
+    /// two shared names are addressed alike.
     pub fn lan_person_agent_key(&self, install_id: &str, agent: &str) -> Result<Option<String>, StoreError> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(conn.query_row("SELECT public_key FROM lan_person_agents WHERE install_id = ?1 AND agent = ?2", params![install_id, agent.trim()], |r| r.get(0)).optional()?)
+        let wanted = agent.trim();
+        let exact: Option<String> = {
+            let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+            conn.query_row("SELECT public_key FROM lan_person_agents WHERE install_id = ?1 AND agent = ?2", params![install_id, wanted], |r| r.get(0)).optional()?
+        };
+        if exact.is_some() {
+            return Ok(exact);
+        }
+        let mut alike = self.lan_person_agents_list(install_id)?.into_iter().filter(|(name, _)| agentmux_common::slug::agent_route_name(name).eq_ignore_ascii_case(wanted));
+        let first = alike.next().map(|(_, key)| key);
+        Ok(first.filter(|_| alike.next().is_none()))
     }
 
     /// When and by whom `install_id` was unpaired, if it was.

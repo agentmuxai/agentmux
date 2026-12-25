@@ -153,6 +153,20 @@ async fn an_agent_shared_under_a_display_name_is_reached_by_its_address() {
     assert!(f.got.lock().unwrap().iter().all(|b| b["target_agent"] == "Zed-Bot"));
 }
 
+/// The other direction: an agent of theirs shared as `Zed Bot` signs as `Zed-Bot`, and its key is found by either.
+#[tokio::test]
+async fn the_key_of_an_agent_shared_under_a_display_name_is_found_by_its_address() {
+    let f = paired().await;
+    for name in ["Zed Bot", "zed-bot", "Willow"] {
+        assert!(f.wan.lan_person_agent_key(INSTALL, name).unwrap().is_some(), "{name}");
+    }
+    assert!(f.wan.lan_person_agent_key(INSTALL, "zed").unwrap().is_none());
+    // Two shared names with one address: neither key is taken for it.
+    let key = BASE64.encode([5u8; 32]);
+    f.wan.lan_person_agents_set(INSTALL, &[("Zed Bot".to_string(), key.clone()), ("Zed  Bot".to_string(), key)], now()).unwrap();
+    assert!(f.wan.lan_person_agent_key(INSTALL, "Zed-Bot").unwrap().is_none());
+}
+
 #[tokio::test]
 async fn a_sender_that_is_not_shared_is_told_so_whatever_it_writes_to() {
     let f = paired().await;
