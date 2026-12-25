@@ -91,6 +91,7 @@ vi.mock("../flows/login-window", () => ({
     },
 }));
 
+import { registerShellDrawer } from "../flows/shell-sign-in";
 import {
     useAgentControllerStatus,
     type UseAgentControllerStatus,
@@ -562,6 +563,44 @@ describe("the pane's own login", () => {
         await inRoot(async () => {
             const { status } = mk();
             await status.relogin();
+            expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
+    it("a container Claude agent's buttons type `claude auth login` into its Shell drawer, never running this computer's login", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        const typed: string[] = [];
+        let screen: "prompt" | "busy" = "prompt";
+        const unregister = registerShellDrawer(BLOCK, {
+            screen: () => screen,
+            type: (text) => {
+                typed.push(text);
+                screen = "busy";
+                return true;
+            },
+        });
+        try {
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin();
+                screen = "prompt";
+                await status.loginViaTerminal({ retryAfterLogin: false });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.resolveProviderCli).not.toHaveBeenCalled();
+                expect(hub.windowCalls).toBe(0);
+                expect(typed).toEqual(["claude auth login\r", "claude auth login\r"]);
+                expect(status.authNotice()).toContain("Finish the sign-in in the Shell drawer");
+                expect(status.signInPending()).toBe(false);
+            });
+        } finally {
+            unregister();
+        }
+        // The same harness on this computer signs in as before.
+        setMeta("agentMode", "host");
+        await inRoot(async () => {
+            await mk().status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
             expect(loginArgs().containerBlockId).toBeUndefined();
         });
     });

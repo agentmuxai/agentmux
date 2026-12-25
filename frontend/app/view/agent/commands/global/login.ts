@@ -24,6 +24,7 @@ import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
 import { newLoginId } from "../../flows/login-owner";
+import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
 
 /**
@@ -90,7 +91,13 @@ export const loginCommand: SlashCommand = {
     // The login's window opens inside the Enter that sent /login (its URL
     // comes later), and is closed on every way out if no URL used it
     // (login-window.ts).
-    handler: (ctx) => withLoginWindow(ctx.provider(), () => runLogin(ctx)),
+    handler: (ctx) => {
+        // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+        const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider());
+        if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
+        void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
+        return Promise.resolve<SlashResult>({ kind: "ok" });
+    },
 };
 
 function unavailableResult(): SlashResult {

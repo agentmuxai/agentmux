@@ -14,6 +14,7 @@ function makeCtx(askSideQuestion: (question: string) => Promise<{ requestId: str
         documentNodes: () => [],
         log: vi.fn(),
         setAuthUrl: vi.fn(),
+        setAuthNotice: vi.fn(),
         notifyControllerHealthy: vi.fn(),
         clearAuthFailure: vi.fn(),
         forceControllerRefresh: vi.fn().mockResolvedValue(true),
