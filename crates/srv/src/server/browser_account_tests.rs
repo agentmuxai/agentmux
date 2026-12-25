@@ -1070,6 +1070,30 @@ async fn an_unclear_change_is_asked_about_once_the_question_before_it_is_answere
 }
 
 #[tokio::test]
+async fn a_held_change_waits_while_its_pane_offers_another_sites_sign_in() {
+    use super::super::browser_signin_offer as offers;
+    let s = setup(None).await;
+    let other = taken_then_unclear(&s);
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    offers::offer(&s.state, &other, "https://elsewhere.example", text("sam@example.com"), Some(text("another")));
+    offers::settled(&s.state, &other);
+    let newer = strip_in(&s, &other)["id"].clone();
+    assert!(newer.is_string(), "{}", strip_in(&s, &other));
+    say_yes(&s);
+    // Several looks later the newer offer is still the one up.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(strip_in(&s, &other)["id"], newer, "{}", strip_in(&s, &other));
+    offers::answer(&s.state, &other, newer.as_str().unwrap(), offers::Answer::NotNow).unwrap();
+    for _ in 0..100 {
+        if !strip_in(&s, &other).is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(strip_in(&s, &other)["unconfirmed"].as_bool(), Some(true), "{}", strip_in(&s, &other));
+}
+
+#[tokio::test]
 async fn an_unclear_change_never_asked_about_is_said_in_activity() {
     let s = setup(None).await;
     let other = taken_then_unclear(&s);

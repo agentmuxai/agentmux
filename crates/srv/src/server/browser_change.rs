@@ -479,8 +479,9 @@ fn pane_is_there(state: &AppState, block_id: &str) -> bool {
     state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().is_some()
 }
 
-/// Holds the change `w` that pane `block_id` sent until the earlier question about its account is answered or gone, and
-/// asks about it then. Held no longer than a question is ([`ANSWER_WAIT`]); Activity says when one is let go unasked.
+/// Holds the change `w` that pane `block_id` sent until the earlier question about its account is answered or gone and
+/// the pane holds no other offer, and asks about it then. Held no longer than a question is ([`ANSWER_WAIT`]); Activity
+/// says when one is let go unasked.
 fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let account = (profile, w.origin.clone(), username.to_string());
@@ -495,7 +496,10 @@ fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
                 return;
             }
             let there = pane_is_there(&state, &block_id);
-            let free = there && !took_one_asked(&state, &block_id, &account.1, &account.2);
+            // A pane holds one offer at a time: a newer one is answered first.
+            let free = there
+                && !took_one_asked(&state, &block_id, &account.1, &account.2)
+                && !super::browser_signin_offer::holds_another(&block_id, &account.1, &account.2);
             if there && !free && since.elapsed() < ANSWER_WAIT {
                 continue;
             }
