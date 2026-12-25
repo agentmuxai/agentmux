@@ -39,6 +39,8 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/agent/globalmemory/write", "Memory.write"),
     ("POST", "/api/v1/agent/globalmemory/remove", "Memory.remove"),
     ("POST", "/api/v1/agent/globalmemory/revert", "Memory.revert"),
+    // One call that starts a pass for every agent.
+    ("POST", "/api/v1/agent/memory/dream-all", "Memory.dream_all"),
     ("POST", "/api/v1/agent/identity/switch", "Identity.switch"),
     ("POST", "/api/v1/agent/identity/signin/notice", "Identity.signin"),
     ("POST", "/api/v1/aws/grants/decide", "Identity.aws_grant"),
