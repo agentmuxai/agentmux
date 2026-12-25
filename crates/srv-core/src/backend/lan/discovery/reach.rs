@@ -9,16 +9,18 @@
 //! down. So this machine leaves its bridges out, and a call to a peer is not tied to the one address
 //! the peer happens to be listed at.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use mdns_sd::{IfKind, ServiceDaemon};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
 
 use super::one_per_instance::address_rank;
+use super::LanInstance;
 
-/// The addresses each peer has announced, by its instance id.
+/// The addresses announced under each install id. Not under the instance id: that is the release, `v<version>`,
+/// which every computer on it shares.
 static ANNOUNCED: LazyLock<Mutex<HashMap<String, BTreeSet<IpAddr>>>> = LazyLock::new(Default::default);
 /// How many addresses are kept for one peer.
 const KEPT_PER_PEER: usize = 8;
@@ -66,19 +68,21 @@ pub(super) fn daemon() -> Result<ServiceDaemon, String> {
 }
 
 /// The address a peer is listed at after an announcement that carried `addresses`: an IPv4 one if it has one.
-/// All of them are kept, for a later call to fall back on.
-pub(super) fn listed_address(instance_id: &str, addresses: &HashSet<IpAddr>) -> String {
-    note_announced(instance_id, addresses.iter().copied());
+/// All of them are kept under the peer's install id, for a later call to fall back on.
+pub(super) fn listed_address(info: &ServiceInfo) -> String {
+    let addresses = info.get_addresses();
+    let (.., install_id) = crate::backend::lan::peer_words::advertised(info);
+    note_announced(&install_id, addresses.iter().copied());
     let first = addresses.iter().find(|a| a.is_ipv4()).or_else(|| addresses.iter().next());
     first.map(|a| a.to_string()).unwrap_or_default()
 }
 
-fn note_announced(instance_id: &str, addresses: impl IntoIterator<Item = IpAddr>) {
-    if instance_id.is_empty() {
+fn note_announced(install_id: &str, addresses: impl IntoIterator<Item = IpAddr>) {
+    if install_id.is_empty() {
         return;
     }
     let mut all = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner());
-    let known = all.entry(instance_id.to_string()).or_default();
+    let known = all.entry(install_id.to_string()).or_default();
     for address in addresses {
         if known.len() >= KEPT_PER_PEER && !known.contains(&address) {
             known.pop_first();
@@ -113,11 +117,21 @@ async fn first_that_answers(addresses: Vec<String>, port: u16, wait: Duration) -
     addresses.into_iter().next().unwrap_or_default()
 }
 
+/// Every address a message for `peer` may go to, best first: the one it is listed at and the others announced under
+/// its install id. A peer that advertises no install id has only the listed one.
+fn addresses_of(peer: &LanInstance) -> Vec<String> {
+    let announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).get(&peer.install_id).cloned().unwrap_or_default();
+    candidates(&peer.address, announced)
+}
+
 /// The address to call the peer at: the listed one, or another it has announced when that one does not answer.
 /// Nothing is sent to find out, so a message still goes once.
-pub async fn address_to_call(instance_id: &str, listed: &str, port: u16) -> String {
-    let announced = ANNOUNCED.lock().unwrap_or_else(|e| e.into_inner()).get(instance_id).cloned().unwrap_or_default();
-    first_that_answers(candidates(listed, announced), port, Duration::from_secs(2)).await
+pub async fn address_to_call(peer: &LanInstance) -> String {
+    let address = first_that_answers(addresses_of(peer), peer.port, Duration::from_secs(2)).await;
+    if address != peer.address {
+        tracing::info!(listed = %peer.address, using = %address, "lan: calling a peer at an address other than the listed one");
+    }
+    address
 }
 
 #[cfg(test)]
@@ -167,6 +181,40 @@ mod tests {
         let all = ANNOUNCED.lock().unwrap();
         assert_eq!(all["reach-test-peer"].len(), KEPT_PER_PEER);
         assert!(!all.contains_key(""));
+    }
+
+    const ONE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// What a computer announces: every one on a release says the same instance id.
+    fn announcement(install_id: &str, address: &str) -> ServiceInfo {
+        let txt = [("instance_id", "v0.0.1"), ("install_id", install_id)];
+        ServiceInfo::new("_agentmux._tcp.local.", "agentmux-peer-29700", "peer.local.", address, 29700, &txt[..]).unwrap()
+    }
+
+    fn peer(install_id: &str, listed: &str) -> LanInstance {
+        serde_json::from_value(serde_json::json!({
+            "instance_id": "v0.0.1", "hostname": "peer", "version": "0.0.1", "install_id": install_id,
+            "address": listed, "port": 29700, "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 0,
+        }))
+        .unwrap()
+    }
+
+    /// A message for one computer can't go to another on the same release, even when its own address does not answer.
+    #[test]
+    fn a_peer_is_called_only_at_addresses_it_announced() {
+        let listed = listed_address(&announcement(ONE, "192.0.2.1"));
+        listed_address(&announcement(ONE, "192.0.2.7"));
+        listed_address(&announcement(OTHER, "192.0.2.2"));
+        assert_eq!(addresses_of(&peer(ONE, &listed)), ["192.0.2.1", "192.0.2.7"]);
+        assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2")), ["192.0.2.2"]);
+    }
+
+    #[test]
+    fn a_peer_with_no_install_id_has_only_its_listed_address() {
+        let listed = listed_address(&announcement("", "192.0.2.21"));
+        listed_address(&announcement("", "192.0.2.22"));
+        assert_eq!(addresses_of(&peer("", &listed)), ["192.0.2.21"]);
     }
 
     #[tokio::test]

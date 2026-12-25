@@ -1159,7 +1159,7 @@ impl LanDiscovery {
 
                 let now = agentmux_common::time::now_secs_u64();
 
-                let address = reach::listed_address(&peer_id, info.get_addresses());
+                let address = reach::listed_address(&info);
 
                 let hostname = info
                     .get_property_val_str("hostname")
@@ -1205,7 +1205,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = one_per_instance::keep_better_address(&entry.address, address);
+                entry.address = one_per_instance::keep_better_address(&entry.address, address.clone());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
@@ -1250,7 +1250,7 @@ impl LanDiscovery {
                     // is what made the 2026-09-06 collision take two hosts and
                     // an ssh session to pin down [Manpo review, PR #3048].
                     fullname = %fullname_for_log,
-                    address = %info.get_addresses().iter().next().map(|a| a.to_string()).unwrap_or_default(),
+                    address = %address,
                     port = info.get_port(),
                     "LAN peer discovered"
                 );
