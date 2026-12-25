@@ -10,11 +10,14 @@
 //! and emails. An account is a number that only says which agents share one; its name needs `agents:accounts` as well.
 
 use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::AppState;
-use crate::backend::lan::discovery::LanInstance;
+use crate::backend::lan::discovery::{one_per_instance, LanInstance};
 use crate::backend::notify::router::sanitize_summary;
 use crate::backend::obj::Block;
 use crate::backend::work_facts::live_phrase;
@@ -25,20 +28,52 @@ pub(super) const ACCOUNTS: &str = "agents:accounts";
 /// The most agents of other computers one answer lists.
 const MAX_REMOTE: usize = 500;
 
+/// How long it stands whether another computer is the person's own, before it is asked again.
+const JUDGED_FOR: Duration = Duration::from_secs(10);
+
+/// Whether an install is the person's own, and when that was asked.
+type Judged = HashMap<String, (Instant, bool)>;
+
+/// One for all widgets, and locked while it asks: calls made at once share one round of questions.
+static JUDGED: LazyLock<tokio::sync::Mutex<Judged>> = LazyLock::new(Default::default);
+
 /// The account an agent's run launched on: what tells it from another, and the name the person gave it.
 struct Account {
     key: String,
     label: String,
 }
 
-/// Every agent of this computer, the assistants the person connected, and the agents other computers already list here.
+/// Every agent of this computer, the assistants the person connected, and the agents the person's other computers already
+/// list here.
 pub(super) async fn details(st: &AppState, show_accounts: bool) -> Result<Value, String> {
     let rows = super::http_health::host_agents(st).await;
     let worker = st.clone();
     let mut agents = tokio::task::spawn_blocking(move || agents_here(&worker, &rows, show_accounts)).await.map_err(|e| e.to_string())?;
     agents.extend(super::assistant::discovery_rows().iter().map(assistant_row));
-    agents.extend(st.lan_discovery.get_instances().iter().flat_map(peer_rows).take(MAX_REMOTE));
+    agents.extend(own_computers(st).await.iter().flat_map(peer_rows).take(MAX_REMOTE));
     Ok(json!({ "agents": agents }))
+}
+
+/// The computers on the network that are the person's own. Discovery also sees another person's paired machine and a
+/// stranger's; neither is listed, nor is one that doesn't say which install it is.
+async fn own_computers(st: &AppState) -> Vec<LanInstance> {
+    let peers = one_per_instance(st.lan_discovery.get_all_instances());
+    let installs = peers.iter().map(|p| p.install_id.clone()).filter(|id| !id.is_empty()).collect();
+    let own = own_installs(&mut *JUDGED.lock().await, installs, Instant::now(), |id| async move {
+        super::lan_gate::classify::classify(st, &id).await.state.is_own_fleet()
+    })
+    .await;
+    peers.into_iter().filter(|p| own.contains(&p.install_id)).collect()
+}
+
+/// Which of `installs` are the person's own. Those with no answer in `judged` yet are asked side by side: a question can wait
+/// seconds for the account's directory. The rest are not asked, so a widget that reads its list over and over doesn't ask each time.
+async fn own_installs<F: Future<Output = bool>>(judged: &mut Judged, installs: BTreeSet<String>, now: Instant, is_own: impl Fn(String) -> F) -> BTreeSet<String> {
+    judged.retain(|_, (at, _)| now.duration_since(*at) < JUDGED_FOR);
+    let unknown: Vec<String> = installs.iter().filter(|id| !judged.contains_key(*id)).cloned().collect();
+    let answers = futures_util::future::join_all(unknown.iter().cloned().map(is_own)).await;
+    judged.extend(unknown.into_iter().zip(answers).map(|(id, own)| (id, (now, own))));
+    installs.into_iter().filter(|id| judged.get(id).is_some_and(|(_, own)| *own)).collect()
 }
 
 /// Blocking: reads the store.

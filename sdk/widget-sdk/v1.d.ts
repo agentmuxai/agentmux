@@ -133,14 +133,14 @@ export interface AgentInfo {
 }
 
 /** An agent, as `agents:details` shows it: never its messages, prompts, folder or account's email. A fact nobody has is
- *  `null`, which is not zero: an agent on another computer has only its name, state and seat. */
+ *  `null`, which is not zero: an agent on another computer has only its name, state, seat and `computer`. */
 export interface AgentDetails {
     /** What `agents.send` and a task's `agent` call it; `name@computer` for one on another computer. */
     id: string;
     name: string;
     /** `assistant`: one of an outside vendor the user connected. */
     kind: "agent" | "assistant";
-    /** The other computer it is on; `null` for this one. */
+    /** Which of the user's own other computers it is on; `null` for this one. */
     computer: string | null;
     /** `waiting`: on the user. `limited`: out of quota. `connected` and `paused` are an assistant's. */
     state: "working" | "waiting" | "idle" | "starting" | "stopped" | "limited" | "signed_out" | "error" | "connected" | "paused";

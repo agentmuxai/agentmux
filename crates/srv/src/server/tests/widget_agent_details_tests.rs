@@ -119,6 +119,85 @@ fn another_computers_agent_has_a_name_a_state_and_a_seat_and_the_rest_is_unknown
     }
 }
 
+/// A computer on the network with one agent, named after it.
+fn computer(n: u8, name: &str, install_id: &str) -> LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": "default", "hostname": name, "version": "0.60.97", "address": format!("192.0.2.{n}"), "port": 29700,
+        "agents": [format!("on-{name}")], "first_seen": 1, "last_seen": 2, "other_ttl_secs": 4500, "install_id": install_id,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn only_the_persons_own_computers_are_listed() {
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+    let st = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = std::sync::Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    st.mstore.set_wan_identity(wan.clone());
+    let install = |who: &str| format!("{who}-{}", uuid::Uuid::new_v4());
+    let (own, person, stranger) = (install("own"), install("person"), install("stranger"));
+    for (id, relation) in [(&own, Relation::Own), (&person, Relation::Other)] {
+        wan.lan_pairing_put(&Pairing {
+            install_id: id.clone(),
+            public_key: String::new(),
+            host_hint: String::new(),
+            person_id: format!("loc:{id}"),
+            person_name: "Pat".into(),
+            nickname: String::new(),
+            relation,
+            made: Made::Code,
+            paired_at: 1,
+            last_seen_at: 1,
+            seal: String::new(),
+        })
+        .unwrap();
+    }
+    st.lan_discovery.seed_peers_for_test(vec![
+        computer(1, "own-box", &own),
+        computer(2, "pats-box", &person),
+        computer(3, "strange-box", &stranger),
+        computer(4, "nameless-box", ""),
+    ]);
+    let all = details(&st, true).await.unwrap();
+    let elsewhere: Vec<(&str, &str)> = all["agents"].as_array().unwrap().iter().filter_map(|a| Some((a["computer"].as_str()?, a["name"].as_str()?))).collect();
+    assert_eq!(elsewhere, [("own-box", "on-own-box")]);
+}
+
+#[tokio::test]
+async fn computers_are_asked_about_side_by_side_and_not_again_on_every_call() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ids = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let (asked, all_here) = (AtomicUsize::new(0), tokio::sync::Barrier::new(3));
+    // Answers only once all three questions are out, so asking one after another would never end.
+    let together = |id: String| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        let all_here = &all_here;
+        async move {
+            all_here.wait().await;
+            id != "stranger"
+        }
+    };
+    let alone = |_: String| {
+        asked.fetch_add(1, Ordering::SeqCst);
+        async { true }
+    };
+    let (mut judged, start) = (Judged::new(), Instant::now());
+    let three = ids(&["laptop", "desk", "stranger"]);
+    let first = tokio::time::timeout(Duration::from_secs(5), own_installs(&mut judged, three.clone(), start, together)).await.expect("asked side by side");
+    assert_eq!((first, asked.load(Ordering::SeqCst)), (ids(&["desk", "laptop"]), 3));
+
+    // Again a moment later: nobody is asked, and a "no" is kept like a "yes".
+    let again = own_installs(&mut judged, three.clone(), start + JUDGED_FOR / 2, alone).await;
+    assert_eq!((again, asked.load(Ordering::SeqCst)), (ids(&["desk", "laptop"]), 3));
+
+    // One that has just appeared is asked about alone; later all of them are.
+    own_installs(&mut judged, ids(&["laptop", "new"]), start + JUDGED_FOR / 2, alone).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 4);
+    let later = own_installs(&mut judged, three.clone(), start + JUDGED_FOR * 2, alone).await;
+    assert_eq!((later, asked.load(Ordering::SeqCst)), (three, 7));
+}
+
 #[test]
 fn an_assistant_is_shown_without_its_vendors_text() {
     let a = assistant_row(&json!({

@@ -57,7 +57,7 @@ await am.meta.set({ filter: "open" }); // this pane's own state
 | `links:open` | Open web pages in a browser pane next to it (`am.ui.openUrl`) |
 | `panes` | Open other kinds of panes |
 | `agents:read` | See your agents' names and whether they're working |
-| `agents:details` | See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only names, states and seats. |
+| `agents:details` | See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only their names, states and seats, and which computer they are on. |
 | `agents:accounts` | See the names you gave the accounts your agents run on, never an email |
 | `tasks:read` | See the Kanban's tasks: their titles, who is on them and where they stand |
 | `waiting:read` | See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you. |

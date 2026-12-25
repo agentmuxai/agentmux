@@ -46,7 +46,7 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.files.pick()`, `am.files.save()` | Files the user picks (`files`). |
 | `am.clipboard.writeText()` | `clipboard:write`. |
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |
-| `am.agents.details()` | Each agent's seat and leads, state, status line, tasks, today's spend and plan use (`agents:details`), for every agent on this computer, running or not, and names, states and seats on the user's other computers. An account's name also needs `agents:accounts`. A fact nobody has is `null`: show it as unknown, not as zero. |
+| `am.agents.details()` | Each agent's seat and leads, state, status line, tasks, today's spend and plan use (`agents:details`), for every agent on this computer, running or not, and, for agents on the user's own other computers, only their names, states and seats, and which computer they are on. An account's name also needs `agents:accounts`. A fact nobody has is `null`: show it as unknown, not as zero. |
 | `am.tasks.list()` | The Kanban's tasks: number, title, state, agent, repository, PR, checklist progress (`tasks:read`). |
 | `am.waiting.list()`, `am.waiting.open(id)` | What waits on the user: kind, agent and since when, never what is asked (`waiting:read`). `open` takes them to where it is answered, only on a click. The `waiting` event says the list changed. |
 | `am.drones.list()` | The user's drones: their names, agents, trigger, state, next run, last run, cost and caps, never what a drone tells its agent (`drones:read`). |
