@@ -195,6 +195,8 @@ Methods marked "—" in the permission column need none.
 | `agents.list` | `{}` | `{ agents: { id, name, state: "working"\|"idle"\|"stopped" }[] }` (the agents running on this machine) | `agents:read` |
 | `agents.details` | `{}` | `{ agents: AgentDetails[] }` (every agent on this machine, running or not, the connected assistants, and the agents the user's other computers already list here) | `agents:details`; an account's name also needs `agents:accounts` |
 | `agents.send` | `{ agent: string, text: string }` | `{ id: string }` | `agents:send` |
+| `waiting.list` | `{}` | `{ waiting: { id, kind, agent, since, count }[] }`, oldest first | `waiting:read` |
+| `waiting.open` | `{ id: string }` | `{}` | `waiting:read` |
 
 Details:
 
@@ -204,6 +206,7 @@ Details:
 - **`files.pick`** opens the host's file dialog; the widget gets the chosen files' contents (up to 25 MB in all), never a path. A cancelled dialog is error `1006`. A dialog opens only on a user's click (a click in the widget's frame, or on one of its header actions); called otherwise, it's error `1005`. `files.save` opens a save dialog (or, where the host has none, downloads the file), also only on a click; `saved: false` if cancelled. Both run in the app's own document, so they work in a browser as in the desktop app.
 - **`agents.details`** (added 2026-12-23) answers `{ id, name, kind, computer, state, seat, line, tasks, spend, plan }` for each agent. srv builds each field by name, so a fact added to its own agent list later doesn't reach a widget by itself. `line` is the status line the agent set for itself, or the title of the task it claimed, with when it was set; a title a model wrote from the conversation is never sent. A fact nobody has is `null`, never zero: an agent on another computer has only its name, state and seat. `plan.account` is a number that says which agents share an account. Never in the answer: message text, prompts, folders, pane ids, addresses, account ids or emails.
 - **`agents.send`** delivers `text` to one of the user's own agents running on this machine (error `1003` if none has that name), as a message marked as sent by the widget (`FROM=widget:<id>`, `DELIVERY=host`, `TRUST=self-declared`), which the agent treats like any unverified message; the usual keyword escalation applies. At most 10 messages a minute per package, 8 KB each.
+- **`waiting.list`** (added 2026-12-23) is what the status bar's summary counts as waiting on the user, with the words left out: the kind (`ask`, `browser`, `vault`, `sign_in`, `quota`, `messages`, `tasks`), the agent (`null` for AgentMux itself, the Kanban, or a pane that isn't an agent's, whose label can be a page's title) and since when (`null` when nobody knows). `count` is 1, except for the one row that stands for all the Kanban's waiting tasks. What is asked is never sent, nor a Vault entry's name, and ids are made up for the pane. **`waiting.open`** shows the user where the row is answered, only on a user's click (error `1005` otherwise, also when nothing can say there was one; `1003` when the row no longer waits). It only shows a place: an agent whose pane isn't on screen is shown in the list of agents, never opened or started. No method answers a request. Both are answered by the window, which holds the summary, so srv has no such method.
 - **`ui.setHeaderActions` / `ui.setContextMenu`** are drawn by AgentMux, in its own style; a click comes back as the `action` event.
 
 `Theme` is `{ mode: "dark" | "light", vars: { [name: string]: string } }`: the app's colors as CSS custom properties (`--am-bg`, `--am-fg`, `--am-muted`, `--am-accent`, `--am-border`, `--am-error`, `--am-warning`, `--am-success`, `--am-font`, `--am-font-mono`, `--am-radius`, plus the pane's hue as `--am-pane-hue`, and `--am-surface-raised`, `--am-fg-faint` and `--am-info`). In a pane with a backdrop the colors are the pane's, and `mode` is its side; the `theme` event follows a change of backdrop. The SDK applies them to the document (§7).
@@ -221,6 +224,7 @@ Details:
 | `agents:read` | "See your agents' names and whether they're working" |
 | `agents:details` | "See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only names, states and seats." |
 | `agents:accounts` | "See the names you gave the accounts your agents run on, never an email" |
+| `waiting:read` | "See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you." |
 | `agents:send` | "**Send messages to your agents.** An agent acts on what it's told, so only allow this for a widget you trust." |
 
 A trusted package's prompt has one line instead: "**This widget runs as part of AgentMux, with full access to everything AgentMux can do.** Only install it if you trust its author."
@@ -233,6 +237,7 @@ A trusted package's prompt has one line instead: "**This widget runs as part of 
 | `focus` | `{ focused: boolean }` | The pane gains or loses focus |
 | `theme` | `Theme` | The user changes theme or the pane's color |
 | `meta` | `{ meta: object }` | The pane's widget meta changed from outside the widget (another window, an agent, an undo) |
+| `waiting` | `{}` | What waits on the user changed; read `waiting.list` again (`waiting:read`) |
 | `action` | `{ id: string, source: "header" \| "menu" }` | The user clicked one of its header actions or menu items |
 | `command` | `{ id: string, source: "palette" \| "status" }` | The user ran one of its commands from the palette, or clicked a status item that names one (§6.8) |
 | `storage` | `{ keys: string[] }` | The package's storage changed, from any of its panes in any window (this one included); only the keys, so a pane reads what it needs again. Sent only to a package granted `storage` |

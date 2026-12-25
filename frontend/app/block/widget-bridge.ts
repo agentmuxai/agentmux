@@ -8,6 +8,7 @@
  * the protocol is tested without an iframe.
  */
 
+import type { Summary, SummaryClick } from "@/app/statusbar/summary";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { currentViewNames, isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
@@ -16,6 +17,7 @@ import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
+import { WaitingIds, waitingClick, waitingRows } from "./widget-waiting";
 
 export const ERR = {
     INVALID_PARAMS: -32602,
@@ -43,7 +45,16 @@ const FA_NAME = /^[a-z0-9-]{1,60}$/;
 export interface BridgeState {
     ready: boolean;
     inFlight: number;
+    /** The ids this session's widget was given for what waits on the person. */
+    waitingIds?: WaitingIds;
     lastMetaSent?: string;
+}
+
+/** What waits on the person, and the way to where a row is answered. */
+export interface WaitingFeed {
+    summary(): Summary;
+    /** Throws a `BridgeError` when the person didn't click. */
+    go(click: SummaryClick): Promise<void>;
 }
 
 export interface BridgeHost {
@@ -68,6 +79,8 @@ export interface BridgeHost {
     /** The host's save dialog; false when the user cancels it. */
     saveFile?(name: string, type: string, data: Uint8Array): Promise<boolean>;
     writeClipboard?(text: string): Promise<void>;
+    /** Only for a widget granted `waiting:read`; null once the pane is closing. */
+    waiting?(): Promise<WaitingFeed | null>;
     /** Sets one of the package's status bar items (null: the manifest's look). */
     setStatusItem?(id: string, look: StatusLook | null): void;
 }
@@ -167,6 +180,7 @@ export function permissionFor(method: string, params: Record<string, unknown>, p
     if (method === "agents.details") return "agents:details";
     if (method === "agents.send") return "agents:send";
     if (method === "tasks.list") return "tasks:read";
+    if (method.startsWith("waiting.")) return "waiting:read";
     if (method === "panes.open") {
         const own = pkg.panes.some((p) => p.view === params.view);
         return own ? null : "panes";
@@ -407,6 +421,18 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "tasks.list":
         case "net.fetch": {
             return ok(await askSrv(host, method, p));
+        }
+        case "waiting.list":
+        case "waiting.open": {
+            const feed = await host.waiting?.();
+            if (!feed) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+            const ids = (state.waitingIds ??= new WaitingIds());
+            if (method === "waiting.list") return ok({ waiting: waitingRows(feed.summary(), ids) });
+            if (!str(p.id, 100) || !p.id) return fail(ERR.INVALID_PARAMS, "waiting.open needs { id }, from waiting.list");
+            const click = waitingClick(feed.summary(), ids, p.id);
+            if (!click) return fail(ERR.NOT_FOUND, "that no longer waits");
+            await feed.go(click);
+            return ok();
         }
         case "files.pick": {
             if (!host.pickFiles) return fail(ERR.UNAVAILABLE, "this AgentMux has no file dialog for widgets");
