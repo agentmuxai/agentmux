@@ -354,6 +354,7 @@ pub mod jekt_chain_open;
 pub mod jekt_dedup;
 pub mod jekt_delivered;
 pub mod jekt_wait_panel;
+pub mod lead_remote;
 pub mod leader_waiting;
 pub mod jekt_local;
 pub mod jekt_outbox;

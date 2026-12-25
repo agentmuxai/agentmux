@@ -33,6 +33,7 @@ impl Env for Fake {
         None
     }
     fn tell(&self, _block_id: Option<&str>, _agent: &str, _text: &str) {}
+    fn tell_remote(&self, _lead: &str, _told: crate::backend::lead_remote::Told) {}
     fn clear_gate(&self, _block_id: &str, _msg_id: &str) -> bool {
         false
     }

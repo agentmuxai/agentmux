@@ -60,7 +60,7 @@ fn surface_of(req: &InjectionRequest) -> Surface {
     let sender = req.source_agent.as_deref().unwrap_or("");
     if req.files.as_ref().is_some_and(|f| !f.is_empty()) {
         Surface::Files
-    } else if crate::backend::quiet_remote::is_quiet_note(&req.message) {
+    } else if crate::backend::quiet_remote::is_quiet_note(&req.message) || crate::backend::lead_remote::is_lead_message(&req.message) {
         Surface::QuietNote
     } else if sender.starts_with("swarm-") {
         Surface::Broadcast

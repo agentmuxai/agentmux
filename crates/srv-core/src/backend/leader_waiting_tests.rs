@@ -42,6 +42,9 @@ impl Env for Fake {
     fn clear_gate(&self, _block_id: &str, msg_id: &str) -> bool {
         self.gate_mark_of.as_deref() == Some(msg_id)
     }
+    fn tell_remote(&self, lead: &str, told: crate::backend::lead_remote::Told) {
+        self.told.borrow_mut().push((None, lead.to_string(), told.wire()));
+    }
     // What holds a mark is tested with `turn_gate_held`.
     fn marks(&self) -> Vec<(String, crate::backend::turn_gate::Mark)> {
         Vec::new()
@@ -340,6 +343,55 @@ fn a_note_carries_no_marker_and_no_line_of_its_own_from_a_name() {
         assert!(!text.contains("[JEKT:"), "{text:?}");
         assert_eq!(text.matches("[AgentMux]").count(), 1, "{text:?}");
     }
+}
+
+/// A lead on the computer `starpower`, as the seat names it.
+fn remote_lee() -> Fake {
+    let lead = Lead { id: "lee@starpower".into(), name: "Lee@starpower".into(), slug: "lee@starpower".into() };
+    Fake { lead: Some(lead), ..Fake::new() }
+}
+
+#[test]
+fn a_lead_on_another_computer_is_told_the_id_and_the_trust_and_none_of_the_words() {
+    let (s, env) = (store(), remote_lee());
+    arrive(&s, &env, &with_digest("m-1", "drone", "words-a"));
+    let told = env.told.borrow().clone();
+    assert_eq!(told, vec![(None, "Lee@starpower".to_string(), r#"LEAD-TOLD {"agent":"Beeb","msg_id":"m-1","trust":"self-declared"}"#.to_string())]);
+}
+
+#[test]
+fn a_lead_on_another_computer_verifies_and_dismisses_and_never_confirms() {
+    let (s, env) = (store(), remote_lee());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    let record = act(&s, &env, "lee@starpower", Act::Verify, "m-1", NOW).unwrap();
+    assert!(record.ends_with(&format!("Confirm by you: refused: {REMOTE_CONFIRM}.")), "{record}");
+    assert_eq!(confirm_as(&s, &env, "lee@starpower", "m-1"), Err(REMOTE_CONFIRM.to_string()));
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().state, WaitState::Waiting);
+    act(&s, &env, "lee@starpower", Act::Dismiss, "m-1", NOW).unwrap();
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().state, WaitState::Dismissed);
+}
+
+#[test]
+fn another_agent_of_that_computer_is_not_the_agents_lead() {
+    let (s, env) = (store(), remote_lee());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    for caller in ["max@starpower", "lee@charlie", "uid-agenty"] {
+        for what in [Act::Verify, Act::Dismiss, Act::Raise] {
+            assert_eq!(act(&s, &env, caller, what, "m-1", NOW), Err(NOT_FOUND.to_string()), "{caller} {what:?}");
+        }
+    }
+}
+
+#[test]
+fn a_remote_lead_is_the_reader_only_while_it_can_be_reached() {
+    assert_eq!(remote_reader(Some("Lee@reach-test")), None, "nobody has looked yet");
+    crate::backend::lead_remote::set_reachable(vec!["lee@reach-test".to_string()]);
+    assert_eq!(remote_reader(Some("Lee@reach-test")).map(|l| l.id), Some("lee@reach-test".to_string()));
+    for other in [None, Some("uid-agenty"), Some("Lee@elsewhere")] {
+        assert_eq!(remote_reader(other), None, "{other:?}");
+    }
+    crate::backend::lead_remote::set_reachable(Vec::new());
+    assert_eq!(remote_reader(Some("Lee@reach-test")), None, "nor once it cannot");
 }
 
 #[test]

@@ -123,13 +123,17 @@ static LIMITER: LazyLock<Mutex<note::Limiter>> = LazyLock::new(Default::default)
 /// Whether the install behind `sender`'s pinned key is one this machine trusts: its certificate verifies for exactly
 /// that key, and the install is approved (not new, not revoked).
 pub(crate) async fn install_approved(state: &AppState, sender: &str) -> bool {
-    let Ok(Some((pinned, _))) = state.mstore.lan_peer_pubkey_pin_since(sender) else { return false };
-    let Ok(key) = BASE64.decode(pinned) else { return false };
-    let Some(cert) = state.lan_discovery.cached_lan_cert(sender) else { return false };
-    if super::reactive::lan_continuity::check_cert(&cert, sender, &key, 0, agentmux_common::time::now_secs()).is_err() {
-        return false;
-    }
-    super::lan_watch::during("install trust check", super::reactive::lan_continuity::instance_trust(state, &cert.instance_id)).await.is_ok()
+    approved_install(state, sender).await.is_some()
+}
+
+/// [`install_approved`], saying which install it is.
+pub(crate) async fn approved_install(state: &AppState, sender: &str) -> Option<String> {
+    let (pinned, _) = state.mstore.lan_peer_pubkey_pin_since(sender).ok().flatten()?;
+    let key = BASE64.decode(pinned).ok()?;
+    let cert = state.lan_discovery.cached_lan_cert(sender)?;
+    super::reactive::lan_continuity::check_cert(&cert, sender, &key, 0, agentmux_common::time::now_secs()).ok()?;
+    super::lan_watch::during("install trust check", super::reactive::lan_continuity::instance_trust(state, &cert.instance_id)).await.ok()?;
+    Some(cert.instance_id)
 }
 
 /// Settles the claim on the note's message id: a note that was taken is counted, so a copy of it is not proven again;

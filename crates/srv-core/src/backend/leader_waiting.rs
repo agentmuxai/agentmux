@@ -10,16 +10,25 @@
 //!
 //! `verify` with no `msgid` lists what holds a turn-gate mark on the caller and the agents it leads (`turn_gate_held`).
 //!
-//! Who the lead is comes from srv's seat data, by agent uid: never from a name, and never from the message.
+//! Who the lead is comes from srv's seat data, by agent uid: never from a name, and never from the message. A seat lead on
+//! another computer (`Name@machine`) is the reader while that computer is one approved, pinned LAN peer (`lead_remote`); it may
+//! verify, dismiss and raise, never confirm.
 
 use std::sync::{Arc, OnceLock};
 
+use crate::backend::agent_seat::is_remote_lead;
+use crate::backend::lead_remote::{self, Told};
 use crate::backend::reactive::leader_confirm::{may_confirm, same_agent, Parties, Refused, Waiting};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::jekt_waiting::{NewWaiting, WaitState, WaitingRow};
 use crate::backend::reactive::types::{LanOrigin, DRONE_SENDER};
 use crate::backend::storage::store::Store;
 use crate::backend::turn_gate::Mark;
+
+/// What a caller reads for an id that is no message of its own to answer: another agent's is not told apart from none.
+pub const NOT_FOUND: &str = "no message waiting for you has that id";
+/// What a lead on another computer is told when it confirms.
+pub const REMOTE_CONFIRM: &str = "a confirm is not given from another computer: dismiss or raise the message, or leave it for the person";
 
 /// How long a message waits for its lead before it is raised to the person.
 pub const WAIT_SECS: i64 = 30 * 60;
@@ -57,6 +66,16 @@ impl Act {
             _ => None,
         }
     }
+
+    /// The word [`Act::parse`] reads back.
+    pub fn word(self) -> &'static str {
+        match self {
+            Act::Verify => "verify",
+            Act::Confirm => "confirm",
+            Act::Dismiss => "dismiss",
+            Act::Raise => "raise",
+        }
+    }
 }
 
 /// An agent that reads waiting messages: its uid (the seat data's key) and its name.
@@ -78,6 +97,8 @@ pub trait Env {
     fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
     /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
+    /// Tell the lead on another computer, `lead` (`Name@machine`), that a message waits on `agent`. None of its words.
+    fn tell_remote(&self, lead: &str, told: Told);
     /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
     /// that mark: one carried from it to another agent stays. Whether it was lifted.
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
@@ -165,6 +186,11 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
         }
     }
     super::jekt_wait_panel::announce(store, new.block_id);
+    if is_remote_lead(&lead.id) {
+        let agent = agentmux_common::slug::agent_route_name(target_name);
+        env.tell_remote(&lead.name, Told { agent, msg_id: new.msg_id.to_string(), trust: new.trust.to_string() });
+        return Some(lead);
+    }
     let text = format!(
         "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): the sender was not proven. Message with action verify and this id shows AgentMux's own record of it; then confirm, dismiss or raise it. Unanswered for 30 minutes it goes to the person.",
         who(new.sender),
@@ -191,8 +217,8 @@ pub fn act(store: &Store, env: &dyn Env, caller: &str, what: Act, msg_id: &str, 
     let row = rows
         .into_iter()
         .find(|row| env.lead_of(&row.target).is_some_and(|lead| lead.id.eq_ignore_ascii_case(caller)))
-        .ok_or_else(|| "no message waiting for you has that id".to_string())?;
-    let lead = env.lead_of(&row.target).ok_or_else(|| "no message waiting for you has that id".to_string())?;
+        .ok_or_else(|| NOT_FOUND.to_string())?;
+    let lead = env.lead_of(&row.target).ok_or_else(|| NOT_FOUND.to_string())?;
     match what {
         Act::Verify => Ok(verify(env, &row, &lead, now)),
         Act::Confirm => confirm(store, env, &row, &lead, now),
@@ -222,6 +248,7 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
     let tie = env.sender_tie(row);
     let message = Waiting { sender_matched: tie.is_some(), ..waiting_of(row) };
     let verdict = match may_confirm(&message, &parties(row, lead, &lead.id)) {
+        _ if is_remote_lead(&lead.id) => format!("refused: {REMOTE_CONFIRM}"),
         Ok(()) => "allowed".to_string(),
         Err(why) => format!("refused: {}", why.say()),
     };
@@ -245,6 +272,9 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
 }
 
 fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> Result<String, String> {
+    if is_remote_lead(&lead.id) {
+        return Err(REMOTE_CONFIRM.to_string());
+    }
     if row.state != WaitState::Waiting {
         return Err(format!("this message is already {}", row.state.as_str()));
     }
@@ -307,6 +337,13 @@ pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
     raised
 }
 
+/// The reader a seat lead on another computer is, when `seat_lead` names one that can be reached now. Its id is its name
+/// lower-cased, which is how its requests name it.
+pub fn remote_reader(seat_lead: Option<&str>) -> Option<Lead> {
+    let lead = seat_lead.filter(|lead| is_remote_lead(lead) && lead_remote::is_reachable(lead))?;
+    Some(Lead { id: lead.to_lowercase(), name: lead.to_string(), slug: lead.to_lowercase() })
+}
+
 // ---- The live environment ----
 
 static STORE: OnceLock<Arc<Store>> = OnceLock::new();
@@ -327,8 +364,12 @@ pub struct Live<'a>(pub &'a Store);
 impl Env for Live<'_> {
     fn lead_of(&self, target: &str) -> Option<Lead> {
         let store = self.0;
-        let seat_lead = crate::backend::agent_seat::primary_lead_of(store, target)
-            .filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
+        let seat_lead = crate::backend::agent_seat::primary_lead_of(store, target);
+        if let Some(remote) = remote_reader(seat_lead.as_deref()) {
+            return Some(remote);
+        }
+        // A lead on another computer that cannot be reached is as none: the message goes the way it would without one.
+        let seat_lead = seat_lead.filter(|lead| !is_remote_lead(lead));
         let find = |id: &str| store.agent_def_get(id).ok().flatten().map(|d| Lead { id: d.id, name: d.name, slug: d.slug });
         let lead = seat_lead.as_deref().and_then(find).or_else(|| {
             let slug = fallback_slug(&store.agent_def_get(target).ok().flatten()?.slug);
@@ -366,6 +407,10 @@ impl Env for Live<'_> {
         if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, text) {
             tracing::warn!(agent, error = %e, "leader confirm: could not deliver the note");
         }
+    }
+
+    fn tell_remote(&self, lead: &str, told: Told) {
+        lead_remote::queue(lead, told);
     }
 
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {

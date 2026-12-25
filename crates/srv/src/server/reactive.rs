@@ -623,6 +623,7 @@ async fn admit(
     let mut replay = replay::reserve(req, now_unix_secs());
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
+    if let Some(answer) = super::lead_remote::intercept(state, req, &mut replay).await { return Err(answer); } // so is what passes between a lead's computer and its agent's
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, req);
 

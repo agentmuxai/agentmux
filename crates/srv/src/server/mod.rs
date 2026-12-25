@@ -29,6 +29,7 @@ pub(crate) mod agent_move_here;
 pub(crate) mod lan_gate;
 pub(crate) mod lan_pairing;
 pub(crate) mod lan_watch;
+pub(crate) mod lead_remote;
 pub(crate) mod quiet_remote;
 pub(crate) mod messaging_health;
 pub(crate) mod agent_takeover;

@@ -108,6 +108,18 @@ pub fn signed_request(sender_id: &str, private_key_b64: &str, target: &str, text
 /// Sends one signed request to the peer and says whether it delivered, with the
 /// peer's reason when it didn't.
 pub async fn send(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequest) -> Result<(), String> {
+    let (status, body) = post(http, route, req).await?;
+    if status.is_success() && body.get("success").and_then(|v| v.as_bool()) == Some(true) {
+        return Ok(());
+    }
+    if body.get("held").and_then(|v| v.as_bool()) == Some(true) {
+        return Err(held_words(body.get("held_reason").and_then(|v| v.as_str())));
+    }
+    Err(refusal_words(status.as_u16(), body.get("error").and_then(|v| v.as_str())))
+}
+
+/// Sends one signed request to the peer and answers what it said, for a sender that reads more than whether it delivered.
+pub async fn post(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequest) -> Result<(reqwest::StatusCode, serde_json::Value), String> {
     super::envelope_send::may_send(&route.url, super::gate::Surface::Broadcast).await?;
     let request = http
         .post(format!("{}/agentmux/reactive/inject", route.url))
@@ -120,13 +132,7 @@ pub async fn send(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequ
         .map_err(|e| unanswered(&e))?;
     let status = resp.status();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
-    if status.is_success() && body.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return Ok(());
-    }
-    if body.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return Err(held_words(body.get("held_reason").and_then(|v| v.as_str())));
-    }
-    Err(refusal_words(status.as_u16(), body.get("error").and_then(|v| v.as_str())))
+    Ok((status, body))
 }
 
 /// What a send with no answer says: a peer that was too slow may still deliver it.

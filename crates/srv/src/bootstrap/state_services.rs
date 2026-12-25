@@ -476,6 +476,8 @@ fn install_turn_outcome_notes(state: &AppState) {
     );
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
+    // And a waiting message is told to such a lead, which may answer it (`server::lead_remote`).
+    crate::server::lead_remote::install(state.clone());
     backend::sender_failure_note::install(Arc::clone(&state.broker), Arc::clone(&state.mstore));
 }
 
