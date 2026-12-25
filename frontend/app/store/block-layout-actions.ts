@@ -10,6 +10,7 @@ import {
     getLayoutModelForStaticTab,
     LayoutTreeActionType,
     LayoutTreeInsertNodeAction,
+    moveBlockInStack,
     newLayoutNode,
     openBlockInStack,
 } from "@/layout/index";
@@ -122,8 +123,8 @@ export function tabsOfPane(blockId: string): string[] {
     return data ? effectiveStack(data) : [blockId];
 }
 
-/** `replaceBlock` for one tab of a pane with several: the new block joins the pane as a tab and the old one closes, so
- *  the other tabs stay where they are. The person has been asked already, so the close asks nothing more. */
+/** `replaceBlock` for one tab of a pane with several: the new block joins the pane as a tab in the old one's place and
+ *  the old one closes, so the other tabs stay where they are. The person has been asked already, so the close asks nothing more. */
 async function replaceTabOfPane(
     holder: NonNullable<ReturnType<typeof layoutHolding>>,
     blockId: string,
@@ -133,6 +134,8 @@ async function replaceTabOfPane(
     const newBlockId = await openBlockInStack(layoutModel, { blockId }, String(blockDef.meta?.view), blockDef.meta as MetaType);
     if (newBlockId == null) throw new Error(`targetNodeId not found for blockId: ${blockId}`);
     recordBlockOpened(blockDef);
+    // In the old tab's place, not at the end of the strip.
+    moveBlockInStack(layoutModel, newBlockId, blockId, "before", true);
     // The pin moves before its block goes.
     if (pinnedPane()?.blockId === blockId) {
         await unpinPane(blockId);

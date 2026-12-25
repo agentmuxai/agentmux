@@ -29,6 +29,8 @@ vi.mock("@/layout/index", () => ({
         h.log.push(`add tab ${view} beside ${target.blockId}`);
         return "new";
     },
+    moveBlockInStack: (_model: unknown, blockId: string, target: string, position: string) =>
+        void h.log.push(`move tab ${blockId} ${position} ${target}`),
     closeBlockInStack: async (_model: unknown, nodeId: string, blockId: string, opts: { confirmed?: boolean }) =>
         void h.log.push(`close tab ${blockId} of ${nodeId} confirmed=${opts.confirmed}`),
 }));
@@ -83,13 +85,23 @@ describe("replaceBlock", () => {
     it("swaps only the shown tab of a pane with several, so the others stay", async () => {
         h.stack = ["in-tab", "agent"];
         await run("in-tab");
-        expect(h.log).toEqual(["add tab term beside in-tab", "close tab in-tab of node-in-tab confirmed=true"]);
+        expect(h.log).toEqual([
+            "add tab term beside in-tab",
+            "move tab new before in-tab",
+            "close tab in-tab of node-in-tab confirmed=true",
+        ]);
     });
 
     it("moves the pin to the new tab before the pinned one closes", async () => {
         h.stack = ["pinned", "agent"];
         await run("pinned");
-        expect(h.log).toEqual(["add tab term beside pinned", "unpin pinned", "pin new", "close tab pinned of node-pinned confirmed=true"]);
+        expect(h.log).toEqual([
+            "add tab term beside pinned",
+            "move tab new before pinned",
+            "unpin pinned",
+            "pin new",
+            "close tab pinned of node-pinned confirmed=true",
+        ]);
     });
 
     it("replaces a pane of the showing tab", async () => {
