@@ -193,6 +193,25 @@ fn the_draft_is_kept_until_sent_and_goes_with_the_agent() {
 }
 
 #[test]
+fn the_drafts_files_are_kept_once_each_until_taken() {
+    let store = store_with(&["a"]);
+    let file = |id: &str| crate::backend::rpc_types::AttachmentRef { id: id.into(), name: format!("{id}.png") };
+    assert_eq!(store.input_draft_files_add("a", &[file("1")]).unwrap().unwrap(), vec![file("1")]);
+    assert_eq!(store.input_draft_files_add("a", &[file("1"), file("2")]).unwrap().unwrap(), vec![file("1"), file("2")]);
+    // Writing the text leaves them.
+    store.input_draft_set("a", "", 1).unwrap();
+    assert!(store.input_draft_files_add("nobody", &[file("3")]).unwrap().is_none());
+    assert_eq!(store.input_draft_files_take("a").unwrap(), vec![file("1"), file("2")]);
+    assert!(store.input_draft_files_take("a").unwrap().is_empty());
+    // Deleting the agent takes them too.
+    store.input_draft_files_add("a", &[file("4")]).unwrap();
+    let conn = store.conn().lock().unwrap();
+    super::super::agents::purge_agent_dependents_for_tests(&conn, "a", None).unwrap();
+    drop(conn);
+    assert!(store.input_draft_files_take("a").unwrap().is_empty());
+}
+
+#[test]
 fn past_conversations_fill_the_history_once_before_what_is_kept() {
     let store = store_with(&["a"]);
     // Kept since input history shipped.
