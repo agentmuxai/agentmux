@@ -5,6 +5,25 @@
 
 use super::*;
 
+/// After a backend restart there is no controller. A command made to run only when asked (`cmd:runonstart` false: the
+/// vendor installer pane, which the click starts once) must come back without running.
+#[test]
+fn a_resync_with_no_controller_leaves_a_run_when_asked_command_unstarted() {
+    let block_id = "block-resync-run-when-asked";
+    let mut meta = MetaMapType::new();
+    meta.insert(META_KEY_CONTROLLER.to_string(), serde_json::json!(BLOCK_CONTROLLER_CMD));
+    meta.insert("cmd".to_string(), serde_json::json!("echo ran"));
+    meta.insert(META_KEY_CMD_RUN_ON_START.to_string(), serde_json::json!(false));
+    let block = Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() };
+
+    let result = resync_controller(&block, "tab-1", None, false, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None);
+
+    let status = get_controller(block_id).map(|c| c.get_runtime_status().shellprocstatus);
+    delete_controller(block_id);
+    assert!(result.is_ok(), "resync_controller failed: {result:?}");
+    assert_eq!(status.as_deref(), Some(STATUS_INIT));
+}
+
 // ── Deferred-restart guard (reagent P2 on PR #2858) ─────────────────
 
 /// The case the deferral exists for: /model, /effort, /permission on a
