@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_done::{Answer, Judged, MAX_ROUNDS};
@@ -65,12 +66,13 @@ pub(super) fn handed_in(state: &AppState, task: &BoardTask, judged: &Judged, age
     say(state, filer, &note);
 }
 
-/// A note from AgentMux to an agent that is running; nobody else hears it.
+/// A note from AgentMux to an agent that is running; nobody else hears it. What a note quotes (a reason, a point's words,
+/// a title, a name) is an agent's text, so every note goes in as one line that can open no mark of its own.
 fn say(state: &AppState, agent: &str, note: &str) {
     if agent.is_empty() {
         return;
     }
-    if let Err(e) = state.reactive_handler.deliver_system_note(agent, note) {
+    if let Err(e) = state.reactive_handler.deliver_system_note(agent, &quote_in_system_note(note)) {
         tracing::debug!(error = %e, "kanban: a note about a task's points was not delivered");
     }
 }
@@ -111,7 +113,8 @@ pub(crate) fn count_round(state: &AppState, t: &BoardTask, (actor, actor_kind): 
     let moved = store.work_done_hold(id, now).map_err(|e| e.to_string())?.ok_or("it moved meanwhile")?;
     let why = format!("sent back {MAX_ROUNDS} times on the same point: {reason}");
     record(state, id, actor, actor_kind, "held", &moved.from, &moved.to, &why);
-    say(state, holder(&t.item), &format!("Task {} is on hold, not yours to redo: it was {why}", t.card.name()));
+    let told = format!("it was sent back {MAX_ROUNDS} times on the same point. The last reason given: \"{reason}\"");
+    say(state, holder(&t.item), &format!("Task {} is on hold, not yours to redo: {told}", t.card.name()));
     let note = format!(
         "{} could not meet a point of task {} \"{}\" in {MAX_ROUNDS} rounds, so it is on hold. {reason}",
         t.item.claimed_by,
@@ -266,7 +269,7 @@ pub(crate) async fn marked_failed(state: &AppState, work_id: &str, by: &str, not
             if count_round(state, &t, (by, "delegate"), &reason, now)?.is_none() {
                 // It is with its holder already: the mark has done its work, and would refuse the next hand-in.
                 store.factory_gate_reset_task(work_id, now).map_err(|e| e.to_string())?;
-                say(state, holder(&t.item), &format!("Task {}: {by} marked a point not met. {reason}", t.card.name()));
+                say(state, holder(&t.item), &format!("Task {}: {by} marked a point not met. The reason given: \"{reason}\"", t.card.name()));
             }
         }
         _ => {}
