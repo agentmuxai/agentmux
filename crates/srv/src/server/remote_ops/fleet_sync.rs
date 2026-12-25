@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use crate::server::remote_ops::op::{OpStatus, RemoteOpResult};
 
 use super::{enabled, send};
+use crate::backend::agent_resolve::resolve_agent_id;
 use crate::backend::memory::fleet::{self, FleetMeta, Push};
 use crate::backend::storage::store::Store;
 use crate::server::AppState;
@@ -97,9 +98,15 @@ fn peer_key(install_id: &str, hostname: &str, channel: &str, address: &str, port
     }
 }
 
-/// An agent of this machine to sign with: the requests are `slug@machine` on both audit trails.
+/// An agent of this machine to sign with, by its slug: the requests are `slug@machine` on both audit trails. The feed has the names
+/// agents run under, which can differ from the slug in letter case ("Demo-Ada" for `demo-ada`), and [`send::call`] finds an agent
+/// only by the exact slug. The first one it finds signs; a name that it does not find is passed over.
 pub(crate) fn signer(state: &AppState) -> Option<String> {
-    state.fleet_feed.snapshot().agents.iter().find(|a| !a.trim().is_empty()).cloned()
+    let found = |slug: &String| resolve_agent_id(&state.mstore, slug).is_ok();
+    state.fleet_feed.snapshot().agents.iter().filter(|name| !name.trim().is_empty()).find_map(|name| {
+        let slugs = state.mstore.agent_slugs_folded(name).unwrap_or_default();
+        slugs.into_iter().chain([name.clone()]).find(found)
+    })
 }
 
 async fn sync_once(state: &AppState, seen: &mut HashMap<String, Synced>) {
