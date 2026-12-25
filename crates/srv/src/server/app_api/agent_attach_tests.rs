@@ -211,3 +211,21 @@ async fn every_start_of_a_stopped_agent_tells_open_windows_it_is_wanted_running(
     open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[0]))).await.unwrap();
     assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open from another tab");
 }
+
+/// The same for a stop: the write alone left an open pane with no "Stopped" panel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_tells_open_windows_the_agent_is_wanted_stopped() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, _tabs) = parked_agent(&state, "ag-halt").await;
+    agent_attach::start_agent(&state, "ag-halt").await.unwrap();
+    let mut rx = state.event_bus.register_ws("stop-tells", "");
+    let stopped = Some("stopped".to_string());
+
+    crate::sagas::agent_teardown::stop(&state, &block, true, Some(false)).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), stopped, "a stop someone asked for");
+
+    agent_attach::start_agent(&state, "ag-halt").await.unwrap();
+    crate::sagas::agent_teardown::stop_by_agentmux(&state, &block, "a test").await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), stopped, "a stop AgentMux decided");
+}
