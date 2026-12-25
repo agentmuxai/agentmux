@@ -46,10 +46,16 @@ fn a_virtual_bridge_is_part_of_this_computer() {
     }
     assert!(!same_subnet(address("192.0.2.9"), address("198.51.100.1"), address("0.0.0.0")), "a mask of nothing");
     for name in ["docker0", "br-4f2a9c", "podman1", "cni0", "virbr0", "lxcbr0"] {
-        assert!(is_virtual_bridge(name), "{name}");
+        assert!(is_virtual_bridge(name, false), "{name}");
     }
     for name in ["eth0", "enp3s0", "br0", "wlan0", "lo"] {
-        assert!(!is_virtual_bridge(name), "{name}");
+        assert!(!is_virtual_bridge(name, false), "{name}");
+    }
+    for name in ["bridge100", "bridge101", "vmnet1", "vmnet8"] {
+        assert!(is_virtual_bridge(name, true), "{name}");
+    }
+    for name in ["bridge0", "bridge99", "bridge", "en0", "lo0", "vmenet0", "utun3"] {
+        assert!(!is_virtual_bridge(name, true), "{name}");
     }
 }
 

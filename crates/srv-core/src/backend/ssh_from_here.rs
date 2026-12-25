@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Whether this computer has an ssh connection to itself open: a TCP connection on an ssh server's port whose other end is
-//! this computer, or on Linux a connection to a unix socket an ssh server listens on. This computer is its own addresses,
-//! and on Linux the subnets of its virtual bridges, where its containers and guests are. It is read each time it is asked,
-//! from the system's tables (Linux: `/proc/net/tcp`, `tcp6` and `unix`; macOS: `netstat`). The tables name no session, so
-//! any such connection counts, and what can't be read counts as one.
+//! this computer, or on Linux a connection to a unix socket an ssh server listens on. This computer is its own addresses
+//! and the subnets of its virtual bridges, where its containers and guests are. It is read each time it is asked, from the
+//! system's tables (Linux: `/proc/net/tcp`, `tcp6` and `unix`; macOS: `netstat`). The tables name no session, so any such
+//! connection counts, and what can't be read counts as one.
 //!
 //! The ports are what an ssh server is set up to listen on: 22, its configuration, its socket units and its command line.
 //! Where a configuration is there and can't be read, every port root listens on counts.
@@ -31,7 +31,7 @@ pub struct Machine {
     pub ssh_ports: BTreeSet<u16>,
     /// The addresses of its own interfaces. Loopback counts whether or not it is among them.
     pub addresses: Vec<IpAddr>,
-    /// An address and netmask of each of its virtual bridges (Linux).
+    /// An address and netmask of each of its virtual bridges.
     pub bridges: Vec<(IpAddr, IpAddr)>,
     /// Something is connected to a unix socket an ssh server listens on (Linux).
     pub unix_ssh: bool,
@@ -74,10 +74,30 @@ fn same_subnet(ip: IpAddr, own: IpAddr, mask: IpAddr) -> bool {
     }
 }
 
-/// Whether an interface of this name is a bridge that containers or guests of this computer sit behind.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-fn is_virtual_bridge(name: &str) -> bool {
+/// Whether an interface of this name is a bridge that containers or guests of this computer sit behind, by the names macOS
+/// gives them (`mac`) or those Linux does.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos", test)), allow(dead_code))]
+fn is_virtual_bridge(name: &str, mac: bool) -> bool {
+    if mac {
+        // Virtual machines get `bridge100` and up. `bridge0` bridges the computer's own ports, Thunderbolt's for one.
+        return name.starts_with("vmnet") || name.strip_prefix("bridge").and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 100);
+    }
     ["docker", "br-", "podman", "cni", "virbr", "lxc"].iter().any(|start| name.starts_with(start))
+}
+
+/// The addresses of this computer's interfaces, and an address and netmask of each virtual bridge among them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn interfaces() -> Option<(Vec<IpAddr>, Vec<(IpAddr, IpAddr)>)> {
+    let all = if_addrs::get_if_addrs().ok()?;
+    let bridges = all
+        .iter()
+        .filter(|i| is_virtual_bridge(&i.name, cfg!(target_os = "macos")))
+        .map(|i| match &i.addr {
+            if_addrs::IfAddr::V4(a) => (IpAddr::V4(a.ip), IpAddr::V4(a.netmask)),
+            if_addrs::IfAddr::V6(a) => (IpAddr::V6(a.ip), IpAddr::V6(a.netmask)),
+        })
+        .collect();
+    Some((all.iter().map(|i| i.ip()).collect(), bridges))
 }
 
 /// The unix sockets an ssh server may listen on besides those its socket units name: systemd's own, from version 256.
@@ -134,16 +154,7 @@ fn read() -> Option<Machine> {
         ssh_ports.extend(root_listens);
     }
     let unix_ssh = connected_to(&std::fs::read_to_string("/proc/net/unix").ok()?, &sockets)?;
-    let interfaces = if_addrs::get_if_addrs().ok()?;
-    let addresses = interfaces.iter().map(|i| i.ip()).collect();
-    let bridges = interfaces
-        .iter()
-        .filter(|i| is_virtual_bridge(&i.name))
-        .map(|i| match &i.addr {
-            if_addrs::IfAddr::V4(a) => (IpAddr::V4(a.ip), IpAddr::V4(a.netmask)),
-            if_addrs::IfAddr::V6(a) => (IpAddr::V6(a.ip), IpAddr::V6(a.netmask)),
-        })
-        .collect();
+    let (addresses, bridges) = interfaces()?;
     Some(Machine { connections, ssh_ports, addresses, bridges, unix_ssh })
 }
 
@@ -161,8 +172,8 @@ fn read() -> Option<Machine> {
     if !read_config(Path::new("/etc/ssh/sshd_config"), Path::new("/etc/ssh"), 0, &mut ssh_ports) {
         return None;
     }
-    let addresses = if_addrs::get_if_addrs().ok()?.iter().map(|i| i.ip()).collect();
-    Some(Machine { connections, ssh_ports, addresses, ..Machine::default() })
+    let (addresses, bridges) = interfaces()?;
+    Some(Machine { connections, ssh_ports, addresses, bridges, unix_ssh: false })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
