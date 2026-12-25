@@ -58,14 +58,17 @@
 })();
 
 // A new floating window is shown once its page paints, which is before the app and the pane are there to take keys:
-// what a person typed in that gap was dropped, for seconds on a busy computer. The keys are kept from here and typed
-// into the pane's text field once it has the caret and can take them. A pane whose field cannot take them yet has
-// data-typing-wait on an element around it, and fires agentmux:typing-ready on the window when it can.
+// what a person typed in that gap was dropped, for seconds on a busy computer. The keys that went nowhere are kept
+// from here and typed into the pane's text field once it has the caret and can take them. A pane whose field cannot
+// take them yet has data-typing-wait on an element around it, and fires agentmux:typing-ready on the window when it can.
 (function () {
     var query = new URLSearchParams(location.search);
     // A pre-warmed window's page was loaded long before it got a pane.
     if (!query.get("floatingPaneId") || query.get("pane-pool") === "1") return;
     var kept = [];
+    // The last key the page got as well, and whether an Enter has been left out, after which nothing more is added.
+    var passed = null;
+    var sealed = false;
     var giveUp = setTimeout(stop, 30000);
 
     function focusedField() {
@@ -78,9 +81,14 @@
     function isAnchor(el) {
         return el.classList.contains("dummy-focus");
     }
-    /** The pane's own field, when it can take what was typed. */
-    function ready(el) {
-        return !!el && !!el.closest("[data-blockid]") && !isAnchor(el) && !el.closest("[data-typing-wait]") && !el.readOnly;
+    /** The caret is on something of a pane's own, other than that input and a field still loading. */
+    function paneIsThere() {
+        var at = document.activeElement;
+        return !!at && !!at.closest("[data-blockid]") && !isAnchor(at) && !at.closest("[data-typing-wait]");
+    }
+    /** A key the page got as well was acted on: whoever takes keys is there, and what was kept is not for later. */
+    function actedOn() {
+        return !!passed && passed.defaultPrevented;
     }
     function stop() {
         kept = [];
@@ -99,10 +107,13 @@
         el.dispatchEvent(new KeyboardEvent("keyup", init));
     }
     function deliver() {
+        if (actedOn()) return stop();
+        if (!paneIsThere()) return;
         var el = focusedField();
-        if (!ready(el)) return;
         var keys = kept;
         stop();
+        // The pane's field takes what was kept. On anything else of its own, a button or a read-only view, it is dropped.
+        if (!el || el.readOnly) return;
         var text = "";
         keys.forEach(function (key) {
             if (key !== "Enter") {
@@ -119,25 +130,35 @@
         setTimeout(deliver, 0);
     }
     function onKey(e) {
+        if (actedOn()) return stop();
+        // The pane is there: what was kept goes in first, and this key follows by itself.
+        if (paneIsThere()) return deliver();
         var field = focusedField();
-        // The pane can take keys: what was kept goes in first, and this key follows by itself.
-        if (ready(field)) return deliver();
         // Typing somewhere else, such as a prompt over the pane: theirs to type, and nothing kept belongs there.
         if (field && !field.closest("[data-blockid]")) return stop();
         var at = document.activeElement;
         if (at && /^(BUTTON|A|SELECT|INPUT)$/.test(at.tagName) && !field) return;
+        // With no field that is still loading, the key goes on to the page too: a pane with nothing to type into has
+        // shortcuts of its own.
+        var goesOn = !field || isAnchor(field);
+        if (goesOn && !/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key)) passed = e;
         if (e.key === "Escape") {
             kept = [];
+            sealed = false;
             return;
         }
         if (e.isComposing || e.keyCode === 229) return;
         if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState("AltGraph")) return;
-        if (e.key === "Backspace") kept.pop();
-        else if (e.key === "Enter" || Array.from(e.key).length === 1) kept.push(e.key);
-        else return;
-        // A field that cannot take the key yet must not get it too, or it would be typed twice. With no such field
-        // the key goes on: a pane with nothing to type into has shortcuts of its own.
-        if (!field || isAnchor(field)) return;
+        if (e.key !== "Backspace" && e.key !== "Enter" && Array.from(e.key).length !== 1) return;
+        if (!sealed) {
+            if (e.key === "Backspace") kept.pop();
+            // Once a pane is up, an Enter the page got may have answered something: it is never sent a second time.
+            // Nothing typed after it is added either, so it is not run on to what came before.
+            else if (e.key === "Enter" && goesOn && document.querySelector("[data-blockid]")) sealed = kept.length > 0;
+            else kept.push(e.key);
+        }
+        if (goesOn) return;
+        // A field still loading must not get the key now as well, or it would be typed twice.
         e.preventDefault();
         e.stopImmediatePropagation();
     }

@@ -24,6 +24,14 @@ function load(search = "?floatingPaneId=p1&windowLabel=floating-1"): void {
     new Function(code)();
 }
 
+/** The pane's hidden input that holds the caret while the pane has nothing to type into. */
+function focusAnchor(field: HTMLTextAreaElement): void {
+    const anchor = document.createElement("input");
+    anchor.className = "dummy-focus";
+    field.parentElement!.appendChild(anchor);
+    anchor.focus();
+}
+
 /** Press `key` where the caret is; true when the page still got it. */
 function press(key: string, init: KeyboardEventInit = {}): boolean {
     const target = document.activeElement ?? document.body;
@@ -101,10 +109,7 @@ describe("keys typed into a new floating window before its pane can take them", 
     it("are not typed into the pane's hidden focus anchor, and still do there what they did", () => {
         load();
         const field = paneField();
-        const anchor = document.createElement("input");
-        anchor.className = "dummy-focus";
-        field.parentElement!.appendChild(anchor);
-        anchor.focus();
+        focusAnchor(field);
         // A pane with nothing to type into has shortcuts of its own, so the page still gets the key.
         expect(press("l")).toBe(true);
         press("s");
@@ -113,6 +118,49 @@ describe("keys typed into a new floating window before its pane can take them", 
         field.focus();
         vi.advanceTimersByTime(0);
         expect(typed).toEqual(["ls"]);
+    });
+
+    it("are dropped once the page acts on one of them: a question answered before its pane has a field", () => {
+        load();
+        const field = paneField();
+        focusAnchor(field);
+        const question = (e: Event) => e.preventDefault();
+        window.addEventListener("keydown", question, true);
+        press("1");
+        press("Enter");
+        window.removeEventListener("keydown", question, true);
+        field.focus();
+        vi.advanceTimersByTime(0);
+        expect(typed).toEqual([]);
+    });
+
+    it("keep no Enter that the page got with a pane up, so nothing is sent a second time", () => {
+        load();
+        const field = paneField();
+        focusAnchor(field);
+        // Answered by a handler that does not say it took the keys.
+        type("y");
+        press("Enter");
+        type("more");
+        field.focus();
+        vi.advanceTimersByTime(0);
+        // The text can be seen and removed; nothing typed after the Enter is run on to it.
+        expect(typed).toEqual(["y"]);
+    });
+
+    it("are dropped when the pane has the caret on something of its own: a read-only view, then its find box", () => {
+        load();
+        type("q");
+        const field = paneField();
+        const view = document.createElement("div");
+        view.tabIndex = -1;
+        field.parentElement!.appendChild(view);
+        view.focus();
+        vi.advanceTimersByTime(0);
+        field.focus();
+        vi.advanceTimersByTime(0);
+        expect(typed).toEqual([]);
+        expect(press("x")).toBe(true);
     });
 
     it("go in before a key pressed once the pane is ready, which follows by itself", () => {
