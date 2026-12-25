@@ -19,7 +19,8 @@
  * See docs/specs/archive/SPEC_TRUST_CENTER_2026_06_15.md and muxbus/pkce.rs.
  */
 
-import { createSignal, getOwner, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createRoot, createSignal, getOwner, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { pushNotification } from "@/app/store/flash-notifications";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ProviderLogo } from "@/element/ProviderLogo";
@@ -463,3 +464,26 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
 }
 
 AgentMuxConnectPanel.displayName = "AgentMuxConnectPanel";
+
+/** The sign-in, started from outside a panel (a notice's button): the same flow, with a failure said as a notification. */
+export async function signInToAgentMuxCloud(): Promise<void> {
+    await createRoot(async (dispose) => {
+        const muxbus = useMuxBusStatus();
+        try {
+            await muxbus.connect();
+            const why = muxbus.error();
+            if (why) {
+                pushNotification({
+                    icon: "triangle-exclamation",
+                    type: "error",
+                    title: t("notices.cloudSignIn.failed"),
+                    message: why,
+                    timestamp: new Date().toISOString(),
+                    expiration: Date.now() + 8000,
+                });
+            }
+        } finally {
+            dispose();
+        }
+    });
+}

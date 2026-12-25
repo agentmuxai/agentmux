@@ -167,8 +167,46 @@ async function museSandboxCheck(): Promise<Finding | null> {
     return museSandboxFinding(await readMuseSandboxState());
 }
 
+// ---- The AgentMux Cloud sign-in is about to end ----------------------------------------------------------------------
+
+export const CLOUD_SIGN_IN_NOTICE = "cloud-sign-in-ending";
+/** How long before the sign-in ends the notice appears. */
+const CLOUD_SIGN_IN_AHEAD_MS = 3 * DAY_MS;
+
+/**
+ * The notice for a Cloud sign-in that ends within three days. Its subject changes on the last day, so a person who
+ * dismissed the first one is told once more. One that already ended has its own "sign in" state elsewhere.
+ */
+export function cloudSignInFinding(
+    status: { connected: boolean; needsReauth?: boolean; signInEndsAt?: number } | null | undefined,
+    now: number
+): Finding | null {
+    if (!status?.connected || status.needsReauth || !status.signInEndsAt) return null;
+    const ends = status.signInEndsAt * 1000;
+    const left = ends - now;
+    if (left <= 0 || left > CLOUD_SIGN_IN_AHEAD_MS) return null;
+    const lastDay = left <= DAY_MS;
+    const date = new Date(ends).toLocaleString(undefined, { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    return {
+        key: CLOUD_SIGN_IN_NOTICE,
+        subjects: [`${lastDay ? "last-day" : "ending"}:${status.signInEndsAt}`],
+        severity: lastDay ? "warning" : "info",
+        titleKey: "notices.cloudSignIn.title",
+        messageKey: "notices.cloudSignIn.message",
+        params: { date },
+        action: { kind: "cloud-sign-in" },
+        snooze: ["1d"],
+    };
+}
+
+async function cloudSignInCheck(): Promise<Finding | null> {
+    const [{ RpcApi }, { TabRpcClient }] = await Promise.all([import("@/app/store/rpc-api"), import("@/app/store/rpc-util")]);
+    return cloudSignInFinding(await RpcApi.MuxBusStatusCommand(TabRpcClient), Date.now());
+}
+
 /** Every check, in the order the notices show. */
 const CHECKS: readonly Check[] = [
+    { id: CLOUD_SIGN_IN_NOTICE, run: cloudSignInCheck },
     { id: "vault-review", run: vaultReviewCheck },
     { id: "muse-sandbox-setup", run: museSandboxCheck },
 ];

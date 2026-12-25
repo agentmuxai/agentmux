@@ -6,7 +6,7 @@
 
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { describe, expect, it } from "vitest";
-import { museSandboxFinding, reviewSubjects, runChecks, snoozeArgs, vaultReviewFinding, visibleNotices, type Finding, type VaultReview } from "./notice-checks";
+import { cloudSignInFinding, museSandboxFinding, reviewSubjects, runChecks, snoozeArgs, vaultReviewFinding, visibleNotices, type Finding, type VaultReview } from "./notice-checks";
 
 const NOW = 1_000_000_000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -163,5 +163,31 @@ describe("Muse Code's sandbox setup notice", () => {
         const snoozed = state({ key: "muse-sandbox-setup", snooze_until_ms: NOW + DAY });
         expect(visibleNotices([f], [snoozed], NOW, "1.0")).toHaveLength(0);
         expect(visibleNotices([], [], NOW, "1.0")).toHaveLength(0);
+    });
+});
+
+describe("the Cloud sign-in that is about to end", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = 1_000 * day;
+    const status = (leftMs: number, over: Record<string, unknown> = {}) => ({ connected: true, needsReauth: false, signInEndsAt: (now + leftMs) / 1000, ...over });
+
+    it("says nothing until three days before, nor once it has ended or a new sign-in is already asked for", () => {
+        expect(cloudSignInFinding(status(3 * day + 1000), now)).toBeNull();
+        expect(cloudSignInFinding(status(0), now)).toBeNull();
+        expect(cloudSignInFinding(status(2 * day, { needsReauth: true }), now)).toBeNull();
+        expect(cloudSignInFinding(status(2 * day, { connected: false }), now)).toBeNull();
+        expect(cloudSignInFinding({ connected: true }, now)).toBeNull();
+    });
+
+    it("raises it three days ahead, and as a new one on the last day", () => {
+        const ahead = cloudSignInFinding(status(3 * day), now)!;
+        const last = cloudSignInFinding(status(day), now)!;
+        expect([ahead.severity, last.severity]).toEqual(["info", "warning"]);
+        expect(ahead.action).toEqual({ kind: "cloud-sign-in" });
+        // Dismissed on the first day, told once more on the last: the subjects differ.
+        const dismissed = [{ key: ahead.key, dismissed: ahead.subjects, told: ahead.subjects, snooze_until_ms: 0, snooze_version: "" }];
+        expect(visibleNotices([ahead], dismissed, now, "1")).toEqual([]);
+        const sameSignIn = cloudSignInFinding(status(3 * day), now + 2 * day)!;
+        expect(visibleNotices([sameSignIn], dismissed, now + 2 * day, "1")).toHaveLength(1);
     });
 });
