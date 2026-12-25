@@ -4,16 +4,16 @@
 //! An update copies Move in's plans to the new version, with the values Move in found and holds for the person's Vault
 //! form (`move-in/<plan>/secrets.json`). Once a version's data is its own and a value is settled there (filled, dismissed
 //! or undone), the value is taken out of every older version's folder, and out of the copies set aside beside any of
-//! them. Until then they keep it: an update that fails or is undone loses nothing, and a value still waiting can be
-//! filled after going back.
+//! them, and a request still open there for it is settled the same way. Until then they keep it: an update that fails or
+//! is undone loses nothing, and a value still waiting can be filled after going back.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::migrations::carry_forward::{copy_is_confirmed, set_aside_copies, version_core};
 
 use super::plan::PLAN_ROOT;
-use super::vault_store::{self, DISMISSED, FILLED, UNDONE};
+use super::vault_store::{self, VaultRequestRecord, DISMISSED, FILLED, UNDONE};
 
 /// Takes the values settled in `data_dir`'s version out of the older versions' folders. Does nothing while the update that
 /// made this version's data can still be undone. Best-effort: what cannot be changed now is tried again after the next
@@ -50,21 +50,23 @@ fn plan_folders(data_dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The ids of the values that are settled in `data_dir`.
-fn settled_in(data_dir: &Path) -> HashSet<String> {
+/// The values that are settled in `data_dir`: each one's secret id, with a request that says how.
+fn settled_in(data_dir: &Path) -> HashMap<String, VaultRequestRecord> {
     plan_folders(data_dir)
         .iter()
         .filter_map(|plan| vault_store::read_requests(data_dir, plan).ok())
         .flat_map(|file| file.requests)
         .filter(|r| matches!(r.status.as_str(), FILLED | DISMISSED | UNDONE))
-        .map(|r| r.secret_id)
+        .map(|r| (r.secret_id.clone(), r))
         .collect()
 }
 
-fn forget_in(data_dir: &Path, settled: &HashSet<String>) {
+fn forget_in(data_dir: &Path, settled: &HashMap<String, VaultRequestRecord>) {
     for plan in plan_folders(data_dir) {
-        if let Err(e) = vault_store::remove_stored_secrets(data_dir, &plan, |id| settled.contains(id)) {
-            tracing::warn!(error = %e, "move-in: an older version still holds a settled value under {}", data_dir.display());
+        let marked = vault_store::settle_requests(data_dir, &plan, settled);
+        let removed = vault_store::remove_stored_secrets(data_dir, &plan, |id| settled.contains_key(id));
+        if let Err(e) = marked.and(removed) {
+            tracing::warn!(error = %e, "move-in: couldn't settle a value in an older version under {}", data_dir.display());
         }
     }
 }
@@ -118,6 +120,10 @@ mod tests {
         vault_store::read_secrets(data_dir, "p1").unwrap().secrets.into_iter().map(|s| s.value).collect()
     }
 
+    fn statuses(data_dir: &Path) -> Vec<String> {
+        vault_store::read_requests(data_dir, "p1").unwrap().requests.into_iter().map(|r| r.status).collect()
+    }
+
     /// A version that found two values, and the next one with a copy of its plan.
     fn two_versions(root: &Path) -> (PathBuf, PathBuf) {
         let (old, new) = (data(root, "0.59.26"), data(root, "0.59.27"));
@@ -139,6 +145,19 @@ mod tests {
         assert_eq!(values(&new), [SECOND]);
         assert_eq!(values(&old), [SECOND]);
         assert_eq!(values(&newer), [FIRST, SECOND], "a newer version's folder is not changed");
+    }
+
+    #[test]
+    fn a_value_settled_here_is_neither_offered_nor_stored_again_after_going_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = two_versions(root.path());
+
+        vault_store::mark_request(&new, &request(FIRST), DISMISSED, None, 20).unwrap();
+
+        assert_eq!(statuses(&old), [DISMISSED, vault_store::PENDING]);
+        assert!(vault_store::secret_value(&old, &request(SECOND)).is_ok(), "the one still waiting can be filled");
+        found_both(&old);
+        assert_eq!(values(&old), [SECOND], "an import run there does not store the settled value again");
     }
 
     #[test]
@@ -165,6 +184,7 @@ mod tests {
 
         for folder in [&old, &aside[0], &aside[1]] {
             assert!(values(folder).is_empty(), "{}", folder.display());
+            assert_eq!(statuses(folder), [UNDONE, UNDONE], "{}", folder.display());
             assert!(!folder.join(PLAN_ROOT).join("p1").join(vault_store::SECRETS_JSON).exists());
         }
     }

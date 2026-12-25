@@ -251,6 +251,7 @@ vi.mock("./MyAgentsList", () => {
 import { takeOpenedByPerson } from "@/app/store/agent-open-note";
 import { invalidateInstallCheck } from "../install-check-cache";
 import { AgentPicker } from "./AgentPicker";
+import { noteSrvConnectionOpened, onSrvInfo } from "@/app/store/srv-info";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
 
@@ -395,12 +396,14 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         const roles = await screen.findByTestId("agent-templates-roles");
         expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
         expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "Your foreman is the agent you work with: it takes what you ask for and hands it to the leaders.",
             "A leader runs a group of agents and gives out the work.",
-            "A specialist looks after one area, such as releases or design.",
             "A worker takes one task at a time.",
+            "A specialist looks after one area, such as releases or design.",
+            "A tester tries the work before it ships.",
         ]);
-        expect(roles.textContent).toContain("the leader assigns specialists and workers.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "leader", "specialist", "worker"]);
+        expect(roles.textContent).toContain("You can still talk to any agent directly.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
@@ -411,12 +414,42 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(note.textContent).toContain("login and settings are kept");
         expect(note.textContent).toContain("a start-at-login entry, if you switch it on");
         expect(note.textContent).toContain("A native agent works with your account's permissions");
-        expect(note.textContent).toContain("on Windows, a small");
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
         expect(note.querySelectorAll("ul")).toHaveLength(2);
-        expect(note.querySelectorAll("li")).toHaveLength(6);
+        expect(note.querySelectorAll("li")).toHaveLength(4);
         expect(note.textContent).not.toContain("**");
+    });
+
+    // What AgentMux does outside its own folders depends on the system its server runs on (not the page's) and on
+    // whether it is the desktop app or Headless: only what is true there is listed.
+    const START = "a start-at-login entry, if you switch it on";
+    const SERVICE = "a background service that starts AgentMux for you, if setup added one";
+    const PATH = "the agentmux command on your PATH";
+    const BREW = "the agentmux command on your PATH, with a Homebrew install";
+    const PAIR = "optional pairing with your other computers";
+    const PAIR_ASKS = `${PAIR} (your system may ask about it)`;
+
+    it.each([
+        ["a server that has not said", null, null, [START, PAIR]],
+        ["the desktop app on Windows", "win32", "desktop", [START, PAIR_ASKS]],
+        ["the desktop app on macOS", "darwin", "desktop", [BREW, START, PAIR_ASKS]],
+        ["the desktop app on Linux", "linux", "desktop", [PATH, START, PAIR]],
+        ["Headless on Windows", "win32", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on macOS", "darwin", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on Linux", "linux", "headless", [PATH, SERVICE, PAIR]],
+        ["AgentMux Web, where nothing is installed", "linux", "web", []],
+    ])("lists what AgentMux does outside its folders for %s", async (_name, platform, serverKind, lines) => {
+        noteSrvConnectionOpened();
+        if (platform) onSrvInfo({ version: "1.0.0", platform, serverKind: serverKind! });
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const note = await screen.findByTestId("agent-templates-managed-note");
+        const outside = note.querySelector('[data-testid="agent-templates-outside"]');
+        expect([...(outside?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(lines);
+        const sentence = "What it does outside them is what you choose or what the installer sets up:";
+        expect(note.textContent).toContain("AgentMux keeps its files in its own folders.");
+        expect(note.textContent?.includes(sentence)).toBe(lines.length > 0);
+        noteSrvConnectionOpened();
     });
 
     it("a click on a template opens its panel below it, and a second click closes it", async () => {

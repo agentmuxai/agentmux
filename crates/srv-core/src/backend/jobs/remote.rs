@@ -313,9 +313,9 @@ impl RunLedger {
         if !run.is_open() {
             return Ok(false);
         }
-        match self.store.job_run_stop(&run.id, &infra_status, &why, &summary, now_ms()) {
+        match self.store.job_run_stop(&run.id, &infra_status, &why, &super::admission::stop_words(&run, &summary), now_ms()) {
             Ok(true) => {
-                self.interrupt_block(&run.block_id);
+                self.interrupt_run(&run);
                 self.reap_worker(&run.id);
                 self.run_changed(&run.id);
                 super::pending_wake().notify_one();

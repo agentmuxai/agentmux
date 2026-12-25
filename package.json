@@ -6,7 +6,7 @@
     "productName": "AgentMux",
     "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.95",
+    "version": "0.60.96",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -36,6 +36,7 @@
         "@emnapi/wasi-threads": "^1.2.2",
         "@eslint/js": "^10.0.1",
         "@solidjs/testing-library": "^0.8.10",
+        "@tailwindcss/node": "^4.3.3",
         "@tailwindcss/vite": "^4.1.18",
         "@testing-library/jest-dom": "^6.9.1",
         "@testing-library/user-event": "^14.6.1",

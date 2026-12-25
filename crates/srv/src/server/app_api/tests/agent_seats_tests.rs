@@ -340,6 +340,18 @@ async fn the_agents_lead_a_leader_and_the_super_agent_may_change_its_seat() {
 }
 
 #[tokio::test]
+async fn a_foreman_changes_any_seat_as_a_leader_does_and_no_agent_makes_itself_one() {
+    let (state, _dir) = seated_state();
+    let (foreman, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let (status, body) = call(&state, Some(&target), json!({ "seats": [{ "agent": target.slug, "seat": { "role": "foreman" } }] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    set_role(&state, &foreman, "foreman");
+    let (status, body) = call(&state, Some(&foreman), json!({ "seats": [{ "agent": target.slug, "seat": { "role": "leader" } }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seat_of(&state, &target).unwrap().role, "leader");
+}
+
+#[tokio::test]
 async fn an_agent_sets_its_own_seat_and_names_its_lead_but_does_not_make_itself_a_leader() {
     let (state, _dir) = seated_state();
     let (worker, lead) = (agent(&state, "host", false), leader(&state, "host"));

@@ -56,12 +56,14 @@ impl SubprocessController {
                 Ok(args)
             })
         };
+        let config = &super::one_turn(config.clone());
         let mcp = self.codex_mcp(config);
         let route = codex_route::overrides(&config.env_vars);
         let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
         let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
+        env.extend(config.env_vars.get_key_value(super::PER_TURN_VAR).map(|(k, v)| (k.clone(), v.clone())));
         Ok(TurnArgv { args, logged, env })
     }
 }
