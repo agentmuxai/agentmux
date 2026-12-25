@@ -259,18 +259,9 @@ where
             return Ok(End::Failed(why));
         }
     };
-    // Before anything is sent: a pass whose two models are from one maker, or whose maker is not known, is held.
-    if let Some(c) = &checker {
-        if let Err(why) = dream_check::different_providers(&c.proposer_family, &c.checker_family) {
-            let why = format!("no second provider: {why}");
-            finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
-            return Ok(End::Held(why));
-        }
-        if c.proposer_priced && c.price.is_some_and(|p| check_can_never_fit(p, pass.caps.max_pass_micro_usd)) {
-            let why = super::dream_schedule::hold::CHECKER_TOO_DEAR.to_string();
-            finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
-            return Ok(End::Held(why));
-        }
+    if let Some(why) = checker.as_ref().and_then(|c| held_before_sending(c, pass.caps.max_pass_micro_usd)) {
+        finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+        return Ok(End::Held(why));
     }
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
@@ -329,6 +320,16 @@ where
             }
         },
     }
+}
+
+/// Why a pass with this checker is held before anything is sent: its two models are from one maker or a maker is not
+/// known, or no proposal could be checked within the cap.
+fn held_before_sending<G>(checker: &Checker<G>, cap_micro_usd: u64) -> Option<String> {
+    if let Err(why) = dream_check::different_providers(&checker.proposer_family, &checker.checker_family) {
+        return Some(format!("no second provider: {why}"));
+    }
+    let too_dear = checker.proposer_priced && checker.price.is_some_and(|p| check_can_never_fit(p, cap_micro_usd));
+    too_dear.then(|| super::dream_schedule::hold::CHECKER_TOO_DEAR.to_string())
 }
 
 /// Whether the most the checker's answer alone could cost reaches the cap: no proposal could then be checked.
