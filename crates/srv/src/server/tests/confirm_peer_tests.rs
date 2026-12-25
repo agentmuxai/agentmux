@@ -281,3 +281,26 @@ fn a_loop_of_tmux_servers_ends() {
     assert_eq!(ask(None), (false, vec![1, 2]));
     assert_eq!(ask(Some(2)), (true, vec![1, 2]));
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn an_ssh_session_is_unknown_while_an_ssh_connection_from_this_computer_is_open() {
+    use agentmux_srv_core::backend::ssh_from_here::{open_on, Connection, Machine};
+    let machine = |remote: &str| Machine {
+        connections: vec![Connection { local_port: 22, remote: remote.parse().ok(), remote_port: 50000 }],
+        ssh_ports: [22].into(),
+        addresses: Vec::new(),
+    };
+    let proved = |read: Option<&Machine>| unless_from_here(Proof::Ssh, false, || open_on(read));
+    // Both ends here.
+    assert_eq!(proved(Some(&machine("127.0.0.1"))), ConfirmHow::SshFromHere);
+    // A client on another computer.
+    assert_eq!(proved(Some(&machine("203.0.113.7"))), ConfirmHow::Outside(Proof::Ssh));
+    // The table could not be read.
+    assert_eq!(proved(None), ConfirmHow::SshFromHere);
+    // A login below an ssh server is as much an ssh session; one that is not below one is not asked about.
+    assert_eq!(unless_from_here(Proof::Login, true, || true), ConfirmHow::SshFromHere);
+    assert_eq!(unless_from_here(Proof::Login, false, || true), ConfirmHow::Outside(Proof::Login));
+    assert!(!ConfirmHow::SshFromHere.is_taken());
+    assert_eq!(refusal_text(&ConfirmHow::SshFromHere), SSH_FROM_HERE_TEXT);
+}

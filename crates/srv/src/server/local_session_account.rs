@@ -89,7 +89,11 @@ async fn answer(state: &AppState, how: &ConfirmHow, req: &AccountBody) -> Accoun
     }
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), action = %req.action, "account: a run that is not the person's own changed nothing");
-        return AccountAnswer::NotPerson { message: NOT_PERSON_TEXT.into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => NOT_PERSON_TEXT,
+        };
+        return AccountAnswer::NotPerson { message: message.into() };
     }
     match req.action.as_str() {
         "begin" => begin(state, req.provider.clone()).await,

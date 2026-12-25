@@ -120,7 +120,11 @@ pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<Co
 fn cancel(how: &ConfirmHow) -> UpdateAnswer {
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), "update: a cancel that is not the person's own run was not taken");
-        return UpdateAnswer::NotPerson { message: "only the person's own run can cancel an upgrade".into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => "only the person's own run can cancel an upgrade",
+        };
+        return UpdateAnswer::NotPerson { message: message.into() };
     }
     match crate::backend::update::restart::cancel() {
         Ok(_) => UpdateAnswer::Cancelled,
@@ -173,6 +177,7 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
             Some(agent) => file_for_agent(state, agent, version).await,
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a run that could not be tied to the person's terminal started nothing");
             let scheduled = cfg!(any(target_os = "linux", target_os = "macos")) && *how == ConfirmHow::Unknown;
@@ -203,6 +208,7 @@ async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer
             },
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a rollback that could not be tied to the person's terminal started nothing");
             UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }
