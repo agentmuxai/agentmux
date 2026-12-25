@@ -28,7 +28,7 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
         <div
             class="status-bar-popover-row"
             data-testid="away-check"
-            style={{ "flex-direction": "column", "align-items": "flex-start", "padding-left": "12px", "padding-top": "4px" }}
+            style={{ "flex-direction": "column", "align-items": "flex-start", "padding-left": "12px", "padding-top": "4px", "padding-bottom": "8px" }}
         >
             <Show
                 when={props.pairing.check_code}
@@ -37,7 +37,7 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                 {(code) => (
                     <>
                         <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayCheckHelp")}</span>
-                        <span class="status-bar-popover-mono" data-testid="away-check-code" style={{ "font-size": "1.1em", "letter-spacing": "0.08em" }}>
+                        <span class="status-bar-popover-mono" data-testid="away-check-code" style={{ "font-size": "1.1em", "letter-spacing": "0.08em", "text-wrap": "balance" }}>
                             {code()}
                         </span>
                         <span data-testid="away-unconfirmed" style={{ "font-size": "0.85em" }}>
@@ -47,10 +47,10 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                             {t("statusBar.hostPanel.awayNoMatchHelp")}
                         </span>
                         <div style={{ display: "flex", gap: "12px" }}>
-                            <Button variant="link" data-testid="away-matches" onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
+                            <Button variant="link" data-testid="away-matches" style={{ padding: "4px 6px" }} onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
                                 {t("statusBar.hostPanel.awayMatches")}
                             </Button>
-                            <Button variant="link" data-testid="away-no-match" onClick={() => props.away.noMatch(props.pairing.pairing_id)}>
+                            <Button variant="link" data-testid="away-no-match" style={{ padding: "4px 6px" }} onClick={() => props.away.noMatch(props.pairing.pairing_id)}>
                                 {t("statusBar.hostPanel.awayNoMatch")}
                             </Button>
                         </div>
