@@ -3,6 +3,7 @@
 
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
+import { t } from "@/app/i18n/i18n";
 import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
@@ -99,6 +100,10 @@ function addModelSection(s: DropupState, rows: Row[], options: OptionRow[], sele
     const add = adder(rows, options);
     const back = panel ? backRow(panel) : null;
     if (back) add(back);
+    if (!s.isHarness() && !s.takesModel()) {
+        const name = getProvider(s.props.providerId)?.displayName ?? s.props.providerId;
+        rows.push({ kind: "note", section: "model", text: t("agentRuntime.ownModel", { name }) });
+    }
     for (const o of s.modelOptions()) {
         add({ section: "model", value: o.value, label: o.label, description: o.description, current: !onRoute && selected === o.value });
     }

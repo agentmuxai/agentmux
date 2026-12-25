@@ -8817,6 +8817,7 @@
     "toolActivity.tools.other": "{{count}} tools running",
     "agentRuntime.noWindow": "There is no window to open the agent in.",
     "agentRuntime.starting": "Starting {{name}}…",
+    "agentRuntime.ownModel": "{{name}} chooses its own model",
     "connectivity.theService": "the {{name}}",
     "connectivity.since": "{{service}} since {{time}}",
     "connectivity.noInternet": "No internet connection since {{time}}.",

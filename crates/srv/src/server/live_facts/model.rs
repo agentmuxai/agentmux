@@ -293,6 +293,22 @@ mod tests {
     /// The DeepSeek Harness's agent, which showed "Sonnet" (its pane's placeholder, source requested) for the model the harness
     /// itself names: the harness's name is what shows, and nothing says it differs from a model nobody asked for.
     #[test]
+    fn claudes_placeholder_is_no_model_of_another_harness() {
+        use super::super::asked_by_pane;
+        for provider in ["gemini", "codex", "copilot"] {
+            for alias in ["sonnet", "opus", "haiku"] {
+                assert_eq!(asked_by_pane(provider, Some(alias)), None, "{provider} {alias}");
+            }
+        }
+        assert_eq!(asked_by_pane("gemini", Some("gemini-2.5-pro")), Some("gemini-2.5-pro"), "its own model stands");
+        for provider in ["claude", "claude-code", ""] {
+            assert_eq!(asked_by_pane(provider, Some("opus")), Some("opus"), "{provider:?}");
+        }
+        let m = resolve(&Inputs { meta_model: asked_by_pane("gemini", Some("sonnet")), running: true, ..Default::default() });
+        assert_eq!((m.id, m.label, m.source), (None, None, ModelSource::Unknown));
+    }
+
+    #[test]
     fn the_deepseek_harness_shows_the_model_it_reports_not_its_panes_placeholder() {
         use super::super::asked_by_pane;
         assert_eq!(asked_by_pane("dsh", Some("sonnet")), None);
