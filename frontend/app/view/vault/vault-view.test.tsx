@@ -543,6 +543,14 @@ describe("the Vault pane", () => {
         await waitFor(() => expect(screen.queryByRole("note", { name: "What the Vault may ask you" })).toBeNull());
     });
 
+    it("puts a waiting request above the intro on what the Vault may ask", async () => {
+        requests = [{ id: "req-1", agent: "Agent1", kind: "api-key", label: "Stripe test key", why: "", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
+        renderVault();
+        const asked = await screen.findByText("Stripe test key");
+        const note = screen.getByRole("note", { name: "What the Vault may ask you" });
+        expect(asked.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it("warns on macOS before the first save, which creates the key", async () => {
         setPlatform("darwin");
         entries = [];
