@@ -7,7 +7,6 @@
  * blank frame) and the window waits for a round trip to srv before it closes.
  */
 
-import { invokeCommand } from "@/app/platform/ipc";
 import { getApi } from "@/store/global";
 
 /** The label of the floating window this page is, or `null` in any other window. */
@@ -30,5 +29,7 @@ export function hideThisFloater(): void {
 export function showThisFloater(): void {
     const label = floaterLabelOfThisPage();
     if (!label) return;
-    invokeCommand("hide_floater", { label, show: true }).catch((e) => console.error("[floating-pane] could not show the floating window again", e));
+    getApi()
+        .showFloater(label)
+        .catch((e) => console.error("[floating-pane] could not show the floating window again", e));
 }

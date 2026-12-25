@@ -5,9 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hideFloater = vi.fn(() => Promise.resolve());
-vi.mock("@/store/global", () => ({ getApi: () => ({ hideFloater }) }));
-const invokeCommand = vi.fn((..._args: unknown[]) => Promise.resolve());
-vi.mock("@/app/platform/ipc", () => ({ invokeCommand: (...args: unknown[]) => invokeCommand(...args) }));
+const showFloater = vi.fn(() => Promise.resolve());
+vi.mock("@/store/global", () => ({ getApi: () => ({ hideFloater, showFloater }) }));
 
 import { floaterLabelOfThisPage, hideThisFloater, showThisFloater } from "./floater-hide";
 
@@ -48,15 +47,15 @@ describe("hiding a floating window that is closing", () => {
 });
 
 describe("showing it again", () => {
-    beforeEach(() => invokeCommand.mockClear());
+    beforeEach(() => showFloater.mockClear());
     afterEach(() => openAs(""));
 
     it("asks the host to show this page's floating window, and no other window", () => {
         openAs("?windowLabel=window-1234");
         showThisFloater();
-        expect(invokeCommand).not.toHaveBeenCalled();
+        expect(showFloater).not.toHaveBeenCalled();
         openAs("?windowLabel=floating-ab12");
         showThisFloater();
-        expect(invokeCommand).toHaveBeenCalledWith("hide_floater", { label: "floating-ab12", show: true });
+        expect(showFloater).toHaveBeenCalledWith("floating-ab12");
     });
 });
