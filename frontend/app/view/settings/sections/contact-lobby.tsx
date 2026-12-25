@@ -7,7 +7,7 @@
 // agents' UI query, click and keys leave it out, and their screenshots mask it
 // (crates/srv/src/server/app_api/contacts.rs refuses them the commands).
 
-import { Button, ConfirmPanel, Select, TextInput } from "@/app/element/ui";
+import { Button, ConfirmPanel, Field, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createResource, createSignal, For, Show, type JSX } from "solid-js";
 
@@ -80,20 +80,17 @@ function AcceptPanel(props: {
             operatorOnly
         >
             <div>{t("settings.lobby.noProof")}</div>
-            <label class="setting-lobby-choice">
-                {t("settings.lobby.name")}
+            <Field label={t("settings.lobby.name")} layout="compact" error={missing() && !name().trim() ? t("settings.lobby.needName") : undefined}>
                 <TextInput value={name()} maxLength={64} onInput={(e) => setName(e.currentTarget.value)} />
-            </label>
-            <label class="setting-lobby-choice">
-                {t("settings.lobby.agent")}
+            </Field>
+            <Field label={t("settings.lobby.agent")} layout="compact" error={missing() && !agent() ? t("settings.lobby.needAgent") : undefined}>
                 <Select
                     value={agent()}
                     onChange={setAgent}
                     options={[{ value: "", label: t("settings.lobby.chooseAgent") }, ...(agents() ?? [])]}
                 />
-            </label>
-            <label class="setting-lobby-choice">
-                {t("settings.lobby.ceiling")}
+            </Field>
+            <Field label={t("settings.lobby.ceiling")} layout="compact">
                 <Select
                     value={ceiling()}
                     onChange={setCeiling}
@@ -102,9 +99,8 @@ function AcceptPanel(props: {
                         { value: "info", label: t("settings.lobby.ceilingInfo") },
                     ]}
                 />
-            </label>
-            <label class="setting-lobby-choice">
-                {t("settings.lobby.lasts")}
+            </Field>
+            <Field label={t("settings.lobby.lasts")} layout="compact">
                 <Select
                     value={days()}
                     onChange={setDays}
@@ -114,10 +110,7 @@ function AcceptPanel(props: {
                         { value: "", label: t("settings.lobby.lastsNoEnd") },
                     ]}
                 />
-            </label>
-            <Show when={missing() && (!agent() || !name().trim())}>
-                <div class="settings-config-error" role="alert">{t("settings.lobby.needNameAndAgent")}</div>
-            </Show>
+            </Field>
         </ConfirmPanel>
     );
 }

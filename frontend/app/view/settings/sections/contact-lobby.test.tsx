@@ -91,11 +91,20 @@ describe("ContactLobby", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
         await screen.findByRole("option", { name: "Front" });
         const confirm = () => screen.getAllByRole("button", { name: "Accept" }).at(-1)!;
+        const name = screen.getByLabelText("Name");
+        const agent = screen.getByLabelText("Agent they may reach");
         fireEvent.click(confirm());
-        await screen.findByRole("alert");
+        // The error sits on the field that is missing, and on no other.
+        await screen.findByText("Choose an agent.");
+        expect(agent.getAttribute("aria-invalid")).toBe("true");
+        expect(name.getAttribute("aria-invalid")).not.toBe("true");
         expect(accept).not.toHaveBeenCalled();
-        const [agent] = screen.getAllByRole("combobox");
+        fireEvent.input(name, { target: { value: " " } });
+        await screen.findByText("Give a name.");
+        expect(name.getAttribute("aria-invalid")).toBe("true");
+        fireEvent.input(name, { target: { value: "Dana" } });
         fireEvent.change(agent, { target: { value: "Front" } });
+        expect(screen.queryByText("Choose an agent.")).toBeNull();
         fireEvent.click(confirm());
         await waitFor(() => expect(accept).toHaveBeenCalledTimes(1));
         expect(accept.mock.calls[0][1]).toEqual({ request_id: 7, name: "Dana", agents: ["Front"], ceiling: "coord", days: 365 });
