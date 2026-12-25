@@ -37,3 +37,10 @@ describe("the New agent intro's words", () => {
         });
     }
 });
+
+describe("the quiet one-line hint under them (Omarchy)", () => {
+    it("takes the same theme colour, so it reads at 4.5:1 too", () => {
+        const hint = scss.split(".agent-picker-templates-hint {")[1]?.split("}")[0] ?? "";
+        expect(hint.match(/^\s*color:\s*(.*);/m)?.[1]).toBe(`var(--${token})`);
+    });
+});

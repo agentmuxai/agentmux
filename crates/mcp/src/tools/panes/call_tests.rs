@@ -5,7 +5,7 @@
 //! against a stand-in srv, so `call` can be split into one function per tool without changing
 //! either.
 
-use super::super::test_stub::{stub_srv, Fixture};
+use super::super::test_stub::{stub_srv, stub_srv_after, Fixture};
 use super::*;
 
 /// One call: the request it sends (path with query, and the body fields named here) and the
@@ -305,4 +305,21 @@ async fn closing_another_pane_answers_pending_at_once_without_polling() {
     assert_eq!(said["pending"][0]["targets"], json!(["b7"]));
     assert_eq!(said["pending"][0]["closes_at"], deadline);
     assert!(said["note"].as_str().unwrap().contains("one [AgentMux] note"), "{said}");
+}
+
+/// On an SSH host srv may first ask the person, and an agent's open may first install its CLI: these calls wait past
+/// the client's own limit.
+#[tokio::test]
+async fn a_call_srv_may_hold_outwaits_the_clients_own_limit() {
+    let wait = std::time::Duration::from_millis(600);
+    for (tool, args) in [
+        ("OpenEditor", json!({ "file": "/w/a.rs", "connection": "box" })),
+        ("OpenFiles", json!({ "path": "/w", "connection": "box" })),
+        ("SetName", json!({ "target": "file", "path": "/w/a.rs", "name": "b.rs", "connection": "box" })),
+        ("OpenAgent", json!({ "agent_id": "x" })),
+    ] {
+        let srv = stub_srv_after(wait, "200 OK", json!({ "block_id": "b1", "new_path": "/w/b.rs" }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        call(tool, &args, &fx.cx()).await.unwrap_or_else(|e| panic!("{tool}: {e}"));
+    }
 }

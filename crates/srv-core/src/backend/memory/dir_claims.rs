@@ -266,7 +266,7 @@ fn known_shared_or_vetoed(
     if root != layout::physical_dir(&cwd) || layout::has_linked_worktrees(&root) {
         return Some(SharedReason::RepositoryWide);
     }
-    if dirs::home_dir().is_some_and(|h| h == cwd || layout::physical_dir(&h) == root) {
+    if agentmux_common::home::dir().is_some_and(|h| h == cwd || layout::physical_dir(&h) == root) {
         return Some(SharedReason::KnownSharedLocation);
     }
     let agents = mstore.agent_def_list().unwrap_or_default();
@@ -366,7 +366,7 @@ mod tests {
         let shared = Exclusivity::Shared(SharedReason::KnownSharedLocation);
         assert_eq!(check_and_claim_now(&fs, &store, "blank", tmp.path(), "~/.agentmux/agents/blank").unwrap(), shared);
         assert_eq!(check_and_claim_now(&fs, &store, "parent", tmp.path(), "/work/repo").unwrap(), shared);
-        let home = dirs::home_dir().unwrap();
+        let home = agentmux_common::home::dir().unwrap();
         agent(&store, "homey", &home.to_string_lossy());
         assert_eq!(check_and_claim_now(&fs, &store, "homey", tmp.path(), &home.to_string_lossy()).unwrap(), shared);
     }

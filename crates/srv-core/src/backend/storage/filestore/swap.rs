@@ -139,6 +139,32 @@ impl FileStore {
         Ok(gone)
     }
 
+    /// Append `record` to `record_name` only while `name` is still the generation `base.gen`, is at least
+    /// `base.size` bytes and ends a line there: one transaction, so the record never describes a file that changed.
+    /// `false` when it is not.
+    #[track_caller]
+    pub fn record_if_unchanged(&self, zone_id: &str, name: &str, base: &SwapBase, record_name: &str, record: &[u8]) -> Result<bool, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let opts_json = serde_json::to_string(&super::FileOpts::default())?;
+        let written = self.write_txn(|tx| {
+            let Some(old) = super::counter::read_row(tx, zone_id, name)? else { return Ok(false) };
+            let Some((gen, _)) = old.counter() else { return Ok(false) };
+            if gen != base.gen || base.size < 0 || old.size < base.size {
+                return Ok(false);
+            }
+            if base.size > 0 && super::counter::read_bytes_exact(tx, zone_id, name, base.size - 1, 1)?.as_deref() != Some(b"\n") {
+                return Ok(false);
+            }
+            ensure_counted_file(tx, zone_id, record_name, now, &opts_json)?;
+            Self::append_in_tx(tx, zone_id, record_name, record, AppendMode::Raw, now)?;
+            Ok(true)
+        })?;
+        if written {
+            self.forget_cached(zone_id, &[record_name]);
+        }
+        Ok(written)
+    }
+
     /// Swap a built `next` file in for `name` in one transaction (see the module doc).
     #[track_caller]
     pub fn swap_in_next(&self, zone_id: &str, base: &SwapBase, plan: &SwapPlan<'_>) -> Result<SwapOutcome, StoreError> {
