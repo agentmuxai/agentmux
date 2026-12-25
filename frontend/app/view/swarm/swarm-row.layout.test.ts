@@ -366,9 +366,9 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         }
     });
 
-    it("gives up the chip's mode word at 340 px where it carries a count of initiatives", () => {
-        expect([330, 340, 360].map((w) => measured[`named-${w}`].mode)).toEqual([false, false, true]);
-        expect(measured["plain-340"].mode).toBe(true);
+    it("gives up the chip's mode word below 395 px where it carries a count of initiatives", () => {
+        expect([340, 380, 420].map((w) => measured[`named-${w}`].mode)).toEqual([false, false, true]);
+        expect(measured["plain-380"].mode).toBe(true);
     });
 
     it("keeps the state word whole at every width we test", () => {

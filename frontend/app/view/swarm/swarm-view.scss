@@ -65,8 +65,9 @@
     container-name: swarm-tree;
 }
 
-// Where the chip carries a count of initiatives, its mode word goes a step sooner: beside the two the name was cut.
-@container swarm-tree (max-width: 340px) {
+// Where the chip carries a count of initiatives, its mode word goes sooner: beside the two the name was cut, most on a
+// card that also shows how many items it has folded away.
+@container swarm-tree (max-width: 395px) {
     .swarm-tree .swarm-agent-row .swarm-supervisor-chip:has(.swarm-supervisor-aims-count) .swarm-supervisor-mode {
         display: none;
     }
