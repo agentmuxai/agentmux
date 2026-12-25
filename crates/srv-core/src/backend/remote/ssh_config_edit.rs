@@ -206,7 +206,7 @@ pub fn locate_in(config: &Path, ssh_dir: &Path, alias: &str) -> Option<(PathBuf,
 
 /// The user's ssh dir and config.
 pub fn user_paths() -> Option<(PathBuf, PathBuf)> {
-    let ssh_dir = dirs::home_dir()?.join(".ssh");
+    let ssh_dir = agentmux_common::home::dir()?.join(".ssh");
     Some((ssh_dir.join("config"), ssh_dir))
 }
 

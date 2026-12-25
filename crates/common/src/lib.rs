@@ -33,6 +33,7 @@ pub mod credential_prompt;
 pub mod errors;
 pub mod event_log;
 pub mod hash16;
+pub mod home;
 pub mod ipc;
 pub mod jekt_files;
 pub mod jekt_local;

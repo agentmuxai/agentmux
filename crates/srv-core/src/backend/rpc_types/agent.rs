@@ -542,6 +542,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lane: Option<String>,
+    /// The steward duty (this computer's disk space, updates and agents; one agent on a computer): `true` gives it, `false`
+    /// takes it away. Absent leaves it as it is. Clearing the seat ends it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// Request for `agent.pane.unregister`: forget a pane's registration, by
@@ -682,6 +687,10 @@ pub struct SeatSummary {
     #[ts(optional)]
     pub also_leads: Option<Vec<SeatLead>>,
     pub area: Option<String>,
+    /// `true`: the agent holds its computer's steward duty; left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 /// A seat's lead: its uid, and its name when this machine knows it (`null`

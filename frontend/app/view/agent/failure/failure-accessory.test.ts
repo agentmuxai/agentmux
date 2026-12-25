@@ -300,6 +300,12 @@ describe("failureToRow", () => {
         expect(long.meta.length).toBeLessThan(160);
     });
 
+    it("says what becomes of a message held while signed out", () => {
+        const f = mkFailure({ code: "auth", title: "Not signed in", retryable: false });
+        const row = failureToRow(f, mkView({ notSent: "say ok" }), mkActions());
+        expect(row.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "say ok"');
+    });
+
     it("falls back to a generic Retry for unclassified non-zero exits", () => {
         const on = mkActions();
         const row = failureToRow(mkFailure({ code: "unknown_non_zero" }), mkView(), on);

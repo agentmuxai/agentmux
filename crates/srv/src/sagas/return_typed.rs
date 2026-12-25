@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Shutting an agent down closes its block: the controller's queue and the pane's held messages go with it. What the
+//! Shutting an agent down, or closing its pane, tab or window on it, closes its block: the controller's queue and the pane's held messages go with it. What the
 //! person typed that nothing had run goes to the agent's message box first, its unsent draft, which a pane opened on the
 //! agent shows. What the pane holds in its own memory it writes there itself (`shutdown/return-unsent.ts`).
 

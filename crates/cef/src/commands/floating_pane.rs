@@ -163,8 +163,7 @@ pub fn open_floating_pane_window(
 ) -> Result<serde_json::Value, String> {
     let parsed = accepted_args(state, args)?;
 
-    let window_id = uuid::Uuid::new_v4();
-    let window_label = format!("floating-{}", window_id.simple());
+    let window_label = format!("floating-{}", uuid::Uuid::new_v4().simple());
 
     // Scale incoming CSS / DIP size to PHYSICAL pixels using the
     // DESTINATION monitor's DPI. The frontend can't do this — it only
@@ -269,6 +268,7 @@ pub fn open_floating_pane_window(
             }).unwrap_or_default());
         }
 
+        crate::ui_tasks::floater_focus::note_cold_inactive(&window_label, parsed.activate);
         crate::floating_pane::post_create_floating_window(state, &parsed, &window_label, parent_main_hwnd);
         // The pool was empty: warm one for the next floating pane, once this
         // one has revealed (no-op if a spawn is in flight or pressure is critical).

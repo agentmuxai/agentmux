@@ -65,6 +65,8 @@ vi.mock("../flows/run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
 }));
 
+import { forgetRefusedSend, rememberRefusedSend } from "../failure/refused-send";
+import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { useAgentControllerStatus } from "./useAgentControllerStatus";
 import { RpcApi } from "@/app/store/rpc-api";
 import { prestartContainerAgent } from "../flows/launch-flow";
@@ -279,6 +281,27 @@ describe("useAgentControllerStatus — in-app login session (SPEC_INAPP_CLAUDE_O
             // offering paste/cancel/"use terminal instead") after a login
             // that already succeeded.
             expect(status.authUrl()).toBeNull();
+            dispose();
+        });
+    });
+
+    it("sends what was typed while signed out, after a sign-in made here before any turn", async () => {
+        hub.runProviderLogin.mockImplementation(async (opts: any) => {
+            opts.onAccountRegistered?.("acct-inapp", "/tmp/acct-inapp");
+            return "inapp-success";
+        });
+        rememberRefusedSend("block-1", { text: "hi", attachments: [] });
+        const onReady = vi.fn();
+        const onSignedInUnsent = vi.fn();
+        await createRoot(async (dispose) => {
+            const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {}, onReady, onSignedInUnsent });
+            await status.relogin({ retryAfterLogin: false });
+            expect(onSignedInUnsent).toHaveBeenCalledOnce();
+            expect(onReady).not.toHaveBeenCalled();
+            forgetRefusedSend("block-1");
+            await status.relogin({ retryAfterLogin: false });
+            expect(onReady).toHaveBeenCalledOnce();
+            expect(onSignedInUnsent).toHaveBeenCalledOnce();
             dispose();
         });
     });
@@ -608,6 +631,22 @@ describe("useAgentControllerStatus — loginViaTerminal routes by retryAfterLogi
             await status.loginViaTerminal({ retryAfterLogin: true });
 
             expect(onRecovered).toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("says srv runs what it held, though the restarted agent accepts it before the restart is answered", async () => {
+        rememberOwnSend("block-held", { id: "m1", text: "deploy X" });
+        noteSrvHolds("block-held", "m1");
+        vi.mocked(RpcApi.ControllerResyncCommand).mockImplementationOnce(async () => noteSrvRuns("block-held", "m1"));
+        const onRecovered = vi.fn();
+        await createRoot(async (dispose) => {
+            const status = useAgentControllerStatus({ blockId: "block-held", provider: () => claude, log: () => {}, onRecovered });
+            terminalSuccess();
+            await status.loginViaTerminal({ retryAfterLogin: true });
+
+            expect(RpcApi.ControllerResyncCommand).toHaveBeenCalled();
+            expect(onRecovered).toHaveBeenCalledWith(true);
             dispose();
         });
     });

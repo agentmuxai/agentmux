@@ -239,3 +239,28 @@ describe("PendingMessagesPanel — image attachments", () => {
         expect(container.querySelectorAll(".agent-pending-item-flushing .agent-attachment-tile").length).toBe(2);
     });
 });
+
+// A pane opened, moved or reloaded while its agent works sends the start-up document into the running turn. It is held
+// like any message, but it is AgentMux's own: a "Queued" row would read as if the person had typed it.
+describe("PendingMessagesPanel — AgentMux's start-up text", () => {
+    const startup = msg({ id: "s", text: "# Session Context\n\n## Identity\n- Name: AgentA\n", system: true });
+
+    it("is not listed as a queued message", () => {
+        const [pending] = createSignal<PendingMessage[]>([startup]);
+        const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(container.querySelector(".agent-pending-zone")).toBeNull();
+    });
+
+    it("leaves the person's queued message listed, and counts only it", () => {
+        const [pending] = createSignal<PendingMessage[]>([startup, msg({ text: "and run the tests" })]);
+        const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(screen.getByText(/Queued — sends at the agent's next step.*\(1 message\)/)).toBeTruthy();
+        expect([...container.querySelectorAll(".agent-pending-item pre")].map((n) => n.textContent)).toEqual(["and run the tests"]);
+    });
+
+    it("lists a message the person typed, whatever its first line says", () => {
+        const [pending] = createSignal<PendingMessage[]>([msg({ text: "# Session Context\nfrom my notes" })]);
+        const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(container.querySelector(".agent-pending-item pre")?.textContent).toBe("# Session Context\nfrom my notes");
+    });
+});

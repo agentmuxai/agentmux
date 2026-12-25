@@ -463,7 +463,7 @@ pub fn title_for(kind: NotifyKind, agent_name: &str) -> String {
         NotifyKind::Test => "AgentMux notifications are working".to_string(),
         NotifyKind::CloudSignedOut => "AgentMux is signed out of MuxBus".to_string(),
         NotifyKind::AccountUnavailable => "An account can't run your agents".to_string(),
-        NotifyKind::JobFailed => format!("Job failed: {agent_name}"),
+        NotifyKind::JobFailed => format!("Drone failed: {agent_name}"),
         NotifyKind::VaultExpiring => format!("Expiring in the Vault: {agent_name}"),
         NotifyKind::DroneNote => agent_name.to_string(),
     }

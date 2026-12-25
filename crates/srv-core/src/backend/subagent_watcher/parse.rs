@@ -451,7 +451,7 @@ pub(super) fn file_mtime(path: &Path) -> std::time::SystemTime {
 /// protects. Returns `None` (giving up on watching rather than risking that)
 /// if `path` isn't under the home directory, or if no such ancestor exists.
 pub(super) fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let floor = dirs::home_dir()?;
+    let floor = agentmux_common::home::dir()?;
     // Judged before `exists()` runs, so a protected folder is never even stat'ed.
     path.ancestors()
         .skip(1)
@@ -475,7 +475,7 @@ pub(super) fn watch_dir_for_missing(config_dir: &Path) -> Option<PathBuf> {
 /// Whether `dir` may be created and then watched recursively: strictly inside the user's home, and
 /// not one of the folders macOS asks the person about.
 pub(super) fn safe_to_create_and_watch(dir: &Path) -> bool {
-    dirs::home_dir().is_some_and(|home| dir.starts_with(&home) && dir != home.as_path())
+    agentmux_common::home::dir().is_some_and(|home| dir.starts_with(&home) && dir != home.as_path())
         && agentmux_common::macos_protected::protected_place(dir).is_none()
 }
 
@@ -566,7 +566,7 @@ pub(super) use agentmux_common::time::now_ms_u64 as now_millis;
 /// reality for an agent with an explicit per-account auth dir —
 /// prefer `resolve_claude_config_dir` when the block's meta is available.
 pub fn derive_claude_config_dir(agent_id: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     let config_dir = home
         .join(".config")
         .join(format!("claude-{}", agent_id.to_lowercase()));

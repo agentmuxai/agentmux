@@ -114,6 +114,8 @@ pub mod state {
 /// (§3.1; the ones P1 writes).
 pub mod reason {
     pub const APP_NOT_RUNNING: &str = "app_not_running";
+    /// The computer slept through the slot, with AgentMux running.
+    pub const COMPUTER_ASLEEP: &str = "computer_asleep";
     /// A cloud job's expected slot and its grace passed with no event for it (§4.4).
     pub const NO_REPORT: &str = "no_report";
     /// A local job's slot passed while AgentMux was running and nothing started it: the job's
@@ -635,6 +637,9 @@ impl Store {
                     SET state = ?2, reason = '', block_id = ?3,
                         account_id = CASE WHEN ?4 <> '' THEN ?4 ELSE account_id END, provider = ?5,
                         target_agent_uid = CASE WHEN ?6 <> '' THEN ?6 ELSE target_agent_uid END,
+                        links = CASE WHEN state = 'pending' AND json_valid(links)
+                                THEN json_set(links, '$.waited_since_ms', COALESCE(json_extract(links, '$.waited_since_ms'), started_at_ms))
+                                ELSE links END,
                         started_at_ms = ?7, ended_at_ms = NULL
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),

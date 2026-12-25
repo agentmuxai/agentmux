@@ -9,7 +9,8 @@
 //!   like the host's `health-signal` payloads (`kind` is `record`; a `normal` level clears it). It is persisted,
 //!   so a window that opens later gets it. It is published when the rules look (once an hour), while there is
 //!   something to say and once more when there no longer is.
-//! - Each steward running here (an agent whose seat says so, `agent_seat::is_steward`) gets one held note for
+//! - Each steward running here (`agent_seat::is_steward`: the agent holding the duty, or, while none does, one whose
+//!   seat says so) gets one held note for
 //!   the flags a look wrote: it waits for the agent's next turn and starts none, and a later one replaces one
 //!   not read yet. With no steward here nobody is told; the flags are in the record all the same.
 //!
@@ -126,10 +127,14 @@ pub fn note_text(new: &[Flag]) -> Option<String> {
 /// The stewards running here, as a note is addressed to them (uid, else id), each once.
 pub fn steward_targets(mstore: &crate::backend::storage::store::Store) -> Vec<String> {
     let defs = mstore.agent_def_list().unwrap_or_default();
+    let holder = crate::backend::agent_seat::steward_holder(mstore, &defs);
     let mut out: Vec<String> = Vec::new();
     for rec in crate::backend::reactive::get_global_handler().list_agents() {
         let def = defs.iter().find(|d| rec.uid.as_deref() == Some(d.id.as_str()) || d.slug == rec.agent_id || d.id == rec.agent_id);
-        if !def.and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d)).is_some_and(|seat| crate::backend::agent_seat::is_steward(&seat)) {
+        let steward = def.is_some_and(|d| {
+            crate::backend::agent_seat::effective_seat(mstore, d).is_some_and(|seat| crate::backend::agent_seat::is_steward(holder.as_deref(), &d.id, &seat))
+        });
+        if !steward {
             continue;
         }
         let target = rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone());

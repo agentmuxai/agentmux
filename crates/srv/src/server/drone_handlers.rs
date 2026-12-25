@@ -700,7 +700,14 @@ pub(crate) async fn start_job_drone_run(
         .map_err(|e| format!("rundrone: {e}"))?
         .ok_or_else(|| format!("rundrone: drone {drone_id} not found"))?;
     let wait_message = one_step_kind(&wf.graph).as_deref() == Some("message");
+    // Read before the launch points the row at its new run.
+    let unsent = unsent_try(state, job_run_id);
     let launched = launch_loaded_inner(state, wf, trigger, Some(job_run_id), run_cap_usd, None, wait_message).await?;
+    if let Some(run_id) = unsent {
+        if let Err(e) = state.mstore.drone_run_delete(&run_id) {
+            tracing::warn!(run_id, error = %e, "rundrone: couldn't remove the unsent try before this one");
+        }
+    }
     match launched.job_outcome {
         Some(rx) => match rx.await {
             Ok(outcome) if outcome.delivered => Ok(JobDroneStart::MessageDelivered { block_id: outcome.block_id }),
@@ -709,6 +716,18 @@ pub(crate) async fn start_job_drone_run(
         },
         None => Ok(JobDroneStart::Started),
     }
+}
+
+/// The Drone run of the try before this one, when job run `job_run_id` still waits to be sent: it found no agent, and
+/// keeping each would leave one more failed run for every try.
+fn unsent_try(state: &AppState, job_run_id: &str) -> Option<String> {
+    let row = state.cron_scheduler.runs()?.store().job_run_get(job_run_id).ok().flatten()?;
+    if row.state != crate::backend::storage::job_runs::state::PENDING {
+        return None;
+    }
+    let before = row.links.get("drone_run_id")?.as_str()?;
+    let failed = state.mstore.drone_run_get(before).ok().flatten()?.status == RunStatus::Failed.as_str();
+    failed.then(|| before.to_string())
 }
 
 /// The graph a run starts on: its hash, and the number of the saved version

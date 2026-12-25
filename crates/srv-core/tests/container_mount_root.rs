@@ -7,6 +7,9 @@
 //!
 //! Its own test binary: it sets the process's environment and captures the root, as srv's `main` does.
 
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
 #[test]
 fn the_git_hooks_a_container_mounts_are_not_under_a_versions_data_folder() {
     let root = tempfile::tempdir().unwrap();

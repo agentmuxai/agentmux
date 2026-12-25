@@ -11,9 +11,16 @@ use agentmux_common::api_types::RequestUpgradeRequest;
 
 use super::*;
 
+/// The actions that know this machine only.
+const HERE_ONLY: &[&str] = &["network", "record", "workspace", "keep_running"];
+
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let action = str_arg(arguments, "action");
+    if let Some(action) = action.as_deref().filter(|a| HERE_ONLY.contains(a)) {
+        remote_op::this_machine_only(arguments, &format!("App {action}"))?;
+    }
     match name {
-        "App" => match str_arg(arguments, "action").as_deref() {
+        "App" => match action.as_deref() {
             Some("version") => match remote_op::host_arg(arguments) {
                 Some(host) => remote_version(arguments, cx, &host).await,
                 None => version(cx).await,
@@ -582,8 +589,24 @@ fn describe_outcome(o: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_stub::{stub_srv, Fixture};
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn an_action_that_knows_this_machine_only_refuses_a_host_and_sends_nothing() {
+        let srv = stub_srv("200 OK", json!({}));
+        let fixture = Fixture::new(&srv);
+        for action in HERE_ONLY {
+            let args = json!({ "action": action, "host": "elsewhere", "minutes": 5, "reason": "a build is running" });
+            let said = call("App", &args, &fixture.cx()).await.unwrap_err().to_string();
+            assert!(said.contains(&format!("App {action}")) && said.contains("elsewhere") && said.contains("this machine only"), "{action}: {said}");
+        }
+        assert!(srv.seen.lock().unwrap().is_empty(), "nothing was sent");
+        // An empty host is no host: the call goes out.
+        let _ = call("App", &json!({ "action": "network", "host": " " }), &fixture.cx()).await;
+        assert_eq!(srv.seen.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_contains_text_keeps_its_whitespace_and_only_the_empty_text_is_no_filter() {

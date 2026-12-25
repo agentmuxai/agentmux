@@ -1176,7 +1176,7 @@ describe("Take over and Move here", () => {
                 const { ui } = mk();
                 await flush();
                 fire(fail("auth"));
-                expect(ui.row()!.meta).toContain('not sent: "please do the thing"');
+                expect(ui.row()!.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "please do the thing"');
             });
             forgetRefusedSend(BLOCK_ID);
             rememberRefusedSend(BLOCK_ID, { text: "# Session Context", attachments: [], system: true });

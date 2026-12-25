@@ -337,7 +337,7 @@ mod tests {
     fn falls_back_to_home() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
-        // No env set — uses dirs::home_dir()/.agentmux/shared. Non-None.
+        // No env set — uses agentmux_common::home::dir()/.agentmux/shared. Non-None.
         assert!(resolve_shared_registry_dir().is_some());
     }
 

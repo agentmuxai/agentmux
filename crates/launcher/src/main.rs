@@ -56,6 +56,8 @@ mod old_appimages;
 mod old_versions;
 mod start_at_login;
 mod other_instances;
+#[cfg(test)]
+mod own_home_test_init;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod redirection_guard;
 mod reducer;

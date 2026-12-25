@@ -835,7 +835,7 @@ mod tests {
             crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy(), ""),
             "a relative cwd gives the same config path on both sides"
         );
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", "~/.agentmux/agents/x-0930a")]));
             assert_eq!(workdir(&e), home.join(".agentmux/agents/x-0930a"));

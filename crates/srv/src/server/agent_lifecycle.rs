@@ -216,7 +216,7 @@ pub(crate) fn exempt_agent(state: &AppState, agent_id: &str, uid: &str) -> Optio
 
 /// The agent that holds the host's build slot (`~/.agentmux/shared/locks/build-slot.sh`), if any.
 fn build_slot_holder() -> Option<String> {
-    let owner = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build").join("slot").join("owner");
+    let owner = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build").join("slot").join("owner");
     holder_in(&std::fs::read_to_string(owner).ok()?)
 }
 

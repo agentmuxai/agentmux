@@ -341,6 +341,8 @@ pub(super) async fn create_shell(
         secret_dir: secrets.secret_dir,
         capture,
     };
+    // Before the answer: the caller may ask for its status before the runner has run.
+    state.shell_sessions.reserve(&runner.shell_id, &runner.block_id, &runner.cmd, &runner.title);
     tokio::spawn(runner.run());
 
     (StatusCode::OK, Json(ShellCreateResponse { shell_id, approval: super::vault_ask::approval(&went_ahead) })).into_response()

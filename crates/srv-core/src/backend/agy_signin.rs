@@ -93,7 +93,7 @@ pub fn signed_in_address(env: &HashMap<String, String>) -> Option<String> {
     if has_own_account(env) {
         return account_email(Path::new(env.get(ACCOUNT_DIR_VAR)?.trim()));
     }
-    account_email(&dirs::home_dir()?.join(".gemini"))
+    account_email(&agentmux_common::home::dir()?.join(".gemini"))
 }
 
 /// How long `agy usage` may take to answer.
@@ -157,7 +157,7 @@ fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if cfg!(windows) {
         var("APPDATA").map(|a| PathBuf::from(a).join("gcloud"))
     } else {
-        dirs::home_dir().map(|h| h.join(".config").join("gcloud"))
+        agentmux_common::home::dir().map(|h| h.join(".config").join("gcloud"))
     }
 }
 

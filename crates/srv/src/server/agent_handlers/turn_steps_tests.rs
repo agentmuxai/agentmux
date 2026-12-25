@@ -332,7 +332,7 @@ fn attachment_destination_is_none_for_a_host_block_some_for_a_container_with_a_c
 
 #[test]
 fn attachment_destination_expands_a_tilde_cwd_the_same_way_the_container_mount_does() {
-    let Some(home) = dirs::home_dir() else { return };
+    let Some(home) = agentmux_common::home::dir() else { return };
     let got = attachment_destination(&block_with(&[("agentMode", json!("container")), ("cmd:cwd", json!("~/.agentmux/agents/x-0930a"))]));
     assert_eq!(got, Ok(Some(home.join(".agentmux/agents/x-0930a").to_string_lossy().into_owned())));
 }

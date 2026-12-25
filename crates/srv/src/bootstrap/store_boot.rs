@@ -166,7 +166,7 @@ pub(super) fn ensure_initial_data(mstore: &Arc<Store>) {
     // data directory (e.g. an agent running `git init` or `git clone` in its
     // cwd) don't stage anything by default. Idempotent — written once per
     // install; we don't overwrite an existing user-customized file.
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = agentmux_common::home::dir() {
         let data_dir = home.join(".agentmux");
         if data_dir.is_dir() {
             let gitignore = data_dir.join(".gitignore");

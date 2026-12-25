@@ -187,6 +187,9 @@ export interface ProviderDefinition {
     /** The harness's own sign-in runs in the agent's container when the agent is a container agent (srv's `auth.start` with
      *  `containerBlockId`: Hermes's Nous Portal sign-in, written into the agent's own volume). Without it a container agent's sign-in is the host's. */
     signInInContainer?: boolean;
+    /** A container agent's sign-in is this command, typed into its Shell drawer, which runs in the container
+     *  (`flows/shell-sign-in.ts`): the pane's sign-in buttons and `/login` never run this computer's login for it. */
+    containerShellSignIn?: string;
     /** System tools the provider's CLI needs at runtime. Probed before
      *  the user launches the agent so we can show install links
      *  instead of letting the CLI fail with cryptic stderr. */

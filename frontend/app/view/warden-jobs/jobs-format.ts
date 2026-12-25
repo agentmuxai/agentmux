@@ -112,6 +112,7 @@ const REASON_KEYS: Record<string, string> = {
     paused: "swarm.supervisor.action.paused",
     paused_all: "jobsFormat.reason.pauseAll",
     app_not_running: "jobsFormat.reason.appOff",
+    computer_asleep: "jobsFormat.reason.asleep",
     target_missing: "swarm.cron.noTarget",
     target_stopped: "swarm.cron.notRunning",
     superseded: "jobsFormat.reason.superseded",

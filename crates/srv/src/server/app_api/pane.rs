@@ -308,7 +308,7 @@ fn files_meta(meta: &mut MetaMapType, cmd: &CommandPaneOpenData) -> Result<(), S
         .filter(|s| !s.is_empty())
         .or_else(|| cmd.cwd.as_deref().filter(|s| !s.is_empty()))
         .map(str::to_string)
-        .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+        .or_else(|| agentmux_common::home::dir().map(|h| h.to_string_lossy().into_owned()))
         .ok_or_else(|| "MISSING_ARG: view=files requires 'file' (no home directory to default to)".to_string())?;
     meta.insert("view".to_string(), json!("files"));
     meta.insert("files:path".to_string(), json!(path));

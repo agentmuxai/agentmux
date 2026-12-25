@@ -136,6 +136,17 @@ describe("agents' widget install requests", () => {
         expect(close).not.toHaveBeenCalled();
     });
 
+    it("goes after a failed answer when srv no longer has the request", async () => {
+        onEvent!({ requests: [REQUEST] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        decideWidget.mockRejectedValue(new Error("no such request"));
+        fireEvent.click(screen.getByRole("button", { name: "Don't install" }));
+        await vi.waitFor(() => expect(cardOf()).toBeUndefined());
+    });
+
     it("goes when srv's list no longer has it (answered in Settings or another window)", async () => {
         onEvent!({ requests: [REQUEST] });
         await Promise.resolve();

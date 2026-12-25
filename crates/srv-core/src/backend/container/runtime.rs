@@ -125,11 +125,11 @@ impl Env {
             docker_host: var("DOCKER_HOST").map(|v| v.to_string_lossy().trim().to_string()).filter(|v| !v.is_empty()),
             tls_verify: var("DOCKER_TLS_VERIFY").is_some(),
             xdg_runtime_dir: var("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()),
-            home: dirs::home_dir(),
+            home: agentmux_common::home::dir(),
             cert_dir: var("DOCKER_CERT_PATH")
                 .or_else(|| var("DOCKER_CONFIG"))
                 .map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|h| h.join(".docker"))),
+                .or_else(|| agentmux_common::home::dir().map(|h| h.join(".docker"))),
             os: if cfg!(windows) {
                 Os::Windows
             } else if cfg!(target_os = "macos") {

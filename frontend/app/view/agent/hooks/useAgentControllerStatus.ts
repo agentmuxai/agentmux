@@ -26,6 +26,8 @@
  * flow's auto-login phase).
  */
 
+import { refusedSendOf } from "../failure/refused-send";
+import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
 import { loginBackend } from "../flows/login-backend";
@@ -36,6 +38,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
+import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import {
     checkCliAuth,
     logInAndConfirm,
@@ -91,7 +94,9 @@ export interface UseAgentControllerStatusOptions {
      * succeeds silently and the 401 failure row lingers (the "Login Again does
      * nothing" symptom).
      */
-    onRecovered?: () => void;
+    onRecovered?: (srvRunsIt?: boolean) => void;
+    /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
+    onSignedInUnsent?: () => void;
     /**
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Forwarded to the launch flow to seed the PTY size at spawn.
@@ -575,6 +580,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
     opts.onLoginSuccess?.(email, unconfirmed);
@@ -582,7 +588,10 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     // useAgentCommands' fast-fail guard checks it on every send.
     c.dispatch({ type: "LoginRecoveryReleased", id });
     if (retryAfterLogin) {
-        opts.onRecovered?.();
+        opts.onRecovered?.(srvRunsIt());
+    } else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) {
+        // Typed while signed out, and this sign-in was made here: it is sent, not left in the box.
+        opts.onSignedInUnsent();
     } else {
         // No turn ever ran: send the startup sequence instead.
         // onReady self-guards on `agent:sessionid`.
@@ -646,6 +655,9 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
 function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
     if (c.store.snapshot().login) return Promise.resolve();
     const prov = c.opts.provider();
+    // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+    const shellCommand = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry);
+    if (shellCommand) return signInInShell(c.opts.blockId, shellCommand, (n) => setAuthNotice(c, n));
     // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
     if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
         chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
@@ -671,7 +683,8 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
     // one run in its container, as "Log in" does.
     const prov = c.opts.provider();
-    if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
+    const inContainer = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry) !== undefined || (prov !== undefined && runsInContainer(c.opts.blockId, prov));
+    if (inContainer) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 

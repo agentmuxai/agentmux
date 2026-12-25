@@ -69,6 +69,8 @@ pub(super) fn agent_definition_to_record(
         seat: None,
         // Likewise the hand-over mark: only `Store::agent_handover_set` writes it.
         handover: None,
+        // Likewise the steward duty: only `Store::agent_steward_set` writes it.
+        steward: None,
         content: content
             .iter()
             .map(|c| DefContentBlob {
@@ -92,6 +94,12 @@ pub(super) fn agent_definition_to_record(
         schema_version: DEF_MAX_SUPPORTED_SCHEMA,
         data,
     }
+}
+
+/// Whether a record's agent holds the steward duty on this computer: the flag, a seat (a build that does not know the duty can
+/// clear a seat and leave the flag) and no hand-over mark (the duty does not travel, and one that left does not hold it here).
+fn holds_duty(d: &DefinitionRecordV1) -> bool {
+    d.steward == Some(true) && d.seat.is_some() && d.handover.is_none()
 }
 
 /// Reconstruct an `AgentDefinition` from a global record (inverse of
@@ -151,6 +159,7 @@ pub(super) fn record_to_agent_definition(rec: &DefinitionRecord) -> AgentDefinit
         conversation_visibility: super::agents::default_conversation_visibility(),
         // The record is where a seat lives, so this is the stored seat.
         seat: d.seat.clone(),
+        steward: holds_duty(d).then_some(true),
     }
 }
 
@@ -501,6 +510,39 @@ impl Store {
             Ok(true) => Ok(()),
             Ok(false) => Err(StoreError::Other(format!("agent {id} has no shared definition, so it can't have a seat"))),
             Err(e) => Err(StoreError::Other(format!("could not save the seat of agent {id}: {e}"))),
+        }
+    }
+
+    /// Whether agent `id` holds the steward duty ([`holds_duty`]). `false` when its shared record can't be read.
+    pub fn agent_steward_get(&self, id: &str) -> bool {
+        self.steward_record(id).is_some_and(|d| holds_duty(&d))
+    }
+
+    /// Whether agent `id`'s record carries the steward flag, whether or not it holds the duty now: what a change of the duty
+    /// has to take away.
+    pub fn agent_steward_flag(&self, id: &str) -> bool {
+        self.steward_record(id).is_some_and(|d| d.steward == Some(true))
+    }
+
+    fn steward_record(&self, id: &str) -> Option<DefinitionRecordV1> {
+        match self.shared_def_registry()?.get(id) {
+            Ok(rec) => rec.map(|r| r.data),
+            Err(e) => {
+                tracing::warn!(agent_id = %id, error = %e, "def registry: steward read failed");
+                None
+            }
+        }
+    }
+
+    /// Set or remove agent `id`'s steward flag on its shared definition record, the only place it is kept.
+    pub fn agent_steward_set(&self, id: &str, steward: bool) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else {
+            return Err(StoreError::Other("no shared definition store, so no agent can be the steward".into()));
+        };
+        match reg.set_steward(id, steward) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(StoreError::Other(format!("agent {id} has no shared definition, so it can't be the steward"))),
+            Err(e) => Err(StoreError::Other(format!("could not save the steward duty of agent {id}: {e}"))),
         }
     }
 }

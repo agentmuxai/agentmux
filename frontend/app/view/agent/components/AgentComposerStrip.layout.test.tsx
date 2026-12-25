@@ -660,6 +660,17 @@ describe("AgentComposerStrip — a role tag beside a model button that was measu
         expect(narrowestOneRow(container)).toBe(602);
     });
 
+    it("drops only the qualifier in its short form: a steward keeps the duty tag", () => {
+        const { container } = renderStrip({
+            blockAtom: () => ({ meta: { "agent:seat": { role: "worker", qualifier: "builds", steward: true } } }) as never,
+        });
+        resizeTo(container, 300);
+        const short = container.querySelector('[data-probe="seat:compact"]')!;
+        expect(short.textContent).toContain("Worker");
+        expect(short.textContent).not.toContain("builds");
+        expect(short.querySelector(".seat-duty-tag")?.textContent).toBe("Steward");
+    });
+
     it("leaves a pane with no seat laid out as before", () => {
         const { container } = renderStrip();
         cutShort(container);

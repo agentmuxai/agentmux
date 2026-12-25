@@ -86,6 +86,11 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
               <strong>
                 "tester"
               "tries the work before it ships."
+            <li>
+              "A"
+              <strong>
+                "steward"
+              "looks after one computer: its disk space, its updates and its agents."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
@@ -235,6 +240,11 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
               <strong>
                 "tester"
               "tries the work before it ships."
+            <li>
+              "A"
+              <strong>
+                "steward"
+              "looks after one computer: its disk space, its updates and its agents."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
@@ -383,6 +393,11 @@ setTemplateMenu null
               <strong>
                 "tester"
               "tries the work before it ships."
+            <li>
+              "A"
+              <strong>
+                "steward"
+              "looks after one computer: its disk space, its updates and its agents."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">

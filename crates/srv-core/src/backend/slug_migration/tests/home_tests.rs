@@ -6,6 +6,7 @@
 
 use super::super::run;
 use super::fixture::*;
+use crate::backend::storage::store::Store;
 
 #[test]
 fn the_fixture_home_migrates_verifies_and_rolls_back_to_its_checksums() {
@@ -127,6 +128,57 @@ fn the_backup_copies_every_database_with_its_checksum() {
     }
     assert!(backups.iter().any(|b| b.original.ends_with(&format!("{LOAP2}.json"))));
     assert!(backups.iter().any(|b| b.original.ends_with(".mcp.json")));
+}
+
+/// A dev branch can hold its own data folder and a clone's beside it: both are installs, and both are updated.
+#[test]
+fn a_dev_clone_beside_the_branchs_own_data_is_updated_and_rolled_back() {
+    let fx = Fx::standard();
+    let branch = fx.root().join("dev").join("some-branch");
+    let datas = [branch.join("data"), branch.join("clone-a").join("data")];
+    for data in &datas {
+        std::fs::create_dir_all(data.join("db")).unwrap();
+        fx.chains(data, false);
+    }
+    let original = fx.snapshot();
+    let slug = format!("SELECT slug FROM db_agents WHERE id = '{LOAP2}'");
+
+    let report = super::apply(&fx.home).unwrap();
+    assert_eq!(report.failed, None);
+    for data in &datas {
+        let db = data.join("db").join("objects.db");
+        assert_eq!(query::<String>(&db, &slug).as_deref(), Some("loap-2"), "{}", db.display());
+    }
+
+    run::rollback(&fx.home, Some(&report.journal)).unwrap();
+    assert_eq!(fx.snapshot(), original);
+}
+
+/// A build with a work store of its own (a `task dev` one) keeps its boards and queue there, not in the shared
+/// stores: the update reaches it, and the rollback puts it back. A bare run's sits beside its `objects.db`.
+#[test]
+fn a_builds_own_work_store_is_updated_and_rolled_back() {
+    let fx = Fx::standard();
+    let dev = fx.root().join("dev").join("some-branch");
+    let data = dev.join("data");
+    std::fs::create_dir_all(data.join("db")).unwrap();
+    drop(Store::open(&data.join("db").join("objects.db")).unwrap());
+    let stores = [dev.join("work-store.db"), data.join("db").join("work-store.db")];
+    for db in &stores {
+        drop(Store::open_identity_store(db).unwrap());
+        fx.exec(db, r#"INSERT INTO db_boards (id, slug, name, agents) VALUES ('b1', 'side', 'Side', '["loap-loap-2","naki"]');"#);
+    }
+    let original = fx.snapshot();
+    let listed = "SELECT agents FROM db_boards WHERE id = 'b1'";
+
+    let report = super::apply(&fx.home).unwrap();
+    assert_eq!(report.failed, None);
+    for db in &stores {
+        assert_eq!(query::<String>(db, listed).as_deref(), Some(r#"["loap-2","naki"]"#), "{}", db.display());
+    }
+
+    run::rollback(&fx.home, Some(&report.journal)).unwrap();
+    assert_eq!(fx.snapshot(), original);
 }
 
 /// Another channel creates an agent with a planned target after the plan

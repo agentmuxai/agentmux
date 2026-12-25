@@ -16,6 +16,7 @@ import { UNSAVED_FILES_META } from "@/app/view/editor/editor-unsaved-publish";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
+import { settleHeldForClose } from "@/app/view/agent/hooks/held-on-leaving";
 import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
@@ -146,13 +147,19 @@ async function agentsUnlessAsking(windowId: string): Promise<WindowAgent[] | nul
 
 const currentWorkspaceName = (): string => workspaceName(atoms.client());
 
-/** Close this page's own window, nothing left to ask: what the person discarded is not stored again as it goes. */
+/** Close this page's own window, nothing left to ask: messages its panes still hold are sent or boxed first, and what
+ *  the person discarded is not stored again as it goes. */
 async function leave(close: () => Promise<unknown>): Promise<void> {
+    const settings = settingsAtom() as Record<string, unknown> | null;
+    const unbox = await settleHeldForClose(
+        closeKeepsAgentsRunning(settings, openWindowEntriesAtom().length, runsWithNoWindow())
+    );
     const stays = forgetUnsavedTextForClose();
     try {
         await close();
     } catch (e) {
         stays();
+        await unbox();
         throw e;
     }
 }

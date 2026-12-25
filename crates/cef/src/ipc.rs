@@ -98,6 +98,8 @@ pub async fn start_ipc_server(state: Arc<AppState>) -> u16 {
     // srv asks the user about an agent's SSH access, or an agent's ssh asks
     // its own prompt (`ssh_approval`). Token auth inside the handler, as above.
     app = crate::ssh_approval::register_routes(app);
+    // A widget's Save: the dialog and the write (`save_file`). Token auth inside the handler, as above.
+    app = crate::commands::save_file::register_routes(app);
     let mut app = app
         .layer(CorsLayer::permissive())
         .with_state(state);

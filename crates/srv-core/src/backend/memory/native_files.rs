@@ -449,7 +449,7 @@ pub fn claude_config_dir_for_identity(identity_id: Option<&str>) -> String {
         Some(id) if !id.is_empty() && id != "default" => {
             let shared = agentmux_common::state_dir_env()
                 .map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|h| h.join(".agentmux").join("shared")));
+                .or_else(|| agentmux_common::home::dir().map(|h| h.join(".agentmux").join("shared")));
             match shared {
                 Some(s) => s
                     .join("identities")

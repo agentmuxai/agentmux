@@ -205,7 +205,10 @@ function metaLine(f: AgentFailure, view: FailureViewState): string {
     if (f.retryable) meta.push(t("failureRow.retryable"));
     if (view.reconnectHint) meta.push(view.reconnectHint);
     // The message this pane refused is not lost: say so, and what it was.
-    if (view.notSent) meta.push(t("failureRow.notSent", { message: view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent }));
+    if (view.notSent) {
+        const message = view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent;
+        meta.push(t(f.code === "auth" ? "failureRow.notSentSignIn" : "failureRow.notSent", { message }));
+    }
     return meta.join(" · ");
 }
 

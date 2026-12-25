@@ -637,6 +637,29 @@ fn cpd1_report_pool_window_added_passes_saga_id_through() {
 }
 
 #[test]
+fn a_pool_respawn_reply_without_a_label_is_not_a_pool_window() {
+    let mut state = State::default();
+    let host_ctx = register_host_and_get_ctx(&mut state, 1234);
+    let mut add = |label: &str, saga_id| {
+        let command = Command::ReportPoolWindowAdded {
+            label: label.into(),
+            saga_id,
+        };
+        update(&mut state, command, &host_ctx)
+    };
+    add("window-pool-a", None);
+    let reply = add("", Some(7));
+    // The saga still gets its answer.
+    assert!(matches!(
+        reply.as_slice(),
+        [Event::PoolWindowAdded { saga_id: Some(7), .. }]
+    ));
+    // The host's count of one pool window still matches.
+    let count = Command::ReportHostPoolCount { count: 1 };
+    assert!(update(&mut state, count, &host_ctx).is_empty());
+}
+
+#[test]
 fn cpd1_report_saga_action_failed_emits_saga_action_failed_event() {
     let mut state = State::default();
     let host_ctx = register_host_and_get_ctx(&mut state, 1234);

@@ -174,7 +174,7 @@ fn cwd_state_path() -> Option<PathBuf> {
             return Some(PathBuf::from(over));
         }
     }
-    let dir = dirs::home_dir()?
+    let dir = agentmux_common::home::dir()?
         .join(".agentmux")
         .join("state")
         .join("bashwrap-cwd");

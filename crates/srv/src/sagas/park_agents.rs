@@ -21,7 +21,11 @@ pub(crate) fn enabled(state: &AppState) -> bool {
 
 /// The agent a block belongs to: the instance bound to the block (a block launched from a template
 /// keeps the template's id in `agentId` and binds its agent that way), else the agent `agentId` names.
+/// A pane that names none has none, though the record of the agent that left it may still point here.
 pub(crate) fn agent_of_block(state: &AppState, block_id: &str, block: &Block) -> Option<crate::backend::storage::agents::AgentInstance> {
+    if obj::is_empty_agent_pane(&block.meta) {
+        return None;
+    }
     if let Ok(Some(bound)) = state.mstore.instance_get_by_block_id(block_id) {
         return Some(bound);
     }
@@ -282,6 +286,9 @@ pub(crate) async fn reattach_window_agents(state: &AppState, workspace_id: &str,
 /// Whether `block` belongs to the agent definition `agent_id`: a bound instance decides (a block launched from a
 /// template keeps the template's id in `agentId`), else the block's own `agentId`/`agent:id` matches.
 fn block_belongs_to(state: &AppState, block: &Block, agent_id: &str) -> bool {
+    if obj::is_empty_agent_pane(&block.meta) {
+        return false;
+    }
     if let Ok(Some(bound)) = state.mstore.instance_get_by_block_id(&block.oid) {
         return bound.id == agent_id;
     }

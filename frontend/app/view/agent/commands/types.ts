@@ -126,6 +126,10 @@ export interface SlashCommandContext {
     showLog?: () => void;
     /** Set the OAuth URL for /login. */
     setAuthUrl: (url: string | null) => void;
+    /** The pane's launch stopped at "sign in" and nothing has signed it in since (`useAgentControllerStatus`). */
+    canRetry: () => boolean;
+    /** The pane's sign-in notice: what /login says when the sign-in goes on elsewhere in the pane. */
+    setAuthNotice: (notice: string | null) => void;
     /**
      * Clear stale auth-recovery UI (the mount-time "Log in" bar, any
      * lingering `authNotice`) once a command has independently confirmed

@@ -68,6 +68,27 @@ describe("useSignInDoneElsewhere", () => {
         m.dispose();
     });
 
+    it("leaves a sign-in started after a refused turn had ended", () => {
+        const m = mount();
+        emit(turnCompleted); // The refused turn.
+        vi.advanceTimersByTime(500);
+        m.setPending(true); // "Sign in again", which also takes the failure off the pane.
+        vi.advanceTimersByTime(4000);
+        expect(m.onSignedIn).not.toHaveBeenCalled();
+        m.dispose();
+    });
+
+    it("leaves a sign-in cancelled and started again since the turn ended", () => {
+        const m = mount();
+        m.setPending(true);
+        emit(turnCompleted);
+        m.setPending(false);
+        m.setPending(true);
+        vi.advanceTimersByTime(4000);
+        expect(m.onSignedIn).not.toHaveBeenCalled();
+        m.dispose();
+    });
+
     it("does nothing with no sign-in pending, for another pane, or for a turn that did not complete", () => {
         const m = mount();
         emit(turnCompleted);

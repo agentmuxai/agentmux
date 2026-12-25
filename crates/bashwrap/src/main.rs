@@ -245,6 +245,9 @@ fn main() -> Result<()> {
     }
 }
 
+/// Names the log file, for a test that starts this program: it must not write into the person's home.
+const LOG_FILE_OVERRIDE_ENV: &str = "AGENTMUX_BASHWRAP_LOG_FILE";
+
 /// Initialize tracing to write to `~/.agentmux/logs/bashwrap-debug.log`
 /// at INFO by default. Writing to a file instead of stderr means:
 ///
@@ -257,8 +260,10 @@ fn main() -> Result<()> {
 ///
 /// Falls back to stderr at WARN level if the file can't be opened.
 fn init_tracing() {
-    let log_path = dirs::home_dir()
-        .map(|h| h.join(".agentmux").join("logs").join("bashwrap-debug.log"));
+    let log_path = std::env::var_os(LOG_FILE_OVERRIDE_ENV)
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(agentmux_common::home::dir()?.join(".agentmux").join("logs").join("bashwrap-debug.log")));
     if let Some(path) = log_path {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

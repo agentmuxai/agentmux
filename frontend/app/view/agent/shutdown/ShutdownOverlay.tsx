@@ -15,6 +15,7 @@ import { closeWithShutdownLog } from "./close-with-log";
 import { endShutdownLog, shutdownLogFor, visibleShutdownLines } from "./shutdown-log";
 import "./ShutdownOverlay.scss";
 import { t } from "@/app/i18n/i18n";
+import { claimForBlock } from "@/util/pane-claim";
 
 /** The tab the block is in: its parent, or else this window's tab (the one
  *  showing it, since its overlay is being clicked). */
@@ -25,7 +26,8 @@ function tabOf(blockId: string): string {
 
 export function ShutdownOverlay(props: { blockId: string; agentName?: string }) {
     // The pane unmounts when srv's `delete` action removes it: stop listening.
-    onCleanup(() => endShutdownLog(props.blockId));
+    const logIsMine = claimForBlock("shutdown-log", props.blockId);
+    onCleanup(() => logIsMine() && endShutdownLog(props.blockId));
     const log = () => shutdownLogFor(props.blockId);
     const view = () => visibleShutdownLines(log()?.lines ?? []);
 

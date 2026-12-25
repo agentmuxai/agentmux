@@ -44,7 +44,7 @@ pub fn agents_root() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("AGENTMUX_AGENTS_ROOT").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    Some(dirs::home_dir()?.join(".agentmux").join("agents"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("agents"))
 }
 
 /// How this srv was started, as far as the cleanup cares.
@@ -102,14 +102,14 @@ fn may_clean(s: &Start) -> bool {
 /// for the length of a pass; `None` when another srv holds it (its pass covers the same folders),
 /// when the file can't be opened, or when there is no home.
 fn host_lock() -> Option<std::fs::File> {
-    let path = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
+    let path = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
     try_lock_file(&path)
 }
 
 /// [`host_lock`], waiting up to `wait` for the srv that holds it: for work only this pass does
 /// (an agent's finished task), which the holder's pass does not cover and nothing repeats.
 fn host_lock_within(wait: Duration) -> Option<std::fs::File> {
-    let path = dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
+    let path = agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-clean.lock");
     lock_file_within(&path, wait)
 }
 
@@ -186,13 +186,14 @@ pub struct LocalAgent {
     pub name: String,
     /// Its workspace.
     pub workspace: PathBuf,
-    /// Whether its seat says it is this computer's steward, who gets the summary for the host.
+    /// Whether it is this computer's steward (`agent_seat::is_steward`), who gets the summary for the host.
     pub steward: bool,
 }
 
 
 fn local_agents(mstore: &Store) -> Vec<LocalAgent> {
     let defs = mstore.agent_def_list().unwrap_or_default();
+    let holder = crate::backend::agent_seat::steward_holder(mstore, &defs);
     let mut out: Vec<LocalAgent> = Vec::new();
     for rec in crate::backend::reactive::get_global_handler().list_agents() {
         let Some(block) = mstore.get::<Block>(&rec.block_id).ok().flatten() else { continue };
@@ -206,7 +207,9 @@ fn local_agents(mstore: &Store) -> Vec<LocalAgent> {
         if out.iter().any(|a| same_path(&a.workspace, &workspace) && a.target == rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone())) {
             continue;
         }
-        let steward = def.and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d)).is_some_and(|seat| crate::backend::agent_seat::is_steward(&seat));
+        let steward = def.is_some_and(|d| {
+            crate::backend::agent_seat::effective_seat(mstore, d).is_some_and(|seat| crate::backend::agent_seat::is_steward(holder.as_deref(), &d.id, &seat))
+        });
         out.push(LocalAgent {
             target: rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone()),
             agent_id: rec.agent_id.clone(),
@@ -296,7 +299,7 @@ fn tell(agent: &LocalAgent, level: Level, text: &str) -> bool {
 }
 
 fn warn_marker() -> Option<PathBuf> {
-    Some(dirs::home_dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-warn"))
+    Some(agentmux_common::home::dir()?.join(".agentmux").join("shared").join("locks").join("build-cache-warn"))
 }
 
 /// Whether a build runs in `clone`, looking at the machine's processes afresh each time: a pass
@@ -583,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_seat_that_names_a_steward_makes_a_steward() {
-        use crate::backend::agent_seat::is_steward as seat_is_steward;
+        use crate::backend::agent_seat::seat_says_steward as seat_is_steward;
         use crate::registry::AgentSeat;
         let seat =|q: Option<&str>, area: Option<&str>| AgentSeat { role: "worker".into(), qualifier: q.map(str::to_string), area: area.map(str::to_string), ..Default::default() };
         assert!(seat_is_steward(&seat(Some("Steward"), None)));

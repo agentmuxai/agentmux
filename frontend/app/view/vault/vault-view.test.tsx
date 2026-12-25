@@ -121,6 +121,22 @@ describe("the Vault pane", () => {
         vi.unstubAllGlobals();
     });
 
+    it("opens an entry's details in the pane they are asked in, with a second pane listing the same entry", async () => {
+        renderVault();
+        renderVault();
+        await waitFor(() => expect(screen.getAllByRole("button", { name: "Details of Alex" })).toHaveLength(2));
+        const [first, second] = screen.getAllByRole("button", { name: "Details of Alex" });
+        const open = () => [first, second].map((b) => b.getAttribute("aria-expanded"));
+
+        fireEvent.click(first);
+        expect(open()).toEqual(["true", "false"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+
+        fireEvent.click(second);
+        expect(open()).toEqual(["false", "true"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+    });
+
     it("lists an entry by label and last characters, and marks itself hidden from agents", async () => {
         const { container } = renderVault();
         await screen.findByText("Alex");

@@ -70,6 +70,9 @@ const TemplatesIntro = (): JSX.Element => (
                 <li>
                     <Rich k="agentPicker.templates.intro.tester" />
                 </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.steward" />
+                </li>
             </ul>
             <p>
                 <Rich k="agentPicker.templates.intro.direct" />

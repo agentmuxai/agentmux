@@ -123,6 +123,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/agent/history/HistoryNavigator.tsx": READ,
     "app/view/agent/history/history-navigation.ts": READ,
     "app/view/agent/components/RetiredAgentsSection.tsx": OWN_VIEW,
+    "app/view/agent/hooks/held-on-leaving.ts": SEND,
     "app/view/agent/hooks/useAgentCommands.ts": SEND,
     "app/view/agent/launch-agent-steps.ts": "writes the agent's own config on launch",
     "app/view/agent/memory-reinjection-controller.ts": SEND,
