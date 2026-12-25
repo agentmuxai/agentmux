@@ -203,7 +203,7 @@ pub struct FactoryWatch {
     pub agent: String,
     /// The agent's UID when the request proved it: a board's agent list may name it instead of the slug.
     pub agent_uid: String,
-    /// Any of `over_limit`, `age_limit`, `gate_failed`, `gate_waiting_over`.
+    /// Any of `over_limit`, `age_limit`, `gate_failed`, `gate_waiting_over`, `task_failed`.
     pub on: Vec<String>,
     /// For `gate_waiting_over`: how long a task may wait.
     pub minutes: Option<i64>,

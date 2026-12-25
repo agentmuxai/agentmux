@@ -1,16 +1,19 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The `gate_waiting_over` watch (the Factory MuxAPI spec §1.4): once a minute, for each board an agent watches
-//! for it, how long each task has waited at a gate, a note to the watcher when that passes the watch's `minutes` (at most
-//! one per gate per hour), and one more when no task has waited that long any more.
+//! The two watches that are checked once a minute (the Factory MuxAPI spec §1.4), for each board an agent watches.
+//!
+//! `task_failed`: a note naming the tasks that have failed, each once, whatever made them fail.
+//!
+//! `gate_waiting_over`: how long each task has waited at a gate, a note to the watcher when that passes the watch's
+//! `minutes` (at most one per gate per hour), and one more when no task has waited that long any more.
 //!
 //! A task waits at a gate when it is at the gate's `after` stage and the gate does not pass it. As on the board's counts,
 //! a gate that needs marks is counted only once an agent has marked one on the board: before that it is a rule only, and
 //! every task at its stage would count.
 //!
 //! How long: from when this process first saw the task waiting there, and never from later than its last change before
-//! then, so a restart does not start every wait over. Nothing is stored.
+//! then, so a restart does not start every wait over. Nothing is stored, so a restart names the failed tasks again.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -30,6 +33,9 @@ use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_spend::factory_stage_of;
 
 const EVENT: &str = "gate_waiting_over";
+const FAILED: &str = "task_failed";
+/// The most failed tasks one note names.
+const NAMED: usize = 10;
 const TICK: Duration = Duration::from_secs(60);
 /// The most tasks of one board looked at in a pass.
 const BOARD_LIMIT: usize = 500;
@@ -38,6 +44,8 @@ const BOARD_LIMIT: usize = 500;
 #[derive(Default)]
 pub(crate) struct Waits {
     since: HashMap<(String, String, String), i64>,
+    /// The failed tasks each watcher has been told of, by (board, watcher, task).
+    told_failed: HashSet<(String, String, String)>,
 }
 
 /// Run the check once a minute.
@@ -63,16 +71,52 @@ pub(crate) fn start(state: AppState) {
 pub(crate) fn check(store: &Store, sink: &dyn NoteSink, waits: &mut Waits, now: i64) {
     let Ok(boards) = store.work_boards_list(false, now) else { return };
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let mut failed: HashSet<(String, String, String)> = HashSet::new();
     for board in &boards {
         let Ok(watches) = store.factory_watches(&board.id) else { continue };
-        let watches: Vec<FactoryWatch> = watches.into_iter().filter(|w| w.on.iter().any(|o| o == EVENT)).collect();
-        if watches.is_empty() {
-            continue;
+        let of = |event: &str| -> Vec<FactoryWatch> { watches.iter().filter(|w| w.on.iter().any(|o| o == event)).cloned().collect() };
+        let waiting = of(EVENT);
+        if !waiting.is_empty() {
+            check_board(store, sink, board, &waiting, waits, &mut seen, now);
         }
-        check_board(store, sink, board, &watches, waits, &mut seen, now);
+        let failing = of(FAILED);
+        if !failing.is_empty() {
+            check_failed(store, sink, board, &failing, waits, &mut failed, now);
+        }
     }
-    // A task that stopped waiting, and a board no longer watched, start over next time.
+    // A task that stopped waiting or failing, and a board no longer watched, start over next time.
     waits.since.retain(|key, _| seen.contains(key));
+    waits.told_failed.retain(|key| failed.contains(key));
+}
+
+/// Name to each watcher the board's failed tasks it has not been told of, in one note.
+fn check_failed(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[FactoryWatch], waits: &mut Waits, failed: &mut HashSet<(String, String, String)>, now: i64) {
+    let Ok(tasks) = store.work_board_list_in(Some(&board.id), now - FINISHED_WINDOW_MS, BOARD_LIMIT, now) else { return };
+    let broken: Vec<&BoardTask> = tasks.iter().filter(|t| t.item.state == work_state::FAILED).collect();
+    for watch in watches {
+        let mut new: Vec<&BoardTask> = Vec::new();
+        for task in &broken {
+            let key = (board.id.clone(), watch.agent.clone(), task.item.id.clone());
+            failed.insert(key.clone());
+            if waits.told_failed.insert(key) {
+                new.push(task);
+            }
+        }
+        let Some(first) = new.first() else { continue };
+        let mut names = new.iter().take(NAMED).map(|t| quote_in_system_note(&t.card.task_ref)).collect::<Vec<_>>().join(", ");
+        if new.len() > NAMED {
+            names.push_str(&format!(" and {} more", new.len() - NAMED));
+        }
+        let text = format!(
+            "[AgentMux] {} task(s) on board {} failed and wait for someone: {names}. Tasks get says why; Tasks retry offers one again.",
+            new.len(),
+            quote_in_system_note(&board.slug),
+        );
+        // A key per note, so one about a later failure is not held back as a repeat of this one.
+        let key = format!("failed:{}", first.item.id);
+        let telling = Telling { board_id: &board.id, kind: FAILED, key: &key, problem: true, text: &text, actor: "" };
+        tell_one(store, sink, Some(board), watch, &telling, now);
+    }
 }
 
 fn check_board(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[FactoryWatch], waits: &mut Waits, seen: &mut HashSet<(String, String, String)>, now: i64) {

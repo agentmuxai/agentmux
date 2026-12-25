@@ -35,7 +35,7 @@ use crate::backend::storage::work_factory_gates::{
 use super::AppState;
 
 /// The events a watch can name (§1.4).
-pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
+pub(crate) const WATCH_EVENTS: [&str; 5] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over", "task_failed"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
 pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;

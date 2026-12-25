@@ -119,3 +119,36 @@ fn a_gate_that_needs_marks_and_has_none_is_a_rule_only_and_times_nothing() {
     assert!(sink.take().is_empty());
     assert!(waits.since.is_empty());
 }
+
+/// Release `id` until its attempts are spent, as a holder that is stopped again and again does.
+fn fail(s: &Store, id: &str) {
+    let filter = ClaimFilter { agent_id: "pell".into(), ..Default::default() };
+    for _ in 0..3 {
+        let (item, _) = s.work_claim_one(id, &filter, NOW, 60 * MIN).unwrap().expect("claimed");
+        s.work_queue_release(id, &item.claimed_by, &item.claimed_by_uid, item.attempts, "agent stopped", NOW).unwrap().expect("released");
+    }
+}
+
+#[test]
+fn a_failed_task_is_told_to_its_watcher_once() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    add(&s, "t2");
+    watch(&s, ("uid-failed-watcher", "failed-watcher"), &json!({ "on": ["task_failed"] }), NOW).unwrap();
+    let (sink, mut waits) = (Recorder::default(), Waits::default());
+
+    check(&s, &sink, &mut waits, NOW + MIN);
+    assert!(sink.take().is_empty(), "nothing has failed");
+
+    fail(&s, "t1");
+    check(&s, &sink, &mut waits, NOW + 2 * MIN);
+    let sent = sink.take();
+    assert!(sent.len() == 1 && sent[0].contains("1 task(s)") && sent[0].contains("Tasks retry"), "{sent:?}");
+    check(&s, &sink, &mut waits, NOW + 120 * MIN);
+    assert!(sink.take().is_empty(), "said once, however long it stays failed");
+
+    fail(&s, "t2");
+    check(&s, &sink, &mut waits, NOW + 121 * MIN);
+    let sent = sink.take();
+    assert!(sent.len() == 1 && sent[0].contains("1 task(s)"), "only the new one: {sent:?}");
+}
