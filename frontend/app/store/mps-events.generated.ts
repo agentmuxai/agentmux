@@ -101,6 +101,7 @@ import type { ResumeRetryEvent } from "@/types/rpc/ResumeRetryEvent";
 import type { ReviewFlowEvent } from "@/types/rpc/ReviewFlowEvent";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import type { SensitiveClearedEvent } from "@/types/rpc/SensitiveClearedEvent";
+import type { SensitiveUnknownEvent } from "@/types/rpc/SensitiveUnknownEvent";
 import type { SensitiveView } from "@/types/rpc/SensitiveView";
 import type { ServiceAsksEvent } from "@/types/rpc/ServiceAsksEvent";
 import type { ShellChunkEvent } from "@/types/rpc/ShellChunkEvent";
@@ -253,6 +254,7 @@ export type MuxEventPayloads = {
   "review-flow": ReviewFlowEvent;
   "sensitive:cleared": SensitiveClearedEvent;
   "sensitive:pending": SensitiveView;
+  "sensitive:unknown": SensitiveUnknownEvent;
   serviceasks: ServiceAsksEvent;
   shell_chunk: ShellChunkEvent;
   shell_node_create: ShellNodeCreateEvent;
@@ -415,6 +417,7 @@ export const TYPED_MUX_EVENTS = [
   "review-flow",
   "sensitive:cleared",
   "sensitive:pending",
+  "sensitive:unknown",
   "serviceasks",
   "shell_chunk",
   "shell_node_create",

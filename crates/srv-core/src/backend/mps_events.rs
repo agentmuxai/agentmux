@@ -226,6 +226,8 @@ events! {
     /// A sensitive request's countdown, and its end (`sagas::sensitive_window`).
     SensitivePending: crate::backend::prompt_events::EVENT_SENSITIVE_PENDING => crate::backend::prompt_events::SensitiveView,
     SensitiveCleared: crate::backend::prompt_events::EVENT_SENSITIVE_CLEARED => crate::backend::prompt_events::SensitiveClearedEvent,
+    /// A request AgentMux can't say happened or not, for the person to look at, and the end of that (`backend::sensitive_restart`).
+    SensitiveUnknown: crate::backend::prompt_events::EVENT_SENSITIVE_UNKNOWN => crate::backend::prompt_events::SensitiveUnknownEvent,
     /// An agent's start of an agent (or another act the person may stop): a one-line notice or a countdown card, and its end (`sagas::agent_notice`).
     AgentNotice: crate::backend::prompt_events::EVENT_AGENT_NOTICE => crate::backend::prompt_events::NoticeView,
     /// A question srv asks the person in a pane, as a modal over that pane, and its end (`sagas::pane_confirm`).

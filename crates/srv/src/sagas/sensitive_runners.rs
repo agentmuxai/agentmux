@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::backend::sensitive_requests::Request;
 use crate::backend::upgrade_request::{self, Outcome};
 use crate::sagas::sensitive_window as window;
+use crate::server::widget_agent_handlers::{being_refused, InstallTarget};
 use crate::server::AppState;
 
 /// Say what runs each operation that has a runner. Idempotent: every connection calls it.
@@ -99,7 +100,10 @@ async fn disk_cleanup(state: AppState, request: Request) -> Result<(), String> {
 /// Approve the package the request was filed for, as the person's approval of it would, if it is
 /// still exactly that version and signer. The person's countdown was the check.
 async fn widget_install(state: AppState, request: Request) -> Result<(), String> {
-    let target = crate::server::widget_agent_handlers::take_target(&request.id).ok_or("the package this request was for is no longer known; ask again")?;
+    let target = InstallTarget::of(&request).ok_or("this request doesn't say which package it is for; ask with Widget install")?;
+    if being_refused(&target) {
+        return Err("the person said no to this version of the widget".to_string());
+    }
     let service = crate::backend::widget::packages::service().ok_or("widget packages aren't available on this AgentMux")?;
     // The person may have answered meanwhile, in Settings: turned it off (a later approval must not turn it back on)
     // or approved it themselves (nothing left to do).
@@ -168,10 +172,16 @@ mod tests {
     }
 
     fn filed(pkg: &crate::backend::widget::packages::WidgetPackageInfo) -> Request {
+        filed_for(pkg, &pkg.hash)
+    }
+
+    /// A request to install `pkg` as it was when its content's hash was `hash`.
+    fn filed_for(pkg: &crate::backend::widget::packages::WidgetPackageInfo, hash: &str) -> Request {
         let reg = crate::backend::sensitive_requests::registry();
         let mut facts = crate::server::widget_agent_handlers::install_facts(pkg);
         facts.insert("widget".into(), format!("{} {}", facts["widget"], uuid::Uuid::new_v4().simple()));
-        let id = reg.request(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "widget_install", &facts, "", agentmux_common::time::now_ms()).unwrap().id;
+        let target = InstallTarget { hash: hash.into(), ..InstallTarget::for_package(pkg) }.to_map();
+        let id = reg.request_for(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "widget_install", &facts, &target, "", agentmux_common::time::now_ms()).unwrap().id;
         reg.get(&id).unwrap()
     }
 
@@ -180,32 +190,28 @@ mod tests {
         let state = crate::server::tests::test_state();
         let pkg = installed(&state, "acme.runner-ok", "sandboxed", json!(["storage"])).await;
         assert_eq!(pkg.state, crate::backend::widget::packages::WidgetState::NeedsApproval);
-        let request = filed(&pkg);
-        crate::server::widget_agent_handlers::remember_target(
-            &request.id,
-            crate::server::widget_agent_handlers::InstallTarget { id: pkg.id.clone(), hash: pkg.hash.clone(), signer: String::new() },
-        );
-        widget_install(state.clone(), request.clone()).await.unwrap();
+        widget_install(state.clone(), filed(&pkg)).await.unwrap();
         let after = crate::backend::widget::packages::service().unwrap().list().into_iter().find(|p| p.id == pkg.id).unwrap();
         assert_eq!(after.state, crate::backend::widget::packages::WidgetState::Approved);
-        // The target is used once: running it again finds nothing to approve.
-        assert!(widget_install(state, request).await.unwrap_err().contains("no longer known"));
     }
 
+    /// The package is part of the request: it goes with it when it ends, and other content is another request.
     #[tokio::test]
-    async fn a_request_that_ended_is_forgotten_and_a_second_target_never_replaces_the_first() {
+    async fn a_request_names_its_package_until_it_ends_and_is_never_joined_for_another() {
         let state = crate::server::tests::test_state();
         let pkg = installed(&state, "acme.runner-forget", "sandboxed", json!([])).await;
-        let open = filed(&pkg);
-        let target = |hash: &str| crate::server::widget_agent_handlers::InstallTarget { id: pkg.id.clone(), hash: hash.into(), signer: String::new() };
-        crate::server::widget_agent_handlers::remember_target(&open.id, target("first"));
-        crate::server::widget_agent_handlers::remember_target(&open.id, target("second"));
-        let ended = filed(&pkg);
-        crate::server::widget_agent_handlers::remember_target(&ended.id, target("ended"));
-        crate::backend::sensitive_requests::registry().deny(&ended.id, "boss", "no", agentmux_common::time::now_ms()).unwrap();
-        crate::server::widget_agent_handlers::remember_target("some-later-request", target("later"));
-        assert_eq!(crate::server::widget_agent_handlers::take_target(&ended.id), None, "denied: forgotten");
-        assert_eq!(crate::server::widget_agent_handlers::take_target(&open.id).unwrap().hash, "first");
+        let reg = crate::backend::sensitive_requests::registry();
+        let request = filed(&pkg);
+        assert_eq!(InstallTarget::of(&request), Some(InstallTarget { id: pkg.id.clone(), hash: pkg.hash.clone(), signer: String::new() }));
+        // The same words on the card, for content that differs past the part of its hash the card shows.
+        let other = InstallTarget { hash: format!("{}x", pkg.hash), ..InstallTarget::for_package(&pkg) }.to_map();
+        let ask = |target| reg.request_for("u-joins", "joins", "widget_install", &request.facts, target, "", agentmux_common::time::now_ms()).unwrap();
+        assert!(!ask(&other).joined);
+        assert!(ask(&request.target).joined, "the very same package joins");
+        reg.deny(&request.id, "boss", "no", agentmux_common::time::now_ms()).unwrap();
+        let ended = reg.get(&request.id).unwrap();
+        assert_eq!(InstallTarget::of(&ended), None);
+        assert!(widget_install(state, ended).await.unwrap_err().contains("doesn't say which package"));
     }
 
     #[tokio::test]
@@ -218,10 +224,6 @@ mod tests {
         service.set_enabled(&off.id, false).unwrap();
         crate::backend::widget::packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
         let request = filed(&off);
-        crate::server::widget_agent_handlers::remember_target(
-            &request.id,
-            crate::server::widget_agent_handlers::InstallTarget { id: off.id.clone(), hash: off.hash.clone(), signer: String::new() },
-        );
         let err = widget_install(state.clone(), request).await.unwrap_err();
         assert!(err.contains("turned this widget off"), "{err}");
         let after = service.list().into_iter().find(|p| p.id == off.id).unwrap();
@@ -231,10 +233,6 @@ mod tests {
         service.approve(&done.id, &done.hash, "").unwrap();
         crate::backend::widget::packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
         let request = filed(&done);
-        crate::server::widget_agent_handlers::remember_target(
-            &request.id,
-            crate::server::widget_agent_handlers::InstallTarget { id: done.id.clone(), hash: done.hash.clone(), signer: String::new() },
-        );
         widget_install(state, request).await.unwrap();
     }
 
@@ -244,11 +242,8 @@ mod tests {
         use tower::ServiceExt;
         let state = crate::server::tests::test_state();
         let pkg = installed(&state, "acme.runner-cancel", "sandboxed", json!([])).await;
-        let target = |hash: &str| crate::server::widget_agent_handlers::InstallTarget { id: pkg.id.clone(), hash: hash.into(), signer: String::new() };
         let refused = filed(&pkg);
-        crate::server::widget_agent_handlers::remember_target(&refused.id, target(&pkg.hash));
-        let other_version = filed(&pkg);
-        crate::server::widget_agent_handlers::remember_target(&other_version.id, target("another-version"));
+        let other_version = filed_for(&pkg, "another-version");
 
         *state.host_ipc.lock().await = Some(crate::server::HostIpc { port: 1, token: "host-ipc-token".into() });
         let cancel = HttpRequest::builder()
@@ -265,21 +260,31 @@ mod tests {
         let reg = crate::backend::sensitive_requests::registry();
         assert_eq!(reg.get(&refused.id).unwrap().status, crate::backend::sensitive_requests::Status::Vetoed);
         assert!(reg.get(&other_version.id).unwrap().status.is_open(), "another version's request is left open");
-        assert!(widget_install(state, refused).await.is_err());
+        assert!(widget_install(state, reg.get(&refused.id).unwrap()).await.is_err());
         let after = crate::backend::widget::packages::service().unwrap().list().into_iter().find(|p| p.id == pkg.id).unwrap();
         assert_ne!(after.state, crate::backend::widget::packages::WidgetState::Approved);
+    }
+
+    /// The person's no holds from the moment it is given, also while the requests it ends can't be read.
+    #[tokio::test]
+    async fn a_version_the_person_is_saying_no_to_is_not_installed() {
+        let state = crate::server::tests::test_state();
+        let pkg = installed(&state, "acme.runner-no", "sandboxed", json!([])).await;
+        let request = filed(&pkg);
+        let refusing = crate::server::widget_agent_handlers::saying_no_to(&pkg.id, &pkg.hash);
+        assert!(widget_install(state.clone(), request.clone()).await.unwrap_err().contains("said no"));
+        drop(refusing);
+        widget_install(state.clone(), request).await.unwrap();
+        // Once every request has ended, the same version may be asked for again.
+        crate::server::widget_agent_handlers::refuse_installs(&state, &pkg.id, &pkg.hash);
+        assert!(!being_refused(&InstallTarget::for_package(&pkg)));
     }
 
     #[tokio::test]
     async fn a_package_changed_after_the_request_is_not_approved() {
         let state = crate::server::tests::test_state();
         let pkg = installed(&state, "acme.runner-changed", "sandboxed", json!([])).await;
-        let request = filed(&pkg);
-        crate::server::widget_agent_handlers::remember_target(
-            &request.id,
-            crate::server::widget_agent_handlers::InstallTarget { id: pkg.id.clone(), hash: "not-the-hash".into(), signer: String::new() },
-        );
-        let err = widget_install(state, request).await.unwrap_err();
+        let err = widget_install(state, filed_for(&pkg, "not-the-hash")).await.unwrap_err();
         assert!(err.contains("changed since"), "{err}");
         let after = crate::backend::widget::packages::service().unwrap().list().into_iter().find(|p| p.id == pkg.id).unwrap();
         assert_ne!(after.state, crate::backend::widget::packages::WidgetState::Approved);

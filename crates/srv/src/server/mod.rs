@@ -197,7 +197,7 @@ pub(crate) mod work_tasks;
 mod work_remote;
 mod work_delegate;
 mod work_act;
-mod sensitive_handlers;
+pub(crate) mod sensitive_handlers;
 mod messaging_handlers;
 mod muxbus_handlers;
 mod muxspect_browsers;

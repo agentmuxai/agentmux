@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { connectPage, evaluate, sleep, startBrowser, waitForDrawnPage, type Send } from "./layout-browser-cdp";
+import { stopBrowserTree } from "./layout-browser-process";
 
 export interface InputPage {
     /** Evaluate an expression in the page and return its JSON value (a promise is awaited). */
@@ -99,11 +100,14 @@ export async function withInputPage<T>(
         return await fn(page);
     } finally {
         close?.();
-        if (child.exitCode === null) child.kill("SIGKILL");
         try {
-            rmSync(dir, { recursive: true, force: true });
-        } catch {
-            // the profile can still be locked for a moment on Windows
+            await stopBrowserTree(child);
+        } finally {
+            try {
+                rmSync(dir, { recursive: true, force: true });
+            } catch {
+                // the profile can still be locked for a moment on Windows
+            }
         }
     }
 }

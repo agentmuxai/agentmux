@@ -186,11 +186,23 @@ pub(crate) async fn handle_google_gmail(
         id_store: &state.id_store,
         identity_store: &state.identity_store,
     };
+    gmail_answer(&deps, &HostApprover { state: &state, action: body.action.trim() }, &def, &body).await
+}
+
+/// [`handle_google_gmail`] once it knows the caller, with what reaches Google, the token store and the person passed in,
+/// so that a test can stand in for them.
+async fn gmail_answer<G, O, S, A>(deps: &CallDeps<'_, G, O, S>, approver: &A, def: &AgentDefinition, body: &GmailBody) -> Response
+where
+    G: crate::backend::google::GoogleHttp,
+    O: crate::identity::oauth_tokens::OAuthHttp,
+    S: crate::identity::oauth_tokens::TokenSecrets,
+    A: Approver,
+{
     let action = body.action.trim();
     let result = if WRITE_ACTIONS.contains(&action) {
-        gmail_write(&deps, &HostApprover { state: &state, action }, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_write(deps, approver, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     } else {
-        gmail_read(&deps, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_read(deps, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     };
     match result {
         Ok(v) => Json(v).into_response(),
@@ -758,6 +770,10 @@ fn grant_notice(
 
 #[path = "google_connect.rs"]
 pub(crate) mod connect;
+
+#[cfg(test)]
+#[path = "google_gmail_draft_tests.rs"]
+mod draft_tests;
 
 #[cfg(test)]
 #[path = "google_handlers_tests.rs"]

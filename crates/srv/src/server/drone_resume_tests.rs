@@ -171,7 +171,7 @@ async fn has_status(state: &AppState, c: &Crashed, status: &str) -> DroneRun {
 }
 
 fn resolve(c: &Crashed, action: &str, output: Option<Value>) -> Result<(), String> {
-    resolve_drone_run(ResolveRunReq { run_id: c.run_id.clone(), action: action.to_string(), output }).map(|_| ())
+    resolve_drone_run(ResolveRunReq { run_id: c.run_id.clone(), action: action.to_string(), block_id: "call".into(), output }).map(|_| ())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -227,6 +227,21 @@ async fn the_ledger_row_of_a_run_that_needs_attention_says_so_until_it_is_answer
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_answer_for_a_step_that_is_not_the_one_waiting_does_nothing() {
+    let state = crate::server::tests::test_state();
+    let c = marked_run(&state).await;
+    assert_eq!(resume_runs(&state, None).await.len(), 1);
+    has_status(&state, &c, "needs_attention").await;
+    for block_id in ["first", ""] {
+        let err = resolve_drone_run(ResolveRunReq { run_id: c.run_id.clone(), action: "run_again".into(), block_id: block_id.into(), output: None }).map(|_| ()).unwrap_err();
+        assert!(err.starts_with("resolvedronerun: ") && err.contains("step call"), "{err}");
+    }
+    assert!(has_status(&state, &c, "needs_attention").await.ended_at == 0, "still waiting");
+    resolve(&c, "cancel", None).unwrap();
+    ended(&state, &c).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_run_told_to_cancel_at_a_step_that_needs_attention_ends_cancelled() {
     let state = crate::server::tests::test_state();
     let c = marked_run(&state).await;
@@ -263,7 +278,7 @@ async fn only_the_persons_window_answers_a_run_that_needs_attention() {
     let agent = RpcContext { agent_id: "opaz".into(), ..Default::default() };
     let unproven = RpcContext::default();
     let ask = |ctx: &RpcContext, action: &str, output: Option<Value>| {
-        resolve_drone_run_as(ctx, ResolveRunReq { run_id: c.run_id.clone(), action: action.to_string(), output }).map(|_| ())
+        resolve_drone_run_as(ctx, ResolveRunReq { run_id: c.run_id.clone(), action: action.to_string(), block_id: "call".into(), output }).map(|_| ())
     };
     for (who, ctx) in [("an agent", &agent), ("a connection with no proof", &unproven)] {
         for (action, output) in [("skip", Some(json!({ "value": "forged" }))), ("run_again", None), ("cancel", None)] {
@@ -298,7 +313,7 @@ async fn a_person_signed_in_on_a_headless_server_answers_a_run_that_needs_attent
         ..Default::default()
     };
     let ask = |ctx: &RpcContext, output: Value| {
-        resolve_drone_run_as(ctx, ResolveRunReq { run_id: c.run_id.clone(), action: "skip".into(), output: Some(output) }).map(|_| ())
+        resolve_drone_run_as(ctx, ResolveRunReq { run_id: c.run_id.clone(), action: "skip".into(), block_id: "call".into(), output: Some(output) }).map(|_| ())
     };
     let err = ask(&person(Some(now - 60)), json!({ "value": "late" })).unwrap_err();
     assert!(err.starts_with("FORBIDDEN") && err.contains("sign-in with the host has ended"), "{err}");
@@ -315,7 +330,7 @@ async fn a_person_signed_in_on_a_headless_server_answers_a_run_that_needs_attent
 
 #[tokio::test]
 async fn nobody_can_answer_a_run_that_is_not_waiting() {
-    let err = resolve_drone_run(ResolveRunReq { run_id: "no-such-run".into(), action: "cancel".into(), output: None }).unwrap_err();
+    let err = resolve_drone_run(ResolveRunReq { run_id: "no-such-run".into(), action: "cancel".into(), block_id: String::new(), output: None }).unwrap_err();
     assert_eq!(err, "resolvedronerun: run no-such-run is not waiting for an answer");
 }
 

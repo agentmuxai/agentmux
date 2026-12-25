@@ -597,6 +597,7 @@ impl ProcessWaiter {
         }
     }
 
+    #[track_caller]
     fn append_output_line(&self, line: &str) {
         if let Some(ref broker) = self.broker {
             super::super::shell::handle_append_block_file(

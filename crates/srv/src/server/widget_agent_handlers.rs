@@ -18,10 +18,12 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::backend::rpc::engine::WshRpcEngine;
+use crate::backend::sensitive_requests::Request;
 use crate::backend::widget::packages::{self, WidgetKind, WidgetPackageInfo, WidgetState};
 use crate::backend::widget::signature::SignatureState;
 use crate::backend::widget::requests::{self, Answer, WidgetInstallRequest};
 
+use super::sensitive_handlers::Beside;
 use super::AppState;
 
 const DEFAULT_WAIT: Duration = Duration::from_secs(300);
@@ -72,47 +74,87 @@ fn asking_agent(
     }
 }
 
-/// The package an install request was filed for, by the request's id: the runner approves
+/// The package an install request is for, kept sealed with the request: the runner approves
 /// exactly this version and signer, so a package changed in the meantime is not approved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstallTarget {
     pub id: String,
     pub hash: String,
+    /// The fingerprint of the key it is signed with; empty when it is unsigned.
     pub signer: String,
 }
 
-fn targets() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, InstallTarget>> {
-    static TARGETS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, InstallTarget>>> = std::sync::OnceLock::new();
-    TARGETS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn remember_target(request_id: &str, target: InstallTarget) {
-    let mut t = targets();
-    // A request that ended without running (denied, vetoed, withdrawn) leaves no use for its entry,
-    // and what stays is bounded by the open requests there can be.
-    t.retain(|id, _| crate::backend::sensitive_requests::registry().get(id).is_some_and(|r| r.status.is_open()));
-    // The content is part of what the request shows, so a request joined is for the same content;
-    // the first target stands in any case.
-    t.entry(request_id.to_string()).or_insert(target);
-}
-
-pub(crate) fn take_target(request_id: &str) -> Option<InstallTarget> {
-    targets().remove(request_id)
-}
-
-/// The person said no to version `hash` of `id`: the requests filed to install it end, so none installs it afterwards.
-pub(crate) fn refuse_installs(state: &AppState, id: &str, hash: &str) {
-    let refused: Vec<String> = {
-        let mut t = targets();
-        let ids: Vec<String> = t.iter().filter(|(_, v)| v.id == id && v.hash == hash).map(|(k, _)| k.clone()).collect();
-        ids.iter().for_each(|k| {
-            t.remove(k);
-        });
-        ids
-    };
-    for request_id in refused {
-        crate::sagas::sensitive_window::refused_by_person(state, &request_id);
+impl InstallTarget {
+    pub fn for_package(pkg: &WidgetPackageInfo) -> Self {
+        Self { id: pkg.id.clone(), hash: pkg.hash.clone(), signer: pkg.signature.fingerprint.clone().unwrap_or_default() }
     }
+
+    pub fn to_map(&self) -> std::collections::BTreeMap<String, String> {
+        [("id", &self.id), ("hash", &self.hash), ("signer", &self.signer)].into_iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+
+    /// The package `request` is for. `None` once it ended, and for one that names no package.
+    pub fn of(request: &Request) -> Option<Self> {
+        let named = |key: &str| request.target.get(key).cloned();
+        let (id, hash) = (named("id")?, named("hash")?);
+        (!id.is_empty() && !hash.is_empty()).then(|| Self { id, hash, signer: named("signer").unwrap_or_default() })
+    }
+}
+
+/// The versions the person is saying no to at this moment, `(id, hash)`: their requests are being ended.
+static REFUSING: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// How often the requests of a refused version are looked for again when they can't be read. Well within the shortest countdown.
+const REFUSE_RETRY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(10) };
+
+fn refusing() -> std::sync::MutexGuard<'static, Vec<(String, String)>> {
+    REFUSING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The person says no to this version, until this is dropped.
+pub(crate) struct SayingNo(String, String);
+
+pub(crate) fn saying_no_to(id: &str, hash: &str) -> SayingNo {
+    refusing().push((id.to_string(), hash.to_string()));
+    SayingNo(id.to_string(), hash.to_string())
+}
+
+impl Drop for SayingNo {
+    fn drop(&mut self) {
+        let mut all = refusing();
+        if let Some(at) = all.iter().position(|(id, hash)| *id == self.0 && *hash == self.1) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// Whether the person just said no to `target`, and its requests have not all ended yet.
+pub(crate) fn being_refused(target: &InstallTarget) -> bool {
+    refusing().iter().any(|(id, hash)| *id == target.id && *hash == target.hash)
+}
+
+/// The person said no to version `hash` of `id`: the requests filed to install it end, so none installs it afterwards. While
+/// they can't be read, none can run either, and they are looked for again.
+pub(crate) fn refuse_installs(state: &AppState, id: &str, hash: &str) {
+    let no = saying_no_to(id, hash);
+    let Err(e) = refuse_now(state, &no) else { return };
+    tracing::warn!(id, error = %e, "the requests to install a widget the person refused could not be read; looking again");
+    let state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(REFUSE_RETRY).await;
+            if refuse_now(&state, &no).is_ok() {
+                return;
+            }
+        }
+    });
+}
+
+fn refuse_now(state: &AppState, SayingNo(id, hash): &SayingNo) -> Result<(), String> {
+    let theirs = |r: &Request| InstallTarget::of(r).is_some_and(|t| t.id == *id && t.hash == *hash);
+    for request in crate::backend::sensitive_requests::registry().open_for("widget_install", theirs)? {
+        crate::sagas::sensitive_window::refused_by_person(state, &request.id);
+    }
+    Ok(())
 }
 
 /// The facts a widget install request shows the person: every permission, who signed it, and
@@ -224,20 +266,17 @@ async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &Wi
             format!("{id} asks for too many permissions to show the person whole ({} characters, at most {}); ask for fewer and install again", facts["permissions"].chars().count(), crate::backend::sensitive_ops::VALUE_MAX),
         );
     }
-    match super::sensitive_handlers::file_request(state, uid, agent, "widget_install", &facts, &reason).await {
-        Ok(filed) => {
-            let request_id = filed["id"].as_str().unwrap_or_default().to_string();
-            remember_target(&request_id, InstallTarget { id: id.clone(), hash: pkg.hash.clone(), signer: pkg.signature.fingerprint.clone().unwrap_or_default() });
-            Json(json!({
-                "status": "requested",
-                "id": id,
-                "request": request_id,
-                "views": views_of(pkg),
-                "signature": pkg.signature.clone(),
-                "review": filed["review"],
-            }))
-            .into_response()
-        }
+    let beside = Beside { target: InstallTarget::for_package(pkg).to_map(), ..Default::default() };
+    match super::sensitive_handlers::file_request_with(state, uid, agent, "widget_install", &facts, &reason, beside).await {
+        Ok(filed) => Json(json!({
+            "status": "requested",
+            "id": id,
+            "request": filed["id"],
+            "views": views_of(pkg),
+            "signature": pkg.signature.clone(),
+            "review": filed["review"],
+        }))
+        .into_response(),
         Err(e) => error(StatusCode::BAD_REQUEST, e),
     }
 }
