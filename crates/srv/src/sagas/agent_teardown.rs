@@ -82,6 +82,9 @@ pub struct Policy {
     /// `SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md`). Only for a Stop: the agent's pane and tab stay, so the
     /// panes have a tab to go back to; a closing pane or tab would take them with it.
     pub dock_floaters: bool,
+    /// The block goes with the agent, so what the person typed that srv still holds for it goes to the agent's message
+    /// box first (`return_typed`). Not at app exit: the block stays, and so does what is stored on it.
+    pub keep_typed: bool,
 }
 
 impl Policy {
@@ -89,33 +92,33 @@ impl Policy {
     /// it runs, `Shell()` sessions included; claims stay until their lease
     /// expires, as before (spec §5).
     pub const fn close() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: true }
     }
     /// `/quit`, `QuitSelf`, no-argument `ClosePane`: everything (spec §0).
     pub const fn quit() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: true }
     }
     /// Stop (`agent.stop`, `FleetBulkStop`): the CLI, and its background
     /// tasks only if asked; its claims go back to the pool (spec §5). The
     /// block, its `Shell()` sessions and drawers stay.
     pub const fn stop(graceful: bool, stop_background: bool) -> Self {
-        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: false, stop_background, stop_container: false, dock_floaters: true }
+        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: false, stop_background, stop_container: false, dock_floaters: true, keep_typed: false }
     }
     /// The watchdog's max-runtime / idle stop: the CLI only, as it always
     /// has been. Its claims stay, since it may be restarted on the next
     /// message.
     pub const fn stop_cli_only(graceful: bool) -> Self {
-        Self { cli: CliStop::StopOnly { graceful }, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false }
+        Self { cli: CliStop::StopOnly { graceful }, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keep_typed: false }
     }
     /// Restart / controller replace: the CLI only; background tasks survive.
     pub const fn replace() -> Self {
-        Self { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false }
+        Self { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keep_typed: false }
     }
     /// App exit: every agent closes gracefully and its `Shell()` sessions
     /// stop. Claims stay: the agent comes back with the app and its lease
     /// covers the gap (spec §5).
     pub const fn app_exit() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: false }
     }
 }
 
@@ -468,6 +471,10 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             }
         }
         CliStop::Graceful => {
+            if policy.keep_typed {
+                // Before the CLI goes: its queue goes with it.
+                super::return_typed::return_waiting_typed(state, block_id);
+            }
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
@@ -901,8 +908,8 @@ mod tests {
 
     #[test]
     fn policies_encode_todays_scopes() {
-        assert_eq!(Policy::close(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
-        assert_eq!(Policy::quit(), Policy { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
+        assert_eq!(Policy::close(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: true });
+        assert_eq!(Policy::quit(), Policy { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: true });
         assert_eq!(Policy::stop(false, false).cli, CliStop::StopOnly { graceful: false });
         // Stop releases claims and keeps shells; background tasks as asked.
         assert!(Policy::stop(true, false).release_claims && !Policy::stop(true, false).stop_shell_sessions);
@@ -913,8 +920,8 @@ mod tests {
         // The watchdog's stop is the CLI only.
         let w = Policy::stop_cli_only(true);
         assert!(!w.release_claims && !w.stop_shell_sessions && !w.stop_background);
-        assert_eq!(Policy::replace(), Policy { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false });
-        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
+        assert_eq!(Policy::replace(), Policy { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keep_typed: false });
+        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keep_typed: false });
         // Only a Stop docks the floating panes its agent opened: its pane and tab stay for them to go back to.
         assert!(Policy::stop(true, false).dock_floaters && !Policy::stop_cli_only(true).dock_floaters && !Policy::close().dock_floaters && !Policy::quit().dock_floaters);
         // App exit covers the CLI's own grace and the shell sweep.

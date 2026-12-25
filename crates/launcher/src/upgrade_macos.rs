@@ -340,6 +340,7 @@ mod tests {
             assert!(missing.contains("can't be read") || missing.contains("can't be written"), "{missing}");
         }
         let dir = tempfile::tempdir().unwrap();
+        only_ours_to_change(dir.path());
         assert_eq!(not_replaceable(&dir.path().join("AgentMux.app")), None);
     }
 
@@ -374,9 +375,20 @@ mod tests {
         }
     }
 
+    /// A folder that only its owner can change, whatever umask the tests run with.
+    fn only_ours_to_change(_dir: &Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     fn layout(root: &Path, version: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         let own_dir = root.join("Apps/AgentMux.app/Contents/MacOS");
         std::fs::create_dir_all(&own_dir).unwrap();
+        only_ours_to_change(root);
+        only_ours_to_change(&root.join("Apps"));
         let channel_dir = root.join("channels/stable");
         let data_dir = channel_dir.join("versions/0.59.35");
         let updates = data_dir.join("updates").join(version);

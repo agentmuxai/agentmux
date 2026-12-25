@@ -66,7 +66,7 @@ impl ClaudeHistoryAdapter {
         // srv that answers with this version's data directory, which has no
         // `channels/` or `dev/` to scan.
         let agentmux_home = crate::srv_info::agentmux_root();
-        Self::with_roots(dirs::home_dir(), shared_dir, agentmux_home)
+        Self::with_roots(agentmux_common::home::dir(), shared_dir, agentmux_home)
     }
 
     pub fn with_roots(
@@ -254,6 +254,38 @@ fn metadata_or_note(problems: &mut Vec<String>, file: &Path) -> Option<fs::Metad
     file.metadata().map_err(|e| note_unreadable(problems, file, &e)).ok()
 }
 
+/// A tool call's arguments as text, every one of them: `action: send, message: hello, to: vera`. A string stands as it
+/// was written, at any depth, so a search for words with a quote, a line break or a backslash in them finds them.
+fn arguments_text(input: &serde_json::Value) -> String {
+    fn write(value: &serde_json::Value, out: &mut String) {
+        match value {
+            serde_json::Value::String(text) => out.push_str(text),
+            serde_json::Value::Object(fields) => {
+                for (i, (name, value)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push_str(name);
+                    out.push_str(": ");
+                    write(value, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    write(item, out);
+                }
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut out = String::new();
+    write(input, &mut out);
+    out
+}
+
 /// One conversation message from a Claude record — a transcript line or a
 /// line of the stream-json output AgentMux keeps (`agent:<id>:current`); the
 /// two share the message shape. `None` for anything that isn't a user or
@@ -332,6 +364,7 @@ pub(crate) fn message_from_entry(entry: &serde_json::Value, timestamp: i64) -> O
                         tool_uses.push(ToolUseSummary {
                             name,
                             argument_summary: arg_summary,
+                            arguments: block.get("input").map(arguments_text).unwrap_or_default(),
                         });
                     }
                     // Skip "thinking" blocks — they're internal reasoning
@@ -718,6 +751,28 @@ mod tests {
 
     const USER_LINE: &str = r#"{"type":"user","message":{"role":"user","content":"deploy the fix"},"timestamp":"2026-09-24T10:00:00Z","cwd":"/work/a"}"#;
     const ASSISTANT_LINE: &str = r#"{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"deployed"}]},"timestamp":"2026-09-24T10:00:05Z","cwd":"/work/a"}"#;
+
+    /// The keys of a call come sorted, so the first one of a `Message` call is its `action`: who it went to and what it
+    /// said are in the others.
+    #[test]
+    fn every_argument_of_a_tool_call_is_kept_for_a_search() {
+        let long = "x".repeat(300);
+        let line = serde_json::json!({
+            "type": "assistant", "timestamp": "2026-09-24T10:00:05Z", "cwd": "/work/a",
+            "message": { "role": "assistant", "model": "m", "content": [{
+                "type": "tool_use", "id": "t1", "name": "mcp__agentmux__Message",
+                "input": { "action": "send", "to": "vera", "message": format!("{long} the \"glb\" file\nis at C:\\out"), "files": ["a.png", { "at": "b.png" }], "urgent": true }
+            }] }
+        });
+        let session = parse(&format!("{line}\n"));
+        let call = &session.messages[0].tool_uses[0];
+        assert_eq!(call.argument_summary, "action: send");
+        for part in ["to: vera", "the \"glb\" file\nis at C:\\out", "a.png", "at: b.png", "urgent: true"] {
+            assert!(call.arguments.contains(part), "{part}: {}", call.arguments);
+        }
+        let sent = serde_json::to_value(&session).unwrap();
+        assert!(sent.pointer("/messages/0/tool_uses/0/arguments").is_none(), "a session that is shown does not carry them");
+    }
 
     fn parse(content: &str) -> HistorySession {
         let tmp = tempfile::TempDir::new().unwrap();

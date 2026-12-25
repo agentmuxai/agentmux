@@ -60,7 +60,7 @@ fn owned_roots() -> Vec<PathBuf> {
     }
     // The default agent home is `~/.agentmux/agents/<slug>`, resolved from the real home even
     // when a data-home override is set for an isolated instance.
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::home::dir() {
         roots.push(home.join(".agentmux"));
     }
     // A working directory is compared with its links followed, so a root that is itself a link
@@ -164,10 +164,10 @@ pub fn is_agent_owned_workdir(work_dir: &Path) -> bool {
 pub fn expand_home(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     if text == "~" {
-        return dirs::home_dir().unwrap_or_else(|| path.to_path_buf());
+        return crate::home::dir().unwrap_or_else(|| path.to_path_buf());
     }
     if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::home::dir() {
             return home.join(rest);
         }
     }
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn an_agents_own_folder_keeps_the_workspace_file() {
-        let home = dirs::home_dir().unwrap();
+        let home = crate::home::dir().unwrap();
         let agent = home.join(".agentmux").join("agents").join("aria");
         assert!(relocated_path_for(&agent, "").is_none(), "an AgentMux folder keeps .mcp.json in it");
         assert_eq!(config_path_for(&agent, ""), absolutize(&agent).join(MCP_JSON));
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn a_tilde_is_expanded_for_a_user_path() {
-        let home = dirs::home_dir().unwrap();
+        let home = crate::home::dir().unwrap();
         assert_eq!(expand_home(Path::new("~/work")), home.join("work"));
         assert_eq!(expand_home(Path::new("/already/absolute")), Path::new("/already/absolute"));
     }
@@ -339,7 +339,7 @@ mod tests {
     /// as AgentMux's by its text, but is the user's folder.
     #[test]
     fn parent_traversal_cannot_pass_as_an_agentmux_folder() {
-        let home = dirs::home_dir().unwrap();
+        let home = crate::home::dir().unwrap();
         let inside_agent = home.join(".agentmux").join("agents").join("aria");
         assert!(is_agent_owned_workdir(&inside_agent), "the fixture starts owned");
         let escapes = inside_agent.join("..").join("..").join("..").join("..").join("agentmux-escape-project");
