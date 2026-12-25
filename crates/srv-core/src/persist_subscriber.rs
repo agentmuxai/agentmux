@@ -25,12 +25,14 @@ use agentmux_common::ipc::Event;
 use tokio::sync::{broadcast, Mutex};
 
 use crate::backend::obj::{
-    Block, Client, LayoutActionData, LayoutState as PersistedLayoutState, Tab, Window, Workspace,
+    Block, Client, LayoutActionData, LayoutState as PersistedLayoutState, StoreObj, Tab, Window, Workspace,
 };
 use crate::backend::storage::store::Store;
 use crate::backend::wcore;
 use crate::state::State;
 
+#[cfg(test)]
+mod meta_tests;
 pub mod layout_queue;
 pub mod parked;
 mod pins;
@@ -368,15 +370,8 @@ fn apply_active_tab_changed(
     workspace_id: &str,
     tab_id: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(()); // workspace already gone — nothing to update
-    };
     let new = tab_id.unwrap_or("").to_string();
-    if ws.activetabid == new {
-        return Ok(());
-    }
-    ws.activetabid = new;
-    mstore.update(&mut ws)?;
+    patch_obj::<Workspace>(mstore, workspace_id, |ws| set_if_new(&mut ws.activetabid, new))?;
     Ok(())
 }
 
@@ -531,17 +526,14 @@ fn apply_tabs_reordered_bulk(
     workspace_id: &str,
     tab_ids: &[String],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    let tabids_match = ws.tabids == tab_ids;
-    let pinned_clear = ws.pinnedtabids.is_empty();
-    if tabids_match && pinned_clear {
-        return Ok(());
-    }
-    ws.tabids = tab_ids.to_vec();
-    ws.pinnedtabids.clear();
-    mstore.update(&mut ws)?;
+    patch_obj::<Workspace>(mstore, workspace_id, |ws| {
+        if ws.tabids == tab_ids && ws.pinnedtabids.is_empty() {
+            return false;
+        }
+        ws.tabids = tab_ids.to_vec();
+        ws.pinnedtabids.clear();
+        true
+    })?;
     Ok(())
 }
 
@@ -551,14 +543,7 @@ fn apply_workspace_renamed(
     workspace_id: &str,
     name: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    if ws.name == name {
-        return Ok(());
-    }
-    ws.name = name.to_string();
-    mstore.update(&mut ws)?;
+    patch_obj::<Workspace>(mstore, workspace_id, |ws| set_if_new(&mut ws.name, name.to_string()))?;
     Ok(())
 }
 
@@ -568,14 +553,7 @@ fn apply_tab_renamed(
     tab_id: &str,
     name: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut tab) = mstore.get::<Tab>(tab_id)? else {
-        return Ok(());
-    };
-    if tab.name == name {
-        return Ok(());
-    }
-    tab.name = name.to_string();
-    mstore.update(&mut tab)?;
+    patch_obj::<Tab>(mstore, tab_id, |tab| set_if_new(&mut tab.name, name.to_string()))?;
     Ok(())
 }
 
@@ -591,20 +569,10 @@ fn apply_focused_node_changed(
     tab_id: &str,
     node_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(tab) = mstore.get::<Tab>(tab_id)? else {
+    let Some(layout_id) = layout_of(mstore, tab_id)? else {
         return Ok(());
     };
-    if tab.layoutstate.is_empty() {
-        return Ok(());
-    }
-    let Some(mut layout) = mstore.get::<PersistedLayoutState>(&tab.layoutstate)? else {
-        return Ok(());
-    };
-    if layout.focusednodeid == node_id {
-        return Ok(());
-    }
-    layout.focusednodeid = node_id.to_string();
-    mstore.update(&mut layout)?;
+    patch_obj::<PersistedLayoutState>(mstore, &layout_id, |layout| set_if_new(&mut layout.focusednodeid, node_id.to_string()))?;
     Ok(())
 }
 
@@ -616,20 +584,10 @@ fn apply_magnified_node_changed(
     tab_id: &str,
     node_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(tab) = mstore.get::<Tab>(tab_id)? else {
+    let Some(layout_id) = layout_of(mstore, tab_id)? else {
         return Ok(());
     };
-    if tab.layoutstate.is_empty() {
-        return Ok(());
-    }
-    let Some(mut layout) = mstore.get::<PersistedLayoutState>(&tab.layoutstate)? else {
-        return Ok(());
-    };
-    if layout.magnifiednodeid == node_id {
-        return Ok(());
-    }
-    layout.magnifiednodeid = node_id.to_string();
-    mstore.update(&mut layout)?;
+    patch_obj::<PersistedLayoutState>(mstore, &layout_id, |layout| set_if_new(&mut layout.magnifiednodeid, node_id.to_string()))?;
     Ok(())
 }
 
@@ -661,56 +619,95 @@ fn apply_layout_tree_replaced(
     slices: Option<&agentmux_common::LayoutClientSlices>,
     clear: FocusClear,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(tab) = mstore.get::<Tab>(tab_id)? else {
+    let Some(layout_id) = layout_of(mstore, tab_id)? else {
         return Ok(());
     };
-    if tab.layoutstate.is_empty() {
-        return Ok(());
-    }
-    let Some(mut layout) = mstore.get::<PersistedLayoutState>(&tab.layoutstate)? else {
-        return Ok(());
+    let seeded_pending: Option<Vec<LayoutActionData>> = match slices.and_then(|s| s.pending_backend_actions.as_ref()) {
+        Some(v) if !v.is_null() => Some(serde_json::from_value(v.clone())?),
+        _ => None,
     };
-    let clears = new_tree.is_none();
+    patch_obj::<PersistedLayoutState>(mstore, &layout_id, |layout| {
+        let clears = new_tree.is_none();
 
-    // Compute the candidate values for every column this event owns, then
-    // write once only if something actually changed (idempotency contract:
-    // a double-apply — sync from the RPC handler, again from broadcast —
-    // must not churn the version).
-    let new_focused = match (slices, clears) {
-        (_, true) => String::new(),
-        (Some(s), false) => s.focused_node_id.clone(),
-        (None, false) if clear.focused => String::new(),
-        (None, false) => layout.focusednodeid.clone(),
-    };
-    let new_magnified = match (slices, clears) {
-        (_, true) => String::new(),
-        (Some(s), false) => s.magnified_node_id.clone(),
-        (None, false) if clear.magnified => String::new(),
-        (None, false) => layout.magnifiednodeid.clone(),
-    };
-    let new_pending: Option<Vec<LayoutActionData>> = match slices {
-        // The pending queue is frontend-acked state, not tree geometry —
-        // an empty-tree `LayoutSetTree` still replaces it (unlike focus,
-        // which dangles without a tree).
-        Some(s) => match &s.pending_backend_actions {
-            Some(v) if !v.is_null() => Some(serde_json::from_value(v.clone())?),
-            _ => None,
-        },
-        None => layout_queue::without_stale(layout.pendingbackendactions.clone()),
-    };
+        // Compute the candidate values for every column this event owns, then
+        // write once only if something actually changed (idempotency contract:
+        // a double-apply — sync from the RPC handler, again from broadcast —
+        // must not churn the version).
+        let new_focused = match (slices, clears) {
+            (_, true) => String::new(),
+            (Some(s), false) => s.focused_node_id.clone(),
+            (None, false) if clear.focused => String::new(),
+            (None, false) => layout.focusednodeid.clone(),
+        };
+        let new_magnified = match (slices, clears) {
+            (_, true) => String::new(),
+            (Some(s), false) => s.magnified_node_id.clone(),
+            (None, false) if clear.magnified => String::new(),
+            (None, false) => layout.magnifiednodeid.clone(),
+        };
+        // The pending queue is frontend-acked state, not tree geometry: an empty-tree `LayoutSetTree` still replaces it
+        // (unlike focus, which dangles without a tree).
+        let new_pending = match slices {
+            Some(_) => seeded_pending,
+            None => layout_queue::without_stale(layout.pendingbackendactions.clone()),
+        };
 
-    let already = layout.rootnode == *new_tree
-        && layout.focusednodeid == new_focused
-        && layout.magnifiednodeid == new_magnified
-        && layout.pendingbackendactions == new_pending;
-    if already {
-        return Ok(());
+        let already = layout.rootnode == *new_tree
+            && layout.focusednodeid == new_focused
+            && layout.magnifiednodeid == new_magnified
+            && layout.pendingbackendactions == new_pending;
+        if already {
+            return false;
+        }
+        layout.rootnode = new_tree.clone();
+        layout.focusednodeid = new_focused;
+        layout.magnifiednodeid = new_magnified;
+        layout.pendingbackendactions = new_pending;
+        true
+    })?;
+    Ok(())
+}
+
+/// Read one object, change it and write it back under one hold of the store's lock, so what another writer changes
+/// meanwhile is not written over. `change` answers whether there is anything to write. A missing object is a no-op:
+/// duplicate or stale events fold away.
+fn patch_obj<T: StoreObj>(
+    mstore: &Store,
+    oid: &str,
+    change: impl FnOnce(&mut T) -> bool,
+) -> Result<(), crate::backend::storage::StoreError> {
+    mstore.with_tx(|tx| {
+        if let Some(mut obj) = tx.get::<T>(oid)? {
+            if change(&mut obj) {
+                tx.update(&mut obj)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Set a field; answers whether that changed it.
+fn set_if_new<V: PartialEq>(field: &mut V, value: V) -> bool {
+    let changed = *field != value;
+    if changed {
+        *field = value;
     }
-    layout.rootnode = new_tree.clone();
-    layout.focusednodeid = new_focused;
-    layout.magnifiednodeid = new_magnified;
-    layout.pendingbackendactions = new_pending;
-    mstore.update(&mut layout)?;
+    changed
+}
+
+/// The id of a tab's layout row: none for a tab that is gone or has no layout. A tab keeps the one it was made with.
+fn layout_of(mstore: &Store, tab_id: &str) -> Result<Option<String>, crate::backend::storage::StoreError> {
+    Ok(mstore.get::<Tab>(tab_id)?.map(|tab| tab.layoutstate).filter(|id| !id.is_empty()))
+}
+
+/// Merge a meta patch into one object's meta (`patch_obj`).
+fn patch_meta<T: StoreObj>(
+    mstore: &Store,
+    oid: &str,
+    meta_patch: &serde_json::Value,
+    meta_of: fn(&mut T) -> &mut crate::backend::obj::MetaMapType,
+) -> Result<(), Box<dyn std::error::Error>> {
+    patch_obj::<T>(mstore, oid, |obj| merge_meta_patch(meta_of(obj), meta_patch))?;
     Ok(())
 }
 
@@ -724,31 +721,17 @@ fn apply_workspace_meta_updated(
     workspace_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut ws.meta, meta_patch) {
-        mstore.update(&mut ws)?;
-    }
-    Ok(())
+    patch_meta::<Workspace>(mstore, workspace_id, meta_patch, |ws| &mut ws.meta)
 }
 
 /// Phase E.5.x (issue #855) — apply a meta-patch to a window's `meta`
-/// map. Same shape as `apply_workspace_meta_updated`. Silent no-op if
-/// the window doesn't exist in mstore (preserves the idempotency
-/// contract — duplicate or stale events fold to no-op).
+/// map. Same shape as `apply_workspace_meta_updated`.
 fn apply_window_meta_updated(
     mstore: &Store,
     window_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut window) = mstore.get::<Window>(window_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut window.meta, meta_patch) {
-        mstore.update(&mut window)?;
-    }
-    Ok(())
+    patch_meta::<Window>(mstore, window_id, meta_patch, |window| &mut window.meta)
 }
 
 /// Phase E.5.3 — apply a meta-patch to a tab's `meta` map.
@@ -757,13 +740,7 @@ fn apply_tab_meta_updated(
     tab_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut tab) = mstore.get::<Tab>(tab_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut tab.meta, meta_patch) {
-        mstore.update(&mut tab)?;
-    }
-    Ok(())
+    patch_meta::<Tab>(mstore, tab_id, meta_patch, |tab| &mut tab.meta)
 }
 
 /// Phase E.5.3 — apply a meta-patch to a block's `meta` map.
@@ -772,13 +749,7 @@ fn apply_block_meta_updated(
     block_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut block) = mstore.get::<Block>(block_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut block.meta, meta_patch) {
-        mstore.update(&mut block)?;
-    }
-    Ok(())
+    patch_meta::<Block>(mstore, block_id, meta_patch, |block| &mut block.meta)
 }
 
 /// Phase E.5.5 — apply a `TabMoved` event to SQLite.

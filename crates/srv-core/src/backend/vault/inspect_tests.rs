@@ -176,6 +176,9 @@ fn an_agent_cannot_add_or_clear_the_tags_agentmux_sets_to_keep_a_sign_in_from_be
     let plain = create(&s, entry("Plain", &[])).unwrap();
     let err = update_details(&s, &UpdateRequest { tags: Some(vec![signups::UNCONFIRMED.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
     assert!(err.contains("set by AgentMux"), "{err}");
+    // So is the mark of a listed site's refusal, however it is written.
+    let err = update_details(&s, &UpdateRequest { tags: Some(vec!["Refused at https://sso.example.com".to_string()]), ..asked(&plain) }, "builder").unwrap_err();
+    assert!(err.contains("set by AgentMux"), "{err}");
 
     // The person's own tags for leases are the person's too: an agent can't tag a login a test account (any case) or take
     // a master flag off, and the ones the person set stay when it replaces the others.

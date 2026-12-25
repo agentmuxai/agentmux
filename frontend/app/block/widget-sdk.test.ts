@@ -49,7 +49,7 @@ function pkg(granted: string[] = []): WidgetPackageInfo {
 }
 
 /** A pane host speaking the bridge on port1; the "iframe" gets port2. */
-function startHost(p: WidgetPackageInfo) {
+function startHost(p: WidgetPackageInfo, srv?: BridgeHost["srv"]) {
     let meta: Record<string, unknown> = { "widget:acme.notes:clicks": 4 };
     const setTitle = vi.fn();
     const setStatusItem = vi.fn();
@@ -70,6 +70,7 @@ function startHost(p: WidgetPackageInfo) {
         setMenu: vi.fn(),
         agentmuxVersion: () => "0.60.0",
         setStatusItem,
+        srv,
     };
     const state: BridgeState = { ready: false, inFlight: 0 };
     const channel = new MessageChannel();
@@ -111,6 +112,20 @@ describe("@agentmuxai/widget-sdk v1", () => {
         expect(err).toBeInstanceOf(AgentMuxError);
         expect(err.name).toBe("permission_denied");
         expect(err.data).toEqual({ permission: "storage" });
+    });
+
+    it("lets a dispose handler save, then refuses calls once the pane has closed", async () => {
+        const srv = vi.fn(async () => ({}));
+        const h = startHost(pkg(["storage"]), srv);
+        const pending = connect();
+        h.handOver();
+        const am = await pending;
+        const saved = new Promise<unknown>((resolve, reject) => am.on("dispose", () => am.storage.set("draft", "last words").then(resolve, reject)));
+        h.notify("dispose", {});
+        await saved;
+        expect(srv).toHaveBeenCalledWith("storage.set", { key: "draft", value: "last words" });
+        await new Promise((r) => setTimeout(r, 1100));
+        await expect(am.storage.get("draft")).rejects.toThrow("this widget's pane is closing");
     });
 
     it("delivers events, and useVisibility pauses and resumes", async () => {

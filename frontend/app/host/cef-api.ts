@@ -219,6 +219,9 @@ function fileApi() {
         showOpenBundleDialog: () => {
             return invokeCommand<string | null>("show_open_bundle_dialog");
         },
+        showSaveFileDialog: (defaultName: string) => {
+            return invokeCommand<string | null>("show_save_file_dialog", { defaultName });
+        },
         showExportWorkspaceDialog: (defaultName: string) => {
             return invokeCommand<string | null>("show_save_layout_dialog", { defaultName, kind: "workspace" });
         },

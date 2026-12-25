@@ -26,7 +26,7 @@ use crate::backend::storage::StoreError;
 use crate::backend::mps::Broker;
 
 use super::errors::{refusal_linked, SpawnGateError};
-use super::oauth_probe::{oauth_status, probe_oauth_status};
+use super::oauth_probe::{oauth_status, probe_oauth_status, probe_oauth_status_twice};
 use super::provider::{provider_class, ProviderClass};
 use super::secret::{resolve_account_secret, resolve_secret};
 
@@ -1492,6 +1492,7 @@ mod tests {
         // Agent definition.
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1584,6 +1585,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1651,6 +1653,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1720,6 +1723,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1797,6 +1801,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1879,6 +1884,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -2239,6 +2245,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),

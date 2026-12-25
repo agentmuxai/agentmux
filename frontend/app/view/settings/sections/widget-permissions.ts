@@ -28,8 +28,22 @@ export function describePermission(permission: string): PermissionText {
             return { text: "Open other kinds of panes" };
         case "agents:read":
             return { text: "See your agents' names and whether they're working" };
+        case "agents:details":
+            return {
+                text: "See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only their names, states and seats, and which computer they are on.",
+            };
+        case "agents:accounts":
+            return { text: "See the names you gave the accounts your agents run on, never an email" };
+        case "waiting:read":
+            return {
+                text: "See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you.",
+            };
         case "tasks:read":
             return { text: "See the Kanban's tasks: their titles, who is on them and where they stand" };
+        case "drones:read":
+            return {
+                text: "See your drones: their names, which agents they use, when they run, how the last run went and what they cost. Never what a drone tells its agent.",
+            };
         case "agents:send":
             return {
                 text: "Send messages to your agents. An agent acts on what it's told, so only allow this for a widget you trust.",

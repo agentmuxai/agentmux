@@ -277,6 +277,8 @@ wait "$mon" 2>/dev/null
 rm -f "$TRACE.tick"
 
 echo "the workflow's limits (the script ends a stall before the step's limit does, and the step before the job's)"
+# A PR's two attempts both fit under the step's limit. The queue's step only has to hold the first one: its retry has
+# room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits).
 WORKFLOW="$HERE/../.github/workflows/ci-pr.yml"
 # limits <line pattern>: the two numbers of each `queue == 'true' && A || B` line that matches, as "A B".
 limits() {
@@ -288,8 +290,10 @@ read -r qstep pstep <<< "$(sed -n '/name: cargo nextest (CEF-free crates)/,/run:
 read -r qjob pjob <<< "$(limits "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'")"
 for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0} ${qjob:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0} ${pjob:-0}"; do
     read -r name a1 a2 step job <<< "$lane"
-    if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ $((a1 + a2)) -lt $((step * 60)) ] && [ "$step" -lt "$job" ]; then
-        ok "$name lane: ${a1}s + ${a2}s is under the step's $step min, and that under the job's $job"
+    need=$((a1 + a2))
+    [ "$name" = queue ] && need=$a1
+    if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ "$need" -lt $((step * 60)) ] && [ "$step" -lt "$job" ]; then
+        ok "$name lane: ${need}s is under the step's $step min, and that under the job's $job"
     else
         bad "$name lane: the attempts under the step's limit, the step's under the job's" "a1=$a1 a2=$a2 step=$step job=$job"
     fi

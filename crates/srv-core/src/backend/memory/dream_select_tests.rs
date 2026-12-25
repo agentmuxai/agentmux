@@ -166,3 +166,13 @@ fn a_list_with_nothing_callable_has_no_attempt_and_the_waits_run_one_hour_three_
     assert_eq!(p.callable().count(), 0);
     assert_eq!((backoff_ms(0), backoff_ms(1), backoff_ms(2)), (Some(3_600_000), Some(10_800_000), None));
 }
+
+#[test]
+fn a_refusal_after_the_last_callable_runner_is_still_recorded() {
+    let mut runners: Vec<Runner> = (0..=MAX_ATTEMPTS).map(|i| runner(&format!("ok{i}"), Privacy::Private)).collect();
+    runners.push(runner("low", Privacy::Limited));
+    let got = plan(&runners, Role::Proposer, &need(Privacy::Private), Order::Fixed);
+    let steps: Vec<(&str, Option<&str>)> = got.steps.iter().map(|s| (s.runner_id.as_str(), s.refused)).collect();
+    assert_eq!(steps.len(), MAX_ATTEMPTS + 1, "the runner past the cap is left out: {steps:?}");
+    assert_eq!(steps.last(), Some(&("low", Some(reason::PRIVACY_REFUSED))));
+}

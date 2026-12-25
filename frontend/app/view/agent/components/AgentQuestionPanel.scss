@@ -47,6 +47,8 @@
     // Nothing scrolls sideways: text that cannot wrap would show beside the
     // pinned answers, in the panel's padding, which they do not cover.
     overflow-x: hidden;
+    // The card is measured by drawing it both ways (question-panel-readable.ts); the scroll position must not move.
+    overflow-anchor: none;
     // The container the narrow-pane rules below ask about.
     container-type: inline-size;
 }
@@ -124,6 +126,14 @@
             animation: none;
         }
     }
+}
+
+// Where the countdown was, while the automatic pick waits for someone to read the question.
+.agent-question-panel-waits {
+    margin-left: auto;
+    max-width: 100%;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
 }
 
 .agent-question-panel-q {
@@ -342,5 +352,68 @@
         align-items: flex-start;
         gap: var(--space-1);
         font-size: var(--text-sm);
+    }
+}
+
+// The compact card, drawn when the full one can't show the question and the recommended answer (#52672): the class
+// header, the title and the topic chip give their room to the text, the recommended answer comes first, and the three
+// answers are one row.
+.agent-question-panel[data-short] {
+    gap: var(--space-0-5);
+    margin-block: var(--space-1);
+    padding-inline: var(--space-1-5);
+
+    > .prompt-frame__head,
+    .agent-question-panel-icon,
+    .agent-question-panel-title,
+    .agent-question-panel-q-prompt .ui-tag {
+        display: none;
+    }
+
+    .agent-question-panel-header {
+        position: static;
+        margin-inline: calc(-1 * var(--space-1-5));
+        padding: var(--space-0-5) var(--space-1-5) 0;
+        gap: 0 var(--space-1-5);
+    }
+
+    .agent-question-panel-header .agent-question-panel-countdown,
+    .agent-question-panel-header .agent-question-panel-waits {
+        margin-left: 0;
+        font-size: var(--text-2xs);
+        line-height: var(--leading-tight);
+    }
+
+    .agent-question-panel-q {
+        gap: var(--space-0-5);
+    }
+
+    .agent-question-panel-option {
+        padding-block: var(--space-0-5);
+    }
+
+    .agent-question-panel-option--recommended {
+        order: -1;
+    }
+
+    .agent-question-panel-actions {
+        flex-wrap: nowrap;
+        justify-content: stretch;
+        gap: var(--space-0-5);
+        margin-inline: calc(-1 * var(--space-1-5));
+        padding: var(--space-0-5) var(--space-0-5) var(--space-1);
+        --ui-height: 22px;
+        --ui-pad-y: 2px;
+        --ui-pad-x: 2px;
+        --ui-font-size: var(--text-2xs);
+
+        .agent-question-panel-btn {
+            flex: 1 1 auto;
+            order: 0;
+        }
+
+        .agent-question-panel-btn--recommended {
+            flex-basis: auto;
+        }
     }
 }

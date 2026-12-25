@@ -25,9 +25,9 @@ export function startupOnReady(opts: {
     providerDisplayName: () => string;
     send: (payload: string) => Promise<void>;
     log: LogFn;
-}): () => void {
+}): () => Promise<void> {
     return () =>
-        void sendStartupSequence({
+        sendStartupSequence({
             sessionId: () => opts.block()?.meta?.["agent:sessionid"] as string | undefined,
             agent: opts.currentAgent,
             providerDisplayName: opts.providerDisplayName,

@@ -92,7 +92,7 @@ import { installFocusFollowsSelection } from "@/app/store/focusManager";
 import { installPaneHistory } from "@/app/store/pane-history";
 import { installSideButtons } from "@/app/store/side-buttons";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
-import { restoresLastWindow } from "@/app/init/last-window";
+import { otherMainWindows, restoresLastWindow } from "@/app/init/last-window";
 import { installWorkspaceFlushOnBlur, surfaceWorkspaceRestoreNotice } from "@/app/store/user-workspace";
 
 // How a window reads the Kanban's boards, for the surfaces below the views that ask for it (store/held-tasks.ts).
@@ -421,7 +421,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         // yet, as a second tray click makes) doesn't count: srv lets exactly
         // one opener restore (#5363).
         const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
-            .then((ws) => ws.filter((w) => w.label !== currentWindowLabel()))
+            .then((ws) => otherMainWindows(ws, currentWindowLabel()))
             .catch(() => null);
         const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
         // Another window still opening beside this one (a double click on the
@@ -1086,10 +1086,11 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
-/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+/** Tell the host which srv window this page is, start saying how many unsaved files it holds, and answer a closing window that asks about them. */
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {
