@@ -564,6 +564,14 @@ function installEarlyListeners(): void {
     listenForRefusedLinks();
 }
 
+/** Closes of this window that start outside its page. */
+function installCloseRequests(): void {
+    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
+    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    // And another window about to close this one, so that what its panes hold is not lost.
+    void import("@/app/window/held-before-close").then(({ answerCloses }) => answerCloses(currentWindowLabel()));
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -656,12 +664,7 @@ async function initAppInner() {
         void showReloadCover();
         installRecycleRequests();
     });
-    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
-    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
-    // And another window about to close this one, so that what its panes hold is not lost.
-    void import("@/app/window/held-before-close").then(({ answerCloses }) =>
-        answerCloses(new URLSearchParams(window.location.search).get("windowLabel") ?? "main")
-    );
+    installCloseRequests();
 
     // Use Promise.race to add a timeout fallback for fonts.ready
 
