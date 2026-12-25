@@ -513,13 +513,9 @@
         min-width: 0;
     }
 
-    .agent-view .agent-recent-sessions-line1 > * {
+    .agent-view .agent-recent-sessions-line1 > :not(.agent-recent-sessions-entry) {
         min-width: 0;
         max-width: 100%;
-    }
-
-    .agent-view .agent-recent-sessions-entry {
-        min-width: 0;
     }
 
     .agent-view .agent-recent-sessions-timestamps {

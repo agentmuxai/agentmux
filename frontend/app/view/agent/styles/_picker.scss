@@ -318,6 +318,23 @@
         align-items: center;
         gap: var(--space-2);
         margin: var(--space-2) 0;
+        min-width: 0;
+
+        .ui-filter-chips {
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        // A very narrow pane can be narrower than a chip's one-line label ("Installed 0"); the chip shrinks to the
+        // row and wraps its words and count inside it instead of squeezing the picker wider.
+        .ui-filter-chip {
+            flex-wrap: wrap;
+            min-width: 0;
+            max-width: 100%;
+            padding-inline: var(--space-1-5);
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
     }
 
     .agent-card-filters-status,
@@ -402,11 +419,18 @@
 
             // Let a long chip wrap inside the card rather than forcing its min-content width past the edge
             // (a long Omarchy chip such as "Signed in · Max" at 200% zoom); short chips still fit on one line.
+            // Tighter chip padding and gap at this width leave room for words such as "Omarchy" to stay whole.
             .ui-tag {
                 min-width: 0;
                 max-width: 100%;
+                padding: 0 var(--space-1);
+                gap: var(--space-0-5);
                 white-space: normal;
-                overflow-wrap: anywhere;
+                overflow-wrap: break-word;
+
+                > i {
+                    flex-shrink: 0;
+                }
             }
         }
 

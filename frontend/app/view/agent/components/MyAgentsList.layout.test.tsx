@@ -257,9 +257,10 @@ describe.skipIf(!BROWSER)("My Agents tile layout (real browser)", () => {
 
 const NARROW_TOKENS = `:root{
   --space-0-5:2px;--space-1:4px;--space-1-5:6px;--space-2:8px;--space-3:12px;--space-4:16px;
-  --text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-item-name:13px;
+  --text-2xs:10px;--text-3xs:9px;--text-xs:11px;--text-sm:12px;--text-base:13px;--text-item-name:13px;
   --main-text-color:#e0e0e0;--secondary-text-color:#9a9a9a;--border-color:#444;--main-bg-color:#111;
   --accent-color:#58c142;--highlight-bg-color:#222;--error-color:#f87171;--modal-bg-color:#222;
+  --success-bg-strong:#3b404b;--success-text-color:#f2f4f8;--warning-bg-strong:#3a2d08;--warning-text-color:#e0b956;
   --z-over-content:1;--z-exiting-row:4;--radius-sm:4px;
   --ui-height:22px;--ui-pad-x:8px;--ui-pad-y:3px;--ui-font-size:11px;--ui-font-weight:400;--ui-gap:4px;--ui-icon-size:11px;
   --leading-tight:1.2;--cursor-interactive:pointer;--ui-fg:#e0e0e0;--ui-fg-hover:#fff;--ui-line:#444;--ui-line-hover:#666;
@@ -297,6 +298,15 @@ describe.skipIf(!BROWSER)("My Agents in a narrow agent pane at 200% zoom", () =>
                 identity_name: "No auth",
                 node_count: 2,
             },
+            {
+                instance_id: "nc",
+                instance_name: "Ada",
+                definition_id: "def-nc",
+                preview: "one line",
+                identity_name: "No auth",
+                node_count: 1,
+                agent_type: "container",
+            },
         ];
         vi.mocked(RpcApi.ListRecentSessionsCommand).mockResolvedValue({
             rows: narrowRows.map((r, i) => ({
@@ -324,6 +334,7 @@ describe.skipIf(!BROWSER)("My Agents in a narrow agent pane at 200% zoom", () =>
             sass.compile(join(__dirname, "..", "styles", "_responsive.scss")).css,
             sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "ui.scss")).css,
             sass.compile(join(__dirname, "..", "..", "..", "element", "ui", "tag.scss")).css,
+            sass.compile(join(__dirname, "RuntimeBadge.scss")).css,
         ].join("\n");
         const widths = [240, 300];
         const panes = widths
@@ -340,12 +351,19 @@ for (const p of document.querySelectorAll("[data-case]")) {
   const pane = p.getBoundingClientRect();
   const over = [...picker.querySelectorAll("*")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > pane.right + 0.5 || r.left < pane.left - 0.5); }).slice(0, 8).map((el) => ({ tag: el.tagName, cls: String(el.className), text: (el.textContent || "").slice(0, 30), left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right }));
   const visibleIcons = [...picker.querySelectorAll(".agent-recent-sessions-icon")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length;
-  out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, over, visibleIcons };
+  const entries = [...picker.querySelectorAll(".agent-recent-sessions-entry")].map((el) => ({
+    name: el.textContent,
+    width: el.getBoundingClientRect().width,
+    minWidth: parseFloat(getComputedStyle(el).minWidth) || 0,
+  }));
+  out[p.dataset.case] = { scrollWidth: picker.scrollWidth, clientWidth: picker.clientWidth, over, visibleIcons, entries };
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
 `;
         const html = `<!doctype html><meta charset="utf-8"><style>${NARROW_TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE_NARROW}})</script>`;
-        const r = await measureInBrowser<Record<string, { scrollWidth: number; clientWidth: number; over: unknown[]; visibleIcons: number }>>(BROWSER!, html, {
+        const r = await measureInBrowser<
+            Record<string, { scrollWidth: number; clientWidth: number; over: unknown[]; visibleIcons: number; entries: { name: string; width: number; minWidth: number }[] }>
+        >(BROWSER!, html, {
             width: 800,
             height: 1600,
         });
@@ -354,6 +372,10 @@ const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = 
             expect(m.scrollWidth, `w${w}: ${JSON.stringify(m.over)}`).toBeLessThanOrEqual(m.clientWidth + 0.5);
             expect(m.over, `w${w}`).toEqual([]);
             expect(m.visibleIcons, `w${w}: the logo column is hidden`).toBe(0);
+            const ada = m.entries.find((e) => e.name === "Ada");
+            expect(ada, `w${w}: Ada's tile`).toBeTruthy();
+            expect(ada!.minWidth, `w${w}: the name keeps its 7ch floor beside a badge`).toBeGreaterThan(0);
+            expect(ada!.width, `w${w}: Ada's name is not a sliver`).toBeGreaterThanOrEqual(60);
         }
         cleanup();
     }, 90_000);
