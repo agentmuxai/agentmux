@@ -1,0 +1,231 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What becomes of the messages a pane still holds ("Queued") when the pane, its window or its page goes away. The queue
+ * lives only in the page, so without this they were dropped unsent and unsaid. Each one is taken off the queue first, so
+ * it has one owner, and then:
+ *
+ * - the agent keeps running: it is sent now, and joins the turn under way;
+ * - the agent ends with the pane, or it can't be sent (a refused sign-in, a send that fails, a pane that has moved to
+ *   another agent): it goes into that agent's message box;
+ * - the page reloads: nothing can be waited for, so it is stored in the page and the new one puts it in the box.
+ */
+
+import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
+import { turnToJoin } from "@/app/store/agent-pane-state/turn-ledger";
+import { isAuthFailure, workingFromPhase, type PaneFailure } from "@/app/store/agent-pane-state/types";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { settingsAtom } from "@/store/config-signals";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { flushAgentDraft, historyAgentId } from "../agent-input-history";
+import { joinDraft, restoreToComposer } from "../composer-restore";
+import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
+import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
+import { keepsRunningSetting } from "../shutdown/keeps-running-text";
+
+/** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
+export interface HeldMessage {
+    id: string;
+    text: string;
+    authWasKnownBadAtQueueTime: boolean;
+    /**
+     * A live "auth" failure the caller captured before its TurnStart
+     * cleared `state.failure` (idle-send hold only).
+     * authWasKnownBadAtQueueTime can't carry it: a mid-turn 401/403
+     * never sets canRetry/loginWaiting. Without it, an item whose
+     * deferred refresh then FAILS is delivered to the bad credential.
+     * Re-dispatched on rejection so the login banner returns (#2338).
+     */
+    authFailureToPreserve: PaneFailure | null;
+    /**
+     * True only for the idle-send hold, whose caller (handleSendMessage)
+     * already dispatched an optimistic TurnStart; the busy-path hold
+     * never did. On rejection this says whether to roll that TurnStart
+     * back, or the pane stays "Working…" forever (#2338).
+     */
+    initiatedTurnOptimistically: boolean;
+    /** The block's `agentId` when the message was typed. */
+    agent?: string;
+}
+
+/** The parts of the pane's hook that leaving needs: its options and its state. */
+interface PaneOptions {
+    blockId: string;
+    model: AgentPaneModel;
+    block: () => { meta?: Record<string, unknown> } | undefined;
+}
+
+interface PaneState {
+    heldQueue: HeldMessage[];
+    attachmentsByMessage: Map<string, AttachmentRef[]>;
+    systemMessages: Set<string>;
+    resendMessages: Set<string>;
+    inFlightHeldFlush: Promise<void> | null;
+    controllerRefreshPendingUntilIdle: boolean;
+}
+
+interface Pane {
+    opts: PaneOptions;
+    s: PaneState;
+}
+
+/** A held message taken off its pane, with what the pane knew about it. */
+interface Taken {
+    item: HeldMessage;
+    attachments?: AttachmentRef[];
+    system: boolean;
+    resend: boolean;
+}
+
+/** How long a closing window waits for its panes' messages: it closes whether or not srv answers. */
+const CLOSE_WAIT_MS = 5_000;
+const RELOAD_KEY = "agentmux:held-at-reload:";
+
+const panes = new Set<Pane>();
+
+/** The turn a held message joins. A stop ends the turn, so what was held during it starts a new one. */
+export function joinsTurnOf(blockId: string, item: HeldMessage): number | undefined {
+    const snap = paneSnapshot(blockId);
+    const phase = snap?.turnPhase;
+    const stopped = phase?.kind === "Interrupting" || (phase?.kind === "Done" && phase.outcome !== "completed");
+    return item.initiatedTurnOptimistically || stopped ? undefined : turnToJoin(snap?.turnLedger);
+}
+
+/**
+ * Watch over what a pane holds. The answer is its cleanup, to run before the queue is cleared: a pane that is closed,
+ * moved or rebuilt hands its messages on. A pane that mounts after a reload gets back what the old page held.
+ */
+export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
+    const pane = { opts, s };
+    panes.add(pane);
+    const kept = readSession<UnsentMessage[]>(RELOAD_KEY + opts.blockId);
+    if (kept) {
+        writeSession(RELOAD_KEY + opts.blockId, undefined);
+        void putBackUnsent(opts.blockId, { agentId: null, messages: kept });
+    }
+    return () => {
+        panes.delete(pane);
+        if (s.heldQueue.length === 0) return;
+        const settings = settingsAtom() as Record<string, unknown> | null | undefined;
+        void settle(pane, keepsRunningSetting(settings?.["agents:always_available"]), true);
+    };
+}
+
+/**
+ * This window is about to close: deal with what its panes hold while the page can still wait for an answer. Call what
+ * this returns if the window stays after all, to have what went to a message box back in the pane's.
+ */
+export async function settleHeldForClose(keepsRunning: boolean): Promise<() => Promise<void>> {
+    const boxed: Array<[string, UnsentMessage[]]> = [];
+    const all = [...panes].map(async (pane) => {
+        const messages = await settle(pane, keepsRunning, false);
+        if (messages.length > 0) boxed.push([pane.opts.blockId, messages]);
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)));
+    await Promise.race([Promise.allSettled(all), tooLong]);
+    clearTimeout(timer);
+    return async () => {
+        for (const [blockId, messages] of boxed) await putBackUnsent(blockId, { agentId: null, messages });
+    };
+}
+
+/** Send or keep everything `pane` holds. The answer is what went to a message box. `rebuilt`: the pane is going but its
+ *  window stays, so the same block may show again. */
+async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Promise<UnsentMessage[]> {
+    const { opts, s } = pane;
+    if (s.heldQueue.length === 0) return [];
+    // Read and taken before any wait: the pane may be gone after one, and a message taken here is nobody else's.
+    const agentNow = opts.block()?.meta?.["agentId"];
+    const snap = paneSnapshot(opts.blockId);
+    const idle = !workingFromPhase(snap?.turnPhase ?? { kind: "Idle" });
+    const refreshPending = s.controllerRefreshPendingUntilIdle;
+    const draining = s.inFlightHeldFlush;
+    const taken: Taken[] = s.heldQueue.splice(0).map((item) => ({
+        item,
+        attachments: s.attachmentsByMessage.get(item.id),
+        system: s.systemMessages.has(item.id),
+        resend: s.resendMessages.has(item.id),
+    }));
+    for (const { item } of taken) {
+        s.attachmentsByMessage.delete(item.id);
+        s.systemMessages.delete(item.id);
+        s.resendMessages.delete(item.id);
+    }
+
+    let open = keepsRunning && !isAuthFailure(snap?.failure);
+    await draining;
+    const unsent: Taken[] = [];
+    for (const held of taken) {
+        const { item } = held;
+        const sameAgent = agentNow === undefined || item.agent === undefined || agentNow === item.agent;
+        // As the drain: never to a sign-in known to be bad, nor to a controller still waiting to be replaced.
+        const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
+        const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
+        if (open && sameAgent && !bad && !stale) {
+            if (await send(opts, held)) continue;
+            open = false; // nothing overtakes the one that failed
+        }
+        if (item.initiatedTurnOptimistically) opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+        unsent.push(held);
+    }
+    return box(opts.blockId, unsent, agentNow, rebuilt);
+}
+
+/** Without the pane's runtime args: the message joins a turn already started with them. */
+async function send(opts: PaneOptions, { item, attachments, system, resend }: Taken): Promise<boolean> {
+    const joinsTurn = joinsTurnOf(opts.blockId, item);
+    try {
+        await RpcApi.AgentInputCommand(TabRpcClient, {
+            blockid: opts.blockId,
+            message: item.text,
+            message_id: item.id,
+            ...(attachments?.length ? { attachments } : {}),
+            ...(system ? { system: true } : {}),
+            ...(resend ? { resend: true } : {}),
+            ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+        });
+    } catch (e) {
+        console.warn("[held-on-leaving] couldn't send a held message", e);
+        return false;
+    }
+    opts.model.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
+    return true;
+}
+
+/** Into the message box of the agent each was typed to; AgentMux's own messages are not the person's to send again. */
+async function box(blockId: string, unsent: Taken[], agentNow: unknown, rebuilt: boolean): Promise<UnsentMessage[]> {
+    const boxed: UnsentMessage[] = [];
+    for (const { item, attachments, system } of unsent) {
+        if (system) continue;
+        const message = { text: item.text, ...(attachments?.length ? { attachments } : {}) };
+        const agentId = historyAgentId({ agentId: item.agent ?? agentNow });
+        if (agentId) await flushAgentDraft(agentId);
+        const saved = await saveUnsent({ agentId, messages: [message] });
+        // No agent to keep it for, or srv would not take it: the pane's own box, so it is not lost.
+        if (saved.returned_typed === 0) restoreToComposer(blockId, item.text);
+        else {
+            // A block that shows again reads its own draft before the agent's, so half-typed text would hide it.
+            const local = rebuilt ? getComposerDraft(blockId) : undefined;
+            if (local) setComposerDraft(blockId, joinDraft(local, item.text));
+        }
+        boxed.push(message);
+    }
+    return boxed;
+}
+
+if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+        for (const { opts, s } of panes) {
+            const messages = s.heldQueue
+                .splice(0)
+                .filter((item) => !s.systemMessages.has(item.id))
+                .map((item) => ({ text: item.text, attachments: s.attachmentsByMessage.get(item.id) }));
+            if (messages.length > 0) writeSession(RELOAD_KEY + opts.blockId, messages);
+        }
+    });
+}

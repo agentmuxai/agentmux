@@ -1,0 +1,226 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// @vitest-environment jsdom
+
+/**
+ * A message still "Queued" in a pane when the pane, its window or its page goes away: it reaches the agent once, or it
+ * is back in the message box, never both. The pane's own queue and send path are real; the RPC calls are stand-ins.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+
+const hub = vi.hoisted(() => ({
+    agentInput: vi.fn(),
+    drafts: new Map<string, string>(),
+    settings: {} as Record<string, unknown>,
+}));
+
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        AgentInputCommand: (_client: unknown, data: unknown) => hub.agentInput(data),
+        AgentInputDraftCommand: async (_client: unknown, data: { agent_id: string; text?: string }) => {
+            if (data.text !== undefined) hub.drafts.set(data.agent_id, data.text);
+            return { text: hub.drafts.get(data.agent_id) ?? null };
+        },
+        SetMetaCommand: vi.fn().mockResolvedValue(undefined),
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/store/config-signals", async (original) => ({
+    ...(await original<typeof import("@/store/config-signals")>()),
+    settingsAtom: () => hub.settings,
+}));
+
+import { useAgentCommands } from "./useAgentCommands";
+import { settleHeldForClose } from "./held-on-leaving";
+import { raiseFailure } from "../failure/failure-writer";
+import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "../reload-persistence";
+import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
+import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
+
+const BLOCK_ID = "block-leaving";
+let meta: Record<string, unknown> | undefined;
+
+beforeEach(() => {
+    hub.agentInput.mockReset().mockResolvedValue(undefined);
+    hub.drafts.clear();
+    hub.settings = {};
+    meta = { agentId: "agent-one" };
+    sessionStorage.clear();
+    resetReloadPersistenceForTests();
+});
+afterEach(() => {
+    unregisterPane(BLOCK_ID);
+    resetDocSlots();
+    resetPaneStateSlots();
+});
+
+/** A pane whose agent is mid-turn. */
+function workingPane(): AgentPaneModel {
+    const model = registerPane(BLOCK_ID, { agentId: "agent-one" });
+    model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+    model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+    model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+    return model;
+}
+
+/** The pane's hook, holding `texts` typed mid-turn. `gone` disposes it, as closing or moving the pane does. */
+async function holding(...texts: string[]) {
+    const model = workingPane();
+    const { commands, gone } = createRoot((gone) => ({
+        gone,
+        commands: useAgentCommands({
+            blockId: BLOCK_ID,
+            model,
+            block: () => (meta ? ({ oid: BLOCK_ID, meta } as any) : undefined),
+            provider: () => undefined,
+            documentNodes: () => [],
+            log: () => {},
+            setAuthUrl: () => {},
+            canRetry: () => false,
+            loginWaiting: () => false,
+            setAuthNotice: () => {},
+            notifyControllerHealthy: () => {},
+            forceControllerRefresh: async () => false,
+            beginRecoveryFlow: () => {},
+            endRecoveryFlow: () => {},
+            isCancelled: () => false,
+            resetCancelled: () => {},
+            isBackendTurnActive: () => false,
+            isBackendTurnConfirmedIdle: () => false,
+            backToPicker: async () => {},
+        }),
+    }));
+    for (const text of texts) await commands.sendMessage(text, /* wasAlreadyWorking */ true, null, []);
+    expect(commands.hasHeldMessages()).toBe(true);
+    return { model, commands, gone };
+}
+
+const sent = () => hub.agentInput.mock.calls.map(([data]) => (data as { message: string }).message);
+const boxOf = (agentId: string) => hub.drafts.get(agentId) ?? "";
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("a pane that goes away while its agent keeps running", () => {
+    it("sends what it holds, once each, oldest first", async () => {
+        const { gone } = await holding("first", "second");
+        const ids = (paneSnapshot(BLOCK_ID)?.pending ?? []).map((m) => m.id);
+
+        gone();
+        await settled();
+
+        expect(sent()).toEqual(["first", "second"]);
+        expect(hub.agentInput.mock.calls.map(([data]) => (data as { message_id: string }).message_id)).toEqual(ids);
+        expect(boxOf("agent-one")).toBe("");
+    });
+
+    it("puts it back in the agent's message box when the send fails", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block"));
+        const { gone } = await holding("first", "second");
+
+        gone();
+        await settled();
+
+        expect(boxOf("agent-one")).toBe("first\n\nsecond");
+        expect(sent()).toEqual(["first"]); // nothing overtakes the one that failed
+    });
+
+    it("sends nothing to a login that was refused meanwhile", async () => {
+        const { model, gone } = await holding("first");
+        raiseFailure(model, {
+            source: "command",
+            failure: { code: "auth", title: "Not logged in", detail: "" } as any,
+            at: Date.now(),
+            turnAttempted: true,
+            system: true,
+        });
+
+        gone();
+        await settled();
+
+        expect(sent()).toEqual([]);
+        expect(boxOf("agent-one")).toBe("first");
+    });
+
+    it("never sends to another agent the pane has since taken", async () => {
+        const { gone } = await holding("for the first agent");
+        meta = { agentId: "agent-two" };
+
+        gone();
+        await settled();
+
+        expect(sent()).toEqual([]);
+        expect(boxOf("agent-one")).toBe("for the first agent");
+        expect(boxOf("agent-two")).toBe("");
+    });
+});
+
+describe("a pane rebuilt on the same block, with text half typed in its box", () => {
+    it("shows the returned message after that text, which its box reads before the agent's", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block"));
+        const { gone } = await holding("held");
+        setComposerDraft(BLOCK_ID, "half typed");
+
+        gone();
+        await settled();
+
+        expect(getComposerDraft(BLOCK_ID)).toBe("half typed\n\nheld");
+    });
+});
+
+describe("a pane whose agent ends with it", () => {
+    it("puts what it holds back in the agent's message box and sends nothing", async () => {
+        hub.settings = { "agents:always_available": false };
+        const { gone } = await holding("first", "second");
+
+        gone();
+        await settled();
+
+        expect(sent()).toEqual([]);
+        expect(boxOf("agent-one")).toBe("first\n\nsecond");
+    });
+});
+
+describe("a window that closes", () => {
+    it("has sent what its panes hold by the time it may close, and sends nothing again when they go", async () => {
+        const { commands, gone } = await holding("before the close");
+
+        await settleHeldForClose(true);
+
+        expect(sent()).toEqual(["before the close"]);
+        expect(commands.hasHeldMessages()).toBe(false);
+        gone();
+        await settled();
+        expect(sent()).toEqual(["before the close"]);
+        expect(boxOf("agent-one")).toBe("");
+    });
+
+    it("has put it in the message box by then when the agents stop with it", async () => {
+        const { gone } = await holding("before the quit");
+
+        await settleHeldForClose(false);
+
+        expect(sent()).toEqual([]);
+        expect(boxOf("agent-one")).toBe("before the quit");
+        gone();
+    });
+});
+
+describe("a page that reloads", () => {
+    it("has the message back in the box afterwards, and has not sent it", async () => {
+        await holding("still typing this");
+
+        window.dispatchEvent(new Event("pagehide"));
+        // The new page: its pane mounts on the same block.
+        createRoot((gone) => {
+            useAgentCommands({ blockId: BLOCK_ID, model: workingPane(), block: () => undefined, provider: () => undefined } as any);
+            gone();
+        });
+        await settled();
+
+        expect(getComposerDraft(BLOCK_ID)).toBe("still typing this");
+        expect(sent()).toEqual([]);
+    });
+});
