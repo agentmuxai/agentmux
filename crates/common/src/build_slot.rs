@@ -124,7 +124,7 @@ pub fn read_holder(root: &Path, now_secs: u64) -> Option<SlotHolder> {
 /// [`read_holder`] for one slot folder (`slot`, `slot-2`, `slot-light`).
 pub fn read_holder_at(slot: &Path, now_secs: u64) -> Option<SlotHolder> {
     let text = std::fs::read_to_string(slot.join("owner")).ok()?;
-    let alive_at = [slot.join("heartbeat"), slot.clone()]
+    let alive_at = [slot.join("heartbeat"), slot.to_path_buf()]
         .iter()
         .find_map(|p| std::fs::metadata(p).ok()?.modified().ok())?
         .duration_since(std::time::UNIX_EPOCH)
