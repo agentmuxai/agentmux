@@ -52,7 +52,7 @@ pub fn keep_own_files_out_of_git(work_dir: &Path) {
 }
 
 /// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. Only
-/// in a list AgentMux has added to.
+/// lines AgentMux added go; one the person wrote above its comment stays.
 pub fn show_to_git(work_dir: &Path, names: &[&str]) {
     let Some((exclude, patterns)) = entries_for(work_dir, names) else {
         return;
@@ -82,12 +82,15 @@ fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
         return Ok(());
     }
     let existing = fs::read_to_string(exclude)?;
-    if !existing.lines().any(|l| l == COMMENT) {
-        return Ok(());
-    }
+    // AgentMux adds its lines after its comment: one above the comment is the person's, even when it says the same.
+    let mut after_comment = false;
     let kept: String = existing
         .split_inclusive('\n')
-        .filter(|line| !patterns.iter().any(|p| line.trim_end() == p.as_str()))
+        .filter(|line| {
+            let added = after_comment && patterns.iter().any(|p| line.trim_end() == p.as_str());
+            after_comment |= line.trim_end() == COMMENT;
+            !added
+        })
         .collect();
     if kept == existing {
         return Ok(());

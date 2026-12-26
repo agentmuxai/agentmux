@@ -434,6 +434,19 @@ fn an_info_folder_that_is_a_link_is_not_written_through() {
 }
 
 #[test]
+fn a_line_the_person_wrote_is_not_taken_off_the_list() {
+    let dir = repo();
+    let exclude = dir.path().join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "/CLAUDE.md\n").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md", "AGENTS.md"]);
+    let list = format!("/CLAUDE.md\n{COMMENT}\n/AGENTS.md\n");
+    assert_eq!(exclude_of(dir.path()), list);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(exclude_of(dir.path()), list);
+}
+
+#[test]
 fn a_linked_worktrees_line_is_taken_off_the_repositorys_list_again() {
     let base = tempfile::tempdir().unwrap();
     let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
