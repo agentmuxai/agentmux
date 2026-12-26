@@ -63,7 +63,11 @@ mod x11 {
     }
 
     fn is_our_child(pid: u32) -> bool {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|stat| super::parent_in_stat(&stat)) == Some(std::process::id())
+        parent_of(pid) == Some(std::process::id())
+    }
+
+    fn parent_of(pid: u32) -> Option<u32> {
+        super::parent_in_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
     }
 
     #[cfg(test)]
@@ -71,12 +75,8 @@ mod x11 {
         use super::*;
 
         #[test]
-        fn only_a_process_this_one_started_is_its_child() {
-            let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-            let ours = is_our_child(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
-            assert!(ours);
+        fn a_running_process_is_known_by_its_parent_and_this_one_is_no_child_of_itself() {
+            assert_eq!(parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
             assert!(!is_our_child(std::process::id()));
             assert!(!is_our_child(1));
         }
