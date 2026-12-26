@@ -364,7 +364,7 @@ function InventoryPanel(props: {
                                         {line.label}
                                         <Show when={line.limitNote}> <span class="move-in-muted">{line.limitNote}</span></Show>
                                     </th>
-                                    <td>{line.sessions > 0 ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
+                                    <td>{line.sessions > 0 || line.found ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
                                     <td>{line.sessions > 0 ? daySpan(line.startedMs, line.endedMs) : "—"}</td>
                                     <td>{line.sessions > 0 ? formatBytes(line.bytes) : "—"}</td>
                                 </tr>

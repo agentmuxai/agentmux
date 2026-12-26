@@ -196,6 +196,16 @@ describe("MoveInView dry run", () => {
         expect(cells).toContain("2025-12-06");
     });
 
+    it("says 0, not \"not found\", for a store that is there with no session to show", async () => {
+        const empty = { ...INVENTORY.tools[0], tool: "codex", label: "Codex", sessions: 0, parsed: 0, projects: [] };
+        status = { ok: true, inventory: { ...INVENTORY, tools: [...INVENTORY.tools, empty] } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const row = [...container.querySelectorAll(".move-in-table tbody tr")].find((r) => r.textContent?.startsWith("Codex"));
+        expect([...(row?.querySelectorAll("td") ?? [])].map((c) => c.textContent)).toEqual(["0", "—", "—"]);
+    });
+
     it("shows a run from before when the pane opens after one", async () => {
         status = { ok: true, inventory: INVENTORY };
         const { getByText } = render(() => <MoveInView ctx={ctx()} />);
@@ -1426,6 +1436,8 @@ describe("MoveInView dry run", () => {
         expect(queryByText(/and imported sessions\./)).toBeNull();
         fireEvent.click(getByTestId("move-in-remove-kept"));
         await settle();
+        // Removing them deletes data, so the confirm is the destructive one.
+        expect(getByRole("button", { name: "Remove the imported sessions" }).closest(".ui-confirm-panel--destructive")).not.toBeNull();
         fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
         await settle();
         await settle();

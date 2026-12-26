@@ -121,6 +121,16 @@ describe("a card with a countdown", () => {
         expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
     });
 
+    it("an import card does not say something starts: nothing does", () => {
+        onEvent!({ ...CARD, id: "n5", kind: "import", headline: "Posa is importing an agent, Wanderer" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.getByRole("button", { name: "Allow now" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
+        expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
+    });
+
     it("a Move in card waits for an answer: no Always, no 'goes ahead' on a timeout", () => {
         onEvent!({ ...CARD, id: "n3", kind: "move_in", headline: "Move in: import 3 sessions", always_label: "" });
         const r = requestOf("agent-notice")!;

@@ -143,7 +143,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let body = card_body(&plan, &loaded);
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
     // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
-    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
+    let asked_twice = !plan.route_line.is_empty() || !plan.origin.verified();
+    announce_card(crate::sagas::agent_notice::Kind::Import, state, &leader, &req.user_instruction, asked_twice, headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
@@ -464,8 +465,11 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.memory_skipped.push(format!("{name} ({size} bytes): {e}")),
         }
     }
+    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let conversation = reader.read_part_bytes("history/transcript.md", 64 << 20).ok().filter(|_| !taken.contains(&CONVERSATION_FILE));
     let facts = NoteFacts {
         name: plan.name.clone(),
+        copy: plan.mode == Mode::Copy,
         host_hint: loaded.manifest.source.host_hint.clone(),
         os: loaded.manifest.source.os.clone(),
         app_version: loaded.manifest.source.app_version.clone(),
@@ -474,18 +478,16 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         left_out: loaded.parsed.definition.left_out.and_then(|left| left.words()),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
+        conversation_file: conversation.is_some(),
     };
-    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
     if !taken.contains(&NOTE_FILE) {
         notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
     } else {
         extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
     }
-    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        if !taken.contains(&CONVERSATION_FILE) {
-            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-        }
+    if let Some(md) = conversation {
+        notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
     }
     files.extend(notes);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
@@ -660,7 +662,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         let told = gets_arrival_note(&plan.definition.harness);
         out["arrival_note_given_to_agent"] = json!(told);
         out["next"] = json!(if told {
-            "It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory."
+            "It is in My Agents, stopped. Start it with Agents open; its Personal Memory then has arrival-note.md, which says where it came from. The note is not sent to it as a message, so ask it to read it."
         } else {
             "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
         });
