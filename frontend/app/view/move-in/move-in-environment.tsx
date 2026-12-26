@@ -255,7 +255,7 @@ type SummarySourceAgent = {
     sessions: unknown[];
 };
 type SummarySourceProps = {
-    domains: { id: string; name: string; sessions: unknown[]; private: boolean }[] | null;
+    domains: { id: string; name: string; sessions: unknown[]; private: boolean; skipped: boolean }[] | null;
     agents: SummarySourceAgent[];
     environment: { tabs: { proposedId: string; tabId: string }[]; board: { slug: string; name: string; tasks: unknown[] } | null } | null;
     dreaming: {
