@@ -199,6 +199,11 @@ pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool
     matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
 }
 
+/// Keep a relayed message here for an agent AgentMux stopped by itself. Not yet: nothing is kept.
+pub(super) fn keep_for_sleeping(_state: &AppState, _req: &InjectionRequest) -> bool {
+    false
+}
+
 /// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
 /// the agent's next turn, as it does for a running agent that has gone cold; it does not start a stopped agent, a paid session
 /// for a message that needed none. Work (any message that may be answered) and an urgent message do start it.
