@@ -31,6 +31,7 @@ pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
         for did in settling(db, ran, now_ms) {
             settle(Path::new(&dir), &did);
         }
+        say_if_given_up(Path::new(&dir), db);
         say_if_owed(Path::new(&dir), db, ran.is_some(), now_ms);
     }
 }
@@ -77,6 +78,26 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
     };
     if let Err(e) = written {
         tracing::warn!(error = %e, "history repair: couldn't update the notice of what is still to be put back");
+    }
+}
+
+/// The repair that open notices ask a restart for was given up: each says so instead. A notice written since has a request
+/// of its own.
+fn say_if_given_up(dir: &Path, db: &Path) {
+    let (None, Some(last)) = repair::status(db) else { return };
+    if last.error.is_none() {
+        return;
+    }
+    let path = dir.join(incidents::FILE_NAME);
+    for old in incidents::read(&path, usize::MAX) {
+        if old.kind != INCIDENT_KIND || old.acknowledged_at_ms.is_some() || old.at_ms >= last.at_ms {
+            continue;
+        }
+        let Some(again) = damage::without_a_repair(&old) else { continue };
+        // The new one first: if it can't be written, the old one stays.
+        if let Err(e) = incidents::append(&path, &again).and_then(|()| incidents::append_ack(&path, &old.id, again.at_ms)) {
+            tracing::warn!(error = %e, id = %old.id, "history repair: couldn't say that the repair was given up");
+        }
     }
 }
 

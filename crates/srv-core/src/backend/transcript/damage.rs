@@ -462,6 +462,17 @@ fn repair_unsaved(incident: &mut agentmux_common::incidents::Incident) {
     incident.did.push("AgentMux couldn't save the request for a repair, so restarting doesn't repair it yet. It asks again when it next finds the damage. Do not delete or move anything in shared/agents/transcripts.".to_string());
 }
 
+/// `told` again, saying that no repair is coming soon, for one that asks for a restart.
+pub(super) fn without_a_repair(told: &agentmux_common::incidents::Incident) -> Option<agentmux_common::incidents::Incident> {
+    if !asks_for_a_restart(told) {
+        return None;
+    }
+    let mut again = agentmux_common::incidents::Incident::new(INCIDENT_KIND, told.what.clone(), "srv");
+    (again.cause, again.did, again.lost, again.evidence) = (told.cause.clone(), told.did.clone(), told.lost.clone(), told.evidence.clone());
+    no_repair_soon(&mut again);
+    Some(again)
+}
+
 /// The notice of damage to `zone`, saying what came of asking for a repair.
 fn incident_when(zone: &str, op: &str, asked: Asked) -> agentmux_common::incidents::Incident {
     let mut incident = incident_for(zone, op);

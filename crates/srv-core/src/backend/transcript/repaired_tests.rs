@@ -135,3 +135,32 @@ fn a_later_start_that_rebuilds_nothing_still_tells_what_the_rebuild_lost() {
     assert!(left[0].did.join(" ").contains("filestore.db.damaged-7"), "the kept copy is named: {left:?}");
     assert_eq!(left[0].lost, vec!["At least 5 pieces of saved data on the damaged pages.".to_string()]);
 }
+
+#[test]
+fn a_repair_that_was_given_up_is_said_by_every_notice_that_asked_for_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let agents = write_incident(dir.path(), ELM, incident_for(ELM, "append")).unwrap();
+    let checks = write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).unwrap();
+    let given_up = |at_ms: u64| {
+        let last = Last { at_ms, error: Some("no space".into()), ..Default::default() };
+        std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&last).unwrap()).unwrap();
+    };
+    let restarts = || open(dir.path()).iter().filter(|i| i.did.join(" ").contains("quit every AgentMux window")).count();
+
+    given_up(agents.at_ms - 1);
+    say_if_given_up(dir.path(), &db);
+    assert_eq!(restarts(), 2, "written since the repair was given up: it has a request of its own");
+    given_up(checks.at_ms + 1);
+    repair::request(&db, "read", Some(ELM), checks.at_ms + 2).unwrap();
+    say_if_given_up(dir.path(), &db);
+    assert_eq!(restarts(), 2, "a repair is asked for again");
+    repair::cancel(&db).unwrap();
+    say_if_given_up(dir.path(), &db);
+    say_if_given_up(dir.path(), &db);
+    let left = open(dir.path());
+    assert_eq!((left.len(), restarts()), (2, 0), "{left:?}");
+    assert!(left.iter().all(|i| i.kind == INCIDENT_KIND && i.did.join(" ").contains("The last repair of this database failed")), "{left:?}");
+    let whats: BTreeSet<&str> = left.iter().map(|i| i.what.as_str()).collect();
+    assert_eq!(whats, BTreeSet::from([agents.what.as_str(), checks.what.as_str()]));
+}
