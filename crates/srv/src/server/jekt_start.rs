@@ -406,4 +406,4 @@ async fn wait_registered(state: &AppState, uid: &str) -> bool {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod waits_tests;
+pub(crate) mod waits_tests;

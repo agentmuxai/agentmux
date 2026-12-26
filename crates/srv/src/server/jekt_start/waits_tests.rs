@@ -15,7 +15,7 @@ use crate::server::tests::test_state;
 use crate::server::ReactiveAuthVia::FullAuthKey;
 
 /// `agent`, registered for delivery, on a persistent harness with no process: how an open pane is left by a stop or a crash.
-async fn registered_without_process(state: &AppState, agent: &str, stopped: bool) -> (String, String) {
+pub(crate) async fn registered_without_process(state: &AppState, agent: &str, stopped: bool) -> (String, String) {
     let (_ws, tabs) = seed_workspace(state, 1).await;
     let block = seed_agent_block(state, &tabs[0], agent).await;
     let controller = PersistentSubprocessController::new("tab".into(), block.clone(), None, None, None, None);
@@ -143,4 +143,30 @@ async fn what_was_held_goes_to_an_agent_that_was_just_started() {
     dispatch_apply(&state, agentmux_common::ipc::Command::ParkBlock { tab_id, block_id: block }).await;
     crate::server::app_api::agent_attach::start_agent(&state, "ag-w-started").await.unwrap();
     assert_eq!(replayed(&state).await, ["s-status"]);
+}
+
+/// A run of a job that messages a stopped agent leaves no copy behind, whether its pane is still registered or not: every fire would
+/// otherwise arrive together when it is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
+    let state = test_state();
+    let (_tab, block) = registered_without_process(&state, "ag-w-job", true).await;
+    let from_a_job = |id: &str| InjectionRequest {
+        source_agent: Some("drone".to_string()),
+        drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
+            drone_id: "several-steps".to_string(),
+            run_id: "dr-1".to_string(),
+            job_run_id: id.to_string(),
+            ..Default::default()
+        })),
+        ..message("ag-w-job", id, None, None)
+    };
+    let registered = send(&state, from_a_job("j-registered")).await;
+    state.reactive_handler.unregister_block(&block);
+    let unregistered = send(&state, from_a_job("j-unregistered")).await;
+    for answer in [registered, unregistered] {
+        assert!(answer.get("held").is_none(), "{answer}");
+        assert!(answer["error"].as_str().unwrap().starts_with("agent not found"), "{answer}");
+    }
+    assert!(state.mstore.jekt_held_for_target("ag-w-job", 10).unwrap().is_empty());
 }
