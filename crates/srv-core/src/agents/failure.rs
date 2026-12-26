@@ -870,6 +870,13 @@ mod tests {
         assert_eq!((never.code, never.title.as_str()), (FailureClass::Auth, "Not signed in"));
         let rejected = classify(Some(1), None, "API Error: 401 authentication_error", None);
         assert_eq!((rejected.code, rejected.title.as_str()), (FailureClass::Auth, "Not authenticated"));
+        for refused in ["HTTP 401 Not logged in", "HTTP 401 Not logged in · Please run /login"] {
+            let got = classify(Some(1), None, refused, None);
+            assert_eq!((got.code, got.title.as_str()), (FailureClass::Auth, "Not authenticated"), "{refused}");
+        }
+        // Another tool's words about its own sign-in are not the agent's.
+        let other_tool = classify(Some(1), None, "You are not logged into any GitHub hosts.", None);
+        assert_ne!(other_tool.code, FailureClass::Auth);
     }
 
     /// Pi refuses `session/new` with this until a provider is signed in: the pane then offers "Log in".
