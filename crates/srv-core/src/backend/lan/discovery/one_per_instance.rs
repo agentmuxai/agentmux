@@ -251,7 +251,7 @@ mod tests {
     fn peer(address: &str, polled: u64, seen: u64) -> LanInstance {
         LanInstance {
             instance_id: "v0.60.9".into(),
-            hostname: "charlie".into(),
+            hostname: "chamber".into(),
             version: "0.60.9".into(),
             channel: "local-main-aaaaaa-00000000".into(),
             os: "linux".into(),
@@ -259,7 +259,7 @@ mod tests {
             build: String::new(),
             address: address.into(),
             port: 29700,
-            auth_key: "charlie-key".into(),
+            auth_key: "chamber-key".into(),
             agents: Vec::new(),
             agent_status: Default::default(),
             agent_lines: Default::default(),
@@ -445,10 +445,10 @@ mod tests {
         other_channel.port = 29702;
         let mut other_port = peer("198.51.100.25", 1, 1);
         other_port.port = 29701;
-        let mut other_key = peer("198.51.100.26", 1, 1);
+        let mut other_key = peer("198.51.100.23", 1, 1);
         other_key.auth_key = "another-key".into();
-        let mut other_host = peer("198.51.100.27", 1, 1);
-        other_host.hostname = "starpower".into();
+        let mut other_host = peer("198.51.100.24", 1, 1);
+        other_host.hostname = "stockroom".into();
         let listed = one_per_instance(vec![peer(V4, 1, 1), other_channel, other_port, other_key, other_host]);
         assert_eq!(listed.len(), 5);
     }
@@ -481,13 +481,13 @@ mod tests {
         let mut other_port = peer(V4, 5, 5);
         other_port.port = 29701;
         let mut table = std::collections::HashMap::new();
-        table.insert("agentmux-charlie-29700._agentmux._tcp.local.".to_string(), old);
+        table.insert("agentmux-chamber-29700._agentmux._tcp.local.".to_string(), old);
         table.insert("udp:198.51.100.25:29700".to_string(), new);
-        table.insert("agentmux-charlie-29701._agentmux._tcp.local.".to_string(), other_port);
+        table.insert("agentmux-chamber-29701._agentmux._tcp.local.".to_string(), other_port);
         assert!(drop_superseded(&mut table));
         assert_eq!(table.len(), 2);
         assert_eq!(table["udp:198.51.100.25:29700"].version, "0.60.41");
-        assert!(table.contains_key("agentmux-charlie-29701._agentmux._tcp.local."), "another port is another instance");
+        assert!(table.contains_key("agentmux-chamber-29701._agentmux._tcp.local."), "another port is another instance");
         assert!(!drop_superseded(&mut table), "nothing left to remove");
     }
 
@@ -526,7 +526,7 @@ mod tests {
             let listed = one_per_instance(order);
             assert_eq!(listed.len(), 1, "{listed:?}");
             assert_eq!(listed[0].last_polled_ok, 900, "the entry this machine can reach is the one shown");
-            assert_eq!((listed[0].hostname.as_str(), listed[0].channel.as_str(), listed[0].os.as_str()), ("charlie", "local-main-aaaaaa-00000000", "linux"));
+            assert_eq!((listed[0].hostname.as_str(), listed[0].channel.as_str(), listed[0].os.as_str()), ("chamber", "local-main-aaaaaa-00000000", "linux"));
             assert_eq!(listed[0].version, "", "a release's version is not carried across: blank is the peer's word");
             assert_eq!(listed[0].auth_key, "new-key", "nor is its key");
         }
@@ -540,7 +540,7 @@ mod tests {
         table.insert("blank".to_string(), blank);
         assert!(drop_superseded(&mut table));
         assert_eq!(table.keys().collect::<Vec<_>>(), ["blank"]);
-        assert_eq!(table["blank"].hostname, "charlie", "a host named in a remote operation still resolves");
+        assert_eq!(table["blank"].hostname, "chamber", "a host named in a remote operation still resolves");
         assert_eq!((table["blank"].channel.as_str(), table["blank"].os.as_str()), ("local-main-aaaaaa-00000000", "linux"));
         assert_eq!(table["blank"].version, "");
     }
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn host_names_match_without_regard_to_case_or_padding() {
         let mut padded = peer(LINK_LOCAL_V6, 0, 1);
-        padded.hostname = " Charlie ".into();
+        padded.hostname = " Chamber ".into();
         assert_eq!(one_per_instance(vec![peer(V4, 1, 1), padded]).len(), 1);
     }
 

@@ -18,6 +18,7 @@ use crate::backend::obj::{mux_obj_from_json, mux_obj_to_json, StoreObj};
 use crate::registry::{DefinitionStore, Registry};
 
 use super::error::StoreError;
+use super::filestore::off_worker::off_worker;
 use super::migrations::{
     check_schema_compat, run_identity_store_schema, run_object_schema, run_shared_store_schema,
     stamp_version, IDENTITY_STORE_SCHEMA_VERSION, OBJECT_SCHEMA_VERSION,
@@ -782,25 +783,31 @@ impl Store {
     ///
     /// This is the key performance primitive — reduces N lock acquisitions
     /// and N fsyncs to 1 each.
+    ///
+    /// The commit waits for the disk, so on a runtime worker the worker's other
+    /// tasks are moved off it first. It is still committed when this returns:
+    /// what the caller publishes afterwards is already stored.
     pub fn with_tx<F, R>(&self, f: F) -> Result<R, StoreError>
     where
         F: FnOnce(&StoreTx) -> Result<R, StoreError>,
     {
-        let _writing = crate::backend::vault::write_lock();
-        let conn = self.conn.lock().unwrap();
-        conn.execute_batch("BEGIN")?;
-        let held = self.held.snapshot();
-        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
-        let done = f(&tx).and_then(|result| {
-            conn.execute_batch("COMMIT")?;
-            Ok(result)
-        });
-        if done.is_err() {
-            // What is held stays with the rows, which are as they were.
-            let _ = conn.execute_batch("ROLLBACK");
-            self.held.restore(held);
-        }
-        done
+        off_worker(|| {
+            let _writing = crate::backend::vault::write_lock();
+            let conn = self.conn.lock().unwrap();
+            conn.execute_batch("BEGIN")?;
+            let held = self.held.snapshot();
+            let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
+            let done = f(&tx).and_then(|result| {
+                conn.execute_batch("COMMIT")?;
+                Ok(result)
+            });
+            if done.is_err() {
+                // What is held stays with the rows, which are as they were.
+                let _ = conn.execute_batch("ROLLBACK");
+                self.held.restore(held);
+            }
+            done
+        })
     }
 
     // ── Migration state (db_migrations — shared store only) ──────────────

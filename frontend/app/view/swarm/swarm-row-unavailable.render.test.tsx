@@ -213,8 +213,8 @@ describe("AgentRow — a tool call that has been running a while", () => {
 
 describe("a remote agent that can't start a turn", () => {
     const section = {
-        key: "lan:area54#1/stable",
-        title: "Area54",
+        key: "lan:atrium#1/stable",
+        title: "Atrium",
         badge: "LAN",
         tier: "lan",
         platform: "macOS",

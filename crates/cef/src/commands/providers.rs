@@ -99,7 +99,7 @@ pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) 
 // `~/.claude`, while this copied the credential OUT of `~/.claude` into a
 // compliant dir — same end state, passing the check, because the check tested a
 // path rather than the credential's provenance. See
-// `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
+// `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` #3.
 //
 // Terminal login now points every provider's config-dir env var AT its isolated
 // dir (as codex/gemini/openclaw/copilot already did), so the login writes there

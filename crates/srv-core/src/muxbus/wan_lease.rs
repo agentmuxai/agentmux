@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(describe_holder(&serde_json::Value::Null), "");
     }
 
-    // Charlie 2026-09-26: 0.57.6 and a 0.57.7 build on the same computer;
+    // Chamber 2026-09-26: 0.57.6 and a 0.57.7 build on the same computer;
     // the refusal said "on another computer" about its own host.
     #[test]
     fn a_holder_on_this_computer_is_described_as_this_computer() {
@@ -868,7 +868,7 @@ mod tests {
         serde_json::json!({ "error": "held_by_other", "held_by": { "host": here, "channel": channel, "version": "0.57.6" } })
     }
 
-    // narko 2026-09-27: a 0.57.6 holder answered the release but kept
+    // niche 2026-09-27: a 0.57.6 holder answered the release but kept
     // renewing the relay lease; Take over has to move it itself.
     #[tokio::test]
     async fn take_over_takes_a_lease_an_instance_on_this_computer_kept() {

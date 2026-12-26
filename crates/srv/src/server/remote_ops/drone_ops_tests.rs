@@ -13,7 +13,7 @@ fn caller(slug: &str) -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-peer".into(),
         slug: slug.into(),
-        machine: "charlie".into(),
+        machine: "chamber".into(),
         instance_id: "inst".into(),
         install_trusted: true,
         verification: Verification::Lan,
@@ -48,7 +48,7 @@ async fn a_peers_fire_asks_the_owner_even_when_a_local_agent_has_its_name() {
     assert!(state.mstore.drone_runs_for(&d.id, 10).unwrap().is_empty(), "nothing started");
     let request = crate::backend::sensitive_requests::registry().get(answer["request_id"].as_str().unwrap()).expect("open");
     assert_eq!(request.op, "drone_fire");
-    assert_eq!(request.requester_slug, "rop@charlie", "{request:?}");
+    assert_eq!(request.requester_slug, "rop@chamber", "{request:?}");
     assert!(request.requester_uid.starts_with(crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX), "{request:?}");
 }
 

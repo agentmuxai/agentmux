@@ -21,7 +21,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         PresenceStatusCommand: () => Promise.resolve({ state: "signed_out", since_ms: 0, record_version: 2 }),
         PinsListCommand: () => Promise.resolve({ lan: [], wan: [] }),
         ContactsViewCommand: () => Promise.resolve({ requests: [], contacts: [], blocked: [] }),
-        JektInstallCardCommand: () => Promise.resolve({ card: "{}", name: "narko", instance: "i", key: "k", fingerprint: "ABCD" }),
+        JektInstallCardCommand: () => Promise.resolve({ card: "{}", name: "niche", instance: "i", key: "k", fingerprint: "ABCD" }),
         MuxBusStatusCommand: () => Promise.reject(new Error("no srv")),
         MuxBusCloudConfigCommand: () => Promise.reject(new Error("no srv")),
     },

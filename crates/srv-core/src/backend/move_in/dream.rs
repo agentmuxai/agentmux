@@ -11,7 +11,7 @@
 //! A private domain never goes to a cloud route. This build has no local model route, so a private domain's pass is
 //! refused with that reason by the runner before any call is made (§10.2, §11; Decisions 3).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -464,23 +464,26 @@ pub fn build_state(
 }
 
 /// The work a domain map marks private or skipped. The person can mark it at any time, so it is read from the map
-/// as it is when asked. A session the map holds goes by its domain; one it does not hold, by whether it ran in a
-/// marked domain's folder or inside one.
+/// as it is when asked. A session the map holds goes by its domain. One it does not hold goes by its folder:
+/// inside a private folder it is marked; in a folder that has its own row, it goes by that row; in a folder
+/// without one, by whether it is inside a skipped folder.
 struct Marked<'a> {
     held: HashMap<(&'a str, &'a str), bool>,
-    folders: HashSet<String>,
+    private: Vec<String>,
+    /// Each folder the map has work in: whether any domain holding it is private or skipped.
+    own: HashMap<String, bool>,
 }
 
 impl<'a> Marked<'a> {
     fn of(map: &'a DomainState) -> Self {
-        let mut marked = Marked { held: HashMap::new(), folders: HashSet::new() };
+        let mut marked = Marked { held: HashMap::new(), private: map.private_folders(), own: HashMap::new() };
         for domain in &map.domains {
             let closed = domain.private || domain.skipped;
             for session in &domain.sessions {
                 // In two domains, a marked one wins whichever comes first.
                 *marked.held.entry((session.tool.as_str(), session.session_id.as_str())).or_insert(false) |= closed;
-                if closed {
-                    marked.folders.extend(session.cwd.as_deref().map(normalise).filter(|f| !f.is_empty()));
+                if let Some(folder) = session.cwd.as_deref().map(normalise).filter(|f| !f.is_empty()) {
+                    *marked.own.entry(folder).or_insert(false) |= closed;
                 }
             }
         }
@@ -494,7 +497,14 @@ impl<'a> Marked<'a> {
             return Some(*closed);
         }
         let folder = cwd.map(normalise).filter(|f| !f.is_empty())?;
-        Some(self.folders.iter().any(|marked| Path::new(&folder).starts_with(marked)))
+        let at = Path::new(&folder);
+        if self.private.iter().any(|private| at.starts_with(private)) {
+            return Some(true);
+        }
+        if let Some(closed) = self.own.get(&folder) {
+            return Some(*closed);
+        }
+        Some(self.own.iter().any(|(above, closed)| *closed && at.starts_with(above)))
     }
 
     fn leave_open(&self, sessions: &[SessionRef]) -> Vec<SessionRef> {
@@ -947,24 +957,36 @@ mod tests {
     /// What a pass makes of a session the map does not hold, run in `cwd`, while a private domain has `/w/site`: how
     /// many sessions a new job takes, and what asking at the moment of sending answers.
     fn not_in_the_map(cwd: Option<&str>) -> (usize, Result<bool, String>) {
+        off_map(vec![domain_at("s0", "/w/site", true, false)], cwd)
+    }
+
+    /// A domain whose one session ran in `folder`.
+    fn domain_at(session_id: &str, folder: &str, private: bool, skipped: bool) -> crate::backend::move_in::domains::Domain {
         use crate::backend::move_in::domains::{Confidence, Domain};
+        let mut session = domain_session(session_id, "claude_code");
+        session.cwd = Some(folder.to_string());
+        Domain {
+            id: format!("d-{session_id}"),
+            name: "Site".into(),
+            key: folder.into(),
+            folders: vec![folder.into()],
+            sessions: vec![session],
+            first_ms: Some(1),
+            last_ms: Some(2),
+            confidence: Confidence::Clear,
+            private,
+            skipped,
+        }
+    }
+
+    /// How many of an agent's sessions a new job takes and whether its queued pass would send marked work, for a
+    /// session the map of `domains` does not hold.
+    fn off_map(domains: Vec<crate::backend::move_in::domains::Domain>, cwd: Option<&str>) -> (usize, Result<bool, String>) {
         use crate::backend::move_in::plan::{write_domains, write_ready};
         let fs = FileStore::open_in_memory().unwrap();
         store_session(&fs);
         let data = tempfile::tempdir().unwrap();
-        let private = Domain {
-            id: "d-2".into(),
-            name: "Site".into(),
-            key: "/w/site".into(),
-            folders: vec!["/w/site".into()],
-            sessions: vec![domain_session("s0", "claude_code")],
-            first_ms: Some(1),
-            last_ms: Some(2),
-            confidence: Confidence::Clear,
-            private: true,
-            skipped: false,
-        };
-        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![private], privacy: Default::default() };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() };
         let mut session = domain_session("s1", "claude_code");
         session.cwd = cwd.map(str::to_string);
         let ready = sample_ready(session);
@@ -999,6 +1021,24 @@ mod tests {
     fn a_session_off_the_map_from_inside_a_marked_folder_is_not_sent() {
         assert_eq!(not_in_the_map(Some("/w/site/sub")), (0, Ok(true)));
         assert_eq!(not_in_the_map(Some("/w/site2")), (1, Ok(false)));
+    }
+
+    #[test]
+    fn a_new_session_in_a_folder_with_its_own_open_row_goes_by_that_row_inside_a_skipped_one() {
+        let rows = || vec![domain_at("s0", "/w", false, true), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(rows(), Some("/w/open")), (1, Ok(false)));
+        // No row of its own: the skipped folder above decides.
+        assert_eq!(off_map(rows(), Some("/w/other")), (0, Ok(true)));
+        assert_eq!(off_map(rows(), Some("/w/open/sub")), (0, Ok(true)));
+        // One folder in an open and a skipped row stays skipped.
+        let tie = vec![domain_at("s0", "/w/open", false, true), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(tie, Some("/w/open")), (0, Ok(true)));
+    }
+
+    #[test]
+    fn a_private_folder_covers_an_open_row_inside_it() {
+        let rows = vec![domain_at("s0", "/w", true, false), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(rows, Some("/w/open")), (0, Ok(true)));
     }
 
     fn source(name: &str, text: &str) -> Source {

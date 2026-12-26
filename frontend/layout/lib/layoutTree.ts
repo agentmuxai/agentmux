@@ -759,7 +759,7 @@ export function replaceNode(layoutState: LayoutTreeState, action: LayoutTreeRepl
 // (`layoutGeometry.ts:updateTreeHelper`'s pixelToSizeRatio). Carving from the
 // target keeps that pool constant, so unrelated siblings are pixel-for-pixel
 // unaffected by the split — only the target's own slot divides into the
-// ghost's two sub-rects. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
+// ghost's two sub-rects. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.
 function applySizeFraction(
     targetNode: LayoutNode,
     newNode: LayoutNode,

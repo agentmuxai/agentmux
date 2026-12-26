@@ -10,10 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     log: [] as string[],
     pinned: null as null | { blockId: string; tabId: string; members: string[] },
+    stack: undefined as string[] | undefined,
 }));
 
 const model = (name: string, blocks: string[]) => ({
-    getNodeByBlockId: (id: string) => (blocks.includes(id) ? { id: `node-${id}` } : undefined),
+    getNodeByBlockId: (id: string) =>
+        blocks.includes(id) ? { id: `node-${id}`, data: { blockId: id, blockStack: h.stack } } : undefined,
     treeReducer: (a: { targetNodeId: string }) => h.log.push(`replace ${name} ${a.targetNodeId}`),
 });
 const showing = model("showing", ["in-tab"]);
@@ -23,6 +25,14 @@ vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => showing,
     LayoutTreeActionType: { ReplaceNode: "replace" },
     newLayoutNode: () => ({}),
+    openBlockInStack: async (_model: unknown, target: { blockId: string }, view: string) => {
+        h.log.push(`add tab ${view} beside ${target.blockId}`);
+        return "new";
+    },
+    moveBlockInStack: (_model: unknown, blockId: string, target: string, position: string) =>
+        void h.log.push(`move tab ${blockId} ${position} ${target}`),
+    closeBlockInStack: async (_model: unknown, nodeId: string, blockId: string, opts: { confirmed?: boolean }) =>
+        void h.log.push(`close tab ${blockId} of ${nodeId} confirmed=${opts.confirmed}`),
 }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ peekLayoutModelForTab: (id: string) => (id === "t1" ? home : undefined) }));
 vi.mock("./pin-state", () => ({ pinnedPane: () => h.pinned }));
@@ -43,11 +53,12 @@ vi.mock("./services", () => ({
     },
 }));
 
-import { replaceBlock } from "./block-layout-actions";
+import { replaceBlock, tabsOfPane } from "./block-layout-actions";
 
 beforeEach(() => {
     vi.useFakeTimers();
     h.log.length = 0;
+    h.stack = undefined;
     h.pinned = { blockId: "pinned", tabId: "t1", members: ["pinned"] };
 });
 afterEach(() => vi.useRealTimers());
@@ -62,6 +73,35 @@ describe("replaceBlock", () => {
         await expect(run("gone")).rejects.toThrow("gone");
         await vi.advanceTimersByTimeAsync(400);
         expect(h.log).toEqual([]);
+    });
+
+    it("says which tabs a replaced pane takes with it, in the showing tab or the pinned one", () => {
+        expect(tabsOfPane("in-tab")).toEqual(["in-tab"]);
+        h.stack = ["pinned", "editor"];
+        expect(tabsOfPane("pinned")).toEqual(["pinned", "editor"]);
+        expect(tabsOfPane("gone")).toEqual(["gone"]);
+    });
+
+    it("swaps only the shown tab of a pane with several, so the others stay", async () => {
+        h.stack = ["in-tab", "agent"];
+        await run("in-tab");
+        expect(h.log).toEqual([
+            "add tab term beside in-tab",
+            "move tab new before in-tab",
+            "close tab in-tab of node-in-tab confirmed=true",
+        ]);
+    });
+
+    it("moves the pin to the new tab before the pinned one closes", async () => {
+        h.stack = ["pinned", "agent"];
+        await run("pinned");
+        expect(h.log).toEqual([
+            "add tab term beside pinned",
+            "move tab new before pinned",
+            "unpin pinned",
+            "pin new",
+            "close tab pinned of node-pinned confirmed=true",
+        ]);
     });
 
     it("replaces a pane of the showing tab", async () => {

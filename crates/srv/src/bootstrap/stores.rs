@@ -76,7 +76,7 @@ pub fn load_config() -> config::Config {
 /// it (an isolated instance's version folder, task #3569). Without the same
 /// resolution, the launcher's `migrate --prepare` under a home override
 /// migrated the version's folder while srv's boot check read `<override>/db`,
-/// and srv never started (Korp@narko, after #5252).
+/// and srv never started (Korp@niche, after #5252).
 fn migrate_data_dir(requested: std::path::PathBuf) -> std::path::PathBuf {
     if !requested.as_os_str().is_empty() {
         std::env::set_var("AGENTMUX_DATA_HOME", &requested);

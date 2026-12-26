@@ -897,7 +897,7 @@ mod tests {
     #[test]
     fn an_instance_is_minted_once_and_its_id_is_its_key_hash() {
         let (_dir, store) = temp_store();
-        let first = store.instance_ensure("narko").unwrap();
+        let first = store.instance_ensure("niche").unwrap();
         assert_eq!(first.instance_id, agentmux_common::jekt_sign::wan_instance_id(&first.public_key));
         assert_eq!(first.instance_id.len(), agentmux_common::jekt_sign::WAN_INSTANCE_ID_LEN);
         assert_eq!(
@@ -905,7 +905,7 @@ mod tests {
             first.public_key,
             "the stored private key must be the public key's seed"
         );
-        assert_eq!(store.instance_ensure("narko").unwrap(), first);
+        assert_eq!(store.instance_ensure("niche").unwrap(), first);
     }
 
     #[test]
@@ -913,26 +913,26 @@ mod tests {
         // An upgrade starts a new objects.db but opens this same file.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wan.db");
-        let before = WanIdentityStore::open(&path).unwrap().instance_ensure("narko").unwrap();
-        let after = WanIdentityStore::open(&path).unwrap().instance_ensure("narko").unwrap();
+        let before = WanIdentityStore::open(&path).unwrap().instance_ensure("niche").unwrap();
+        let after = WanIdentityStore::open(&path).unwrap().instance_ensure("niche").unwrap();
         assert_eq!(before, after);
     }
 
     #[test]
     fn the_host_hint_is_fixed_at_mint_and_does_not_follow_a_rename() {
         let (_dir, store) = temp_store();
-        let minted = store.instance_ensure("Narko").unwrap();
-        assert_eq!(minted.host_hint, "narko");
-        assert_eq!(store.instance_ensure("renamed-box").unwrap().host_hint, "narko");
+        let minted = store.instance_ensure("Niche").unwrap();
+        assert_eq!(minted.host_hint, "niche");
+        assert_eq!(store.instance_ensure("renamed-box").unwrap().host_hint, "niche");
     }
 
     #[test]
     fn host_hints_are_sanitised_to_what_receivers_accept() {
-        assert_eq!(sanitize_host_hint("Narko"), "narko");
+        assert_eq!(sanitize_host_hint("Niche"), "niche");
         assert_eq!(sanitize_host_hint("DESKTOP_AB12 (2)"), "desktop-ab12--2-");
         assert_eq!(sanitize_host_hint(""), "unknown");
         assert_eq!(sanitize_host_hint(&"x".repeat(60)).len(), 48);
-        for host in ["Narko", "DESKTOP_AB12 (2)", "", "münchen", &"x".repeat(60)] {
+        for host in ["Niche", "DESKTOP_AB12 (2)", "", "münchen", &"x".repeat(60)] {
             assert!(agentmux_common::jekt_sign::is_valid_wan_host_hint(&sanitize_host_hint(host)), "{host:?}");
         }
     }
@@ -991,7 +991,7 @@ mod tests {
         }
         let store = WanIdentityStore::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION + 1, "an older binary must not lower the stamp");
-        store.instance_ensure("narko").unwrap();
+        store.instance_ensure("niche").unwrap();
         store.agent_key_ensure("camper", None).unwrap();
     }
 
@@ -1101,7 +1101,7 @@ mod tests {
     #[test]
     fn debug_output_never_contains_a_private_key() {
         let (_dir, store) = temp_store();
-        let instance = store.instance_ensure("narko").unwrap();
+        let instance = store.instance_ensure("niche").unwrap();
         let agent = store.agent_key_ensure("camper", None).unwrap();
         assert!(!format!("{instance:?}").contains(&BASE64.encode(instance.private_key)));
         assert!(!format!("{agent:?}").contains(&agent.private_key));
@@ -1119,7 +1119,7 @@ mod tests {
             let conn = store.conn.lock().unwrap();
             conn.execute(
                 "INSERT INTO wan_instance (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
-                 VALUES (1, ?1, ?2, x'', ?3, 'narko', 1)",
+                 VALUES (1, ?1, ?2, x'', ?3, 'niche', 1)",
                 params![
                     BASE64.encode(install_public),
                     BASE64.encode(install_private),
@@ -1169,7 +1169,7 @@ mod tests {
         seal::use_test_key();
         signing_key_seal::clear_unavailable();
         let (_dir, store) = temp_store();
-        store.instance_ensure("narko").unwrap();
+        store.instance_ensure("niche").unwrap();
         // A sealed value under another row's associated data: present, but it cannot open here.
         let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), "wan-instance-v1:other", "not-this-install")
             .unwrap();
@@ -1179,7 +1179,7 @@ mod tests {
             conn.execute("UPDATE wan_instance SET private_key = '', sealed = ?1 WHERE singleton = 1", params![sealed.clone()])
                 .unwrap();
         }
-        assert!(store.instance_ensure("narko").is_err(), "a sealed row that cannot open is not a missing row");
+        assert!(store.instance_ensure("niche").is_err(), "a sealed row that cannot open is not a missing row");
         assert!(store.first_unopenable().unwrap().is_some(), "the warm pass reports it");
         let unchanged: Vec<u8> = store
             .conn
