@@ -84,7 +84,7 @@ fn origin_kind(origin: &crate::backend::reactive::types::LanOrigin) -> &'static 
 ///
 /// Another of my own machines is the same person whatever id it signs: each machine keeps the person id it was given, and two
 /// machines paired as "my own" adopt the smaller of their two, so a machine's id can change after it paired with another
-/// (narko adopted a smaller id, and starpower's record of narko still held the older one). A quote that named the id this
+/// (niche adopted a smaller id, and stockroom's record of niche still held the older one). A quote that named the id this
 /// machine stored then arrived `unattested` although the machine that typed it is one of mine. The instance key is still
 /// checked.
 fn quote_person<'a>(relation: Relation, stored_person: &'a str) -> Option<&'a str> {
@@ -145,6 +145,10 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
             req.priority = Some(delivery.priority.to_string());
             if delivery.reply == "none" {
                 req.reply = Some("none".to_string());
+            }
+            // The envelope's signed expiry is a deadline here as the relay's is: a message held for later is dropped, not delivered after it.
+            if let Some(at) = delivery.expires.map(|secs| secs.saturating_mul(1000)) {
+                req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |sent| sent.min(at)));
             }
             req.v2 = Some(delivery);
             super::lan_v2_copy::answer_copy(req) // a copy of a message already taken is answered, not delivered again

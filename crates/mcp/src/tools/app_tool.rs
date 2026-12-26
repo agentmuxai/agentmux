@@ -682,7 +682,7 @@ mod tests {
             "complete": false,
             "note": "Older version folders are removed by a person."
         });
-        let text = describe_disk("area54", &report);
+        let text = describe_disk("atrium", &report);
         assert!(text.contains("data volume: 10.0 GB free of 100.0 GB"), "{text}");
         assert!(!text.contains("agents volume"), "{text}");
         assert!(text.contains("korp/agentmux: 30.0 GB+ (incremental 5.0 GB)"), "{text}");
@@ -744,8 +744,8 @@ mod tests {
         let filtered = json!({ "which": "host", "lines": 2, "matched": 7, "searched": 30000, "searched_bytes": 4194304, "whole_file": false, "text": "a\nb" });
         let asked = json!({ "level": "warn", "contains": "store" });
         assert_eq!(
-            describe_logs("Area54's", &asked, &filtered),
-            "Area54's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
+            describe_logs("Atrium's", &asked, &filtered),
+            "Atrium's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
         );
         let plain = json!({ "which": "srv", "lines": 1, "matched": 1, "searched": 1, "searched_bytes": 90, "whole_file": true, "shortened": true, "text": "x" });
         assert_eq!(

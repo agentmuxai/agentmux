@@ -41,9 +41,9 @@ const everything: PinnedSendersResult = {
         {
             agent_id: "lazo",
             channel: "stable",
-            instance: "narko~abcd1234",
+            instance: "niche~abcd1234",
             pinned_at: NOW - 86400,
-            refused: { instance: "area54~wxyz9876", last_seen_at: NOW - 30, count: 1 },
+            refused: { instance: "atrium~wxyz9876", last_seen_at: NOW - 30, count: 1 },
         },
     ],
 };
@@ -71,8 +71,8 @@ describe("PinnedSenders", () => {
         await screen.findByText(/Key aaaaaaaaaa/);
         expect(container.querySelectorAll(".setting-pin")).toHaveLength(3);
         expect(screen.getByText(/A different key, bbbbbbbbbb, was refused 3 times/)).toBeTruthy();
-        expect(screen.getByText(/area54~wxyz9876 spoke for it 1 time and was refused/)).toBeTruthy();
-        expect(screen.getByText(/Pinned to narko~abcd1234/)).toBeTruthy();
+        expect(screen.getByText(/atrium~wxyz9876 spoke for it 1 time and was refused/)).toBeTruthy();
+        expect(screen.getByText(/Pinned to niche~abcd1234/)).toBeTruthy();
     });
 
     it("offers Accept only where something was refused", async () => {
@@ -101,7 +101,7 @@ describe("PinnedSenders", () => {
         fireEvent.click(accept[1]); // lazo
         fireEvent.click(await screen.findByText("Press again to accept"));
         await waitFor(() => expect(adopt).toHaveBeenCalledTimes(1));
-        expect(adopt.mock.calls[0][1]).toEqual({ kind: "wan", agent_id: "lazo", channel: "stable", expect: "area54~wxyz9876" });
+        expect(adopt.mock.calls[0][1]).toEqual({ kind: "wan", agent_id: "lazo", channel: "stable", expect: "atrium~wxyz9876" });
     });
 
     it("offers a first key that no install vouched for to be accepted once, with nothing to forget", async () => {
@@ -129,16 +129,16 @@ describe("PinnedSenders", () => {
                     key_fp: "aaaaaaaaaa",
                     pinned_at: NOW - 3600,
                     uid_pins: 0,
-                    bound_to: "starpower~abcd1234",
-                    refused: { key_fp: "bbbbbbbbbb", last_seen_at: NOW - 60, count: 1, why: "this key was retired on 2026-11-01 by starpower", host_says: "not_here" },
+                    bound_to: "stockroom~abcd1234",
+                    refused: { key_fp: "bbbbbbbbbb", last_seen_at: NOW - 60, count: 1, why: "this key was retired on 2026-11-01 by stockroom", host_says: "not_here" },
                 },
                 { agent_id: "korp", key_fp: "cccccccccc", pinned_at: NOW - 3600, uid_pins: 0 },
             ],
             wan: [],
         });
         render(() => <PinnedSenders />);
-        await screen.findByText(/Vouched for by the install on starpower~abcd1234/);
-        expect(screen.getByText(/Why it was not accepted: this key was retired on 2026-11-01 by starpower/)).toBeTruthy();
+        await screen.findByText(/Vouched for by the install on stockroom~abcd1234/);
+        expect(screen.getByText(/Why it was not accepted: this key was retired on 2026-11-01 by stockroom/)).toBeTruthy();
         expect(screen.getByText(/The install the pin is bound to says: it does not hold this name/)).toBeTruthy();
         expect(screen.getByText(/Accepting it makes it the key for this name from now on/)).toBeTruthy();
         expect(screen.getByText(/Not tied to an install yet/)).toBeTruthy();
@@ -150,7 +150,7 @@ describe("PinnedSenders", () => {
                 { agent_id: "maop", key_fp: "aaaaaaaaaa", pinned_at: NOW - 3600, uid_pins: 0, review_id: "req-1" },
                 { agent_id: "korp", key_fp: "cccccccccc", pinned_at: NOW - 3600, uid_pins: 0 },
             ],
-            wan: [{ agent_id: "lazo", channel: "stable", instance: "area54~abcd1234", pinned_at: NOW - 3600, review_id: "req-2" }],
+            wan: [{ agent_id: "lazo", channel: "stable", instance: "atrium~abcd1234", pinned_at: NOW - 3600, review_id: "req-2" }],
         });
         render(() => <PinnedSenders />);
         await screen.findByText(/Key aaaaaaaaaa/);

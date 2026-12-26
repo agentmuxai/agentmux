@@ -753,7 +753,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
     crate::browser_panes::bounds::note_layout_base(label, None);
     #[cfg(not(target_os = "macos"))]
     crate::browser_panes::views_clip::forget(label);
-    let Some((_, controller)) = entry else {
+    let Some((window_label, controller)) = entry else {
         tracing::debug!(
             label = %label,
             "[browser-pane] views: detach requested but no OverlayController found"
@@ -787,7 +787,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
         state
             .pending_overlay_destroy
             .lock()
-            .insert(label.to_string(), controller);
+            .insert(label.to_string(), (window_label, controller));
         host.close_browser(1);
         tracing::info!(
             label = %label,

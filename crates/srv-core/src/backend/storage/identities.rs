@@ -665,7 +665,7 @@ mod tests {
     /// including inside "OAuth" itself).
     #[test]
     fn secret_ref_deserializes_real_stored_oauth_config_dir_json() {
-        let json = r#"{"backend":"oauth_config_dir","dir":"C:\\Users\\area54\\.agentmux\\shared\\identities\\bfa59d03-7a99-420e-b912-716bba1c462d\\claude"}"#;
+        let json = r#"{"backend":"oauth_config_dir","dir":"C:\\Users\\atrium\\.agentmux\\shared\\identities\\bfa59d03-7a99-420e-b912-716bba1c462d\\claude"}"#;
         let parsed: SecretRef = serde_json::from_str(json).expect("must deserialize real stored wire format");
         match parsed {
             SecretRef::OAuthConfigDir { dir } => {
@@ -683,7 +683,7 @@ mod tests {
     /// `identity_list()` aborts entirely on the first unparseable row.
     #[test]
     fn secret_ref_deserializes_legacy_derive_produced_tag_json() {
-        let json = r#"{"backend":"o_auth_config_dir","dir":"C:\\Users\\area54\\.agentmux\\shared\\identities\\269c028b-3894-4231-b884-fa5d0ecfabdf\\claude"}"#;
+        let json = r#"{"backend":"o_auth_config_dir","dir":"C:\\Users\\atrium\\.agentmux\\shared\\identities\\269c028b-3894-4231-b884-fa5d0ecfabdf\\claude"}"#;
         let parsed: SecretRef = serde_json::from_str(json).expect("must deserialize legacy derive-produced wire format");
         match parsed {
             SecretRef::OAuthConfigDir { dir } => {

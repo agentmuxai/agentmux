@@ -133,7 +133,7 @@ $tool-name-colors: (
 // (SPEC_AGENT_VIEW_SCSS_SPLIT_2026_04_24).
 .agent-view {
     // Running -> terminal tool-status transition
-    // (ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md): the
+    // (ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05): the
     // result pill and the live-tail/elapsed-ticker span mount/unmount
     // instantly on the same tick a tool's status leaves "running" (they're
     // gated by `resultPill() != null` / `log.open`, which flip together).

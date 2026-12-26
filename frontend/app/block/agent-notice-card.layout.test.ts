@@ -63,11 +63,21 @@ const CASES = [
     { id: "narrow-tall", width: 237, height: 741 },
     { id: "narrow-short", width: 237, height: 325 },
     { id: "wide", width: 600, height: 741 },
+    // Wider than the narrow layout's 280 px, in a pane so short that the card is about 104 px.
+    { id: "wide-short", width: 345, height: 260 },
+    // Narrow and low at once: 60% of it is less than the 11rem a shorter wide pane gets, and the headline wraps most.
+    { id: "narrow-low", width: 237, height: 240, longName: true },
+    // The two short ones as the app has them: the working line, the status rows and the composer under the card.
+    { id: "wide-short-rows", width: 345, height: 260, longName: true, below: 98 },
+    { id: "narrow-low-rows", width: 237, height: 240, longName: true, below: 98 },
+    // So low (the context row wraps, and there is a finished turn's row) that the card holds the countdown and Stop, not
+    // the headline too.
+    { id: "narrow-very-low", width: 237, height: 206, longName: true, below: 122, countdownOnly: true },
 ];
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
 
-function pane(font: string, id: string, width: number, height: number, question = false): string {
+function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
     const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${font}-${id}" class="view ${font}" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
@@ -75,13 +85,13 @@ function pane(font: string, id: string, width: number, height: number, question 
 <div class="agent-request-stack">${asking}<div class="pane-request-dock">
 <section class="agent-notice-card" data-prompt-class="permit">
 <div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
-<h3 class="agent-notice-title">opener is starting a new agent, made-up-helper${question ? "-for-the-preview-docs" : ""}</h3>
+<h3 class="agent-notice-title">opener is starting a new agent, made-up-helper${longName ? "-for-the-preview-docs" : ""}</h3>
 <p class="agent-notice-deadline"><b>Starts in 0:22</b> unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
-<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow starts by Korp")}${button("Start now")}</div>
+<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow opener to start agents")}${button("Start now")}</div>
 </section></div></div>
-<div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:60px"></div></div></div>`;
+<div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:${below}px"></div></div></div>`;
 }
 
 const MEASURE = `
@@ -129,6 +139,7 @@ for (const view of document.querySelectorAll('.view')) {
     underRow: card.getBoundingClientRect().bottom - card.clientTop - q('.agent-notice-stop').getBoundingClientRect().bottom,
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
     titleCovered: over(buttons[0], title),
+    countdownCovered: over(buttons[0], deadline),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
     composerBelowPane: q('.composer').getBoundingClientRect().bottom - view.getBoundingClientRect().bottom,
   };
@@ -143,6 +154,7 @@ interface Measured {
     body: number;
     buttons: number[];
     covered: number;
+    countdownCovered: number;
     titleCovered: number;
     above: string;
     below: string;
@@ -156,7 +168,7 @@ let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
     const html = FONTS.map(
-        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height)).join("") + pane(f.key, "with-question", 237, 361, true)
+        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, false, c.longName, c.below)).join("") + pane(f.key, "with-question", 237, 361, true)
     ).join("");
     // Measured once the fonts are in, and each says whether it is: a fallback would measure the machine's font.
     const load = JSON.stringify(FONTS.flatMap((f) => [`15px "${f.family}"`, `bold 15px "${f.family}"`]));
@@ -176,7 +188,7 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
         expect(of("wide").fontLoaded, JSON.stringify(of("wide"))).toBe(true);
     });
 
-    for (const c of CASES) {
+    for (const c of CASES.filter((c) => !c.countdownOnly)) {
         it(`${c.id}: the headline, the countdown and Stop are on screen before any scrolling, uncovered`, () => {
             const m = of(c.id);
             const seen = JSON.stringify(m);
@@ -189,6 +201,15 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
             expect([m.above, m.below], seen).toEqual(["clear", "clear"]);
         });
     }
+
+    it("narrow-very-low: the whole countdown and Stop are on screen before any scrolling", () => {
+        const m = of("narrow-very-low");
+        const seen = JSON.stringify(m);
+        expect(m.deadline, seen).toBeGreaterThan(0.99);
+        expect(m.buttons[0], seen).toBeGreaterThan(0.99);
+        expect(m.countdownCovered, seen).toBeLessThanOrEqual(1);
+        expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+    });
 
     it("with a question open beside it, Stop is still on screen and the headline uncovered", () => {
         const m = of("with-question");

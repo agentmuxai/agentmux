@@ -17,6 +17,7 @@
  * the same entry.
  */
 
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { WpsEvent } from "@/app/store/mps-events";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -249,6 +250,25 @@ export async function agentDraft(agentId: string): Promise<string | undefined> {
         return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? undefined;
     } catch {
         return undefined;
+    }
+}
+
+/** Keep files with the agent's draft; false unless srv says the draft holds each one. */
+export async function keepDraftFiles(agentId: string, files: AttachmentRef[]): Promise<boolean> {
+    try {
+        const held = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, add_files: files })).files;
+        return files.every((file) => held?.some((h) => h.id === file.id));
+    } catch {
+        return false;
+    }
+}
+
+/** The files kept with the agent's draft, which holds them no more. */
+export async function takeDraftFiles(agentId: string): Promise<AttachmentRef[]> {
+    try {
+        return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, take_files: true })).files ?? [];
+    } catch {
+        return [];
     }
 }
 

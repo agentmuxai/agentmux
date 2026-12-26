@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn a_container_agent_is_given_the_gateway_and_a_token_and_neither_the_server_nor_the_key() {
-        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434"), ("ANTHROPIC_AUTH_TOKEN", "vault:entry-1"), ("ANTHROPIC_API_KEY", "vault:entry-2")])).unwrap();
+        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.64:11434"), ("ANTHROPIC_AUTH_TOKEN", "vault:entry-1"), ("ANTHROPIC_API_KEY", "vault:entry-2")])).unwrap();
         let who = Who { id: "ae-def".to_string(), slug: "ae-slug".to_string(), container: true };
         let mut spawn = account();
         apply_container(&mut spawn, &endpoint, "C:/shared/providers/claude-endpoint/lolly-0a1b2c3d", &who, Some("http://127.0.0.1:4000"));
@@ -385,7 +385,7 @@ mod tests {
         assert_eq!(crate::backend::model_gateway::token::grant_for(token).map(|g| (g.def_id, g.route)), Some(("ae-def".to_string(), "own".to_string())));
         assert_eq!((spawn["ANTHROPIC_API_KEY"].as_str(), spawn["CLAUDE_CODE_OAUTH_TOKEN"].as_str()), ("", ""));
         let everything = format!("{spawn:?}");
-        assert!(!everything.contains("192.0.2.68") && !everything.contains("PERSONS") && !everything.contains("vault:"), "the environment holds the server, the login or a key reference");
+        assert!(!everything.contains("192.0.2.64") && !everything.contains("PERSONS") && !everything.contains("vault:"), "the environment holds the server, the login or a key reference");
         assert_eq!(spawn["TZ"], "UTC");
         // What it asked for is srv's, as written.
         assert_eq!(crate::backend::model_gateway::own_endpoint::get("ae-def"), Some(endpoint));
@@ -394,12 +394,12 @@ mod tests {
 
     #[test]
     fn without_srvs_address_a_container_agent_is_started_with_no_login_at_all() {
-        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434")])).unwrap();
+        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.64:11434")])).unwrap();
         let who = Who { id: "ae-def-2".to_string(), slug: "ae-slug-2".to_string(), container: true };
         let mut spawn = account();
         apply_container(&mut spawn, &endpoint, "C:/x/claude-endpoint/a-0a1b2c3d", &who, None);
         assert_eq!((spawn["CLAUDE_CODE_OAUTH_TOKEN"].as_str(), spawn["ANTHROPIC_API_KEY"].as_str()), ("", ""));
-        assert!(!spawn.values().any(|v| v.contains("PERSONS") || v.contains("192.0.2.68")));
+        assert!(!spawn.values().any(|v| v.contains("PERSONS") || v.contains("192.0.2.64")));
         assert_eq!(crate::backend::model_gateway::own_endpoint::get("ae-def-2"), None);
     }
 
@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_lan_server_a_proxy_and_a_lookalike_are_endpoints() {
-        for url in ["http://192.0.2.68:11434", "https://proxy.example.com", "https://api.anthropic.com.evil.example", "http://api.anthropic.com"] {
+        for url in ["http://192.0.2.64:11434", "https://proxy.example.com", "https://api.anthropic.com.evil.example", "http://api.anthropic.com"] {
             let e = requested(&env(&[("ANTHROPIC_BASE_URL", url), ("ANTHROPIC_AUTH_TOKEN", "ollama")])).unwrap();
             assert_eq!(e.base_url, url);
             assert_eq!(e.auth_token.as_deref(), Some("ollama"));
@@ -422,11 +422,11 @@ mod tests {
 
     #[test]
     fn the_persons_sign_in_is_not_sent_to_a_custom_server() {
-        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434"), ("ANTHROPIC_AUTH_TOKEN", "ollama")])).unwrap();
+        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.64:11434"), ("ANTHROPIC_AUTH_TOKEN", "ollama")])).unwrap();
         let mut spawn = account();
         apply(&mut spawn, &endpoint, "C:/shared/providers/claude-endpoint/lolly", &none);
         assert_eq!(spawn["CLAUDE_CONFIG_DIR"], "C:/shared/providers/claude-endpoint/lolly");
-        assert_eq!(spawn["ANTHROPIC_BASE_URL"], "http://192.0.2.68:11434");
+        assert_eq!(spawn["ANTHROPIC_BASE_URL"], "http://192.0.2.64:11434");
         assert_eq!(spawn["ANTHROPIC_AUTH_TOKEN"], "ollama");
         assert_eq!(spawn["ANTHROPIC_API_KEY"], "", "the account's key is emptied");
         assert_eq!(spawn["CLAUDE_CODE_OAUTH_TOKEN"], "", "emptied, so a token in srv's own environment does not reach the child");
@@ -498,9 +498,9 @@ mod tests {
     fn a_name_in_any_case_is_the_same_setting_and_leaves_no_second_copy() {
         // An environment saved from My Agents keeps the spelling it was typed in, and a Windows
         // launch reads names without regard to case: the sign-in must stay home either way.
-        let own = env(&[("anthropic_base_url", "http://192.0.2.68:11434"), ("Anthropic_Auth_Token", "ollama")]);
+        let own = env(&[("anthropic_base_url", "http://192.0.2.64:11434"), ("Anthropic_Auth_Token", "ollama")]);
         let endpoint = requested(&own).unwrap();
-        assert_eq!((endpoint.base_url.as_str(), endpoint.auth_token.as_deref()), ("http://192.0.2.68:11434", Some("ollama")));
+        assert_eq!((endpoint.base_url.as_str(), endpoint.auth_token.as_deref()), ("http://192.0.2.64:11434", Some("ollama")));
         let mut spawn = account();
         spawn.extend(own);
         apply(&mut spawn, &endpoint, "/d", &none);
@@ -528,9 +528,9 @@ mod tests {
 
     #[test]
     fn two_spellings_that_disagree_never_leave_the_sign_in_going_to_anthropic_by_chance() {
-        let own = env(&[("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), ("anthropic_base_url", "http://192.0.2.68:11434")]);
+        let own = env(&[("ANTHROPIC_BASE_URL", "https://api.anthropic.com"), ("anthropic_base_url", "http://192.0.2.64:11434")]);
         for _ in 0..8 {
-            assert_eq!(requested(&own).unwrap().base_url, "http://192.0.2.68:11434");
+            assert_eq!(requested(&own).unwrap().base_url, "http://192.0.2.64:11434");
         }
     }
 
@@ -561,7 +561,7 @@ mod tests {
     fn the_private_config_directory_is_beside_the_shared_one_per_agent_and_server() {
         // Windows joins with a backslash; the layout is what matters.
         let dir = |shared: &str, slug: &str, url: &str| private_config_dir(shared, slug, url).replace(std::path::MAIN_SEPARATOR, "/");
-        let a = "http://192.0.2.68:11434";
+        let a = "http://192.0.2.64:11434";
         let key = address_key(a);
         assert_eq!(key.len(), 8);
         assert_eq!(dir("C:/h/shared/providers/claude", "lolly", a), format!("C:/h/shared/providers/claude-endpoint/lolly-{key}"));
@@ -573,13 +573,13 @@ mod tests {
     #[test]
     fn a_conversation_belongs_to_the_server_it_was_held_with() {
         let shared = "/h/shared/providers/claude";
-        let (a, b) = ("http://192.0.2.68:11434", "https://proxy.example.com");
+        let (a, b) = ("http://192.0.2.64:11434", "https://proxy.example.com");
         let dir = |slug: &str, url: &str| private_config_dir(shared, slug, url);
         assert_ne!(dir("lolly", a), dir("lolly", b), "another server, another directory");
         assert_eq!(dir("lolly", a), dir("lolly", a), "the same server, the same one, back from B as before");
-        assert_eq!(dir("lolly", a), dir("lolly", "HTTP://192.0.2.68:11434/"), "case and a trailing slash are not another server");
+        assert_eq!(dir("lolly", a), dir("lolly", "HTTP://192.0.2.64:11434/"), "case and a trailing slash are not another server");
         assert_ne!(dir("lolly", a), dir("brio", a), "two agents on one server keep their own");
-        assert_ne!(dir("lolly", "http://192.0.2.68:11434"), dir("lolly", "http://192.0.2.68:11435"), "a port is part of the address");
+        assert_ne!(dir("lolly", "http://192.0.2.64:11434"), dir("lolly", "http://192.0.2.64:11435"), "a port is part of the address");
     }
 
     /// The next launch resumes by looking the session up in the spawn's config directory
@@ -590,7 +590,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let shared = tmp.path().join("providers").join("claude");
         let shared = shared.to_string_lossy().into_owned();
-        let (a, b) = ("http://192.0.2.68:11434", "https://proxy.example.com");
+        let (a, b) = ("http://192.0.2.64:11434", "https://proxy.example.com");
         let work = "/work/lolly";
         let (dir_a, dir_b) = (private_config_dir(&shared, "lolly", a), private_config_dir(&shared, "lolly", b));
         let take = |dir: &str, sid: &str| {

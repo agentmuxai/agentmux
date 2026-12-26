@@ -40,7 +40,7 @@
 ///
 /// Ported from PR #403 (a5af, 2026-04-15) with rationale comments expanded.
 /// See `docs/specs/SPEC_MACOS_TEAROFF_STABILITY_2026_05_29.md` and
-/// `docs/analysis/REPORT_MACOS_TEAROFF_DRAG_CRASH_2026_05_29.md`.
+/// `REPORT_MACOS_TEAROFF_DRAG_CRASH_2026_05_29`.
 pub(crate) unsafe fn patch_nsapp_unrecognized_selector() {
     use std::ffi::{c_char, c_void};
 

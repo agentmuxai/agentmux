@@ -806,7 +806,22 @@ pub(super) async fn announce_start(
     body: String,
     quote: &str,
 ) -> Result<bool, SpawnError> {
-    use crate::sagas::agent_notice::{self, Go, Kind, Notice, Outcome, Waiver};
+    announce_card(crate::sagas::agent_notice::Kind::Spawn, state, leader, user_instruction, route_asked, headline, body, quote).await
+}
+
+/// `announce_start`, saying what kind of card it is: an import starts nothing, and its card must not say it does.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn announce_card(
+    kind: crate::sagas::agent_notice::Kind,
+    state: &AppState,
+    leader: &Leader,
+    user_instruction: &str,
+    route_asked: bool,
+    headline: String,
+    body: String,
+    quote: &str,
+) -> Result<bool, SpawnError> {
+    use crate::sagas::agent_notice::{self, Go, Notice, Outcome, Waiver};
     let provenance = blockcontroller::get_controller(&leader.block_id).and_then(|c| c.turn_provenance());
     let gate = crate::sagas::self_quit::gate(provenance.as_ref(), user_instruction);
     let waived = if gate.is_ok() && !route_asked {
@@ -817,7 +832,7 @@ pub(super) async fn announce_start(
         None
     };
     let notice = Notice {
-        kind: Kind::Spawn,
+        kind,
         block_id: leader.block_id.clone(),
         agent_id: leader.def.id.clone(),
         agent: leader.def.name.clone(),

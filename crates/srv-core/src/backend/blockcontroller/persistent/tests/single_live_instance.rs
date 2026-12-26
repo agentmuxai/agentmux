@@ -249,13 +249,13 @@ async fn an_agent_handed_to_another_computer_is_not_started_until_it_is_brought_
         PersistentSubprocessController::new("tab".to_string(), format!("block-{}", uuid::Uuid::new_v4()), None, None, Some(mstore.clone()), None)
             .with_agent_lease_store(Some(Arc::clone(&f.registry)), Arc::from("this-srv")),
     );
-    let mark = crate::registry::Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    let mark = crate::registry::Handover { state: "handed_over".into(), to: "Stockroom".into(), at_ms: 1, manifest_hash: String::new() };
     mstore.agent_handover_set(&f.uid, Some(&mark)).unwrap();
 
     let early = ctrl.check_admission(&f.uid, "Wanderer").await.unwrap_err();
-    assert!(early.contains("Starpower") && early.contains("bring_back"), "{early}");
+    assert!(early.contains("Stockroom") && early.contains("bring_back"), "{early}");
     let spawn = ctrl.send_message(MSG.to_string(), config(Some(&f.uid))).unwrap_err();
-    assert!(spawn.contains("Starpower"), "{spawn}");
+    assert!(spawn.contains("Stockroom"), "{spawn}");
     assert!(ctrl.inner.lock().unwrap().current_pid.is_none(), "no process may be spawned");
 
     let moved = crate::registry::Handover { state: "moved".into(), ..mark.clone() };

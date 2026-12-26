@@ -8,7 +8,7 @@ use super::*;
 /// An agent's WAN keypair and the recipient a sender builds from its checked offer.
 fn agent(seed: u8, name: &str) -> (Recipient, [u8; 32], [u8; 32]) {
     let (public, private) = generate_wan_keypair([seed; 32]);
-    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "stockroom", 1_792_000_000).unwrap();
     let offer = jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
     (jekt_seal::check_offer(&offer, &record, name).unwrap(), public, private)
 }

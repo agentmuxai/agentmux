@@ -132,18 +132,18 @@ mod tests {
     #[test]
     fn a_pass_reports_what_the_peer_did_not_apply_and_names_only_the_new_ones_for_the_log() {
         let status = Status::default();
-        let first = status.synced("charlie", 1_000, 2, skipped(&[("a", "machine_scope")]));
+        let first = status.synced("chamber", 1_000, 2, skipped(&[("a", "machine_scope")]));
         assert_eq!(first, [("a".to_string(), "machine_scope".to_string())]);
-        let again = status.synced("charlie", 2_000, 0, skipped(&[("a", "machine_scope"), ("b", "protected")]));
+        let again = status.synced("chamber", 2_000, 0, skipped(&[("a", "machine_scope"), ("b", "protected")]));
         assert_eq!(again, [("b".to_string(), "protected".to_string())], "a is not news");
 
         let snap = status.snapshot();
-        assert_eq!(snap["peers"]["charlie"]["sent"], 2);
-        assert_eq!(snap["peers"]["charlie"]["synced_at"], 2_000);
-        assert_eq!(snap["peers"]["charlie"]["not_applied"]["b"], "protected");
+        assert_eq!(snap["peers"]["chamber"]["sent"], 2);
+        assert_eq!(snap["peers"]["chamber"]["synced_at"], 2_000);
+        assert_eq!(snap["peers"]["chamber"]["not_applied"]["b"], "protected");
 
-        status.synced("charlie", 3_000, 1, BTreeMap::new());
-        assert_eq!(status.snapshot()["peers"]["charlie"]["not_applied"], json!({}), "it applied after all");
+        status.synced("chamber", 3_000, 1, BTreeMap::new());
+        assert_eq!(status.snapshot()["peers"]["chamber"]["not_applied"], json!({}), "it applied after all");
     }
 
     #[test]
@@ -155,22 +155,22 @@ mod tests {
         assert_eq!(snap["peers"]["old-build"]["error"], "list: peer_cannot_do_remote_ops");
         assert_eq!(snap["peers"]["old-build"]["synced_at"], Value::Null);
 
-        status.synced("charlie", 1, 0, BTreeMap::new());
-        status.keep_only(&["charlie"]);
+        status.synced("chamber", 1, 0, BTreeMap::new());
+        status.keep_only(&["chamber"]);
         assert!(status.snapshot()["peers"].get("old-build").is_none());
-        assert!(status.snapshot()["peers"].get("charlie").is_some());
+        assert!(status.snapshot()["peers"].get("chamber").is_some());
     }
 
     #[test]
     fn a_write_hears_only_of_the_peers_that_are_not_in_step() {
         let status = Status::default();
         assert_eq!(status.not_in_step(), json!({}), "nobody known: nothing to say");
-        status.synced("charlie", 1, 3, BTreeMap::new());
-        status.synced("area54", 1, 0, skipped(&[("e1", "name_taken")]));
+        status.synced("chamber", 1, 3, BTreeMap::new());
+        status.synced("atrium", 1, 0, skipped(&[("e1", "name_taken")]));
         status.failed("gamer", "list: timed out");
         let out = status.not_in_step();
-        assert!(out.get("charlie").is_none(), "charlie took everything");
-        assert_eq!(out["area54"]["not_applied"]["e1"], "name_taken");
+        assert!(out.get("chamber").is_none(), "chamber took everything");
+        assert_eq!(out["atrium"]["not_applied"]["e1"], "name_taken");
         assert_eq!(out["gamer"]["error"], "list: timed out");
     }
 
@@ -178,7 +178,7 @@ mod tests {
     fn replaced_entries_are_listed_newest_first_and_the_oldest_drop_off() {
         let status = Status::default();
         for n in 0..(MAX_ADOPTED + 3) {
-            status.adopted(&format!("e{n}"), "Rules", "loap@narko", n as i64);
+            status.adopted(&format!("e{n}"), "Rules", "loap@niche", n as i64);
         }
         let snap = status.snapshot();
         let list = snap["replaced_here"].as_array().unwrap();

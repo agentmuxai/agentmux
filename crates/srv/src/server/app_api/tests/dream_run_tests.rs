@@ -706,6 +706,26 @@ async fn a_queued_pass_for_work_still_open_is_sent() {
 }
 
 #[tokio::test]
+async fn every_waiting_pass_for_marked_work_is_held_in_one_go_not_each_at_its_turn() {
+    let _records = open_records();
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    let scope = serde_json::to_string(&scoped_scope(false)).unwrap();
+    let ids = [AGENT, "agent-dream-next"].map(|agent| {
+        add_agent(&state, agent, &tmp.path().join(agent));
+        queue_dream_scoped(&state, agent, trigger::PERSON, &scope, NOW).unwrap()
+    });
+    let states = || ids.each_ref().map(|id| state.id_store.dream_get(id).unwrap().unwrap().state);
+
+    hold_marked_move_in(&state, NOW);
+    assert_eq!(states(), ["queued", "queued"], "open work waits its turn");
+
+    write_map(vec![marked_domain("d-1", true, false, true)]);
+    hold_marked_move_in(&state, NOW);
+    assert_eq!(states(), ["held", "held"], "the second one does not wait for the first one's turn");
+}
+
+#[tokio::test]
 async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
     let state = crate::server::tests::test_state();
     let scope = scoped_scope(false);

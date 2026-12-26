@@ -393,7 +393,7 @@ describe("focusManager", () => {
 
     // SPEC_FOCUS_FOLLOWS_SELECTION_2026_10_08.md R1: one reconciler behind
     // every "the selection changed without the user placing the caret" path.
-    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.3: a warm tab is shown
+    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.3: a warm tab is shown
     // from the switch intent, before the backend commits it as the active tab.
     describe("focusShownTab", () => {
         it("puts the caret in the shown tab's own selected pane, not the committed tab's", () => {

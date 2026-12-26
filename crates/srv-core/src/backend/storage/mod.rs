@@ -113,6 +113,7 @@ pub mod builtin_seeds;
 pub mod skill_app;
 pub mod agent_cli_source;
 pub mod agent_intro;
+pub mod supervisor_initiatives;
 pub mod supervisor_log;
 pub mod jekt_dedup;
 pub mod jekt_outbox;

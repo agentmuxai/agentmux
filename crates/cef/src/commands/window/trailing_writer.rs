@@ -9,7 +9,7 @@
 // to see whether a newer report had superseded it. During a window drag the
 // position reports arrive at ~20 Hz from the WinEvent hook on the CEF UI
 // thread, so that was ~20 thread spawns a second on the thread that is also
-// sizing the window (docs/analysis/ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md
+// sizing the window (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06
 // §3.4). Here each writer keeps the latest job per key on one worker and runs
 // it once `delay` has passed with no newer job for that key: the same
 // last-value-wins behaviour, one thread per writer, and jobs for a key can no

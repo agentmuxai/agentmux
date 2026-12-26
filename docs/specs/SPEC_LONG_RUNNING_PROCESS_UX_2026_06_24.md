@@ -167,5 +167,5 @@ Also verify clean exits still work:
 
 - `SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md` — failure banner (§4–§6)
 - `SPEC_AGENT_ERROR_FRAMEWORK_2026_06_20.md` — AgentFailure classification
-- `docs/analysis/agent-pane-document-reducer-2026-05-03.md` — reducer design
+- `agent-pane-document-reducer-2026-05-03` — reducer design
 - `RETRO_REPLACECHILD_CRASH_2026-06-06.md` — why SessionEnd is deferred to microtask

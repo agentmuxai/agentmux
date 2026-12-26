@@ -426,15 +426,15 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Every dream of `memory_kind` asked by a name starting with `prefix` that was created at or after `since_ms` or is in one
-    /// of `states`, newest first. No page limit: an old one still open must not be pushed out by newer dreams.
+    /// Every dream of `memory_kind` asked by a name starting with `prefix` that was created or ended at or after `since_ms` or is
+    /// in one of `states`, newest first. No page limit: an old one still open must not be pushed out by newer dreams.
     pub fn dream_asked(&self, memory_kind: &str, prefix: &str, since_ms: i64, states: &[&str]) -> Result<Vec<Dream>, StoreError> {
         use rusqlite::types::Value;
         let marks = (0..states.len()).map(|i| format!("?{}", i + 4)).collect::<Vec<_>>().join(",");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {DREAM_COLS} FROM db_dreams
-             WHERE memory_kind = ?1 AND substr(requested_by, 1, length(?2)) = ?2 AND (created_at_ms >= ?3 OR state IN ({marks}))
+             WHERE memory_kind = ?1 AND substr(requested_by, 1, length(?2)) = ?2 AND (created_at_ms >= ?3 OR ended_at_ms >= ?3 OR state IN ({marks}))
              ORDER BY created_at_ms DESC, id DESC"
         ))?;
         let mut args = vec![Value::from(memory_kind.to_string()), Value::from(prefix.to_string()), Value::from(since_ms)];
@@ -472,8 +472,9 @@ impl Store {
 
     /// Move a dream from `from` to `to` in one conditional update, so two callers that both saw it queued cannot both start
     /// it. `Ok(false)` when it was no longer in `from`, or the move is not one `state::can_move` allows. `detail` is the
-    /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` stamps `ended_at_ms`,
-    /// a move into it `started_at_ms`, and a decision (applied, rejected, reverted) `decided_at_ms` and `decided_by`.
+    /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` or `checking`, or from
+    /// `queued` to `held`, stamps `ended_at_ms`, a move into `running` `started_at_ms`, and a decision (applied, rejected,
+    /// reverted) `decided_at_ms` and `decided_by`.
     /// The `APPLYING` mark stays on a dream moved to `ready`; every other move replaces the hold reason.
     pub fn dream_move(
         &self,
@@ -495,7 +496,7 @@ impl Store {
             "UPDATE db_dreams SET state = ?3, error = ?5,
                  hold_reason = CASE WHEN ?3 = 'ready' AND hold_reason = ?9 THEN hold_reason ELSE ?4 END,
                  started_at_ms = CASE WHEN ?3 = 'running' THEN ?8 ELSE started_at_ms END,
-                 ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') THEN ?8 ELSE ended_at_ms END,
+                 ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') OR (?2 = 'queued' AND ?3 = 'held') THEN ?8 ELSE ended_at_ms END,
                  decided_at_ms = CASE WHEN ?6 THEN ?8 ELSE decided_at_ms END,
                  decided_by = CASE WHEN ?6 THEN ?7 ELSE decided_by END
              WHERE id = ?1 AND state = ?2",

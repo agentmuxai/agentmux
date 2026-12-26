@@ -290,6 +290,7 @@ pub mod upgrade_request;
 pub mod storage;
 pub mod subagent_watcher;
 pub mod supervisor;
+pub mod turn_failed;
 pub mod user_stop;
 pub mod viewer;
 pub mod text_encoding;

@@ -131,7 +131,7 @@ function registerPaneActionKeys() {
         openPaneModal(
             blockId,
             ReplacePaneConfirm,
-            { onConfirm: () => replaceBlock(blockId, { meta: { view: "shortcuts" } }, true) },
+            { blockId, onConfirm: () => replaceBlock(blockId, { meta: { view: "shortcuts" } }, true) },
             { source: REPLACE_PANE_SOURCE, waits: false, operatorOnly: false }
         );
         return true;

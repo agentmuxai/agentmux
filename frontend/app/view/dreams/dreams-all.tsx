@@ -92,6 +92,8 @@ export type DreamAllState = ReturnType<typeof createDreamAll>;
 
 /** Who takes the passes and what they can cost: one thought when a connected assistant takes them with no limit. */
 export function runnerLines(plan: DreamAllPlan): string[] {
+    // With none of the passes able to run, there is no one to name and no cost to say.
+    if (plan.no_assistant >= plan.will_dream) return [];
     const cost = plan.max_cost_usd === null ? null : dollars(plan.max_cost_usd);
     if (plan.assistant_takes && plan.assistant_passes_max === null) {
         if (cost === null) return [t("memory.dreams.all.assistantNoLimit")];
@@ -127,6 +129,11 @@ export function DreamAllPlanPanel(props: { plan: DreamAllPlan }): JSX.Element {
                 <Show when={props.plan.likely_reach !== null}>
                     <p class="dreams-control-note">
                         {t("memory.dreams.all.reach", { count: props.plan.likely_reach ?? 0 })}
+                    </p>
+                </Show>
+                <Show when={props.plan.no_assistant > 0}>
+                    <p class="dreams-control-note">
+                        {t("memory.dreams.all.noAssistant", { count: props.plan.no_assistant })}
                     </p>
                 </Show>
                 <For each={runnerLines(props.plan)}>{(line) => <p class="dreams-control-note">{line}</p>}</For>

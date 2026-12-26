@@ -305,17 +305,38 @@ pub fn with_state_after_compaction(mstore: &Store, block_id: &str, message: Stri
     if !(crate::ambient::digest::is_hidden_reinjection_text(&message) && message.contains(COMPACTION_CLAUSE)) {
         return message;
     }
-    match latest_state_for_block(mstore, block_id) {
+    let mut message = match latest_state_for_block(mstore, block_id) {
         Some(state) => append_state_to_reinjection(message, &state),
         None => message,
+    };
+    // The record of them is not in the conversation, so the compaction lost none: it is told what they are again.
+    if let Some(section) = initiatives_section(mstore, block_id) {
+        message = append_section_to_reinjection(message, &section);
     }
+    message
+}
+
+/// The agent's active initiatives, one line each, under their heading.
+fn initiatives_section(mstore: &Store, block_id: &str) -> Option<String> {
+    use crate::backend::supervisor::initiative;
+    let block = mstore.get::<Block>(block_id).ok().flatten()?;
+    let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    if agent_id.is_empty() {
+        return None;
+    }
+    let lines = initiative::standing_lines(&initiative::list(mstore, &agent_id), agentmux_common::time::now_ms_u64())?;
+    Some(format!("# Your initiatives\n{}\n", defuse_delimiters(&lines)))
 }
 
 /// The agent's running summary as the section a compaction delivery carries
 /// last — the `SessionStart` hook's (`memory_delivery`), formatted exactly as
 /// the hidden reinjection's. `None` when the agent has no summary yet.
 pub fn running_summary_section(mstore: &Store, block_id: &str) -> Option<String> {
-    latest_state_for_block(mstore, block_id).map(|state| summary_section(&state))
+    let summary = latest_state_for_block(mstore, block_id).map(|state| summary_section(&state));
+    match (summary, initiatives_section(mstore, block_id)) {
+        (Some(summary), Some(initiatives)) => Some(format!("{summary}\n{initiatives}")),
+        (summary, initiatives) => summary.or(initiatives),
+    }
 }
 
 fn latest_state_for_block(mstore: &Store, block_id: &str) -> Option<StateVersion> {
@@ -343,6 +364,11 @@ fn summary_section(state: &StateVersion) -> String {
 /// Inserts the summary as the reinjection's last section: before the
 /// catch-up block of a catch-up turn's message, so the instruction stays last.
 fn append_state_to_reinjection(message: String, state: &StateVersion) -> String {
+    append_section_to_reinjection(message, &summary_section(state))
+}
+
+/// `section` as one more section of the reinjection, before a catch-up block; a message with neither mark is left alone.
+fn append_section_to_reinjection(message: String, section: &str) -> String {
     const CLOSE: &str = "</system-reminder>";
     let catch_up = format!("\n{}", crate::backend::memory::delivery::CATCH_UP_SIGNATURE);
     let Some(at) = message.rfind(&catch_up).map(|i| i + 1).or_else(|| message.rfind(CLOSE)) else {
@@ -350,7 +376,7 @@ fn append_state_to_reinjection(message: String, state: &StateVersion) -> String 
     };
     let before = &message[..at];
     let separator = if before.ends_with('\n') { "" } else { "\n" };
-    format!("{before}{separator}{}{}", summary_section(state), &message[at..])
+    format!("{before}{separator}{section}{}", &message[at..])
 }
 
 /// Called when a turn ends successfully. Returns at once; any update runs in
@@ -720,6 +746,22 @@ mod tests {
         assert!(personal < summary && summary < block, "{out}");
         assert!(out.ends_with("</system-reminder>\n"));
         assert_eq!(out.matches("</system-reminder>").count(), 1);
+    }
+
+    #[test]
+    fn a_compaction_is_followed_by_the_active_initiatives_one_line_each() {
+        use crate::backend::supervisor::control::{Rank, SetBy};
+        use crate::backend::supervisor::initiative::{self, Change};
+        let mstore = Store::open_in_memory().unwrap();
+        let mut block = Block { oid: "pane-aims".to_string(), meta: meta(&[("agentId", "def-aims")]), ..Default::default() };
+        mstore.insert(&mut block).unwrap();
+        let change = Change { name: Some("Nightly build".to_string()), aim: Some("It stays green.".to_string()), ..Change::default() };
+        initiative::add(&mstore, "def-aims", SetBy { rank: Rank::Own, by: "a".to_string(), at_ms: 1 }, change).unwrap();
+        let line = "# Your initiatives\nThe lasting aims you keep to:\n- set by you: \"Nightly build\": \"It stays green.\"";
+        let out = with_state_after_compaction(&mstore, "pane-aims", reinjection(COMPACTION_CLAUSE));
+        assert!(out.contains(line), "{out}");
+        assert_eq!(out.matches("</system-reminder>").count(), 1);
+        assert!(running_summary_section(&mstore, "pane-aims").is_some_and(|section| section.contains(line)));
     }
 
     #[test]

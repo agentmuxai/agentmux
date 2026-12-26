@@ -24,7 +24,7 @@
 //! The frontend's swarm panel surfaces the confidence level so users know
 //! when tracking may miss escaped descendants.
 //!
-//! See `docs/analysis/agent-spawned-process-tracking-2026-10-07.md`.
+//! See `agent-spawned-process-tracking-2026-10-07`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

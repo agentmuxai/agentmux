@@ -135,7 +135,7 @@ impl Supervisor {
         self.write_row(block_id, row, verdict.is_some());
     }
 
-    fn row(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision, judged: bool, outcome: &str) -> SupervisorLogRow {
+    pub(super) fn row(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision, judged: bool, outcome: &str) -> SupervisorLogRow {
         let note = if judged {
             self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
         } else {
@@ -169,7 +169,7 @@ impl Supervisor {
     }
 
     /// One line a decision, so a read of the log answers "is the Supervisor working" without the database.
-    fn write_row(&self, block_id: &str, mut row: SupervisorLogRow, judged: bool) {
+    pub(super) fn write_row(&self, block_id: &str, mut row: SupervisorLogRow, judged: bool) {
         let (ms, account_id) = if judged {
             self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or_else(Default::default, |n| (n.ms, n.account_id.clone()))
         } else {

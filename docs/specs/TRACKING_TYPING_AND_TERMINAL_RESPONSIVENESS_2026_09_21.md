@@ -140,12 +140,12 @@ Nothing is deleted. Nothing below needed a status change beyond one file (§3.3)
 ### Superseded — banner + `Superseded-by:` added alongside this file
 | Doc | What's dead |
 |---|---|
-| [`docs/analysis/ANALYSIS_TYPING_PERF_OPEN_TRACKING_2026_05_29.md`](../analysis/ANALYSIS_TYPING_PERF_OPEN_TRACKING_2026_05_29.md) | entirely — it was the 05-29 snapshot of what was open; this file is now that snapshot, kept current |
+| `ANALYSIS_TYPING_PERF_OPEN_TRACKING_2026_05_29.md` | entirely — it was the 05-29 snapshot of what was open; this file is now that snapshot, kept current |
 
 ### History — accurate for their date, not current
-[`docs/analysis/agent-pane-typing-lag-2026-04-12.md`](../analysis/agent-pane-typing-lag-2026-04-12.md) (the original controlled-textarea root cause, v0.33.91) ·
-[`docs/analysis/agent-typing-lag-trace-2026-04-12.md`](../analysis/agent-typing-lag-trace-2026-04-12.md) (DevTools trace analysis, v0.33.105) ·
-[`docs/analysis/agent-pane-extreme-smoothness-2026-04-12.md`](../analysis/agent-pane-extreme-smoothness-2026-04-12.md) (the "5 fixes" bundle behind #334 — its node-cap/content-visibility approach to bounding DOM size was superseded in spirit by real virtualization, #782, though the CSS containment/`content-visibility` pieces are still present in `_document.scss`)
+`agent-pane-typing-lag-2026-04-12.md` (the original controlled-textarea root cause, v0.33.91) ·
+`agent-typing-lag-trace-2026-04-12.md` (DevTools trace analysis, v0.33.105) ·
+`agent-pane-extreme-smoothness-2026-04-12.md` (the "5 fixes" bundle behind #334 — its node-cap/content-visibility approach to bounding DOM size was superseded in spirit by real virtualization, #782, though the CSS containment/`content-visibility` pieces are still present in `_document.scss`)
 
 ### Not in scope despite similar symptoms
 `ANALYSIS_TEAR_OFF_PERF_2026_06_13.md` and

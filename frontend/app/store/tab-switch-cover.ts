@@ -6,7 +6,7 @@
  * from the click's own task until the destination tab has settled (task #49750).
  *
  * Why a cover at all: a window-tab switch is several frames of work — the pill, the swap, each pane's content
- * arriving (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §1). The person who clicked already
+ * arriving (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §1). The person who clicked already
  * chose, so the answer to the click is a black cover with the mark in the very next frame, the switch finishes
  * behind it, and the cover fades out when the tab underneath has settled — so nothing is seen mid-swap and
  * nothing jumps after the reveal. It is the operator's own ask (2026-12-09): an instant black cover with the

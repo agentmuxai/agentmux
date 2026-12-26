@@ -120,14 +120,14 @@ describe("groupRowsByLead", () => {
 /** An agent of another instance, in a section, with the seat it reports. */
 const remoteRow = (name: string, s?: SeatSummary): RemoteRow =>
     ({
-        section: { key: "lan:area54#1/stable" },
+        section: { key: "lan:atrium#1/stable" },
         agent: { name, block_id: "", ...(s ? { seat: s } : {}) },
     }) as RemoteRow;
 
 describe("remote agents with a seat", () => {
     it("are grouped by their lead's name within their own section", () => {
         const info = new Map<string, SeatRowInfo>([
-            ["manoz", remoteSeatInfo(remoteRow("Manoz", seat("worker", ["uid-on-area54", "AgentX"])))],
+            ["manoz", remoteSeatInfo(remoteRow("Manoz", seat("worker", ["uid-on-atrium", "AgentX"])))],
             ["agentx", remoteSeatInfo(remoteRow("AgentX", seat("leader")))],
             ["bare", remoteSeatInfo(remoteRow("Bare"))],
             ["mine", local("uid-mine", seat("leader"))],

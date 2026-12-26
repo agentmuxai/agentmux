@@ -378,7 +378,7 @@ mod runtime_pick {
         assert_eq!(status, StatusCode::OK, "{body}");
 
         let served = agent(&state, "Served");
-        pane_of(&state, &served, json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434", "ANTHROPIC_MODEL": "flint:40b-a2b" } })).await;
+        pane_of(&state, &served, json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434", "ANTHROPIC_MODEL": "flint:40b-a2b" } })).await;
         let (status, body) = update_call(&state, Some(&me), json!({ "agent": served.slug, "model": "sonnet" })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert!(body["error"].as_str().unwrap().contains("env_set"), "{body}");
@@ -431,12 +431,12 @@ mod runtime_pick {
             .agent_content_set(&crate::backend::storage::store::AgentContent {
                 agent_id: in_env.id.clone(),
                 content_type: crate::backend::agent_env::CONTENT_TYPE.to_string(),
-                content: "ANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_MODEL=flint:40b-a2b\n".to_string(),
+                content: "ANTHROPIC_BASE_URL=http://192.0.2.64:11434\nANTHROPIC_MODEL=flint:40b-a2b\n".to_string(),
                 updated_at: 1,
             })
             .unwrap();
         let mut structured = test_agent_def(&uuid::Uuid::new_v4().to_string(), "UrlServed", "claude", "host", 1, "");
-        structured.model_vendor_base_url = "http://192.0.2.68:11434".to_string();
+        structured.model_vendor_base_url = "http://192.0.2.64:11434".to_string();
         state.mstore.agent_def_insert(&mut structured).unwrap();
         for target in [&in_env, &structured] {
             let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "model": "sonnet" })).await;
