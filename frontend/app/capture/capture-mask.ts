@@ -47,6 +47,18 @@ const AGENT_HIDDEN_SELECTOR = "[data-agent-hidden]";
 
 export const PRIVATE_SELECTOR = [...PRIVATE_PANELS.map((p) => p.selector), AGENT_HIDDEN_SELECTOR].join(", ");
 
+/** Whether `el` is the command palette while it is closed: kept in the page with its full box, and drawing nothing.
+ *  Anything less certain, a fade still on screen or a child made visible again, is blacked out. */
+function closedPalette(el: Element): boolean {
+    if (!el.matches(".command-palette-container") || !el.closest(".modal-root[data-closed]")) return false;
+    return [el, ...el.querySelectorAll("*")].every((e) => getComputedStyle(e).visibility === "hidden");
+}
+
+/** Each element of the private panels that draws something. */
+export function drawnPanels(root: ParentNode): Element[] {
+    return [...root.querySelectorAll(PRIVATE_SELECTOR)].filter((el) => !closedPalette(el));
+}
+
 /** The views whose whole pane is blacked out. */
 const BLACKED_OUT_VIEWS = new Set(["vault", "audit", "memory"]);
 
