@@ -41,12 +41,14 @@ export function noCostStep(graph: DroneGraph | undefined, agents: readonly Agent
         const who = kind === "message" ? node.data.to : kind === "spawn" ? node.data.leader : undefined;
         if (typeof who !== "string") continue;
         const agent = agentNamed(agents, who);
-        // An agent with no provider of its own is assumed to report a cost, as srv assumes of a provider it doesn't know.
-        const provider = resolveProviderAlias((agent?.provider ?? "").trim());
-        if (!agent || !provider || provider === "claude") continue;
+        // srv takes a provider it doesn't know to report a cost, so no line for one. An agent whose provider comes only
+        // from its memory bundle gets no line here either: srv still holds it to the rule.
+        const id = resolveProviderAlias((agent?.provider ?? "").trim());
+        const provider = id ? getProvider(id) : undefined;
+        if (!agent || !provider || id === "claude") continue;
         return {
             agent: agent.name,
-            provider: getProvider(provider)?.displayName ?? provider,
+            provider: provider.displayName,
             timeoutLimitsIt: nodes.length === 2 && node.id === "act",
         };
     }

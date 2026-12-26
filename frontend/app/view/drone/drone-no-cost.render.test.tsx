@@ -11,6 +11,7 @@ const agents = [
     { id: "u-codex", slug: "coda", name: "Coda", provider: "codex" },
     { id: "u-claude", slug: "cleo", name: "Cleo", provider: "claude-code" },
     { id: "u-blank", slug: "blank", name: "Blank", provider: "" },
+    { id: "u-new", slug: "newt", name: "Newt", provider: "made-up-cli" },
 ];
 
 vi.mock("@/app/view/agent/use-agent-list", () => ({ useAgentList: () => [() => agents, () => null] }));
@@ -39,6 +40,7 @@ describe("a step on a provider that reports no cost", () => {
     it("is not one on Claude, on an unknown provider, on no known agent, or a step that starts none", () => {
         expect(named(oneStep("cleo"))).toBeNull();
         expect(named(oneStep("blank"))).toBeNull();
+        expect(named(oneStep("newt"))).toBeNull();
         expect(named(oneStep("nobody"))).toBeNull();
         expect(named(graph(node("act", { kind: "task", target: "coda" })))).toBeNull();
         expect(named(graph(node("act", { kind: "agent", task: "x" })))).toBeNull();
