@@ -10,18 +10,17 @@ use std::sync::OnceLock;
 
 use crate::backend::obj::MetaMapType;
 
-type Restore = Box<dyn Fn(&MetaMapType) + Send + Sync>;
+type Restore = Box<dyn Fn(&MetaMapType) -> Result<(), String> + Send + Sync>;
 
 static RESTORE: OnceLock<Restore> = OnceLock::new();
 
 /// Set once, at srv's boot. The first call wins.
-pub fn install(restore: impl Fn(&MetaMapType) + Send + Sync + 'static) {
+pub fn install(restore: impl Fn(&MetaMapType) -> Result<(), String> + Send + Sync + 'static) {
     let _ = RESTORE.set(Box::new(restore));
 }
 
-/// Called before a controller starts the agent of a pane with `meta`. Nothing where none is installed.
-pub fn before_a_start(meta: &MetaMapType) {
-    if let Some(restore) = RESTORE.get() {
-        restore(meta);
-    }
+/// Called before a controller starts the agent of a pane with `meta`. Nothing where none is installed. `Err` says why
+/// what was gone could not be written.
+pub fn before_a_start(meta: &MetaMapType) -> Result<(), String> {
+    RESTORE.get().map_or(Ok(()), |restore| restore(meta))
 }

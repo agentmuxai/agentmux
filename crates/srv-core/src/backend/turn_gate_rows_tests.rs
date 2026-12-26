@@ -151,6 +151,7 @@ fn a_container_turn_that_names_its_own_settings_gets_the_gate_in_them() {
         let settings: serde_json::Value = serde_json::from_str(&out[4]).unwrap();
         assert_eq!((&settings["disableAllHooks"], &settings["model"]), (&serde_json::json!(false), &serde_json::json!("m")));
         assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([{ "matcher": "x", "hooks": [] }, hook_entry_for(true)]), "theirs stay, the gate's is added");
+        assert_eq!(settings["env"]["CLAUDE_CODE_SIMPLE"], serde_json::json!("0"), "what drops the hook is said to be off");
         assert_eq!(with_hook_flag_if(true, &meta, out.clone()), out, "once");
         assert_eq!(with_hook_flag_if(false, &meta, own.clone()), own, "shadow and off leave the command line alone");
     }

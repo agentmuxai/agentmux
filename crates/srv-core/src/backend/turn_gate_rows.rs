@@ -235,7 +235,7 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, a
         return with_gate_inline(args);
     }
     let Some((work_dir, ours)) = super::claude_project_settings::own_folder_gate_path(meta) else { return args };
-    if let Err(e) = super::mcp_config_file::write_relocated(&ours, &with_gate(serde_json::json!({})).to_string()) {
+    if let Err(e) = super::mcp_config_file::write_relocated(&ours, &gate_settings()) {
         tracing::warn!(path = %ours.display(), error = %e, "could not write the turn gate's settings: given on the command line in place of the agent's own");
         return with_gate_inline(args);
     }
@@ -249,7 +249,7 @@ fn with_gate(mut settings: serde_json::Value) -> serde_json::Value {
     let entry = hook_entry_for(true);
     if let Some(map) = settings.as_object_mut() {
         // Its own files may turn every hook off; what the command line says is read above them.
-        map.insert("disableAllHooks".to_string(), json!(false));
+        super::claude_project_settings::keep_hooks_on(map);
         let hooks = map.entry("hooks").or_insert_with(|| json!({}));
         if !hooks.is_object() {
             *hooks = json!({});
@@ -267,6 +267,11 @@ fn with_gate(mut settings: serde_json::Value) -> serde_json::Value {
         }
     }
     settings
+}
+
+/// The text of the settings that hold the gate alone, as a host agent in AgentMux's own folder is given them.
+pub(crate) fn gate_settings() -> String {
+    with_gate(serde_json::json!({})).to_string()
 }
 
 /// `args` with the gate in what they name by `--settings`, or with the gate's settings alone when they name none, or one that

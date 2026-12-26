@@ -13,7 +13,8 @@
 //! The turn gate is a hook, and `disableAllHooks` turns every hook off. Claude reads `--settings` above a project's
 //! files and the user's, so while the gate enforces, the settings given this way say `false` ([`gate_kept`]), and a turn
 //! of an agent whose own `--settings` can't be merged is not started ([`turn_refusal`]). A host agent in AgentMux's own folder
-//! is given them too ([`own_folder_gate_path`]).
+//! is given them too ([`own_folder_gate_path`]). So does a turn that would run without the gate: a flag or a variable that
+//! drops its hook ([`FLAGS_WITHOUT_HOOKS`], [`VARS_WITHOUT_HOOKS`]), or kept settings that are gone and can't be written again.
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -38,6 +39,12 @@ const MERGED_PREFIX: &str = "claude-settings-merged-";
 const PROJECT_SETTINGS: &str = ".claude/settings.json";
 /// The key that switches every hook off, the turn gate's among them.
 const HOOKS_OFF: &str = "disableAllHooks";
+/// What drops the gate's hook, or runs something else in its place, though `--settings` gives it: found by running
+/// Claude Code 2.1.354 with each. A turn of an agent whose flags have one is not started while the gate enforces.
+const FLAGS_WITHOUT_HOOKS: [&str; 2] = ["--bare", "--safe-mode"];
+/// The variables that do the same, each with the value that keeps it off. A turn of an agent that sets one is not started,
+/// and the settings given to every turn say each is off ([`keep_hooks_on`]), which is read above the user's own files.
+const VARS_WITHOUT_HOOKS: [(&str, &str); 3] = [("CLAUDE_CODE_SIMPLE", "0"), ("CLAUDE_CODE_SAFE_MODE", "0"), ("CLAUDE_CODE_SHELL_PREFIX", "")];
 /// How long a merged file is kept after it was last written; each use writes it again.
 const MERGED_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -138,6 +145,20 @@ fn is_merged_file(value: &str, ours: &Path) -> bool {
     value.parent() == ours.parent() && value.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(MERGED_PREFIX))
 }
 
+/// Says in `settings` that hooks stay on: not switched off, and none of [`VARS_WITHOUT_HOOKS`] set.
+pub(crate) fn keep_hooks_on(settings: &mut serde_json::Map<String, Value>) {
+    settings.insert(HOOKS_OFF.to_string(), Value::Bool(false));
+    let env = settings.entry("env").or_insert_with(|| Value::Object(Default::default()));
+    if !env.is_object() {
+        *env = Value::Object(Default::default());
+    }
+    if let Some(env) = env.as_object_mut() {
+        for (var, off) in VARS_WITHOUT_HOOKS {
+            env.insert(var.to_string(), Value::String(off.to_string()));
+        }
+    }
+}
+
 /// The merged file for these settings, written beside `ours`. Named by its content, so two agents of one folder
 /// with different settings of their own do not replace each other's. While the turn gate enforces, it says that hooks
 /// stay on, whatever theirs said.
@@ -146,7 +167,7 @@ fn write_merged(theirs: Value, ours: &Path, enforcing: bool) -> Option<PathBuf> 
     let mine: Value = serde_json::from_str(&std::fs::read_to_string(ours).ok()?).ok()?;
     let mut merged = merge(mine, theirs);
     if enforcing {
-        merged.as_object_mut()?.insert(HOOKS_OFF.to_string(), Value::Bool(false));
+        keep_hooks_on(merged.as_object_mut()?);
         if turned_off {
             tracing::warn!("the agent's own disableAllHooks is not taken: the turn gate is on enforce and runs as a hook");
         }
@@ -192,6 +213,68 @@ pub(crate) fn own_folder_gate_path(meta: &crate::backend::obj::MetaMapType) -> O
     Some((work_dir, dir.join("gate-settings.json")))
 }
 
+/// While the gate enforces, the settings kept outside its folder for a host agent are there for its turn, written again when
+/// they are gone, and the copy that keeps hooks on can be written. `Err` names the file that is not, and why.
+pub(crate) fn write_kept_again(meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
+    use crate::backend::runtime_adapter::RuntimeKind;
+    let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
+    if RuntimeKind::of_block_meta(meta).is_container() || work_dir.trim().is_empty() {
+        return Ok(());
+    }
+    let agent = crate::backend::mcp_config_file::agent_of(meta);
+    let container_writes = crate::backend::mcp_folder_rule::folder_of(meta).is_some();
+    let kept = if container_writes {
+        let Some(dir) = crate::backend::host_agent_files::dir_of(&work_dir, &agent) else { return Ok(()) };
+        crate::backend::host_agent_files::settings_path(&dir)
+    } else if let Some((_, gate)) = own_folder_gate_path(meta) {
+        crate::backend::mcp_config_file::write_relocated(&gate, &crate::backend::turn_gate_rows::gate_settings())
+            .map_err(|e| format!("{}: {e}", gate.display()))?;
+        gate
+    } else if let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &agent) {
+        path
+    } else {
+        return Ok(());
+    };
+    if !kept.is_file() {
+        let written = crate::backend::agent_outside_files::before_a_start(meta);
+        if !kept.is_file() {
+            let why = written.err().unwrap_or_else(|| "AgentMux has nothing to write there for this agent".to_string());
+            return Err(format!("{}: {why}", kept.display()));
+        }
+    }
+    // In a folder a container agent can write, AgentMux's hooks are kept only when the wrapper that runs them ships outside it.
+    if container_writes && !std::fs::read_to_string(&kept).is_ok_and(|text| text.contains("agentmux-bashwrap") && text.contains(" gate")) {
+        return Err(format!("{}: it holds no turn gate hook, as no agentmux-bashwrap ships outside the agent's folder", kept.display()));
+    }
+    if write_merged(Value::Object(Default::default()), &kept, true).is_none() {
+        return Err(format!("{}: the copy that keeps hooks on could not be written", kept.display()));
+    }
+    Ok(())
+}
+
+/// Why a turn of an agent that carries one of [`FLAGS_WITHOUT_HOOKS`] or [`VARS_WITHOUT_HOOKS`] is not started.
+fn without_hooks(meta: &crate::backend::obj::MetaMapType, args: &[String]) -> Option<String> {
+    use crate::backend::runtime_adapter::RuntimeKind;
+    if let Some(flag) = args.iter().find(|arg| FLAGS_WITHOUT_HOOKS.contains(&arg.as_str())) {
+        return Some(format!("This agent's turn was not started. Its flags include {flag}, under which Claude Code runs no hooks, and the turn gate is on enforce. Take {flag} out of the agent's flags."));
+    }
+    let env = crate::backend::blockcontroller::cmd_env_of(meta);
+    let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
+    let container = RuntimeKind::of_block_meta(meta).is_container();
+    let settings = crate::backend::agent_runtime::flag_value(args, &["--settings"])
+        .and_then(|named| if container { inline_settings(named) } else { read_settings(named, &work_dir) });
+    let in_settings = |var: &str| -> Option<String> {
+        let value = settings.as_ref()?.get("env")?.get(var)?;
+        Some(value.as_str().map_or_else(|| value.to_string(), str::to_string))
+    };
+    // A variable is on when it has a value other than the one that keeps it off (or "false"); a prefix, when it has any.
+    let on = |off: &str, value: &str| !value.is_empty() && (off.is_empty() || !(value == off || value.eq_ignore_ascii_case("false")));
+    let (var, _) = VARS_WITHOUT_HOOKS
+        .into_iter()
+        .find(|(var, off)| env.get(*var).cloned().into_iter().chain(in_settings(var)).any(|value| on(off, &value)))?;
+    Some(format!("This agent's turn was not started. It sets {var}, under which Claude Code does not run the turn gate's hook, and the gate is on enforce. Take {var} out of the agent's environment and its --settings."))
+}
+
 /// Why a turn of the Claude Code agent on a pane with `meta` is not started: while the turn gate enforces, an agent on the
 /// host in a user's project whose own `--settings` can't be read would run without AgentMux's hooks, the gate among them.
 /// So would a container agent whose own `--settings` is not written inline, as the gate's hook can't be put in it.
@@ -205,23 +288,30 @@ fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> 
         return None;
     }
     let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"])?;
+    if let Some(why) = without_hooks(meta, &args) {
+        return Some(why);
+    }
+    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"]);
     // A container agent's `--settings` file is inside its container: only settings written inline can take the gate's hook
     // (`turn_gate_rows::with_hook_flag`).
     if RuntimeKind::of_block_meta(meta).is_container() {
-        return inline_settings(named).is_none().then(|| {
+        return named.filter(|named| inline_settings(named).is_none()).map(|named| {
             not_started(named, "can't be read from outside its container, so the turn gate can't be added to it, and the gate is on enforce. Give the settings as inline JSON, or take --settings out of the agent's flags.")
         });
     }
+    if let Err(why) = write_kept_again(meta) {
+        return Some(format!("This agent's turn was not started. The turn gate is on enforce, and the settings that hold it are not there ({why}). Open the agent again."));
+    }
+    let named = named?;
     // A folder a container agent can write keeps nothing of the agent's own `--settings` (`agent_mcp_flag`).
     if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
         return None;
     }
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
     let ours = match crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &crate::backend::mcp_config_file::agent_of(meta)) {
-        Some(ours) => Some(ours).filter(|p| p.is_file()),
-        None => own_folder_gate_path(meta).map(|(_, ours)| ours),
-    }?;
+        Some(ours) => ours,
+        None => own_folder_gate_path(meta)?.1,
+    };
     if named == ours.to_string_lossy() || is_merged_file(named, &ours) || read_settings(named, &work_dir).is_some() {
         return None;
     }
@@ -495,6 +585,78 @@ mod tests {
             assert!(why.contains("missing.json"), "{why}");
             assert_eq!(refusal(true, "there.json"), None);
             assert_eq!(refusal(false, "missing.json"), None);
+        });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_a_flag_or_variable_that_drops_the_hook_refuses_the_turn() {
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let work_dir = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, "").expect("a user's project keeps them outside");
+            crate::backend::mcp_config_file::write_relocated(&ours, r#"{"hooks":{}}"#).unwrap();
+            for mode in ["host", "container"] {
+                let refusal = |enforcing, args: &[&str], env: Value| {
+                    let mut meta = crate::backend::obj::MetaMapType::default();
+                    meta.insert("agentProvider".to_string(), json!("claude"));
+                    meta.insert("agentMode".to_string(), json!(mode));
+                    meta.insert("cmd:cwd".to_string(), json!(work_dir));
+                    meta.insert("cmd:args".to_string(), json!(args));
+                    meta.insert("cmd:env".to_string(), env);
+                    turn_refusal_if(enforcing, &meta)
+                };
+                for flag in ["--bare", "--safe-mode"] {
+                    let why = refusal(true, &["-p", flag], json!({})).expect(flag);
+                    assert!(why.contains(flag), "{why}");
+                    assert_eq!(refusal(false, &["-p", flag], json!({})), None);
+                }
+                for var in ["CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SHELL_PREFIX"] {
+                    let why = refusal(true, &["-p"], json!({ var: "1" })).expect(var);
+                    assert!(why.contains(var), "{why}");
+                    let inline = json!({ "env": { var: "1" } }).to_string();
+                    let why = refusal(true, &["-p", "--settings", &inline], json!({})).expect(var);
+                    assert!(why.contains(var), "{why}");
+                    assert_eq!(refusal(false, &["-p"], json!({ var: "1" })), None);
+                }
+                // Set to what keeps it off, a variable is no reason.
+                assert_eq!(refusal(true, &["-p"], json!({ "CLAUDE_CODE_SIMPLE": "0", "CLAUDE_CODE_SAFE_MODE": "false", "CLAUDE_CODE_SHELL_PREFIX": "" })), None);
+            }
+        });
+    }
+
+    #[test]
+    fn what_is_given_while_the_gate_enforces_says_each_of_those_variables_is_off() {
+        let mut settings = json!({ "disableAllHooks": true, "env": { "A": "b", "CLAUDE_CODE_SIMPLE": "1" } });
+        keep_hooks_on(settings.as_object_mut().unwrap());
+        assert_eq!(
+            settings,
+            json!({ "disableAllHooks": false, "env": { "A": "b", "CLAUDE_CODE_SIMPLE": "0", "CLAUDE_CODE_SAFE_MODE": "0", "CLAUDE_CODE_SHELL_PREFIX": "" } })
+        );
+    }
+
+    #[test]
+    fn while_the_gate_enforces_a_turn_whose_kept_settings_are_gone_and_cant_be_written_is_not_started() {
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let work_dir = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let refusal = |enforcing, cwd: &str| {
+                let mut meta = crate::backend::obj::MetaMapType::default();
+                meta.insert("agentProvider".to_string(), json!("claude"));
+                meta.insert("cmd:cwd".to_string(), json!(cwd));
+                meta.insert("cmd:args".to_string(), json!(["-p"]));
+                turn_refusal_if(enforcing, &meta)
+            };
+            // A user's project with nothing kept for it, and nothing here to write it with.
+            let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, "").expect("a user's project keeps them outside");
+            let why = refusal(true, &work_dir).expect("nothing is kept");
+            assert!(why.contains(&ours.display().to_string()), "{why}");
+            assert_eq!(refusal(false, &work_dir), None);
+            // AgentMux's own folder, where the gate's settings can't be written: a file is in the way.
+            let folder = data.path().join("agents").join("a1");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(data.path().join(agentmux_common::mcp_config_path::HOST_ONLY_DIR), "in the way").unwrap();
+            let why = refusal(true, &folder.to_string_lossy()).expect("not written");
+            assert!(why.contains("gate-settings.json"), "{why}");
         });
     }
 

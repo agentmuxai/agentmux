@@ -15,10 +15,16 @@ use crate::backend::{host_agent_files, mcp_config_file};
 /// Has every controller start of this srv restore what is missing.
 pub(crate) fn install(mstore: Arc<Store>, id_store: Arc<Store>, identity_store: Arc<Store>) {
     crate::backend::agent_outside_files::install(move |meta| match restore(&mstore, &id_store, &identity_store, meta) {
-        Ok(true) => tracing::info!("agent files: written again outside the folder for a controller start"),
-        Ok(false) => {}
-        // An agent must start: it starts without them, as it would have.
-        Err(e) => tracing::warn!(error = %e, "agent files: could not be written again outside the folder"),
+        Ok(true) => {
+            tracing::info!("agent files: written again outside the folder for a controller start");
+            Ok(())
+        }
+        Ok(false) => Ok(()),
+        // A controller start goes on without them, as it would have. A turn the turn gate needs them for is not started.
+        Err(e) => {
+            tracing::warn!(error = %e, "agent files: could not be written again outside the folder");
+            Err(e)
+        }
     });
 }
 
@@ -51,7 +57,8 @@ fn restore(mstore: &Store, id_store: &Store, identity_store: &Store, meta: &Meta
     // The Claude settings (AgentMux's hooks among them) kept outside a user's project, which a host agent's turn is
     // given with `--settings`. An agent with a folder of its own has them there.
     let settings = mcp_config_file::relocated_settings_path(&folder, &agent)
-        .filter(|path| on_host && own.is_none() && !path.is_file() && !project_has_our_hooks(&folder));
+        // While the turn gate enforces they are written even so: the project's file is the agent's to edit.
+        .filter(|path| on_host && own.is_none() && !path.is_file() && (crate::backend::turn_gate::enforcing() || !project_has_our_hooks(&folder)));
     if config.is_file() && !settings_missing && settings.is_none() {
         return Ok(false);
     }

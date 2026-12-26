@@ -28,6 +28,13 @@ pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, args: Vec<String>) -> Vec
         return args;
     }
     let agent = crate::backend::mcp_config_file::agent_of(meta);
+    // While the turn gate enforces, a kept file gone since the launch is written again before the flags name it. A turn it
+    // can't be written for is not started (`claude_project_settings::turn_refusal`).
+    if crate::backend::turn_gate::enforcing() {
+        if let Err(why) = crate::backend::claude_project_settings::write_kept_again(meta) {
+            tracing::warn!(error = %why, "the settings that hold the turn gate could not be written");
+        }
+    }
     if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
         return with_nothing_of_the_folder(args, &work_dir, &agent);
     }
