@@ -39,7 +39,7 @@ export type QuitSummary = {
     /** Docker Compose containers from the agent's folder, left running; absent from older servers. */
     containers_left?: string[];
     /** Messages the person typed that nothing had run: how many are in the agent's message box, how many couldn't be
-     *  saved there, and whether any had files (the box doesn't carry those). Absent from older servers. */
+     *  saved there, and whether any had files that aren't in the box. Absent from older servers. */
     returned_typed?: number;
     unsaved_typed?: number;
     returned_files?: boolean;
