@@ -234,6 +234,44 @@ impl Pane {
     }
 }
 
+/// The harness's answer to a switch it took: its model select, now on `current`.
+fn on_the_model(current: &str) -> Value {
+    let options: Vec<Value> = ["gemini-4-neon", "gemini-4-carbon"].iter().map(|m| json!({ "value": m, "name": format!("Name of {m}") })).collect();
+    json!({ "jsonrpc": "2.0", "result": { "configOptions": [{ "id": "model", "category": "model", "type": "select", "currentValue": current, "options": options }] } })
+}
+
+impl Pane {
+    /// The pool stays busy and every switch gets `switch_answer`, until srv stops sending. With `moves_back`, the harness is
+    /// on its first model again before each busy answer. Returns how many prompts and switches were sent.
+    async fn stays_busy(&mut self, switch_answer: Value, moves_back: bool) -> (usize, usize) {
+        let (mut prompts, mut switches) = (0, 0);
+        let mut next = self.sent.try_recv().ok();
+        while let Some(line) = next {
+            let sent: Value = serde_json::from_str(&line).unwrap();
+            if sent["method"] == "session/prompt" {
+                prompts += 1;
+                assert!(prompts <= 2 * busy::MAX_ATTEMPTS, "it must stop sending");
+                if moves_back {
+                    self.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+                }
+                self.answer_line(&line, VERTEX_BUSY);
+            } else {
+                switches += 1;
+                let mut answer = switch_answer.clone();
+                answer["id"] = sent["id"].clone();
+                self.reader.handle_line(answer.to_string());
+            }
+            // What is sent at once (a switch) is answered before the clock moves, or it times out unanswered.
+            next = self.sent.try_recv().ok();
+            if next.is_none() {
+                self.past_the_wait().await;
+                next = self.sent.try_recv().ok();
+            }
+        }
+        (prompts, switches)
+    }
+}
+
 /// A pool that stays busy through the first sends: the agent is moved to its fallback model (one `session/set_config_option`),
 /// the turn goes again a moment later, and a turn that works there ends well with no failure stored.
 #[tokio::test(start_paused = true)]
@@ -249,12 +287,50 @@ async fn a_pool_that_stays_busy_moves_the_agent_to_its_fallback_model_and_sends_
     let switch: Value = serde_json::from_str(&p.sent.try_recv().expect("the switch to the fallback model")).unwrap();
     assert_eq!(switch["method"], "session/set_config_option");
     assert_eq!((switch["params"]["configId"].as_str(), switch["params"]["value"].as_str()), (Some("model"), Some("gemini-4-carbon")));
-    assert!(p.sent.try_recv().is_err(), "the turn waits a moment for the switch to land");
+    assert!(p.sent.try_recv().is_err(), "the turn waits for the harness to take the switch");
 
+    let mut taken = on_the_model("gemini-4-carbon");
+    taken["id"] = switch["id"].clone();
+    p.reader.handle_line(taken.to_string());
     p.past_the_wait().await;
     assert_eq!(p.answer_sent("done"), first, "the same prompt, now on the fallback model");
     assert!(p.sent.try_recv().is_err());
     assert_eq!(p.failure(), None);
+}
+
+/// A harness that refuses the switch leaves the agent on its own model: the ladder is not started again, so a pool that
+/// stays busy still ends in the held busy failure.
+#[tokio::test(start_paused = true)]
+async fn a_refused_fallback_switch_keeps_the_ladder_and_ends_in_the_busy_failure() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (prompts, switches) = p.stays_busy(json!({ "jsonrpc": "2.0", "error": { "code": -32603, "message": "not allowed" } }), false).await;
+    assert_eq!(prompts, busy::MAX_ATTEMPTS + 1, "the ladder must not start again");
+    assert!(switches > 1, "it is asked again at each later busy answer");
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
+}
+
+/// A success that does not show the new model is not a move: the ladder goes on to its end and is not started again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_answered_with_no_change_of_model_does_not_start_the_ladder_again() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (prompts, _) = p.stays_busy(json!({ "jsonrpc": "2.0", "result": {} }), false).await;
+    assert_eq!(prompts, busy::MAX_ATTEMPTS + 1);
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
+}
+
+/// A turn is moved to the fallback model once, even by a harness that says it moved and is on its first model again.
+#[tokio::test(start_paused = true)]
+async fn a_turn_is_moved_to_the_fallback_model_only_once() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (_, switches) = p.stays_busy(on_the_model("gemini-4-carbon"), true).await;
+    assert_eq!(switches, 1);
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
 }
 
 /// An agent already on the fallback model, or on one with none, keeps waiting on its own: the ladder is not cut short and no
@@ -351,6 +427,36 @@ async fn an_agent_talking_about_the_gateway_is_not_a_failure() {
     assert_eq!(p.failure(), None);
     p.say_then_end("done");
     assert_eq!(p.failure(), None);
+}
+
+/// A short answer that explains the refusal is still the agent talking.
+#[tokio::test]
+async fn a_short_reply_that_quotes_the_refusal_is_not_a_failure() {
+    let mut p = pane("hermes");
+    for said in [
+        "That error, \"this gateway token is not current\", means AgentMux started again. Relaunch the agent.",
+        "If you see 'Bedrock refused the request', change the model.",
+        "Here is what it says: the model gateway needs the agent's gateway token.",
+    ] {
+        p.say_then_end(said);
+        assert_eq!(p.failure(), None, "{said}");
+    }
+}
+
+/// A harness marks its error line: the refusal behind the mark is still one. A quoted one is not.
+#[test]
+fn a_refusal_behind_a_warning_sign_is_still_one() {
+    use crate::agents::failure::leads_with_route_refusal;
+    for said in [
+        "\u{26A0}\u{FE0F} HTTP 401: the model gateway needs the agent's gateway token",
+        "\u{274C} API Error: 403 {\"message\":\"Bedrock refused the request\"}",
+        "Non-retryable error: HTTP 401: this gateway token is not current",
+    ] {
+        assert!(leads_with_route_refusal(said), "{said}");
+    }
+    for said in ["> \u{26A0} HTTP 401: this gateway token is not current", "\"Bedrock refused\" is what it said"] {
+        assert!(!leads_with_route_refusal(said), "{said}");
+    }
 }
 
 /// The words of one turn do not carry into the next.

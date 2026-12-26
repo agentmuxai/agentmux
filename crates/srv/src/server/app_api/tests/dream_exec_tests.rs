@@ -216,7 +216,8 @@ async fn only_a_dream_of_a_personal_memory_or_of_global_memory_is_run_from_here(
 async fn an_apply_that_stopped_after_a_merge_wrote_its_file_is_finished_by_applying_again() {
     let (_tmp, state) = seeded();
     // The merge wrote its file and stopped before removing the merged one.
-    memory_write_impl(&state, AGENT, "m.md", "MM", None).unwrap();
+    state.id_store.dream_mark_applying("d1").unwrap();
+    wrote_by_dream(&state, "o4", "m.md", "MM");
     assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 4 });
     assert_eq!(read(&state, "m__conflict_1.md"), None);
     assert_eq!(dream_state(&state), dstate::APPLIED);
@@ -249,6 +250,51 @@ async fn an_add_creates_the_memory_folder_when_it_is_not_there_yet() {
 
 fn memory_dir(state: &AppState) -> std::path::PathBuf {
     SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap()
+}
+
+/// What an apply leaves behind when its step on `file` has run: the text, as a version this dream's operation wrote.
+fn wrote_by_dream(state: &AppState, op_id: &str, file: &str, text: &str) {
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    let detail = json!({ "dream_id": "d1", "op_id": op_id }).to_string();
+    crate::server::app_api::dream_target::target_of(state, &d, "test").unwrap().write(file, text, "dream", &detail).unwrap();
+}
+
+#[tokio::test]
+async fn a_file_the_agent_made_with_the_proposed_text_is_not_taken_for_the_dreams_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent(tmp.path());
+    ready_dream(&state, vec![add("o1", "c.md", "C")]);
+    seed(&state, &[("c.md", "C")]);
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Stale(vec!["c.md".into()]));
+    assert_eq!(dream_state(&state), dstate::READY);
+    assert!(state.id_store.dream_ops("d1").unwrap()[0].applied_version_id.is_empty());
+}
+
+#[tokio::test]
+async fn reverting_a_stopped_apply_keeps_a_file_the_agent_made_with_the_proposed_text() {
+    let (_tmp, state) = seeded();
+    // The apply began and stopped before the add; the agent then made that file itself.
+    state.id_store.dream_mark_applying("d1").unwrap();
+    wrote_by_dream(&state, "o1", "a.md", "A2");
+    seed(&state, &[("c.md", "C")]);
+    assert_eq!(dream_revert_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(read(&state, "a.md").as_deref(), Some("A"));
+    assert_eq!(read(&state, "c.md").as_deref(), Some("C"), "the agent's own file is not deleted");
+}
+
+#[tokio::test]
+async fn a_dream_writes_over_or_removes_no_file_it_cannot_keep_whole() {
+    let (_tmp, state) = seeded();
+    let d = state.id_store.dream_get("d1").unwrap().unwrap();
+    let target = crate::server::app_api::dream_target::target_of(&state, &d, "test").unwrap();
+    let path = SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap().join("a.md");
+    let too_large = vec![b'a'; crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize + 1];
+    for (what, bytes) in [("too large", too_large), ("not UTF-8", b"caf\xe9".to_vec())] {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(target.write("a.md", "new", "dream", "{}").is_err(), "{what}: write");
+        assert!(target.remove("a.md").is_err(), "{what}: remove");
+        assert!(std::fs::read(&path).unwrap() == bytes, "{what}: the file is as it was");
+    }
 }
 
 /// Apply and reject of one dream at once (two windows): never files changed under a rejected dream.
@@ -644,7 +690,7 @@ async fn an_apply_that_stopped_before_noting_anything_is_not_rejected_and_is_rev
     let (_tmp, state) = seeded();
     // The merge wrote its file and stopped before removing the merged one: only the mark says the apply began.
     assert!(state.id_store.dream_mark_applying("d1").unwrap());
-    memory_write_impl(&state, AGENT, "m.md", "MM", None).unwrap();
+    wrote_by_dream(&state, "o4", "m.md", "MM");
 
     assert!(dream_reject_impl(&state, "d1", "person", NOW).unwrap_err().contains("partly applied"));
     assert_eq!(dream_state(&state), dstate::READY);

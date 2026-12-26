@@ -263,7 +263,6 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
         let old_reprojected_id = state.pending_reproject_closures.lock().confirm(label);
         if let Some(old_id) = old_reprojected_id {
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = state.auth_key.lock().clone();
             tracing::info!(
                 target: "reproject",
                 new_label = %label,
@@ -271,7 +270,7 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
                 "[reproject] new window confirmed live — closing the old srv window_id it replaced"
             );
             std::thread::spawn(move || {
-                crate::client::backend_close_window(&web_endpoint, &auth_key, &old_id);
+                crate::client::backend_close_window(&web_endpoint, &old_id, false);
             });
         }
 
@@ -301,7 +300,7 @@ pub fn register_backend_window(state: &Arc<AppState>, args: &serde_json::Value) 
         // its own window's kind, so this write-through is host-only.
         if let Some(meta) = state.window_meta(label) {
             let kind_str = match meta.kind {
-                crate::state::WindowKind::FullInstance => "full_instance",
+                crate::state::WindowKind::FullInstance | crate::state::WindowKind::FloatingPane => "full_instance",
                 crate::state::WindowKind::Subwindow => "subwindow",
             };
             // `parent_instance_id` is a window LABEL (see `WindowMeta`'s doc

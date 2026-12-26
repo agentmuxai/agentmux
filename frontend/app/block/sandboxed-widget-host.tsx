@@ -23,8 +23,6 @@ import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/
 import { pushNotification } from "@/app/store/flash-notifications";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { getHostName } from "@/app/store/misc-utils";
 import { UI_VERSION } from "@/app/store/srv-info";
@@ -33,9 +31,12 @@ import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { writeText } from "@/util/clipboard";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import type { PaneTabHostContext, PaneTabInstance, PaneTabManifest } from "@/app/store/pane-tab-registry";
-import { BridgeError, bridgeErrorOf, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, type BridgeHost, type BridgeState } from "./widget-bridge";
 import { setStatusLook, type CommandSource } from "./widget-panes";
+import { pickFiles, saveFile } from "./widget-files";
 import { WIDGET_FRAME_SANDBOX } from "./widget-sandbox";
+import { widgetSession } from "./widget-session";
+import { waitingFeed } from "./widget-waiting-feed";
 
 import "./sandboxed-widget.scss";
 import { t } from "@/app/i18n/i18n";
@@ -45,6 +46,20 @@ const HELLO_TIMEOUT_MS = 10_000;
 const MAX_IN_FLIGHT = 64;
 /** Commands kept for a pane that hasn't connected yet. */
 const MAX_PENDING_COMMANDS = 20;
+/** How long a closing pane's widget has to save in its `dispose` handler: its frame, port and srv session stay this long. */
+const DISPOSE_GRACE_MS = 1000;
+
+/** A widget's toast, under the widget's own name. */
+function toastFrom(name: string, text: string, kind: "info" | "success" | "warning" | "error"): void {
+    pushNotification({
+        icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
+        title: name,
+        message: text,
+        timestamp: new Date().toISOString(),
+        type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
+        expiration: Date.now() + 6000,
+    });
+}
 
 export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPaneInfo): PaneTabManifest {
     return {
@@ -95,6 +110,42 @@ function followTheme(blockId: string, visibility: Accessor<PaneTabVisibility>, s
     });
 }
 
+/** Where the frames of closing panes wait: outside every pane, unseen. */
+let closingFrames: HTMLDivElement | null = null;
+
+/**
+ * Takes a closing widget's frame out of its pane and keeps it running: `moveBefore` moves a frame without reloading it.
+ * False where that can't be done (no `moveBefore`, or the frame has left the document).
+ */
+function parkFrame(el: HTMLIFrameElement): boolean {
+    if (closingFrames && el.parentNode === closingFrames) return true;
+    if (!el.isConnected) return false;
+    if (!closingFrames?.isConnected) {
+        closingFrames = document.createElement("div");
+        closingFrames.hidden = true;
+        document.body.appendChild(closingFrames);
+    }
+    const holder = closingFrames as HTMLDivElement & { moveBefore?: (node: Node, child: Node | null) => void };
+    if (!holder.moveBefore) return false;
+    holder.moveBefore(el, null);
+    // A view that unmounts to mount again is never disposed: its old frame still goes.
+    setTimeout(() => el.remove(), 2 * DISPOSE_GRACE_MS);
+    return true;
+}
+
+/**
+ * Closes a widget's pane: the widget may save as it closes, so its frame leaves the pane alive, `tell` sends it
+ * `dispose`, and `end` (the port and the srv session) runs only after the grace.
+ */
+function closeWithGrace(frame: HTMLIFrameElement | null, ready: boolean, tell: () => void, end: () => void): void {
+    if (frame && !(ready && parkFrame(frame))) frame.remove();
+    tell();
+    setTimeout(() => {
+        end();
+        frame?.remove();
+    }, DISPOSE_GRACE_MS);
+}
+
 /** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
 const movedFrames = new WeakSet<HTMLIFrameElement>();
 const watchedFrames = new Set<HTMLIFrameElement>();
@@ -136,41 +187,6 @@ function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => voi
     });
 }
 
-/**
- * The calls srv answers, on the pane's session with srv. The session is opened on the first such call; srv checks every
- * call against the package again. srv keeps sessions in memory, so after a restart the old one is gone: a new one goes
- * through the same package check, and the refused call, which never ran, is made once more.
- */
-function widgetSession(pkg: WidgetPackageInfo, blockId: string): { srv: BridgeHost["srv"]; end: () => void } {
-    let session: Promise<string> | null = null;
-    const sessionToken = (): Promise<string> =>
-        (session ??= RpcApi.WidgetsSessionCommand(TabRpcClient, { id: pkg.id, hash: pkg.hash, blockid: blockId })
-            .then((r) => r.token)
-            .catch((e) => {
-                session = null;
-                throw bridgeErrorOf(e);
-            }));
-    const srv: BridgeHost["srv"] = async (method, params) => {
-        const call = async (token: Promise<string>) =>
-            (await RpcApi.WidgetsCallCommand(TabRpcClient, { token: await token, method, params })).result;
-        const used = sessionToken();
-        try {
-            return await call(used);
-        } catch (e) {
-            const error = bridgeErrorOf(e);
-            if (!error.message.includes("session ended")) throw error;
-            if (session === used) session = null;
-            try {
-                return await call(sessionToken());
-            } catch (again) {
-                throw bridgeErrorOf(again);
-            }
-        }
-    };
-    const end = () => void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
-    return { srv, end };
-}
-
 function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, ctx: PaneTabHostContext): PaneTabInstance {
     const [title, setTitle] = createSignal<{ text: string; icon?: string } | null>(null);
     const [actions, setActions] = createSignal<{ id: string; icon: string; title: string }[]>([]);
@@ -197,6 +213,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
     };
 
     const session = widgetSession(pkg, ctx.blockId);
+    const waiting = waitingFeed(pkg, () => state.ready && notify("waiting", {}));
 
     const host: BridgeHost = {
         pkg,
@@ -205,15 +222,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         setTitle,
         setActions,
         setMenu,
-        toast: (text, kind) =>
-            pushNotification({
-                icon: kind === "error" ? "fa-circle-exclamation" : kind === "warning" ? "fa-triangle-exclamation" : "fa-puzzle-piece",
-                title: pkg.name,
-                message: text,
-                timestamp: new Date().toISOString(),
-                type: kind === "error" ? "error" : kind === "warning" ? "warning" : "info",
-                expiration: Date.now() + 6000,
-            }),
+        toast: (text, kind) => toastFrom(pkg.name, text, kind),
         openUrl: async (url) => {
             await createBlockSplitHorizontally({ meta: { view: "browser", url } }, ctx.blockId, "after");
         },
@@ -234,9 +243,10 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
         srv: session.srv,
-        pickFiles: (accept, multiple) => pickFiles(accept, multiple),
-        saveFile: (name, type, data) => saveFile(name, type, data),
+        pickFiles,
+        saveFile,
         writeClipboard: (text) => writeText(text),
+        waiting: waiting.waiting,
         setStatusItem: (id, look) => setStatusLook(pkg.id, id, ctx.blockId, look),
     };
 
@@ -351,6 +361,8 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                     />
                 ) as HTMLIFrameElement;
                 onFrameLoads(el, connect, () => stop(t("sandboxedWidget.leftPage", { name: pkg.name })));
+                // A closing pane's widget may still save. A stopped or restarting one has no port and just goes.
+                onCleanup(() => void (state.ready && port && parkFrame(el)));
                 iframe = el;
                 return el;
             };
@@ -376,69 +388,14 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         dispose: () => {
             disposed = true;
             unsubscribeStorage();
-            session.end();
             stopTheme();
-            notify("dispose", {});
-            const p = port;
-            setTimeout(() => p?.close(), 1000);
-            port = null;
-            iframe?.remove();
+            closeWithGrace(iframe, state.ready, () => notify("dispose", {}), () => {
+                session.end();
+                waiting.end();
+                closePort();
+            });
         },
     };
-}
-
-/**
- * The open dialog, as a file input in the app's own document: it works in a
- * browser as in the desktop app. A dialog opens only on a user's click; a
- * click in the widget's frame counts for the app too.
- */
-function pickFiles(accept: string[], multiple: boolean): Promise<File[] | null> {
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
-        return Promise.reject(new BridgeError(ERR.UNAVAILABLE, "files.pick opens a dialog only from a click"));
-    }
-    return new Promise((resolve) => {
-        const input = document.createElement("input");
-        input.type = "file";
-        input.multiple = multiple;
-        if (accept.length) input.accept = accept.join(",");
-        input.style.display = "none";
-        const done = (files: File[] | null) => {
-            input.remove();
-            resolve(files);
-        };
-        input.addEventListener("change", () => done(input.files ? [...input.files] : []));
-        input.addEventListener("cancel", () => done(null));
-        document.body.appendChild(input);
-        input.click();
-    });
-}
-
-/** The save dialog where the host has one; otherwise a download. Like
- *  the open dialog, only on a user's click. */
-async function saveFile(name: string, type: string, data: Uint8Array): Promise<boolean> {
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
-        throw new BridgeError(ERR.UNAVAILABLE, "files.save opens a dialog only from a click");
-    }
-    const picker = (window as { showSaveFilePicker?: (o: { suggestedName: string }) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
-    if (picker) {
-        try {
-            const handle = await picker({ suggestedName: name });
-            const writable = await handle.createWritable();
-            await writable.write(data as BlobPart);
-            await writable.close();
-            return true;
-        } catch (e) {
-            if (e instanceof DOMException && e.name === "AbortError") return false;
-            throw new BridgeError(ERR.INTERNAL, e instanceof Error ? e.message : String(e));
-        }
-    }
-    const url = URL.createObjectURL(new Blob([data as BlobPart], type ? { type } : {}));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    return true;
 }
 
 /** The widget's own meta keys (`widget:<id>:<key>`), without the prefix. */

@@ -426,6 +426,23 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Every dream of `memory_kind` asked by a name starting with `prefix` that was created at or after `since_ms` or is in one
+    /// of `states`, newest first. No page limit: an old one still open must not be pushed out by newer dreams.
+    pub fn dream_asked(&self, memory_kind: &str, prefix: &str, since_ms: i64, states: &[&str]) -> Result<Vec<Dream>, StoreError> {
+        use rusqlite::types::Value;
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 4)).collect::<Vec<_>>().join(",");
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DREAM_COLS} FROM db_dreams
+             WHERE memory_kind = ?1 AND substr(requested_by, 1, length(?2)) = ?2 AND (created_at_ms >= ?3 OR state IN ({marks}))
+             ORDER BY created_at_ms DESC, id DESC"
+        ))?;
+        let mut args = vec![Value::from(memory_kind.to_string()), Value::from(prefix.to_string()), Value::from(since_ms)];
+        args.extend(states.iter().map(|s| Value::from(s.to_string())));
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), dream_from)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The pass of `agent_id` that read its memory last: of the dreams in one of `states`, the one that started latest (a pass
     /// that never started falls back to its end, then its creation). Asked of the record directly, so newer held or failed
     /// dreams cannot push it out of a page of the newest few.

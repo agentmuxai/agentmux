@@ -102,6 +102,24 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+describe("a refresh of the other instances", () => {
+    it("keeps the answer it had when the new one says the same, and takes one that doesn't", async () => {
+        const vm = await modelWith(both);
+        const had = vm.otherInstancesAtom();
+        const again = structuredClone(both);
+        for (const ch of again.hosts.flatMap((h) => h.channels)) ch.seen_at_ms += 5000;
+        rpc.other.mockResolvedValue(again);
+        await vm.loadOtherInstances();
+        expect(vm.otherInstancesAtom()).toBe(had);
+
+        const changed = structuredClone(again);
+        changed.hosts[1].channels[0].agents[0].status = "working";
+        rpc.other.mockResolvedValue(changed);
+        await vm.loadOtherInstances();
+        expect(vm.otherInstancesAtom()).toBe(changed);
+    });
+});
+
 describe("broadcast to a mixed selection", () => {
     // A LAN peer's agents get the broadcast as a message signed by this
     // AgentMux (docs/specs/SPEC_SWARM_REFINEMENTS_2026_10_17.md §4.2).

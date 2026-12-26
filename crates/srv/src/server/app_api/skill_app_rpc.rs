@@ -109,7 +109,7 @@ fn write_unused(dir: &std::path::Path, filename: &str, bytes: &[u8]) -> std::io:
 /// list has none to name), else the home folder.
 fn downloads_dir() -> Option<std::path::PathBuf> {
     dirs::download_dir().or_else(|| {
-        let home = dirs::home_dir()?;
+        let home = agentmux_common::home::dir()?;
         let conventional = home.join("Downloads");
         Some(if conventional.is_dir() { conventional } else { home })
     })

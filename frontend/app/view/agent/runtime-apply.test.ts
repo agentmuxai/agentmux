@@ -218,6 +218,16 @@ describe("patchRuntime — a pick wins over the agent definition's own flags", (
     });
 });
 
+describe("patchRuntime — restart: false saves without restarting", () => {
+    it("writes the pick and cmd:args, remembers it, and leaves the running process alone", async () => {
+        await patchRuntime("b1", claude, { model: "opus" }, () => ({ ...meta(), agentId: "agent-7" }), { restart: false });
+        expect(runtimeWrites().at(-1)).toMatchObject({ model: "opus" });
+        expect(argWrites().at(-1)).toContain("opus");
+        expect(resync).not.toHaveBeenCalled();
+        expect(remember).toHaveBeenCalledWith("agent-7", { model: "opus" });
+    });
+});
+
 describe("patchRuntime — a migration is not a pick (G13)", () => {
     it("rebuilds cmd:args but neither restarts the agent nor remembers the value", async () => {
         await patchRuntime("b1", claude, { model: "opus" }, () => ({ ...meta(), agentId: "agent-7" }), { migration: true });

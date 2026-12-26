@@ -22,7 +22,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::COMMAND_RUNS_LIST;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::backend::storage::job_runs::{JobFlag, JobRun};
+use crate::backend::storage::job_runs::{reason, state, JobFlag, JobRun};
 use crate::drone::types::{DroneDefinition, DroneTrigger};
 use crate::server::app_api::jobs::DroppedEvents;
 use crate::server::AppState;
@@ -140,7 +140,19 @@ fn ledger(state: &AppState) -> Result<Arc<RunLedger>, String> {
     state.cron_scheduler.runs().cloned().ok_or_else(|| "the run ledger isn't ready".to_string())
 }
 
+/// What a `pending` run that has ended came to; `None` for any other run. The ledger keeps its state, so an end time is
+/// what says it waits no more.
+pub(crate) fn ended_pending(run: &JobRun) -> Option<&'static str> {
+    if run.state != state::PENDING || run.ended_at_ms.is_none() {
+        return None;
+    }
+    Some(if run.reason == reason::EXPIRED { "missed" } else { "skipped" })
+}
+
 fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) -> String {
+    if let Some(result) = ended_pending(run) {
+        return result.to_string();
+    }
     if matches!(run.state.as_str(), "skipped" | "missed" | "pending" | "lost") {
         return run.state.clone();
     }
@@ -478,6 +490,17 @@ mod tests {
         let mut failed = ok.clone();
         failed.outcome = "failed".into();
         assert_eq!(result_of(&failed, None), "failed");
+    }
+
+    #[test]
+    fn a_pending_run_that_has_ended_is_not_shown_as_waiting() {
+        let mut ended = run("t1", "cron", "schedule", "pending");
+        assert_eq!(result_of(&ended, None), "pending");
+        ended.ended_at_ms = Some(1);
+        for (why, result) in [(reason::PAUSED, "skipped"), (reason::SUPERSEDED, "skipped"), (reason::EXPIRED, "missed")] {
+            ended.reason = why.into();
+            assert_eq!(result_of(&ended, None), result, "{why}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

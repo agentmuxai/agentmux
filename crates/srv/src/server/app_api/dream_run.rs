@@ -250,6 +250,18 @@ pub(crate) fn queue_dream_scoped(
     scope: &str,
     now_ms: i64,
 ) -> Result<String, String> {
+    queue_dream_by(state, agent_id, trigger_kind, scope, "", now_ms)
+}
+
+/// [`queue_dream_scoped`], recording who asked (`requested_by`; "All agents" marks its passes so they are counted together).
+pub(crate) fn queue_dream_by(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    requested_by: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -275,6 +287,7 @@ pub(crate) fn queue_dream_scoped(
     let id = uuid::Uuid::new_v4().to_string();
     let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
     dream.scope = scope.to_string();
+    dream.requested_by = requested_by.to_string();
     state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }
@@ -337,6 +350,20 @@ where
     run_next_with(state, settings, now_ms, account, call, None::<Second<NoSecond>>).await
 }
 
+/// Hold a queued automatic dream whose agent the person has since marked never to dream, or taken out of the groups.
+/// A dream the person asked for is theirs, and an agent that cannot be read is left to the run.
+fn held_out_of_scope(state: &AppState, d: &Dream, now_ms: i64) -> bool {
+    if d.trigger_kind == trigger::PERSON {
+        return false;
+    }
+    let Ok(Some(agent)) = state.mstore.agent_def_get(&d.agent_id) else { return false };
+    let Some(why) = super::dream_scope::refusal(state, &agent) else { return false };
+    if let Err(e) = state.id_store.dream_move(&d.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms) {
+        tracing::warn!(dream = %d.id, "dream.run: the dream could not be held: {e}");
+    }
+    true
+}
+
 /// `run_next`, with the second check when `second` is given: the pass is checked by a model of another maker, and an
 /// autonomous pass that passes is applied here, on its own.
 pub(crate) async fn run_next_with<A, C, Fut, K, KFut>(
@@ -357,7 +384,8 @@ where
     const L: &str = "dream.run";
     // The newest `RECENT_DREAMS`: a night's sweep queues a dream per agent, more than fifty on a large fleet.
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, RECENT_DREAMS).map_err(|e| format!("{L}: store: {e}"))?;
-    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED).collect();
+    // The scope was read when a dream was queued; the person may have changed it since.
+    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED && !held_out_of_scope(state, d, now_ms)).collect();
     if queued.is_empty() {
         return Ok(None);
     }
@@ -449,6 +477,16 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
             "this domain is private: its memory runs only on a local model, and this build has none".to_string(),
         );
     }
+    // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
+    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), &scope) {
+        Ok(false) => {}
+        Ok(true) => {
+            return ScopedSessions::Held(
+                "some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string(),
+            )
+        }
+        Err(e) => return ScopedSessions::Held(format!("whether this work is marked private could not be read: {e}")),
+    }
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let trusted = move_in_dream::read_trusted(&fs, &scope);
     if !trusted.problems.is_empty() {
@@ -533,6 +571,7 @@ where
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
     let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
     let second = second.filter(|_| walked.is_none());
+    let proposer_priced = via == Via::Bedrock && bedrock_price(&model).is_some();
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
     let has_checker = parts.is_some();
@@ -544,6 +583,7 @@ where
         autonomous: p.autonomous,
         proposer_trusted: p.proposer_trusted,
         price: p.price,
+        proposer_priced,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());

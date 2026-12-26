@@ -37,6 +37,10 @@ const EXCLUDE = [
 // A file's own `// @vitest-environment` line still wins over its project.
 const JSDOM_INCLUDE = ["**/*.test.tsx", ...JSDOM_TS_TESTS];
 
+// The tests of scripts/ start processes (node, git, bash) and write large files: on a loaded runner one can take many
+// seconds, past vitest's 5.
+const SCRIPT_INCLUDE = ["scripts/**/*.{test,spec}.?(c|m)[jt]s"];
+
 export default mergeConfig(
     viteConfig as UserConfig,
     defineConfig({
@@ -54,7 +58,18 @@ export default mergeConfig(
                     test: {
                         name: "node",
                         environment: "node",
-                        exclude: [...EXCLUDE, ...JSDOM_INCLUDE],
+                        exclude: [...EXCLUDE, ...JSDOM_INCLUDE, ...SCRIPT_INCLUDE],
+                    },
+                },
+                {
+                    extends: true,
+                    test: {
+                        name: "scripts",
+                        environment: "node",
+                        include: SCRIPT_INCLUDE,
+                        exclude: EXCLUDE,
+                        testTimeout: 30_000,
+                        hookTimeout: 30_000,
                     },
                 },
                 {

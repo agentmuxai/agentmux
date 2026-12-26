@@ -1002,13 +1002,13 @@ fn temp_scratch(prefix: &str) -> (ScratchGuard, std::path::PathBuf) {
     (ScratchGuard(path.clone()), path)
 }
 
-/// A scratch directory under the user's real home, removed when the returned guard drops, which
+/// A scratch directory under the home these tests have, removed when the returned guard drops, which
 /// includes a failed assertion unwinding out of the test. A `remove_dir_all` placed after the
 /// assertions never runs in that case, and left these directories behind in the home directory.
 /// Tests that use one need to be under home: `nearest_existing_ancestor` floors there, and
 /// `std::env::temp_dir()` is not reliably under it (plain /tmp on Linux CI runners).
 fn home_scratch(prefix: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
     let dir = tempfile::Builder::new()
         .prefix(prefix)
         .tempdir_in(&home)
@@ -1038,7 +1038,7 @@ fn nearest_existing_ancestor_finds_first_existing_parent() {
     // (see its doc comment) would otherwise reject the whole path before
     // ever reaching `dir`. std::env::temp_dir() is NOT reliably under
     // home (e.g. plain /tmp on Linux CI runners), so build the temp path
-    // from home_dir() directly.
+    // under the home itself.
     let (_dir_scratch, dir) = home_scratch("amx-ancestor-test-");
     std::fs::create_dir_all(&dir).unwrap();
 
@@ -1063,10 +1063,9 @@ fn nearest_existing_ancestor_returns_none_for_a_root_that_does_not_exist() {
 /// home directory boundary.
 #[test]
 fn nearest_existing_ancestor_never_walks_above_the_home_directory() {
-    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
     // Every ancestor from `missing` up through (and including) `home`
-    // is guaranteed nonexistent (home itself always exists — it's the
-    // real user's home dir — so nest deep enough that none of the
+    // is guaranteed nonexistent (home itself always exists, so nest deep enough that none of the
     // intermediate synthetic segments exist either).
     let missing = home
         .join("amx-never-created-1")
@@ -1082,14 +1081,14 @@ fn nearest_existing_ancestor_stops_short_of_a_folder_macos_protects() {
     if !cfg!(target_os = "macos") {
         return;
     }
-    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
     let missing = home.join("Documents").join("amx-never-created-1").join("amx-never-created-2");
     assert_eq!(nearest_existing_ancestor(&missing), None);
 }
 
 #[test]
 fn only_a_folder_below_home_and_outside_the_protected_ones_may_be_created_and_watched() {
-    let home = dirs::home_dir().expect("test requires a resolvable home dir");
+    let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
     assert!(safe_to_create_and_watch(&home.join(".config")));
     assert!(!safe_to_create_and_watch(&home));
     assert!(!safe_to_create_and_watch(Path::new("/")));

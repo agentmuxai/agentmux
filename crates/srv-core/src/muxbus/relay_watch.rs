@@ -499,7 +499,7 @@ pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_pe
     let mut body = serde_json::to_value(&body).unwrap_or_default();
     if let Some(obj) = body.as_object_mut() {
         // Passed through for the `Message` tool, which warns of a likely typo
-        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md R-3).
+        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 R-3).
         if let Some(in_account) = target_in_account {
             obj.insert("target_in_account".to_string(), Value::Bool(in_account));
         }

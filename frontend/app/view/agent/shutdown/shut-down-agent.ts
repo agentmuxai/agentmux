@@ -21,6 +21,7 @@ import { quitNoticeMessage, type QuitSummary } from "../commands/global/quit";
 import { openPaneModal } from "@/app/store/pane-requests";
 import { beginShutdownLog, endShutdownLog } from "./shutdown-log";
 import { ShutdownConfirm } from "./shutdown-confirm";
+import { shutDownKeepingTyped } from "./keeping-typed";
 
 /** What srv says a shutdown would end (`self_quit::ShutdownPreview`). */
 export type ShutdownPreview = { working: boolean; claims: number; crons_targeting: string[] };
@@ -45,7 +46,10 @@ export function shutdownConfirmText(name: string, p: ShutdownPreview): { title: 
 async function shutDown(blockId: string, name: string, stopBackground: boolean): Promise<void> {
     beginShutdownLog(blockId);
     try {
-        const summary = (await RpcApi.AgentShutdownCommand(TabRpcClient, { blockid: blockId, stop_background: stopBackground })) as QuitSummary;
+        const summary = await shutDownKeepingTyped(
+            blockId,
+            async () => (await RpcApi.AgentShutdownCommand(TabRpcClient, { blockid: blockId, stop_background: stopBackground })) as QuitSummary
+        );
         if (summary?.status === "already_quitting") return;
         pushNotification({
             icon: "fa-power-off",

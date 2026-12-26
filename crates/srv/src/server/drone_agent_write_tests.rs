@@ -77,7 +77,7 @@ async fn a_step_that_runs_on_the_host_is_refused_for_an_agent() {
     let state = crate::server::tests::test_state();
     let g = json!({ "nodes": [node("r", json!({ "kind": "run", "where": "host", "command": "ls" }))], "edges": [] });
     let err = call(&state, "create", json!({ "name": "Host run", "graph": g })).await.unwrap_err();
-    assert!(err.starts_with("INVALID_ARG") && err.contains("run on the host"), "{err}");
+    assert!(err.starts_with("INVALID_ARG") && err.contains("runs on the host"), "{err}");
     assert!(state.id_store.drone_list().unwrap().is_empty());
 }
 

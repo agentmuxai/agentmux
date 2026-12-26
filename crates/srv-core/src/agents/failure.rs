@@ -124,8 +124,10 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+const ROUTE_REFUSAL_MARKS: [&str; 7] = [
     "bedrock refused",
+    // The spawn gate's own (`SpawnGateError::ModelRouteUnusable`).
+    "model route can't be used",
     "this agent is not set to use that route",
     "this token is not for that model route",
     "this token is not for this container",
@@ -133,6 +135,22 @@ const ROUTE_REFUSAL_MARKS: [&str; 6] = [
     "the model gateway needs the agent's gateway token",
     "this gateway token is not current",
 ];
+
+/// Whether `text` is a route's refusal and not words about one: a mark leads it, or follows only the error form a harness
+/// puts in front (`HTTP 401: `, `API call failed after 3 retries: HTTP 401: `, `API Error: 403 {...`), with or
+/// without a warning sign before it. A quote mark in front is not one: that is words about a refusal.
+pub(crate) fn leads_with_route_refusal(text: &str) -> bool {
+    const FORMS: [&str; 6] = ["http ", "api call failed", "api error", "error:", "non-retryable error", "{"];
+    /// What a harness puts before an error line (the last is the mark that turns a sign into an emoji).
+    const SIGNS: [char; 9] = ['\u{26A0}', '\u{274C}', '\u{2716}', '\u{2717}', '\u{26D4}', '\u{1F6AB}', '\u{2757}', '\u{1F6D1}', '\u{FE0F}'];
+    /// The longest such form.
+    const LONGEST: usize = 120;
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || SIGNS.contains(&c)).to_lowercase();
+    ROUTE_REFUSAL_MARKS.iter().filter_map(|mark| text.find(mark)).any(|at| {
+        let before = &text[..at];
+        before.is_empty() || (before.len() <= LONGEST && FORMS.iter().any(|form| before.starts_with(form)))
+    })
+}
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;

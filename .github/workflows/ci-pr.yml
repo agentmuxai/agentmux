@@ -246,16 +246,18 @@ jobs:
           # to main.
           #
           # The things decided from the entry's files are `rust` (R8 in the queue,
-          # SPEC_CI_MERGE_QUEUE_AND_FAST_GATES §5 Phase 9) and `cef` (R10): an entry that changes only
+          # SPEC_CI_MERGE_QUEUE_AND_FAST_GATES §5 Phase 9), `frontend` and `cef` (R10): an entry that changes only
           # documentation and frontend files no Rust crate reads has the Rust result of its base, so the Rust
-          # job is skipped for it; only an entry that changes what agentmux-cef is built from runs the Windows
+          # job is skipped for it; an entry of text nothing reads (README, changesets, specs, reports) has nothing for vitest or
+          # the build to read either, so those are skipped too (CI required counts a skipped job as passed); only an entry that changes what agentmux-cef is built from runs the Windows
           # compile check. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
           # the one ahead of it (the branch name carries that base), so each entry is compared with the one
           # before it, not with main. Anything short of a clean answer (no sha, a failed fetch or diff, an empty
-          # list, a classifier error) leaves rust=true and cef=true (R2), and outputs are written once, after the
-          # decision.
+          # list, a classifier error) leaves rust=true, frontend=true and cef=true (R2), and outputs are written once,
+          # after the decision.
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             QUEUE_RUST=true
+            QUEUE_FRONTEND=true
             QUEUE_CEF=true
             FETCHED=false
             if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]; then
@@ -272,13 +274,14 @@ jobs:
                && VERDICT="$(printf '%s\n' "$LIST" | node scripts/ci-classify-changes.mjs --queue 2>/tmp/classify.err)"; then
               echo "::notice::$(cat /tmp/classify.err)"
               if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
+              if grep -qx 'frontend=false' <<< "$VERDICT"; then QUEUE_FRONTEND=false; fi
               if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
             else
-              echo "::notice::merge queue: no usable file list for this entry, so the Rust and agentmux-cef Windows checks run (R2)"
+              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
             fi
-            printf 'rust=%s\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
-            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; agentmux-cef Windows check: $QUEUE_CEF)"
+            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
             exit 0
           fi
 
@@ -314,7 +317,7 @@ jobs:
           fi
 
   rust:
-    name: check --tests + test (${{ matrix.os }})
+    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || '' }})
     needs: changes
     # `!= 'false'` rather than `== 'true'`, and `!cancelled()` rather than the
     # default implicit success(), are both load-bearing. If the `changes` job
@@ -327,6 +330,11 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
+        # In the merge queue (Ubuntu only) the tests run as two legs on two runners, because one runner compiled the two
+        # server harnesses one after the other and was cut at the job's limit (2026-12-25). `server` builds the server
+        # layer's and mcp's tests and checks the other crates; `core` builds the library tests, the server core's among
+        # them. Together they run what the one leg ran (scripts/ci-nextest-run.sh, CI_QUEUE_HALF). A PR keeps one leg.
+        half: ${{ fromJSON(needs.changes.outputs.queue == 'true' && '["server", "core"]' || '["all"]') }}
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -376,8 +384,9 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg of a PR gets 140, over everything that limits itself inside it: the nextest step (two attempts of 52
-    # and 45 minutes, its own limit 100), the single-process step after it, and the setup. The job's own limit used to
+    # The ubuntu leg of a PR gets 155, over everything that limits itself inside it: the nextest build step (two attempts
+    # of 40 and 30 minutes, its own limit 72), the nextest step (20 and 20, its limit 42), the single-process step after
+    # them, and the setup. The job's own limit used to
     # come first and, on a runner that had stopped answering, was only enforced after the service's grace period
     # (2026-11-12: a 35-minute job was cancelled after 40).
     #
@@ -393,24 +402,28 @@ jobs:
     # 2026-12-24 re-measure (31 recent runs of the step): a healthy full PR run now takes up to 39 minutes (18 to 28
     # compiling, 9 to 13 running 27,333 tests), so 40 had no room left. Two runs hit it: one compiled for 27 minutes and
     # was ended with 1 of 27,229 tests to go; one runner starved while compiling, and its retry compiled for 14m44s of
-    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt now
-    # gets 52, a third over the slowest healthy run, and the retry 45, a whole run again. A starved runner does not wait
-    # for those: the script ends an attempt once its sampler has been silent for 5 minutes.
+    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt was
+    # given 52, a third over the slowest healthy run, and the retry 45, a whole run again. Those were the limits of one
+    # step for both: since 12-25 the compile and the tests are two steps below, each with its own. A starved runner does
+    # not wait for them: the script ends an attempt once its sampler has been silent for 5 minutes.
     #
-    # In the merge queue the Ubuntu leg gets 45 (it had 32; 2026-12-16 a slow runner ran past 32 and the queue took the
-    # pull request out, which costs a re-queue of 10 to 35 minutes, more than the 13 extra minutes of waiting). The nextest step below keeps
-    # its own limits, so a stalled test still ends at 41 and the rest is for the setup of a slow runner (median 1 minute, 3 at
-    # most on 147 queue runs of 2026-12-21 and 22).
+    # In the merge queue the Ubuntu leg gets 38: the 35 explained here, and 3 of the 4 minutes the tests' own step may
+    # take since the compile and the tests became two steps (2026-12-25). The 35 (2026-12-24: the last 80 successful queue runs took 17.8 minutes at the
+    # median, 21.8 at p95 and 24.5 at most). It had 45, with 41 for the nextest step: that day a runner stopped answering,
+    # ignored both limits, and held every entry behind it for 55 minutes. The build step below keeps its own limit, so a
+    # stalled compile ends at 31 and the rest is for the setup of a slow runner (median 1 minute, 3 at most on 147 queue runs
+    # of 2026-12-21 and 22). A queue entry ended by its limit is taken out of the queue, which costs a re-queue of 10 to 35
+    # minutes (2026-12-16, a limit of 32), so measure again before lowering these.
     # It took 7 to 10 minutes there until the core became its own package and
     # its test harness was built alone, before the server layer's (two builds of about 9 GB at once paged a 16 GB runner,
-    # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 25 + 13 (below), and a stalled
+    # 2026-11-15), which adds about 4 minutes; the build step's two attempts are limited to 25 + 13 (below), and a stalled
     # leg holds every entry behind it until the limit ends it (and only the limit does: a cancel needs the runner to answer,
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
     # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
     # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 140) || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 38 || 155) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -589,10 +602,10 @@ jobs:
       # `cargo test -- --test-threads=1` whose srv binary alone ran 174 s
       # (docs/specs/PLAN_CI_TEST_SPEED_AND_DRY_FOLLOWUPS_2026_10_09.md step 4).
       #
-      # In a merge queue the same step runs the `queue` profile
+      # In a merge queue the same steps run the `queue` profile
       # (.config/nextest.toml): only the tests that read the source tree or the
       # files generated from it, which a merge race breaks (#6193 + #6196).
-      # Its build is srv's unit tests, nearly all of the step's time.
+      # Its build is srv's unit tests, nearly all of the two steps' time.
       # A normal (non-test) resolve of the workspace has the test-only feature off.
       - name: A shipped build never has the test-only feature
         if: matrix.os == 'ubuntu-latest'
@@ -600,22 +613,29 @@ jobs:
       - name: Install cargo-nextest
         if: matrix.os != 'windows-latest'
         uses: taiki-e/install-action@nextest
-      - name: cargo nextest (CEF-free crates)
+      # Two steps, so that a runner that stops answering says which half it was lost in: it leaves no log, but the job
+      # keeps the names and times of the steps it finished. The compile is 21 to 27 minutes of a healthy PR run and
+      # the tests 12 to 14; in the queue the tests take seconds (8 runs of 2026-12-25).
+      - name: cargo nextest build (CEF-free crates)
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # The attempt limits: a full PR run takes up to 39 minutes (the 2026-12-24 measure, in the job's comment
-          # above); the first attempt of a PR is ended at 52 and tried once more, with 45: the retry reuses the crates
-          # that finished, but compiles again whatever was being compiled, then runs all the tests. In the merge queue (147 runs of 2026-12-21 and 22) the
-          # step's median is 14.7 minutes, p95 18.2: about 8.5 for the server layer's harness, 1.3 for the check and 8 for
-          # the core's harness, the tests themselves seconds. The first attempt gets 25, about a quarter over the slowest
-          # healthy runs (18 to 20). A retry compiles the core's harness again from nothing (one crate, one rustc, and no
-          # incremental build in CI, so a killed compile keeps nothing): 7.3 to 7.9 minutes measured, 13 allowed. The
-          # step's limit is over the two together and the job's (above) is over the step's, so a stall is ended by the
-          # script and not by the job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 3120 }}
-          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 2700 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 41 || 100 }}
+          CI_PHASE: build
+          CI_QUEUE_HALF: ${{ matrix.half }}
+          # The attempt limits of the compile. A PR compiles for 21 to 27 minutes: the first attempt is ended at 40 and
+          # tried once more, with 30: the retry reuses the crates that finished, but compiles again whatever was being
+          # compiled. In the merge queue (80 successful runs of 2026-12-24, one step then) the step's median is 16.7
+          # minutes, p95 20.9, at most 23.0, almost all of it compiling the server layer's and the core's harnesses. The
+          # first attempt gets 25, over the slowest healthy run. A retry compiles the core's harness again from nothing
+          # (one crate, one rustc, and no incremental build in CI, so a killed compile keeps nothing): 7.3 to 7.9 minutes
+          # measured, 13 allowed. The step's limit is 31: a retry after an early stall (a starved runner, a kill) gets its
+          # whole 13; a retry after a first attempt that ran its full 25 gets about 6 and is ended by the step, because an
+          # entry that slow is better taken out of the queue than left in front of it. The step's limit is over the first
+          # attempt and the job's (above) is over both steps', so a stall is ended by the script or a step and not by the
+          # job.
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 2400 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 1800 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 31 || 72 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
@@ -625,6 +645,19 @@ jobs:
         # The runner has 16 GB and cargo compiled agentmux-srv twice at once, each rustc growing to ~8 GB, until the
         # unit test binary was built first on its own; even alone rustc reaches ~14 GB on the test crate (hence the
         # extra swap above).
+        run: bash scripts/ci-nextest-run.sh
+      # Runs what the step above built, under the same guard. It compiles nothing. A PR's tests take 12 to 14 minutes
+      # (two attempts of 20); the queue's take seconds, and its limits are small so that the job's stays close.
+      - name: cargo nextest (CEF-free crates)
+        if: matrix.os != 'windows-latest'
+        env:
+          IN_QUEUE: ${{ needs.changes.outputs.queue }}
+          CI_PHASE: test
+          CI_QUEUE_HALF: ${{ matrix.half }}
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 90 || 1200 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
+        shell: bash
         run: bash scripts/ci-nextest-run.sh
       # The srv binary's tests again, in ONE process on one thread: how the nightly runs them (`cargo test --workspace --
       # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
@@ -654,7 +687,7 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.half }}
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
@@ -1276,6 +1309,10 @@ jobs:
         run: cargo machete
       - name: Name-resolver callers (identity M3, spec §9.3)
         run: bash scripts/check-name-resolver-callers.sh
+      # crates/common/tests/spawn_sites.json: the one list of the places that start a program. The two Rust tests that
+      # read it run much later, so a missing row is named here, with the row to add.
+      - name: Every start of a program is on the list
+        run: node scripts/check-spawn-inventory.mjs
       - name: No new hand-rolled epoch time (use agentmux_common::time)
         run: node scripts/check-time-helpers.mjs
       - name: No new untyped RPC handlers (use register_typed)
@@ -1379,6 +1416,9 @@ jobs:
       - name: docs/ directory map is accurate
         run: node scripts/check-docs-dir-map.mjs
 
+      - name: Closed docs folders stay empty
+        run: node scripts/check-closed-docs-folders.mjs
+
       # Prevention for the thing the §5.6 reverse check keeps finding after the
       # fact. Triaging 64 of its candidates by hand (#3384, #3385, #3386) found
       # one cause behind most of them: the spec shipped INSIDE its own
@@ -1452,6 +1492,10 @@ jobs:
       # docs/shared-paths.json, with what it shares, its gate and its lock.
       - name: Shared paths are declared
         run: node scripts/check-shared-paths.mjs
+      # Every name kept under one version's data folder has an answer in
+      # scripts/data-dir.json for what an update does with it.
+      - name: Data folder names are answered for
+        run: node scripts/check-data-dir.mjs
 
       # The layers may not erode further: srv's backend/ naming server/, frontend
       # import cycles, and a lower frontend layer importing a higher one. Each holds
@@ -1604,6 +1648,10 @@ jobs:
       - name: macOS signing scripts self-test
         run: bash scripts/macos-signing-scripts.test.sh
 
+      # The .app's plists name the oldest macOS its Chromium runs on. Stand-in otool; runs on Linux.
+      - name: macOS minimum system version self-test
+        run: bash scripts/macos-min-system.test.sh
+
       # The root helper behind a .deb/.rpm's in-app upgrade runs as root on a file a
       # user process names: these are the ways it could install the wrong one.
       # Fake dpkg/rpm/apt and a fake GitHub listing; needs no root.
@@ -1723,7 +1771,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: generator and classifier tests
-        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
+        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-data-dir.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
       - name: Specs index is current (changed specs only)
         run: node scripts/gen-docs-index.mjs --check
       - name: bash wrapper reaches the same generator

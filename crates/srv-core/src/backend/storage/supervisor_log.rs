@@ -44,6 +44,34 @@ const DAY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_judge_day (
         PRIMARY KEY (day, agent_id)
     );";
 
+/// The judge calls and continuations of the last hour, kept so a restart does not reset the hourly limit.
+const HOUR_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_hour (
+        ticket   INTEGER PRIMARY KEY,
+        at_ms    INTEGER NOT NULL
+    );";
+
+/// Columns added after the table first shipped: each is added to a log made without it, so no row is lost. An older build
+/// reads and writes the columns it knows and leaves these at their defaults.
+const ADDED_COLUMNS: &[(&str, &str)] = &[
+    ("account", "TEXT NOT NULL DEFAULT ''"),
+    ("started_by", "TEXT NOT NULL DEFAULT ''"),
+    ("held_task", "INTEGER"),
+    ("followed", "INTEGER"),
+];
+
+/// The log table, made or brought up to date.
+fn ensure_log(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute_batch(SCHEMA)?;
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('db_supervisor_log')")?;
+    let have = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    for (name, kind) in ADDED_COLUMNS {
+        if !have.iter().any(|h| h == name) {
+            conn.execute_batch(&format!("ALTER TABLE db_supervisor_log ADD COLUMN {name} {kind}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// How many days of counts are kept.
 const DAY_RETENTION: i64 = 7;
 
@@ -90,6 +118,14 @@ pub struct SupervisorLogRow {
     pub model: String,
     pub tokens_in: i64,
     pub tokens_out: i64,
+    /// Whose sign-in a Claude judge ran on (an agent's id, or "its own sign-in"); empty for a route or a local model.
+    pub account: String,
+    /// What started the turn (`user`, `agent`, `service`, ...); empty when the ledger did not say.
+    pub started_by: String,
+    /// Whether the agent held a Kanban task; `None` in a row from before it was recorded.
+    pub held_task: Option<bool>,
+    /// For a continuation: the tool calls of the turn it started that were work; `None` until that turn ended.
+    pub followed: Option<i64>,
 }
 
 /// How many decisions of one kind an agent has: a judged verdict, or no verdict (`outcome` `no_verdict`).
@@ -153,7 +189,7 @@ pub fn health_of(counts: &[LogCount]) -> Vec<AgentHealth> {
     out
 }
 
-const COLS: &str = "id, at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out";
+const COLS: &str = "id, at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account, started_by, held_task, followed";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorLogRow> {
     Ok(SupervisorLogRow {
@@ -171,6 +207,10 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorLogRow> {
         model: r.get(11)?,
         tokens_in: r.get(12)?,
         tokens_out: r.get(13)?,
+        account: r.get(14)?,
+        started_by: r.get(15)?,
+        held_task: r.get(16)?,
+        followed: r.get(17)?,
     })
 }
 
@@ -178,17 +218,50 @@ impl Store {
     /// Record a decision, and drop the ones older than [`RETENTION_MS`].
     pub fn supervisor_log_add(&self, row: &SupervisorLogRow) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ensure_log(&conn)?;
         conn.execute(
-            "INSERT INTO db_supervisor_log (at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO db_supervisor_log (at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account, started_by, held_task, followed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 row.at_ms, row.agent_id, row.block_id, row.turn_id, row.mode, row.outcome, row.verdict, row.reason, row.next_step, row.runner, row.model,
-                row.tokens_in, row.tokens_out
+                row.tokens_in, row.tokens_out, row.account, row.started_by, row.held_task, row.followed
             ],
         )?;
         conn.execute("DELETE FROM db_supervisor_log WHERE at_ms < ?1", params![row.at_ms.saturating_sub(RETENTION_MS)])?;
         Ok(())
+    }
+
+    /// Record the work that followed the newest continuation sent to `block_id` that has none recorded.
+    pub fn supervisor_log_followed(&self, block_id: &str, calls: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ensure_log(&conn)?;
+        conn.execute(
+            "UPDATE db_supervisor_log SET followed = ?1 WHERE id = (SELECT id FROM db_supervisor_log WHERE block_id = ?2 AND outcome = 'sent' AND followed IS NULL ORDER BY at_ms DESC, id DESC LIMIT 1)",
+            params![calls, block_id],
+        )?;
+        Ok(())
+    }
+
+    /// Replace the stored hour with `sent`, as (reservation number, unix ms).
+    pub fn supervisor_hour_save(&self, sent: &[(u64, u64)]) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        conn.execute_batch(HOUR_SCHEMA)?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM db_supervisor_hour", [])?;
+        for (ticket, at_ms) in sent {
+            tx.execute("INSERT INTO db_supervisor_hour (ticket, at_ms) VALUES (?1, ?2)", params![*ticket as i64, *at_ms as i64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The stored hour, oldest reservation first.
+    pub fn supervisor_hour_load(&self) -> Result<Vec<(u64, u64)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(HOUR_SCHEMA)?;
+        let mut stmt = conn.prepare("SELECT ticket, at_ms FROM db_supervisor_hour ORDER BY ticket")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, i64>(1)?.max(0) as u64)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Count one more judge call by `agent_id` on `day` (the UTC day number) unless a cap is reached (0 is no cap). The check
@@ -236,7 +309,7 @@ impl Store {
     /// How many decisions of each kind each agent has had at or after `since_ms`.
     pub fn supervisor_log_counts(&self, since_ms: i64) -> Result<Vec<LogCount>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ensure_log(&conn)?;
         let mut stmt = conn.prepare(
             "SELECT agent_id, outcome, verdict, COUNT(*) FROM db_supervisor_log WHERE at_ms >= ?1 GROUP BY agent_id, outcome, verdict",
         )?;
@@ -249,7 +322,7 @@ impl Store {
     /// The decisions about `agent_id` (every agent's when `None`) at or after `since_ms`, newest first, at most `limit`.
     pub fn supervisor_log_list(&self, agent_id: Option<&str>, since_ms: i64, limit: usize) -> Result<Vec<SupervisorLogRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ensure_log(&conn)?;
         let limit = limit.clamp(1, 500) as i64;
         let rows = match agent_id {
             Some(agent) => {
@@ -331,6 +404,32 @@ mod tests {
         assert_eq!((a.continued, a.waiting, a.no_verdict, a.judged()), (6, 2, 2, 10));
         assert!((a.no_verdict_rate() - 0.2).abs() < 1e-9);
         assert_eq!(AgentHealth::default().no_verdict_rate(), 0.0, "nothing asked is not a failure");
+    }
+
+    /// A log made before a column was added gets it on the next use, and keeps its rows.
+    #[test]
+    fn a_log_made_by_an_earlier_build_gains_the_new_columns_and_keeps_its_rows() {
+        let s = Store::open_in_memory().unwrap();
+        {
+            let conn = s.conn.lock().unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.execute("INSERT INTO db_supervisor_log (at_ms, agent_id, block_id, mode, outcome) VALUES (1000, 'a', 'b', 'steady', 'waited')", []).unwrap();
+        }
+        s.supervisor_log_add(&SupervisorLogRow { account: "loap".into(), ..row("a", 2_000, "sent") }).unwrap();
+        let got = s.supervisor_log_list(Some("a"), 0, 10).unwrap();
+        assert_eq!(got.iter().map(|r| r.account.as_str()).collect::<Vec<_>>(), ["loap", ""]);
+        assert_eq!(got[1].held_task, None, "a row from before says it does not know");
+    }
+
+    #[test]
+    fn what_followed_goes_on_the_newest_continuation_that_has_none() {
+        let s = Store::open_in_memory().unwrap();
+        for (at, outcome) in [(1_000, "sent"), (2_000, "sent"), (3_000, "waited")] {
+            s.supervisor_log_add(&row("a", at, outcome)).unwrap();
+        }
+        s.supervisor_log_followed("block-a", 4).unwrap();
+        let followed: Vec<Option<i64>> = s.supervisor_log_list(Some("a"), 0, 10).unwrap().iter().map(|r| r.followed).collect();
+        assert_eq!(followed, [None, Some(4), None]);
     }
 
     #[test]

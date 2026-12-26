@@ -36,6 +36,7 @@ vi.mock("@/app/block/pane-identity", () => ({
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { TowerProcess, TowerSnapshot } from "@/app/store/rpc-api";
+import { onSrvInfo } from "@/app/store/srv-info";
 import { TowerViewModel } from "./tower-model";
 import { TowerView } from "./tower-view";
 
@@ -262,11 +263,19 @@ describe("Tower's Processes table", () => {
             expect(radio("Type")).toHaveAttribute("aria-checked", "false");
             expect(radio("None")).toHaveAttribute("aria-checked", "false");
             expect(radio("Agent")).toHaveAttribute("title", "Under the agent or terminal that started each");
-            expect(radio("App")).toHaveAttribute("title", "Processes of the same app together, as Task Manager does");
+            expect(radio("App")).toHaveAttribute("title", "Processes of the same app together");
             expect(radio("Type")).toHaveAttribute("title", "By kind of process: agents, builds, browsers, the system…");
             expect(radio("None")).toHaveAttribute("title", "One flat list");
             fireEvent.click(radio("Type"));
             expect(setMetaMock).toHaveBeenCalledWith({ "tower:group": "type" });
+        });
+
+        it("compares the app grouping to Task Manager only where the server runs on Windows", async () => {
+            onSrvInfo({ version: "1", platform: "win32" });
+            await show(hostSnap({ processes: [proc(1, "alpha.exe")] }), { "tower:group": "app" });
+            const group = screen.getByRole("radiogroup", { name: "Group by" });
+            expect(within(group).getByRole("radio", { name: "App" })).toHaveAttribute("title", "Processes of the same app together, as Task Manager does");
+            onSrvInfo({ version: "1" });
         });
 
         it("shows None as the one in use for a flat list", async () => {

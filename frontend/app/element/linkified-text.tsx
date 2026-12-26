@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createMemo, For, type JSX } from "solid-js";
+import { linkIconClass } from "@/app/links/link-icon";
 import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
 import { PlaceLink } from "./PlaceLink";
@@ -63,7 +64,8 @@ export const LinkifiedText = (props: {
                     return (
                         <a
                             href={seg.href}
-                            class="linkified-url"
+                            // Icons are for a conversation's words; what a command prints stays as it was printed.
+                            class={props.places ? `linkified-url ${linkIconClass(seg.href)}` : "linkified-url"}
                             onClick={(e) => onLinkClick(e, seg.href!)}
                             onAuxClick={(e) => onLinkAuxClick(e, seg.href!)}
                         >

@@ -135,10 +135,14 @@ pub(super) fn ensure_initial_data(mstore: &Arc<Store>) {
     // The user's workspace (SPEC_WORKSPACES_2026_10_23.md §4.2): Default
     // Workspace, or a new version's copy of the previous version's. Before the
     // initial data, which a copied workspace with windows replaces.
-    let opened_workspace = crate::server::service::user_workspace::prepare_at_startup(
+    let opened_workspace = {
+        // A switch the last run didn't finish: undone before anything reads which workspace is open.
+        crate::server::service::recover_cut_off_switch(mstore);
+        crate::server::service::user_workspace::prepare_at_startup(
         mstore,
         crate::server::service::session_other_builds::ScanRoots::live().as_ref(),
-    );
+        )
+    };
     // Bootstrap data (creates Client/Window/Workspace/Tab on first launch)
     let first_launch = wcore::ensure_initial_data(mstore).unwrap_or_else(|e| {
         tracing::error!("Failed to ensure initial data: {}", e);
@@ -151,13 +155,18 @@ pub(super) fn ensure_initial_data(mstore: &Arc<Store>) {
     }
     // A window whose close a quit outran: the session record restores it.
     crate::server::service::forget_windows_left_by_quit(mstore);
+    // A floating pane's row left listed never takes the first window. Not for a srv restarted under a running host,
+    // whose floating panes are on screen.
+    if std::env::var_os(agentmux_common::incidents::RESTART_ID_ENV).is_none() {
+        crate::server::service::settle_floating_windows(mstore);
+    }
     crate::server::service::user_workspace::adopt_current(mstore, opened_workspace);
 
     // Seed ~/.agentmux/.gitignore so accidental git operations inside the
     // data directory (e.g. an agent running `git init` or `git clone` in its
     // cwd) don't stage anything by default. Idempotent — written once per
     // install; we don't overwrite an existing user-customized file.
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = agentmux_common::home::dir() {
         let data_dir = home.join(".agentmux");
         if data_dir.is_dir() {
             let gitignore = data_dir.join(".gitignore");

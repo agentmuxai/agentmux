@@ -359,20 +359,35 @@ pub(crate) fn quit_under_way(store: &Store) -> bool {
 /// `left_for_switch` is the user workspace a switch is leaving: that close is unlisted, but its agents
 /// are parked like a listed window's (closing parks, Stop is the only stop), and the saved record of
 /// that workspace names them so switching back reattaches them ([`mark_parked_in_record`]). The close
-/// that ends the session still stops its agents.
-pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Value, unlisted: bool, left_for_switch: Option<&str>) {
+/// that ends the session still stops its agents, unless AgentMux stays running after it: `returning` is
+/// then this window's close lock, taken before the session record that names its agents was saved, and
+/// they are parked for the next window.
+pub(crate) async fn keep_workspace(
+    state: &AppState,
+    ws_id: String,
+    window: Value,
+    unlisted: bool,
+    left_for_switch: Option<&str>,
+    returning: Option<tokio::sync::OwnedMutexGuard<()>>,
+) {
     if !worth_keeping(&state.mstore, &ws_id) {
+        // Deleting takes the lock itself.
+        drop(returning);
         super::window_close::close_workspace(state, ws_id).await;
         return;
     }
+    let returns = returning.is_some();
     // Held until what runs in it has stopped and its agents are parked: a reopen waits for it
     // (`TakeClosedWindow`), so it can't start them while they are stopping.
-    let guard = crate::sagas::close_pane::workspace_close_lock(&ws_id).await;
+    let guard = match returning {
+        Some(guard) => guard,
+        None => crate::sagas::close_pane::workspace_close_lock(&ws_id).await,
+    };
     let listed = !unlisted && !quit_under_way(&state.mstore);
     if listed {
         remember(&state.mstore, &ws_id, window, now_ms());
     }
-    let parks = listed || left_for_switch.is_some();
+    let parks = listed || left_for_switch.is_some() || returns;
     tracing::info!(
         workspace_id = %ws_id,
         listed,
@@ -385,14 +400,18 @@ pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Valu
     let done = crate::sagas::agent_teardown::detached(async move {
         let _guard = guard;
         let block_ids = super::window_close::store_block_ids(&st.mstore, &ws_id);
-        // A window that stays listed, or one a switch leaves, keeps its agents running (parked); only the
-        // close that ends the session stops them, for the next launch to resume.
+        // A window that stays listed, one a switch leaves, or one AgentMux outlives keeps its agents running
+        // (parked); only the close AgentMux ends with stops them, for the next launch to resume.
         let parked = if parks { crate::sagas::park_agents::park_window_agents(&st, &ws_id, &block_ids).await } else { Vec::new() };
         set_parked(&st.mstore, &ws_id, &parked);
         if let Some(from) = &left_for_switch {
             mark_parked_in_record(&st.mstore, from, &ws_id, &parked);
         }
         let stopping = crate::sagas::park_agents::not_parked(&block_ids, &parked);
+        // What their agents left running goes with the panes. A quit has recorded it already, as the quit's.
+        if !quit_under_way(&st.mstore) {
+            crate::backend::background_work::record_closing(&stopping).await;
+        }
         crate::sagas::agent_teardown::run_many(&st, &stopping, crate::sagas::agent_teardown::Policy::close()).await;
         // Lifts each block's respawn guard; the blocks stay, so nothing is purged.
         for block_id in &block_ids {
@@ -751,6 +770,10 @@ mod tests;
 #[cfg(test)]
 #[path = "session_closed_agents_tests.rs"]
 mod agent_tests;
+
+#[cfg(test)]
+#[path = "session_staying_tests.rs"]
+mod staying_tests;
 
 #[cfg(test)]
 #[path = "session_slots_tests.rs"]

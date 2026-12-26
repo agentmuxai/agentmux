@@ -12,6 +12,7 @@
 
 import { For, Show, createEffect, createSignal, untrack, type JSX } from "solid-js";
 
+import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
@@ -61,6 +62,25 @@ function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy
     );
 }
 
+/** A Resume that lets the drone change things outside AgentMux, asked about in the card with what it will do. */
+type TurnOnQuestion = { trigger: DroneTrigger; text: string; lines: string[] };
+
+const TurnOnPanel = (p: { asked: TurnOnQuestion; onConfirm: () => Promise<void>; onCancel: () => void }): JSX.Element => (
+    <ConfirmPanel
+        operatorOnly
+        title={t("drone.when.turnOnTitle", { name: p.asked.trigger.name })}
+        confirmLabel={t("drone.when.turnOnConfirm")}
+        cancelLabel={t("drone.when.turnOnCancel")}
+        onConfirm={() => p.onConfirm()}
+        onCancel={() => p.onCancel()}
+    >
+        <p class="drone-trigger-note">{p.asked.text}</p>
+        <ul class="drone-trigger-turn-on">
+            <For each={p.asked.lines}>{(line) => <li>{line}</li>}</For>
+        </ul>
+    </ConfirmPanel>
+);
+
 export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
     // Stored manual triggers with nothing extra are the by-hand run; constrained ones keep a tile.
@@ -76,14 +96,20 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
     });
     const [busyId, setBusyId] = createSignal("");
     const [actError, setActError] = createSignal("");
-    const act = async (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => {
+    // A Resume that lets the drone change things outside AgentMux is asked about here, in the card, with what it will do.
+    const [turnOn, setTurnOn] = createSignal<TurnOnQuestion | null>(null);
+    const act = async (trigger: DroneTrigger, action: "pause" | "resume" | "run_now", confirmed = false) => {
         setBusyId(trigger.id);
         setActError("");
+        setTurnOn(null);
         try {
-            const result = await m.actOnTrigger(trigger.id, action);
-            if (!result.ok) setActError(result.error || t("drone.when.actFailed"));
-        } catch {
-            setActError(t("drone.when.actFailed"));
+            const result = await m.actOnTrigger(trigger.id, action, confirmed);
+            if (result.needs_confirmation === "turn_on") setTurnOn({ trigger, text: result.error ?? "", lines: result.lines ?? [] });
+            else if (!result.ok) setActError(result.error || t("drone.when.actFailed"));
+        } catch (e) {
+            // srv refuses with a sentence that says why (jobs.act answers it as the error).
+            const reason = e instanceof Error ? e.message : "";
+            setActError(reason ? t("drone.when.actRefused", { reason }) : t("drone.when.actFailed"));
         } finally {
             setBusyId("");
         }
@@ -116,6 +142,9 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
                     )}
                 </For>
             </div>
+            <Show keyed when={turnOn()}>
+                {(asked) => <TurnOnPanel asked={asked} onConfirm={() => act(asked.trigger, "resume", true)} onCancel={() => setTurnOn(null)} />}
+            </Show>
             <Show when={actError()}>
                 <p class="drone-trigger-note drone-trigger-note-error" role="alert">
                     {actError()}

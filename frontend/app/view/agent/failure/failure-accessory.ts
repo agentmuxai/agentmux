@@ -205,7 +205,10 @@ function metaLine(f: AgentFailure, view: FailureViewState): string {
     if (f.retryable) meta.push(t("failureRow.retryable"));
     if (view.reconnectHint) meta.push(view.reconnectHint);
     // The message this pane refused is not lost: say so, and what it was.
-    if (view.notSent) meta.push(t("failureRow.notSent", { message: view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent }));
+    if (view.notSent) {
+        const message = view.notSent.length > 60 ? `${view.notSent.slice(0, 57)}…` : view.notSent;
+        meta.push(t(f.code === "auth" ? "failureRow.notSentSignIn" : "failureRow.notSent", { message }));
+    }
     return meta.join(" · ");
 }
 
@@ -228,6 +231,12 @@ export const NOT_SIGNED_IN_TITLE = "Not signed in";
  *  sign-in (srv's "Not signed in", Hermes with no provider), which is a first sign-in too: "Log in", not "Login Again". */
 function signInTried(f: AgentFailure, view: FailureViewState): boolean {
     return (view.turnAttempted ?? true) && !(f.code === "auth" && f.title === NOT_SIGNED_IN_TITLE);
+}
+
+/** Whether a row of this class has a button that sends a refused message again (`failureToRow`'s actions). A message
+ *  kept behind a row without one could never be sent, so the pane gives it back to the composer instead. */
+export function rowCanSendKept(code: AgentFailure["code"]): boolean {
+    return code !== "spawn_failure" && code !== "context_exceeded" && code !== "agent_deleted";
 }
 
 /** Project a failure + view state + handlers into a PaneRow descriptor. */

@@ -23,7 +23,7 @@ export type SummaryAgent = {
     sessions: number;
     tabId: string | null;
 };
-export type SummaryMemory = { ran: number; refused: number; waiting: number; costUsd: number | null };
+export type SummaryMemory = { ran: number; refused: number; held: number; waiting: number; costUsd: number | null };
 export type SummaryBoard = { slug: string; name: string; tasks: number };
 export type SummaryVaultRequest = {
     id: string;
@@ -79,6 +79,7 @@ function formatWhen(ms: number): string {
 
 function memoryText(memory: SummaryMemory): string {
     const parts = [t("moveIn.summary.memoryRan", { count: String(memory.ran) }), t("moveIn.summary.memoryRefused", { count: String(memory.refused) })];
+    if (memory.held > 0) parts.push(t("moveIn.summary.memoryHeld", { count: String(memory.held) }));
     if (memory.waiting > 0) parts.push(t("moveIn.summary.memoryWaiting", { count: String(memory.waiting) }));
     if (memory.costUsd != null) parts.push(t("moveIn.summary.cost", { cost: memory.costUsd.toFixed(2) }));
     return parts.join(" · ");
@@ -278,12 +279,11 @@ export type SummaryMemoryJob = { dreamId: string | null; state: string; checks?:
 export function summarizeMemory(jobs: SummaryMemoryJob[]): SummaryMemory {
     const withDream = jobs.filter((j) => !!j.dreamId);
     const ran = withDream.filter((j) => ["applied", "partly_applied", "rejected"].includes(j.state)).length;
-    const refused = withDream.filter(
-        (j) => ["held", "failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0,
-    ).length;
+    const held = withDream.filter((j) => j.state === "held").length;
+    const refused = withDream.filter((j) => ["failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0).length;
     const waiting = withDream.filter((j) => ["ready", "queued", "running", "checking"].includes(j.state)).length;
     const costs = jobs.map((j) => j.costUsd).filter((c): c is number => c != null);
-    return { ran, refused, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
+    return { ran, refused, held, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
 }
 
 /** Build the summary's numbers from the plan's records and render it. */

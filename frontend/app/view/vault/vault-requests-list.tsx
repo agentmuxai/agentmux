@@ -17,6 +17,7 @@ import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
+import { RequestDetails } from "./vault-request-details";
 import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
 import { CLIP, clip } from "./vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
@@ -84,6 +85,7 @@ function VaultRequestItem(props: {
         <div class="vault-request" classList={{ "is-focused": props.focused }} ref={scrollWhen(() => props.focused)} data-request={r.id} data-operator-only="" data-operator-item="">
             <div class="vault-request-text" {...tip(cut() ? t("vaultRequests.askedPlain", asked(false)) : undefined)}>
                 <Rich k="vaultRequests.asked" params={asked(true)} />
+                <RequestDetails request={r} />
                 <Show when={r.why}>
                     <div class="warden-manager-dim">
                         <Clipped text={r.why} max={CLIP.reason} />

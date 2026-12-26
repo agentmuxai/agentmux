@@ -130,7 +130,7 @@ pub fn forward_tray_cmd(data_dir: &Path, dir_hash: &str, cmd: &str) {
                 }
                 std::thread::sleep(DELAY);
             }
-            Err(ForwardError::Fatal(e)) => {
+            Err(ForwardError::Fatal(e) | ForwardError::Unanswered(e)) => {
                 crate::log(&format!("tray: {} failed fatally, not retrying: {}", cmd, e));
                 return;
             }

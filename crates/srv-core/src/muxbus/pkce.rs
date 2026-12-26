@@ -590,7 +590,7 @@ mod tests {
                         r#"{"status":"pending"}"#
                     };
                     let resp = format!(
-                        "HTTP/1.1 {} 
+                        "HTTP/1.1 {}\x20
 Content-Type: application/json
 Content-Length: {}
 Connection: close

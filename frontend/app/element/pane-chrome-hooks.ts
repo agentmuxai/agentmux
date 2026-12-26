@@ -466,20 +466,37 @@ export function tabSeatOf(id: string): string | undefined {
     return seat ? seatTooltipLine(seat) : undefined;
 }
 
+/** A name shown in place of a pill's label while the label is still one of `from`. */
+type TitleOverride = { title: string; from: string[] };
+
 /**
  * Rename (double-click a pill). The override shows the new name at once, before the write round-trips
- * back through the block's meta, and is rolled back with a notice if the write fails.
+ * back through the block's meta, and is rolled back with a notice if the write fails. It goes as soon
+ * as the label moves on, so a later rename from anywhere else shows too.
  */
 export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
     const [renamingId, setRenamingId] = createSignal<string | null>(null);
-    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, string>>({});
-    const labelOf = (id: string) => titleOverrides()[id] ?? tabInfos().get(id)?.label ?? "";
+    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, TitleOverride>>({});
+    const realLabel = (id: string) => tabInfos().get(id)?.label ?? "";
+    const standing = (id: string): TitleOverride | undefined => {
+        const o = titleOverrides()[id];
+        return o && o.from.includes(realLabel(id)) ? o : undefined;
+    };
+    const labelOf = (id: string) => standing(id)?.title ?? realLabel(id);
+    // One the label has moved past is dropped, so it can't come back if the label later returns to an old name.
+    createEffect(() => {
+        const passed = Object.keys(titleOverrides()).filter((id) => !standing(id));
+        if (passed.length === 0) return;
+        setTitleOverrides((o) => Object.fromEntries(Object.entries(o).filter(([id]) => !passed.includes(id))));
+    });
     const confirmRename = async (id: string, title: string) => {
         setRenamingId(null);
         const rename = tabInfos().get(id)?.rename;
         if (!rename) return;
-        const prev = titleOverrides()[id];
-        setTitleOverrides((o) => ({ ...o, [id]: title }));
+        const prev = standing(id);
+        // Renamed again before the first write landed: that name may still arrive, and isn't a move past this one.
+        const from = [realLabel(id), ...(prev ? [prev.title, ...prev.from] : [])];
+        setTitleOverrides((o) => ({ ...o, [id]: { title, from } }));
         try {
             await rename(title);
         } catch (e: unknown) {

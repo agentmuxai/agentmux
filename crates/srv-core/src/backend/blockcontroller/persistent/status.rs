@@ -6,6 +6,13 @@
 
 use super::*;
 
+impl super::super::resync_steps::LeftStopped for PersistentSubprocessController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_runtime();
+    }
+}
+
 impl PersistentSubprocessController {
     pub(super) fn set_status(inner: &mut PersistentInner, status: &str) {
         inner.proc_status = status.to_string();

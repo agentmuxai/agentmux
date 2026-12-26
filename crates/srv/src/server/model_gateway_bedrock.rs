@@ -165,9 +165,9 @@ pub(super) async fn forward(
     };
     let factor = bedrock::price_factor(profile, model);
     if stream {
-        streamed(response, grant, model, factor)
+        streamed(response, grant, model, factor, request.len())
     } else {
-        whole(response, grant, model, factor).await
+        whole(response, grant, model, factor, request.len()).await
     }
 }
 
@@ -192,7 +192,7 @@ pub(super) async fn forward_chat(
         Err(e) => return refuse(StatusCode::BAD_REQUEST, "invalid_request_error", &e.to_string()),
     };
     match send_chat(grant, route, model, profile, region, key, chat).await {
-        Ok(response) => super::model_gateway_handlers::relay(response, grant, model, bedrock::price_factor(profile, model)),
+        Ok(response) => super::model_gateway_handlers::relay(response, grant, model, bedrock::price_factor(profile, model), request.len()),
         Err(refused) => refused,
     }
 }
@@ -233,15 +233,15 @@ async fn send_chat(
 }
 
 /// The answer as a Messages stream, made as the upstream's arrives.
-fn streamed(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+fn streamed(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64, sent: usize) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     let inner = Translated { inner: Box::pin(response.bytes_stream()), translator: chat_adapter::StreamTranslator::new(model.id), ended: false };
-    relay_body(StatusCode::OK, headers, Box::pin(inner), true, grant, model, price_factor)
+    relay_body(StatusCode::OK, headers, Box::pin(inner), true, grant, model, price_factor, sent)
 }
 
 /// The answer as one Messages body, for a caller that did not ask for a stream.
-async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64, sent: usize) -> Response {
     let Ok(bytes) = response.bytes().await else {
         return refuse(StatusCode::BAD_GATEWAY, "api_error", "Bedrock's answer could not be read");
     };
@@ -251,7 +251,7 @@ async fn whole(response: reqwest::Response, grant: &token::Grant, model: &'stati
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     let status = if is_error { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     let once = futures_util::stream::once(async move { Ok::<Bytes, reqwest::Error>(Bytes::from(body)) });
-    relay_body(status, headers, Box::pin(once), false, grant, model, price_factor)
+    relay_body(status, headers, Box::pin(once), false, grant, model, price_factor, sent)
 }
 
 /// The upstream's bytes, translated from Chat Completions events to Messages events as they pass. At the end of the upstream

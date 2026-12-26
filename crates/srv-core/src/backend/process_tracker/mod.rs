@@ -39,6 +39,9 @@ pub mod windows;
 #[cfg(target_os = "linux")]
 pub mod cgroup_linux;
 
+#[cfg(target_os = "linux")]
+pub mod logout_linux;
+
 #[cfg(unix)]
 pub mod roots_file;
 
@@ -221,6 +224,12 @@ pub trait TrackerHandle: Send + Sync {
     /// (SPEC_TOWER_TASK_MANAGER_PANE_2026_10_08.md §5).
     fn member_pids(&self) -> Vec<u32> {
         self.list_members().into_iter().map(|p| p.pid).collect()
+    }
+
+    /// [`member_pids`](Self::member_pids) from a read made no earlier than `asked`, for a decision about one process that may
+    /// have started a moment ago. A tracker that asks the system each time answers with that.
+    fn member_pids_since(&self, _asked: std::time::Instant) -> Vec<u32> {
+        self.member_pids()
     }
 
     /// Whether this tree holds any process of `chain` (a process and its ancestors) because of how it was started: the tree's

@@ -63,6 +63,8 @@ fn spawn_srv(data_dir: &Path) -> Child {
         // A home the runner inherited (a `task dev` shell has one) outranks
         // the data folder above and would put the databases and the lock there.
         .env("AGENTMUX_HOME_OVERRIDE", data_dir)
+        // The shell files go to the person's home whatever the override says.
+        .env("HOME", data_dir)
         .env_remove("AGENTMUX_DATA_HOME")
         // The `boot_timing` line is INFO; a `RUST_LOG` the test runner inherited
         // (`warn`, say) would filter it out and the test would wait for nothing.

@@ -243,7 +243,7 @@ fn members_apply(state: &AppState, handle: &crate::server::chat_handlers::ChatHa
         return Err(ChatError::Forbidden("this machine does not keep that conversation".to_string()));
     }
     let author = ids.author(&peer.person_name).ok_or_else(|| ChatError::Invalid("that machine has no person".to_string()))?;
-    let person = |who: &str, name: &str| ids.to_local(who, name).ok_or_else(|| ChatError::Invalid("a member is a person of the LAN".to_string()));
+    let person = |who: &str, name: &str| ids.told_of(who, name, &peer.person_name).ok_or_else(|| ChatError::Invalid("a member is a person of the LAN".to_string()));
     // The machines of the people in it now, before one is taken out: they are all told who is left (the one taken out learns it is out).
     let holders = state.mstore.chat_conversation_any(conversation).map(|c| copy_holders(state, &c)).unwrap_or_default();
     match change {
@@ -752,7 +752,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
         WireOp::Changed { conversation, message, by, change, .. } => changed_received(state, &handle, peer, ids, &conversation, &message, &by, change),
         WireOp::Conv { conversation, .. } => {
             let members: Vec<(ChatPrincipal, ChatRole)> =
-                conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
+                conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.told_of(&m.person, &m.name, &peer.person_name)?, role_of(m.owner)))).collect();
             let mirror = Mirror { id: conversation.id.clone(), kind: conversation.kind, name: conversation.name, topic: conversation.topic, created: conversation.created, members };
             // The first time a conversation arrives, the person whose machine keeps it has to be in it. One already here stays when they leave.
             let keeper = ids.author(&peer.person_name).map(|p| p.key());
@@ -768,7 +768,7 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             if state.mstore.chat_home(&message.conversation)?.as_deref() != Some(peer.install_id.as_str()) {
                 return Err(ChatError::Forbidden("that conversation is not kept by this machine from you".to_string()));
             }
-            let author = ids.to_local(&message.author, &message.author_name).ok_or_else(|| ChatError::Invalid("an author is a person of the LAN".to_string()))?;
+            let author = ids.told_of(&message.author, &message.author_name, &peer.person_name).ok_or_else(|| ChatError::Invalid("an author is a person of the LAN".to_string()))?;
             if author.key() == local_person().key() {
                 // My own message coming back from the home: it is there, and delivered; one that I never wrote is refused.
                 let mine = state.mstore.chat_message(&message.id, &local_person()).map_err(|_| ChatError::Forbidden("the home cannot write as you".to_string()))?;

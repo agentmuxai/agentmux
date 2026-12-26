@@ -399,3 +399,27 @@ async fn closing_both_blocks_of_an_agent_in_one_go_parks_one() {
 
     assert_eq!(parked.len(), 1, "one block of the agent survives the close: {parked:?}");
 }
+
+/// New session and Back to My Agents clear the pane's `agentId`; the launch record still names the pane.
+#[tokio::test]
+async fn a_pane_its_agent_left_is_no_longer_that_agents() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent" })).await;
+    let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
+        "id": "ag-left", "slug": "ag-left", "name": "ag-left", "icon": "robot", "provider": "claude", "description": "", "created_at": 1,
+    }))
+    .unwrap();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state
+        .mstore
+        .instance_create(&AgentInstance {
+            session_id: "sess".to_string(),
+            ..crate::backend::storage::agents::test_agent_instance("ag-left", "ag-left", &block, 1000)
+        })
+        .unwrap();
+
+    assert!(!is_parkable(&state, &block), "closing it deletes it, with nothing kept for later");
+    let found = crate::server::app_api::agent_block::find_agent_block_by_uid(&state.mstore, "ag-left").unwrap();
+    assert!(found.is_none(), "opening the agent does not hand the empty pane back");
+}

@@ -2427,7 +2427,7 @@ async fn layout_seeders_route_through_reducer_coherently() {
     // asserts on, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside LayoutSetTree/the
     // reducer-routed seeders — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any seeded leaf whose block_id isn't live.
     for bid in ["b-agent", "b-swarm", "b-sysinfo"] {
         srv_state.lock().await.blocks.insert(
@@ -2603,7 +2603,7 @@ async fn layout_stays_coherent_across_full_mutation_lifecycle() {
     // asserts on throughout, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside every reducer-routed
     // layout-tree write in this lifecycle — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any leaf whose block_id isn't live.
     for bid in ["b1", "b3", "b-fe"] {
         srv_state.lock().await.blocks.insert(
@@ -7780,7 +7780,7 @@ fn a_peers_unavailable_refusal_is_its_answer_not_a_stale_route() {
     assert!(!peer_refused(&refused("rate limit exceeded")));
 }
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5: an agent defined in this
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5: an agent defined in this
 /// channel that no tier found live is held here by default, so messaging
 /// works without the relay. A `test_state()` has no muxbus login, which is
 /// exactly the no-relay case. The relay keeps it only for a name that is

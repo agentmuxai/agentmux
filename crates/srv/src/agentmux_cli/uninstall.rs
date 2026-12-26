@@ -23,6 +23,15 @@ pub fn update_text(channel: &str, default_channel: &str) -> String {
     )
 }
 
+/// What `--remove-data` asks before it deletes `dir`, the channel's own folder. An agent's working folder can be inside
+/// it, so the question says those go too.
+pub fn remove_data_question(dir: &Path) -> String {
+    format!(
+        "Also delete {}: its settings, key and log, the workspaces, windows, tabs and files this channel keeps, and any agents' folders inside it with the files in them?",
+        dir.display()
+    )
+}
+
 /// The channel folders under `channels_dir` other than `this`: the other instances that run from the same install.
 pub fn other_channels(channels_dir: &Path, this: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(channels_dir) else { return Vec::new() };
@@ -280,6 +289,13 @@ mod tests {
         let xml = render_task_xml(&task_base.join(r"current\bin\agentmux.exe"), "stable", None, None);
         assert!(text_names_under(&xml, task_base), "{xml}");
         assert!(!text_names_under(&unit, ampersand), "another install's path is still not this one");
+    }
+
+    #[test]
+    fn the_question_before_deleting_data_says_agents_folders_go_with_it() {
+        let asked = remove_data_question(Path::new("/home/u/.agentmux/channels/headless"));
+        assert!(asked.contains("agents' folders inside it with the files in them"), "{asked}");
+        assert!(asked.contains("headless"), "it names the folder: {asked}");
     }
 
     #[test]

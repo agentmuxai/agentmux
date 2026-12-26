@@ -216,6 +216,11 @@ pub struct AgentDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seat: Option<crate::registry::AgentSeat>,
+    /// `true`: the agent holds this computer's steward duty (`Store::agent_steward_get`). From the shared record, filled where
+    /// `seat` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steward: Option<bool>,
 }
 
 impl AgentDefinition {
@@ -253,6 +258,21 @@ pub fn default_conversation_visibility() -> String {
 /// non-ASCII or dash-heavy name. This mirrors the real behaviour exactly.
 pub fn default_agent_working_dir(agent_name: &str) -> String {
     format!("~/.agentmux/agents/{}", agentmux_common::slug::path_slug(agent_name))
+}
+
+/// Agent content only srv writes: the fallback folder a rename stored for an agent that had none, written out from the
+/// name it had. Every launch under that name uses it. An import or a launch stores folders of the same shape that are
+/// the agent's own, so this is recorded and never read off a path.
+pub const FALLBACK_FOLDER_CONTENT: &str = "agent:fallback_folder";
+
+impl crate::backend::storage::store::Store {
+    /// Whether `folder` is the fallback folder a rename recorded for the agent, however it is spelled: written out under
+    /// `~`, or resolved on disk.
+    pub fn is_recorded_fallback_folder(&self, agent_id: &str, folder: &str) -> bool {
+        let Ok(Some(recorded)) = self.agent_content_get(agent_id, FALLBACK_FOLDER_CONTENT) else { return false };
+        let name = std::path::Path::new(&recorded.content).file_name();
+        name.is_some_and(|name| std::path::Path::new(folder).ends_with(std::path::Path::new("agents").join(name)))
+    }
 }
 
 /// Derive a filesystem-safe slug from a display name
@@ -312,7 +332,7 @@ pub struct InstanceUpdate {
 /// strings on the wire rather than `Option<String>` to match the
 /// existing schema conventions (`NOT NULL DEFAULT ''`). Callers
 /// that need structured absence can use `.is_empty()`.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AgentInstance {
     pub id: String,
@@ -412,6 +432,7 @@ pub fn test_agent_def(
         model_vendor_base_url: model_vendor_base_url.to_string(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: default_conversation_visibility(),
     }
 }

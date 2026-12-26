@@ -69,8 +69,10 @@ vi.mock("@/app/store/mos", () => ({
     // The pane's env as the launch left it: the login must keep it
     // (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
     getObjectValue: () => ({ meta: { "cmd:env": { AGENTMUX_AGENT_ID: "loap" } } }),
+    getMuxObjectAtom: () => () => ({ meta: { "cmd:cwd": "/work" } }),
 }));
 
+import { PROVIDERS } from "../providers";
 import { loginBackend } from "./login-backend";
 import { runProviderLogin as runProviderLoginImpl } from "./run-provider-login";
 
@@ -570,6 +572,78 @@ describe("runProviderLogin", () => {
             ["acp", "--login", "--gemini-dir=C:/agentmux/identities/acct-agy/agy"],
             { AGENTMUX_AGY_HOME: "C:/agentmux/identities/acct-agy/agy", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
         );
+    });
+
+    it("reconnecting an agy account waits for a new sign-in: the rejected one's file is still there (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // the person is still signing in
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(3);
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
+    const reconnectAgy = () =>
+        runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+
+    it("an agy reconnect whose pane is closed with the old sign-in still there says nothing new was made (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand.mockReset().mockResolvedValue({ authenticated: true, sign_in_stamp: "old" });
+        hub.getObject.mockRejectedValue(new Error("block not found")); // the person closed the pane
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-unchanged");
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("an agy reconnect whose starting sign-in could not be read takes the first answer as it, not as success", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockRejectedValueOnce(new Error("timeout")) // the read before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(4);
     });
 
     it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
@@ -1347,5 +1421,56 @@ describe("runProviderLogin — a sign-in that cannot be stored", () => {
         await vi.advanceTimersByTimeAsync(2_000);
 
         expect(await promise).toBe("inapp-timeout");
+    });
+});
+
+describe("runProviderLogin, a harness with no sign-in command (Gemini CLI)", () => {
+    const run = () =>
+        runProviderLogin({
+            provider: PROVIDERS.gemini,
+            cliPath: "gemini",
+            authEnv: { GEMINI_API_KEY: "vault:k" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+    const startsNothing = () => {
+        expect(hub.runCliLogin).not.toHaveBeenCalled();
+        expect(hub.openLoginTerminal).not.toHaveBeenCalled();
+    };
+
+    it("starts nothing and saves no account when there is no key", async () => {
+        hub.checkCliAuthCommand.mockResolvedValue({ authenticated: false });
+        expect(await run()).toBe("no-sign-in");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("starts nothing and saves the account when a key is there", async () => {
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the check the agent's folder, so a project's .env is seen, and never a key's value", async () => {
+        await runProviderLogin({
+            provider: PROVIDERS.gemini,
+            cliPath: "gemini",
+            authEnv: { GEMINI_API_KEY: "secret-value", UNRELATED: "x" },
+            linkTarget: { blockId: "block-1", agentDefinitionId: "agent-1" },
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+        });
+        expect(hub.checkCliAuthCommand.mock.calls[0][1].auth_env).toEqual({
+            GEMINI_API_KEY: "set",
+            GEMINI_CLI_HOME: MINTED.dir,
+            AGENTMUX_CHECK_CWD: "/work",
+        });
+    });
+
+    it("does not call it signed out when the check can't tell", async () => {
+        hub.checkCliAuthCommand.mockRejectedValue(new Error("can't tell"));
+        expect(await run()).toBe("inapp-success");
+        startsNothing();
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
     });
 });

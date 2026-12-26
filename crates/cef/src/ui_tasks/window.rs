@@ -149,7 +149,6 @@ wrap_task! {
                 }
                 crate::launcher_ipc::report_panes_reaped(self.label.clone());
                 let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-                let auth_key = self.state.auth_key.lock().clone();
                 let sleep_fn = |d: std::time::Duration| std::thread::sleep(d);
                 match crate::client::retry_backend_window_id_lookup(
                     crate::client::BACKEND_WINDOW_ID_RETRY_ATTEMPTS,
@@ -158,7 +157,7 @@ wrap_task! {
                     sleep_fn,
                 ) {
                     Some(window_id) => {
-                        crate::client::backend_close_window(&web_endpoint, &auth_key, &window_id);
+                        crate::client::backend_close_window(&web_endpoint, &window_id, self.state.stays_running_after_close());
                         crate::launcher_ipc::report_backend_window_id_unregistered(self.label.clone());
                     }
                     None => {
@@ -621,8 +620,9 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     // → no new pool browsers added → browsers map can actually
     // drain. BeginDrain is idempotent — safe if a duplicate
     // last-close (or a later reconcile) fires.
-    state.host_dispatch(crate::reducer::HostCommand::BeginDrain { reason });
+    crate::launcher_ipc::begin_drain(state, reason);
     tracing::warn!(target: "wrr", "[wrr] quit_state=Draining (drain mode)");
+    super::drain_floaters::close_floaters(state);
 
     // Phase H.2.b — reducer-aware iteration with fallback + drift logging.
     // Collect ALL background-only browsers: tab pool (window-pool-*)
@@ -643,9 +643,7 @@ pub(crate) fn begin_drain_and_cascade(state: &Arc<AppState>, reason: crate::stat
     let pool_browsers: Vec<cef::Browser> = state
         .list_browsers()
         .into_iter()
-        .filter(|(label, _)| {
-            tab_pool_labels.contains(label) || label.starts_with("floating-pool-")
-        })
+        .filter(|(label, _)| tab_pool_labels.contains(label) || label.starts_with("floating-pool-"))
         .map(|(_, b)| b)
         .collect();
     tracing::warn!(

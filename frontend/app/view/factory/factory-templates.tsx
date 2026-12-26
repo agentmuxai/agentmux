@@ -22,7 +22,7 @@ import { TemplateArt } from "@/app/view/art/TemplateArt";
 import { focusOnOpen } from "@/util/focusutil";
 
 import { FactoryTemplateFlow } from "./factory-flow";
-import { chooseFactoryOffer, whileFactoryIsMade } from "./factory-offer-state";
+import { chooseFactoryOffer } from "./factory-offer-state";
 
 import "./factory-template-options.scss";
 
@@ -133,7 +133,8 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
         if (busy() || Date.now() - opened < MAKE_GUARD_MS) return;
         setBusy(true);
         setError(null);
-        void whileFactoryIsMade(createFactoryFromTemplate(props.template.id, name()).then(({ slug, summary }) => props.onMade(slug, summary)))
+        void createFactoryFromTemplate(props.template.id, name())
+            .then(({ slug, summary }) => props.onMade(slug, summary))
             .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
             .finally(() => setBusy(false));
     };

@@ -19,6 +19,7 @@ import {
     createEffect,
     createRoot,
     createSignal,
+    untrack,
     type Accessor,
 } from "solid-js";
 import {
@@ -73,15 +74,19 @@ export function registerActivity(
     setPhaseRegistry((prev) => new Map(prev).set(blockId, turnPhase));
     createEffect(() => {
         const working = workingFromPhase(turnPhase());
-        const cur = new Set(busyPanes());
-        if (working) {
-            if (!cur.has(blockId)) {
-                cur.add(blockId);
+        // Untracked: only this pane's phase re-runs this. A block has two panes for a moment while it moves between
+        // tabs, and each would otherwise answer the other's write without end.
+        untrack(() => {
+            const cur = new Set(busyPanes());
+            if (working) {
+                if (!cur.has(blockId)) {
+                    cur.add(blockId);
+                    setBusyPanes(cur);
+                }
+            } else if (cur.delete(blockId)) {
                 setBusyPanes(cur);
             }
-        } else if (cur.delete(blockId)) {
-            setBusyPanes(cur);
-        }
+        });
     });
 }
 

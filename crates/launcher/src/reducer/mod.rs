@@ -129,8 +129,8 @@ pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Reduced {
         // ipc/server.rs already names this case for unregistered senders).
         Command::ProbeUiThread { .. } => Vec::new(),
         // Launcher → host only, like ProbeUiThread; a client sending it is a no-op.
-        Command::NotifySrvLatency { .. } => Vec::new(),
-        Command::QuitApp => Vec::new(),
+        Command::NotifySrvLatency { .. } | Command::QuitApp | Command::QuitHeld => Vec::new(),
+        Command::ReportLastWindowClosed => connection::handle_report_last_window_closed(state, ctx),
         Command::Goodbye => connection::handle_goodbye(state, ctx.registered_pid.unwrap_or(0)),
         Command::ReportWindowOpened {
             label,

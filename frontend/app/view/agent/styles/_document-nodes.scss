@@ -2255,21 +2255,15 @@ $tool-name-colors: (
     }
 }
 
-// "Load earlier messages": offered when the loader gave up with the transcript still shorter than
-// the pane (AgentDocumentVirtualList). A zero-height sticky box over the top of the scroller, so it
-// takes no room and shifts no row.
+// "Load earlier messages": offered when the loader gave up with the transcript still short of two screens
+// (AgentDocumentVirtualList). An ordinary first item above the rows, so it is never drawn over one: seen when
+// everything fits, and reached by scrolling up when it doesn't. The browser doesn't hold a reader's place by it.
 .agent-load-earlier {
-    position: sticky;
-    top: 0;
-    height: 0;
-    z-index: var(--z-over-content);
+    flex-shrink: 0;
     display: flex;
     justify-content: center;
-    overflow: visible;
-
-    > * {
-        margin-top: var(--space-1);
-    }
+    padding: var(--space-1) 0;
+    overflow-anchor: none;
 }
 
 // Node hover-peek overlay (ToolBlock.tsx / MarkdownBlock.tsx via

@@ -337,6 +337,22 @@ fn is_released(t: &super::work_board::BoardTask) -> bool {
 /// the part of `needs` that comes from the holder's own state). A task released is [`AFTER_RELEASE`], in whatever
 /// state it is now.
 pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
+    if t.card.tokens.as_ref().is_some_and(|k| k.closed_as.is_some()) {
+        return AFTER_RELEASE;
+    }
+    placed(t)
+}
+
+/// Where a factory places a task: [`stage_of`] without the mark of how it once ended. That mark stays when a failed task
+/// is retried, which is right for what the task cost and wrong for where it stands. A cancelled task has no next stage.
+pub fn factory_stage_of(t: &super::work_board::BoardTask) -> &'static str {
+    if t.item.state == super::work_queue::work_state::CANCELLED {
+        return AFTER_RELEASE;
+    }
+    placed(t)
+}
+
+fn placed(t: &super::work_board::BoardTask) -> &'static str {
     use super::work_queue::work_state as s;
     let research = |kind: &str| matches!(kind.trim().to_ascii_lowercase().as_str(), "spec" | "research");
     let specd = || {
@@ -344,7 +360,7 @@ pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
         after.iter().any(|a| research(&a.kind)) && after.iter().all(|a| a.state == s::DONE || a.state == s::CANCELLED) && after.iter().any(|a| research(&a.kind) && a.state == s::DONE)
     };
     let merged = t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some());
-    if is_released(t) || t.card.tokens.as_ref().is_some_and(|k| k.closed_as.is_some()) {
+    if is_released(t) {
         return AFTER_RELEASE;
     }
     match t.item.state.as_str() {

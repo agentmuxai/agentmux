@@ -18,6 +18,7 @@ export type SeatRole = AgentSeat["role"];
 
 /** The roles, in the order the Seat tab offers them, with their labels. */
 export const SEAT_ROLES: { value: SeatRole; label: string }[] = [
+    { value: "foreman", get label() { return t("seatFormat.role.foreman"); } },
     { value: "leader", get label() { return t("seatFormat.role.leader"); } },
     { value: "worker", get label() { return t("seatFormat.role.worker"); } },
     { value: "specialist", get label() { return t("seatFormat.role.specialist"); } },
@@ -39,12 +40,13 @@ export function isSeatRole(role: unknown): role is SeatRole {
     return SEAT_ROLES.some((r) => r.value === role);
 }
 
-/** "Platform tester"; a role this build doesn't know shows as written. */
+/** "Tester"; a role this build doesn't know shows as written. */
 export function roleLabel(role: string): string {
     return SEAT_ROLES.find((r) => r.value === role)?.label ?? role;
 }
 
 const SEAT_HUE: Record<SeatRole, SeatHue> = {
+    foreman: "seat-foreman",
     leader: "seat-leader",
     worker: "seat-worker",
     specialist: "seat-specialist",
@@ -125,7 +127,8 @@ export function alsoReportsLine(seat: Pick<SeatSummary, "also_leads">): string |
 /** The header tooltip's line: "Leader · product — reports to the operator — also reports to Masty — agent pane, identity, …". */
 export function seatTooltipLine(seat: SeatSummary): string {
     const area = seat.area?.trim();
-    const parts = [seatBadgeText(seat), t("seatFormat.reportsTo", { name: leadName(seat.lead) })];
+    const duty = seat.steward ? [t("seatFormat.steward")] : [];
+    const parts = [seatBadgeText(seat), ...duty, t("seatFormat.reportsTo", { name: leadName(seat.lead) })];
     const also = alsoReportsLine(seat);
     if (also) parts.push(also);
     if (area) parts.push(area);
@@ -140,7 +143,7 @@ const optionalText = (v: unknown): string | null => (typeof v === "string" && v.
  * same list; one not in it keeps a null name, which `leadName` words.
  */
 export function seatsByAgent(
-    defs: readonly { id: string; name: string; seat?: AgentSeat }[]
+    defs: readonly { id: string; name: string; seat?: AgentSeat; steward?: boolean }[]
 ): Map<string, SeatSummary> {
     const names = new Map(defs.map((d) => [d.id, d.name]));
     const seats = new Map<string, SeatSummary>();
@@ -156,6 +159,7 @@ export function seatsByAgent(
             lead: leadId ? named(leadId) : null,
             ...(alsoIds.length > 0 ? { also_leads: alsoIds.map(named) } : {}),
             area: optionalText(d.seat.area),
+            ...(d.steward ? { steward: true } : {}),
         });
     }
     return seats;
@@ -182,5 +186,12 @@ export function readSeatMeta(meta: Record<string, unknown> | undefined): SeatSum
             if (l && typeof l.id === "string" && l.id) also.push({ id: l.id, name: optionalText(l.name) });
         }
     }
-    return { role: v.role, qualifier: optionalText(v.qualifier), lead, ...(also.length > 0 ? { also_leads: also } : {}), area: optionalText(v.area) };
+    return {
+        role: v.role,
+        qualifier: optionalText(v.qualifier),
+        lead,
+        ...(also.length > 0 ? { also_leads: also } : {}),
+        area: optionalText(v.area),
+        ...(v.steward === true ? { steward: true } : {}),
+    };
 }

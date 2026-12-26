@@ -47,6 +47,11 @@ pub(crate) fn mark_needs_login(uid: &str) {
     needs_login().lock().unwrap().insert(uid.to_string(), std::time::Instant::now());
 }
 
+/// A turn the spawn gate refused and a sign-in or another model lets through: signed out, or a model route that can't be used.
+pub(super) fn waits_for_the_gate(error: &str) -> bool {
+    is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
+}
+
 /// What the replay should do about a target's sign-in, given when its gate was
 /// last checked (`None`: never refused).
 #[derive(Debug, PartialEq, Eq)]
@@ -105,7 +110,7 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     .unwrap_or(false);
     if passed {
         needs_login().lock().unwrap().remove(uid);
-        tracing::info!(target_uid = %uid, "durable jekt: signed in, delivering held messages");
+        tracing::info!(target_uid = %uid, "durable jekt: the spawn gate passes, delivering held messages");
         return false;
     }
     mark_needs_login(uid);
@@ -381,9 +386,10 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
-    // Not signed in: wait for sign-in, uncounted (G6 counted it, so a
-    // signed-out receiver lost its messages after 20 tries).
-    if is_spawn_gate_refusal(&error) {
+    // Not signed in, or on a model route that can't be used now: wait for the spawn gate, uncounted (G6 counted it, so
+    // a signed-out receiver lost its messages after 20 tries). Signing in or picking a model opens it, and a saved route
+    // that could not be read may read the next time.
+    if waits_for_the_gate(&error) {
         mark_needs_login(&row.target_uid);
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
@@ -570,6 +576,10 @@ mod tests {
 #[cfg(test)]
 #[path = "jekt_held_starting_tests.rs"]
 mod starting_tests;
+
+#[cfg(test)]
+#[path = "jekt_held_sign_in_tests.rs"]
+mod sign_in_tests;
 
 #[cfg(test)]
 #[path = "jekt_held_gate_tests.rs"]

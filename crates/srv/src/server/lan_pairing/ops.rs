@@ -14,7 +14,7 @@ use crate::backend::lan::pairing::session::Peer;
 use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
 use crate::backend::storage::people::PersonRow;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
-use crate::server::AppState;
+use crate::server::{people, AppState};
 use axum::http::StatusCode;
 use axum::response::Response;
 
@@ -55,9 +55,10 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
     wan.lan_pairing_put(&pairing).map_err(|e| format!("the pairing could not be kept: {e}"))?;
     if relation == Relation::Other {
         let row = PersonRow { person_id: person_id.clone(), name: peer.name.clone(), nickname: String::new(), sources: vec!["lan".to_string()], added_ms: 0 };
-        if let Err(e) = state.mstore.people_person_upsert(&row, now * 1000) {
+        if let Err(e) = state.work_store.people_person_upsert(&row, now * 1000) {
             tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
         }
+        people::changed(state, None);
     }
     registry().done(sid, now);
     publish(state, &peer.install_id, &person_id, "paired", if relation == Relation::Own { "paired as my own machine" } else { "paired as another person's machine" });
@@ -75,8 +76,17 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     if !others.iter().any(|p| p.person_id == pairing.person_id) {
         let _ = wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &[], now);
         if pairing.relation == Relation::Other {
-            let _ = state.mstore.people_remove(&pairing.person_id);
+            crate::backend::blockcontroller::drop_queued_from(std::slice::from_ref(&pairing.person_id));
         }
+    }
+    // An entry that stands for two merged ids stays while a computer of either is paired.
+    if pairing.relation == Relation::Other {
+        let entry = state.work_store.people_entry_of(&pairing.person_id).unwrap_or_else(|_| pairing.person_id.clone());
+        let ids = state.work_store.people_ids_of(&entry).unwrap_or_else(|_| vec![entry.clone()]);
+        if !others.iter().any(|p| ids.contains(&p.person_id)) {
+            let _ = state.work_store.people_remove(&entry);
+        }
+        people::changed(state, None);
     }
     publish(state, install_id, &pairing.person_id, if by == "me" { "unpaired" } else { "revoked" }, if by == "me" { "you unpaired it" } else { "the other machine unpaired it" });
     Some(pairing)
@@ -263,6 +273,7 @@ pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[
     wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
     announce_with(state, me, install_id, agents).await;
     publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
+    people::changed(state, None);
     Ok(shared)
 }
 

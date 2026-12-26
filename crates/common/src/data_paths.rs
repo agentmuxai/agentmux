@@ -553,7 +553,7 @@ pub fn agentmux_root() -> Result<PathBuf, String> {
             }
         }
     }
-    let home = dirs::home_dir().ok_or_else(|| "dirs::home_dir() returned None".to_string())?;
+    let home = crate::home::dir().ok_or_else(|| "no home folder was found".to_string())?;
     Ok(home.join(".agentmux"))
 }
 
@@ -696,3 +696,6 @@ fn resolve_channel_and_dir(
 
 #[cfg(test)]
 mod tests;
+
+/// The file in a data channel's folder naming the version that last started there. srv writes it at each start.
+pub const LAST_VERSION_FILE: &str = "agentmux-last-version.json";

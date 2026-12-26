@@ -3,7 +3,7 @@
 
 //! The backend-to-frontend layout action queue of a layout row.
 
-use crate::backend::obj::{LayoutActionData, LayoutState as PersistedLayoutState, Tab};
+use crate::backend::obj::{LayoutActionData, LayoutState as PersistedLayoutState};
 use crate::backend::storage::store::Store;
 
 /// How many queued layout actions a row keeps: more than a window ever has
@@ -53,33 +53,29 @@ pub(super) fn apply_layout_backend_actions_queued(
     tab_id: &str,
     actions: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(tab) = mstore.get::<Tab>(tab_id)? else {
-        return Ok(());
-    };
-    if tab.layoutstate.is_empty() {
-        return Ok(());
-    }
-    let Some(mut layout) = mstore.get::<PersistedLayoutState>(&tab.layoutstate)? else {
+    let Some(layout_id) = super::layout_of(mstore, tab_id)? else {
         return Ok(());
     };
     let incoming: Vec<LayoutActionData> = serde_json::from_value(actions.clone())?;
-    let mut pending = layout.pendingbackendactions.take().unwrap_or_default();
-    let now = agentmux_common::time::now_ms();
-    let pruned = prune_stale(&mut pending, now);
-    let before = pending.len();
-    for mut action in incoming {
-        if !pending.iter().any(|p| p.actionid == action.actionid) {
-            action.queuedat = Some(now);
-            pending.push(action);
+    super::patch_obj::<PersistedLayoutState>(mstore, &layout_id, |layout| {
+        let mut pending = layout.pendingbackendactions.take().unwrap_or_default();
+        let now = agentmux_common::time::now_ms();
+        let pruned = prune_stale(&mut pending, now);
+        let before = pending.len();
+        for mut action in incoming {
+            if !pending.iter().any(|p| p.actionid == action.actionid) {
+                action.queuedat = Some(now);
+                pending.push(action);
+            }
         }
-    }
-    if pending.len() == before && !pruned {
-        return Ok(()); // a double-apply: no version churn
-    }
-    let excess = pending.len().saturating_sub(QUEUE_LIMIT);
-    pending.drain(..excess);
-    layout.pendingbackendactions = Some(pending).filter(|queue| !queue.is_empty());
-    mstore.update(&mut layout)?;
+        if pending.len() == before && !pruned {
+            return false; // a double-apply: no version churn
+        }
+        let excess = pending.len().saturating_sub(QUEUE_LIMIT);
+        pending.drain(..excess);
+        layout.pendingbackendactions = Some(pending).filter(|queue| !queue.is_empty());
+        true
+    })?;
     Ok(())
 }
 
@@ -88,6 +84,7 @@ mod tests {
     use agentmux_common::ipc::Event;
 
     use super::*;
+    use crate::backend::obj::Tab;
     use crate::persist_subscriber::apply_event_to_mstore;
 
     fn action(id: &str, queuedat: Option<i64>) -> LayoutActionData {

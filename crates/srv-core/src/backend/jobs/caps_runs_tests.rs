@@ -62,6 +62,73 @@ fn total_spent(rig: &Rig, job: &str) -> f64 {
 
 // ── the reservation ─────────────────────────────────────────────────────
 
+/// A stopped run that has not said what it cost counts its own cap toward the day, until the figure arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_that_reports_no_cost_counts_its_cap() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-unpriced", 4.0, 6.0, |_| {});
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    assert_eq!(rig.sched.fire(&job, slot(1)).await.run_id, None, "$4 may have gone: $4 more passes $6");
+    // The figure, when it comes, takes the cap's place.
+    let cost = RunCost { cost_usd: 1.0, cost_known: true, output_tokens: 0, steps: 1 };
+    assert!(rig.store.job_run_late_cost(&run, cost).unwrap());
+    assert!(rig.sched.fire(&job, slot(2)).await.run_id.is_some(), "$1 spent + $4 fits $6");
+}
+
+/// A stopped run whose figure, when it comes, is nothing holds no cap from then on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_that_later_reports_nothing_holds_no_cap() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-nil", 4.0, 6.0, |_| {});
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    let nothing = RunCost { cost_usd: 0.0, cost_known: true, output_tokens: 0, steps: 0 };
+    assert!(rig.store.job_run_late_cost(&run, nothing).unwrap());
+    assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "$4 more fits $6");
+}
+
+/// A stopped run that could not have spent anything is recorded as costing nothing, and holds no cap.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_known_to_cost_nothing_holds_no_cap() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-free", 4.0, 6.0, |_| {});
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert!(!rig.store.job_run_cost_is_nothing(&run).unwrap(), "not while it runs");
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    rig.ledger.drone_spent_nothing(&run);
+    assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "$4 more fits $6");
+}
+
+/// A run that went to another machine spends on that machine's ledger: stopped with no figure, it holds no cap here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_on_another_machine_holds_no_cap_here() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-away", 4.0, 6.0, |_| {});
+    let Begin::Run(run) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(SLOT0), BY_SCHEDULER) else { panic!() };
+    rig.ledger.run_on_attached(&run, "charlie", "r-9", agentmux_common::time::now_ms());
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "nothing was spent here");
+}
+
+/// A run a restart cut said no cost. With a retry to follow it counts its cap, or each attempt would get a fresh one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cut_by_a_restart_counts_its_cap_when_it_is_retried() {
+    let rig = rig();
+    let job = make(&rig, "j-cut", 4.0, 6.0, |j| j.policy.retries = 1);
+    rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert_eq!(rig.ledger.recover_after_restart(), 1);
+    assert_eq!(rig.ledger.over_cap_today(&job), Some("job_cap"), "$4 may have gone: the retry's $4 passes $6");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_the_days_room_cannot_hold_is_a_collapsed_job_cap_skip_with_one_alert() {
     let rig = rig();

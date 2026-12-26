@@ -31,6 +31,9 @@ async fn read_locked() -> Option<bool> {
 /// cannot be reached in time.
 #[cfg(target_os = "linux")]
 pub fn secret_service_locked() -> Option<bool> {
+    if super::secret_store::answers::is_silent() {
+        return None;
+    }
     match tokio::runtime::Handle::try_current() {
         // A multi-thread runtime can be blocked in place: the probe is awaited with a timeout there.
         Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {

@@ -10,16 +10,18 @@
 //! had already run on a person's machine never reached their file: only an `ALTER` did.
 //!
 //! This module gives them the same treatment the stores' own schemas get: one version
-//! ([`KANBAN_SCHEMA_VERSION`], kept in `db_kanban_schema`) and every change as an ordered
+//! ([`KANBAN_SCHEMA_VERSION`]) and every change as an ordered
 //! [`Step`]. A step is frozen — it carries the DDL as the release wrote it, never a call into
 //! live code — so two machines upgrading from the same shape get the same tables. [`apply`] runs
 //! every step up to the build's version in one `BEGIN IMMEDIATE` transaction, so a failure leaves
 //! the file at the shape it had; every statement is `IF NOT EXISTS` or a column the guard skips,
 //! so a second open changes nothing.
 //!
-//! The version is the forward-compatibility lock, the same rule as the stores'
-//! `user_version`: [`check_before_open`] reads it before anything is written, and a file stamped
-//! newer than this build speaks is refused with [`StoreError::SchemaTooNew`], left untouched.
+//! The number kept in `db_kanban_schema` is the forward-compatibility lock, the same rule as the
+//! stores' `user_version`: [`check_before_open`] reads it before anything is written, and a file
+//! stamped newer than this build speaks is refused with [`StoreError::SchemaTooNew`], left
+//! untouched. It is not the file's shape: a build stamps [`KANBAN_LOCK_VERSION`], so a step an
+//! older build can ignore does not lock that build out when a person goes back a version.
 //!
 //! The work queue itself (`db_work_queue`) is not here: it is part of the identity store's own
 //! schema and version ([`super::migrations::IDENTITY_STORE_SCHEMA_VERSION`] v5, v10, v11).
@@ -27,9 +29,8 @@
 //! **Why its own counter, not the identity store's `user_version`.** A bump of
 //! `IDENTITY_STORE_SCHEMA_VERSION` makes every older AgentMux on the computer refuse the shared
 //! identity store — that constant's doc comment says to bump only for a change an older build
-//! would misread or corrupt. The Kanban's tables are additive: an older build ignores them and
-//! its own `CREATE`/`ALTER` pass is harmless, so they get their own counter and its refusal
-//! instead, and no channel's older build is locked out of identity and accounts.
+//! would misread or corrupt. The Kanban's tables change far more often than that, so they have
+//! their own number, raised by the same rule.
 //!
 //! The upgrade floor is `migrations`' (0.55.0): an install at it has no Kanban tables at all.
 //! The first release that wrote any was 0.59.36, and that is v1 here.
@@ -41,7 +42,19 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 17;
+pub const KANBAN_SCHEMA_VERSION: i64 = 18;
+
+/// What this build stamps a file with: the oldest shape a build must know to open it. An older
+/// AgentMux refuses a file stamped above its own newest shape, and with it the whole identity
+/// store, so this is raised only for a step an older build would misread or corrupt.
+///
+/// A step above this number only adds: new tables and plain indexes, or columns that are nullable
+/// or have a default a newer build reads as "not set". And the builds that still open the file
+/// must not rewrite whole rows of a table that gained one (`INSERT OR REPLACE`, copy and rename,
+/// delete and insert) or read it with `SELECT *` by position.
+pub const KANBAN_LOCK_VERSION: i64 = 17;
+
+const _: () = assert!(KANBAN_LOCK_VERSION <= KANBAN_SCHEMA_VERSION);
 
 /// The one-row table holding the shape a file was last brought to.
 const VERSION_TABLE: &str = "
@@ -473,6 +486,12 @@ const STEPS: &[Step] = &[
              );",
         )],
     },
+    // The commits notices and reports named for a linked pull request: the other columns hold only the last one.
+    Step {
+        version: 18,
+        release: "0.60.97",
+        actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN named_heads TEXT NOT NULL DEFAULT '[]'"])],
+    },
 ];
 
 /// Refuse a file whose Kanban shape is newer than this build speaks, before anything is written —
@@ -507,8 +526,8 @@ fn version(conn: &Connection) -> Result<i64, StoreError> {
         .unwrap_or(0))
 }
 
-/// Bring the Kanban's tables to [`KANBAN_SCHEMA_VERSION`] and record the shape, in one
-/// transaction. Idempotent: every statement is `IF NOT EXISTS` or a column skipped when present,
+/// Bring the Kanban's tables to [`KANBAN_SCHEMA_VERSION`] and stamp [`KANBAN_LOCK_VERSION`], in
+/// one transaction. Idempotent: every statement is `IF NOT EXISTS` or a column skipped when present,
 /// so it is safe on every open (and repairs a table a person's file lost, as the stores' own
 /// schema does). Call after [`check_before_open`] approved the file.
 ///
@@ -517,17 +536,17 @@ pub(crate) fn apply(conn: &Connection) -> Result<(), StoreError> {
     // Read-only, and first: a file a newer build wrote is never altered. Callers that open the
     // store call this before the identity schema too, so a refusal writes nothing at all.
     check_before_open(conn)?;
-    run(conn, KANBAN_SCHEMA_VERSION)
+    run(conn, KANBAN_SCHEMA_VERSION, KANBAN_LOCK_VERSION)
 }
 
-/// Run only the steps up to `upto`, and record that shape. A test's way to build a released
-/// file to upgrade from; never called by the build itself.
+/// Run only the steps up to `upto`, and stamp `upto`, as the releases before the lock did. A
+/// test's way to build a released file to upgrade from; never called by the build itself.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn apply_through(conn: &Connection, upto: i64) -> Result<(), StoreError> {
-    run(conn, upto)
+    run(conn, upto, upto)
 }
 
-fn run(conn: &Connection, upto: i64) -> Result<(), StoreError> {
+fn run(conn: &Connection, upto: i64, stamp: i64) -> Result<(), StoreError> {
     conn.execute_batch("BEGIN IMMEDIATE;")?;
     let done = (|| -> Result<(), StoreError> {
         conn.execute_batch(VERSION_TABLE)?;
@@ -539,12 +558,13 @@ fn run(conn: &Connection, upto: i64) -> Result<(), StoreError> {
                 }
             }
         }
-        // MAX: another build of this channel may have brought the file further in the moments
-        // between the read and this transaction; never lower what it stamped.
+        // A stamp up to `upto` covers only steps this build knows, so it is replaced by this
+        // build's (0.60.97 stamped a step that only adds). A higher one is a newer build's,
+        // perhaps written in the moments between the check and this transaction: it stays.
         conn.execute(
             "INSERT INTO db_kanban_schema (id, version) VALUES (1, ?1)
-             ON CONFLICT(id) DO UPDATE SET version = MAX(version, excluded.version)",
-            params![upto],
+             ON CONFLICT(id) DO UPDATE SET version = excluded.version WHERE version <= ?2",
+            params![stamp, upto],
         )?;
         Ok(())
     })();

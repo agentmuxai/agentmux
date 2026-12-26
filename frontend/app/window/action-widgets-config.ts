@@ -197,7 +197,10 @@ export function getPinnedKeys(
     wmap: Record<string, WidgetConfigType>
 ): string[] {
     const hidden = getHiddenKeys(settings);
-    return getSavedPinNames(settings, wmap).filter((id) => !isWidgetHidden(keyOfPinId(id), wmap, settings, hidden));
+    return getSavedPinNames(settings, wmap).filter((id) => {
+        const key = keyOfPinId(id);
+        return wmap[key] != null && !isWidgetHidden(key, wmap, settings, hidden);
+    });
 }
 
 /** A pin whose widget was folded into another, and the pin that takes its place: the Media
@@ -258,7 +261,8 @@ export function pinsToSave(names: string[], settings: Record<string, any>): stri
 export function getSavedPinNames(settings: Record<string, any>, wmap: Record<string, WidgetConfigType>): string[] {
     const pinned: string[] | undefined = settings["widget:pinned"];
     if (pinned !== undefined) {
-        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))].filter((id) => wmap[keyOfPinId(id)] != null);
+        // A pin whose widget isn't loaded right now stays saved: getPinnedKeys keeps it off the bar.
+        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))];
     }
     const grouped = getGroupedChildKeys(wmap);
     return Object.entries(wmap)

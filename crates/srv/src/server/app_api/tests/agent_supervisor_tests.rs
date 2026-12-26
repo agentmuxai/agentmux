@@ -71,8 +71,8 @@ async fn an_agent_reads_its_own_status_and_its_lead_reads_its_workers_but_no_oth
     let (status, body) = call(&state, Some(&worker), json!({ "action": "status" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["agent_id"], worker);
-    assert_eq!(body["fleet"]["daily_cap"], 400, "the fleet's caps are shown");
-    assert_eq!(body["fleet"]["daily_cap_per_agent"], 60);
+    assert_eq!(body["fleet"]["daily_cap"], 2000, "the fleet's caps are shown");
+    assert_eq!(body["fleet"]["daily_cap_per_agent"], 200);
     let (status, body) = call(&state, Some(&lead), json!({ "action": "status", "agent": worker })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["agent_id"], worker);

@@ -113,6 +113,30 @@ fn s3_undo_drops_keys_minted_under_the_new_name() {
     assert_eq!(query::<String>(&db, "SELECT hmac_key FROM db_agent_jekt_keys WHERE agent_id = 'loap-loap-2'").as_deref(), Some("hmac-loap-loap-2"));
 }
 
+/// A table can gain a column between the backup and the undo (a later
+/// build adds one as it opens the database). The undo still puts the rows
+/// back, the new column at its default.
+#[test]
+fn an_undo_restores_rows_into_a_table_that_gained_a_column() {
+    let fx = Fx::standard();
+    let installs = fx.home.installs().unwrap();
+    let a = loap2();
+    let run_dir = fx.home.backups().join("slug-migration-test");
+    let entries = {
+        let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: run_dir.clone(), backups: &[], retired_at: 1 };
+        backup::take(&run_dir, &super::super::run::backup_list(&ctx, std::slice::from_ref(&a)).unwrap()).unwrap()
+    };
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir, backups: &entries, retired_at: 1 };
+    let before = steps::before(&ctx, &a, Step::S3).unwrap();
+    steps::apply(&ctx, &a, Step::S3, &before).unwrap();
+    let db = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    fx.exec(&db, "ALTER TABLE db_agent_jekt_keys ADD COLUMN added_later TEXT NOT NULL DEFAULT 'none';");
+    steps::undo(&ctx, &a, Step::S3, &before).unwrap();
+    let row = "FROM db_agent_jekt_keys WHERE agent_id = 'loap-loap-2'";
+    assert_eq!(query::<String>(&db, &format!("SELECT hmac_key {row}")).as_deref(), Some("hmac-loap-loap-2"));
+    assert_eq!(query::<String>(&db, &format!("SELECT added_later {row}")).as_deref(), Some("none"));
+}
+
 /// S6 gives each name-only row the new name and the uid; S7 rewrites the
 /// identity in `cmd:env` and the layout snapshot, keeps every other variable,
 /// and retargets the workspace `.mcp.json` without its old key.
@@ -152,6 +176,77 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(mcp["mcpServers"]["agentmux"]["env"]["AGENTMUX_AGENT_ID"], "loap-2");
     assert!(mcp["mcpServers"]["agentmux"]["env"].get("AGENTMUX_JEKT_KEY").is_none(), "the old name's key goes");
     assert_eq!(mcp["mcpServers"]["mine"]["command"], "my-server");
+}
+
+/// S6 keeps the agent in its conversations and on the boards that list it: memberships, what it wrote and the lists
+/// move to the new name, and the undo puts them back.
+#[test]
+fn s6_moves_chat_memberships_messages_and_board_lists() {
+    let fx = Fx::standard();
+    let objects = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    let boards = fx.home.shared.join("identity-store.db");
+    fx.exec(
+        &objects,
+        "INSERT INTO chat_conversation (id, kind, created) VALUES ('c1', 'dm', 1);
+         INSERT INTO chat_member (conversation, kind, id, joined, read_seq) VALUES ('c1', 'agent', 'loap-loap-2', 2, 7);
+         INSERT INTO chat_member (conversation, kind, id, joined) VALUES ('c1', 'agent', 'naki', 3);
+         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);
+         INSERT INTO chat_reaction (message, emoji, kind, id, at) VALUES ('m1', 'ok', 'agent', 'loap-loap-2', 5);",
+    );
+    fx.exec(&boards, r#"INSERT INTO db_boards (id, slug, name, agents) VALUES ('b1', 'side', 'Side', '["loap-loap-2","naki"]');"#);
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+    let members = "SELECT group_concat(id || ':' || read_seq, ',') FROM (SELECT id, read_seq FROM chat_member WHERE conversation = 'c1' ORDER BY id)";
+    let author = "SELECT author_id FROM chat_message WHERE id = 'm1'";
+    let listed = "SELECT agents FROM db_boards WHERE id = 'b1'";
+    let reacted = "SELECT group_concat(id, ',') FROM chat_reaction WHERE message = 'm1'";
+
+    let before = steps::before(&ctx, &a, Step::S6).unwrap();
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-2:7,naki:0"));
+    assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-2"));
+    assert_eq!(query::<String>(&objects, reacted).as_deref(), Some("loap-2"));
+    assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-2","naki"]"#));
+
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-loap-2:7,naki:0"));
+    assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-loap-2"));
+    assert_eq!(query::<String>(&objects, reacted).as_deref(), Some("loap-loap-2"));
+    assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-loap-2","naki"]"#));
+}
+
+/// A conversation that ended after S6 takes nothing back: the undo still succeeds and restores the rest. A membership
+/// or reaction cannot be written without the row it hangs from.
+#[test]
+fn s6_undo_skips_what_was_deleted_since_and_restores_the_rest() {
+    let fx = Fx::standard();
+    let objects = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    fx.exec(
+        &objects,
+        "INSERT INTO chat_conversation (id, kind, created) VALUES ('c1', 'dm', 1), ('c2', 'dm', 1);
+         INSERT INTO chat_member (conversation, kind, id, joined) VALUES ('c1', 'agent', 'loap-loap-2', 2), ('c2', 'agent', 'loap-loap-2', 2);
+         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);
+         INSERT INTO chat_reaction (message, emoji, kind, id, at) VALUES ('m1', 'ok', 'agent', 'loap-loap-2', 5);",
+    );
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+
+    let before = steps::before(&ctx, &a, Step::S6).unwrap();
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    fx.exec(
+        &objects,
+        "DELETE FROM chat_reaction WHERE message = 'm1';
+         DELETE FROM chat_message WHERE conversation = 'c1';
+         DELETE FROM chat_member WHERE conversation = 'c1';
+         DELETE FROM chat_conversation WHERE id = 'c1';",
+    );
+
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    let members = "SELECT group_concat(conversation || ':' || id, ',') FROM (SELECT conversation, id FROM chat_member ORDER BY conversation)";
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("c2:loap-loap-2"));
+    assert_eq!(query::<i64>(&objects, "SELECT count(*) FROM chat_reaction"), Some(0));
 }
 
 /// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and

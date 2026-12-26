@@ -5,7 +5,7 @@
 
 import { Index, Show, type JSX } from "solid-js";
 
-import { Button, Field, Select, TextInput } from "@/app/element/ui";
+import { Button, Field, Select, Switch, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { MAX_ALSO_LEADS, MAX_AREA_CHARS, MAX_QUALIFIER_CHARS, type SeatRole } from "../../../agent-model/seat-format";
 import type { AgentSeatState } from "./AgentSeatPanelState";
@@ -69,6 +69,14 @@ function SeatFields(props: { s: AgentSeatState }): JSX.Element {
                     placeholder={t("seatPanel.areaPlaceholder")}
                     onInput={(e) => f.setArea(e.currentTarget.value)}
                 />
+            </Field>
+            <Field
+                label={t("seatPanel.steward")}
+                description={t("seatPanel.stewardAbout")}
+                hint={f.steward() ? t("seatPanel.stewardOn") : undefined}
+                layout="compact"
+            >
+                <Switch checked={f.steward()} onChange={f.setSteward} />
             </Field>
         </div>
     );

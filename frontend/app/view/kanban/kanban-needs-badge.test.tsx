@@ -20,14 +20,19 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 
+import { resetCountsFollowing } from "./kanban-counts";
 import { needsCountOf } from "./kanban-columns";
 import { KanbanNeedsBadge, opensKanban } from "./kanban-needs-badge";
 
 const t = (state: string, holder: unknown = null) => ({ id: state, state, holder, card: { num: 1 }, attempts: 1, title: "x" }) as never;
-const board = (tasks: unknown[]) => ({ tasks, agents: [], stamp: 0, now: 0 });
+const counts = (needs: number, unavailable: unknown[] = []) => ({
+    counts: { needs_by_board: needs ? { main: needs } : {}, unavailable },
+    now: 0,
+});
 
 afterEach(() => {
     cleanup();
+    resetCountsFollowing();
     list.mockReset();
 });
 
@@ -47,13 +52,26 @@ describe("the Kanban's Needs-you badge", () => {
         expect(opensKanban(undefined)).toBe(false);
     });
 
-    it("shows the count, hides at zero, and follows the queue", async () => {
-        list.mockResolvedValue(board([t("blocked"), t("failed")]));
+    it("shows the count, hides at zero, and follows the queue with counts_only", async () => {
+        list.mockResolvedValue(counts(2));
         render(() => <KanbanNeedsBadge />);
         expect(await screen.findByRole("status")).toHaveTextContent("2");
         expect(screen.getByRole("status")).toHaveAttribute("aria-label", "2 need you");
-        list.mockResolvedValue(board([t("open")]));
+        expect(list).toHaveBeenCalledWith({}, { board: "all", counts_only: true });
+        list.mockResolvedValue(counts(0));
         listeners.forEach((cb) => cb());
         await waitFor(() => expect(screen.queryByRole("status")).toBeNull(), { timeout: 2000 });
+    });
+
+    it("includes uncovered unavailable holders in the badge count", async () => {
+        list.mockResolvedValue(
+            counts(1, [
+                { block_id: "b2", uid: "u2", claimed_by_uid: "u2", counts: { main: 2 }, count: 2 },
+                { block_id: "b3", uid: "u3", counts: { main: 1 }, count: 1 },
+            ])
+        );
+        // The badge itself uses no episodes (covered count is exercised in kanban-counts.test.ts).
+        render(() => <KanbanNeedsBadge />);
+        expect(await screen.findByRole("status")).toHaveTextContent("4");
     });
 });

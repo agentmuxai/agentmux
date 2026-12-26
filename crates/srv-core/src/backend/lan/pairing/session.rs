@@ -229,6 +229,15 @@ impl Registry {
         self.sessions.values().any(|s| s.is_open() && s.peer_install == install_id)
     }
 
+    /// Cancel every open session with one of `installs`, or with a machine that announced one of `persons`.
+    pub fn cancel_with(&mut self, installs: &[String], persons: &[String], why: &str, now: i64) {
+        let theirs = |s: &&Session| installs.contains(&s.peer_install) || s.peer.as_ref().is_some_and(|p| persons.contains(&p.person_id));
+        let sids: Vec<String> = self.sessions.values().filter(|s| s.is_open()).filter(theirs).map(|s| s.sid.clone()).collect();
+        for sid in sids {
+            self.cancel(&sid, why, now);
+        }
+    }
+
     /// End `sid` with `why`. A session that failed because the other machine did not show the right nonce or the person did not get the code
     /// right counts against its address (`counts`); one the person cancelled or ignored, or that ran out of time, does not.
     fn fail(&mut self, sid: &str, why: &str, counts: bool, now: i64) -> Refusal {

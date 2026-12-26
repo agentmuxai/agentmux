@@ -88,6 +88,29 @@ fn the_agent_is_told_what_the_quit_stopped() {
 }
 
 #[test]
+fn the_agent_is_told_a_window_close_stopped_it_not_a_quit() {
+    let w = Work { window_closed: true, ..trees("Korp", "uid-korp", &dev_instance()).remove(0) };
+    let text = note_text(std::slice::from_ref(&w), 0);
+    assert!(text.starts_with("[AgentMux] When your window was closed"), "{text}");
+    assert!(!text.contains("quit"), "{text}");
+    let both = note_text(&[w.clone(), Work { window_closed: false, label: "node server.js".into(), ..w.clone() }], 0);
+    assert!(both.starts_with("[AgentMux] When your window was closed or AgentMux quit"), "{both}");
+    // It is still a window close after a restart.
+    let dir = tempfile::tempdir().unwrap();
+    keep(dir.path(), &[w], 7);
+    assert!(pending(dir.path(), 7)[0].window_closed);
+}
+
+#[test]
+fn an_agent_told_before_is_told_of_what_a_later_window_close_stopped() {
+    let state = State { dir: PathBuf::new(), items: Default::default(), telling: Mutex::new(HashSet::from(["uid-korp".to_string()])) };
+    let w = trees("Korp", "uid-korp", &dev_instance()).remove(0);
+    remember(&state, &[w.clone(), w]);
+    assert_eq!(state.items.lock().unwrap().len(), 1, "the same work once");
+    assert!(state.telling.lock().unwrap().is_empty());
+}
+
+#[test]
 fn the_record_round_trips_and_an_empty_one_is_removed() {
     let dir = tempfile::tempdir().unwrap();
     let record = Record { at_ms: 7, items: trees("Korp", "uid-korp", &dev_instance()) };
@@ -110,6 +133,7 @@ fn one(agent: &str, label: &str) -> Work {
         started_at_ms: 1_000,
         hosts: Vec::new(),
         stopped_at_ms: 0,
+        window_closed: false,
     }
 }
 
@@ -184,4 +208,26 @@ fn a_note_names_the_day_when_the_stop_was_not_today() {
     assert!(older.starts_with("[AgentMux] When AgentMux quit on "), "{older}");
     let today = note_text(&[item], now);
     assert!(today.starts_with("[AgentMux] When AgentMux quit at "), "{today}");
+}
+
+#[test]
+fn work_stopped_while_a_note_was_on_its_way_is_still_to_be_told() {
+    let state = State { dir: PathBuf::new(), items: Mutex::new(vec![one("Korp", "a")]), telling: Default::default() };
+    remember(&state, &[one("Korp", "b")]);
+    drop_told(&state, &[one("Korp", "a")]);
+    let left = state.items.lock().unwrap();
+    assert_eq!(labels(&left), vec!["b"]);
+}
+
+#[test]
+fn a_note_that_replaces_an_unread_one_says_what_that_one_said() {
+    use crate::backend::reactive::held_notes;
+    let block = "block-replaced-note";
+    TOLD_NOT_READ.lock().unwrap().push((block.to_string(), vec![one("Korp", "a")]));
+    held_notes::hold(block, NOTE_KEY, "[AgentMux] note");
+    assert_eq!(labels(&with_unread(block, "uid-Korp", vec![one("Korp", "b")])), vec!["a", "b"]);
+    // Once it has been read, only what is new is told.
+    held_notes::forget_key(block, NOTE_KEY);
+    assert_eq!(labels(&with_unread(block, "uid-Korp", vec![one("Korp", "b")])), vec!["b"]);
+    TOLD_NOT_READ.lock().unwrap().retain(|(b, _)| b != block);
 }

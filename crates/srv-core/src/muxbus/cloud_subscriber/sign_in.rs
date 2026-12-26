@@ -17,10 +17,20 @@ use crate::backend::storage::store::Store;
 /// [`super::load_valid_token`] for the subscriber's own loop, which stamps its progress once the
 /// call returns. Only code that runs in the loop may stamp: the helper is shared with callers
 /// elsewhere, and a stamp from them would hide a stalled loop.
-pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &crate::broker::RefreshScheduler) -> Option<String> {
+pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &Arc<crate::broker::RefreshScheduler>) -> Option<String> {
     let token = super::load_valid_token(mstore, scheduler).await;
     beat();
     token
+}
+
+/// Refresh the sign-in if it is stale, in a task of its own: a caller that stops waiting (a request's time limit, a
+/// client that left) must not cancel a refresh part-way, when the request may already be with the server.
+pub(super) async fn refresh_to_its_end(scheduler: &Arc<crate::broker::RefreshScheduler>) {
+    let refreshing = scheduler.clone();
+    let outcome = tokio::spawn(async move { refreshing.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await })
+        .await
+        .unwrap_or_else(|e| Err(format!("the refresh task failed: {e}")));
+    note_refresh(outcome);
 }
 
 /// What the last refresh failure said, while it still stands: the one the log has already shown.
@@ -36,7 +46,7 @@ fn is_news(shown: &std::sync::Mutex<Option<String>>, failure: Option<String>) ->
 }
 
 /// Log how a refresh went: a failure at warn when it is news, at debug when it only repeats the last one.
-pub(super) fn note_refresh<T, E: std::fmt::Display>(outcome: Result<T, E>) {
+fn note_refresh<T, E: std::fmt::Display>(outcome: Result<T, E>) {
     let failure = outcome.err().map(|e| e.to_string());
     let words = failure.clone().unwrap_or_default();
     if is_news(&SHOWN_REFRESH_FAILURE, failure) {

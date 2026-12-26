@@ -93,7 +93,7 @@ pub(crate) async fn confirm(state: &AppState, me: &Me, install_id: &str, relatio
     }
     if relation == Relation::Other {
         let row = PersonRow { person_id: person_id.clone(), name: person_name, nickname: String::new(), sources: vec!["lan".to_string()], added_ms: 0 };
-        if let Err(e) = state.mstore.people_person_upsert(&row, now * 1000) {
+        if let Err(e) = state.work_store.people_person_upsert(&row, now * 1000) {
             tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
         }
     }

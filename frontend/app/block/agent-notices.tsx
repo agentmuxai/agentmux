@@ -56,7 +56,9 @@ function show(n: NoticeView): void {
                         ? t("agentNotice.memoryLimit")
                         : n.kind === "exchangelimit"
                           ? t("agentNotice.exchangeLimit")
-                          : n.headline,
+                          : n.kind === "signin"
+                            ? t("agentNotice.signinUnreadable")
+                            : n.headline,
             waits: false,
         });
         // A refused credential stays until srv says it works again (`cleared`) or the person dismisses it.

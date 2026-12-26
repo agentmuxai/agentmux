@@ -166,6 +166,9 @@ impl FileStore {
     /// Read data at a specific offset and size.
     /// For circular files, adjusts offset if it falls before valid data range.
     /// Returns (adjusted_offset, data).
+    ///
+    /// Reads on a connection of its own, so an append never waits for it: the history scan reads whole
+    /// conversations through here, and on a loaded machine one step takes seconds.
     #[track_caller]
     pub fn read_at(
         &self,
@@ -174,77 +177,86 @@ impl FileStore {
         offset: i64,
         size: i64,
     ) -> Result<(i64, Vec<u8>), StoreError> {
-        // The row and the parts are read under one hold of the connection: a
-        // trim (trim.rs) between the two would delete parts this read was about
-        // to load, and the offset returned would be earlier than the body.
-        let conn = self.lock_conn();
-        let file = super::trim::file_row(&conn, zone_id, name)?.ok_or(StoreError::NotFound)?;
-
-        if file.size == 0 {
-            return Ok((0, Vec::new()));
-        }
-
-        let data_len = file.data_length();
-        let data_start = file.data_start_idx();
-
-        // Adjust offset for circular files
-        let mut actual_offset = offset;
-        let mut actual_size = if size == 0 { data_len } else { size };
-
-        if data_start > 0 {
-            if actual_offset < data_start {
-                let skip = data_start - actual_offset;
-                actual_offset = data_start;
-                // "To the end" is the whole window from its start, not the
-                // window less what was skipped before it.
-                if size != 0 {
-                    actual_size -= skip;
-                }
-            }
-            if actual_size <= 0 {
-                return Ok((data_start, Vec::new()));
-            }
-        }
-
-        // Clamp to available data
-        if actual_offset >= file.size {
-            return Ok((actual_offset, Vec::new()));
-        }
-        let available = file.size - actual_offset;
-        actual_size = actual_size.min(available);
-
-        if actual_size <= 0 {
-            return Ok((actual_offset, Vec::new()));
-        }
-
-        let pds = PART_DATA_SIZE as i64;
-        let start_part = (actual_offset / pds) as i32;
-        let end_part = ((actual_offset + actual_size - 1) / pds) as i32;
-
-        // Load parts from DB, past a damaged one (parts.rs).
-        let parts_map = load_parts(&conn, zone_id, name, start_part, end_part, file.size)?;
-        drop(conn);
-
-        // Assemble result
-        let mut result = Vec::with_capacity(actual_size as usize);
-        for part_idx in start_part..=end_part {
-            if let Some(part_data) = parts_map.get(&part_idx) {
-                let part_start = part_idx as i64 * pds;
-                let skip = if part_start < actual_offset {
-                    (actual_offset - part_start) as usize
-                } else {
-                    0
-                };
-                let remaining = actual_size as usize - result.len();
-                // Not past the file's size (a tail row's slack, parts.rs `tail_capacity`).
-                let content = part_data.len().min((file.size - part_start).max(0) as usize);
-                let take = remaining.min(content.saturating_sub(skip));
-                if take > 0 {
-                    result.extend_from_slice(&part_data[skip..skip + take]);
-                }
-            }
-        }
-
-        Ok((actual_offset, result))
+        // One snapshot for the row and the parts: a trim (trim.rs) between the two would delete parts this
+        // read was about to load, and the offset returned would be earlier than the body.
+        self.read_conn(|conn| super::frames::in_snapshot(conn, || read_window(conn, zone_id, name, offset, size)))?
+            .ok_or(StoreError::NotFound)
     }
+}
+
+/// [`FileStore::read_at`] on `conn`; `None` when there is no such file.
+fn read_window(
+    conn: &rusqlite::Connection,
+    zone_id: &str,
+    name: &str,
+    offset: i64,
+    size: i64,
+) -> Result<Option<(i64, Vec<u8>)>, StoreError> {
+    let Some(file) = super::trim::file_row(conn, zone_id, name)? else { return Ok(None) };
+
+    if file.size == 0 {
+        return Ok(Some((0, Vec::new())));
+    }
+
+    let data_len = file.data_length();
+    let data_start = file.data_start_idx();
+
+    // Adjust offset for circular files
+    let mut actual_offset = offset;
+    let mut actual_size = if size == 0 { data_len } else { size };
+
+    if data_start > 0 {
+        if actual_offset < data_start {
+            let skip = data_start - actual_offset;
+            actual_offset = data_start;
+            // "To the end" is the whole window from its start, not the
+            // window less what was skipped before it.
+            if size != 0 {
+                actual_size -= skip;
+            }
+        }
+        if actual_size <= 0 {
+            return Ok(Some((data_start, Vec::new())));
+        }
+    }
+
+    // Clamp to available data
+    if actual_offset >= file.size {
+        return Ok(Some((actual_offset, Vec::new())));
+    }
+    let available = file.size - actual_offset;
+    actual_size = actual_size.min(available);
+
+    if actual_size <= 0 {
+        return Ok(Some((actual_offset, Vec::new())));
+    }
+
+    let pds = PART_DATA_SIZE as i64;
+    let start_part = (actual_offset / pds) as i32;
+    let end_part = ((actual_offset + actual_size - 1) / pds) as i32;
+
+    // Load parts from DB, past a damaged one (parts.rs).
+    let parts_map = load_parts(conn, zone_id, name, start_part, end_part, file.size)?;
+
+    // Assemble result
+    let mut result = Vec::with_capacity(actual_size as usize);
+    for part_idx in start_part..=end_part {
+        if let Some(part_data) = parts_map.get(&part_idx) {
+            let part_start = part_idx as i64 * pds;
+            let skip = if part_start < actual_offset {
+                (actual_offset - part_start) as usize
+            } else {
+                0
+            };
+            let remaining = actual_size as usize - result.len();
+            // Not past the file's size (a tail row's slack, parts.rs `tail_capacity`).
+            let content = part_data.len().min((file.size - part_start).max(0) as usize);
+            let take = remaining.min(content.saturating_sub(skip));
+            if take > 0 {
+                result.extend_from_slice(&part_data[skip..skip + take]);
+            }
+        }
+    }
+
+    Ok(Some((actual_offset, result)))
 }

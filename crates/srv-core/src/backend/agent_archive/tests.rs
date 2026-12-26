@@ -281,6 +281,9 @@ fn definition() -> PortableDefinition {
         route: Some(RouteChoice { route: "anthropic".into(), model: "sonnet".into() }),
         seat: None,
         cli_source: None,
+        soul: None,
+        agentmd: None,
+        left_out: None,
         source_os: "windows".into(),
     }
 }
@@ -342,6 +345,17 @@ fn the_super_seat_is_never_carried_and_a_malformed_value_is_refused() {
     }
     assert!(PortableDefinition::parse(b"[]").is_err());
     assert!(PortableDefinition::parse(b"nope").is_err());
+}
+
+#[test]
+fn instructions_over_the_limit_are_not_taken_from_a_file_and_the_reader_is_told() {
+    let mut with = definition();
+    with.soul = Some("s".repeat(super::definition::MAX_INSTRUCTIONS_BYTES));
+    with.agentmd = Some("a".repeat(super::definition::MAX_INSTRUCTIONS_BYTES + 1));
+    let parsed = PortableDefinition::parse(&with.to_json().unwrap()).unwrap();
+    assert_eq!(parsed.definition.soul, with.soul, "exactly the limit is taken");
+    assert_eq!(parsed.definition.agentmd, None);
+    assert_eq!(parsed.oversize_instructions, vec!["agentmd"]);
 }
 
 #[test]

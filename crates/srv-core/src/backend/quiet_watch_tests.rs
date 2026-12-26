@@ -648,3 +648,29 @@ fn a_lead_on_another_machine_is_sent_a_note_only_at_the_sweep_that_tells() {
     assert!(told_both(false, || panic!("nobody here watches"), || sent.set(sent.get() + 1)), "no watcher here, only the remote lead");
     assert_eq!(sent.get(), 2);
 }
+
+#[test]
+fn time_the_computer_slept_is_not_an_agents_silence() {
+    const HOUR: u64 = 60 * 60_000;
+    let mut watch = Watch::default();
+    watch.look(HOUR);
+    assert_eq!(watch.step("a", running(HOUR), &lim(), HOUR), None);
+    watch.look(HOUR + 30_000);
+    // The lid is closed for eight hours, and the sweep runs before the agent writes again.
+    let woke = 9 * HOUR;
+    watch.look(woke);
+    assert_eq!(watch.step("a", running(HOUR), &lim(), woke), None);
+    assert_eq!(watch.quiet_since("a", true, false, &lim(), woke), None);
+    // Silence after the wake still counts.
+    let later = woke + lim().running_ms + lim().escalate_ms;
+    assert!(matches!(watch.step("a", running(HOUR), &lim(), later), Some(Action::Tell { running: true, .. })));
+}
+
+#[test]
+fn a_sweep_on_time_or_a_little_late_is_not_a_sleep() {
+    let every = std::time::Duration::from_secs(30);
+    assert_eq!(time_asleep(None, 5_000_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_030_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_150_000, every), 0);
+    assert_eq!(time_asleep(Some(1_000_000), 1_630_000, every), 600_000);
+}

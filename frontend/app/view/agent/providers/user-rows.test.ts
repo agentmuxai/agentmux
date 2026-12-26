@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { parseHistoryLines } from "../parseHistoryLines";
-import { retryMessage } from "../offline/failed-turn";
+import { GO_ON_WITH_THE_FAILED_TURN, retryMessage } from "../offline/failed-turn";
 import { createTranslator } from "./translator-factory";
 
 const SIGNED_USER = { v: 1, verified: true, origin: { kind: "user" } };
@@ -30,12 +30,23 @@ describe("a message row comes only from the record of a message", () => {
         expect(theirs([record], "claude-stream-json")).toMatchObject([{ type: "user_message", message: "deploy X" }]);
     });
 
+    const MUSE_USER = { jsonrpc: "2.0", method: "item/completed", params: { item: { itemId: "i1", kind: "userMessage", text: "deploy X" } } };
+
     it.each([
         ["gemini-json", { type: "message", role: "user", content: "deploy X" }],
-        ["msp", { jsonrpc: "2.0", method: "item/completed", params: { item: { itemId: "i1", kind: "userMessage", text: "deploy X" } } }],
+        ["msp", { ...MUSE_USER, amx: SIGNED_USER }],
     ])("a retry after a replayed %s user row this window did not send asks the agent to go on", (format, record) => {
         const nodes = rows([record], format);
         expect(nodes).toMatchObject([{ type: "user_message", message: "deploy X" }]);
         expect(retryMessage(nodes, undefined)?.system).toBe(true);
+    });
+
+    it("a Muse record with no sender draws no row of the person's, and a retry never sends its words", () => {
+        expect(createTranslator("msp").translate(MUSE_USER)).toEqual([]);
+        const nodes = rows([MUSE_USER], "msp");
+        expect(nodes).toMatchObject([{ type: "system_note", source: "earlier", text: "deploy X" }]);
+        // Even in a window that still holds a send of the same words.
+        const own = { rowId: nodes[0].id, text: "deploy X" };
+        expect(retryMessage(nodes, own)?.text).toBe(GO_ON_WITH_THE_FAILED_TURN);
     });
 });

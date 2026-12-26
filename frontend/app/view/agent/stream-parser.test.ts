@@ -519,7 +519,7 @@ describe("jekt marker detection", () => {
 
     test("parses a well-formed block into a jekt_message node", () => {
         const message = jektBlock();
-        const node = parser.parseStreamEvent({ type: "user_message", message });
+        const node = parser.parseStreamEvent({ type: "user_message", origin: { kind: "agent" }, message });
         expect(node).not.toBeNull();
         expect(node!.type).toBe("jekt_message");
         const jekt = node as import("../../agent-model/types").JektMessageNode;
@@ -537,7 +537,7 @@ describe("jekt marker detection", () => {
         const withSig = (sig: string | null) =>
             jektBlock({ trust: "network-claimed" }).replace(" MSGID=", `${sig === null ? "" : ` SIG=${sig}`} MSGID=`);
         const sigOf = (sig: string | null) =>
-            (parser.parseStreamEvent({ type: "user_message", message: withSig(sig) }) as import("../../agent-model/types").JektMessageNode).sig;
+            (parser.parseStreamEvent({ type: "user_message", origin: { kind: "agent" }, message: withSig(sig) }) as import("../../agent-model/types").JektMessageNode).sig;
         expect(sigOf("verified")).toBe("verified");
         expect(sigOf("invalid")).toBe("invalid");
         expect(sigOf("expired")).toBe("expired");
@@ -610,7 +610,7 @@ describe("jekt marker detection", () => {
 
     test("shows the marker's own TRUST label, and an unknown one as network-claimed", () => {
         const trustOf = (trust: string) =>
-            (parser.parseStreamEvent({ type: "user_message", message: jektBlock({ trust }) }) as import("../../agent-model/types").JektMessageNode).trust;
+            (parser.parseStreamEvent({ type: "user_message", origin: { kind: "agent" }, message: jektBlock({ trust }) }) as import("../../agent-model/types").JektMessageNode).trust;
         for (const t of ["channel-verified", "lan-verified", "wan-verified", "self-declared", "unverified"]) {
             expect(trustOf(t)).toBe(t);
         }
@@ -969,7 +969,7 @@ describe("jekt ESCALATE marker", () => {
     const marker = (tail: string) =>
         `[JEKT:FROM=a TO=b TIER=sensitive DELIVERY=wan TRUST=network-claimed${tail} MSGID=1 PRIORITY=normal TS=1783386012]\nbody\n[/JEKT]`;
     const parsed = (tail: string) =>
-        new ClaudeCodeStreamParser().parseStreamEvent({ type: "user_message", message: marker(tail) }) as import("../../agent-model/types").JektMessageNode;
+        new ClaudeCodeStreamParser().parseStreamEvent({ type: "user_message", origin: { kind: "agent" }, message: marker(tail) }) as import("../../agent-model/types").JektMessageNode;
 
     test("is kept on the node: required, or none for a proven sender", () => {
         expect(parsed(" ESCALATE=required").escalate).toBe("required");

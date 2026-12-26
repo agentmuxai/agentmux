@@ -1026,6 +1026,8 @@ export type AgentPaneEvent =
           /** How many questions the pending call asks — the toast adds
            *  " (+N more)" when it's more than one. */
           questionCount?: number;
+          /** What waits raises an OS notification itself, so the bridge raises none. */
+          ownNotice?: boolean;
       }
     /**
      * Emitted when the waiting state ends — user submitted or started

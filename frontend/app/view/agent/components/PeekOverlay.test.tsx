@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal, Show } from "solid-js";
 import { autoUpdate } from "@floating-ui/dom";
 import { PeekOverlay } from "./PeekOverlay";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 import { resetPointerForTest, trackPointer } from "./peek-pointer";
 import { useNodePeek, type NodePeek } from "../hooks/useNodePeek";
 import { createFollowScroll, type FollowScrollHost } from "@/app/scroll/follow-scroll";
@@ -1000,5 +1001,23 @@ describe("PeekOverlay: the wheel over the panel", () => {
         setShow(false);
         panel.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
         expect(pane.scrollTop).toBe(0);
+    });
+});
+
+describe("PeekOverlay and a menu", () => {
+    afterEach(() => setOpenMenuAt(null));
+
+    it("a panel on screen goes when a menu opens, and closing the menu does not bring it back", () => {
+        const row = makeRow();
+        render(() => (
+            <PeekOverlay show={true} rowEl={() => row}>
+                <span>under the menu</span>
+            </PeekOverlay>
+        ));
+        expect(screen.getByText("under the menu")).toBeInTheDocument();
+        setOpenMenuAt(() => {});
+        expect(screen.queryByText("under the menu")).not.toBeInTheDocument();
+        setOpenMenuAt(null);
+        expect(screen.queryByText("under the menu")).not.toBeInTheDocument();
     });
 });

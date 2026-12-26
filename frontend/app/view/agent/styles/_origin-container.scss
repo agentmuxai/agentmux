@@ -106,6 +106,8 @@
             align-items: center;
             gap: var(--space-1-5);
             padding: 3px var(--space-1);
+            // In a narrow pane the tags move to a second line rather than past the edge.
+            flex-wrap: wrap;
             user-select: none;
         }
 
@@ -113,8 +115,13 @@
             @include message-chevron;
         }
 
+        // The sender stays beside the chevron (the basis is what wrapping is worked out from) and breaks
+        // within its own column when it is longer than that.
         &__peer {
-            flex: 1;
+            flex: 1 1 8em;
+            min-width: 0;
+            white-space: normal;
+            overflow-wrap: anywhere;
         }
 
         &-content {

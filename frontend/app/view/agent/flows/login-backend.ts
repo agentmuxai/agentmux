@@ -116,6 +116,9 @@ export interface LoginUrl {
 /** A start that a newer start (or a cancel) overtook: the login slot is no longer this caller's. */
 const SUPERSEDED = { superseded: true } as const;
 
+/** The desktop host's error for a start it gave up before its CLI ran (`cli_login_group.rs` `REPLACED`). */
+const HOST_REPLACED = "the sign-in was cancelled or replaced before its CLI started";
+
 export interface LoginBackend {
     /** Start a login; resolves with where to sign in, `SUPERSEDED` if a newer
      *  start or a cancel overtook it, or null if nothing appeared in the
@@ -181,8 +184,14 @@ const hostBackend: LoginBackend = {
         hostLoginId = p.loginId;
         beginLogin();
         if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
-        const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar, p.loginId);
-        return url ? { url } : null;
+        try {
+            const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar, p.loginId);
+            return url ? { url } : null;
+        } catch (e) {
+            // A newer start or a cancel overtook this one: nothing failed that the person should see.
+            if (String((e as Error)?.message ?? e).includes(HOST_REPLACED)) return SUPERSEDED;
+            throw e;
+        }
     },
     submitCode: async (providerId, code) => {
         if (inContainer) return srvBackend.submitCode(providerId, code);

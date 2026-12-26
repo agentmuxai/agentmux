@@ -172,6 +172,17 @@ describe("drone-run-state-store (slice #10)", () => {
         expect(snapshot("blk-1")?.blockStatus).toEqual({ b1: "done" });
     });
 
+    it("says a step waits for a free agent slot until it has one", () => {
+        const { proj, calls } = mkProj();
+        registerPane("blk-1", proj);
+        dispatch("blk-1", { type: "RunStarted", runId: "r1", droneId: "w1" });
+        dispatch("blk-1", { type: "BlockStarted", blockId: "b1" });
+        dispatch("blk-1", { type: "BlockAgentSlot", blockId: "b1", waiting: true } as any);
+        expect(calls.blockStatus.at(-1)).toEqual({ b1: "waiting-for-slot" });
+        dispatch("blk-1", { type: "BlockAgentSlot", blockId: "b1", waiting: false } as any);
+        expect(calls.blockStatus.at(-1)).toEqual({ b1: "running" });
+    });
+
     it("unregisterPane removes the slot", () => {
         const { proj } = mkProj();
         registerPane("blk-1", proj);

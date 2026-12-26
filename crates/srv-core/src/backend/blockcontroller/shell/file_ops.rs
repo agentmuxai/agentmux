@@ -81,6 +81,7 @@ fn store_append(fs: &FileStore, block_id: &str, filename: &str, data: &[u8]) -> 
     fs.append_data_at(block_id, filename, data).map_err(|e| failed("append_data", e)).ok()
 }
 
+#[track_caller]
 pub fn handle_append_block_file(
     broker: &mps::Broker,
     block_id: &str,
@@ -95,7 +96,7 @@ pub fn handle_append_block_file(
         let global = global_output_zone.and_then(|zone| {
             crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone))
         });
-        append_transcript(Some(broker), block_id, &origin_sig::drop_unsigned_amx(global_output_zone.unwrap_or(block_id), data), filestore, global, global_output_zone.is_some(), None);
+        append_transcript(Some(broker), block_id, &origin_sig::drop_unsigned_amx(global_output_zone.unwrap_or(block_id), data), filestore, global, global_output_zone, None);
         return;
     }
 

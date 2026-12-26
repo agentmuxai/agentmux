@@ -95,7 +95,7 @@ async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         place: PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?,
     };
 
-    let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
+    let result = open_pane(cx, &req).await?;
 
     let note = open_note(&result);
     Ok(if media {
@@ -306,9 +306,17 @@ async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         place: PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?,
     };
 
-    let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
+    let result = open_pane(cx, &req).await?;
 
     Ok(format!("Opened {path} in a Files pane (block {}).{}", result.block_id, open_note(&result)))
+}
+
+/// `pane.open`. On a named connection srv may first ask the person, so the call waits as long as a shell create does.
+async fn open_pane(cx: &ToolCtx<'_>, req: &PaneOpenRequest) -> Result<PaneOpenResponse> {
+    if req.connection.is_none() {
+        return cx.post_as("/api/v1/pane/open", req, "pane.open").await;
+    }
+    cx.post_as_within("/api/v1/pane/open", req, "pane.open", crate::srv_http::SHELL_CREATE_TIMEOUT).await
 }
 
 async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -328,7 +336,9 @@ async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         "tab_id": tab_id,
         "focus": focus,
     });
-    let result = cx.post_json("/api/v1/agent/open", &body, "agent open").await?;
+    // srv may first install the agent's CLI.
+    let wait = super::agents_tool::SPAWN_WAIT;
+    let result: Value = cx.post_as_within("/api/v1/agent/open", &body, "agent open", wait).await?;
 
     Ok(pretty_json(&result))
 }
@@ -456,13 +466,11 @@ async fn run_rename_file(arguments: &Value, name: &str, cx: &ToolCtx<'_>) -> Res
         connection,
     };
     let url = format!("{}/api/v1/file/rename", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let mut request = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&req);
+    if req.connection.is_some() {
+        request = request.timeout(crate::srv_http::SHELL_CREATE_TIMEOUT);
+    }
+    let resp = request.send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     let reply: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

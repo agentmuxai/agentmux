@@ -8,8 +8,7 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair};
 use tokio::sync::mpsc;
 
-use crate::backend::obj::MetaMapType;
-use super::super::{BlockInputUnion, META_KEY_CMD_RUN_ON_START, STATUS_DONE, STATUS_RUNNING};
+use super::super::{BlockInputUnion, STATUS_DONE, STATUS_RUNNING};
 use super::controller::ShellController;
 use super::file_ops::handle_append_block_file;
 use super::lifecycle::{run_pty_output_flusher, PtyReadChunk};
@@ -30,7 +29,7 @@ pub(super) type PtyIo = (
 impl ShellController {
     /// Marks the pane running, creates its input channel and publishes the status. Returns the
     /// receiving end for the input task.
-    pub(super) fn mark_running(&self, conn_name: &str, block_meta: &MetaMapType) -> mpsc::UnboundedReceiver<BlockInputUnion> {
+    pub(super) fn mark_running(&self, conn_name: &str) -> mpsc::UnboundedReceiver<BlockInputUnion> {
         // Update status to running.
         {
             let mut inner = self.inner.lock().unwrap();
@@ -56,19 +55,7 @@ impl ShellController {
         // buffered, not lost.
         // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
         self.publish_status();
-        self.spend_run_once(block_meta);
         input_rx
-    }
-
-    /// A one-shot command (`cmd:runonce`: a vendor's installer) runs for the click that made its
-    /// pane, and never by itself again: a resync after a restart finds `cmd:runonstart` false.
-    fn spend_run_once(&self, block_meta: &MetaMapType) {
-        if !Self::should_run_once(block_meta) {
-            return;
-        }
-        let mut ran = MetaMapType::new();
-        ran.insert(META_KEY_CMD_RUN_ON_START.to_string(), serde_json::Value::Bool(false));
-        super::super::durable_ssh::save_block_meta(&self.mstore, &self.event_bus, &self.block_id, &ran);
     }
 
     /// Ends a start that failed: the pane is done, with no exit code, and can be started again. Published, because

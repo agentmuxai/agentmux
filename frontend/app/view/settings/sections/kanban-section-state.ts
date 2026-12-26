@@ -5,6 +5,7 @@
 // what Apply, Discard, Reset and "Use for all my boards" do (docs/specs/SPEC_KANBAN_CUSTOM_STAGES_2026_11_16.md
 // §8.2). The editor works on a copy: the rules span rows, so nothing is sent until the person applies it.
 
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 
 import { defaultSlugOf, infoOf, resolveBoard } from "@/app/view/kanban/kanban-boards";
@@ -66,11 +67,16 @@ function useStagedBoard(requested: () => string | null, asked: () => number) {
 interface Draft {
     stages: KanbanStage[];
     baseRev: number;
+    /** The stages it was started from. */
+    from: readonly KanbanStage[];
 }
 
 /** Each board's unapplied changes, by board id. Kept outside the section, so picking another board or leaving the
  *  section loses nothing. */
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
+
+// A draft lives only in the page: the idle reload waits while one differs from what it was started from.
+registerRecycleBlocker(() => ([...drafts().values()].some((d) => !sameStages(d.stages, d.from)) ? "a board's stages have unapplied changes" : null));
 
 function keepDraft(board: string, draft: Draft | null): void {
     setDrafts((all) => {
@@ -99,7 +105,7 @@ function useDraft(b: ReturnType<typeof useStagedBoard>, onSwitch: () => void) {
     const problems = createMemo(() => validateStages(stages()));
     const changedMeanwhile = () => dirty() && (b.info()?.stages_rev ?? 0) !== baseRev();
     /** Put `next` in the draft, starting one from the stored revision. */
-    const change = (next: KanbanStage[]) => keepDraft(key(), { stages: next, baseRev: kept()?.baseRev ?? b.info()?.stages_rev ?? 0 });
+    const change = (next: KanbanStage[]) => keepDraft(key(), { stages: next, baseRev: kept()?.baseRev ?? b.info()?.stages_rev ?? 0, from: kept()?.from ?? b.stored() });
     /** Apply on top of the revision there is now. */
     const rebase = () => {
         const mine = kept();

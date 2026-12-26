@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
-import { originFields, type OutputTranslator } from "./translator";
+import { announced, deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
 
 /**
@@ -74,12 +74,24 @@ export class GeminiTranslator implements OutputTranslator {
             case "message": {
                 if (rawEvent.role === "user") {
                     const content = rawEvent.content;
-                    if (!this.opts.replay || typeof content !== "string" || !content) return [];
-                    // No invented timestamp: parseHistoryLines stamps the
-                    // node from its line's stored receive time.
+                    if (typeof content !== "string" || !content) return [];
                     // srv signs the echo it matched to a delivery (amx.origin); an unmatched echo keeps
-                    // today's reading until the origin is recorded for every Gemini turn.
-                    return [{ type: "user_message", message: content, ...originFields(rawEvent, false) }];
+                    // today's reading until the origin is recorded for every Gemini turn. No invented
+                    // timestamp: parseHistoryLines stamps the node from its line's stored receive time.
+                    if (this.opts.replay) return [{ type: "user_message", message: content, ...originFields(rawEvent, false) }];
+                    // Live, the pane already shows what it sent. srv marks the echo of a message no pane
+                    // showed (amx.via), and that one has no row until this adds it.
+                    const fromDevice = deviceOrigin(rawEvent);
+                    if (!fromDevice && !isInjected(rawEvent)) return [];
+                    return [
+                        {
+                            type: "user_message",
+                            message: content,
+                            timestamp: Date.now(),
+                            ...(fromDevice ? { fromDevice } : {}),
+                            ...originFields(announced(rawEvent), true),
+                        },
+                    ];
                 }
                 if (rawEvent.role !== "assistant") return [];
                 const content: string = rawEvent.content ?? "";

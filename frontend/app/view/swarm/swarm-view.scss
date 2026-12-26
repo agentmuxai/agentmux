@@ -69,7 +69,7 @@
 // a time as the pane narrows: the age and the Supervisor chip's state word (360 px), the context size and the
 // chip's mode word (320 px). The name's own chips (its seat and model) do not give way: they wrap onto the next
 // line instead (`.swarm-row-chips` below), so the row grows to the lines they take. The Supervisor chip's colour
-// and tooltip still say the rest.
+// and tooltip still say the rest, except "not judged": a mode that does nothing on this agent has to be read.
 //
 // A step that changes what the row's own rules set is written under `.swarm-tree`, so it outranks them although
 // they come later in this file.
@@ -78,8 +78,20 @@
         display: none;
     }
 
-    .swarm-supervisor-chip .swarm-supervisor-detail {
+    .swarm-supervisor-chip:not(.swarm-supervisor-chip--not-judged) .swarm-supervisor-detail {
         display: none;
+    }
+}
+
+// "not judged" makes this the longest chip a row carries: where the row has no line wide enough for it beside the rest,
+// the chip takes a second line, at its end, rather than run past the pane or cut the name or the status word to stay on
+// the first. No width limit: how wide that is depends on the name, its seat badge, tags and counts.
+.swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+
+    .swarm-supervisor-chip {
+        margin-left: auto;
     }
 }
 

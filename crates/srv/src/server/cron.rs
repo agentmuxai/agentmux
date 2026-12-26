@@ -126,6 +126,8 @@ pub struct CronJobView {
     /// The drone whose trigger this row is ("" for a row with no drone, e.g. a missing-drone history row).
     pub drone_id: String,
     pub drone_name: String,
+    /// Whether the agent asking made this job, owns it or is the one it messages; false for any other caller.
+    pub mine: bool,
 }
 
 fn to_view(job: &CronJob) -> CronJobView {
@@ -161,6 +163,7 @@ fn to_view(job: &CronJob) -> CronJobView {
         definition,
         drone_id: String::new(),
         drone_name: String::new(),
+        mine: false,
     }
 }
 
@@ -620,7 +623,9 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
 
 pub(super) async fn handle_cron_list(
     State(state): State<AppState>,
+    caller: Option<axum::Extension<super::caller::Caller>>,
 ) -> (StatusCode, Json<Value>) {
+    let asking = caller.as_deref().and_then(super::caller::Caller::uid).filter(|u| !u.is_empty()).map(str::to_string);
     let store = match jobs_store_or_503(&state) {
         Ok(store) => store,
         Err(e) => return e,
@@ -640,6 +645,7 @@ pub(super) async fn handle_cron_list(
                     .iter()
                     .map(|job| {
                         let mut view = to_view(job);
+                        view.mine = asking.as_deref().is_some_and(|uid| job.created_by_uid == uid || job.owner_uid() == uid || job.target_uid == uid);
                         if let Some(drone_id) = job.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                             view.drone_id = drone_id.to_string();
                             view.drone_name = drones.get(drone_id).cloned().unwrap_or_default();
@@ -1242,9 +1248,24 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         state.cron_scheduler.schedule_job(&edited);
     } else {
         state.cron_scheduler.cancel_job(id);
+        end_waiting_if_turned_off(state, &job, fields);
     }
     publish_cron_changed(state);
     (StatusCode::OK, Json(json!({"ok": true, "enabled": edited.enabled, "job": to_view(&edited), "notes": notes})))
+}
+
+/// End what a paused one-time job still has waiting to be sent.
+pub(crate) fn end_waiting_on_pause(state: &AppState, job: &CronJob) {
+    if let Some(ledger) = state.cron_scheduler.runs() {
+        ledger.end_waiting_on_pause(job);
+    }
+}
+
+/// An edit that turns a job off, or says off, is a pause; one that leaves a spent one-time job off is not.
+fn end_waiting_if_turned_off(state: &AppState, before: &CronJob, fields: &serde_json::Map<String, Value>) {
+    if before.enabled || fields.contains_key("enabled") {
+        end_waiting_on_pause(state, before);
+    }
 }
 
 /// Pause or resume job `id`.
@@ -1298,6 +1319,9 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     } else {
         state.cron_scheduler.cancel_job(id);
+        if let Some(job) = &current {
+            end_waiting_on_pause(state, job);
+        }
     }
     publish_cron_changed(state);
 

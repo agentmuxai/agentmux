@@ -1432,6 +1432,10 @@ impl Controller for PersistentSubprocessController {
         })
     }
 
+    fn take_waiting_typed(&self) -> Vec<String> {
+        self.take_typed()
+    }
+
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
         self.get_status_snapshot()
     }

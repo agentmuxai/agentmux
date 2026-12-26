@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const recordIpcRoundtrip = vi.fn();
 vi.mock("@/perf", async (original) => ({ ...(await original<typeof import("@/perf")>()), recordIpcRoundtrip: (...a: unknown[]) => recordIpcRoundtrip(...a) }));
 
-import { invokeCommand } from "./ipc";
+import { invokeCommand, invokeSaveFile } from "./ipc";
 
 const answer = (body: unknown, status = 200) => ({ status, ok: status >= 200 && status < 300, statusText: "", json: async () => body }) as Response;
 
@@ -55,5 +55,36 @@ describe("invokeCommand and the host's timing", () => {
         await call;
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(recordIpcRoundtrip).toHaveBeenCalledWith("get_zoom_factor", expect.any(Number), undefined);
+    });
+});
+
+describe("invokeSaveFile", () => {
+    const data = new Uint8Array([104, 105]);
+    let fetchMock: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        fetchMock = vi.fn();
+        vi.stubGlobal("fetch", fetchMock);
+        vi.stubGlobal("window", { __AGENTMUX_IPC_PORT__: 4321, __AGENTMUX_IPC_TOKEN__: "token" });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("sends the bytes as the body and the name in the address", async () => {
+        fetchMock.mockResolvedValue(answer({ ok: true, saved: true }));
+        expect(await invokeSaveFile("a & b?.json", data, "main")).toBe(true);
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(url).toBe("http://127.0.0.1:4321/save_file?name=a%20%26%20b%3F.json&window=main");
+        expect(init.body).toBe(data);
+        expect(init.headers.Authorization).toBe("Bearer token");
+    });
+
+    it("tells a cancel from a failure, and asks only once", async () => {
+        fetchMock.mockResolvedValueOnce(answer({ ok: true, saved: false }));
+        expect(await invokeSaveFile("a.txt", data, "main")).toBe(false);
+        fetchMock.mockResolvedValueOnce(answer({ ok: false, error: "the file could not be written: disk full" }));
+        await expect(invokeSaveFile("a.txt", data, "main")).rejects.toThrow("the file could not be written: disk full");
+        fetchMock.mockResolvedValueOnce({ ...answer(null, 502), json: async () => Promise.reject(new Error("not json")) });
+        await expect(invokeSaveFile("a.txt", data, "main")).rejects.toThrow("save HTTP error: 502");
+        expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 });

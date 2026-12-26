@@ -12,6 +12,9 @@ import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { sleep } from "@/util/util";
 import { createEffect, onCleanup, untrack, type Accessor } from "solid-js";
+import type { Account } from "@/app/view/identity/identity-model";
+import { getBlockMetaKeyAtom } from "@/app/store/global";
+import { isContainerAgentMode } from "@/util/runtime-kind";
 import { retryRecheckAfterBind } from "./recheck-after-bind";
 import { decideSyntheticRow } from "./synthetic-row";
 import { clearFailure, raiseFailure } from "./failure-writer";
@@ -79,6 +82,26 @@ export interface AuthHealthDeps {
     /** Subscribes to this agent's `agentidentities:changed:<id>`. */
     subscribe: (event: `agentidentities:changed:${string}`, handler: () => void) => () => void;
     sleep: (ms: number) => Promise<void>;
+    /** The pane's agent runs in a container. */
+    container: () => boolean;
+}
+
+type LinkedAccount = Accessor<Pick<Account, "id" | "status" | "updated_at"> | undefined>;
+
+/**
+ * Calls `redone` when the linked account is signed in again. A sign-in redone in Connectors changes the account but
+ * no link, so no identity event comes. Another account under the pane is a link change, which has its own event.
+ */
+function useSignInRedone(account: LinkedAccount, redone: () => void): void {
+    let seen: { id: string; stamp: string } | undefined;
+    createEffect(() => {
+        const now = account();
+        if (!now) return;
+        const stamp = `${now.status} ${now.updated_at}`;
+        const signedInAgain = seen?.id === now.id && seen.stamp !== stamp && now.status === "valid";
+        seen = { id: now.id, stamp };
+        if (signedInAgain) untrack(redone);
+    });
 }
 
 export function useAuthHealth(opts: {
@@ -89,8 +112,14 @@ export function useAuthHealth(opts: {
         canRetry: Accessor<boolean>;
         notifyControllerHealthy: (provesAuth?: boolean) => void;
         recheckAuthAfterBind: () => Promise<boolean>;
+        /** A sign-in (the pane's button or /login) or an account move in this pane is under way. */
+        loginWaiting: Accessor<boolean>;
     };
-    refreshLinkedAccountId: () => Promise<void>;
+    /** The agent's account binding: the linked account as Connectors has it now, and the read of which it is. */
+    account: {
+        currentAccount: LinkedAccount;
+        refreshLinkedAccountId: () => Promise<void>;
+    };
     deps?: Partial<AuthHealthDeps>;
 }): { declareAuthHealthy: (provesAuth?: boolean) => void } {
     const { paneModel } = opts;
@@ -98,6 +127,7 @@ export function useAuthHealth(opts: {
         failureCode: () => paneSnapshot(opts.blockId)?.failure?.data.code,
         subscribe: (event, handler) => onMuxEvent(event, handler),
         sleep,
+        container: () => isContainerAgentMode(getBlockMetaKeyAtom(opts.blockId, "agentMode")()),
         ...opts.deps,
     };
 
@@ -139,6 +169,8 @@ export function useAuthHealth(opts: {
             onHealthy: declareAuthHealthy,
         });
 
+    const blocked = () => opts.status.canRetry() || deps.failureCode() === "auth";
+
     // Auto-unblock: a bind can happen from ANYWHERE (Connectors → Accounts'
     // Bind-to-Agent menu, the per-agent Identity tab, or this pane's own
     // "Use account…" above) — this pane must notice regardless of source.
@@ -153,12 +185,17 @@ export function useAuthHealth(opts: {
         const agentDefinitionId = opts.agentDefinitionId();
         if (!agentDefinitionId) return;
         const unsub = deps.subscribe(`agentidentities:changed:${agentDefinitionId}`, () => {
-            void opts.refreshLinkedAccountId();
-            const blocked = opts.status.canRetry() || deps.failureCode() === "auth";
-            if (!blocked) return;
+            void opts.account.refreshLinkedAccountId();
+            if (!blocked()) return;
             void recheckAuthAfterBindWithRetry();
         });
         onCleanup(unsub);
+    });
+
+    useSignInRedone(opts.account.currentAccount, () => {
+        // A container agent signs in inside its container, which an account here says nothing about, and a
+        // sign-in made from this pane reports for itself.
+        if (blocked() && !opts.status.loginWaiting() && !deps.container()) void recheckAuthAfterBindWithRetry();
     });
 
     return { declareAuthHealthy };

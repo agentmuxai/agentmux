@@ -72,6 +72,13 @@ fn a_machine_that_does_not_answer_is_asked_its_version_in_either_phase() {
 }
 
 #[test]
+fn a_machine_that_cannot_say_how_the_upgrade_went_is_asked_its_version() {
+    for phase in [Phase::Open, Phase::Ran] {
+        assert_eq!(read_status(phase, &RemoteOpResult::done(json!({ "status": "unknown" })), "0.60.36"), Step::CheckVersion, "{phase:?}");
+    }
+}
+
+#[test]
 fn a_machine_that_runs_the_release_has_restarted_and_any_other_version_has_not() {
     let at = |v: &str| RemoteOpResult::done(json!({ "machine": "narko", "version": v }));
     assert!(read_version(&at("0.60.36"), "0.60.36"));

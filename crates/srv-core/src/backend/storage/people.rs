@@ -307,6 +307,31 @@ impl Store {
         Ok(conn.execute("UPDATE db_people_person SET nickname = ?2 WHERE person_id = ?1", params![person_id, nickname])? > 0)
     }
 
+    /// `person_id` and every id merged into it, at any depth: the ids one entry in People stands for.
+    pub fn people_ids_of(&self, person_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "WITH RECURSIVE ids(id) AS (VALUES(?1) UNION SELECT m.from_id FROM db_people_merged m JOIN ids ON m.into_id = ids.id) \
+             SELECT id FROM ids",
+        )?;
+        let rows = stmt.query_map(params![person_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The entry `person_id` is listed under now: itself, or the one it was merged into. `person_id` when neither is listed.
+    pub fn people_entry_of(&self, person_id: &str) -> Result<String, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let entry = conn
+            .query_row(
+                "WITH RECURSIVE up(id) AS (VALUES(?1) UNION SELECT m.into_id FROM db_people_merged m JOIN up ON m.from_id = up.id) \
+                 SELECT id FROM up WHERE id IN (SELECT person_id FROM db_people_person) LIMIT 1",
+                params![person_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(entry.unwrap_or_else(|| person_id.to_string()))
+    }
+
     /// Remove a person and every grant made to them, together or not at all (the Unpair of the LAN spec §8).
     /// `false` if they were not one of your people.
     pub fn people_remove(&self, person_id: &str) -> Result<bool, StoreError> {

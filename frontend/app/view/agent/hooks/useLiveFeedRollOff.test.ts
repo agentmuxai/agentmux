@@ -100,6 +100,18 @@ describe("useLiveFeedRollOff", () => {
         m.dispose();
     });
 
+    it("forgets what rolled off when the pane's transcript is replaced", () => {
+        const m = mount({ rollOff: { prefixTurns: 2, gapsBefore: ["keep"] } });
+        m.feed.scheduleRollOff();
+        vi.advanceTimersByTime(100);
+        expect(m.feed.canPageOlder()).toBe(false);
+        m.feed.startOver();
+        expect(m.feed.canPageOlder()).toBe(true);
+        expect(m.feed.earlierHistoryAvailable()).toBe(false);
+        expect([...m.feed.gapsBefore()]).toEqual([]);
+        m.dispose();
+    });
+
     // A pane opens with about its budget restored and nothing rolled off.
     // Scrolling up used to page the whole transcript in, and "Show agent
     // history" only appeared after coming back down and a pass trimmed it.

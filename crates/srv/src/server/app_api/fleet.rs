@@ -197,6 +197,18 @@ pub(crate) async fn deliver_broadcast_turn(
     text: String,
     from: MessageOrigin,
 ) -> Result<(), String> {
+    deliver_turn_with_files(deps, block_id, text, from, Vec::new()).await
+}
+
+/// [`deliver_broadcast_turn`] with the files that belong to the words. The routes a plain text takes carry no files, so a
+/// message that has some starts the turn the way one typed in the agent's own pane does, for every kind of agent.
+pub(crate) async fn deliver_turn_with_files(
+    deps: &AgentTurnDeps,
+    block_id: String,
+    text: String,
+    from: MessageOrigin,
+    files: Vec<crate::backend::rpc_types::AttachmentRef>,
+) -> Result<(), String> {
     // An agent out of quota or signed out would fail the turn at once: say so
     // in the broadcast's result, where the operator sees it, rather than lose
     // their words in a failed turn (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §5).
@@ -210,6 +222,9 @@ pub(crate) async fn deliver_broadcast_turn(
     .flatten();
     if let Some(u) = unavailable {
         return Err(format!("{}{}: not sent", crate::backend::reactive::UNAVAILABLE_PREFIX, u.reason()));
+    }
+    if !files.is_empty() {
+        return run_agent_turn(deps, block_id, text, None, TurnRegistration::Skip, from, files).await;
     }
     deliver_available(deps, block_id, text, from).await
 }

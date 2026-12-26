@@ -22,7 +22,9 @@ fn the_daemons_architecture_words_are_read() {
 fn a_volume_is_named_by_provider_pin_and_architecture() {
     let x = hermes(Arch::X86_64);
     let a = hermes(Arch::Aarch64);
-    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-x86_64", x.version));
+    // The marker ends in the lock's digest, and so does the volume: a new lock is another volume.
+    let digest = x.marker().rsplit('-').next().unwrap().to_string();
+    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-x86_64-{digest}", x.version));
     assert_ne!(x.volume_name(), a.volume_name(), "another architecture is another volume");
     assert!(!x.volume_name().starts_with("agentmux-cli-"), "never a per-agent volume's name");
     assert!(x.volume_name().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)));
@@ -190,7 +192,7 @@ mod script {
     const FAKE_UV: &str = r#"#!/bin/sh
 case "$1" in
     --version) echo uv-fake ;;
-    venv) for last; do :; done; mkdir -p "$last/bin"; : > "$last/bin/python" ;;
+    venv) for last; do :; done; [ -e "$last" ] && exit 2; mkdir -p "$last/bin"; : > "$last/bin/python" ;;
     pip)
         if [ -n "${FAKE_UV_FAIL:-}" ]; then echo "boom" >&2; exit 5; fi
         while [ "$#" -gt 0 ]; do if [ "$1" = "--python" ]; then P="$2"; fi; shift; done
@@ -220,6 +222,14 @@ esac
         assert!(tmp.path().join(".installed-hermes-9").is_file(), "the marker");
         assert!(tmp.path().join("venv/bin/hermes").is_file(), "the CLI");
         assert!(!tmp.path().join(".upload").exists(), "uv and the lock are not left in the volume");
+    }
+
+    #[test]
+    fn a_run_after_an_interrupted_one_installs_over_what_it_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("venv/bin")).unwrap();
+        assert!(run(tmp.path(), false).success());
+        assert!(tmp.path().join(".installed-hermes-9").is_file());
     }
 
     #[test]

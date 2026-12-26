@@ -6,10 +6,10 @@
 //! The check is the Rule of Two (`drone::rule_of_two`) on the graph the job runs, and on every drone it calls, against
 //! the fields its trigger carries: a refusal, for anyone.
 //!
-//! Turning a trigger on in the Drone pane asks no further question: doing it is the person's yes. `allowed` can still
-//! answer a turn-on with a question first (`Stop::Confirm`: when the drone starts, each node that changes things outside
-//! AgentMux and each credential, answered with `confirm_turn_on`), but only through `jobs.save` and the host's jobs
-//! route, and no window calls either today.
+//! Saving a trigger that is on in the Drone pane asks no further question: doing it is the person's yes. A Resume there
+//! (`jobs.act`) is asked about first when `allowed` answers with a question (`Stop::Confirm`: when the drone starts,
+//! each node that changes things outside AgentMux and each credential, answered with `confirm_turn_on`). `jobs.save`
+//! and the host's jobs route ask the same way; no window calls those two today.
 //!
 //! A job made, edited or resumed while enabled goes through `allowed`; a paused job and a job that runs anything but a
 //! drone do not. Saving a drone's graph, or its triggers from the pane, is checked against the triggers that are on and

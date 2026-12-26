@@ -37,15 +37,14 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <p>Each agent's <strong>login and settings</strong> are kept in its own folders.</p>
 <p><strong>AgentMux keeps its files in its own folders.</strong> What it does outside them is what you choose or what the installer sets up:</p>
 <ul>
-<li>its folder on your <strong>PATH</strong></li>
+<li>the <strong>agentmux</strong> command on your <strong>PATH</strong></li>
 <li>a <strong>start-at-login</strong> entry, if you switch it on</li>
 <li>optional <strong>pairing</strong> with your other computers (your system may ask about it)</li>
-<li>on Windows, a small <strong>service that guards the Vault key</strong></li>
 </ul>
-<p><strong>Agents are the one thing to know about:</strong></p>
+<p><strong>What an agent can touch depends on its kind:</strong></p>
 <ul>
 <li>A <strong>native agent</strong> works with your account's permissions, like any program you run.</li>
-<li>A <strong>container agent</strong> stays inside its fence and cannot leave it.</li>
+<li>A <strong>container agent</strong> runs in its own container and can't touch files outside the folders shared with it.</li>
 </ul>
 </div>
 </div>`;
@@ -76,8 +75,7 @@ document.body.appendChild(out);
 
 let measured: { full: { overflow: number; paneOverflow: number; blockGap: number }; zoomed: { overflow: number; paneOverflow: number; blockGap: number } };
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     measured = await measureInBrowser(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${pickerCss}</style>${pane("full", 1)}${pane("zoomed", 2)}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -85,9 +83,8 @@ beforeAll(async () => {
     );
 }, 90_000);
 
-describe("the New Agent intro in a 360px pane", () => {
+describe.skipIf(!BROWSER)("the New Agent intro in a 360px pane", () => {
     it("does not scroll sideways at 100% or at 200%", () => {
-        if (!BROWSER) return;
         expect(measured.full.overflow).toBeLessThanOrEqual(1);
         expect(measured.full.paneOverflow).toBeLessThanOrEqual(1);
         expect(measured.zoomed.overflow).toBeLessThanOrEqual(1);

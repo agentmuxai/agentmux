@@ -208,6 +208,28 @@ async fn an_agent_can_grant_another_and_the_account_log_names_who_did_it() {
 }
 
 #[tokio::test]
+async fn a_name_two_agents_share_is_refused_and_an_id_reaches_the_one_meant() {
+    let state = state_with_two_accounts().await;
+    for id in ["def-3", "def-4"] {
+        let mut twin = crate::backend::storage::agents::test_agent_def(id, "Twin", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut twin).unwrap();
+        state.identity_store.google_grant_set(id, "acc-1", "calendar", Some(GrantLevel::Read), 1).unwrap();
+    }
+    let off = |agent: &str| json!({ "account": "me@example.com", "agent": agent, "service": "calendar", "level": "off" });
+    let (status, body) = grant(&state, "def-1", off("Twin")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let why = body["error"].as_str().unwrap();
+    assert!(why.contains("def-3") && why.contains("def-4"), "names both: {why}");
+    for id in ["def-3", "def-4"] {
+        assert_eq!(state.identity_store.google_grant_get(id, "acc-1", "calendar").unwrap(), Some(GrantLevel::Read));
+    }
+    let (status, body) = grant(&state, "def-1", off("def-4")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.identity_store.google_grant_get("def-4", "acc-1", "calendar").unwrap(), None);
+    assert_eq!(state.identity_store.google_grant_get("def-3", "acc-1", "calendar").unwrap(), Some(GrantLevel::Read));
+}
+
+#[tokio::test]
 async fn a_grant_the_consent_cannot_back_is_refused_with_what_to_do() {
     let state = state_with_two_accounts().await;
     // Gmail was connected for reads only: a write grant would fail on every call.

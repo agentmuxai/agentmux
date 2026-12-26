@@ -492,6 +492,10 @@ pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 /// envelope that fails a check: it is not delivered.
 pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
     use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
+    // Asked here as well as at delivery: a late message gets a note in front of it before it is delivered.
+    if crate::backend::contact_requests::is_contact_request(&inj.message) {
+        return Err(jekt_core::Refusal::UnknownRecipient);
+    }
     if !inj.message.starts_with(jekt_v2::PREFIX) {
         return Ok(None);
     }
@@ -863,6 +867,16 @@ mod tests {
         for checked in [proved(None, None), proved(Some(false), None), proved(Some(false), Some(sender_key()))] {
             let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
             assert_eq!((text.as_str(), delivery), ("hello", None));
+        }
+    }
+
+    #[test]
+    fn a_contact_request_is_not_delivered_however_the_relay_carries_it() {
+        let request = r#"{"envelope":{"contact":{"type":"request"}},"sig":{}}"#;
+        for message in [request.to_string(), format!("{}{request}", crate::backend::jekt_v2::PREFIX)] {
+            let mut inj = enveloped("hello");
+            inj.message = message;
+            assert_eq!(open_envelope(&inj, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), jekt_core::Refusal::UnknownRecipient);
         }
     }
 

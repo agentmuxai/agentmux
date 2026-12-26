@@ -29,6 +29,7 @@ use crate::backend::sensitive_requests as requests;
 use crate::server::caller::Caller;
 use crate::server::reactive::lan_continuity::fingerprint;
 use crate::server::reactive::lan_refusals;
+use crate::server::sensitive_handlers::Beside;
 
 /// The longest reason an agent may give, in characters.
 const MAX_REASON: usize = 300;
@@ -202,7 +203,7 @@ pub(crate) async fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_m
         facts = open.facts;
     }
     let evidence = super::pin_checks::evidence(&req.kind, &agent, channel, how, &shown, now_secs);
-    let filed = crate::server::sensitive_handlers::file_request_with(state, &asker.uid, &asker.slug, op, &facts, &reason, Some(&evidence)).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
+    let filed = crate::server::sensitive_handlers::file_request_with(state, &asker.uid, &asker.slug, op, &facts, &reason, Beside { evidence: Some(&evidence), ..Default::default() }).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
     let id = filed["id"].as_str().unwrap_or_default().to_string();
     pin_review::remember(&id, key.clone(), held);
     let mut answer = pin_review::status(&key, now_ms).unwrap_or_else(|| json!({ "status": "in_review", "request_id": id }));

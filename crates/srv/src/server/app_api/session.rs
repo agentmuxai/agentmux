@@ -171,6 +171,10 @@ fn preflight_input_from_meta(
             .remove("CLAUDE_CONFIG_DIR")
             .unwrap_or_default(),
     };
+    // The check reads Claude Code's transcripts. Another harness keeps its sessions elsewhere, so there is nothing
+    // to look in: the verdict is unknown and the pane says nothing.
+    let claude = matches!(obj::meta_get_string(meta, "agentProvider", "").as_str(), "" | "claude");
+    let config_dir = if claude { config_dir } else { String::new() };
 
     crate::backend::resume_preflight::PreflightInput {
         resume_flag: obj::meta_get_string(meta, "agent:resume_flag", "--resume"),
@@ -310,7 +314,18 @@ pub(crate) async fn export_session(state: &AppState, cmd: CommandSessionExportDa
     )?;
 
     let byte_count = raw_bytes.len() as u64;
-    let content = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+    // With a path, the file is written here: an AgentMux window has no download handler to do it.
+    let content = match cmd.path.as_deref() {
+        Some(path) => {
+            let path = std::path::Path::new(path);
+            if !path.is_absolute() {
+                return Err("Not a full path to a file.".to_string());
+            }
+            agentmux_common::settings_file::write_atomic(path, &raw_bytes).map_err(|e| e.to_string())?;
+            String::new()
+        }
+        None => base64::engine::general_purpose::STANDARD.encode(&raw_bytes),
+    };
 
     Ok(SessionExportResult { content, line_count, byte_count })
 }
@@ -389,7 +404,7 @@ pub(crate) async fn activity_summary(state: &AppState, cmd: CommandActivitySumma
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:activity_summary: no Claude Code CLI in meta");
         return Ok(empty_summary_result());
     };
 
@@ -549,7 +564,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     }
 
     let Some(target) = ambient::call::CliTarget::from_meta(&block.meta) else {
-        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no CLI path in meta");
+        tracing::debug!(block_id = %cmd.block_id, "session:next_prompt_suggestion: no Claude Code CLI in meta");
         return Ok(empty_suggestion_result());
     };
 

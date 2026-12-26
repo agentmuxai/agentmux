@@ -17,6 +17,7 @@ use crate::backend::supervisor::stuck::{self, Evidence, Ladder, Next, Step};
 use crate::backend::supervisor::{judge, supports, task_facts, SupervisorAction, SupervisorDecision, SupervisorMode, SupervisorStatus, Verdict};
 
 use super::{turn_active, Supervisor, TurnEnded};
+use crate::backend::quiet_watch;
 
 /// How often the running turns are looked at.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -38,11 +39,26 @@ pub(super) struct Monitor {
     cancels: Mutex<HashMap<String, Vec<u64>>>,
     /// What the agent is told after a cancel, and when it was made.
     notes: Mutex<HashMap<String, (String, u64)>>,
+    /// When the last sweep looked, and since when this computer has been awake (0: no sleep seen).
+    clock: Mutex<(Option<u64>, u64)>,
 }
 
 const HOUR_MS: u64 = 60 * 60_000;
 
 impl Monitor {
+    /// A sweep starts at `now_ms`: far later than its time, the computer slept.
+    fn look(&self, now_ms: u64) {
+        let mut clock = locked(&self.clock);
+        if quiet_watch::time_asleep(clock.0.replace(now_ms), now_ms, SWEEP_EVERY) > 0 {
+            clock.1 = now_ms;
+        }
+    }
+
+    /// What a turn that started at `started_ms` is timed from: a sleep is neither its silence nor its length.
+    fn timed_from(&self, started_ms: u64) -> u64 {
+        started_ms.max(locked(&self.clock).1)
+    }
+
     /// A turn of `block_id` that started at `started_ms` is running.
     pub(super) fn running(&self, block_id: &str, started_ms: u64) {
         locked(&self.running).insert(block_id.to_string(), started_ms);
@@ -148,6 +164,7 @@ impl Supervisor {
 
     /// One look at every running turn.
     pub(super) fn sweep_stuck(self: &Arc<Self>) {
+        self.stuck.look(agentmux_common::time::now_ms_u64());
         let th = stuck::Thresholds::from_settings(&settings::SupervisorSettings::current());
         if !th.on() || !settings::enabled() {
             return;
@@ -192,9 +209,10 @@ impl Supervisor {
             return None;
         }
         let output = ctrl.last_output_ms().and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
+        let since = self.stuck.timed_from(started_ms);
         let reading = stuck::Reading {
-            turn_age_ms: now_ms.saturating_sub(started_ms),
-            silent_ms: now_ms.saturating_sub(output.max(started_ms)),
+            turn_age_ms: now_ms.saturating_sub(since),
+            silent_ms: now_ms.saturating_sub(output.max(since)),
             tool: crate::backend::reactive::progress_watcher::watched_work(block_id).and_then(|w| w.progress.current_tool),
             median_ms: self.stuck.median_of(block_id),
         };
@@ -213,6 +231,14 @@ impl Supervisor {
         if let Some(action) = shown.action {
             state.record(SupervisorDecision { at_ms: now_ms, action, verdict: shown.verdict, reason: shown.reason });
         }
+        self.save(block_id, generation, &state);
+    }
+
+    /// Who read the conversation at a look at a stuck turn, or whose account would have (spec D7a rule 3).
+    fn name_judge(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, judge: String, account_id: String) {
+        let mut state = self.state_for(block_id, block, mode, agentmux_common::time::now_ms_u64());
+        state.judge = judge;
+        state.judge_account = account_id;
         self.save(block_id, generation, &state);
     }
 
@@ -235,9 +261,10 @@ impl Supervisor {
         let Some(activity) = self.read_activity(block) else { return };
         let (target, ticket) = match self.judge_target(block, now_ms).await {
             Ok(admitted) => admitted,
-            Err((why, _)) => {
-                let unlooked = Shown { status: SupervisorStatus::Stuck, action: None, verdict: None, reason: format!("{line} Not looked at: {why}") };
-                return self.show(block_id, generation, block, mode, unlooked);
+            Err((refused, _)) => {
+                let unlooked = Shown { status: SupervisorStatus::Stuck, action: None, verdict: None, reason: format!("{line} Not looked at: {}", refused.why) };
+                self.show(block_id, generation, block, mode, unlooked);
+                return self.name_judge(block_id, generation, block, mode, String::new(), refused.account_id);
             }
         };
         let tasks = task_facts::prompt_text(&task_facts::held_tasks(block));
@@ -252,10 +279,29 @@ impl Supervisor {
             self.stuck.unflag(block_id, started_ms);
             return;
         }
+        self.name_judge(block_id, generation, block, mode, self.judged_words(block_id), self.judged_account(block_id));
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
         let next = stuck::after_look(verdict, mode, self.stuck.cancels_in_hour(block_id, now_ms));
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
+        // The look took time: the turn may have ended or written again since.
+        let output = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.last_output_ms()).and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
+        let running = locked(&self.stuck.running).get(block_id).copied();
+        if matches!(next, Next::Cancel(_)) && !stuck::still_hung(evidence.kind, started_ms, now_ms, running, output) {
+            self.stuck.unflag(block_id, started_ms);
+            // The same turn, writing again: its row must not go on saying it is stuck. A turn that ended or was
+            // replaced has its row written by that.
+            if running == Some(started_ms) {
+                self.show_resumed(block_id, generation, block, mode, judged_verdict);
+            }
+            return;
+        }
         self.act_after_look(block_id, generation, block, mode, (&evidence, next, judged_verdict));
+    }
+
+    /// A cancel is dropped because the turn wrote again while it was looked at.
+    fn show_resumed(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, verdict: Option<Verdict>) {
+        let reason = "Still running: it wrote again while it was looked at.".to_string();
+        self.show(block_id, generation, block, mode, Shown { status: SupervisorStatus::Watching, action: Some(SupervisorAction::Waited), verdict, reason });
     }
 
     /// Carry out what the look at a stuck turn led to.
@@ -288,7 +334,7 @@ impl Supervisor {
             },
             Next::Leave(why) => {
                 let reason = format!("Stuck: {what}. {why}");
-                self.show(block_id, generation, block, mode, shown(SupervisorStatus::Stuck, None, reason.clone()));
+                self.show(block_id, generation, block, mode, shown(SupervisorStatus::Stuck, Some(SupervisorAction::Stuck), reason.clone()));
                 self.notify_group(block_id, NoticeGroup::NeedsYou, format!("Supervisor: {reason}"));
             }
             Next::Stop(why) => {
@@ -342,6 +388,48 @@ mod tests {
         let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
         assert_eq!(state.status, SupervisorStatus::Stuck);
         assert!(!state.auto, "a mode somebody set is not the default");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_wrote_again_while_looked_at_no_longer_reads_as_stuck() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        store.insert(&mut block).unwrap();
+        let sup = super::super::for_test(store.clone());
+        let generation = sup.next_generation(&block.oid);
+        let flagged = Shown { status: SupervisorStatus::Stuck, action: Some(SupervisorAction::Stuck), verdict: None, reason: "Stuck: no output for 22 min.".into() };
+        sup.show(&block.oid, generation, &block, SupervisorMode::Drive, flagged);
+        sup.show_resumed(&block.oid, generation, &block, SupervisorMode::Drive, None);
+
+        let after = store.get::<Block>(&block.oid).unwrap().unwrap();
+        let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
+        assert_eq!(state.status, SupervisorStatus::Watching);
+        assert!(state.reason.starts_with("Still running"), "{}", state.reason);
+    }
+
+    #[test]
+    fn a_turn_is_timed_from_the_wake_after_a_sleep() {
+        let m = Monitor::default();
+        m.look(1_000_000);
+        m.look(1_030_000);
+        assert_eq!(m.timed_from(900_000), 900_000, "no sleep: from its start");
+        m.look(30_000_000);
+        assert_eq!(m.timed_from(900_000), 30_000_000);
+        assert_eq!(m.timed_from(30_000_500), 30_000_500, "a turn started since the wake is timed from its start");
+    }
+
+    #[test]
+    fn a_look_at_a_stuck_turn_names_who_read_it() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        block.meta.insert(META_MODE.into(), serde_json::json!("drive"));
+        store.insert(&mut block).unwrap();
+        let sup = super::super::for_test(store.clone());
+        let generation = sup.next_generation(&block.oid);
+        sup.name_judge(&block.oid, generation, &block, SupervisorMode::Drive, "haiku on loap-3's sign-in".into(), "acct-1".into());
+        let after = store.get::<Block>(&block.oid).unwrap().unwrap();
+        let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
+        assert_eq!((state.judge.as_str(), state.judge_account.as_str()), ("haiku on loap-3's sign-in", "acct-1"));
     }
 
     #[test]

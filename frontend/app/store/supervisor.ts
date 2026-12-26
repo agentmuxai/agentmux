@@ -82,7 +82,10 @@ export function supervisorPauseReason(meta: Meta, live: boolean): string | null 
     return state.reason?.trim() || "The Supervisor stopped for you.";
 }
 
-/** The chip's short state: "judging", "3/15", "paused", "stuck", "auto" (a worker's own Steady) … or null for none. */
+/** How srv starts a reason that says nothing judged the pane (`runner::NOT_JUDGED`). */
+const NOT_JUDGED = "Not judged: ";
+
+/** The chip's short state: "judging", "3/15", "paused", "stuck", "not judged", "auto" (a worker's own Steady) … or null. */
 export function supervisorChipDetail(state: SupervisorState | null, mode: SupervisorMode, live: boolean): string | null {
     if (mode === "off" || !state || state.mode !== mode) return null;
     switch (state.status) {
@@ -98,6 +101,10 @@ export function supervisorChipDetail(state: SupervisorState | null, mode: Superv
             return live ? null : "done";
         case "continued":
             return state.continuations > 0 ? `${state.continuations}/${state.limit}` : state.auto ? "auto" : null;
+        case "watching":
+            // A supervised agent that stays quiet for this reason should not leave anyone wondering: the tooltip says why.
+            if (!live && state.reason?.startsWith(NOT_JUDGED)) return "not judged";
+            return state.auto ? "auto" : null;
         default:
             return state.auto ? "auto" : null;
     }

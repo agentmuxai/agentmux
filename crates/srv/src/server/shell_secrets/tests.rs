@@ -450,7 +450,7 @@ async fn a_capture_that_replaces_a_value_asks_nobody() {
         .expect("nobody was asked")
         .unwrap();
     assert!(job.is_some() && went_ahead.is_empty());
-    assert!(crate::backend::vault::uses::uses().list().iter().all(|u| u.entry_id != s.entry), "no card for the person");
+    assert!(crate::backend::vault::uses::uses().list().iter().all(|u| u.agent != s.auth.agent_id), "no card for the person");
 }
 
 #[tokio::test]

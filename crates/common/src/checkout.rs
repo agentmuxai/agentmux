@@ -64,11 +64,16 @@ pub fn check_linked(compiled: &str, linked: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// What [`checkout_guard!`] runs at a test binary's start: on a mismatch, the
+/// What [`checkout_guard!`] runs at a test binary's start. It says that this is
+/// a test program, which gets no home but one it names (`home.rs`). On a mismatch, the
 /// reason on stderr and exit code 101, as a failed test run would. Only under
 /// cargo: a binary run by hand elsewhere may name folders that aren't there.
 #[doc(hidden)]
 pub fn guard(compiled: &str, linked: &[&str]) {
+    crate::home::this_is_a_test_program();
+    // This crate's own tests compare paths with the home and write nothing into it.
+    #[cfg(test)]
+    crate::home::name_a_temp_one_for_tests();
     if std::env::var_os("CARGO_MANIFEST_DIR").is_none() {
         return;
     }
@@ -137,6 +142,31 @@ mod tests {
         if std::env::var_os("CARGO").is_some() {
             assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(), "cargo ran this test without CARGO_MANIFEST_DIR");
         }
+    }
+
+    /// A test program without the guard may run another checkout's code, and gets the person's own home (`home.rs`).
+    #[test]
+    fn every_test_program_has_the_guard() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut without = Vec::new();
+        let mut seen = 0;
+        for krate in std::fs::read_dir(crates).unwrap().map(|e| e.unwrap().path()) {
+            let Ok(manifest) = std::fs::read_to_string(krate.join("Cargo.toml")) else { continue };
+            if !manifest.contains("\nagentmux-common = ") && krate != Path::new(env!("CARGO_MANIFEST_DIR")) {
+                continue;
+            }
+            let mut programs: Vec<_> = ["src/lib.rs", "src/main.rs"].iter().map(|p| krate.join(p)).collect();
+            programs.extend(manifest.lines().filter_map(|l| l.strip_prefix("path = \"")?.strip_suffix(".rs\"")).map(|p| krate.join(format!("{p}.rs"))));
+            programs.extend(std::fs::read_dir(krate.join("tests")).into_iter().flatten().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")));
+            // The library of the cef crate has it in another file: its `lib.rs` is at its size cap.
+            programs.retain(|p| p.is_file() && !p.ends_with("cef/src/lib.rs"));
+            programs.sort();
+            programs.dedup();
+            seen += programs.len();
+            without.extend(programs.into_iter().filter(|p| !std::fs::read_to_string(p).unwrap().contains("checkout_guard!(")));
+        }
+        assert!(seen > 20, "the crates are where they were: {seen} programs seen");
+        assert!(without.is_empty(), "add `agentmux_common::checkout_guard!()`: {without:?}");
     }
 
     fn checkout(root: &Path) {

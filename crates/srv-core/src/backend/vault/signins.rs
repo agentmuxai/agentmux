@@ -27,6 +27,8 @@ pub const FROM_KEYCHAIN: &str = "moved from the old sign-in store: check the pro
 /// On a sign-in the site turned down right after it was filled: not offered
 /// again until a new password is saved for it.
 pub const REFUSED: &str = "the site refused it: check the password";
+/// The start of the tag for one of a login's other sites that turned it down; the site follows.
+const REFUSED_AT: &str = "refused at ";
 /// The person approved this saved sign-in for later challenges of the same
 /// box. The tag is the decision, not the password.
 pub const APPROVED_USE: &str = "approved for this sign-in box";
@@ -104,6 +106,21 @@ pub(super) fn normalize_also(kind: &str, fields: &mut BTreeMap<String, String>) 
             *list = origins.join(", ");
         }
     }
+}
+
+/// How a login is saved for an origin: as its `site`, or only as one of its extra origins ([`ALSO`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedAs {
+    Site,
+    Also,
+}
+
+/// How a login with `fields` is saved for `origin`, if it is. Exact in both, as [`placed_on`] is.
+pub fn listed_as(fields: &BTreeMap<String, String>, origin: &str) -> Option<ListedAs> {
+    if same_site(fields.get(SITE)?, origin) {
+        return Some(ListedAs::Site);
+    }
+    also_of(fields).iter().any(|extra| same_site(extra, origin)).then_some(ListedAs::Also)
 }
 
 /// The origin in `origins` that a login with `fields` is saved for: its `site`, or one of its extra origins ([`ALSO`]),
@@ -203,8 +220,9 @@ pub(super) fn held(store: &Store, s: &Space) -> Result<Vec<VaultRow>, String> {
     Ok(rows)
 }
 
-/// The sign-in a tab is offered for `s`: the newest that may be ([`offered`]).
-/// Returns it and its user name.
+/// The sign-in a tab is offered for `s`: the newest saved for its origin as the site that may be offered
+/// ([`offered`]). One that only lists the origin is never answered from here: the person is asked about it
+/// ([`super::prompt_match`]). Returns it and its user name.
 pub fn find(store: &Store, s: &Space) -> Result<Option<(VaultRow, String)>, String> {
     Ok(held(store, s)?
         .into_iter()
@@ -295,7 +313,7 @@ fn offered_row(r: VaultRow, origins: &[String]) -> (String, String, String) {
 
 /// The logins shared with the agent whose permanent uid is `uid`, saved for exactly these frame origins, whatever
 /// browser profile they belong to (spec §5, A4): `(entry id, origin, user name)`, newest first.
-fn shared_with(store: &Store, origins: &[String], uid: &str) -> Result<Vec<(String, String, String)>, String> {
+pub(super) fn shared_with(store: &Store, origins: &[String], uid: &str) -> Result<Vec<(String, String, String)>, String> {
     let mut rows: Vec<VaultRow> = store
         .vault_list()
         .map_err(|e| e.to_string())?
@@ -492,13 +510,15 @@ pub fn save(store: &Store, s: &Space, username: &str, password: &str) -> Result<
 }
 
 /// What a save from a page did, so the person's Undo can reverse it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Saved {
     pub id: String,
     /// The save made the entry (Undo removes it); otherwise it changed an entry that was there.
     pub created: bool,
     /// The version that holds the password a save replaced (Undo puts it back); `None` when nothing was replaced.
     pub replaced_seq: Option<i64>,
+    /// The entry as the save left it: what [`undo_if_unchanged`] holds it to.
+    pub wrote: Option<Box<VaultRow>>,
 }
 
 fn newest_version(store: &Store, id: &str) -> Option<i64> {
@@ -510,11 +530,25 @@ pub fn save_undoable(store: &Store, s: &Space, username: &str, password: &str) -
     let before = held(store, s)?.into_iter().find(|r| fields_of(r).get(USERNAME).map(String::as_str).unwrap_or("") == username);
     let newest_before = before.as_ref().and_then(|r| newest_version(store, &r.id));
     let id = save(store, s, username, password)?;
+    // Unread, it is not undone unasked; the save itself has happened.
+    let wrote = store.vault_get(&id).ok().flatten().map(Box::new);
     if before.is_none() {
-        return Ok(Saved { id, created: true, replaced_seq: None });
+        return Ok(Saved { id, created: true, replaced_seq: None, wrote });
     }
     let newest = newest_version(store, &id);
-    Ok(Saved { replaced_seq: newest.filter(|n| Some(*n) != newest_before), id, created: false })
+    Ok(Saved { replaced_seq: newest.filter(|n| Some(*n) != newest_before), id, created: false, wrote })
+}
+
+/// [`undo_saved`] for when nobody asked for it: only while the entry's secret is the one the save wrote, and an entry
+/// the save made only while nothing about it was edited. An edit since has the newer word. `false`, with nothing
+/// changed, then.
+pub fn undo_if_unchanged(store: &Store, saved: &Saved) -> Result<bool, String> {
+    let Some(row) = store.vault_get(&saved.id).map_err(|e| e.to_string())? else { return Ok(false) };
+    let untouched = |w: &VaultRow| w.label == row.label && w.fields == row.fields && w.tags == row.tags;
+    if !saved.wrote.as_deref().is_some_and(|w| w.sealed == row.sealed && (!saved.created || untouched(w))) {
+        return Ok(false);
+    }
+    undo_saved(store, saved).map(|()| true)
 }
 
 /// Reverses [`save_undoable`]: an entry the save made goes (it is gone already when it was), and a password the save replaced comes back.
@@ -543,8 +577,9 @@ fn save_as(store: &Store, s: &Space, username: &str, password: &str, tag: Option
         let mut tags = tags_of(&row);
         // A password the person saves is one they sent: a sign-up's "unconfirmed"
         // goes with it, so a later strong password can't replace it (signups.rs).
-        let marked = |t: &String| t == REFUSED || t == super::signups::UNCONFIRMED || t == super::signups::SENT;
         let same = parts.get("password") == Some(password);
+        // A listed site's refusal is cleared by another password only: the same one typed here says nothing of that site.
+        let marked = |t: &String| t == REFUSED || t == super::signups::UNCONFIRMED || t == super::signups::SENT || (!same && is_refusal(t));
         if same && !tags.iter().any(marked) {
             return Ok(row.id);
         }
@@ -603,16 +638,52 @@ pub fn refused_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<
 /// [`refused`] for the login `id` that was just given as a first use, which names no realm yet.
 pub fn refused_by_id(store: &Store, id: &str, origin: &str) -> Result<(), String> {
     match store.vault_get(id).map_err(|e| e.to_string())? {
-        Some(row) if row.kind == "login" => refused_row(store, &row, origin),
+        Some(row) if row.kind == "login" => match other_site(&row, origin) {
+            // One of its other sites turning it down says nothing about its own: only that site is marked.
+            Some(site) => mark_row(store, &row, refusal_at(&site), origin),
+            None => refused_row(store, &row, origin),
+        },
         _ => Ok(()),
     }
 }
 
+/// The login's other site ([`ALSO`]) that `origin` is, when it is not the login's own.
+fn other_site(row: &VaultRow, origin: &str) -> Option<String> {
+    let f = fields_of(row);
+    if same_site(f.get(SITE).map(String::as_str).unwrap_or(""), origin) {
+        return None;
+    }
+    also_of(&f).into_iter().find(|o| same_site(o, origin))
+}
+
+/// The tag that says one of a login's other sites, `site`, turned it down.
+fn refusal_at(site: &str) -> String {
+    format!("{REFUSED_AT}{site}").chars().take(super::MAX_LABEL).collect()
+}
+
+/// Whether `origin`, one of the login's other sites, turned it down ([`refused_by_id`]).
+pub(super) fn refused_at(row: &VaultRow, origin: &str) -> bool {
+    other_site(row, origin).is_some_and(|site| tags_of(row).contains(&refusal_at(&site)))
+}
+
+/// Whether `tag` says a site turned the login's password down: its own ([`REFUSED`]) or one of its other sites.
+pub(super) fn is_refusal(tag: &str) -> bool {
+    tag == REFUSED || tag.starts_with(REFUSED_AT)
+}
+
 fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String> {
+    let mut row = row.clone();
+    // Turned down on its own site, a remembered yes goes with it.
+    let kept: Vec<String> = tags_of(&row).into_iter().filter(|t| t != APPROVED_USE).collect();
+    row.tags = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
+    mark_row(store, &row, REFUSED.to_string(), origin)
+}
+
+/// Puts the refusal `mark` on `row`, with a history line naming `origin`.
+fn mark_row(store: &Store, row: &VaultRow, mark: String, origin: &str) -> Result<(), String> {
     let mut tags = tags_of(row);
-    tags.retain(|t| t != APPROVED_USE);
-    if !tags.iter().any(|t| t == REFUSED) && tags.len() < super::MAX_TAGS {
-        tags.push(REFUSED.to_string());
+    if !tags.contains(&mark) && tags.len() < super::MAX_TAGS {
+        tags.push(mark);
     }
     let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
     if store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())? {
@@ -633,14 +704,14 @@ pub(super) fn offer_again(store: &Store, id: &str, was: &[u8]) {
 fn clear_refusal_of_replaced(store: &Store, id: &str, was: &[u8]) -> Result<(), String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(()) };
     let mut tags = tags_of(&row);
-    if row.kind != "login" || !tags.iter().any(|t| t == REFUSED) {
+    if row.kind != "login" || !tags.iter().any(|t| is_refusal(t)) {
         return Ok(());
     }
     let key = seal::key(false)?;
     if seal::open(&key, &row.id, was)?.get("password") == seal::open(&key, &row.id, &row.sealed)?.get("password") {
         return Ok(());
     }
-    tags.retain(|t| t != REFUSED);
+    tags.retain(|t| !is_refusal(t));
     let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
     store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())?;
     Ok(())
@@ -722,9 +793,19 @@ pub fn remembered(store: &Store) -> Result<Vec<Remembered>, String> {
     Ok(out)
 }
 
-/// Remember a yes for the sign-in [`find`] offers. A missing sign-in is a no-op.
+/// Whether the person's remembered yes answers `s` without asking: it was given for the login's site, so a prompt
+/// at an origin the login only lists still asks.
+pub fn approved_for(row: &VaultRow, s: &Space) -> bool {
+    approved_use(row) && listed_as(&fields_of(row), &s.origin) == Some(ListedAs::Site)
+}
+
+/// Remember a yes for the sign-in [`find`] offers, when it is saved for this origin as its site. A missing sign-in,
+/// and one that only lists the origin, is a no-op.
 pub fn approve_use(store: &Store, s: &Space) -> Result<(), String> {
     let Some((row, _)) = find(store, s)? else { return Ok(()) };
+    if listed_as(&fields_of(&row), &s.origin) != Some(ListedAs::Site) {
+        return Ok(());
+    }
     set_approved(store, &row, true)
 }
 

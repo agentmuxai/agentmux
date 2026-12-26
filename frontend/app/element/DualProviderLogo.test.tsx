@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -134,6 +136,16 @@ describe("DualProviderLogo", () => {
         await Promise.resolve();
         expect(artwork()).not.toBe(before);
         expect(container.querySelector(".dual-provider-logo > .provider-logo")).not.toBeNull();
+    });
+});
+
+describe("DualProviderLogo's layout display", () => {
+    it("lives in its own stylesheet, not inline, so a caller's class can hide it", () => {
+        const { container } = render(() => <DualProviderLogo harness="claude" vendor="claude" />);
+        const el = container.querySelector(".dual-provider-logo") as HTMLElement;
+        expect(el.style.display).toBe("");
+        const css = readFileSync(join(__dirname, "DualProviderLogo.scss"), "utf8");
+        expect(css).toMatch(/\.dual-provider-logo\s*\{[^}]*display:\s*inline-flex;/);
     });
 });
 

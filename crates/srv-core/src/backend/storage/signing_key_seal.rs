@@ -197,6 +197,13 @@ pub(super) fn seal_value(key: &seal::Key, aad: &str, value: &str) -> Result<Vec<
     seal::seal(key, aad, &secret_parts(value))
 }
 
+/// Whether a row's two secret columns are both empty, so it holds no key. A build older than sealing leaves one:
+/// it reads the empty plaintext column of a sealed key as the key, and writes that over its own. Such a row is
+/// read as absent, and a key written over it replaces it.
+pub(super) fn holds_no_key(plain: &str, sealed: &[u8]) -> bool {
+    plain.is_empty() && sealed.is_empty()
+}
+
 /// Opens a stored secret: a non-empty plaintext column wins (only a later write, such as one from an older
 /// build running beside this one, leaves one beside a sealed value), else the sealed column. A sealed value
 /// that does not open is an error, never "no key": a caller must not mint over it.

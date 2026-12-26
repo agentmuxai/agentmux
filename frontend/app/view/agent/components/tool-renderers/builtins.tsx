@@ -324,7 +324,7 @@ export function renderAgent(node: ToolNode): JSX.Element {
             >
                 <div class="agent-tool-agent-report">
                     {/* scrollable={false} — see renderRead's markdown branch. */}
-                    <Markdown text={report!.text} scrollable={false} />
+                    <Markdown text={report!.text} scrollable={false} linkIcons />
                 </div>
                 <Show when={report!.hiddenLines > 0}>
                     <OutputHiddenMarker hidden={report!.hiddenLines} noun="line" from="head" />

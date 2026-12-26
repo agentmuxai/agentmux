@@ -208,6 +208,8 @@ pub struct StoredFailure {
     pub resets_at_ms: Option<u64>,
     /// When it was recorded (unix ms); absent on one stored before this field.
     pub at_ms: Option<u64>,
+    /// The provider's name for a usage limit's window, such as `seven_day`, when it said.
+    pub limit_window: Option<String>,
 }
 
 /// The block's stored failure, or `None` when it has none (or one this build
@@ -219,7 +221,16 @@ pub fn failure_of_block(block: &Block) -> Option<StoredFailure> {
         title: f.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
         resets_at_ms: f.get("resetsAtMs").and_then(|r| r.as_u64()),
         at_ms: f.get(blockcontroller::core::META_FAILURE_AT_MS).and_then(|r| r.as_u64()),
+        limit_window: f.get("limitWindow").and_then(|w| w.as_str()).map(str::to_string),
     })
+}
+
+/// Whether `failure` of `block` is a mark against the account its run was linked to. A container agent signs in on its own
+/// (`backend::container::own_login`), never with the host account's login, so its refused sign-in says nothing of that
+/// account: it must not put the account's other panes in an episode, block a spawn on it, hold their messages or start a
+/// failover. A usage limit is the plan's, whoever hit it, and still counts.
+pub fn counts_against_account(block: &Block, failure: &StoredFailure) -> bool {
+    !(failure.code == FailureClass::Auth && crate::backend::container::container_of_meta(&block.meta).is_some())
 }
 
 /// An agent that is alive but can't work, and why.
@@ -276,6 +287,7 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
             title: "Needs sign-in".to_string(),
             resets_at_ms: None,
             at_ms: block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).and_then(|at| at.as_u64()),
+            limit_window: None,
         },
         None => return None,
     };
@@ -283,6 +295,7 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
     let tracked = TRACKER.record(block_id, Some(state), now_ms).map_or(now_ms, |s| s.since_ms);
     let since_ms = failure.at_ms.map_or(tracked, |at| at.min(now_ms));
     let account_id = match identity {
+        _ if !counts_against_account(&block, &failure) => None,
         Some(identity) => run_accounts_of_block(identity, &block).into_iter().next(),
         None => block.meta.get(RUN_ACCOUNT_META_KEY).and_then(|a| a.as_str()).map(str::to_string),
     };
@@ -808,6 +821,45 @@ mod tests {
 
         for b in [&limited, &signed_out, &transient] {
             blockcontroller::delete_controller(b);
+        }
+    }
+
+    #[test]
+    fn a_container_agents_refused_sign_in_is_no_mark_against_the_hosts_account() {
+        let store = store();
+        let now = agentmux_common::time::now_ms_u64();
+        let auth = || failure_meta("auth", None);
+        let run = |extra: &[(&str, serde_json::Value)]| {
+            let mut meta = vec![(blockcontroller::core::META_LAST_FAILURE, auth()), (RUN_ACCOUNT_META_KEY, serde_json::json!("acct-1"))];
+            meta.extend(extra.iter().cloned());
+            let id = insert_block(&store, &meta);
+            test_support::register_stub(&id, BLOCK_CONTROLLER_PERSISTENT, STATUS_DONE, false);
+            id
+        };
+        let host = run(&[]);
+        let container = run(&[("agentMode", serde_json::json!("container")), ("agentId", serde_json::json!("agent-c"))]);
+        let block = |id: &str| store.get::<Block>(id).unwrap().unwrap();
+        for (id, counts) in [(&host, true), (&container, false)] {
+            let b = block(id);
+            assert_eq!(counts_against_account(&b, &failure_of_block(&b).unwrap()), counts, "{id}");
+        }
+        // The pane's own state is still signed out (its messages wait for its own sign-in), but no account is named for it.
+        let own = unavailable_of_block(&store, None, &container, now).expect("the container pane is signed out");
+        assert_eq!((own.state, own.account_id), (AgentState::SignedOut, None));
+        assert_eq!(unavailable_of_block(&store, None, &host, now).and_then(|u| u.account_id).as_deref(), Some("acct-1"));
+        // A usage limit is the plan's, whoever hit it: a container agent's still counts.
+        let limit = insert_block(
+            &store,
+            &[
+                (blockcontroller::core::META_LAST_FAILURE, failure_meta("usage_limit", Some(now + 60_000))),
+                ("agentMode", serde_json::json!("container")),
+                ("agentId", serde_json::json!("agent-c")),
+            ],
+        );
+        let b = block(&limit);
+        assert!(counts_against_account(&b, &failure_of_block(&b).unwrap()));
+        for id in [&host, &container, &limit] {
+            blockcontroller::delete_controller(id);
         }
     }
 

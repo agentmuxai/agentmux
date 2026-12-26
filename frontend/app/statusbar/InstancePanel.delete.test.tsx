@@ -55,8 +55,8 @@ vi.mock("@/util/host-caps", () => ({ hostHas: () => false }));
 vi.mock("@/app/store/launcher-event-store", () => ({ reconcileKnownEntriesFromSnapshot: vi.fn() }));
 vi.mock("@/util/launcher-events", () => ({ launcherEventsActive: () => true }));
 vi.mock("@/util/clipboard", () => ({ writeText: vi.fn() }));
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getMuxObjectLoadingAtom: () => () => null, getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 const services = vi.hoisted(() => () => ({
     ObjectService: { UpdateObjectMeta: async () => {}, GetObject: async () => ({ meta: { "window:unsavedfiles": h.unsaved } }) },
     WorkspaceService: { RenameUserWorkspace: async () => {}, Flush: () => {} },
@@ -272,5 +272,16 @@ describe("a trash on every window line", () => {
         await renderPanel();
         fireEvent.mouseDown(document.body);
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes only the row's right-click menu on Escape, not the panel", async () => {
+        h.closed = [closedWindow("ws-2", "Scratch")];
+        await renderPanel();
+        fireEvent.contextMenu(row("Scratch"));
+        const menu = await screen.findByRole("menu");
+        fireEvent.keyDown(menu, { key: "Escape" });
+        await flush();
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
     });
 });

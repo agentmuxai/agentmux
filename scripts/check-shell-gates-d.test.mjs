@@ -4,7 +4,7 @@
 // check-rpc-bindings.sh, check-toolchain.sh, check-spec-citations.sh and check-doc-status.sh against a made-up repo.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync } from "node:fs";
+import { chmodSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HAS_BASH, makeFixture } from "./lib/check-fixture.mjs";
@@ -67,7 +67,7 @@ d("check-rpc-bindings.sh", () => {
     });
 });
 
-// The gate runs with a PATH of only its fakes and a few coreutils copied from the host, which a Windows shell cannot do.
+// The gate runs with a PATH of only its fakes and symlinks to the host's coreutils, which a Windows shell cannot do.
 const t = HAS_BASH && process.platform !== "win32" ? describe : describe.skip;
 
 t("check-toolchain.sh", () => {
@@ -86,7 +86,8 @@ t("check-toolchain.sh", () => {
         fx = makeFixture([GATE], {});
         fx.write("bin/uname", "#!/bin/sh\necho Linux\n");
         chmodSync(join(fx.root, "bin/uname"), 0o755);
-        for (const name of ["cut", "grep", "head"]) copyFileSync(realTool(name), join(fx.root, "bin", name));
+        // Symlink, not copy: macOS kills a copied system binary (exit 137, code-signing), while a symlink runs the real one.
+        for (const name of ["cut", "grep", "head", "dirname"]) symlinkSync(realTool(name), join(fx.root, "bin", name));
         for (const [name, version] of Object.entries(tools)) {
             fx.write(`bin/${name}`, `#!/bin/sh\necho "${version}"\n`);
             chmodSync(join(fx.root, `bin/${name}`), 0o755);

@@ -29,6 +29,7 @@ declareAuthHealthy(true)
 windowFocused = true
 trackTurnJustEnded: same
 commands.flushPendingControllerRefresh()
+commands.awaitingIdleForRefresh()
 > activity summary and next-prompt suggestion
 turnPhase = "idle"
 rootWidth = 321
@@ -92,7 +93,7 @@ launch.relogin({"retryAfterLogin":false})
 launch.relogin({"retryAfterLogin":true})
 agentDefinitionId = undefined
 status: same
-refreshLinkedAccountId: same
+account: same
 > the failure row and held messages
 model: same
 paneModel: same

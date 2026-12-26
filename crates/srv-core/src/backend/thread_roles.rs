@@ -9,6 +9,9 @@
 //! start before [`settle`] is called are the workers. `main` hands [`thread_started`] to the runtime's
 //! `on_thread_start` and calls [`settle`] once the runtime is built; anything that never does (a test, a helper
 //! binary) sees no worker.
+//!
+//! The answer can be wrong once a worker has used `tokio::task::block_in_place`: its work moves to a thread started
+//! later, which reads as no worker. So "not on a worker" in a log line does not clear a call.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

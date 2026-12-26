@@ -37,6 +37,22 @@ pub fn global() -> Option<Arc<AgentProcessRegistry>> {
     GLOBAL.get().cloned()
 }
 
+/// How much higher than srv's own `oom_score_adj` what it starts for an agent or a pane is set.
+#[cfg(target_os = "linux")]
+const OOM_SCORE_RAISE: i32 = 500;
+
+/// Has the kernel end `pid`, and whatever it forks from here on, before srv when memory runs out. Best effort: a
+/// process that has already gone has nothing to raise. Never srv's own process.
+fn kill_before_srv(pid: u32) {
+    #[cfg(target_os = "linux")]
+    if pid != std::process::id() {
+        let own = std::fs::read_to_string("/proc/self/oom_score_adj").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
+        let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), (own + OOM_SCORE_RAISE).min(1000).to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
+}
+
 /// Assign a freshly-spawned child PID to `block_id`'s tracker, creating the
 /// tracker if needed. The single call site every `Controller` impl should use
 /// immediately after its own spawn — no-ops silently if the registry global
@@ -167,6 +183,7 @@ pub fn record_untracked_cli(pid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = pid {
         debug_assert!(agentmux_common::process::leads_own_group(pid), "{pid} should lead its own process group");
+        kill_before_srv(pid);
         if global().is_some() {
             super::roots_file::record(pid);
         }
@@ -464,6 +481,7 @@ impl AgentProcessRegistry {
     /// The tracker is an agent's or a terminal's (see
     /// [`ensure_tracker_kind`](Self::ensure_tracker_kind)).
     pub fn assign_kind(&self, block_id: &str, pid: u32, agent: bool) -> Result<(), String> {
+        kill_before_srv(pid);
         let tracker = self.ensure_tracker_kind(block_id, agent);
         // Before the assignment: what srv started here is recorded even when the tracker refuses it.
         self.note_started(block_id, pid);
@@ -514,9 +532,15 @@ impl AgentProcessRegistry {
             Some(e) => e.tracker.clone(),
             None => return Ok(false),
         };
+        kill_before_srv(pid);
         self.note_started(block_id, pid);
         tracker.assign_process(pid)?;
         Ok(true)
+    }
+
+    /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
+    pub fn is_agent_block(&self, block_id: &str) -> bool {
+        self.inner.lock().get(block_id).is_some_and(|e| e.agent)
     }
 
     /// Drop a block's tracker — call when the pane closes. The tracker's
@@ -567,11 +591,13 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose process tree holds any of `pids` (a process and its ancestors), if one does. Terminals
-    /// a person types in are not agents' trees. The trackers are queried outside the registry lock.
+    /// a person types in are not agents' trees. The answer is from a read made for this question, so a process that started a
+    /// moment ago is in it. The trackers are queried outside the registry lock.
     pub fn agent_block_holding(&self, pids: &[u32]) -> Option<String> {
+        let asked = std::time::Instant::now();
         let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =
             self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, e)| (id.clone(), e.tracker.clone())).collect();
-        trackers.into_iter().find(|(_, t)| t.member_pids().iter().any(|m| pids.contains(m))).map(|(id, _)| id)
+        trackers.into_iter().find(|(_, t)| t.member_pids_since(asked).iter().any(|m| pids.contains(m))).map(|(id, _)| id)
     }
 
     /// [`agent_block_holding`](Self::agent_block_holding) by how a process was started alone: a process that only carries a
@@ -583,7 +609,7 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose environment tag one of `pids` carries, read from the processes themselves: a tracker that
-    /// holds its tree by the kernel's own grouping does not look at it, and one that does may answer from a moment ago.
+    /// holds its tree by the kernel's own grouping does not look at it.
     #[cfg(target_os = "linux")]
     pub fn agent_block_in_environment(&self, pids: &[u32]) -> Option<String> {
         let blocks: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, _)| id.clone()).collect();
@@ -1069,6 +1095,32 @@ mod tests {
         // to terminate.
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_srv_starts_for_a_pane_is_ended_for_memory_before_srv() {
+        let score = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap().trim().parse::<i32>().unwrap();
+        let registry = AgentProcessRegistry::new(None);
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let own = score("self");
+        assert_eq!(registry.adopt("no-such-block", child.id()), Ok(false));
+        assert_eq!(score(&child.id().to_string()), own, "a process of no tracked pane is left as it was");
+        let _ = registry.assign_kind("test-block-oom", child.id(), true);
+        // The kernel's highest score is 1000, which srv itself can already be at.
+        assert_eq!(score(&child.id().to_string()), (own + OOM_SCORE_RAISE).min(1000));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn only_a_pane_an_agent_was_started_in_is_an_agents_block() {
+        let registry = AgentProcessRegistry::new(None);
+        registry.ensure_tracker_kind("test-block-terminal", false);
+        registry.ensure_tracker_kind("test-block-agent", true);
+        assert!(!registry.is_agent_block("test-block-terminal"));
+        assert!(registry.is_agent_block("test-block-agent"));
+        assert!(!registry.is_agent_block("no-such-block"));
     }
 
     #[test]

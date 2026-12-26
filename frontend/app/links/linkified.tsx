@@ -19,6 +19,7 @@ import { openEntity } from "./entities/registry";
 import type { Segment } from "./entities/types";
 import { hrefOf, webUrlOf } from "./entity-href";
 import { linkContext, type SurfaceContext } from "./link-context";
+import { linkIconClass } from "./link-icon";
 import "./linkified.scss";
 import { t } from "@/app/i18n/i18n";
 
@@ -61,7 +62,7 @@ function EntityLink(props: { seg: LinkSegment }): JSX.Element {
     return (
         <a
             href={hrefOf(seg().destination)}
-            class={`entity-link entity-link--${seg().kind}`}
+            class={`entity-link entity-link--${seg().kind} ${linkIconClass(hrefOf(seg().destination))}`}
             classList={{ "entity-link--dead": seg().state === "dead" || Boolean(dead()), "entity-link--plain": plain() }}
             aria-label={plain() ? undefined : (dead() ?? seg().name)}
             {...tip(plain() ? undefined : (dead() ?? seg().name))}

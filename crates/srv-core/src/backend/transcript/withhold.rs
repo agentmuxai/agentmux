@@ -101,6 +101,12 @@ struct Built {
     extra: Arc<Interim>,
 }
 
+impl Built {
+    fn closed(&self) -> bool {
+        matches!(self.small, Some(Matcher::Closed))
+    }
+}
+
 /// Values registered since the matcher in use was built. Their spellings are made by the first reader that needs them,
 /// with no lock held, and kept for the readers after it.
 #[derive(Default)]
@@ -812,12 +818,16 @@ fn replaced<'a>(built: &Built, text: &'a str) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
-/// `text` with every registered value replaced by [`MARK`]; the text itself when it holds none. Never the text of a
-/// line when matching is closed: then every line is the mark.
+/// `text` with every registered value, and every Claude sign-in token by its shape, replaced by [`MARK`]; the text itself
+/// when it holds none. Never the text of a line when matching is closed: then every line is the mark.
 pub fn text(text: &str) -> Cow<'_, str> {
-    match matcher() {
+    let registered = match matcher() {
         Some(built) => replaced(&built, text),
         None => Cow::Borrowed(text),
+    };
+    match super::withhold_shape::replaced(&registered, MARK) {
+        Some(shaped) => Cow::Owned(shaped),
+        None => registered,
     }
 }
 
@@ -829,14 +839,22 @@ pub fn text_while_open(text: &str) -> Cow<'_, str> {
 
 fn unless_closed<'a>(built: Option<&Built>, text: &'a str) -> Cow<'a, str> {
     match built {
-        Some(built) if !matches!(built.small, Some(Matcher::Closed)) => replaced(built, text),
+        Some(built) if !built.closed() => replaced(built, text),
         _ => Cow::Borrowed(text),
     }
+}
+
+/// Whether matching is closed now, so that every text reads as the mark.
+pub fn is_closed() -> bool {
+    matcher().is_some_and(|built| built.closed())
 }
 
 /// Whether `text` holds a registered value, in any of its spellings: the same matcher [`text`] replaces with. Always
 /// true when matching is closed.
 pub fn holds(text: &str) -> bool {
+    if super::withhold_shape::holds(text) {
+        return true;
+    }
     let Some(built) = matcher() else { return false };
     let small = match &built.small {
         Some(Matcher::Pattern(regex)) => regex.is_match(text),
@@ -850,7 +868,7 @@ pub fn holds(text: &str) -> bool {
 /// [`text`] over transcript bytes (NDJSON lines); bytes that are not UTF-8 are left as they are, except when matching is
 /// closed: then every line is the mark.
 pub fn lines(data: &[u8]) -> Cow<'_, [u8]> {
-    if matcher().is_some_and(|b| matches!(b.small, Some(Matcher::Closed))) {
+    if is_closed() {
         return Cow::Owned(MARK.as_bytes().to_vec());
     }
     let Ok(as_text) = std::str::from_utf8(data) else { return Cow::Borrowed(data) };

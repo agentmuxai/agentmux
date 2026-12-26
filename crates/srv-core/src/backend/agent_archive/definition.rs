@@ -24,6 +24,31 @@ pub struct RouteChoice {
     pub model: String,
 }
 
+/// The largest of each of the agent's own instructions that travels with its definition: applied when a file is
+/// written, and again when one is read, since a file need not come from this program.
+pub const MAX_INSTRUCTIONS_BYTES: usize = 256 * 1024;
+
+/// The most `agent.json` may be when it is read: both instruction texts at their limit with every byte escaped as long
+/// as JSON escapes one (six bytes), and a mebibyte for the rest of the definition.
+pub const MAX_DEFINITION_BYTES: u64 = (2 * 6 * MAX_INSTRUCTIONS_BYTES + (1 << 20)) as u64;
+
+/// What the agent had that the file does not hold, so the computer it arrives on can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeftOut {
+    pub skills: usize,
+    pub instruction_sets: usize,
+}
+
+impl LeftOut {
+    /// "1 skill and 2 picked instruction sets"; `None` when nothing was left out.
+    pub fn words(&self) -> Option<String> {
+        let count = |n: usize, one: &str| (n > 0).then(|| format!("{n} {one}{}", if n == 1 { "" } else { "s" }));
+        let left: Vec<String> = [count(self.skills, "skill"), count(self.instruction_sets, "picked instruction set")].into_iter().flatten().collect();
+        (!left.is_empty()).then(|| left.join(" and "))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortableDefinition {
@@ -50,6 +75,13 @@ pub struct PortableDefinition {
     /// destination decides whether it can honour it (`Agents import`, `Agents move`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_source: Option<String>,
+    /// The agent's own instructions, both kinds. An older build drops the keys and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soul: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agentmd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
     /// The kind of computer it was exported from (`windows`, `linux`, `macos`), for the arrival note: the paths in the
     /// conversation refer to it.
     pub source_os: String,
@@ -73,6 +105,9 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "route",
     "seat",
     "cli_source",
+    "soul",
+    "agentmd",
+    "left_out",
     "source_os",
 ];
 
@@ -101,6 +136,8 @@ pub struct ParsedDefinition {
     pub dropped: Vec<String>,
     /// A seat role that was not carried (`super` is never carried: it is given on the destination, by its own route).
     pub seat_role_dropped: Option<String>,
+    /// The kinds of the agent's own instructions (`soul`, `agentmd`) that were over the limit and not taken.
+    pub oversize_instructions: Vec<&'static str>,
 }
 
 impl PortableDefinition {
@@ -124,6 +161,10 @@ impl PortableDefinition {
             seat: def.seat.clone(),
             // Read from the side table by the builder, which has the store: a definition row does not carry it.
             cli_source: None,
+            // Read and cleaned by the builder too.
+            soul: None,
+            agentmd: None,
+            left_out: None,
             source_os: std::env::consts::OS.to_string(),
         }
     }
@@ -150,8 +191,15 @@ impl PortableDefinition {
                 definition.seat = None;
             }
         }
+        let mut oversize_instructions = Vec::new();
+        for (kind, text) in [("soul", &mut definition.soul), ("agentmd", &mut definition.agentmd)] {
+            if text.as_ref().is_some_and(|t| t.len() > MAX_INSTRUCTIONS_BYTES) {
+                *text = None;
+                oversize_instructions.push(kind);
+            }
+        }
         definition.check()?;
-        Ok(ParsedDefinition { definition, dropped, seat_role_dropped })
+        Ok(ParsedDefinition { definition, dropped, seat_role_dropped, oversize_instructions })
     }
 
     fn check(&self) -> Result<(), ArchiveError> {

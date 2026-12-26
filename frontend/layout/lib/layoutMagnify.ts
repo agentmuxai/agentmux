@@ -20,7 +20,7 @@ import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
-import { hideThisFloater } from "@/app/workspace/floater-hide";
+import { floaterLabelOfThisPage, hideThisFloater, showThisFloater } from "@/app/workspace/floater-hide";
 
 /**
  * Toggle magnification of a given node.
@@ -257,23 +257,40 @@ async function closeNodeOnce(
         console.error(`[layout] a binding threw while pane ${nodeId.slice(0, 4)} left the tree; closing it in the backend anyway`, err);
     }
     trace.mark("reducer");
-    if (lastPane && !findNode(model.treeState.rootNode, nodeId)) hideThisFloater();
+    const emptied = lastPane && !findNode(model.treeState.rootNode, nodeId);
+    if (emptied) hideThisFloater();
     afterFrame(() => trace.mark("gone"));
     // Drop any leaf reveal-gate bookkeeping keyed on this now-gone node id
     // — otherwise tab-reveal.ts's per-node Maps grow unboundedly over a
     // long-running session (reagent's review of PR #2761).
     clearLeafRevealGate(nodeId);
 
+    await deleteInBackend(model, closingData, trace, { paintFirst: opts?.paintFirst, emptied });
+    if (commitError !== undefined) throw commitError;
+}
+
+/** srv is asked after the frame that shows the pane gone, and after the layout's own send queued by the delete. */
+async function deleteInBackend(model: LayoutModel, data: TabLayoutData, trace: CloseTrace, how: { paintFirst?: boolean; emptied: boolean }) {
     try {
-        // srv is asked after the frame that shows the pane gone, and after the layout's own send queued by the delete.
-        if (opts?.paintFirst) await controlPaintPassed(model, "closePane");
-        await model.onNodeDelete?.(closingData);
+        if (how.paintFirst) await controlPaintPassed(model, "closePane");
+        await model.onNodeDelete?.(data);
         trace.mark("closePane");
     } catch (err) {
         trace.mark("failed");
+        // A floating window this close emptied was hidden: it has to come back with its pane.
+        if (how.emptied && floaterLabelOfThisPage()) bringBackFloaterPane(model, data);
         throw err;
     }
-    if (commitError !== undefined) throw commitError;
+}
+
+/**
+ * The close of a floating window's last pane failed after the window was hidden: put the pane back and show the window,
+ * or the pane, maybe a running agent, goes on where nobody can see it. `onNodeDelete` has said why.
+ */
+function bringBackFloaterPane(model: LayoutModel, data: TabLayoutData): void {
+    const node = newLayoutNode(undefined, undefined, undefined, data);
+    model.treeReducer({ type: LayoutTreeActionType.InsertNode, node, magnified: false, focused: true } as LayoutTreeInsertNodeAction);
+    showThisFloater();
 }
 
 /**

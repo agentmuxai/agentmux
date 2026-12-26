@@ -218,8 +218,8 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
         Ok(Some((row, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
             "username": mask_username(&username),
-            // A login the person keeps behind a card asks every time, whatever was remembered.
-            "approval": if signins::approved_use(&row) && !no_card::holds_back_row(&row) { "granted" } else { "ask" },
+            // A remembered yes counts only for the login's own site, and never for a login the person keeps behind a card.
+            "approval": if signins::approved_for(&row, &space) && !no_card::holds_back_row(&row) { "granted" } else { "ask" },
         })),
         Ok(None) => lookup_shared(state, &space),
         Err(e) => {
@@ -263,6 +263,10 @@ fn lookup_first(state: &AppState, space: &Space) -> WebReturnType {
             if let Some(agent) = found.agent {
                 answer["shared"] = serde_json::json!(true);
                 answer["agent"] = serde_json::json!(agent);
+            }
+            if let Some(site) = found.saved_site {
+                answer["extra_site"] = serde_json::json!(true);
+                answer["saved_site"] = serde_json::json!(site);
             }
             WebReturnType::success(answer)
         }
@@ -442,6 +446,9 @@ struct OfferArgs {
     #[serde(default)]
     username: String,
     password: Option<String>,
+    /// For a password change: an agent's input was reaching the page when it was sent.
+    #[serde(default)]
+    agent: bool,
 }
 
 /// A sign-in a page in pane `block_id` sent: held for "Save to Vault?"
@@ -604,7 +611,7 @@ fn handle_change_sent(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(_) => return WebReturnType::error("credential.ChangeSent: bad arguments"),
     };
     let Some(password) = args.password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new) else { return WebReturnType::success_empty() };
-    crate::server::browser_change::sent(state, &args.block_id, &args.origin, zeroize::Zeroizing::new(args.username), password);
+    crate::server::browser_change::sent(state, &args.block_id, &args.origin, zeroize::Zeroizing::new(args.username), password, args.agent);
     WebReturnType::success_empty()
 }
 

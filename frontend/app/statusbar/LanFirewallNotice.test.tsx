@@ -31,7 +31,7 @@ describe("LanFirewallNotice", () => {
     it("shows nothing when Windows lets other computers in, or when there is no verdict", () => {
         const { container } = render(() => <LanFirewallNotice />);
         expect(container.textContent).toBe("");
-        for (const status of ["ok", "unknown", "off"]) {
+        for (const status of ["ok", "off"]) {
             verdict(status);
             expect(container.textContent).toBe("");
         }

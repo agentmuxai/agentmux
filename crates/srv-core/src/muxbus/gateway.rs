@@ -53,7 +53,7 @@ impl Gateway {
             _ => {}
         }
         // The reason never repeats the text: it may hold a password someone pasted.
-        let url = url::Url::parse(text).map_err(|_| "a gateway is production, staging or an https address".to_string())?;
+        let url = url::Url::parse(text).map_err(|_| "a gateway is production or an https address".to_string())?;
         if url.scheme() != "https" {
             return Err("a gateway of your own must be an https address".to_string());
         }

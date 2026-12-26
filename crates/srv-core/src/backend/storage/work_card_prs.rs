@@ -31,7 +31,10 @@ use super::StoreError;
 
 /// The columns a row is read with.
 const PR_COLS: &str =
-    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at";
+    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at, named_heads";
+
+/// The most commits kept per link, the newest.
+const MOST_NAMED: usize = 16;
 
 /// Task ids per lookup query, well under SQLite's bound-parameter limit.
 const IDS_PER_QUERY: usize = 500;
@@ -163,6 +166,9 @@ pub struct WorkCardPr {
     pub checks_head: String,
     #[serde(skip)]
     pub checks_at: i64,
+    /// Every commit a notice or report named lately, each with when it was first named. Not sent to the app.
+    #[serde(skip)]
+    pub named: Vec<(String, i64)>,
     /// The merge or queue state a notice gave, and when. Not sent to the app.
     #[serde(skip)]
     pub flow_merge: String,
@@ -186,6 +192,7 @@ impl WorkCardPr {
             .map(|v| (v.head.as_str(), v.at))
             .chain(std::iter::once((self.checks_head.as_str(), self.checks_at)))
             .chain(std::iter::once((self.head.as_str(), self.updated_at)))
+            .chain(self.named.iter().map(|(head, at)| (head.as_str(), *at)))
             .filter(|(head, _)| !head.is_empty())
     }
 
@@ -197,19 +204,25 @@ impl WorkCardPr {
     }
 
     /// The commits a gate's mark is compared with: the newest one named, and, for a mark made at `since`, any other commit
-    /// named after it (so a late notice about the old commit does not bring back a mark that a newer push undid). Each in
-    /// the longest form it was named in. With no `since`, the newest alone: what a mark made now is on.
+    /// first named after it (so a late notice about an old commit neither brings back a mark that a newer push undid nor
+    /// undoes one made since). Each in the longest form it was named in. With no `since`, the newest alone: what a mark
+    /// made now is on.
     pub fn heads_since(&self, since: Option<i64>) -> Vec<&str> {
         let Some((newest, _)) = self.newest_head() else { return Vec::new() };
         let mut out = vec![self.longest_form(newest)];
         if let Some(since) = since {
-            for (head, at) in self.named_heads() {
-                if at > since && !out.iter().any(|seen| same_head(seen, head)) {
+            for (head, _) in self.named_heads() {
+                if self.first_named(head) > since && !out.iter().any(|seen| same_head(seen, head)) {
                     out.push(self.longest_form(head));
                 }
             }
         }
         out
+    }
+
+    /// When the commit `head` was first named.
+    fn first_named(&self, head: &str) -> i64 {
+        self.named_heads().filter(|(h, _)| same_head(h, head)).map(|(_, at)| at).min().unwrap_or(0)
     }
 
     /// The longest id the commit `head` was named by (one notice may abbreviate what another gives whole).
@@ -444,6 +457,7 @@ fn row_to_pr(repo: String, number: i64, r: &rusqlite::Row) -> rusqlite::Result<W
         repo_id: r.get("repo_id")?,
         checks_head: r.get("checks_head")?,
         checks_at: r.get("checks_at")?,
+        named: serde_json::from_str(&r.get::<_, String>("named_heads")?).unwrap_or_default(),
         flow_merge: r.get("flow_merge")?,
         flow_at: r.get("flow_at")?,
         ..Default::default()
@@ -522,6 +536,34 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
     Ok(changed)
 }
 
+/// Keeps `head` on the link's row with the earliest time anything named it, and whether that changed the row. The other
+/// columns hold only the last commit, so without this a late notice about an old commit makes a newer one forgotten, and
+/// a mark the newer push had undone counts again. The first time is what tells a late notice from a new commit.
+fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head: &str, at: i64) -> Result<bool, StoreError> {
+    if head.is_empty() {
+        return Ok(false);
+    }
+    let kept: String = tx.query_row(
+        "SELECT named_heads FROM db_work_card_prs WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
+        params![work_id, repo, number as i64],
+        |r| r.get(0),
+    )?;
+    let mut named: Vec<(String, i64)> = serde_json::from_str(&kept).unwrap_or_default();
+    match named.iter_mut().find(|(seen, _)| seen == head) {
+        Some((_, first)) if *first <= at => return Ok(false),
+        Some((_, first)) => *first = at,
+        None => named.push((head.to_string(), at)),
+    }
+    named.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+    named.truncate(MOST_NAMED);
+    let named = serde_json::json!(named).to_string();
+    tx.execute(
+        "UPDATE db_work_card_prs SET named_heads = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
+        params![work_id, repo, number as i64, named],
+    )?;
+    Ok(true)
+}
+
 /// Apply what a source learned. Older than the row, or the same moment, is ignored; a merge is never undone;
 /// a pull request taken off the card stays off.
 fn apply_in(tx: &Transaction, work_id: &str, r: &PrReport, source: PrSource, now_ms: i64) -> Result<Applied, StoreError> {
@@ -549,6 +591,7 @@ fn apply_in(tx: &Transaction, work_id: &str, r: &PrReport, source: PrSource, now
           WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
         params![work_id, r.repo, r.number as i64, r.state.as_str(), r.head, r.opened_at, merged_at, r.updated_at],
     )?;
+    keep_named(tx, (work_id, &r.repo, r.number), r.head.as_deref().unwrap_or_default(), r.updated_at)?;
     touch(tx, work_id, now_ms)?;
     Ok(Applied { changed: true, newly_merged: !was_merged && r.state == CardPrState::Merged })
 }
@@ -674,46 +717,19 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
     };
     let mut changed = 0;
     for (work_id, reviews, checks_at, flow_at) in rows {
-        let wrote = match &note.fact {
-            FlowFact::Review { by, state, head } => {
-                let mut verdicts = verdicts_of(&reviews);
-                if verdicts.get(by).is_some_and(|v| v.at > note.at_ms) {
-                    0
-                } else {
-                    let head = head.clone().unwrap_or_default();
-                    verdicts.insert(by.clone(), PrVerdict { by: by.clone(), state: state.clone(), head, at: note.at_ms, stale: false });
-                    tx.execute(
-                        "UPDATE db_work_card_prs SET reviews = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
-                        params![work_id, repo, note.number as i64, verdicts_json(&verdicts)],
-                    )?
-                }
-            }
-            FlowFact::Checks { state, head } => {
-                if checks_at > note.at_ms {
-                    0
-                } else {
-                    let state = if matches!(state.as_str(), "passing" | "failing") { state.as_str() } else { "pending" };
-                    tx.execute(
-                        "UPDATE db_work_card_prs SET checks = ?4, checks_head = ?5, checks_at = ?6 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
-                        params![work_id, repo, note.number as i64, state, head.as_deref().unwrap_or(""), note.at_ms],
-                    )?
-                }
-            }
-            FlowFact::Merge { state } => {
-                if flow_at > note.at_ms {
-                    0
-                } else {
-                    tx.execute(
-                        "UPDATE db_work_card_prs SET flow_merge = ?4, flow_at = ?5 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
-                        params![work_id, repo, note.number as i64, state, note.at_ms],
-                    )?
-                }
-            }
+        // Kept even from a notice too old to change a column: it can be the only one that names its commit.
+        let head = match &note.fact {
+            FlowFact::Review { head, .. } | FlowFact::Checks { head, .. } => head.as_deref().unwrap_or_default(),
+            FlowFact::Merge { .. } => "",
         };
+        let kept = keep_named(tx, (&work_id, &repo, note.number), head, note.at_ms)?;
+        let wrote = write_fact(tx, (&work_id, &repo), note, (&reviews, checks_at, flow_at))?;
         if wrote > 0 {
             note_round(tx, &work_id, note)?;
             touch(tx, &work_id, now_ms)?;
             changed += 1;
+        } else if kept {
+            touch(tx, &work_id, now_ms)?;
         }
     }
     if learned {
@@ -727,6 +743,46 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
         }
     }
     Ok(changed)
+}
+
+/// Writes what `note` says onto one link's columns, unless they already hold something newer; the rows written.
+fn write_fact(tx: &Transaction, (work_id, repo): (&str, &str), note: &FlowNote, (reviews, checks_at, flow_at): (&str, i64, i64)) -> Result<usize, StoreError> {
+    Ok(match &note.fact {
+        FlowFact::Review { by, state, head } => {
+            let mut verdicts = verdicts_of(reviews);
+            if verdicts.get(by).is_some_and(|v| v.at > note.at_ms) {
+                0
+            } else {
+                let head = head.clone().unwrap_or_default();
+                verdicts.insert(by.clone(), PrVerdict { by: by.clone(), state: state.clone(), head, at: note.at_ms, stale: false });
+                tx.execute(
+                    "UPDATE db_work_card_prs SET reviews = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
+                    params![work_id, repo, note.number as i64, verdicts_json(&verdicts)],
+                )?
+            }
+        }
+        FlowFact::Checks { state, head } => {
+            if checks_at > note.at_ms {
+                0
+            } else {
+                let state = if matches!(state.as_str(), "passing" | "failing") { state.as_str() } else { "pending" };
+                tx.execute(
+                    "UPDATE db_work_card_prs SET checks = ?4, checks_head = ?5, checks_at = ?6 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
+                    params![work_id, repo, note.number as i64, state, head.as_deref().unwrap_or(""), note.at_ms],
+                )?
+            }
+        }
+        FlowFact::Merge { state } => {
+            if flow_at > note.at_ms {
+                0
+            } else {
+                tx.execute(
+                    "UPDATE db_work_card_prs SET flow_merge = ?4, flow_at = ?5 WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
+                    params![work_id, repo, note.number as i64, state, note.at_ms],
+                )?
+            }
+        }
+    })
 }
 
 /// A notice that is a round of waste: checks failing on a commit, or a review by a reviewer outside AgentMux (the
@@ -780,12 +836,15 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). Returns whether the
-    /// list changed.
+    /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). A card with no address
+    /// takes this one: the address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
+        if changed {
+            tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1 AND pr_url = ''", params![work_id, pr_url(repo, number)])?;
+        }
         tx.commit()?;
         Ok(changed)
     }

@@ -4,6 +4,7 @@
 // The loop's decisions without a network: which members are on the LAN, when a round is due, what is remembered of
 // one, and how a peer's answer is read.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -17,7 +18,7 @@ fn seen(install_id: &str, host: &str) -> Seen {
 }
 
 fn round(ended: Ended, pulled: usize) -> Round {
-    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false, taken_back: 0, behind: 0 }
+    Round { ended, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0, set_aside: false }
 }
 
 #[test]
@@ -79,6 +80,20 @@ fn a_peer_that_keeps_failing_is_asked_less_often_up_to_five_minutes_and_a_finish
 }
 
 #[test]
+fn a_machine_that_is_in_no_such_vault_is_told_less_and_less_often_up_to_hours() {
+    let waits = |stopped: bool| [1, 2, 6, 40].map(|n| tell_again_after(n, stopped).as_secs());
+    assert_eq!(waits(false), [30, 60, 300, 300]);
+    assert_eq!(waits(true), [30, 60, 960, 6 * 60 * 60]);
+}
+
+#[test]
+fn a_member_that_says_it_shares_nothing_is_asked_again_within_a_quarter_of_an_hour() {
+    let waits = |left_out: bool| [1, 2, 6, 40].map(|n| member_again_after(n, left_out).as_secs());
+    assert_eq!(waits(false), [30, 60, 300, 300]);
+    assert_eq!(waits(true), [30, 60, 900, 900]);
+}
+
+#[test]
 fn a_peer_answer_is_read_as_what_it_says_a_refusal_with_its_code_or_a_machine_that_did_not_answer() {
     let ok: Result<Vec<u32>, CallError> = answer_of(RemoteOpResult::done(json!([1, 2])));
     assert_eq!(ok, Ok(vec![1, 2]));
@@ -109,4 +124,63 @@ fn a_restore_is_noted_when_the_round_took_records_back_and_the_hold_is_gone_what
     assert!(!restore_worthy(&restored(Ended::Synced, 0), false));
     assert!(!restore_worthy(&restored(Ended::Failed("x".into()), 0), false));
     assert!(!restore_worthy(&restored(Ended::Failed("x".into()), 3), true));
+}
+
+#[test]
+fn a_computer_that_says_it_shares_nothing_is_left_alone_until_it_calls_or_a_quarter_of_an_hour_passes() {
+    let now = Instant::now();
+    let mut l = remember(&round(Ended::NotAMemberThere, 0), "f", now, 0);
+    for _ in 0..20 {
+        l = remember(&round(Ended::NotAMemberThere, 0), "f", now, l.failures);
+    }
+    assert!(!due(Some(&l), "g", now + RETRY_LEFT_OUT - Duration::from_secs(1)), "not every five minutes");
+    assert!(due(Some(&l), "g", now + RETRY_LEFT_OUT), "and not hours later: it may not be able to call");
+    let key = ("vsync-1".to_string(), "m-a".to_string());
+    let mut last = HashMap::from([(key.clone(), l)]);
+
+    call_back(&mut last, &[("m-z".into(), None), ("m-a".into(), Some("vsync-2".into()))]);
+    assert!(!due(last.get(&key), "g", now + CALL_BACK_AFTER), "another computer, or another Vault");
+
+    call_back(&mut last, &[("m-a".into(), Some("vsync-1".into()))]);
+    assert!(!due(last.get(&key), "g", now + CALL_BACK_AFTER - Duration::from_secs(1)), "not at once after a try, or two would go round");
+    assert!(due(last.get(&key), "g", now + CALL_BACK_AFTER));
+    assert_eq!(last[&key].failures, 0, "its waits start afresh");
+}
+
+#[test]
+fn a_knock_brings_forward_every_vault_of_that_computer_and_a_call_leaves_other_failures_alone() {
+    let now = Instant::now();
+    let slow = |n| remember(&round(Ended::NotAMemberThere, 0), "f", now, n);
+    let other = remember(&round(Ended::Unreachable("no route".into()), 0), "f", now, 6);
+    let key = |c: &str| (c.to_string(), "m-a".to_string());
+    let mut last = HashMap::from([(key("one"), slow(20)), (key("two"), slow(20)), (key("away"), other)]);
+    call_back(&mut last, &[("m-a".into(), None)]);
+    assert!(due(last.get(&key("one")), "g", now + CALL_BACK_AFTER) && due(last.get(&key("two")), "g", now + CALL_BACK_AFTER));
+    assert!(!due(last.get(&key("away")), "g", now + CALL_BACK_AFTER), "it did not say it shares nothing");
+}
+
+#[test]
+fn a_failed_ask_for_offered_vaults_is_made_again_soon_and_less_often_until_a_new_knock() {
+    let now = Instant::now();
+    let secs = Duration::from_secs;
+    assert!(offers_due(None, false, now), "a machine just seen");
+    let answered = Asked { at: now, failures: 0 };
+    assert!(offers_due(Some(&answered), true, now), "one that knocked is asked at once");
+    assert!(!offers_due(Some(&answered), false, now + OFFER_EVERY - secs(1)));
+    let failed = Asked { at: now, failures: 1 };
+    assert!(!offers_due(Some(&failed), false, now + RETRY_FIRST - secs(1)));
+    assert!(offers_due(Some(&failed), false, now + RETRY_FIRST), "not five minutes later");
+    let often = Asked { at: now, failures: 9 };
+    assert!(!offers_due(Some(&often), false, now + RETRY - secs(1)));
+    assert!(offers_due(Some(&often), true, now + RETRY_FIRST), "a knock shortens the wait");
+    assert!(!offers_due(Some(&often), true, now + secs(1)));
+
+    let mut failing = failed_ask(Some(&answered), true, now);
+    assert_eq!(failing.failures, 1);
+    for _ in 0..8 {
+        failing = failed_ask(Some(&failing), false, now);
+    }
+    assert!(!offers_due(Some(&failing), false, now + RETRY - secs(1)), "the knock that started it does not keep it at 30 s");
+    assert!(offers_due(Some(&failing), false, now + RETRY));
+    assert_eq!(failed_ask(Some(&failing), true, now).failures, 1, "a new knock starts the waits again");
 }

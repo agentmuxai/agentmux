@@ -19,6 +19,17 @@
     overflow-y: auto;
 }
 
+// A card that goes ahead unless stopped, in a narrow pane: its headline and countdown wrap, and at 40% of a short
+// pane the Stop button was below the fold. The larger share gives way first, as a question's does (below).
+// Before the question's rule, whose 85% wins when both are there.
+.agent-request-stack:has(.agent-notice-card) {
+    @container agent-pane (max-width: 280px) {
+        max-height: 60%;
+        flex-shrink: 1000;
+        min-height: min(40%, 6rem);
+    }
+}
+
 // A question gets more of the pane than the other requests (the same 70% a Vault batch gets, vault-request-card.scss):
 // at 40% a narrow, zoomed pane left the options no height under the header and the answers (#47821).
 .agent-request-stack:has(.agent-question-panel) {

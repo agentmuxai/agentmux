@@ -58,6 +58,7 @@ export type BlockRunStatus =
     | "pending"
     | "running"
     | "waiting"
+    | "waiting-for-slot"
     | "waiting-on-person"
     | "needs-attention"
     | "done"
@@ -119,6 +120,8 @@ export type DroneRunCommand =
     | { type: "BlockWaiting"; blockId: string; waitingOnPerson: boolean }
     /** Backend `WaitEnded` event: the wait is over; the block is finishing. */
     | { type: "BlockWaitEnded"; blockId: string }
+    /** Backend `AgentSlot` event: the block waits for a free agent slot (`waiting`), or has just got one. */
+    | { type: "BlockAgentSlot"; blockId: string; waiting: boolean }
     /**
      * Backend `NeedsAttention` event: this block was in flight when the run
      * stopped and may already have done its work; it waits for a person's
@@ -150,6 +153,12 @@ export type DroneRunCommand =
      * error.
      */
     | { type: "RunFailed"; error: string }
+    /**
+     * The server saves a step's state before it sends the event, and the client only listens once the run call has
+     * answered, so the first steps' events are lost. Their state, read from the run's row just after subscribing, fills
+     * in the steps nothing has been heard about; a live event always wins.
+     */
+    | { type: "SeededFromRow"; runId: string; blocks: { blockId: string; status: "running" | "waiting-for-slot" }[] }
     /**
      * Race recovery for ultra-fast drones: when the run finished
      * before this client subscribed, the events fired into the void
@@ -185,6 +194,7 @@ export type DroneRunEvent =
     | { type: "block-started"; blockId: string }
     | { type: "block-waiting"; blockId: string; waitingOnPerson: boolean }
     | { type: "block-wait-ended"; blockId: string }
+    | { type: "block-agent-slot"; blockId: string; waiting: boolean }
     | { type: "block-needs-attention"; blockId: string; reason: string }
     | { type: "attention-answered"; blockId: string; choice: string }
     | { type: "loop-iteration"; blockId: string; iteration: number }

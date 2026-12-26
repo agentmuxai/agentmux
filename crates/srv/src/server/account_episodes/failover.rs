@@ -89,6 +89,11 @@ fn remember_left(pane: &BlockedPane, now_ms: u64) {
     LEFT.lock().unwrap_or_else(|e| e.into_inner()).insert(pane.account_id.clone(), until);
 }
 
+/// The account can run again before its old reset: it is no longer one to keep agents off.
+pub(super) fn forget_left(account_id: &str) {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+}
+
 pub(super) fn recently_left(account_id: &str, now_ms: u64) -> bool {
     let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
     left.retain(|_, until| *until > now_ms);
@@ -125,6 +130,16 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
     let accounts = super::fresh::identity_list(state).unwrap_or_default();
     for (def_id, pane) in by_agent {
         if open_panes(state, def_id).iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
+            continue;
+        }
+        // The check that found it limited is a moment old: a person may have moved it since, and that choice stands.
+        if super::switch::moved_off(state, def_id, &pane.account_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: the agent was moved since the check, so it is left where it is");
+            continue;
+        }
+        // Another account's sign-in says nothing of the container's own: it waits for its limit to lift.
+        if super::switch::runs_in_container(state, def_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: a container agent signs in on its own, so it is not moved");
             continue;
         }
         let now_ms = agentmux_common::time::now_ms_u64();

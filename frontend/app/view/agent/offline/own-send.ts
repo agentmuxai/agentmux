@@ -8,6 +8,7 @@
  * carry another id, and a retry then asks the agent to go on.
  */
 
+import { addWSReconnectHandler } from "@/app/store/ws";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 
 export interface OwnSend {
@@ -20,11 +21,54 @@ export interface OwnSend {
 }
 
 const sent = new Map<string, OwnSend>();
+/** The id srv knows each pane's last own message by. */
+const srvIds = new Map<string, string>();
+/** The panes whose last own message srv accepted, could not start, and holds. */
+const heldBySrv = new Set<string>();
+let watchingReconnects = false;
+/** How often the connection to srv came back: each time, srv may have restarted and lost what it held. */
+let reconnects = 0;
 
 /** `message` is this window's own entry for a message it sent, taken as srv accepts it. */
 export function rememberOwnSend(blockId: string, message: Omit<OwnSend, "rowId"> & { id: string }): void {
     const { id, text, attachments, system } = message;
     sent.set(blockId, { rowId: id, text, ...(attachments?.length ? { attachments } : {}), ...(system ? { system: true } : {}) });
+    srvIds.set(blockId, id);
+    heldBySrv.delete(blockId);
+}
+
+/** srv says it holds the message `messageId`, already accepted: it runs it itself, once it can. */
+export function noteSrvHolds(blockId: string, messageId: string): void {
+    if (srvIds.get(blockId) !== messageId) return;
+    if (!watchingReconnects) {
+        watchingReconnects = true;
+        // srv may have restarted and lost what it held: believe none of it, so that a retry sends again.
+        addWSReconnectHandler(() => {
+            reconnects++;
+            heldBySrv.clear();
+        });
+    }
+    heldBySrv.add(blockId);
+}
+
+/** srv is running `messageId`: it no longer holds it. */
+export function noteSrvRuns(blockId: string, messageId: string): void {
+    if (srvIds.get(blockId) === messageId) heldBySrv.delete(blockId);
+}
+
+/**
+ * Asked before the pane restarts the agent: whether srv holds the pane's last own message, as far as it was told. The
+ * restarted agent runs what srv holds and says it accepted it while the restart is still being answered, so asking
+ * afterwards is too late. The answer turns to no if srv may have restarted meanwhile.
+ */
+export function srvHoldBeforeRestart(blockId: string): () => boolean {
+    const held = heldBySrv.has(blockId);
+    const before = reconnects;
+    return () => held && reconnects === before;
+}
+
+export function forgetSrvHold(blockId: string): void {
+    heldBySrv.delete(blockId);
 }
 
 export function ownSendOf(blockId: string): OwnSend | undefined {

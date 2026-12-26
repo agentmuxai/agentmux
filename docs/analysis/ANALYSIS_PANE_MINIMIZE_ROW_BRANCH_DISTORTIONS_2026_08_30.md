@@ -291,7 +291,7 @@ absolute y-coordinates come from.
 - [`frontend/layout/lib/layoutMinimize.ts`](../../frontend/layout/lib/layoutMinimize.ts) — the display-mode model
 - [`frontend/layout/tests/layoutMinimize.test.ts`](../../frontend/layout/tests/layoutMinimize.test.ts) — existing coverage; note its
   branch-level cases are all Column
-- [`docs/research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`](../research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md)
+- `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`
 - [`docs/retro/retro-minimize-display-mode-lost-slip-requirement-2026-07-17.md`](../retro/retro-minimize-display-mode-lost-slip-requirement-2026-07-17.md)
 - [`docs/specs/SPEC_PANE_MINIMIZE_REFINEMENTS_2026_06_24.md`](../specs/SPEC_PANE_MINIMIZE_REFINEMENTS_2026_06_24.md),
   `SPEC_PANE_MINIMIZE_COLUMN_DISSOLVE_2026_06_27.md` — the slip/dissolve requirement

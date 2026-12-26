@@ -211,21 +211,52 @@ fn start_lock(container: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()).entry(container.to_string()).or_default().clone()
 }
 
-/// When each `(container, project)` was last started, and in which incarnation of the container (its Docker id): a
-/// recreated container has none of what ran in the old one. Tells a server that is slow to listen from one not running.
-fn started_recently(container: &str, project: &str, incarnation: &str, set: bool) -> bool {
-    static STARTED: OnceLock<Mutex<std::collections::HashMap<(String, String), (Instant, String)>>> = OnceLock::new();
-    let mut started = STARTED.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    let key = (container.to_string(), project.to_string());
-    if set {
-        started.insert(key, (Instant::now(), incarnation.to_string()));
-        return true;
+/// What was last started for a project in a container.
+struct Started {
+    at: Instant,
+    /// The container's incarnation (its Docker id and when it last started) and what was started in it.
+    incarnation: String,
+    /// Whether its port has listened since.
+    listened: bool,
+}
+
+/// What [`start`] does about a server that isn't listening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Start,
+    /// Started a moment ago: waited for, not started again.
+    StillStarting,
+    /// The last start never listened: a restore starts no other, which would pile up beside one that is running and
+    /// listens elsewhere.
+    NeverListened,
+}
+
+/// Decides from what was `last` started: a recreated container has none of what ran in the old one, and another port,
+/// command or folder is another launch. `restoring` is a turn's restore, not the agent registering the server.
+fn launch(last: Option<&Started>, incarnation: &str, now: Instant, restoring: bool) -> Launch {
+    match last.filter(|l| l.incarnation == incarnation) {
+        Some(l) if now.saturating_duration_since(l.at) < STARTUP_WAIT => Launch::StillStarting,
+        Some(l) if restoring && !l.listened => Launch::NeverListened,
+        _ => Launch::Start,
     }
-    started.get(&key).is_some_and(|(at, id)| id == incarnation && at.elapsed() < STARTUP_WAIT)
+}
+
+/// When each `(container, project)` was last started.
+fn started() -> std::sync::MutexGuard<'static, std::collections::HashMap<(String, String), Started>> {
+    static STARTED: OnceLock<Mutex<std::collections::HashMap<(String, String), Started>>> = OnceLock::new();
+    STARTED.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// `spec`'s port listens: what was started for it has worked, so it is started again if it goes.
+fn mark_listened(spec: &Spec) {
+    if let Some(last) = started().get_mut(&(spec.container.clone(), spec.project.clone())) {
+        last.listened = true;
+    }
 }
 
 /// Start `spec`'s command unless the server is listening already or was started within the startup wait. With `only_if_kept`
-/// (a restore), nothing is started once the agent has dropped the project or replaced its registration, however long this waited.
+/// (a restore), nothing is started once the agent has dropped the project or replaced its registration, however long this
+/// waited, nor after a start whose port never listened.
 pub async fn start(cm: &ContainerManager, spec: &Spec, only_if_kept: bool) -> Result<(), String> {
     let lock = start_lock(&spec.container);
     let _one_at_a_time = lock.lock().await;
@@ -236,14 +267,29 @@ pub async fn start(cm: &ContainerManager, spec: &Spec, only_if_kept: bool) -> Re
     let incarnation = incarnation_of(cm, &spec.container).await;
     // And what was started: another port, command or folder is a different launch, not one still starting.
     let incarnation = format!("{incarnation}|{}|{}|{}", spec.port, spec.command, spec.dir);
-    if cm.port_listening(&spec.container, spec.port).await || started_recently(&spec.container, &spec.project, &incarnation, false) {
+    if cm.port_listening(&spec.container, spec.port).await {
+        mark_listened(spec);
         return Ok(());
+    }
+    let key = (spec.container.clone(), spec.project.clone());
+    let decision = launch(started().get(&key), &incarnation, Instant::now(), only_if_kept);
+    match decision {
+        Launch::Start => {}
+        Launch::StillStarting => return Ok(()),
+        Launch::NeverListened => {
+            return Err(format!(
+                "{:?} was started and never listened on port {}, the port it was registered with; not starting another. Its output is in {} in the container",
+                spec.command,
+                spec.port,
+                spec.log()
+            ))
+        }
     }
     let env = crate::backend::container::credential::watcher_polling_env(cfg!(any(windows, target_os = "macos")), &[]);
     cm.start_dev_server(&spec.container, &spec.command, &spec.dir, &env, &spec.log())
         .await
         .map_err(|e| format!("couldn't start {:?}: {e}", spec.command))?;
-    started_recently(&spec.container, &spec.project, &incarnation, true);
+    started().insert(key, Started { at: Instant::now(), incarnation, listened: false });
     Ok(())
 }
 
@@ -252,6 +298,7 @@ pub async fn wait_listening(cm: &ContainerManager, spec: &Spec, wait: Duration) 
     let deadline = Instant::now() + wait;
     loop {
         if cm.port_listening(&spec.container, spec.port).await {
+            mark_listened(spec);
             return true;
         }
         if Instant::now() >= deadline {
@@ -366,6 +413,20 @@ mod tests {
     /// What a store holds for `container`, without the time each was last used.
     fn kept(store: &Store, container: &str) -> Vec<Spec> {
         store.for_container(container).into_iter().map(|s| Spec { seen: 0, ..s }).collect()
+    }
+
+    #[test]
+    fn a_start_that_never_listened_is_not_repeated_by_a_restore() {
+        let at = Instant::now();
+        let last = |listened| Started { at, incarnation: "c@1|4600".into(), listened };
+        let later = at + STARTUP_WAIT;
+        assert_eq!(launch(None, "c@1|4600", at, true), Launch::Start);
+        assert_eq!(launch(Some(&last(false)), "c@1|4600", at, true), Launch::StillStarting);
+        assert_eq!(launch(Some(&last(false)), "c@1|4600", later, true), Launch::NeverListened);
+        // It worked once and is gone, the agent registers it again, or the container or what it runs changed: started.
+        assert_eq!(launch(Some(&last(true)), "c@1|4600", later, true), Launch::Start);
+        assert_eq!(launch(Some(&last(false)), "c@1|4600", later, false), Launch::Start);
+        assert_eq!(launch(Some(&last(false)), "c@2|4600", later, true), Launch::Start);
     }
 
     #[test]

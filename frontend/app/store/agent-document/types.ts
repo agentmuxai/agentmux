@@ -10,7 +10,7 @@
  * and produces typed Events for audit. Pure function, no I/O.
  */
 
-import type { DocumentNode, ShellNode, ToolLogChunk, ToolResult } from "../../agent-model/types";
+import type { DocumentNode, ShellNode, ToolLogChunk, ToolNode, ToolResult } from "../../agent-model/types";
 
 type SessionPhase = "loading-history" | "active" | "ended";
 
@@ -75,6 +75,8 @@ export type AgentDocumentCommand =
      * them in memory just to drop them (`planUnload`, with nothing kept).
      */
     | { type: "HistoryLoaded"; nodes: DocumentNode[]; unloadResults?: boolean }
+    /** Calls read from lines above what is loaded, for the rows whose result was loaded without them. */
+    | { type: "ToolCallsFound"; calls: ToolNode[] }
     /**
      * Restore from a snapshot file (`output.state.json`). Semantically
      * identical to `HistoryLoaded` (prepend with id-dedup), with one

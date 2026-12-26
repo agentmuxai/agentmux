@@ -123,6 +123,24 @@ fn concurrent_appends_from_two_stores_on_one_database_lose_nothing() {
 }
 
 #[test]
+fn an_append_outlasts_a_write_lock_held_longer_than_the_busy_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    let store = Arc::new(fresh(&path));
+    store.make_file(ZONE, NAME, FileMeta::new(), FileOpts::default()).unwrap();
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let append = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || store.append_data(ZONE, NAME, b"late\n").map(|_| ()))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(6_000));
+    other.execute_batch("COMMIT").unwrap();
+    append.join().unwrap().unwrap();
+    assert_eq!(store.read_file(ZONE, NAME).unwrap().unwrap(), b"late\n");
+}
+
+#[test]
 fn concurrent_make_file_from_two_stores_reports_already_exists() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("filestore.db");

@@ -11,10 +11,20 @@ import { createDomainStore } from "@/app/store/domain-store";
 import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
-const store = createDomainStore<AgentDefinition[]>({
+/** What names need of an agent. */
+type AgentName = Pick<AgentDefinition, "id" | "slug" | "name">;
+
+/** The same agents under the same names, in whatever order. */
+const namesKey = (agents: AgentName[]) => agents.map((a) => JSON.stringify([a.id, a.slug, a.name])).sort().join();
+
+const store = createDomainStore<AgentName[]>({
     initial: [],
     events: ["AgentsChanged"],
-    load: () => RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 }),
+    load: async () =>
+        ((await RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 })) ?? []).map(({ id, slug, name }) => ({ id, slug, name })),
+    // An unchanged list stays the same list. A message's linked text loads it again when it is redrawn, so a list that
+    // counted as new each time would redraw and load for ever.
+    merge: (previous, next) => (namesKey(previous) === namesKey(next) ? previous : next),
 });
 
 /** In a component that shows an agent's name: the list of agents is loaded, and kept current while it is mounted. */
@@ -30,7 +40,7 @@ export function nameInAgents(agents: Pick<AgentDefinition, "id" | "slug" | "name
 }
 
 /** Every agent in the list, for what recognises a name in text. Reactive: it follows the list of agents. */
-export function agentRoster(): Pick<AgentDefinition, "id" | "slug" | "name">[] {
+export function agentRoster(): AgentName[] {
     return store.data();
 }
 

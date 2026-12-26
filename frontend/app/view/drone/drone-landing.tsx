@@ -45,8 +45,7 @@ type TemplateCard = { key: string; info: JobTemplateInfo | null };
 
 /** A new drone on the canvas with one empty Agent step to build from. */
 function startBlank(model: DroneViewModel): void {
-    model.newDrone();
-    model.addNode("agent", { x: 80, y: 80 });
+    model.newDrone(() => model.addNode("agent", { x: 80, y: 80 }));
 }
 
 /** What a "My drones" card says under its description: when it last ran and who made it. */

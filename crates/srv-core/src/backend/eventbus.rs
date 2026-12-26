@@ -221,6 +221,11 @@ impl EventBus {
         watches.remove(conn_id);
     }
 
+    /// Whether a WebSocket connection with this id is still registered for events.
+    pub fn is_ws_registered(&self, conn_id: &str) -> bool {
+        self.watches.lock().unwrap().contains_key(conn_id)
+    }
+
     /// Check if any connections exist for a given window/tab ID.
     #[allow(dead_code)]
     pub fn has_connections_for(&self, tab_id: &str) -> bool {
@@ -486,11 +491,13 @@ mod tests {
         let bus = EventBus::new();
         let _rx = bus.register_ws("conn-1", "tab-1");
         assert_eq!(bus.connection_count(), 1);
+        assert!(bus.is_ws_registered("conn-1"));
         assert!(bus.has_connections_for("tab-1"));
         assert!(!bus.has_connections_for("tab-2"));
 
         bus.unregister_ws("conn-1");
         assert_eq!(bus.connection_count(), 0);
+        assert!(!bus.is_ws_registered("conn-1"));
         assert!(!bus.has_connections_for("tab-1"));
     }
 

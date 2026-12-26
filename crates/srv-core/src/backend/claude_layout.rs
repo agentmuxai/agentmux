@@ -167,40 +167,57 @@ fn git_root(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 /// For a linked worktree, the main checkout that owns it; otherwise `root`
-/// (the CLI's `ke`/`Ht`). Anything that doesn't check out — a `.git` file
-/// that isn't `gitdir:`, a missing `commondir`, a worktree whose `gitdir`
-/// doesn't point back — leaves `root` as it is, as the CLI does. So does a
-/// repository a container agent can write (`written`).
+/// (the CLI's `ke`/`Ht`). Anything that doesn't check out ([`linked_worktree_git_dir`])
+/// leaves `root` as it is, as the CLI does.
 fn canonical_worktree_root(root: &std::path::Path, written: &dyn Fn(&std::path::Path) -> bool) -> std::path::PathBuf {
-    use std::path::{Path, PathBuf};
-    fn read_trimmed(p: &Path) -> Option<String> {
-        std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
-    }
-    let resolve = || -> Option<PathBuf> {
-        let git_file = read_trimmed(&root.join(".git"))?;
-        let git_dir = real_path(&root.join(git_file.strip_prefix("gitdir:")?.trim()));
-        if written(&git_dir) {
-            return None;
-        }
-        let common = real_path(&git_dir.join(read_trimmed(&git_dir.join("commondir"))?));
-        if written(&common) {
-            return None;
-        }
-        if git_dir.parent()? != common.join("worktrees") {
-            return None;
-        }
-        let back = real_path(&git_dir.join(read_trimmed(&git_dir.join("gitdir"))?));
-        if back != real_path(root).join(".git") {
-            return None;
-        }
+    let resolve = || -> Option<std::path::PathBuf> {
+        let common = linked_worktree_git_dir(root, written)?;
         if common.file_name()? != ".git" {
             // A bare repository's worktree: the repository itself, unless it
             // is somehow a checkout too.
             return (!common.join(".git").exists()).then_some(common);
         }
-        common.parent().map(Path::to_path_buf)
+        common.parent().map(std::path::Path::to_path_buf)
     };
     resolve().unwrap_or_else(|| root.to_path_buf())
+}
+
+/// The git folder of the repository that the linked worktree at `root` belongs to. `None` for anything that doesn't check
+/// out: a `.git` file that isn't `gitdir:`, a missing `commondir`, a worktree whose `gitdir` doesn't point back, a path
+/// that is not of this computer, or a repository a container agent can write (`written`).
+pub(crate) fn linked_worktree_git_dir(root: &std::path::Path, written: &dyn Fn(&std::path::Path) -> bool) -> Option<std::path::PathBuf> {
+    let git_dir = pointed_git_dir(root)?;
+    if written(&git_dir) {
+        return None;
+    }
+    let common = pointed(&git_dir, &read_trimmed(&git_dir.join("commondir"))?)?;
+    if written(&common) || git_dir.parent()? != common.join("worktrees") {
+        return None;
+    }
+    let back = pointed(&git_dir, &read_trimmed(&git_dir.join("gitdir"))?)?;
+    (back == real_path(root).join(".git")).then_some(common)
+}
+
+/// The folder the `.git` file in `root` names, resolved.
+pub(crate) fn pointed_git_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    pointed(root, read_trimmed(&root.join(".git"))?.strip_prefix("gitdir:")?)
+}
+
+fn read_trimmed(p: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
+}
+
+/// `pointer`, as git wrote it in a file of the folder `from`, resolved; `None` when it is no path of this computer.
+fn pointed(from: &std::path::Path, pointer: &str) -> Option<std::path::PathBuf> {
+    let pointer = pointer.trim();
+    names_a_local_path(pointer).then(|| real_path(&from.join(pointer)))
+}
+
+/// Whether `pointer` names a path of this computer: not a network share or a device (`\\server\…`, `\\?\…`, `\\.\…`,
+/// `\??\…`, with either slash). Decided from the text alone, so nothing is opened to find out.
+fn names_a_local_path(pointer: &str) -> bool {
+    let p = pointer.replace('/', "\\");
+    !p.is_empty() && !p.starts_with(r"\\") && !p.starts_with(r"\??\")
 }
 
 /// `p` with symlinks resolved, as the CLI's process would name it. On
@@ -433,6 +450,16 @@ pub(crate) mod tests {
             let link = base.path().join("link");
             std::os::unix::fs::symlink(&real, &link).unwrap();
             assert_eq!(memory_project_root(&link), real);
+        }
+    }
+
+    #[test]
+    fn only_a_path_of_this_computer_is_taken_from_a_git_file() {
+        for yes in ["/home/u/repo/.git", "../.git/modules/sub", r"C:\repo\.git", "C:/repo/.git/worktrees/wt", "../.."] {
+            assert!(names_a_local_path(yes), "{yes}");
+        }
+        for no in ["", r"\\server\share\x", "//server/share/x", r"\/server\share", r"\\?\UNC\server\share", r"\\?\C:\x", r"\\.\pipe\x", r"\??\C:\x"] {
+            assert!(!names_a_local_path(no), "{no}");
         }
     }
 

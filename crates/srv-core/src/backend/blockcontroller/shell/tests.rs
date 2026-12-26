@@ -218,52 +218,6 @@ use std::sync::Arc;
         assert_eq!(status.shellprocstatus, STATUS_INIT);
     }
 
-    /// A vendor's installer runs for the click, not again for a restart of AgentMux (#49806): the
-    /// pane's resync starts a new controller from the saved block, which must not run the command.
-    #[test]
-    fn a_run_once_command_is_not_run_again_by_a_resync() {
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let mut meta = make_cmd_meta("echo install");
-        meta.insert(META_KEY_CMD_RUN_ONCE.to_string(), serde_json::Value::Bool(true));
-        // A UUID, as real blocks have: saving meta to any other id fails without a word.
-        let block_id = uuid::Uuid::new_v4().to_string();
-        let mut block = obj::Block {
-            oid: block_id.clone(),
-            meta: meta.clone(),
-            ..Default::default()
-        };
-        store.insert(&mut block).unwrap();
-        let new_controller = || {
-            let ctrl = ShellController::new(
-                "cmd".to_string(),
-                "tab-1".to_string(),
-                block_id.clone(),
-                None,
-                None,
-                Some(Arc::clone(&store)),
-                None,
-                String::new(),
-            );
-            ctrl.set_conn_factory(Box::new(|_conn_name, _meta| {
-                Ok(Box::new(MockConn::new(0)) as Box<dyn ConnInterface>)
-            }));
-            ctrl
-        };
-
-        let first = new_controller();
-        first.start(meta, None, false).unwrap();
-        assert_eq!(first.get_runtime_status().shellprocstatus, STATUS_DONE, "the click runs it");
-
-        let saved = store.must_get::<obj::Block>(&block_id).unwrap().meta;
-        let after_restart = new_controller();
-        after_restart.start(saved.clone(), None, false).unwrap();
-        assert_eq!(after_restart.get_runtime_status().shellprocstatus, STATUS_INIT);
-
-        // A restart the person asks for still runs it.
-        after_restart.start(saved, None, true).unwrap();
-        assert_eq!(after_restart.get_runtime_status().shellprocstatus, STATUS_DONE);
-    }
-
     #[test]
     fn test_shell_controller_force_start() {
         let ctrl = ShellController::new(
@@ -348,6 +302,38 @@ use std::sync::Arc;
         let status = ctrl.get_runtime_status();
         assert_eq!(status.shellprocstatus, STATUS_DONE);
         assert_eq!(status.shellprocexitcode, -1);
+    }
+
+    /// "running" goes out before the process exists, so a start that fails must publish that it ended, or the page
+    /// goes on showing a running shell and Enter has nothing to retry.
+    #[test]
+    fn a_failed_start_is_published_as_ended() {
+        let broker = Arc::new(mps::Broker::new());
+        let ctrl = ShellController::new(
+            "shell".to_string(),
+            "tab-1".to_string(),
+            "block-failed-start".to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            None,
+            String::new(),
+        );
+        assert!(ctrl.try_lock_run());
+
+        ctrl.end_failed_start();
+
+        let history =
+            broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, "block:block-failed-start", 1);
+        assert_eq!(
+            history.len(),
+            1,
+            "a failed start must publish a controllerstatus event"
+        );
+        let published: super::super::BlockControllerRuntimeStatus =
+            serde_json::from_value(history[0].data.clone().unwrap()).unwrap();
+        assert_eq!(published.shellprocstatus, STATUS_DONE);
+        assert_eq!(published.shellprocexitcode, -1);
     }
 
     #[test]

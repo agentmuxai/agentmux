@@ -215,6 +215,12 @@ impl From<StoreError> for FleetError {
     }
 }
 
+/// The `updated_at` of a write made here over an entry stamped `previous` (0 for a new one): `now`, but always later than
+/// what it replaces, so an edit on a machine whose clock is behind the writer's still wins the next sync.
+pub fn local_stamp(previous: i64, now: i64) -> i64 {
+    now.max(previous.saturating_add(1))
+}
+
 /// Whether a write with `(incoming_at, incoming_hash)` replaces what is here.
 fn wins(incoming_at: i64, incoming_hash: &str, local_at: i64, local_hash: &str) -> bool {
     incoming_at > local_at || (incoming_at == local_at && incoming_hash > local_hash)

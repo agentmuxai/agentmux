@@ -102,13 +102,15 @@
         "crates/srv/src/server/app_api/fleet_forward.rs",
         "crates/srv/src/server/http_health.rs",
         "crates/srv/src/server/jekt_start.rs",
+        "crates/srv/src/server/job_actions.rs",
         "crates/srv/src/server/muxspect_conversations.rs",
         "crates/srv/src/server/muxspect_find.rs",
         "crates/srv/src/server/muxspect_handlers.rs",
         "crates/srv/src/server/reactive.rs",
         "crates/srv/src/server/reactive/channel_v2.rs",
         "crates/srv/src/server/reactive/forward_tiers.rs",
-        "crates/srv/src/server/reactive/registration_flags.rs"
+        "crates/srv/src/server/reactive/registration_flags.rs",
+        "crates/srv/src/server/work_done.rs"
       ],
       "scope": "host"
     },
@@ -448,6 +450,19 @@
       "lock": "Written whole through a temporary file and a rename, only when none exists; cleared only by signing out in the channel.",
       "users": [
         "crates/srv-core/src/muxbus/gateway.rs"
+      ],
+      "scope": "state"
+    },
+    {
+      "name": "container Claude logins",
+      "paths": [
+        "container-logins/"
+      ],
+      "why": "A container agent's own Claude sign-in, one folder per account, kept across versions so that an upgrade or a rollback does not sign the containers out (SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17 keeps it per channel).",
+      "gate": "No version to check: srv only makes the folders and mounts them; the files inside are the Claude CLI's own, and srv never opens them.",
+      "lock": "Claude Code's own refresh lock (.oauth_refresh.lock) in the account's folder. Srv writes no file there, so it makes and mounts the folder even while it has given the shared folder up.",
+      "users": [
+        "crates/srv-core/src/backend/container/own_login.rs"
       ],
       "scope": "state"
     }

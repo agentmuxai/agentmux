@@ -287,6 +287,18 @@ mod tests {
     }
 
     #[test]
+    fn the_confirmed_vertex_projects_read_back_as_a_list_or_as_one_name() {
+        use crate::backend::agy_vertex::spend::confirmed_for;
+        for (stored, projects) in [(r#"["p1","p2"]"#, ["p1", "p2"]), (r#""p1""#, ["p1", "p1"])] {
+            let read = read(&format!(r#"{{ "agy:vertex:owner_confirmed": true, "agy:vertex:confirmed_project": {stored} }}"#));
+            assert!(read.errors.is_empty(), "{stored}: {:?}", read.errors);
+            for project in projects {
+                assert!(confirmed_for(|key| read.settings.extra.get(key), project), "{stored}: {project}");
+            }
+        }
+    }
+
+    #[test]
     fn a_typed_string_list_given_the_wrong_type_is_reported_not_read_as_unset() {
         // These fields read a value that is not a list as "not set" instead of failing.
         for key in ["widget:pinned", "widget:hidden", "launcher:recent"] {

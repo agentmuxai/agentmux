@@ -18,6 +18,9 @@ const hub = vi.hoisted(() => ({
     checkCliAuth: vi.fn(),
     runProviderLogin: vi.fn(),
     persistAndLinkAccount: vi.fn(),
+    shellCommand: undefined as string | undefined,
+    signInInShell: vi.fn(),
+    accountToReconnect: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -30,6 +33,15 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("../../flows/run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
     persistAndLinkAccount: (...args: unknown[]) => hub.persistAndLinkAccount(...args),
+}));
+
+vi.mock("../../flows/shared-account-relogin", () => ({
+    accountToReconnect: (...args: unknown[]) => hub.accountToReconnect(...args),
+}));
+
+vi.mock("../../flows/shell-sign-in", () => ({
+    shellSignInCommand: () => hub.shellCommand,
+    signInInShell: (...args: unknown[]) => hub.signInInShell(...args),
 }));
 
 import { loginCommand } from "./login";
@@ -50,6 +62,8 @@ function makeCtx(): SlashCommandContext {
         documentNodes: () => [],
         log: vi.fn(),
         setAuthUrl: vi.fn(),
+        setAuthNotice: vi.fn(),
+        canRetry: () => false,
         notifyControllerHealthy: vi.fn(),
         clearAuthFailure: vi.fn(),
         forceControllerRefresh: vi.fn().mockResolvedValue(true),
@@ -77,6 +91,9 @@ beforeEach(() => {
         return "opened";
     });
     hub.persistAndLinkAccount.mockReset();
+    hub.accountToReconnect.mockReset().mockResolvedValue(undefined);
+    hub.shellCommand = undefined;
+    hub.signInInShell.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
     vi.clearAllMocks();
@@ -178,6 +195,25 @@ describe("/login preserves terminal-only providers", () => {
                 allowTerminalFallback: true,
             }),
         );
+    });
+
+    // Without the linked account the Sign in pane signs in outside the account's folder, or reads no starting sign-in, and the
+    // old sign-in file passes its check at once.
+    it.each([
+        ["a pane sign-in reconnects the linked account", true, "acct-linked"],
+        ["an in-app link sign-in is left as it was", false, undefined],
+    ])("%s", async (_name, terminalOnly, expected) => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        hub.accountToReconnect.mockResolvedValue("acct-linked");
+        const ctx = makeCtx();
+        ctx.provider = () => ({ ...claude, id: "agy", headlessLoginUrlUnsupported: terminalOnly }) as any;
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(hub.runProviderLogin.mock.calls[0][0].existingAccountId).toBe(expected);
     });
 });
 
@@ -426,5 +462,19 @@ describe("loginCommand — a container agent, which records no host CLI at launc
         expect(result).toMatchObject({ kind: "error" });
         expect((result as any).message).toMatch(/couldn't find the .* CLI to run the login: no npm/);
         expect(hub.runProviderLogin).not.toHaveBeenCalled();
+    });
+});
+
+describe("/login in a container agent that signs in from its Shell drawer", () => {
+    it("starts the sign-in in the drawer and never runs this computer's login", async () => {
+        hub.shellCommand = "claude auth login";
+        const ctx = makeCtx();
+
+        expect(await loginCommand.handler(ctx, "")).toEqual({ kind: "ok" });
+
+        expect(hub.signInInShell).toHaveBeenCalledWith("block-1", "claude auth login", ctx.setAuthNotice);
+        expect(hub.runProviderLogin).not.toHaveBeenCalled();
+        expect(hub.resolveCli).not.toHaveBeenCalled();
+        expect(ctx.beginRecoveryFlow).not.toHaveBeenCalled();
     });
 });

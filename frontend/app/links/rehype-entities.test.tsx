@@ -90,6 +90,7 @@ describe("agent names and task numbers in a message", () => {
 
     it("keep only the entity classes a message may carry", () => {
         const c = mount('<a class="entity-link rainbow" href="https://example.com/x">x</a>');
-        expect([...(c.querySelector("a") as HTMLElement).classList]).toEqual(["entity-link"]);
+        // The two `link-icon` classes are the Markdown link's own, added after the sanitizer.
+        expect([...(c.querySelector("a") as HTMLElement).classList]).toEqual(["entity-link", "link-icon", "link-icon--web"]);
     });
 });

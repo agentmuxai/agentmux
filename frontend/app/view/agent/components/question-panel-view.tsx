@@ -57,6 +57,9 @@ function QuestionHeader(props: QuestionViewProps): JSX.Element {
                     </span>
                 )}
             </Show>
+            <Show when={props.t.waits()}>
+                <span class="agent-question-panel-waits">{t("questionPanel.waitsForScroll")}</span>
+            </Show>
         </div>
     );
 }
@@ -137,7 +140,7 @@ function QuestionActions(props: QuestionViewProps): JSX.Element {
                 disabled={!a.allAnswered()}
                 onClick={() => a.submit()}
             >
-                {t("questionPanel.submit")}
+                {timeout.short() ? t("questionPanel.submitShort") : t("questionPanel.submit")}
             </Button>
         </div>
     );

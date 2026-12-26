@@ -12,6 +12,7 @@ import { createPairingState, type LegacyPeer, type Pairing, type PairingAction, 
 afterEach(cleanup);
 
 const ME = { install_id: "amx-me", person_id: "loc:1", name: "Sam" };
+const SEND_ERROR = "error sending request for url (http://10.0.0.5:29700/agentmux/lan/pairing/accept)";
 
 function session(over: Partial<PairSession> = {}): PairSession {
     return {
@@ -164,6 +165,22 @@ describe("the pairing section", () => {
         expect(line.textContent).toContain("The code was wrong three times");
     });
 
+    it("says the other computer couldn't be reached, not that the pairing did not match", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: `couldn't reach that machine: ${SEND_ERROR}` })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "Couldn't reach pats-laptop, so the pairing didn't finish. A firewall is the likely cause: allow AgentMux on port 29700 there."
+        );
+    });
+
+    it("says a firewall is the likely cause when the reason names no port", async () => {
+        machine({ sessions: [session({ phase: "failed", failed: "couldn't reach that machine: operation was canceled" })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "Couldn't reach pats-laptop, so the pairing didn't finish. A firewall is the likely cause: allow AgentMux through it there."
+        );
+    });
+
     it("counts who tried to reach this machine, naming the host where the network shows it", async () => {
         machine({ refusals: [{ install_id: "amx-pat", count: 3, last_at: Math.floor(Date.now() / 1000), reason: "not paired" }] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" }]);
         expect((await screen.findByTestId("lan-pair-refused")).textContent).toContain("pats-laptop tried to reach you (3 times)");
@@ -294,6 +311,38 @@ describe("a paired machine", () => {
     });
 });
 
+describe("a list that is read again", () => {
+    /** A panel whose every read answers new objects, as srv's does. */
+    function live(refuse?: string) {
+        const list: PairingList = { me: ME, sessions: [], pairings: [pairing()], refusals: [], legacy: [] };
+        const act = vi.fn(async (args: PairingAction) => {
+            if (args.action === "list") return structuredClone(list);
+            if (args.action === refuse) throw new Error("not now");
+            return {};
+        });
+        const state = createPairingState(act, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        return { list, state };
+    }
+
+    it("keeps an open panel and what is typed in it", async () => {
+        const { list, state } = live();
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.input(screen.getByLabelText("Your name for this computer"), { target: { value: "pat-2" } });
+        list.pairings = [pairing({ last_seen_at: Math.floor(Date.now() / 1000), host: "pats-new-laptop" })];
+        await state.refresh();
+        expect((screen.getByLabelText("Your name for this computer") as HTMLInputElement).value).toBe("pat-2");
+        expect(screen.getByTestId("lan-pair-row").textContent).toContain("pats-new-laptop");
+    });
+
+    it("says why an unpair was refused, in the row that asked", async () => {
+        live("unpair");
+        fireEvent.click(await screen.findByRole("button", { name: "Unpair" }));
+        fireEvent.click(screen.getAllByRole("button", { name: "Unpair" }).pop()!);
+        await waitFor(() => expect(screen.getByRole("group", { name: "Unpair Pat?" }).textContent).toContain("not now"));
+    });
+});
+
 describe("the first-start panel", () => {
     it("lists a machine trusted before pairing with its agents and the day its grace ends, and takes the person's word", async () => {
         const { calls } = machine({ legacy: [legacy()] });
@@ -337,5 +386,22 @@ describe("the first-start panel", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Name" }));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         expect((await screen.findByText("that machine is not paired with this one")).textContent).toBeTruthy();
+    });
+
+    it("says a button's call did not get through without the address it tried", async () => {
+        let reads = 0;
+        const act = vi.fn(async (args: PairingAction) => {
+            // The read after the refusal is held back: a new list rebuilds the row, which closes the panel saying it.
+            if (args.action === "list" && reads++ > 0) return new Promise<never>(() => {});
+            if (args.action === "list") return { me: ME, sessions: [], pairings: [pairing()], refusals: [], legacy: [] };
+            throw new Error(`couldn't reach that machine: ${SEND_ERROR}`);
+        });
+        const state = createPairingState(act, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect(
+            await screen.findByText("Couldn't reach the other computer. A firewall is the likely cause: allow AgentMux on port 29700 there.")
+        ).toBeInTheDocument();
     });
 });

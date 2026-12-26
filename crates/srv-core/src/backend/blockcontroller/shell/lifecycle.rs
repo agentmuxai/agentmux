@@ -420,7 +420,7 @@ impl Controller for ShellController {
 
         let conn_name = Self::get_conn_name(&block_meta);
 
-        let input_rx = self.mark_running(&conn_name, &block_meta);
+        let input_rx = self.mark_running(&conn_name);
 
         // The test-only mock connection factory: a synchronous connection, no PTY.
         if self.conn_factory.lock().unwrap().is_some() {

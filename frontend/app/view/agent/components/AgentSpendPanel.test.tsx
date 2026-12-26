@@ -6,6 +6,7 @@
  * dollars, no cap, or the default, each as one `agent.spend` call.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const spend = vi.fn();
@@ -62,6 +63,33 @@ describe("AgentSpendPanel", () => {
         fireEvent.click(button("Set cap"));
         await waitFor(() => expect(calls("set")).toHaveLength(1));
         expect(calls("set")[0][1]).toEqual({ blockid: "blk-1", agent: null, action: "set", cap_usd: 100 });
+    });
+
+    it("shows the chip's figure as it changes while open, not the one it loaded", async () => {
+        spend.mockResolvedValueOnce(answer());
+        const [now, setNow] = createSignal(0.6);
+        render(() => <AgentSpendPanel blockId="blk-1" agentName="AgentY" spentNow={now()} />);
+        const line = () => screen.getByTestId("agent-spend-line").textContent;
+        await waitFor(() => expect(line()).toContain("Used today: $0.6."));
+        setNow(3.6);
+        await waitFor(() => expect(line()).toContain("Used today: $3.6."));
+        expect(calls("get")).toHaveLength(1);
+    });
+
+    it.each(["claude", "dsh"])("says what a cap does for a %s agent, before and after saving", async (provider) => {
+        spend.mockResolvedValue(answer());
+        render(() => <AgentSpendPanel agentId="uid-x" agentName="AgentY" provider={provider} />);
+        await waitFor(() => expect(box().value).toBe("50"));
+        const panel = () => screen.getByTestId("agent-spend-panel").textContent;
+        fireEvent.click(button("Set cap"));
+        const saved = (await screen.findByTestId("agent-spend-saved")).textContent;
+        if (provider === "dsh") {
+            expect(panel()).toContain("AgentMux can't refuse the DeepSeek Harness's requests");
+            expect(saved).toBe("Saved. At the cap a running turn is interrupted, but new ones still run.");
+        } else {
+            expect(panel()).not.toContain("can't refuse");
+            expect(saved).toBe("Saved. The agent's next request sees it.");
+        }
     });
 
     it("says in one line each of the four ways a cap can stand", () => {

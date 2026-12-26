@@ -28,6 +28,7 @@ fn a_valid_seat_is_normalized_and_stamped() {
         also_leads: None,
         area: Some(" agent pane,\n identity ".into()),
         lane: Some(String::new()),
+        steward: None,
     };
     let got = check("a", &seat, &[]).unwrap();
     assert_eq!(
@@ -174,6 +175,7 @@ fn summary_in_names_the_lead() {
             lead: Some(SeatLead { id: "lead-1".into(), name: Some("Camper".into()) }),
             also_leads: None,
             area: Some("panes".into()),
+            steward: None,
         }
     );
     assert!(summary_in(&store, &defs, "lead-1").is_none());
@@ -234,7 +236,7 @@ fn pane(oid: &str, view: &str, agent_id: &str, seat: Option<serde_json::Value>) 
 
 #[test]
 fn only_agent_panes_whose_seat_changed_are_patched() {
-    let leader = SeatSummary { role: "leader".into(), qualifier: Some("product".into()), lead: None, also_leads: None, area: None };
+    let leader = SeatSummary { role: "leader".into(), qualifier: Some("product".into()), lead: None, also_leads: None, area: None, steward: None };
     let current = seat_meta(Some(&leader));
     let blocks = vec![
         // Up to date: left alone.
@@ -439,4 +441,29 @@ fn no_direct_reads_of_a_seats_lead() {
         }
     }
     assert!(offenders.is_empty(), "read a seat's lead through agent_seat::{{primary_lead_of, lead_relation, all_leads}}:\n{}", offenders.join("\n"));
+}
+
+#[test]
+fn the_seat_text_names_the_steward_only_while_nobody_holds_the_duty() {
+    let (store, _tmp) = store_with_registry();
+    agent(&store, "a-1", "Alder");
+    agent(&store, "a-2", "Birch");
+    let says = AgentSeat { role: "specialist".into(), area: Some("this computer's steward".into()), ..Default::default() };
+    let other = AgentSeat { role: "worker".into(), ..Default::default() };
+    store.agent_seat_set("a-1", Some(&says)).unwrap();
+    store.agent_seat_set("a-2", Some(&other)).unwrap();
+    let steward = |id: &str, seat: &AgentSeat| is_steward(steward_holder(&store, &store.agent_def_list().unwrap()).as_deref(), id, seat);
+    assert!(steward("a-1", &says) && !steward("a-2", &other), "nobody holds the duty: the text decides");
+
+    store.agent_steward_set("a-2", true).unwrap();
+    assert!(steward("a-2", &other) && !steward("a-1", &says), "one holds it: the text no longer counts");
+    let defs = store.agent_def_list().unwrap();
+    assert_eq!(summary_in(&store, &defs, "a-2").unwrap().steward, Some(true));
+    assert_eq!(summary_in(&store, &defs, "a-1").unwrap().steward, None);
+    assert_eq!(listed(&store, "a-2").steward, Some(true));
+
+    // A build that does not know the duty can clear a seat and leave the flag: no seat, no duty.
+    store.agent_seat_set("a-2", None).unwrap();
+    assert!(steward("a-1", &says));
+    assert_eq!(listed(&store, "a-2").steward, None);
 }

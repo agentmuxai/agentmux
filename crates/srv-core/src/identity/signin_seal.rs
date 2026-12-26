@@ -147,7 +147,13 @@ fn seal_path(store: &Store, provider: &str, account_id: &str, role: &str, path: 
         }
     }
     match store.sealed_signin_put(provider, account_id, role, &sealed) {
-        Ok(()) => Sealed::Stored,
+        Ok(()) => {
+            // The file goes away between runs; the account's id is made from the workspace it names.
+            if let Some(dir) = path.parent().filter(|_| provider == "codex") {
+                crate::identity::account_identity_files::keep_codex_workspace(dir, &text);
+            }
+            Sealed::Stored
+        }
         Err(e) => {
             tracing::warn!(target: "identity", provider, account_id, role, error = %e, "sign-in: could not store the sealed value; keeping the file");
             Sealed::Failed
@@ -219,6 +225,8 @@ fn mark_sealed(store: &Store, provider: &str, account_id: &str, role: &str, path
 
 /// Unseals a sealed sign-in into the account home for a run. Also migrates a
 /// plaintext file that has no record yet (seal, verify, then write it back).
+/// A file no run has open is newer than the record (a sign-in made just before
+/// this run): it is sealed first, so it is never written over with an older one.
 /// `Ok(false)` when there is nothing sealed and nothing to migrate.
 pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) -> Result<bool, String> {
     let _writing = crate::backend::vault::write_lock();
@@ -249,8 +257,11 @@ pub fn materialize(store: &Store, provider: &str, account_id: &str, dir: &Path) 
         .collect();
     let mut any = false;
     for f in FILES.iter().filter(|f| f.provider == provider) {
-        let Some(sealed) = store.sealed_signin_get(provider, account_id, f.role).map_err(|e| e.to_string())? else { continue };
         let path = dir.join(f.file);
+        if !already_materialized.contains(f.role) && read_text(&path).is_some() && matches!(seal_path(store, provider, account_id, f.role, &path), Sealed::Failed) {
+            return Err("a newer sign-in could not be sealed; kept the file".to_string());
+        }
+        let Some(sealed) = store.sealed_signin_get(provider, account_id, f.role).map_err(|e| e.to_string())? else { continue };
         if already_materialized.contains(f.role) && read_text(&path).is_some() {
             // Restart the release grace for this run: the row's timestamp is what keeps a reconcile tick from
             // deleting the file under a CLI that just started and is not yet reported RUNNING.

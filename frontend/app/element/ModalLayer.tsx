@@ -10,6 +10,7 @@
  * ESC is blocked while a submit RPC is in-flight (`safeClose` guard).
  */
 
+import clsx from "clsx";
 import { createMemo, createSignal, Show, type Component, type JSX } from "solid-js";
 
 import { focusManager } from "@/app/store/focusManager";
@@ -135,7 +136,7 @@ export const ModalLayer: Component<ModalLayerProps> = (props) => {
                     layout. Phase 2 of MODAL_COMPACT_VARIANT_
                     ARCHITECTURE_2026_05_26. */}
                 <div
-                    class={props.fill ? "modal-layer-mount modal-layer-mount--fill" : "modal-layer-mount"}
+                    class={clsx("modal-layer-mount", props.fill && "modal-layer-mount--fill", props.coversPart && "modal-layer-mount--part")}
                     ref={setMountEl} style={props.style}
                 >
                     {props.children}

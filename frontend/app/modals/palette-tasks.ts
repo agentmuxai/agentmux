@@ -81,7 +81,7 @@ export function usePaletteTasks(): () => CommandEntry[] {
         watching = true;
         // For the life of the window, like the agents' watcher: the palette is kept mounted, and the
         // follower itself reads nothing while nobody follows — it starts at once here.
-        followBoard({ onBoard: (board) => setSnapshot(board) });
+        followBoard({ onBoard: (board) => setSnapshot(board), index: true });
     });
     return createMemo(() => taskEntries(snapshot()));
 }

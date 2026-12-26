@@ -1,15 +1,15 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** The Move in routes, called with the panel's auth headers. */
+/** The Move in routes, called with the window's credential: srv takes them from the window only. */
 
-import { authHeaders } from "@/app/store/auth-headers";
+import { fetchService } from "@/app/store/window-credential";
 import { getWebServerEndpoint } from "@/util/endpoints";
 
 export async function post<T>(route: string, body: unknown): Promise<T> {
-    const res = await fetch(`${getWebServerEndpoint()}${route}`, {
+    const res = await fetchService(`${getWebServerEndpoint()}${route}`, {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
     const json = await res.json().catch(() => null);

@@ -379,7 +379,7 @@ export class PanelUi {
             `async (planId) => {
                 const headers = { "Content-Type": "application/json" };
                 const api = window.api || {};
-                const key = api.getAuthKey && api.getAuthKey();
+                const key = (api.getWindowKey && (await api.getWindowKey())) || (api.getAuthKey && api.getAuthKey());
                 const session = api.getSessionToken && api.getSessionToken();
                 if (key) headers["X-AuthKey"] = key;
                 if (session) headers["X-AM-Session"] = session;

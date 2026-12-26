@@ -82,7 +82,7 @@ pub(super) fn not_just_told(told: &mut HashMap<String, i64>, failed: Vec<Failed>
 
 /// What was done for one pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Told {
+pub(super) enum Told {
     /// The note started a turn.
     Turn,
     /// The pane is not running; the note waits for its next turn.
@@ -94,7 +94,18 @@ enum Told {
 }
 
 /// Tell one pane. Blocking: starting a turn can wait for a process.
-fn tell(block_id: &str, text: &str) -> Told {
+pub(super) fn tell(block_id: &str, text: &str) -> Told {
+    tell_with(super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref()), block_id, text)
+}
+
+/// [`tell`], reading the pane's record from `store`: a stop from before a restart is only there.
+pub(super) fn tell_with(store: Option<&crate::backend::storage::store::Store>, block_id: &str, text: &str) -> Told {
+    let recorded_stopped = || store.and_then(|s| s.get::<crate::backend::obj::Block>(block_id).ok().flatten()).is_some_and(|b| super::merge::stopped(&b));
+    // An agent stopped on purpose is not started to be told it is signed in: its controller can still be registered.
+    if crate::server::app_api::agent_attach::stopped_this_run(block_id) || recorded_stopped() {
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, NOTE_KEY, text);
+        return Told::Held;
+    }
     let Some(status) = crate::backend::blockcontroller::get_block_controller_status(block_id) else {
         crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, NOTE_KEY, text);
         return Told::Held;
