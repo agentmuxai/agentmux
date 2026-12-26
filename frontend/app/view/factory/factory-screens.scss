@@ -163,9 +163,39 @@
     }
 }
 
-.factory-when__add {
+.factory-when {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-start;
     gap: var(--space-2);
+
+    .factory-rows {
+        align-self: stretch;
+        margin: 0;
+    }
+
+    &__trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-1);
+        margin-inline-start: var(--space-3);
+        color: var(--secondary-text-color);
+    }
+
+    &__form {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        width: min(40rem, 100%);
+        padding: var(--space-2);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        box-sizing: border-box;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
 }

@@ -313,7 +313,7 @@ const numField = (props: FormProps, key: keyof TriggerForm, label: string) => (
 );
 
 /** When it runs: the kind, and the fields that kind reads. `off`: the trigger being edited will not start by itself. */
-function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
+export function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
     const kinds = (): SelectOption[] => [
         { value: "cron", label: t("drone.when.kindCron") },
         { value: "every", label: t("drone.when.kindEvery") },

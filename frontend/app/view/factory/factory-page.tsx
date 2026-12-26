@@ -14,21 +14,19 @@ import {
     drafts,
     EXAMPLE_AGENTS,
     EXAMPLE_RUNS,
-    ensureDraft,
     gateDraft,
     saveDraft,
     setGate,
     setShowRuns,
     setStep,
-    setTriggers,
     showRuns,
     stepDraft,
-    TRIGGER_KINDS,
     type GateWho,
 } from "./factory-example";
 import { factoryGateName, FactoryFlowLine, factorySteps, factoryStepWords, type FactoryFlowStep } from "./factory-flow";
 import type { FactoryGate, FactoryNode } from "./factory-graph";
 import { FactoryLedgerList, type FactoryLedgerData } from "./factory-templates";
+import { WhenToRun } from "./factory-when";
 
 import "./factory-screens.scss";
 
@@ -114,45 +112,6 @@ function Editor(props: {
                 }}
             </Show>
         </aside>
-    );
-}
-
-function WhenToRun(props: { board: string }) {
-    ensureDraft(props.board);
-    const [kind, setKind] = createSignal(TRIGGER_KINDS[1].value);
-    const list = () => drafts[props.board]?.triggers ?? [];
-    const add = () => {
-        const words = TRIGGER_KINDS.find((k) => k.value === kind())?.label ?? kind();
-        setTriggers(props.board, [...list(), { id: Date.now(), words, on: true }]);
-    };
-    return (
-        <section class="factory-when" aria-label="When to run">
-            <ExampleMark />
-            <p class="factory-editor__hint">Work also starts whenever you press Run, or a task is added to the factory's board.</p>
-            <ul class="factory-rows">
-                <For each={list()}>
-                    {(trigger) => (
-                        <li class="factory-rows__row">
-                            <Switch
-                                checked={trigger.on}
-                                onChange={(on) => setTriggers(props.board, list().map((x) => (x.id === trigger.id ? { ...x, on } : x)))}
-                                ariaLabel={trigger.words}
-                            />
-                            <span class="factory-rows__main">{trigger.words}</span>
-                            <Button density="compact" tone="quiet" onClick={() => setTriggers(props.board, list().filter((x) => x.id !== trigger.id))}>
-                                Remove
-                            </Button>
-                        </li>
-                    )}
-                </For>
-            </ul>
-            <div class="factory-when__add">
-                <Select value={kind()} options={TRIGGER_KINDS} onChange={setKind} ariaLabel="What starts it" />
-                <Button density="compact" icon="plus" onClick={add}>
-                    Add
-                </Button>
-            </div>
-        </section>
     );
 }
 
@@ -273,7 +232,7 @@ export function FactoryPage(props: {
                 </div>
             </Show>
             <Show when={shownTab() === "when"}>
-                <WhenToRun board={slug()} />
+                <WhenToRun board={props.board} />
             </Show>
             <Show when={shownTab() === "history"}>
                 <FactoryLedgerList data={props.ledger} onUndo={props.onUndo} undoError={props.undoError} />

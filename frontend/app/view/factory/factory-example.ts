@@ -22,19 +22,6 @@ export interface StepDraft {
     atOnce: number;
 }
 
-export interface Trigger {
-    id: number;
-    words: string;
-    on: boolean;
-}
-
-export const TRIGGER_KINDS = [
-    { value: "daily", label: "Every weekday at 9:00" },
-    { value: "pr", label: "When a pull request is opened" },
-    { value: "label", label: "When a task is labelled “ready”" },
-    { value: "hook", label: "When a web address is called" },
-];
-
 export const EXAMPLE_RUNS = [
     { what: "Add a dark mode switch", where: "Review", state: "Waiting for you", when: "12 minutes ago" },
     { what: "Fix the sign-in loop", where: "Build", state: "Moss is working", when: "1 hour ago" },
@@ -45,7 +32,6 @@ export const EXAMPLE_RUNS = [
 export interface FactoryDraft {
     gates: Record<string, GateDraft>;
     steps: Record<string, StepDraft>;
-    triggers: Trigger[];
     dirty: boolean;
 }
 
@@ -53,7 +39,7 @@ const [drafts, setDrafts] = createStore<Record<string, FactoryDraft>>({});
 export { drafts };
 
 export function ensureDraft(board: string): void {
-    if (!drafts[board]) setDrafts(board, { gates: {}, steps: {}, triggers: [{ id: 1, words: "Every weekday at 9:00", on: true }], dirty: false });
+    if (!drafts[board]) setDrafts(board, { gates: {}, steps: {}, dirty: false });
 }
 
 export function gateDraft(board: string, gate: string, who: string): GateDraft {
@@ -75,12 +61,6 @@ export function setGate(board: string, gate: string, next: GateDraft): void {
 export function setStep(board: string, step: string, next: StepDraft): void {
     ensureDraft(board);
     setDrafts(board, "steps", step, next);
-    setDrafts(board, "dirty", true);
-}
-
-export function setTriggers(board: string, next: Trigger[]): void {
-    ensureDraft(board);
-    setDrafts(board, "triggers", next);
     setDrafts(board, "dirty", true);
 }
 
