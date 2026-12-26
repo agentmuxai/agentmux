@@ -66,7 +66,7 @@ function open() {
         flows: () => [],
         cloudUnavailable: () => false,
     } as unknown as AtlasData;
-    const ctx = { meta: () => ({}), setMeta: async () => {} } as unknown as PaneTabHostContext;
+    const ctx = { meta: () => ({}), setMeta: async () => {}, visibility: () => "active" } as unknown as PaneTabHostContext;
     const { container, getByTestId, getByRole } = render(() => <AtlasView data={data} ctx={ctx} />);
     const viewport = getByTestId("atlas-viewport");
     const world = container.querySelector<HTMLElement>(".atlas-pan")!;

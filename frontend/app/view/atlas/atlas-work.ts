@@ -4,8 +4,8 @@
 /**
  * What an agent's card and node say about its work (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3): the repository
  * and branch its clone is on, from srv's work facts, and its Kanban tasks (those it holds, then those waiting for it)
- * with their pull requests. All are this instance's: an agent of another instance has none. This file is pure;
- * `atlas-work-store.ts` fetches.
+ * with their pull requests. All are this instance's; the tasks of an agent on another computer come from that computer
+ * (`atlas-peer-tasks.ts`). This file is pure; `atlas-work-store.ts` fetches.
  */
 
 import { backlogOrder, columnOf, prLabel, type ColumnId } from "../kanban/kanban-columns";
@@ -28,6 +28,8 @@ export interface AtlasTask {
     column: ColumnId;
     /** The agent holds it (working, asking, in review); false for one that waits for the agent to take it. */
     held: boolean;
+    /** It is on another computer's board: its number names nothing here, or another task, so it is never a link. */
+    elsewhere?: boolean;
 }
 
 /** Who an agent is to the board: a task names it by its uid or by its id (the slug), and a holder by its pane. */

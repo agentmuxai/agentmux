@@ -107,6 +107,7 @@ Version 1. "Local rule" means: whatever the same call does on the agent's own ma
 | `agents.stop` | Stop an agent there | the 15 s keep-running window, as locally | P3 |
 | `agents.set_seat`, `agents.env_get`, `agents.env_set` | As locally | no | P3 |
 | `tasks.enqueue`, `tasks.list` | File a task on that machine's board for one of its agents; read its board | no | P3 |
+| `tasks.by_agent` | The first tasks of each of its agents, in a few words, for the Atlas map (SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3) | no | after P3 |
 | `memory.global.put`, `memory.global.remove`, `memory.global.list` | Global Memory on that machine (and the fleet sync of 4.6 uses these) | no | P4 |
 | `skills.import`, `skills.bind` | As locally | no | P4 |
 | `app.version`, `app.health` | Version, build, channel, uptime, MuxBus per channel, LAN peers, disk free, last errors (the upgrade spec's health report, on demand) | no | P1 |

@@ -20,6 +20,16 @@ vi.mock("@/app/store/agent-runtime-live", () => ({
 vi.mock("@/app/store/contextmenu", () => ({ ContextMenuModel: { showContextMenu: vi.fn() } }));
 // What an open card reads from srv and the Kanban (atlas-work-store.test.ts): here, which pane it is asked about.
 const workFor = vi.hoisted(() => ({ asked: [] as (string | null)[], board: [] as unknown[] }));
+// What the other computers say of their agents' tasks (atlas-peer-tasks.test.ts), and whether the map asks for it.
+const others = vi.hoisted(() => ({ said: null as unknown, looking: (): boolean => false }));
+vi.mock("./atlas-peer-tasks", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    usePeerTasks: (looking: () => boolean) => {
+        others.looking = looking;
+        const said = () => (looking() ? (others.said as never) : null);
+        return { tasks: () => readPeerTasks(said()), unread: () => readUnread(said()) };
+    },
+}));
 vi.mock("./atlas-work-store", () => ({
     useAtlasTasks: () => () => workFor.board,
     useAtlasWork: (agent: () => { blockId: string | null } | null) => () => {
@@ -53,6 +63,7 @@ import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasMachine }
 import type { AtlasFlow } from "./atlas-flow";
 import { GAP_X, GAP_Y, fitMap, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
+import { readPeerTasks, readUnread } from "./atlas-peer-tasks";
 import { AtlasView } from "./atlas-view";
 
 afterEach(cleanup);
@@ -159,7 +170,8 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
         flows: () => flows,
         cloudUnavailable: () => !!extras.cloudUnavailable,
     };
-    const ctx = { meta: m, setMeta } as unknown as PaneTabHostContext;
+    const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
+    const ctx = { meta: m, setMeta, visibility } as unknown as PaneTabHostContext;
     const utils = render(() => <AtlasView data={data} ctx={ctx} />);
     /** A drag over the map from one pane point to another (the test pane's map starts 16 px in, at life size). */
     const drag = (from: [number, number], to: [number, number], init: Record<string, unknown> = {}) => {
@@ -173,7 +185,7 @@ function rig(agents: AtlasAgent[], meta: Record<string, unknown> = {}, flows: At
         const p = fitMap(buildAtlasGraph(machines, agents, extras), "machine", { w: 0, h: 0 }).layout.nodes.get(key)!;
         return [p.x + 16, p.y + 16];
     };
-    return { ...utils, setMeta, model, drag, at, setAgents: setLive };
+    return { ...utils, setMeta, model, drag, at, setAgents: setLive, setVisibility };
 }
 
 describe("AtlasView", () => {
@@ -903,6 +915,56 @@ describe("the tasks on the nodes", () => {
         workFor.board = [held(5, "b-cy"), waiting(6, "cy")];
         const { getAllByTestId } = rig([agent("Cy", "lab", { blockId: "b-cy" })]);
         expect(getAllByTestId("atlas-node")[0].querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+    });
+
+    it("lists the tasks of an agent on another computer as that computer says them, as text: the number may be another task's here", () => {
+        workFor.board = [held(5, "b-ann")];
+        others.said = {
+            machines: {
+                lab: [
+                    {
+                        agent: "cy",
+                        total: 8,
+                        tasks: [5, 6, 7, 8].map((num) => ({ num, title: `Theirs ${num}`, column: "progress", held: num < 7, ...(num === 5 && { pr_url: "https://github.com/o/r/pull/71" }) })),
+                    },
+                ],
+            },
+        };
+        const { getAllByTestId, getByTestId, getByText, setVisibility } = rig([agent("Ann", "local", { blockId: "b-ann" }), agent("Cy", "lab")]);
+        const cy = () => getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        const lines = [...cy().querySelectorAll("[data-testid=atlas-node-task]")];
+        expect(lines.map((l) => l.querySelector(".atlas-node__task")!.textContent)).toEqual(["#5 Theirs 5", "#6 Theirs 6", "#7 Theirs 7"]);
+        expect(cy().querySelector("[data-testid=atlas-node-more]")!.textContent).toBe("+5 more");
+        expect(cy().style.height).toBe(`${nodeHeight(4)}px`);
+        // Its pull request opens; the task itself opens no task of this board, only the node's card.
+        fireEvent.click(getByText("#71"));
+        expect(opened.links).toEqual(["https://github.com/o/r/pull/71"]);
+        expect(lines[0].querySelector("button.atlas-node__task")).toBeNull();
+        fireEvent.click(lines[0].querySelector(".atlas-node__task")!);
+        expect(opened.tasks).toEqual([]);
+        expect(getByTestId("atlas-card-tasks").querySelectorAll(".atlas-card__task")).toHaveLength(4);
+        expect(getByTestId("atlas-card-more-tasks").textContent).toBe("+4 more");
+        // Off the screen the other computers are not asked, and what they said is gone.
+        setVisibility("dormant");
+        expect(others.looking()).toBe(false);
+        expect(cy().querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        others.said = null;
+    });
+
+    it("says on the map and on the agent's card why another computer's tasks are not shown", () => {
+        others.said = { machines: {}, unread: { lab: "no_answer" } };
+        const { getAllByTestId, getByTestId } = rig([agent("Ann", "local"), agent("Cy", "lab")]);
+        expect(getByTestId("atlas-legend").textContent).toContain("tasks not shown: it isn't answering");
+        const cy = getAllByTestId("atlas-node").find((n) => n.getAttribute("aria-label")!.startsWith("Cy"))!;
+        expect(cy.querySelector("[data-testid=atlas-node-tasks]")).toBeNull();
+        fireEvent.click(cy);
+        expect(getByTestId("atlas-card").textContent).toContain("tasks not shown: it isn't answering");
+        others.said = null;
+    });
+
+    it("asks no other computer when the map shows no agent of one", () => {
+        rig([agent("Ann", "local")]);
+        expect(others.looking()).toBe(false);
     });
 
     it("says only a state and a name in a pane too small for more, and all of it once the person zooms in", () => {

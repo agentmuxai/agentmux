@@ -1925,11 +1925,7 @@ impl LanDiscoveryController {
     /// Read the current peer list. Returns empty when the daemon is not
     /// running (discovery disabled or start failed).
     pub fn get_instances(&self) -> Vec<LanInstance> {
-        self.slot
-            .read()
-            .as_ref()
-            .map(|d| d.get_instances())
-            .unwrap_or_default()
+        one_per_instance(self.get_all_instances())
     }
 }
 

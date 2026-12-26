@@ -397,6 +397,26 @@ pub fn lan_hosts(
         .collect()
 }
 
+/// The LAN instances the Swarm draws, each with the key of its section there (`remoteSections` in `swarm-remote.ts`: the host's
+/// id and the channel's label), for a reader that asks the instances for more about their agents.
+pub fn lan_sections(peers: &[LanInstance], own_addrs: &HashSet<IpAddr>) -> Vec<(String, LanInstance)> {
+    let mut out = Vec::new();
+    for host in lan_hosts(peers, own_addrs, &[], 0) {
+        for channel in host.channels {
+            let Some(route) = channel.route else { continue };
+            // An instance can be listed twice (mDNS and UDP before they merge): the fresher record, as the section shows.
+            let peer = peers
+                .iter()
+                .filter(|p| super::lan::discovery::peer_base_url(&p.address, p.port) == route.url)
+                .max_by_key(|p| p.last_seen.max(p.last_polled_ok));
+            if let Some(peer) = peer {
+                out.push((format!("{}/{}", host.host_id, channel.channel), peer.clone()));
+            }
+        }
+    }
+    out
+}
+
 /// Marks the instances of one LAN host (at `address`, named `display`) that are a computer this one paired with. A
 /// pairing is one instance's viewer: the paired computer at that address with that name and channel is that channel's
 /// instance, not the others on the host. A pairing from before its channel was kept is the host's only instance, when
@@ -927,6 +947,33 @@ mod tests {
             NOW,
         );
         assert!(two[0].channels.iter().all(|c| c.paired_computer.is_none()));
+    }
+
+    /// What is asked of an instance is shown at its own section: the keys are the sections', told apart as they are.
+    #[test]
+    fn each_lan_section_is_the_instance_it_shows() {
+        let mut twice = peer("alpha", "stable", "10.0.0.1", 29700, &["Ann"], 50);
+        twice.install_id = "older-record".into();
+        let mut peers = vec![
+            twice,
+            peer("alpha", "stable", "10.0.0.1", 29700, &["Ann"], 5),
+            peer("alpha", "stable", "10.0.0.1", 29702, &["Ben"], 5),
+            peer("alpha", "dev", "10.0.0.2", 29700, &["Cy"], 5),
+            peer("beta", "dev", "10.0.0.3", 29702, &["Dot"], 5),
+        ];
+        for (at, p) in peers.iter_mut().enumerate().skip(1) {
+            p.install_id = format!("install-{at}");
+        }
+        let own: HashSet<IpAddr> = ["10.0.0.3".parse().unwrap()].into_iter().collect();
+        let shown: Vec<(String, String)> = lan_hosts(&peers, &own, &[], NOW)
+            .iter()
+            .flat_map(|h| h.channels.iter().map(move |c| (format!("{}/{}", h.host_id, c.channel), c.agents[0].name.clone())))
+            .collect();
+        let sections = lan_sections(&peers, &own);
+        let asked: Vec<(String, String)> = sections.iter().map(|(key, p)| (key.clone(), p.agents[0].clone())).collect();
+        assert_eq!(asked, shown);
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert!(sections.iter().all(|(_, p)| p.install_id != "older-record"), "the fresher record of an instance listed twice");
     }
 
     #[test]

@@ -3,7 +3,8 @@
 
 /**
  * What a node says of its agent's tasks (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.3): a line each under the name and
- * state, the task as a link to its card on the Kanban and its pull request as a second one; or, where the map is too
+ * state, the task as a link to its card on the Kanban (plain text for one on another computer's board, which has no card
+ * here) and its pull request as a second one; or, where the map is too
  * small to read them, how many there are. A click on a link is the link's: it neither opens the node's card nor
  * starts a drag (a press on a node is not on the map's background, atlas-pan-zoom.ts `NOT_BACKGROUND`).
  */
@@ -46,18 +47,27 @@ function TaskLine(props: { task: AtlasTask }): JSX.Element {
             style={{ "--atlas-task-stage": stageVar(task()) }}
         >
             <span class="atlas-node__task-mark" aria-hidden="true" />
-            <Button
-                variant="link"
-                opens
-                class="atlas-node__task"
-                {...tip(`#${task().num} ${task().title}`)}
-                onClick={(e) => {
-                    e.stopPropagation();
-                    sayIfNotOpened(`agentmux://task/${task().num}`, openTaskLink(task().num));
-                }}
+            <Show
+                when={!task().elsewhere}
+                fallback={
+                    <span class="atlas-node__task" {...tip(`#${task().num} ${task().title}`)}>
+                        #{task().num} {task().title}
+                    </span>
+                }
             >
-                #{task().num} {task().title}
-            </Button>
+                <Button
+                    variant="link"
+                    opens
+                    class="atlas-node__task"
+                    {...tip(`#${task().num} ${task().title}`)}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        sayIfNotOpened(`agentmux://task/${task().num}`, openTaskLink(task().num));
+                    }}
+                >
+                    #{task().num} {task().title}
+                </Button>
+            </Show>
             <Show when={task().pr}>
                 {(pr) => (
                     <Button

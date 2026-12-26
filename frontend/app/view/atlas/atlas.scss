@@ -65,7 +65,7 @@
 
 .atlas-legend__host {
     display: inline-flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--space-1);
     min-width: 0;
 }
@@ -75,6 +75,8 @@
     box-sizing: border-box;
     width: 18px;
     height: 10px;
+    // In the middle of the first line of the words beside it.
+    margin-top: calc((1lh - 10px) / 2);
     border: 2px var(--atlas-host-line, solid) var(--atlas-host, var(--secondary-text-color));
     border-radius: var(--radius-sm);
 }
@@ -89,11 +91,12 @@
     font-weight: 600;
 }
 
+// Wraps in a narrow pane: why a computer's tasks aren't shown is at its end, and is read whole. It gives all the room there is
+// to give before the name does (a share of a pixel would already break a name at its hyphen).
 .atlas-legend__detail {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    flex-shrink: 100000;
+    min-width: 8em;
+    overflow-wrap: anywhere;
 }
 
 .atlas-bar {
@@ -693,6 +696,20 @@
     flex: 1 1 auto;
     overflow: hidden;
     text-align: left;
+    text-overflow: ellipsis;
+}
+
+// A task on another computer's board: text, in the colour and the box of the link (the kit button has a line of 1 px), and cut
+// to the line as the link is.
+span.atlas-node__task {
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    min-width: 0;
+    height: 14px;
+    border: 1px solid transparent;
+    color: var(--secondary-text-color);
+    font-weight: var(--ui-font-weight);
+    overflow: hidden;
     text-overflow: ellipsis;
 }
 

@@ -152,6 +152,7 @@ pub const REMOTE_READS: &[&str] = &[
     "google.status",
     "identity.accounts",
     "memory.global.list",
+    "tasks.by_agent",
     "tasks.list",
     "zoom.check",
     "zoom.get",

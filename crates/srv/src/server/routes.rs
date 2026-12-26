@@ -716,6 +716,9 @@ declared_routes! {
     GET "/api/v1/containers" => containers_handler::handle_containers;
     // The recent task filings and hand-overs on the boards the caller sees, names and numbers only (`backend::task_flow`). Read-only.
     GET "/api/v1/task-flow" => task_flow_handler::handle_task_flow;
+    // The tasks of the agents on the person's other computers, numbers, titles and columns only, for the Atlas map while it is
+    // open (`remote_ops::peer_tasks`). The app's own windows only. Read-only.
+    GET "/api/v1/peer-tasks" => super::remote_ops::peer_tasks::handle;
     // The recent reviews, check results and merges of agents' PRs, ids, states and times only, for the Atlas map's review bot and
     // CI nodes on open (`backend::pr_flow`). Read-only.
     GET "/api/v1/pr-flow" => pr_flow_handler::handle_pr_flow;

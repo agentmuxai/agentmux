@@ -30,7 +30,7 @@ use super::factory_gates;
 use super::AppState;
 
 /// The stage sources, in flow order: the columns a board's stage set takes from.
-pub(super) const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
+pub(crate) const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
 
 /// Tasks counted per board, mirroring `kanban.list`'s population: the pane follows the board with
 /// `board: "all"`, whose limit is this per board times the board count (clamped), and filters locally —
@@ -69,7 +69,7 @@ fn claimed_needs_holder(holder: Option<&str>) -> bool {
 }
 
 /// The column a task belongs in: the port of the frontend's `columnOf`.
-pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
+pub(crate) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
         work_state::OPEN | work_state::HELD => {
             if is_specd(t) {
@@ -234,7 +234,7 @@ pub(crate) fn graph_of(store: &crate::backend::storage::store::Store, board: &Bo
 }
 
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
-pub(super) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
+pub(crate) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
     Some(agent_state::current_state(mstore, &reg.block_id).map_or("gone", |s| s.as_str()))
 }
