@@ -163,23 +163,44 @@ fn fresh_nonce() -> String {
 /// sign is a `failed` result, so every caller gets one shape back. The srv-side door for
 /// operations that other features make: the fleet Global Memory sync (`fleet_sync`) is the first.
 pub(crate) async fn call(state: &AppState, slug: &str, host: &str, op: &str, params: Value, reason: &str) -> RemoteOpResult {
-    let uid = match crate::backend::agent_resolve::resolve_agent_id(&state.mstore, slug) {
-        Ok(uid) => uid,
-        Err(e) => return RemoteOpResult::failed(&format!("no agent {slug:?} here: {e}")),
-    };
-    call_as(state, slug, &uid, host, op, params, reason).await
+    call_if_sent(state, slug, host, op, params, reason).await.unwrap_or_else(|unsent| *unsent)
 }
 
-async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, params: Value, reason: &str) -> RemoteOpResult {
+/// A request that never left this machine, with the result its caller gets.
+type Unsent = Box<RemoteOpResult>;
+
+fn unsent(result: RemoteOpResult) -> Result<RemoteOpResult, Unsent> {
+    Err(Box::new(result))
+}
+
+/// [`call`], for a caller that says something of the other machine: `Err` is a request that was not sent, so the reason in it is
+/// this machine's own and nothing the other one did.
+pub(super) async fn call_if_sent(state: &AppState, slug: &str, host: &str, op: &str, params: Value, reason: &str) -> Result<RemoteOpResult, Unsent> {
+    match crate::backend::agent_resolve::resolve_agent_id(&state.mstore, slug) {
+        Ok(uid) => send_as(state, slug, &uid, host, Ask { op, params, reason, by_agent: false }).await,
+        Err(e) => unsent(RemoteOpResult::failed(&format!("no agent {slug:?} here: {e}"))),
+    }
+}
+
+/// What is asked of the other machine, and whether an agent asks it itself (or a feature of this machine, in an agent's name).
+struct Ask<'a> {
+    op: &'a str,
+    params: Value,
+    reason: &'a str,
+    by_agent: bool,
+}
+
+async fn send_as(state: &AppState, slug: &str, uid: &str, host: &str, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+    let Ask { op, params, reason, by_agent } = ask;
     if !enabled(state) {
-        return RemoteOpResult::refused("remote_ops_off");
+        return unsent(RemoteOpResult::refused("remote_ops_off"));
     }
     let peer = match resolve_peer(&state.lan_discovery.get_instances(), host) {
         Ok(p) => p,
-        Err(e) => return RemoteOpResult::failed(&e),
+        Err(e) => return unsent(RemoteOpResult::failed(&e)),
     };
     let Some(key) = state.mstore.agent_lan_key_ensure(slug).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
-        return RemoteOpResult::failed("this agent has no LAN key to sign with");
+        return unsent(RemoteOpResult::failed("this agent has no LAN key to sign with"));
     };
     let instance_id = state
         .mstore
@@ -202,9 +223,11 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     let target = envelope.params.get("target_agent").and_then(Value::as_str).unwrap_or_default().to_string();
     let envelope_params = if op == "app.upgrade" { envelope.params.clone() } else { Value::Null };
     let Some(signed) = envelope.sign_with(&key, super::max_params_of(op)) else {
-        return RemoteOpResult::failed("the request could not be signed (too long, or a malformed field)");
+        return unsent(RemoteOpResult::failed("the request could not be signed (too long, or a malformed field)"));
     };
-    let mut result = post_within(state, &peer, &signed, timeout_of(op)).await;
+    let posted = post_within(state, &peer, &signed, timeout_of(op)).await;
+    let sent = posted.is_ok();
+    let mut result = posted.unwrap_or_else(|unsent| *unsent);
     explain_not_found(&mut result, &peer);
     explain_too_old(&mut result, &peer);
     if op == "tasks.enqueue" {
@@ -215,10 +238,11 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     }
     let ok = matches!(result.status, crate::server::remote_ops::op::OpStatus::Done | crate::server::remote_ops::op::OpStatus::Queued | crate::server::remote_ops::op::OpStatus::PendingVeto);
     let note = result.refused_reason.clone().or_else(|| result.result.get("error").and_then(Value::as_str).map(str::to_string));
+    let ended = |result| if sent { Ok(result) } else { unsent(result) };
     // A read of the Audit is no row in it, whatever the answer: the Audit asks again every few seconds while it is
     // shown, and a row (a refusal from a computer that does not share, say) would make it ask again at once.
-    if super::leaves_no_audit_row(op) {
-        return result;
+    if super::sent_with_no_audit_row(op, by_agent) {
+        return ended(result);
     }
     state.reactive_handler.log_fleet_action_audit(
         Some(&format!("{slug}@{}", state.hostname)),
@@ -230,22 +254,23 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
         &nonce,
         (!reason.is_empty()).then_some(reason),
     );
-    result
+    ended(result)
 }
 
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
-    post_within(state, peer, signed, PEER_TIMEOUT).await
+    post_within(state, peer, signed, PEER_TIMEOUT).await.unwrap_or_else(|unsent| *unsent)
 }
 
-async fn post_within(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp, within: Duration) -> RemoteOpResult {
+/// The machine's answer, or why there is none; `Err` when this machine may not send to it, so nothing was sent.
+async fn post_within(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp, within: Duration) -> Result<RemoteOpResult, Unsent> {
     let base = crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port);
     if let Err(why) = crate::server::lan_gate::may_send(state, &base, crate::backend::lan::gate::Surface::RemoteOp).await {
-        return RemoteOpResult::refused(&why);
+        return unsent(RemoteOpResult::refused(&why));
     }
     let url = format!("{base}/agentmux/remote/op");
     let request = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(within).json(signed);
     let response = crate::backend::lan::envelope_send::attach(request, &base).send().await;
-    match response {
+    Ok(match response {
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
         // A machine too old to have the route answers 404, or 405 when something else owns the path.
         Ok(resp) if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED) => RemoteOpResult::refused("peer_cannot_do_remote_ops"),
@@ -253,7 +278,7 @@ async fn post_within(state: &AppState, peer: &LanInstance, signed: &SignedRemote
         Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => refusal_in(resp.json::<Value>().await.ok()),
         Ok(resp) => RemoteOpResult::failed(&format!("that machine answered {}", resp.status())),
         Err(e) => RemoteOpResult::failed(&format!("couldn't reach that machine: {e}")),
-    }
+    })
 }
 
 /// A 403 from the peer's gate: `{ "error": <sentence>, "reason": <name> }`. Shown as the refusal it is, with the sentence, not as "answered 403".
@@ -277,7 +302,8 @@ pub(crate) async fn handle_agent_remote_op(
         Ok(found) => found,
         Err(e) => return app_api_response::<()>(Err(e)).into_response(),
     };
-    let result = call_as(&state, &slug, &uid, &req.host, &req.op, req.params, &req.reason).await;
+    let ask = Ask { op: &req.op, params: req.params, reason: &req.reason, by_agent: true };
+    let result = send_as(&state, &slug, &uid, &req.host, ask).await.unwrap_or_else(|unsent| *unsent);
     Json(json!(result)).into_response()
 }
 

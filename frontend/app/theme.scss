@@ -959,7 +959,8 @@ select optgroup {
 
 // Which palette the browser uses for NATIVE form controls (a <select>'s open list, a date field's icon and picker).
 // Without it Chromium draws them light whatever the app's theme is: near-white text on a white list. It is the one
-// property Chromium honours for this (it ignores CSS on <option>). Dark by default, as most themes are; a light one sets
+// property Chromium honours for this (it ignores CSS on <option>). On macOS the open list is the system's own menu, which
+// follows the Mac's setting whatever is said here. Dark by default, as most themes are; a light one sets
 // `data-theme-polarity="light"` on <html> (base-menus.ts, LIGHT_THEME_IDS).
 // `html:root` and not `:root`: pdf.js's style sheet (the Editor's PDF viewer) says `:root { color-scheme: light dark }`,
 // which follows the system instead, and comes after this file in the built app (theme-color-scheme.layout.test.ts).

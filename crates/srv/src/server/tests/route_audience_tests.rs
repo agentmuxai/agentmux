@@ -110,6 +110,14 @@ fn a_container_agent_is_refused_the_streamed_browser_in_words() {
     assert!(why.contains("Use your own Browser tool"), "{why}");
 }
 
+/// The map's read of the person's other computers is the windows' own; an agent, in a container or not, is told what to use.
+#[test]
+fn an_agent_is_refused_the_maps_read_of_other_computers_in_words() {
+    let why = refusal("/api/v1/peer-tasks").expect("refused");
+    assert!(why.contains("Tasks list and host"), "{why}");
+    assert_eq!(route_audience::host_grant_refusal("/api/v1/peer-tasks", serves), Some(why));
+}
+
 const AUDIENCE_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/route_audience.snapshot.txt");
 const UPDATE_AUDIENCE_SNAPSHOT: &str = "UPDATE_ROUTE_AUDIENCE_SNAPSHOT";
 

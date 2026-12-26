@@ -233,7 +233,7 @@ mod kanban_audit;
 mod kanban_decide;
 mod kanban_tokens;
 mod kanban_rollup;
-mod kanban_counts;
+pub(crate) mod kanban_counts;
 pub(crate) mod factory_actions;
 pub(crate) mod factory_edit;
 pub(crate) mod factory_gates;

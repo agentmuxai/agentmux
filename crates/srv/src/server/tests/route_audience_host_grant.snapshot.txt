@@ -324,6 +324,7 @@
 /api/v1/pane/open_link	open
 /api/v1/pane/place	open
 /api/v1/pane/title	open
+/api/v1/peer-tasks	refused: this is for the app's own windows, not for agents. An agent reads another computer's board with Tasks list and host.
 /api/v1/person/	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/app_update	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/lan_pairing	refused: this route is for the AgentMux app itself, not for agents.

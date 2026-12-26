@@ -51,7 +51,7 @@ async fn the_operator_surface_is_refused_on_the_container_listener() {
     assert_eq!(call(&router, &d("172_30_0_7"), Some(&instance_key), "/agentmux/discovery").await, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&router, &d("172_30_0_7"), Some(&instance_key), "/agentmux/service").await, StatusCode::UNAUTHORIZED);
     // A container token reaches every route but the host's: commands, host files, the app's plumbing.
-    for operator in ["/agentmux/service", "/ws", "/agentmux/file", "/api/v1/shell/create", "/api/v1/ptyshell/input", "/agentmux/stream-local-file", "/api/v1/host/vault", "/api/v1/agent/desktop/authorize"] {
+    for operator in ["/agentmux/service", "/ws", "/agentmux/file", "/api/v1/shell/create", "/api/v1/ptyshell/input", "/agentmux/stream-local-file", "/api/v1/host/vault", "/api/v1/peer-tasks", "/api/v1/agent/desktop/authorize"] {
         let got = call(&router, &d("172_30_0_7"), Some(&token), operator).await;
         assert_eq!(got, StatusCode::FORBIDDEN, "{operator}");
     }
