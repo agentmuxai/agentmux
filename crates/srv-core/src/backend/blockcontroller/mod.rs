@@ -996,6 +996,10 @@ fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id
 /// `force`: `true` replaces the existing controller, `Force::IfEnded` only one whose process
 /// has ended by the time it is this call's turn.
 ///
+/// An agent somebody stopped stays stopped: unless a start is asked for (any `force` but `false`), a block that records
+/// such a stop (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane
+/// shown again (a window reload, a restart, an upgrade) does not run it. A message or a start then does, in the same session.
+///
 /// `respawn_if_done`: when the existing controller's status is
 /// `STATUS_DONE` (its process already exited), should this call revive it
 /// via `ctrl.start()` (the historical, unconditional behavior — pass
@@ -1065,7 +1069,8 @@ pub fn resync_controller(
     if is_closing(block_id) {
         return Err(format!("resync_controller: block {block_id} is closing"));
     }
-    let force = force.into().applies_to(block_id);
+    let asked: resync_steps::Force = force.into();
+    let force = asked.applies_to(block_id);
 
     // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
     let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
@@ -1088,6 +1093,7 @@ pub fn resync_controller(
 
     let ctx = resync_steps::ResyncCtx {
         block,
+        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, asked),
         tab_id,
         rt_opts,
         force,
