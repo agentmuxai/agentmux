@@ -2666,7 +2666,7 @@
           "type": "string"
         },
         "seats": {
-          "description": "set_seat: the seats to set, [{agent, seat}]; seat null clears an agent's seat (at most 64 per call). A lead is an agent on this machine (id or slug) or, for one on another machine on the LAN, Name@host as list shows it (AgentY@narko)",
+          "description": "set_seat: the seats to set, [{agent, seat}]; seat null clears an agent's seat (at most 64 per call). A lead is an agent on this machine (id or slug) or, for one on another machine on the LAN, Name@host as list shows it (for example Name@laptop)",
           "items": {
             "properties": {
               "agent": {
