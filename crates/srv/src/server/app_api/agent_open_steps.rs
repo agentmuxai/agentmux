@@ -412,7 +412,8 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
     resume_session_id
 }
 
-/// The newest provider session the shared registry has for the agent.
+/// The agent's newest provider session. The shared registry holds only agents with a name of their own there; the session of
+/// any other (one that was moved, imported or spawned) is in the agent's own row alone.
 pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<String> {
     mstore.shared_agent_registry()
         .and_then(|reg| reg.list_active().ok())
@@ -425,6 +426,9 @@ pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<Stri
                 .max_by_key(|r| r.data.last_launched_at_ms)
         })
         .and_then(|r| r.data.session_id)
+        // Asked only when the registry says nothing. Its "" is an answer: that session was ended on purpose, so what the row
+        // still says is not brought back either.
+        .or_else(|| mstore.instance_get(definition_id).ok().flatten().map(|row| row.session_id))
         .filter(|s| !s.is_empty())
 }
 
@@ -682,6 +686,17 @@ pub(super) fn routing_id(agent: &AgentDefinition) -> String {
     if agent.slug.is_empty() { agentmux_common::slug::path_slug(&agent.name) } else { agent.slug.clone() }
 }
 
+/// [`record_agent_open_launch`]. At an agent's first run the open lists are told: until they read it again, its row says that
+/// it never ran.
+pub(super) fn record_launch_and_tell(state: &AppState, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
+    let has_run = state.mstore.instance_get(agent_id).ok().flatten().is_some_and(|row| !row.block_id.is_empty());
+    record_agent_open_launch(&state.mstore, agent_id, block_id, work_dir)?;
+    if !has_run {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
+    Ok(())
+}
+
 /// Step 8: write the agent's config files, then record the launch and stamp the block before the resync.
 pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefinition, routing_id: &str, work_dir: &str, block_id: &str) -> Result<(), String> {
     // No collision resolution in this path — the function creates the dir if
@@ -690,7 +705,7 @@ pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefin
     write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, agent, routing_id, work_dir)?;
     // Identity M4b-4: a controller can report its session id during the
     // resync, and that capture finds the row by block (#3584).
-    record_agent_open_launch(&state.mstore, &agent.id, block_id)
+    record_launch_and_tell(state, &agent.id, block_id, work_dir)
 }
 
 /// The status of the pane's controller, or `init` when it has none yet. A pane seeded with a registry-derived

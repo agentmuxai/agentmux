@@ -16,7 +16,8 @@
 //! stops at the cap instead of making room (`start_agent_without_eviction`), so a long list does not stop the
 //! agents it just resumed. Left stopped, and started by their first message or by being opened: an agent
 //! with no session to resume (it starts lazily anyway), one the user stopped, one that was idle past its
-//! window, one signed out or out of quota, and one a terminal view starts.
+//! window, one signed out, and one a terminal view starts. One out of quota is left stopped until its limit
+//! is over, and started then ([`start_after_limit`]).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -52,6 +53,30 @@ const RUNNING_FILE: &str = "agentmux-running-at-exit.json";
 /// The agents the last exit left running that this start has not resumed yet: a second exit before
 /// the resume ran carries them into its own list.
 static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// An agent that start-up would have started, had its account not been out of quota.
+#[derive(Clone, Debug)]
+struct LeftForLimit {
+    uid: String,
+    /// It has no pane; otherwise it is in a tab no window showed.
+    parked: bool,
+    /// See [`Candidate::was_running`].
+    was_running: bool,
+}
+
+/// Those agents, by block, until their limit is over ([`start_after_limit`]).
+static LEFT_FOR_LIMIT: std::sync::LazyLock<Mutex<std::collections::HashMap<String, LeftForLimit>>> = std::sync::LazyLock::new(Default::default);
+
+fn left_for_limit() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, LeftForLimit>> {
+    LEFT_FOR_LIMIT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The startup backstop left the agent of `block`, in a tab, stopped for its account's limit alone.
+pub(super) fn leave_for_limit(state: &AppState, block: &obj::Block) {
+    if let Some(agent) = crate::sagas::park_agents::agent_of_block(state, &block.oid, block) {
+        left_for_limit().insert(block.oid.clone(), LeftForLimit { uid: agent.id, parked: false, was_running: false });
+    }
+}
 
 /// At app exit, before the agents are closed: keep which parked agents (no pane; a window
 /// brings its own panes back) have a running process, by definition id. The next start
@@ -100,14 +125,16 @@ async fn say_who_was_woken_not_wanted(state: &AppState) {
     }
 }
 
-/// The list [`record_running_at_exit`] saves: the parked agents of `ids` that are up, the `pending` ones, and the host
-/// agents left stopped for the person's go-ahead that nobody has answered. BLOCKING (store reads).
+/// The list [`record_running_at_exit`] saves: the parked agents of `ids` that are up, the `pending` ones, the host
+/// agents left stopped for the person's go-ahead that nobody has answered, and those still waiting for the end of their
+/// account's limit. BLOCKING (store reads).
 fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> Vec<String> {
     let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
         return Vec::new();
     };
     let waiting = waiting_for_the_person();
-    let pending = without_stopped(state, pending.into_iter().chain(waiting).collect());
+    let limited: Vec<String> = left_for_limit().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
+    let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).collect());
     let uids: Vec<String> = blocks
         .into_iter()
         .filter(|(block, tab)| tab.is_none() && ids.contains(&block.oid))
@@ -214,6 +241,11 @@ fn spend_start_snapshot(recorded: &Mutex<bool>, dir: &Path) {
 /// Resume once, [`DELAY`] after startup.
 pub(crate) fn install(state: &AppState) {
     let state = state.clone();
+    let for_limits = state.clone();
+    crate::backend::limit_wake::install_start(Box::new(move |block_id| {
+        let state = for_limits.clone();
+        Box::pin(async move { start_after_limit(&state, &block_id).await })
+    }));
     // Read now, and kept until the resume has run: an exit before then carries these agents into its own list.
     let dir = agentmux_common::DataPaths::from_env().map(|p| p.instance_dir);
     let running_at_exit = dir.as_deref().map(read_running).unwrap_or_default();
@@ -326,7 +358,8 @@ fn candidates(state: &AppState) -> Vec<Candidate> {
 
 /// [`candidates`], and every agent in `running_at_exit` (definition ids) whatever its last turn: it was
 /// running when srv exited. One the idle sweep keeps running (a claimed task, a held message, the build
-/// slot) counts as recent too, so a crash, which leaves no list, does not drop it either.
+/// slot) counts as recent too, so a crash, which leaves no list, does not drop it either. One that only its account's limit
+/// holds back is not in the answer; it is noted for [`start_after_limit`].
 fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<Candidate> {
     let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
         return Vec::new();
@@ -362,8 +395,8 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
                 skip(why);
                 return None;
             }
-            if super::controller_backstop::failed_on_its_account(&block) {
-                skip("its account is signed out or out of quota");
+            if super::controller_backstop::signed_out(&block) {
+                skip("its account is signed out");
                 return None;
             }
             if !is_the_agents_block(state, &uid, &block.oid) {
@@ -376,7 +409,15 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
                 let slug = state.mstore.agent_def_get(&uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
                 super::agent_lifecycle::exempt_agent(state, slug.as_deref().unwrap_or(&uid), &uid).is_some()
             };
-            (kept || active_within(last_active_ms, now, window)).then_some(Candidate { uid, block_id: block.oid, last_active_ms, was_running })
+            if !kept && !active_within(last_active_ms, now, window) {
+                return None;
+            }
+            if super::controller_backstop::out_of_quota(&block) {
+                skip("its account is out of quota; it is started when the limit is over");
+                left_for_limit().insert(block.oid.clone(), LeftForLimit { uid, parked: true, was_running });
+                return None;
+            }
+            Some(Candidate { uid, block_id: block.oid, last_active_ms, was_running })
         })
         .collect();
     // Each agent on the list that no block resumes, once, with the reason.
@@ -486,6 +527,41 @@ pub(crate) async fn resume_after_go_ahead(state: &AppState, uid: &str, block_id:
         Ok(_) => tracing::info!(agent = %uid, "restart resume: started after the person's go-ahead"),
         Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after the person's go-ahead: {e}"),
     }
+}
+
+/// The usage limit of the agent in `block_id` is over. When start-up left it stopped for that limit alone it comes back now, as
+/// start-up would have started it, unless something started or stopped it since. Any other pane is left as it is.
+pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
+    let Some(left) = left_for_limit().remove(block_id) else { return };
+    let uid = left.uid.clone();
+    let (st, block) = (state.clone(), block_id.to_string());
+    if !tokio::task::spawn_blocking(move || still_left_for_limit(&st, &block, left)).await.unwrap_or(false) {
+        return;
+    }
+    match super::app_api::agent_attach::start_agent_without_eviction(state, &uid).await {
+        Ok(_) => tracing::info!(agent = %uid, "restart resume: started, its account's limit is over"),
+        Err(e) if e.starts_with("capacity:") => tracing::info!(agent = %uid, "restart resume: its account's limit is over, but {e}; it starts on its first message"),
+        Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
+            tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
+            super::app_api::folder_overlap::ask_for_resumed(state, &uid, block_id);
+        }
+        Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}"),
+    }
+}
+
+/// Whether the agent start-up left in `block_id` is still to be started. BLOCKING (store reads).
+fn still_left_for_limit(state: &AppState, block_id: &str, left: LeftForLimit) -> bool {
+    let Ok(Some(block)) = state.mstore.get::<obj::Block>(block_id) else { return false };
+    if super::controller_backstop::failed_on_its_account(&block) {
+        return false;
+    }
+    if left.parked {
+        let c = Candidate { uid: left.uid, block_id: block_id.to_string(), last_active_ms: 0, was_running: left.was_running };
+        return crate::sagas::park_agents::enabled(state) && still_wanted(state, &c);
+    }
+    desired_of(&block).as_deref() != Some(DESIRED_STOPPED)
+        && blockcontroller::get_controller(block_id).is_none()
+        && matches!(super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, &left.uid), Ok(Some(found)) if found.block.oid == block_id)
 }
 
 /// Resume the agents [`candidates`] names. Returns how many started.

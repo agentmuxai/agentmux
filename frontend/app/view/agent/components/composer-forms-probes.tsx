@@ -10,16 +10,16 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 
-import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, slotWidthBucket, type RankedSlot } from "./composer-forms";
+import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
     key: string;
-    /** Has a compact form: `render` draws it while its second argument says so. */
+    /** Has a compact form: `render` draws it while its first argument says so. */
     compact?: boolean;
     /** Character budgets between full and compact, widest first: while compact, `render` gets the one it may use (none: the compact form). */
     budgets?: readonly number[];
-    render: (rowSide: "left" | "right", compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
+    render: (compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 }
 
 interface SlotForms {
@@ -45,13 +45,13 @@ function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measur
     for (const { key, budgets } of slots) {
         for (const budget of budgets ?? []) {
             const width = widthOf(`${key}:b${budget}`);
-            if (width > 0) (out.middle[key] ??= {})[budget] = slotWidthBucket(key, width);
+            if (width > 0) (out.middle[key] ??= {})[budget] = Math.ceil(width);
         }
         for (const form of ["full", "compact"] as const) {
             const el = root.querySelector(`[data-probe="${key}:${form}"]`);
             // 0 is no measurement (no layout engine, or the strip is not shown): the forms stay as they are.
             const width = el ? el.getBoundingClientRect().width : 0;
-            if (width > 0) out[form][key] = slotWidthBucket(key, width);
+            if (width > 0) out[form][key] = Math.ceil(width);
         }
     }
     return out;
@@ -166,15 +166,15 @@ export function useSlotForms(
                     {(key) => (
                         <>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:full`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => false, undefined, true))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render(() => false, undefined, true))}
                             </span>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:compact`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, undefined, true))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render(() => true, undefined, true))}
                             </span>
                             <For each={untrack(() => slots().find((s) => s.key === key)?.budgets) ?? []}>
                                 {(budget) => (
                                     <span class="agent-composer-strip-probe" data-probe={`${key}:b${budget}`}>
-                                        {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, () => budget, true))}
+                                        {untrack(() => slots().find((s) => s.key === key)?.render(() => true, () => budget, true))}
                                     </span>
                                 )}
                             </For>

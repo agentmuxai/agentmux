@@ -80,7 +80,7 @@ export function useFailureHandling(p: {
         agentDefinitionId: () => getBlockMetaKeyAtom(model.blockId, "agentId")() as string | undefined,
         paneModel,
         status,
-        refreshLinkedAccountId: account.refreshLinkedAccountId,
+        account,
     });
     late.declareAuthHealthy = declareAuthHealthy;
 

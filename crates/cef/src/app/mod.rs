@@ -1118,7 +1118,7 @@ wrap_app! {
                 // (sister binding hitting the same surface).
                 //
                 // Tracking: docs/research/
-                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25.md
+                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
 
