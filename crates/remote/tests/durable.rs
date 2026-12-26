@@ -294,6 +294,25 @@ fn serve_measures_a_sessions_shell_through_the_daemon() {
     let _ = a.child.wait();
 }
 
+/// A second attach takes the session. The first is told, so it can stop instead of attaching again and throwing the second
+/// one out, over and over.
+#[test]
+fn a_client_whose_session_is_taken_over_is_told() {
+    let home = std::env::temp_dir().join(format!("amr-taken-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let mut first = attach(&home, "t1", 0);
+    first.until(|f, _| matches!(f, Frame::Hello { .. }));
+    let mut second = attach(&home, "t1", 0);
+    second.until(|f, _| matches!(f, Frame::Hello { created: false, .. }));
+    first.until(|f, _| matches!(f, Frame::TakenOver));
+    assert!(first.child.wait().is_ok(), "its connection ends");
+    second.send(Frame::Input(b"echo mine-$((40+2))\n".to_vec()));
+    second.until(|_, t| contains(t, "mine-42"));
+    second.child.kill().unwrap();
+    let _ = second.child.wait();
+}
+
 /// Several attaches at once, with no daemon running: one daemon, one session.
 #[test]
 fn concurrent_attaches_share_one_daemon_and_one_session() {
@@ -523,6 +542,36 @@ fn ending_a_session_kills_a_background_job_that_ignores_the_hangup() {
         assert!(Instant::now() < deadline, "a background job that ignored SIGHUP outlived its session");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A pane that is deleted ends the session it left on the host, but not one somebody has open since.
+#[test]
+fn a_session_somebody_is_attached_to_is_not_ended_by_who_left_it() {
+    let home = std::env::temp_dir().join(format!("amr-end-detached-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let run = |words: &[&str]| {
+        let out = Command::new(BIN).args(words).env("AGENTMUX_REMOTE_HOME", &home).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let end = || run(&["end-detached", "--session", "t1"]);
+    let mut a = attach(&home, "t1", 0);
+    a.until(|f, _| matches!(f, Frame::Hello { .. }));
+    assert_eq!(end(), "attached");
+    a.send(Frame::Input(b"echo still-$((40+2))\n".to_vec()));
+    a.until(|_, t| contains(t, "still-42"));
+    a.child.kill().unwrap();
+    let _ = a.child.wait();
+    // The daemon sees the dropped link a moment later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut answer = end();
+    while answer == "attached" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        answer = end();
+    }
+    assert_eq!(answer, "ok", "nobody is attached any more");
+    assert_eq!(run(&["list"]), "");
+    assert_eq!(end(), "none");
 }
 
 /// A job left in the background keeps the terminal open: the shell's exit is still sent.

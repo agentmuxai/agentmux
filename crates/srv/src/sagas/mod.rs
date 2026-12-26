@@ -51,6 +51,7 @@
 
 pub mod agent_teardown;
 pub(crate) mod teardown_hooks;
+pub(crate) mod durable_sessions;
 pub mod close_pane;
 pub mod delete_block;
 pub mod delete_tab;

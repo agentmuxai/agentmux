@@ -215,6 +215,49 @@ pub async fn end(
     Ok(out.success())
 }
 
+/// How ending a session nothing here is attached to went ([`end_detached`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedDetached {
+    Ended,
+    /// Somebody is attached to it, from another computer or another AgentMux: it was left alone.
+    InUse,
+    NotFound,
+    /// The host doesn't have this version's helper: a session an older one holds may still run.
+    NoHelper,
+}
+
+/// The helper's answer to `end-detached`; `None` when it doesn't hold the session, so tmux may.
+fn helper_answer(stdout: &str) -> Result<Option<EndedDetached>, String> {
+    match stdout.trim() {
+        "ok" => Ok(Some(EndedDetached::Ended)),
+        "attached" => Ok(Some(EndedDetached::InUse)),
+        "none" | "" => Ok(None),
+        _ => Err("the helper running there is an older one, which can't say whether the session is in use".into()),
+    }
+}
+
+/// As [`end`], for a session nothing here is attached to: the host leaves it alone when somebody is. ssh asks nothing. A
+/// helper too old to know the question ends nothing, and that is an error.
+pub async fn end_detached(conn: &str, id: &str, path_override: Option<&str>) -> Result<EndedDetached, String> {
+    let name = tmux::SessionName::from_id(id).map_err(|_| format!("{id:?} is not a session id"))?;
+    let (host, _grant) = host_for(conn, None)?;
+    let out = host.run(&format!("{} end-detached --session {id}", helper_path()), None, LIMIT).await?;
+    let gone = if out.code == Some(EXIT_COMMAND_NOT_FOUND) { EndedDetached::NoHelper } else { EndedDetached::NotFound };
+    if gone == EndedDetached::NotFound {
+        if let Some(answer) = helper_answer(&out.ok()?)? {
+            return Ok(answer);
+        }
+    }
+    let Ok(probe) = tmux::probe_cached(conn, path_override).await else { return Ok(gone) };
+    let argv = tmux::end_detached_argv(&name);
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    Ok(match probe.run(&Socket::agentmux(), &words).await {
+        Ok(out) if out.success() && out.stdout_lossy().contains(tmux::STILL_ATTACHED) => EndedDetached::InUse,
+        Ok(out) if out.success() => EndedDetached::Ended,
+        _ => gone,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +318,15 @@ mod tests {
         assert!(helper_failed(None), "a helper killed by a signal is not 'already gone'");
         assert!(!helper_failed(Some(0)), "an answer (ok or not) lets tmux be asked");
         assert!(!helper_failed(Some(EXIT_COMMAND_NOT_FOUND)), "no helper here: tmux may hold it");
+    }
+
+    #[test]
+    fn only_a_helper_that_knows_the_question_ends_a_session_nobody_is_attached_to() {
+        assert_eq!(helper_answer("ok\n"), Ok(Some(EndedDetached::Ended)));
+        assert_eq!(helper_answer("attached\n"), Ok(Some(EndedDetached::InUse)));
+        assert_eq!(helper_answer("none\n"), Ok(None), "tmux may hold it");
+        assert_eq!(helper_answer(""), Ok(None), "no daemon runs there");
+        assert!(helper_answer("\u{f}\0\0\0\u{b}bad request").is_err(), "an older daemon refuses the line");
     }
 
     #[test]
