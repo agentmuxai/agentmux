@@ -168,7 +168,11 @@ impl Bound {
     /// One look at a log of `frames`, `left` of them not yet copied back: restart it if it is too long, it is time to
     /// try, and fewer than `little` are left, so that writes are not held back for a long copy.
     fn look(&mut self, conn: &rusqlite::Connection, frames: u32, left: u32, little: u32, pass: &Mutex<()>) {
-        if frames < self.over || std::time::Instant::now() < self.next {
+        if frames < self.over {
+            self.start_over();
+            return;
+        }
+        if std::time::Instant::now() < self.next {
             return;
         }
         if left >= little {
@@ -188,6 +192,16 @@ impl Bound {
             self.counts.refused.fetch_add(1, Ordering::Relaxed);
             self.say(frames, left, restarted.err().map(|e| e.to_string()).unwrap_or_default());
         }
+    }
+
+    /// The log is short, whoever restarted it: what refusals built up is over. After a restart of ours `wait` is
+    /// already `retry`, and the time to the next one stands.
+    fn start_over(&mut self) {
+        if self.wait > self.retry {
+            self.wait = self.retry;
+            self.next = std::time::Instant::now();
+        }
+        self.said = None;
     }
 
     /// Set the time of the next try after one that did or did not restart the log.
@@ -323,12 +337,12 @@ impl Checkpointer {
                         thread_runs.fetch_add(1, Ordering::Relaxed);
                         copy_back(&conn, &thread_pass);
                     }
-                    // After the pass, so that a forced restart has little left to copy. A look with no pass comes here
-                    // too: a log that is all copied back can still be too long.
-                    if index.is_some_and(|(frames, _)| frames >= bound.over) {
-                        if let Some((frames, copied)) = wal_index(&shm) {
-                            bound.look(&conn, frames, frames.saturating_sub(copied), threshold, &thread_pass);
-                        }
+                    // After the pass, so that a forced restart has little left to copy: a long log is read again. A look
+                    // with no pass comes here too, as a log that is all copied back can still be too long. A short log
+                    // ends the back-off.
+                    let after = index.and_then(|before| if before.0 >= bound.over { wal_index(&shm) } else { Some(before) });
+                    if let Some((frames, copied)) = after {
+                        bound.look(&conn, frames, frames.saturating_sub(copied), threshold, &thread_pass);
                     }
                 }
             })
@@ -546,6 +560,25 @@ mod tests {
             })
             .collect();
         assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300, 5, 5, 10]);
+    }
+
+    #[test]
+    fn a_log_that_got_short_some_other_way_ends_the_back_off() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let pass = Mutex::new(());
+        let mut bound = Bound::new(RESTART_FRAMES, RESTART_RETRY, Arc::default());
+        for _ in 0..3 {
+            bound.schedule(false);
+        }
+        bound.look(&conn, RESTART_FRAMES - 1, 0, 1, &pass);
+        assert_eq!(bound.wait, RESTART_RETRY);
+        assert!(bound.next <= std::time::Instant::now(), "the next long log is tried at once");
+
+        // After a restart of its own the time to the next one stands.
+        bound.schedule(true);
+        let next = bound.next;
+        bound.look(&conn, 0, 0, 1, &pass);
+        assert_eq!(bound.next, next);
     }
 
     #[test]
