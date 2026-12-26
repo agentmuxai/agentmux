@@ -564,6 +564,12 @@ pub(crate) fn bundle_version_diff(
     diff
 }
 
+/// Why `id` can't have `name` back, in words for the person: names are unique, and another entry has it by now.
+pub(crate) fn name_taken(store: &Store, id: &str, name: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    let holder = store.bundle_get_by_name(name)?.filter(|b| b.id != id);
+    Ok(holder.map(|_| format!("Another entry or instruction set is named \"{name}\". Rename it, then try again.")))
+}
+
 /// Restores a Global Memory entry's live `name`/`instructions` to a prior
 /// recorded version — same "revert never rewrites history, it records a new
 /// version" semantics as `memory_revert_impl` (`source: "revert"`, chained
@@ -595,6 +601,9 @@ pub(crate) fn global_memory_revert_impl(
 
     // A removed entry comes back as Global Memory, last in the order.
     let restoring = !bundle.is_global;
+    if let Some(taken) = name_taken(&state.id_store, id, &target.name).map_err(|e| format!("globalmemory.revert: {e}"))? {
+        return Err(ApiError::conflict(taken));
+    }
     bundle.is_global = true;
     bundle.name = target.name.clone();
     bundle.instructions = target.instructions.clone();

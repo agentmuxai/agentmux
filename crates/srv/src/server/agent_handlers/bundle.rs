@@ -604,6 +604,9 @@ fn global_memory_ui_revert(store: &Store, cmd: &CommandGlobalMemoryRevertData, w
     // An entry removed from Global Memory comes back as Global Memory, last in
     // the order.
     let restoring = !bundle.is_global;
+    if let Some(taken) = crate::server::app_api::name_taken(store, &cmd.id, &target.name).map_err(|e| format!("globalmemory:revert: {e}"))? {
+        return Err(taken);
+    }
     bundle.is_global = true;
     bundle.name = target.name;
     bundle.instructions = target.instructions;
@@ -1202,6 +1205,31 @@ mod global_memory_ui_tests {
         let row = list_memories(&state).unwrap().into_iter().find(|b| b.id == id).expect("back on the list");
         assert!(row.is_global);
         assert_eq!((row.name.as_str(), row.instructions.as_str()), ("Alpha", "the rules"));
+    }
+
+    // The deleted entry's name is free, so another may have it by the time the person restores.
+    #[tokio::test]
+    async fn restoring_an_entry_whose_name_was_used_again_says_so_and_changes_nothing() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let first = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": first })).await;
+        let second = create_entry(&engine, &mut rx, "Alpha", "newer rules").await;
+
+        let entry = global_memory_removed(&state).unwrap().entries.remove(0);
+        let cmd = CommandGlobalMemoryRevertData { id: first.clone(), target_version_id: entry.version_id.clone() };
+        let refused = global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").err().expect("refused");
+        assert_eq!(refused, "Another entry or instruction set is named \"Alpha\". Rename it, then try again.");
+        assert_eq!(global_memory_removed(&state).unwrap().entries.remove(0).version_id, entry.version_id);
+
+        let mut live = state.id_store.bundle_get(&second).unwrap().unwrap();
+        assert_eq!((live.name.as_str(), live.instructions.as_str()), ("Alpha", "newer rules"));
+        live.name = "Beta".into();
+        state.id_store.bundle_upsert(&live).unwrap();
+        global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").expect("restored once the name is free");
+        assert_eq!(state.id_store.bundle_get(&first).unwrap().unwrap().name, "Alpha");
     }
 
     // The pane's reach switch: an entry that existed before reach stays on this machine, the
