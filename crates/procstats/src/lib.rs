@@ -32,6 +32,8 @@ use linux as os;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as os;
+#[cfg(target_os = "macos")]
+pub use macos::{has_terminal, is_root, program_path};
 
 #[cfg(windows)]
 mod windows;

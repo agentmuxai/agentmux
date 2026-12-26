@@ -11,6 +11,7 @@
 
 import type { LaunchPhase } from "@/app/agent-model/launch-phase";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
+import { t } from "@/app/i18n/i18n";
 import { pickHandler } from "@/util/handler-map";
 
 import {
@@ -64,6 +65,8 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                   )
                 : view("Couldn't open the Sign in pane for login.", false);
         case "not-detected":
+            // A reconnect that wrote nothing: trying again would not be a different sign-in.
+            if (failure.stage === "unchanged") return view(t("login.noNewSignIn"), true);
             if (via === "terminal") {
                 // A terminal login has no link stages.
                 if (failure.stage === "terminal-closed") return view(TERMINAL_CLOSED_NOTICE, true);
@@ -190,9 +193,14 @@ function onMountFinished(state: LaunchPhaseState, command: Cmd<"MountFinished">)
         // `agentReady` false reads as still launching ("Working…"), so every ending sets it. After a fatal one
         // (no CLI, no container runtime) a message goes to the backend, which says what is wrong.
         case "error":
-        case "fatal":
             next = { ...state, agentReady: true };
             break;
+        case "fatal": {
+            // Nothing will run: end the spinner and keep the reason on screen (the phase goes with MountEnded).
+            const why = state.phase?.kind === "failed" ? ` ${state.phase.reason}` : " See the Log panel for why.";
+            next = { ...state, agentReady: true, authNotice: `The agent could not start.${why}` };
+            break;
+        }
     }
     return { state: next, events: [{ type: "mount-finished", result: command.result }] };
 }
@@ -208,6 +216,7 @@ function onLoginRequested(state: LaunchPhaseState, command: Cmd<"LoginRequested"
         id: state.nextLoginId,
         via: command.via,
         retryAfterLogin: command.retryAfterLogin,
+        startedSignedOut: state.canRetry || state.authStatus === "unauthenticated",
         holdsRecoverySlot: true,
         succeeded: false,
     };
@@ -296,7 +305,10 @@ function onLoginEnded(state: LaunchPhaseState, command: Cmd<"LoginEnded">): Redu
     // Only the pre-launch "Log in" (relogin, no turn to retry) cleared
     // canRetry on click, so only it puts the not-signed-in state back
     // when it fails. A send guard and the failure row depend on it.
-    const canRetryRestored = login.via === "relogin" && !login.succeeded && !login.retryAfterLogin && !login.signedInElsewhere;
+    // "Sign in again" on a signed-in agent has no turn to retry either: it
+    // puts nothing back unless the pane is signed out by now (save-failed).
+    const signedOut = login.startedSignedOut || state.authStatus === "unauthenticated";
+    const canRetryRestored = signedOut && login.via === "relogin" && !login.succeeded && !login.retryAfterLogin && !login.signedInElsewhere;
     next = { ...next, login: null, phase: null, canRetry: canRetryRestored ? true : next.canRetry };
     return {
         state: next,

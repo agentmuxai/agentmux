@@ -35,6 +35,10 @@ struct Pane {
     last_end: Option<Instant>,
 }
 
+/// How long after an agent's last input a password change the page sends is still the agent's: longer than the
+/// page's listener takes a submit after a click or key (`PERSON_MS`, `signin_notice.js`).
+pub(crate) const CHANGE_GRACE: Duration = Duration::from_millis(2500);
+
 static PANES: LazyLock<Mutex<HashMap<i32, Pane>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// An agent input call on `browser_id` is outstanding while this lives.
@@ -59,6 +63,11 @@ impl Drop for Guard {
 /// No agent input is reaching `browser_id`, and none lately.
 pub(crate) fn quiet(browser_id: i32) -> bool {
     quiet_after(browser_id, GRACE)
+}
+
+/// [`quiet`], with the longer wait a sent password change is judged by ([`CHANGE_GRACE`]).
+pub(crate) fn quiet_for_a_change(browser_id: i32) -> bool {
+    quiet_after(browser_id, CHANGE_GRACE)
 }
 
 fn quiet_after(browser_id: i32, grace: Duration) -> bool {

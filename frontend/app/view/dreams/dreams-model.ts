@@ -56,7 +56,17 @@ export const HOLD_REASONS: readonly Named[] = [
     { id: "quota", labelKey: "memory.dreams.hold.quota" },
     { id: "busy", labelKey: "memory.dreams.hold.busy" },
     { id: "memory_changed", labelKey: "memory.dreams.hold.memoryChanged" },
+    { id: "stopped", labelKey: "memory.dreams.hold.stopped" },
+    { id: "skipped: stopped", labelKey: "memory.dreams.hold.stopped" },
+    { id: "skipped: cap_reached", labelKey: "memory.dreams.hold.capReached" },
 ];
+
+/** The wording of why a held dream waits, if the pane has one. A connected assistant's pass limit names the assistant, so
+ * it is found by what it says. */
+export function holdReason(reason: string): Named | undefined {
+    const passes = reason.includes("memory passes for the last 24 hours");
+    return passes ? { id: reason, labelKey: "memory.dreams.hold.passLimit" } : find(HOLD_REASONS, reason);
+}
 
 /** What a proposed operation does to its file (storage/dreams.rs `op`). */
 export const OPS: readonly Named[] = [

@@ -21,6 +21,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::kanban::KanbanAdapter;
+use crate::backend::user_sync::members::RULES;
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -51,6 +52,9 @@ pub(super) fn trust_of(trust: &Result<Path, String>) -> Trust {
 #[derive(Deserialize)]
 struct HelloReq {
     collections: Vec<String>,
+    /// [`RULES`] as the caller has it. A version that says none is from before them.
+    #[serde(default)]
+    rules: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,6 +105,7 @@ fn refusal(e: OpError) -> RemoteRefusal {
         OpError::TooBig => "over the size a sync op takes or gives".to_string(),
         OpError::Bad => "not a request this machine can take".to_string(),
         OpError::NoKey => "no key to give".to_string(),
+        OpError::Paused => "paused until this machine's person answers a question about the members".to_string(),
         OpError::Db(m) => m.clone(),
     };
     RemoteRefusal::new(e.code(), message)
@@ -184,9 +189,13 @@ where
     let collection = params.get("collection").and_then(Value::as_str).map(str::to_string);
     let (req, wan, proven, machine) = prelude::<Req>(state, caller, op, params).await?;
     let stores = stores(state);
+    let (theirs, who, about) = (proven.proves(), machine.clone(), collection.clone());
     let answer = tokio::task::spawn_blocking(move || exec(&store_for(&stores, collection.as_deref()), &wan, &machine, proven, req, f))
         .await
         .map_err(|e| failed(format!("{op} did not finish: {e}")))??;
+    if theirs {
+        super::sync_loop::heard(&who, about.as_deref());
+    }
     serde_json::to_value(answer).map_err(failed)
 }
 
@@ -203,8 +212,13 @@ pub(super) fn source_for(kind: &str) -> Option<Box<dyn AdapterSource>> {
 /// What this machine holds of the named collections, from every store that can hold one.
 pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let (req, wan, proven, machine) = prelude::<HelloReq>(state, caller, "sync.hello", params).await?;
+    // Two machines that settle the member list by other rules could end with different members: nothing is told.
+    if req.rules != RULES {
+        return Err(RemoteRefusal::new("other_rules", format!("sync.hello: the member list is settled here by rules {RULES}, by the caller by {}", req.rules)));
+    }
     let gate = vault_gate(state);
     let stores = stores(state);
+    let (theirs, who) = (proven.proves(), machine.clone());
     let answer = tokio::task::spawn_blocking(move || -> Result<HelloAns, RemoteRefusal> {
         let mut held = Vec::new();
         for (at, store) in stores.iter().enumerate() {
@@ -226,6 +240,11 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
     })
     .await
     .map_err(|e| failed(format!("sync.hello did not finish: {e}")))??;
+    if theirs {
+        for h in &answer.held {
+            super::sync_loop::heard(&who, Some(&h.collection));
+        }
+    }
     serde_json::to_value(answer).map_err(failed)
 }
 

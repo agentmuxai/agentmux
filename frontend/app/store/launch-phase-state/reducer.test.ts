@@ -117,6 +117,17 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         expect(types(events)).toContain("mount-ended");
     });
 
+    it("a fatal launch ends its spinner and says why, so the pane is not left on a Working row", () => {
+        const { state } = run([
+            { type: "MountStarted" },
+            { type: "MountPhaseReported", phase: { kind: "failed", reason: "Docker is not running." } },
+            { type: "MountFinished", result: "fatal", authConfirmed: false },
+            { type: "MountEnded" },
+        ]);
+        expect(state).toMatchObject({ mountRunning: false, agentReady: true, phase: null });
+        expect(state.authNotice).toBe("The agent could not start. Docker is not running.");
+    });
+
     it("MountFinished without a running flow is dropped", () => {
         const s = initialState();
         expect(update(s, { type: "MountFinished", result: "success", authConfirmed: true }, NOW).state).toBe(s);
@@ -261,13 +272,33 @@ describe("launch-phase-state: cancel mid-login", () => {
     });
 
     it("cancelling a pre-launch relogin puts the Log in state back when it ends", () => {
+        const from = { ...initialState(), canRetry: true, authStatus: "unauthenticated" as const };
         const { state } = run([
             { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
             { type: "CancelRequested" },
             { type: "LoginFailed", id: 1, failure: { kind: "not-detected", stage: "link" } },
             { type: "LoginEnded", id: 1 },
-        ]);
+        ], from);
         expect(state).toMatchObject({ canRetry: true, login: null, recoveryFlows: 0 });
+    });
+
+    // "Sign in again" on a signed-in agent has no failed turn either. Nothing was signed out, so nothing is put back.
+    it.each(["authenticated", "unknown"] as const)("a relogin that changed nothing leaves a pane that was not signed out (%s) as it was", (authStatus) => {
+        const { state } = run([
+            { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
+            { type: "LoginFailed", id: 1, failure: { kind: "not-detected", stage: "unchanged" } },
+            { type: "LoginEnded", id: 1 },
+        ], { ...initialState(), authStatus });
+        expect(state).toMatchObject({ canRetry: false, authStatus, login: null });
+    });
+
+    it("a relogin whose sign-in could not be saved offers Log in, signed out before or not", () => {
+        const { state } = run([
+            { type: "LoginRequested", via: "relogin", retryAfterLogin: false },
+            { type: "LoginFailed", id: 1, failure: { kind: "save-failed" } },
+            { type: "LoginEnded", id: 1 },
+        ], { ...initialState(), authStatus: "authenticated" });
+        expect(state).toMatchObject({ canRetry: true, authStatus: "unauthenticated" });
     });
 
     it("the next login clears the cancel", () => {
@@ -345,6 +376,8 @@ describe("launch-phase-state: failures and timeouts", () => {
         ["relogin", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
         ["terminal", { kind: "not-detected", stage: "terminal-closed" }, /^The Sign in pane was closed before a login was detected/],
         ["terminal", { kind: "unavailable" }, /^Couldn't open the Sign in pane for login\.$/],
+        ["relogin", { kind: "not-detected", stage: "unchanged" }, /^No new sign-in was made\. This account keeps the one it had\.$/],
+        ["terminal", { kind: "not-detected", stage: "unchanged" }, /^No new sign-in was made/],
         ["terminal", { kind: "save-failed" }, /couldn't save the account record/],
         ["terminal", { kind: "error", message: "Terminal login failed: boom" }, /^Terminal login failed: boom$/],
     ] as const)("%s %j → notice", (via, failure, notice) => {
@@ -401,7 +434,7 @@ describe("launch-phase-state: failures and timeouts", () => {
             { type: "LoginRequested", via, retryAfterLogin },
             { type: "LoginFailed", id: 1, failure: { kind: "unavailable" } },
             { type: "LoginEnded", id: 1 },
-        ]);
+        ], { ...initialState(), authStatus: "unauthenticated" });
         expect(state.canRetry).toBe(restored);
         expect(state).toMatchObject({ login: null, phase: null, recoveryFlows: 0 });
         expect(events).toContainEqual({ type: "login-ended", id: 1, succeeded: false, canRetryRestored: restored });

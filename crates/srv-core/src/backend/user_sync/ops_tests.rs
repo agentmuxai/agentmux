@@ -138,7 +138,7 @@ impl Node {
     }
 
     pub(super) fn pull_req(&self, collection: &str, limit: usize) -> PullReq {
-        PullReq { collection: collection.to_string(), vector: self.vector(collection), limit }
+        PullReq { collection: collection.to_string(), vector: self.vector(collection), limit, compare: false }
     }
 }
 
@@ -155,10 +155,10 @@ pub(super) fn join(host: &mut Node, joiner: &mut Node, collection: &str, kind: &
 /// `to` asks `from` for the membership entries it lacks and takes them.
 pub(super) fn catch_up(to: &mut Node, from: &mut Node, collection: &str) {
     let have = to.chains[collection].entries.len() as u64;
-    let ans = ops::members(&mut from.ctx(), &to.id, &MembersReq { collection: collection.to_string(), have_n: have, offered: vec![] }).unwrap();
+    let ans = ops::members(&mut from.ctx(), &to.id, &MembersReq { collection: collection.to_string(), have_n: have, offered: vec![], beside: Vec::new(), own_removal: false }).unwrap();
     let chain = to.chains.get_mut(collection).unwrap();
     for e in ans.entries {
-        chain.take(collection, e).unwrap();
+        chain.take(collection, "", e).unwrap();
     }
     ops::sync_epoch(&to.conn, collection, chain).unwrap();
 }
@@ -168,7 +168,7 @@ pub(super) fn sync_records(to: &mut Node, from: &mut Node, collection: &str) {
     loop {
         let req = to.pull_req(collection, 1000);
         let ans = ops::pull(&from.ctx(), &to.id, &req).unwrap();
-        let push = PushReq { collection: collection.to_string(), records: ans.records.clone() };
+        let push = PushReq { collection: collection.to_string(), records: ans.records.clone(), ..Default::default() };
         let done = ops::push(&mut to.ctx(), &from.id, &push, &NewestWins).unwrap();
         assert!(done.results.iter().all(|r| r.is_ok()), "{:?}", done.results);
         if !ans.more {
@@ -197,8 +197,8 @@ fn an_install_without_the_lock_answers_nothing() {
     let req = b.pull_req(C, 10);
     assert_eq!(ops::hello(&a.ctx(), &b.id, &[C.to_string()]), Err(OpError::NotActive));
     assert_eq!(ops::pull(&a.ctx(), &b.id, &req), Err(OpError::NotActive));
-    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![] }, &NewestWins), Err(OpError::NotActive));
-    assert_eq!(ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 0, offered: vec![] }), Err(OpError::NotActive));
+    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![], ..Default::default() }, &NewestWins), Err(OpError::NotActive));
+    assert_eq!(ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 0, offered: vec![], beside: Vec::new(), own_removal: false }), Err(OpError::NotActive));
     let join = JoinReq { collection: C.into(), subject: b.subject.clone() };
     assert_eq!(ops::join(&mut a.ctx(), &b.id, &join), Err(OpError::NotActive));
     assert_eq!(ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }), Err(OpError::NotActive), "and signs nothing");
@@ -208,12 +208,12 @@ fn an_install_without_the_lock_answers_nothing() {
 fn a_caller_that_is_not_a_member_gets_the_same_answer_as_for_a_collection_that_does_not_exist() {
     let (mut a, _, _) = three("kanban");
     let stranger = node(9);
-    let req = |c: &str| PullReq { collection: c.into(), vector: log::Vector::new(), limit: 10 };
+    let req = |c: &str| PullReq { collection: c.into(), vector: log::Vector::new(), limit: 10, compare: false };
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req(C)), Err(OpError::NotMember));
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req("board.nothing")), Err(OpError::NotMember));
-    let push = PushReq { collection: C.into(), records: vec![] };
+    let push = PushReq { collection: C.into(), records: vec![], ..Default::default() };
     assert_eq!(ops::push(&mut a.ctx(), &stranger.id, &push, &NewestWins), Err(OpError::NotMember));
-    let members = MembersReq { collection: C.into(), have_n: 0, offered: vec![] };
+    let members = MembersReq { collection: C.into(), have_n: 0, offered: vec![], beside: Vec::new(), own_removal: false };
     assert_eq!(ops::members(&mut a.ctx(), &stranger.id, &members), Err(OpError::NotMember));
     assert_eq!(ops::hello(&a.ctx(), &stranger.id, &[C.to_string()]), Ok(vec![]), "hello leaves out what the caller is not in");
 }
@@ -241,6 +241,11 @@ fn a_pull_answer_is_capped_in_records_and_in_bytes_and_the_asker_refuses_one_ove
     assert_eq!((small.records.len(), small.more), (5, true));
     assert_eq!(ops::check_pull_answer(&first, 10_000), Ok(()));
     assert_eq!(ops::check_pull_answer(&first, 5), Err(OpError::TooBig), "more than was asked for");
+    let mut floored = first.clone();
+    floored.floors = (0..ops::MAX_NAMES).map(|i| (format!("machine-{i}"), 1)).collect();
+    assert_eq!(ops::check_pull_answer(&floored, 10_000), Ok(()), "as many floors as a push may state");
+    floored.floors.insert("one-more".into(), 1);
+    assert_eq!(ops::check_pull_answer(&floored, 10_000), Err(OpError::TooBig));
 
     let (mut a, b, _) = three("kanban");
     for i in 0..3 {
@@ -252,7 +257,7 @@ fn a_pull_answer_is_capped_in_records_and_in_bytes_and_the_asker_refuses_one_ove
     over.records.push(over.records[0].clone());
     assert_eq!(ops::check_pull_answer(&over, 10), Err(OpError::TooBig));
     let huge = a.write_bytes(C, "huge", &vec![1u8; 1024 * 1024]);
-    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None };
+    let alone = super::ops::PullAns { records: vec![huge], more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None, asking: false };
     assert_eq!(ops::check_pull_answer(&alone, 10), Ok(()), "one large record goes alone");
 }
 
@@ -262,13 +267,13 @@ fn a_push_applies_each_record_and_one_over_the_caps_is_refused_before_anything_i
     let r1 = b.write(C, "r1", "one");
     let mut other = b.write(C, "r2", "two");
     other.header.collection = "board.2".into();
-    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![r1, other] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![r1, other], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Ok(Outcome::Applied), Err(Refused::UnknownCollection)], "a record for another collection is not applied");
     assert_eq!(ans.vector.get(&b.id), Some(&1));
 
     let many: Vec<Record> = (0..=ops::MAX_BATCH_RECORDS).map(|i| b.write(C, &format!("m{i}"), "x")).collect();
     let before = a.vector(C);
-    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: many }, &NewestWins), Err(OpError::TooBig));
+    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: many, ..Default::default() }, &NewestWins), Err(OpError::TooBig));
     assert_eq!(a.vector(C), before);
 }
 
@@ -278,12 +283,12 @@ fn a_membership_entry_no_member_signed_is_refused_and_a_member_s_is_taken() {
     let stranger = node(9);
     let chain = &a.chains[C];
     let forged = Entry::sign(&stranger.private, C, chain.entries.len() as u64 + 1, chain.entries.last().map(Entry::hash), Change::Add { member: stranger.subject.clone() }, &stranger.id).unwrap();
-    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![forged] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![forged], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken, vec![Err(MemberError::NotAMember)]);
     assert_eq!(a.chains[C].entries.len(), 3);
 
     let policy = ops::change(&mut b.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
-    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken, vec![Ok(Taken::Extended)]);
     assert_eq!(a.chains[C].state(C).unwrap().policy, Policy::Approve);
 }
@@ -295,14 +300,14 @@ fn a_removed_machine_learns_how_it_was_removed_and_nothing_after_it() {
     let remove = ops::change(&mut a.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
     let later = node(4);
     let add = ops::change(&mut a.ctx(), C, Change::Add { member: later.subject.clone() }).unwrap();
-    let ask = MembersReq { collection: C.into(), have_n: 3, offered: vec![] };
+    let ask = MembersReq { collection: C.into(), have_n: 3, offered: vec![], beside: Vec::new(), own_removal: false };
     let ans = ops::members(&mut a.ctx(), &c.id, &ask).unwrap();
     assert_eq!(ans.entries, vec![remove], "its removal, and not the member added after it");
     assert!(!ans.entries.contains(&add));
     // It cannot read or write the collection, nor offer an entry.
     assert_eq!(ops::pull(&a.ctx(), &c.id, &c.pull_req(C, 10)), Err(OpError::NotMember));
     let policy = Entry::sign(&c.private, C, 4, a.chains[C].entries.get(2).map(Entry::hash), Change::SetPolicy { policy: Policy::AutoProven }, &c.id).unwrap();
-    let ans = ops::members(&mut a.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new(), own_removal: false }).unwrap();
     assert!(ans.taken.is_empty(), "a former member's offer is not taken");
 }
 
@@ -398,7 +403,7 @@ fn a_write_cut_off_by_a_removal_is_written_again_at_the_new_epoch_and_reaches_th
     assert_eq!(lost.header.seq, 2);
     let gone = ended(&[(&a, 1), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken, vec![Ok(Taken::Extended)]);
     assert_eq!(log::collection_epoch(&a.conn, C).unwrap(), Some(1));
     // A re-issues it at the new epoch; the cut-off write still goes with it, so A's sequence reaches B unbroken.
@@ -406,14 +411,14 @@ fn a_write_cut_off_by_a_removal_is_written_again_at_the_new_epoch_and_reaches_th
     assert_eq!(ops::reissue(&a.conn, &mut signer, &a.ring, C, NOW).unwrap(), 1);
     let sent = log::since(&a.conn, C, &b.vector(C), 100).unwrap();
     assert_eq!(sent.iter().map(|r| (r.header.seq, r.header.epoch)).collect::<Vec<_>>(), vec![(2, 0), (3, 1)], "the cut-off write goes too, as a void one");
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: sent }, &NewestWins).unwrap();
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: sent, ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Ok(Outcome::Void), Ok(Outcome::Applied)], "the cut-off write changes nothing; the re-issued one is applied");
     let held = log::current(&b.conn, C, "card").unwrap().unwrap();
     let plain = super::seal::open(&b.ring, &held.header, &held.body).unwrap();
     assert_eq!(&plain[..], b"second");
     // The removed machine's old-epoch write is refused: it is no member.
     let stale = c.write(C, "card", "from the removed one");
-    let refused = ops::push(&mut b.ctx(), &c.id, &PushReq { collection: C.into(), records: vec![stale] }, &NewestWins);
+    let refused = ops::push(&mut b.ctx(), &c.id, &PushReq { collection: C.into(), records: vec![stale], ..Default::default() }, &NewestWins);
     assert_eq!(refused, Err(OpError::NotMember));
 }
 
@@ -424,12 +429,12 @@ fn a_write_at_the_new_epoch_is_a_gap_until_what_the_cut_owes_is_held() {
     a.write(C, "x", "2");
     let gone = ended(&[(&a, 2), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     // B holds none of A's records yet: A's end at the old epoch (2) is still owed, so a later sequence is a gap.
     let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
     let later = log::append_local_with(&a.conn, &mut signer, C, "y", false, NOW, super::seal::sealer(&a.ring, b"3")).unwrap();
     assert_eq!(later.header.epoch, 1);
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![later.clone()] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![later.clone()], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Err(Refused::Gap { have: 0 })]);
     sync_records(&mut b, &mut a, C);
     assert_eq!(b.vector(C).get(&a.id), Some(&3));
@@ -442,13 +447,28 @@ fn nothing_is_sealed_while_a_removal_at_the_head_is_contested() {
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
     assert!(ops::may_seal(&a.ctx(), C));
-    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken, vec![Err(MemberError::ForkLost)], "the earlier member's entry stands");
     assert!(!ops::may_seal(&a.ctx(), C), "the removal beside the head is not settled");
     let d = node(4);
     ops::change(&mut a.ctx(), C, Change::Add { member: d.subject.clone() }).unwrap();
     assert!(ops::may_seal(&a.ctx(), C), "once the head is outgrown the fork is over");
     let _ = policy;
+}
+
+#[test]
+fn a_removal_that_lost_its_place_to_a_change_made_apart_is_signed_again() {
+    let (mut a, mut b, c) = three("kanban");
+    let d = node(4);
+    let add = ops::change(&mut a.ctx(), C, Change::Add { member: d.subject.clone() }).unwrap();
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0), "it stands so far");
+    // b learns of the add, which holds the same place and was signed by an earlier member, and signs its removal again at once.
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![add], beside: Vec::new(), own_removal: false }).unwrap();
+    let state = b.chains[C].state(C).unwrap();
+    assert!(!state.members.contains_key(&c.id) && state.members.contains_key(&d.subject.id), "removed, and the add stands");
+    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0));
 }
 
 #[test]
@@ -511,10 +531,10 @@ fn a_member_whose_removal_is_among_the_entries_it_offers_sees_nothing_after_it()
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
     // The entries a member of another copy of the chain signed on top of it, handed over by the machine they remove.
     let mut other = a.chains[C].clone();
-    other.take(C, remove.clone()).unwrap();
+    other.take(C, "", remove.clone()).unwrap();
     let d = node(4);
     let add = other.next(&a.private, C, &a.id, Change::Add { member: d.subject.clone() }).unwrap();
-    let ans = ops::members(&mut a.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove.clone(), add] }).unwrap();
+    let ans = ops::members(&mut a.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove.clone(), add], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken.len(), 2);
     assert_eq!(ans.entries, vec![remove], "its removal and nothing after it, though the offer was taken first");
 }
@@ -523,17 +543,41 @@ fn a_member_whose_removal_is_among_the_entries_it_offers_sees_nothing_after_it()
 fn a_removal_that_loses_a_fork_leaves_neither_its_epoch_nor_its_ends_behind() {
     let (mut a, mut b, c) = three("kanban");
     a.write(C, "x", "1");
+    let d = node(4);
+    let add = ops::change(&mut a.ctx(), C, Change::Add { member: d.subject.clone() }).unwrap();
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![add], beside: Vec::new(), own_removal: false }).unwrap();
     let policy = ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
-    let gone = ended(&[(&a, 0), (&b, 0)]);
-    ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    // d's removal of c, which b only hears of.
+    let gone = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    let removal = b.chains[C].next(&d.private, C, &d.id, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    ops::members(&mut b.ctx(), &d.id, &MembersReq { collection: C.into(), have_n: 4, offered: vec![removal], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(log::collection_epoch(&b.conn, C).unwrap(), Some(1));
     // The earlier member's competing entry wins at B: the removal is gone, and with it its epoch and its ends.
-    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] }).unwrap();
+    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new(), own_removal: false }).unwrap();
     assert!(matches!(ans.taken[0], Ok(Taken::Replaced(_))));
     assert_eq!(log::collection_epoch(&b.conn, C).unwrap(), Some(0));
     let pushed = log::since(&a.conn, C, &log::Vector::new(), 10).unwrap();
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed }, &NewestWins).unwrap();
-    assert_eq!(ans.results, vec![Ok(Outcome::Applied)], "A's write past the lost removal's end is taken");
+    let ends: i64 = b.conn.query_row("SELECT COUNT(*) FROM db_sync_epoch_cut WHERE collection = ?1", [C], |r| r.get(0)).unwrap();
+    assert_eq!(ends, 0, "no end is left for the lost removal");
+    // d's removal is still to be signed again, so B takes nothing from A until it is.
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed, ..Default::default() }, &NewestWins);
+    assert!(matches!(ans, Err(OpError::Paused)));
+}
+
+#[test]
+fn a_machine_waited_for_that_a_removal_names_is_served_nothing() {
+    let (mut a, mut b, c) = three("kanban");
+    let policy = ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    // c takes itself out, apart from that change, and loses the place to it: c is waited for, and its removal names it.
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    let left = b.chains[C].next(&c.private, C, &c.id, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    ops::members(&mut b.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![left], beside: Vec::new(), own_removal: false }).unwrap();
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new(), own_removal: false }).unwrap();
+    assert!(b.chains[C].state(C).unwrap().members.contains_key(&c.id), "the change that won still lists c");
+    assert!(matches!(ops::pull(&b.ctx(), &c.id, &c.pull_req(C, 10)), Err(OpError::Paused)));
+    let push = PushReq { collection: C.into(), records: vec![], ..Default::default() };
+    assert!(matches!(ops::push(&mut b.ctx(), &c.id, &push, &NewestWins), Err(OpError::Paused)));
+    assert!(matches!(ops::keys(&b.ctx(), &c.id, &ops::KeysReq { collection: C.into(), have: Vec::new() }), Err(OpError::Paused)));
 }
 
 #[test]
@@ -544,17 +588,17 @@ fn a_later_sequence_after_a_cut_is_never_taken_before_the_ones_before_it() {
     a.write(C, "x", "2");
     let gone = ended(&[(&a, 1), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
     assert_eq!(ops::reissue(&a.conn, &mut signer, &a.ring, C, NOW).unwrap(), 1);
     a.write(C, "y", "4");
     let all = log::since(&a.conn, C, &b.vector(C), 100).unwrap();
     assert_eq!(all.iter().map(|r| r.header.seq).collect::<Vec<_>>(), vec![2, 3, 4]);
     // The last arrives first: 2 (void) and 3 are still owed, so it is a gap and the vector does not move past them.
-    let early = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![all[2].clone()] }, &NewestWins).unwrap();
+    let early = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![all[2].clone()], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(early.results, vec![Err(Refused::Gap { have: 1 })]);
     assert_eq!(b.vector(C).get(&a.id), Some(&1));
-    let in_order = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: all }, &NewestWins).unwrap();
+    let in_order = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: all, ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(in_order.results, vec![Ok(Outcome::Void), Ok(Outcome::Applied), Ok(Outcome::Applied)]);
     assert_eq!(b.vector(C).get(&a.id), Some(&4));
 }
@@ -581,7 +625,7 @@ fn the_chains_come_back_after_a_restart_with_their_removals_and_unsettled_forks(
     ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     assert!(!ops::may_seal(&a.ctx(), C));
     let back = chain_store::load_all(&a.conn).unwrap();
     assert_eq!(back, a.chains);
@@ -624,7 +668,7 @@ fn a_chain_that_cannot_be_stored_leaves_the_key_epoch_and_the_chain_where_they_w
     let (before, epoch) = (a.chains[C].clone(), log::collection_epoch(&a.conn, C).unwrap());
     a.conn.execute("DROP TABLE db_sync_chain", []).unwrap();
 
-    let offered = MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] };
+    let offered = MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false };
     assert!(ops::members(&mut a.ctx(), &b.id, &offered).is_err());
     assert_eq!(log::collection_epoch(&a.conn, C).unwrap(), epoch, "taken from another member");
     assert_eq!(a.chains[C], before);
@@ -654,7 +698,7 @@ fn a_stored_fork_must_be_one_that_was_valid_beside_the_head_and_held_once() {
     ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove.clone()] }).unwrap();
+    ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove.clone()], beside: Vec::new(), own_removal: false }).unwrap();
     let chain = &a.chains[C];
     let head = chain.entries.last().unwrap().clone();
     assert_eq!(chain.forks(), &[remove.clone()]);
@@ -697,7 +741,7 @@ fn every_request_and_answer_survives_json_and_a_record_still_verifies_after_it()
     }
     let req = b.pull_req(C, 10);
     assert_eq!(through_json(&req), req);
-    let push = PushReq { collection: C.into(), records: pull.records.clone() };
+    let push = PushReq { collection: C.into(), records: pull.records.clone(), ..Default::default() };
     assert_eq!(through_json(&push), push);
     let pushed = ops::push(&mut b.ctx(), &a.id, &push, &NewestWins).unwrap();
     assert_eq!(through_json(&pushed), pushed);
@@ -705,7 +749,7 @@ fn every_request_and_answer_survives_json_and_a_record_still_verifies_after_it()
     assert_eq!(through_json(&hello), hello);
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut a.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    let members = MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] };
+    let members = MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false };
     assert_eq!(through_json(&members), members);
     let answered = ops::members(&mut b.ctx(), &a.id, &members).unwrap();
     assert_eq!(through_json(&answered), answered);

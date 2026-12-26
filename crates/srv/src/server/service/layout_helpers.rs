@@ -277,7 +277,7 @@ pub(super) async fn queue_target_layout_split(
 /// (`sagas::delete_block`, `sagas::close_pane`) out of its source tab's
 /// layout: srv's tree, then a queued `delete` so a window that already shows
 /// the tab drops it too (a window that missed it would show a pane whose block
-/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`).
+/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`).
 pub(crate) async fn queue_source_layout_delete(
     state: &super::super::AppState,
     source_tab_id: &str,

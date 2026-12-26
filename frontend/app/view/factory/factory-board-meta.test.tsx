@@ -41,13 +41,15 @@ vi.mock("@/app/store/mps", () => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: (_client: unknown, req: { board?: string; since?: number }) => {
+        KanbanListCommand: (_client: unknown, req: { board?: string; since?: number; boards_only?: boolean }) => {
             const answer = { default_board: "main", boards: world.boards.map((b) => ({ ...b, id: b.id ?? `id-${b.slug}` })) };
             // The board link's read names "all"; the factory list's names nothing.
             if (req.board) {
                 world.lookups.push(req);
                 return world.lookupFails ? Promise.reject(new Error("offline")) : Promise.resolve(answer);
             }
+            // The factory list wants the boards and no task.
+            if (!req.boards_only) return Promise.reject(new Error("a whole board was asked for"));
             world.lists++;
             return Promise.resolve(answer);
         },

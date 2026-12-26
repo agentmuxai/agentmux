@@ -149,6 +149,23 @@ fn a_zone_whose_frame_does_not_decode_is_put_back_though_the_store_passes_its_ch
     assert!(!repair::requested(&path) && !repair::needs_start(&path));
 }
 
+/// The record of a start that rebuilt nothing says nothing of an earlier repair, but keeps the zones one that was cut off still owes.
+#[test]
+fn a_sound_store_takes_from_an_earlier_record_only_what_is_still_to_be_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let earlier = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, after_bytes: 8, rows_lost: 5, damaged_zones: vec![ZONES[1].to_string()], ..Default::default() };
+    let record_after = |earlier: &repair::Last| {
+        std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(earlier).unwrap()).unwrap();
+        repair::request(&path, "read", Some(ZONES[0]), 2).unwrap();
+        assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
+        repair::status(&path).1.unwrap()
+    };
+    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], ..Default::default() });
+    let cut_off = repair::Last { restore_pending: true, ..earlier };
+    assert_eq!(record_after(&cut_off), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[1].to_string(), ZONES[0].to_string()], restore_pending: false, ..cut_off.clone() });
+}
+
 #[test]
 fn nothing_is_rebuilt_while_another_srv_runs_and_the_request_waits() {
     let dir = tempfile::tempdir().unwrap();
@@ -383,4 +400,37 @@ fn a_verified_original_is_kept_when_the_rebuilt_store_cannot_be_flushed() {
     assert_eq!(repair::settle_original(&paths, &kept, true), repair::Settled::Kept(kept.clone()));
     assert_eq!(std::fs::read(&kept).unwrap(), vec![0xABu8; 70_000]);
     assert!(super::erase::seen::take().is_empty(), "nothing was overwritten");
+}
+
+#[test]
+fn the_regular_check_asks_for_a_repair_but_not_again_within_a_week_of_one_that_was_given_up() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    assert!(repair::request_by_check(&path, 1).unwrap() && repair::requested(&path), "asked for");
+    repair::cancel(&path).unwrap();
+
+    let gave_up = repair::Last { at_ms: DAY, error: Some("no".into()), ..Default::default() };
+    std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(&gave_up).unwrap()).unwrap();
+    assert!(!repair::request_by_check(&path, 7 * DAY).unwrap() && !repair::requested(&path), "six days after it");
+    assert!(repair::request_by_check(&path, 8 * DAY).unwrap() && repair::requested(&path), "a week after it");
+}
+
+#[test]
+fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    let last = |l: &repair::Last| std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(l).unwrap()).unwrap();
+    assert!(!repair::unfinished(&path, Some(true)));
+    assert!(repair::unfinished(&path, None), "not known before this process's first check has ended");
+    assert!(repair::unfinished(&path, Some(false)), "this process's check found a problem");
+    repair::request(&path, "read", None, 1).unwrap();
+    assert!(repair::unfinished(&path, Some(true)), "a repair is asked for, whatever the check says");
+    repair::cancel(&path).unwrap();
+    last(&repair::Last { restore_pending: true, ..Default::default() });
+    assert!(repair::unfinished(&path, Some(true)), "conversations are still to be put back");
+    last(&repair::Last { error: Some("no".into()), ..Default::default() });
+    assert!(!repair::unfinished(&path, Some(true)), "given up, and a check that passed since then settles it");
+    last(&repair::Last::default());
+    assert!(!repair::unfinished(&path, Some(true)), "repaired");
 }
