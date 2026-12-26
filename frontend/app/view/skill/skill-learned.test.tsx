@@ -106,6 +106,18 @@ describe("learned skills in Memory → Skills", () => {
         expect(line.textContent).toContain("Given to new agents. Used by 1 agent. Learned from Korp.");
     });
 
+    it("does not say who is given an archived skill: no agent is", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([{ ...catalogSkill("k2", "fix-ci"), new_agents: true, bound_count: 1 }]);
+        rpc.SkillLearnedListCommand.mockResolvedValue([learned({ state: "archived" })]);
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        const line = (await screen.findByText("Learned from finished tasks")).nextElementSibling!;
+        expect(line.textContent).toContain("Learned from Korp.");
+        expect(line.textContent).not.toMatch(/Given to|Used by/);
+        expect(screen.getByText("Archived: no agent is given it.")).toBeTruthy();
+    });
+
     it.each([
         [{ all_agents: true, bound_count: 2 }, ["Given to every agent"]],
         [{ new_agents: true }, ["Given to new agents"]],

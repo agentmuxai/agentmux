@@ -106,7 +106,8 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
             <span class="agent-primitive-modal-field-label">{t("skill.learned.recordLabel")}</span>
             <p class="agent-primitive-modal-global-note">
                 <Pill tone={stateTone(props.item.state)}>{stateLabel(props.item.state)}</Pill>{" "}
-                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog(), reachSentences)}>
+                {/* An archived skill is given to no one, whatever its switches say: the note below says so instead. */}
+                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog(), archived() ? () => [] : reachSentences)}>
                     {(fact) => <span>{fact}. </span>}
                 </For>
             </p>
