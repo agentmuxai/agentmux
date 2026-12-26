@@ -44,6 +44,12 @@ import "./move-in.scss";
 
 export { formatDay };
 
+/** The days a tool's sessions cover. A reader that records no end leaves only the start. */
+function daySpan(startMs: number | null, endMs: number | null): string {
+    const days = [startMs, endMs].filter((ms) => ms != null).map(formatDay);
+    return days.length > 0 ? days.join(" – ") : "—";
+}
+
 /** A store the srv side knows, with the paths it resolved to on this computer. */
 export type StoreRow = {
     id: string;
@@ -359,7 +365,7 @@ function InventoryPanel(props: {
                                         <Show when={line.limitNote}> <span class="move-in-muted">{line.limitNote}</span></Show>
                                     </th>
                                     <td>{line.sessions > 0 ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
-                                    <td>{line.sessions > 0 ? `${formatDay(line.startedMs)} – ${formatDay(line.endedMs)}` : "—"}</td>
+                                    <td>{line.sessions > 0 ? daySpan(line.startedMs, line.endedMs) : "—"}</td>
                                     <td>{line.sessions > 0 ? formatBytes(line.bytes) : "—"}</td>
                                 </tr>
                             )}
