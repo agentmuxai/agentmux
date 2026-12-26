@@ -48,8 +48,8 @@
 //! `late_ms` is how late the beat was when the task was sent; the other two count from then. A task that ran at once
 //! with the beat back just after says a second worker was all it took. A task that ran long before the beat came back
 //! says a worker was free while the beat stayed held. A task that ran only as the beat came back, or `pending`, says
-//! no worker was free. One task is sent per stall, stalls merged by [`Config::merge_gap`] included, and none once the
-//! process has been asked to stop ([`shutting_down`]).
+//! no worker was free. One task is sent each time the beat falls that far behind, so a stall the beat comes and goes
+//! in has one each time; none once the process has been asked to stop ([`shutting_down`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -221,11 +221,10 @@ pub fn shutting_down() {
     SHUTTING_DOWN.store(true, Ordering::Relaxed);
 }
 
-/// The one empty task sent while the beat is late, and whether this stall has had it. Pure over the times it is given.
+/// The one empty task sent while the beat is late. Pure over the times it is given.
 #[derive(Debug, Default)]
 struct SecondWorker {
     sent: Option<Sent>,
-    used: bool,
 }
 
 #[derive(Debug)]
@@ -237,15 +236,13 @@ struct Sent {
 }
 
 impl SecondWorker {
-    /// One look, after the tracker's (`in_stall` is what it now says). `send` spawns the task.
-    #[allow(clippy::too_many_arguments)]
+    /// One look. `send` spawns the task.
     fn look(
         &mut self,
         cfg: &Config,
         now_ms: u64,
         last_beat_ms: u64,
         watcher_late_ms: u64,
-        in_stall: bool,
         leaving: bool,
         send: impl FnOnce() -> Arc<AtomicU64>,
     ) -> Option<Event> {
@@ -253,17 +250,12 @@ impl SecondWorker {
         let late_ms = now_ms.saturating_sub(last_beat_ms).saturating_sub(cfg.beat_every.as_millis() as u64);
         if late_ms >= after_ms {
             // A watching thread that is late too means the machine, which another worker would not help.
-            if !self.used && !leaving && watcher_late_ms < after_ms {
-                self.used = true;
+            if self.sent.is_none() && !leaving && watcher_late_ms < after_ms {
                 self.sent = Some(Sent { at_ms: now_ms, late_ms, ran_at_ms: send() });
             }
             return None;
         }
-        let Some(sent) = self.sent.take() else {
-            self.used &= in_stall;
-            return None;
-        };
-        self.used = in_stall;
+        let sent = self.sent.take()?;
         let ran_at = sent.ran_at_ms.load(Ordering::Relaxed);
         Some(Event::Woke {
             late_ms: sent.late_ms,
@@ -335,7 +327,7 @@ pub fn watch(runtime: tokio::runtime::Handle, cfg: Config, on_event: impl Fn(Eve
                 ran_at
             };
             let leaving = SHUTTING_DOWN.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed);
-            if let Some(ev) = second.look(&cfg, now_ms, last_beat_ms, watcher_late_ms, tracker.stall.is_some(), leaving, send) {
+            if let Some(ev) = second.look(&cfg, now_ms, last_beat_ms, watcher_late_ms, leaving, send) {
                 on_event(ev);
             }
         }
@@ -560,34 +552,32 @@ mod tests {
     }
 
     /// The look at `now` of a [`SecondWorker`], the last beat at `beat`; `ran` is where a sent task would write.
-    fn second(s: &mut SecondWorker, now: u64, beat: u64, in_stall: bool, ran: &Arc<AtomicU64>) -> Option<Event> {
-        s.look(&Config::default(), now, beat, 0, in_stall, false, || ran.clone())
+    fn second(s: &mut SecondWorker, now: u64, beat: u64, ran: &Arc<AtomicU64>) -> Option<Event> {
+        s.look(&Config::default(), now, beat, 0, false, || ran.clone())
     }
 
     #[test]
     fn a_late_beat_sends_one_task_and_says_what_came_of_it() {
         let (mut s, ran) = (SecondWorker::default(), Arc::new(AtomicU64::new(NOT_RUN)));
-        assert_eq!(second(&mut s, 1_500, 1_000, false, &ran), None);
+        assert_eq!(second(&mut s, 1_500, 1_000, &ran), None);
         assert!(s.sent.is_none(), "400 ms late is under the line");
-        assert_eq!(second(&mut s, 1_750, 1_000, false, &ran), None);
+        assert_eq!(second(&mut s, 1_750, 1_000, &ran), None);
         assert_eq!(s.sent.as_ref().map(|x| (x.at_ms, x.late_ms)), Some((1_750, 650)));
         ran.store(1_751, Ordering::Relaxed);
-        assert_eq!(second(&mut s, 2_000, 1_900, false, &ran), Some(Event::Woke { late_ms: 650, ran_ms: Some(1), back_ms: 150 }));
-        assert_eq!(second(&mut s, 2_250, 2_200, false, &ran), None, "said once");
+        assert_eq!(second(&mut s, 2_000, 1_900, &ran), Some(Event::Woke { late_ms: 650, ran_ms: Some(1), back_ms: 150 }));
+        assert_eq!(second(&mut s, 2_250, 2_200, &ran), None, "said once");
     }
 
     #[test]
-    fn a_stall_gets_one_task_however_often_it_returns() {
+    fn each_late_spell_gets_one_task_however_long_it_goes_on() {
         let (mut s, ran) = (SecondWorker::default(), Arc::new(AtomicU64::new(NOT_RUN)));
-        second(&mut s, 2_000, 1_000, true, &ran);
-        assert!(matches!(second(&mut s, 3_000, 2_950, true, &ran), Some(Event::Woke { ran_ms: None, .. })));
-        // Late again inside the same stall.
-        second(&mut s, 4_500, 3_000, true, &ran);
-        assert!(s.sent.is_none());
-        // The stall is over; the next one gets its own.
-        second(&mut s, 10_000, 9_950, false, &ran);
-        second(&mut s, 11_000, 10_000, false, &ran);
-        assert!(s.sent.is_some());
+        second(&mut s, 2_000, 1_000, &ran);
+        // The same spell goes on: nothing more is sent.
+        assert_eq!(s.look(&Config::default(), 2_500, 1_000, 0, false, || -> Arc<AtomicU64> { panic!("sent twice") }), None);
+        assert!(matches!(second(&mut s, 3_000, 2_950, &ran), Some(Event::Woke { ran_ms: None, .. })));
+        // Late again moments later: a spell of its own.
+        second(&mut s, 4_500, 3_000, &ran);
+        assert_eq!(s.sent.as_ref().map(|x| x.at_ms), Some(4_500));
     }
 
     #[test]
@@ -595,8 +585,8 @@ mod tests {
         let cfg = Config::default();
         let mut s = SecondWorker::default();
         let never = || -> Arc<AtomicU64> { panic!("sent") };
-        assert_eq!(s.look(&cfg, 5_000, 1_000, 3_000, false, false, never), None);
-        assert_eq!(s.look(&cfg, 5_000, 1_000, 0, false, true, never), None);
+        assert_eq!(s.look(&cfg, 5_000, 1_000, 3_000, false, never), None);
+        assert_eq!(s.look(&cfg, 5_000, 1_000, 0, true, never), None);
     }
 
     #[test]
