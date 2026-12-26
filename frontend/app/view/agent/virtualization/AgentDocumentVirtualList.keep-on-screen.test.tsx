@@ -153,7 +153,11 @@ describe("AgentDocumentVirtualList: rows on screen stay put when rows above are 
 
     // The reader can be in the turn's tail, which the layout slice has no rows for, and can have jumped there after the
     // page was asked for: the row they are at when it comes in is the one that stays.
-    it("keeps the row being read when a page of older rows comes in above it, in the tail too", () => {
+    // At the very top nothing scrolled to ask for it ("Show older", a wheel turned up there); it holds there as well.
+    it.each([
+        ["half past the third row", 250],
+        ["at the very top", 0],
+    ])("keeps the row being read when a page of older rows comes in above it, in the tail too: %s", (_, from) => {
         const { nodes, setNodes, scroller, viewState } = setup(8, (i) => line(1000 + i));
         const ROW = 100;
         let drawn = nodes(); // what the page has laid out: the old rows until the change is through
@@ -165,11 +169,11 @@ describe("AgentDocumentVirtualList: rows on screen stay put when rows above are 
             return { top, bottom: top + (at < 0 ? 300 : ROW), height: ROW } as DOMRect;
         });
         viewState.disengageStickToBottom();
-        scroller().scrollTop = 250; // half past the third row
-        dispatch(BID, { type: "Scrolled", scrollTop: 250, viewportPx: 300 });
+        scroller().scrollTop = from;
+        dispatch(BID, { type: "Scrolled", scrollTop: from, viewportPx: 300 });
         setNodes((prev) => [...Array.from({ length: 5 }, (_, i) => line(i)), ...prev]);
         drawn = nodes();
         for (let n = 0; n < 6 && frames.length > 0; n++) frames.splice(0).forEach((cb) => cb(0));
-        expect(scroller().scrollTop).toBe(250 + 5 * ROW);
+        expect(scroller().scrollTop).toBe(from + 5 * ROW);
     });
 });

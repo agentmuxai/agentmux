@@ -56,7 +56,7 @@ let shown: DocumentNode[] = [];
 let shownList: { onLoadOlder?: () => Promise<void> } = {};
 vi.mock("../components/AgentDocumentView", () => ({
     AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void> }) => (
-        <div>
+        <div class="agent-document">
             {(() => {
                 shownList = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
@@ -185,6 +185,23 @@ describe("Up in History while a page is being read", () => {
         await release();
         expect(marked()).toBe("one");
         expect(status()).toBe("");
+    });
+
+    it("stays where it landed when the page came from a wheel turned up at the very top", async () => {
+        mount();
+        await settle();
+        const list = document.querySelector<HTMLElement>(".agent-document")!;
+        const moved: number[] = [];
+        Object.defineProperty(list, "scrollTop", { configurable: true, get: () => 0, set: (top: number) => moved.push(top) });
+        disk.hold = true;
+        list.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+        await settle();
+        expect(disk.waiting).toHaveLength(1);
+        controls().previous();
+        await release();
+        expect(marked()).toBe("two");
+        // Only the list moves the view: a place worked out before the read would undo the landing.
+        expect(moved).toEqual([]);
     });
 
     it("says that a read failed, and the next press tries again", async () => {
