@@ -36,6 +36,7 @@ const UNREAD = {
     no_answer: "atlas.unread.noAnswer",
     outdated: "atlas.unread.outdated",
     refused: "atlas.unread.refused",
+    clock: "atlas.unread.clock",
     not_asked: "atlas.unread.notAsked",
 } as const;
 

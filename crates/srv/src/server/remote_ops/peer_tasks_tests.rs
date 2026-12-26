@@ -33,6 +33,23 @@ fn waiting_for(num: i64, name: &str) -> Row {
     r
 }
 
+/// The computer "lab" at `address`, where nothing answers.
+fn lab(address: &str, install_id: &str) -> LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": format!("v0-{address}"), "hostname": "lab", "channel": "stable", "version": "0.60.97", "address": address, "port": 1, "auth_key": "k",
+        "agents": ["Ann"], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
+    }))
+    .unwrap()
+}
+
+/// An agent of this computer, to sign with.
+fn signing_agent(state: &AppState) -> &'static str {
+    let mut ann = crate::backend::storage::agents::test_agent_def("uid-map-ann", "Map Ann", "claude", "host", 1, "");
+    ann.slug = "map-ann".into();
+    state.mstore.agent_def_insert(&mut ann).unwrap();
+    "map-ann"
+}
+
 fn numbers(a: &AgentTasks) -> Vec<(i64, bool)> {
     a.tasks.iter().map(|t| (t.num, t.held)).collect()
 }
@@ -148,6 +165,8 @@ fn a_silent_computer_keeps_its_last_answer_only_while_that_is_current_and_one_th
     one.heard(Said::No, later, later);
     assert!(one.current(later).is_none());
     assert!(!one.due(later + ASK_EVERY) && one.due(later + AFTER_REFUSAL));
+    one.heard(Said::Clock, later, later);
+    assert!(!one.due(later + AFTER_SILENCE) && one.due(later + AFTER_REFUSAL), "a wrong clock is not put right in seconds");
 
     one.heard(Said::Tasks(some_tasks(3)), later, later);
     one.heard(Said::Unproven, later, later);
@@ -160,7 +179,7 @@ fn a_computer_that_was_asked_and_has_no_current_tasks_says_why() {
     let start = Instant::now();
     let mut one = Known::default();
     assert_eq!(one.unread(start), None, "not asked yet");
-    for (said, why) in [(Said::Silent, "no_answer"), (Said::TooOld, "outdated"), (Said::No, "refused"), (Said::NotAsked, "not_asked")] {
+    for (said, why) in [(Said::Silent, "no_answer"), (Said::TooOld, "outdated"), (Said::No, "refused"), (Said::Clock, "clock"), (Said::NotAsked, "not_asked")] {
         one.heard(said, start, start);
         assert_eq!((one.current(start).is_none(), one.unread(start)), (true, Some(why)));
     }
@@ -193,14 +212,15 @@ fn an_answer_is_read_with_every_bound_put_on_it_again_and_anything_else_is_nothi
     assert_eq!(said_by(RemoteOpResult::refused("install_not_trusted")), Said::No);
     assert_eq!(said_by(RemoteOpResult::failed("could not reach that machine")), Said::Silent);
     assert_eq!(said_by(RemoteOpResult::refused("signed_before_restart")), Said::Silent, "it has just started, and answers the next one");
+    assert_eq!(said_by(RemoteOpResult::refused("stale_request")), Said::Clock, "it answered: the two clocks differ");
 }
 
 #[tokio::test]
 async fn a_computer_this_one_does_not_trust_is_never_asked() {
     let state = test_state();
-    assert_eq!(ask(&state, Some("ann"), "", "lab").await, Said::Unproven, "one that names no install");
-    assert_eq!(ask(&state, Some("ann"), "an-install-nobody-approved", "lab").await, Said::Unproven);
-    assert_eq!(ask(&state, None, "an-install-nobody-approved", "lab").await, Said::Unproven, "and nothing is said of it");
+    assert_eq!(ask(&state, Some("ann"), &lab("127.0.0.1", "")).await, Said::Unproven, "one that names no install");
+    assert_eq!(ask(&state, Some("ann"), &lab("127.0.0.1", "an-install-nobody-approved")).await, Said::Unproven);
+    assert_eq!(ask(&state, None, &lab("127.0.0.1", "an-install-nobody-approved")).await, Said::Unproven, "and nothing is said of it");
 }
 
 #[tokio::test]
@@ -211,29 +231,38 @@ async fn a_question_this_computer_could_not_send_is_not_called_the_other_ones_si
     let install = cert.instance_id.clone();
     state.lan_discovery.seed_lan_cert_for_test("rop-unsent", cert);
     trust_install(&state, &install);
-    assert_eq!(ask(&state, None, &install, "lab").await, Said::NotAsked, "no agent runs here to sign with");
-    assert_eq!(ask(&state, Some("a-name-no-agent-has-here"), &install, "lab").await, Said::NotAsked);
+    assert_eq!(ask(&state, None, &lab("127.0.0.1", &install)).await, Said::NotAsked, "no agent runs here to sign with");
+    assert_eq!(ask(&state, Some("a-name-no-agent-has-here"), &lab("127.0.0.1", &install)).await, Said::NotAsked);
+}
+
+#[tokio::test]
+async fn two_computers_that_only_the_address_tells_apart_are_each_asked() {
+    use crate::server::remote_ops::send::{call_peer_if_sent, host_for, resolve_peer};
+    let both = [lab("192.0.2.1", "install-1"), lab("192.0.2.2", "install-2")];
+    let name = host_for(&both[0], &both);
+    assert!(resolve_peer(&both, &name).is_err(), "no name fits only one of them: {name}");
+    let asked: Vec<String> = targets(&both).into_iter().map(|(_, peer)| peer.address).collect();
+    assert_eq!(asked, ["192.0.2.1", "192.0.2.2"]);
+
+    let state = test_state();
+    let slug = signing_agent(&state);
+    let sent = call_peer_if_sent(&state, slug, &lab("127.0.0.1", "install-1"), OP, json!({}), REASON).await;
+    assert!(sent.is_ok(), "it goes to the computer given, whatever its name finds here: {sent:?}");
 }
 
 #[tokio::test]
 async fn an_agent_that_asks_for_them_itself_leaves_an_audit_row_and_the_map_leaves_none() {
-    use crate::server::remote_ops::send::{call_if_sent, handle_agent_remote_op, RemoteOpRequest};
+    use crate::server::remote_ops::send::{call_peer_if_sent, handle_agent_remote_op, RemoteOpRequest};
     let state = test_state();
-    let mut ann = crate::backend::storage::agents::test_agent_def("uid-map-ann", "Map Ann", "claude", "host", 1, "");
-    ann.slug = "map-ann".into();
-    state.mstore.agent_def_insert(&mut ann).unwrap();
-    // A computer that nothing answers for: how the ask ends does not matter here.
-    let lab: LanInstance = serde_json::from_value(json!({
-        "instance_id": "v0", "hostname": "lab", "version": "0.60.97", "address": "127.0.0.1", "port": 1, "auth_key": "k",
-        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": ""
-    }))
-    .unwrap();
-    state.lan_discovery.seed_peers_for_test(vec![lab]);
+    let slug = signing_agent(&state);
+    // How the ask ends does not matter here.
+    let lab = lab("127.0.0.1", "");
+    state.lan_discovery.seed_peers_for_test(vec![lab.clone()]);
     let rows = || serde_json::to_string(&state.reactive_handler.get_audit_log(usize::MAX)).unwrap().matches(&format!("remote.request {OP}")).count();
 
-    let _ = call_if_sent(&state, "map-ann", "lab", OP, json!({}), REASON).await;
+    let _ = call_peer_if_sent(&state, slug, &lab, OP, json!({}), REASON).await;
     assert_eq!(rows(), 0, "the map asks every few seconds");
-    let req: RemoteOpRequest = serde_json::from_value(json!({ "agent_id": "map-ann", "host": "lab", "op": OP })).unwrap();
+    let req: RemoteOpRequest = serde_json::from_value(json!({ "agent_id": slug, "host": "lab", "op": OP })).unwrap();
     let _ = handle_agent_remote_op(State(state.clone()), Some(Extension(Caller::Agent { uid: "uid-map-ann".into() })), Json(req)).await;
     assert_eq!(rows(), 1, "an agent's own read is on the record");
 }

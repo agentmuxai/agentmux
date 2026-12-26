@@ -4708,6 +4708,7 @@
     "atlas.zoom.out": "Zoom out",
     "atlas.zoom.in": "Zoom in",
     "atlas.refit": "Refit",
+    "atlas.unread.clock": "tasks not shown: its clock and this computer's differ",
     "atlas.unread.noAnswer": "tasks not shown: it isn't answering",
     "atlas.unread.notAsked": "tasks not shown: this computer couldn't ask it",
     "atlas.unread.outdated": "tasks not shown: update AgentMux on it",

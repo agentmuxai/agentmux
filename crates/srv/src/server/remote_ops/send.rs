@@ -163,7 +163,11 @@ fn fresh_nonce() -> String {
 /// sign is a `failed` result, so every caller gets one shape back. The srv-side door for
 /// operations that other features make: the fleet Global Memory sync (`fleet_sync`) is the first.
 pub(crate) async fn call(state: &AppState, slug: &str, host: &str, op: &str, params: Value, reason: &str) -> RemoteOpResult {
-    call_if_sent(state, slug, host, op, params, reason).await.unwrap_or_else(|unsent| *unsent)
+    let answered = match signing_uid(state, slug) {
+        Ok(uid) => send_as(state, slug, &uid, host, Ask { op, params, reason, by_agent: false }).await,
+        Err(none) => Err(none),
+    };
+    answered.unwrap_or_else(|unsent| *unsent)
 }
 
 /// A request that never left this machine, with the result its caller gets.
@@ -173,13 +177,19 @@ fn unsent(result: RemoteOpResult) -> Result<RemoteOpResult, Unsent> {
     Err(Box::new(result))
 }
 
-/// [`call`], for a caller that says something of the other machine: `Err` is a request that was not sent, so the reason in it is
-/// this machine's own and nothing the other one did.
-pub(super) async fn call_if_sent(state: &AppState, slug: &str, host: &str, op: &str, params: Value, reason: &str) -> Result<RemoteOpResult, Unsent> {
-    match crate::backend::agent_resolve::resolve_agent_id(&state.mstore, slug) {
-        Ok(uid) => send_as(state, slug, &uid, host, Ask { op, params, reason, by_agent: false }).await,
-        Err(e) => unsent(RemoteOpResult::failed(&format!("no agent {slug:?} here: {e}"))),
+fn signing_uid(state: &AppState, slug: &str) -> Result<String, Unsent> {
+    crate::backend::agent_resolve::resolve_agent_id(&state.mstore, slug).map_err(|e| Box::new(RemoteOpResult::failed(&format!("no agent {slug:?} here: {e}"))))
+}
+
+/// [`call`], for a caller that has the machine itself and says something of it. It goes to `peer` and no other: two machines can
+/// have one name, which [`resolve_peer`] then refuses. `Err` is a request that was not sent, so the reason in it is this machine's
+/// own and nothing the other one did.
+pub(super) async fn call_peer_if_sent(state: &AppState, slug: &str, peer: &LanInstance, op: &str, params: Value, reason: &str) -> Result<RemoteOpResult, Unsent> {
+    if !enabled(state) {
+        return unsent(RemoteOpResult::refused("remote_ops_off"));
     }
+    let uid = signing_uid(state, slug)?;
+    send_to(state, slug, &uid, peer.hostname.trim(), peer, Ask { op, params, reason, by_agent: false }).await
 }
 
 /// What is asked of the other machine, and whether an agent asks it itself (or a feature of this machine, in an agent's name).
@@ -191,14 +201,18 @@ struct Ask<'a> {
 }
 
 async fn send_as(state: &AppState, slug: &str, uid: &str, host: &str, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
-    let Ask { op, params, reason, by_agent } = ask;
     if !enabled(state) {
         return unsent(RemoteOpResult::refused("remote_ops_off"));
     }
-    let peer = match resolve_peer(&state.lan_discovery.get_instances(), host) {
-        Ok(p) => p,
-        Err(e) => return unsent(RemoteOpResult::failed(&e)),
-    };
+    match resolve_peer(&state.lan_discovery.get_instances(), host) {
+        Ok(peer) => send_to(state, slug, uid, host, &peer, ask).await,
+        Err(e) => unsent(RemoteOpResult::failed(&e)),
+    }
+}
+
+/// Signs what is asked and sends it to `peer`, which the asker named `host`.
+async fn send_to(state: &AppState, slug: &str, uid: &str, host: &str, peer: &LanInstance, ask: Ask<'_>) -> Result<RemoteOpResult, Unsent> {
+    let Ask { op, params, reason, by_agent } = ask;
     let Some(key) = state.mstore.agent_lan_key_ensure(slug).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
         return unsent(RemoteOpResult::failed("this agent has no LAN key to sign with"));
     };
@@ -225,11 +239,11 @@ async fn send_as(state: &AppState, slug: &str, uid: &str, host: &str, ask: Ask<'
     let Some(signed) = envelope.sign_with(&key, super::max_params_of(op)) else {
         return unsent(RemoteOpResult::failed("the request could not be signed (too long, or a malformed field)"));
     };
-    let posted = post_within(state, &peer, &signed, timeout_of(op)).await;
+    let posted = post_within(state, peer, &signed, timeout_of(op)).await;
     let sent = posted.is_ok();
     let mut result = posted.unwrap_or_else(|unsent| *unsent);
-    explain_not_found(&mut result, &peer);
-    explain_too_old(&mut result, &peer);
+    explain_not_found(&mut result, peer);
+    explain_too_old(&mut result, peer);
     if op == "tasks.enqueue" {
         crate::server::task_flow_notes::note_remote_filed(slug, &peer.hostname, &target, &result.result);
     }

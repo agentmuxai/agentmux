@@ -47,14 +47,15 @@ describe("a computer whose tasks can't be shown", () => {
     const notes = (g: AtlasGraph) => g.regions.map((r) => r.note);
 
     it("says why in its own note, after what is there already", () => {
-        const unread = readUnread({ unread: { a: "no_answer", b: "outdated", c: "refused", d: "outdated", f: "not_asked" } });
-        const got = noteUnread(graph(region("a"), region("b"), region("c", { note: "Docker is off" }), region("e"), region("f")), unread);
+        const unread = readUnread({ unread: { a: "no_answer", b: "outdated", c: "refused", d: "outdated", f: "not_asked", g: "clock" } });
+        const got = noteUnread(graph(region("a"), region("b"), region("c", { note: "Docker is off" }), region("e"), region("f"), region("g")), unread);
         expect(notes(got)).toEqual([
             "tasks not shown: it isn't answering",
             "tasks not shown: update AgentMux on it",
             "Docker is off · tasks not shown: it refused",
             undefined,
             "tasks not shown: this computer couldn't ask it",
+            "tasks not shown: its clock and this computer's differ",
         ]);
     });
 

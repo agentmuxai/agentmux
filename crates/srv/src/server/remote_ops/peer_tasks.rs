@@ -186,6 +186,8 @@ enum Said {
     TooOld,
     /// It refused, or gave something else: it has nothing to show.
     No,
+    /// It refused because its clock and this computer's are more than a minute apart, which lasts until one is put right.
+    Clock,
     /// This computer could not tell now that it is the person's own, so it was not asked: nothing to show, but that can change.
     Unproven,
     /// It is the person's own, but this computer could not send it the question: the fault is here, not there.
@@ -231,6 +233,7 @@ impl Known {
             Said::Tasks(_) | Said::Unproven => None,
             Said::TooOld => Some("outdated"),
             Said::No => Some("refused"),
+            Said::Clock => Some("clock"),
             Said::NotAsked => Some("not_asked"),
             Said::Silent => Some("no_answer"),
         };
@@ -239,7 +242,7 @@ impl Known {
                 self.answer = Some((asked, agents));
                 ASK_EVERY
             }
-            Said::TooOld | Said::No => {
+            Said::TooOld | Said::No | Said::Clock => {
                 self.answer = None;
                 AFTER_REFUSAL
             }
@@ -286,7 +289,7 @@ fn bounded_line(t: TaskLine) -> TaskLine {
 }
 
 /// The refusals that say nothing of the asker or the question: the computer was busy, or had just started.
-const PASSING: [&str; 4] = ["busy", "in_progress", "stale_request", "signed_before_restart"];
+const PASSING: [&str; 3] = ["busy", "in_progress", "signed_before_restart"];
 
 fn said_by(answer: RemoteOpResult) -> Said {
     if answer.status == OpStatus::Done {
@@ -295,6 +298,8 @@ fn said_by(answer: RemoteOpResult) -> Said {
     match answer.refused_reason.as_deref() {
         Some(why) if PASSING.contains(&why) => Said::Silent,
         Some("unknown_op" | "peer_cannot_do_remote_ops") => Said::TooOld,
+        // An ask is given up long before it could be a minute old, so the time it is refused for is a clock's.
+        Some("stale_request") => Said::Clock,
         Some(_) => Said::No,
         None if answer.status == OpStatus::Refused => Said::No,
         None => Said::Silent,
@@ -303,39 +308,39 @@ fn said_by(answer: RemoteOpResult) -> Said {
 
 /// Asks one computer. Only an install this computer trusts as the person's own is asked: never another person's computer,
 /// paired or not, and never one that is only on the same network. `slug` is the agent that signs, if one runs here.
-async fn ask(state: &AppState, slug: Option<&str>, install_id: &str, host: &str) -> Said {
-    if install_id.is_empty() {
+async fn ask(state: &AppState, slug: Option<&str>, peer: &LanInstance) -> Said {
+    if peer.install_id.is_empty() {
         return Said::Unproven;
     }
     // Timed on its own: a slow check here is not the other computer's silence.
-    let trust = crate::server::reactive::lan_continuity::instance_trust(state, install_id);
+    let trust = crate::server::reactive::lan_continuity::instance_trust(state, &peer.install_id);
     if !matches!(tokio::time::timeout(ASK_FOR, trust).await, Ok(Ok(_))) {
         return Said::Unproven;
     }
     let Some(slug) = slug else { return Said::NotAsked };
-    match tokio::time::timeout(ASK_FOR, super::send::call_if_sent(state, slug, host, OP, json!({}), REASON)).await {
+    match tokio::time::timeout(ASK_FOR, super::send::call_peer_if_sent(state, slug, peer, OP, json!({}), REASON)).await {
         Err(_) => Said::Silent,
         Ok(Ok(answer)) => said_by(answer),
         Ok(Err(unsent)) => {
-            tracing::debug!(host, why = ?unsent, "{OP}: not asked");
+            tracing::debug!(host = %peer.hostname, why = ?unsent, "{OP}: not asked");
             Said::NotAsked
         }
     }
 }
 
-/// Asks each computer of `targets` (its key, and the name `send` finds it by) that is due, each in a task of its own.
-fn ask_the_due(state: &AppState, slug: Option<&str>, targets: &[(Key, String)], now: Instant) {
+/// Asks each computer of `targets` that is due, each in a task of its own.
+fn ask_the_due(state: &AppState, slug: Option<&str>, targets: &[(Key, LanInstance)], now: Instant) {
     let mut known = known();
     known.retain(|key, _| targets.iter().any(|(k, _)| k == key));
-    for (key, host) in targets {
+    for (key, peer) in targets {
         let one = known.entry(key.clone()).or_default();
         if !one.due(now) {
             continue;
         }
         one.asking_since = Some(now);
-        let (state, slug, key, host) = (state.clone(), slug.map(str::to_string), key.clone(), host.clone());
+        let (state, slug, key, peer) = (state.clone(), slug.map(str::to_string), key.clone(), peer.clone());
         tokio::spawn(async move {
-            let said = ask(&state, slug.as_deref(), &key.1, &host).await;
+            let said = ask(&state, slug.as_deref(), &peer).await;
             if let Some(one) = self::known().get_mut(&key) {
                 one.heard(said, now, Instant::now());
             }
@@ -343,18 +348,18 @@ fn ask_the_due(state: &AppState, slug: Option<&str>, targets: &[(Key, String)], 
     }
 }
 
-/// The computers on the network that the map draws, each with its key and the name `send` finds it by.
-fn targets(peers: &[LanInstance]) -> Vec<(Key, String)> {
+/// The computers on the network that the map draws, each with its key.
+fn targets(peers: &[LanInstance]) -> Vec<(Key, LanInstance)> {
     let own = crate::backend::lan::listeners::cached_local_addresses();
     crate::backend::swarm_remote::lan_sections(peers, &own)
         .into_iter()
-        .map(|(section, peer)| ((section, peer.install_id.clone(), peer.version.clone()), super::send::host_for(&peer, peers)))
+        .map(|(section, peer)| ((section, peer.install_id.clone(), peer.version.clone()), peer))
         .collect()
 }
 
 /// `GET /api/v1/peer-tasks`: `{machines: {<section>: [{agent, total, tasks}]}, unread: {<section>: why}, asking}`. `machines` has
 /// the computers whose answer is current, by the key of their section on the map; `unread` those of the person's own that have
-/// none, with why (`no_answer`, `outdated`, `refused`, or `not_asked` when this computer could not ask); `asking` says an answer
+/// none, with why (`no_answer`, `outdated`, `refused`, `clock`, or `not_asked` when this computer could not ask); `asking` says an answer
 /// is still on its way, so it is worth asking again soon. For the app's own windows: the computers are asked in the name of one
 /// of this computer's agents, which must not become a way for another agent to read what it may not see itself (it has `Tasks list` with a host).
 pub(crate) async fn handle(State(state): State<AppState>, caller: Option<Extension<Caller>>) -> Response {

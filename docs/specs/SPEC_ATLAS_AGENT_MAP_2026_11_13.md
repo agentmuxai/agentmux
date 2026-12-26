@@ -269,7 +269,7 @@ The same tasks are on the node itself, under its name and state, so the map can 
     shown as current.
   - **What it says when it can't.** A computer of the person's own that has no current answer says why in its own note,
     beside its name in the hosts' key, on the map and on its agents' cards: "tasks not shown: it isn't answering", "update
-    AgentMux on it" or "it refused"; and "this computer couldn't ask it" when the question was never sent (no agent runs
+    AgentMux on it", "it refused" or "its clock and this computer's differ"; and "this computer couldn't ask it" when the question was never sent (no agent runs
     here to ask in the name of, say), so a fault here is not put down to the other one. One that is not an install
     approved here is not asked, and nothing is said of it.
   - **Links.** Such a task is text, not a link: its number names nothing on this board, or another task. A click on it is
