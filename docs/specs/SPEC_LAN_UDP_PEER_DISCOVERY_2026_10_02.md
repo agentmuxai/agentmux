@@ -4,7 +4,7 @@
 **Status:** implemented — PR #4230; not yet verified on two real machines (section 5).
 **Author:** AgentX (narko), at the owner's request
 **Affects:** `crates/srv/src/backend/lan/discovery.rs`, `crates/srv/src/backend/lan/discovery/udp_peers.rs` (new), `crates/srv/src/backend/lan/firewall.rs` (the ports LAN needs)
-**Builds on:** `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` (§4.7 item 5 asks for this; §9 names it PR E)
+**Builds on:** `SPEC_LAN_FIREWALL_SETUP_2026_10_01` (§4.7 item 5 asks for this; §9 names it PR E)
 
 ## 1. Why
 
