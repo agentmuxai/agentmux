@@ -421,26 +421,26 @@ pub(super) async fn open_agent_inner(
     steps::add_launch_meta(&mut meta, provider, launch);
     steps::seed_harness_choice(&mut meta, &mstore, &agent, controller_type);
 
-    // 7. Create the block (see `create_agent_block`).
-    let meta_val = serde_json::to_value(&meta)
-        .map_err(|e| format!("agent.open: meta serialize: {e}"))?;
-    let block_id = match into_block {
-        Some(target) => steps::fill_existing_pane(state, target, meta_val).await?,
-        None => steps::create_agent_block(state, &tab_id, meta_val, headless, &cmd).await?,
-    };
+    // 7. The agent's config files, then the block: whoever can see the pane can start its agent, which reads them
+    //    as it starts.
+    write_agent_config_files(&mstore, &state.id_store, &state.identity_store, &agent, &routing_id, &work_dir)?;
+    let block_id = steps::agent_block(state, &tab_id, &meta, into_block, headless).await?;
 
     tracing::info!(
         block_id = %block_id,
         agent_id = %cmd.agent_id,
         provider = %agent.provider,
         controller_type = %controller_type,
-        "agent.open: block created + layout updated"
+        "agent.open: block created"
     );
 
-    // 8. Write the config files and record the launch (see `write_files_and_record_launch`).
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-
-    steps::start_controller(state, provider, &tab_id, &block_id, headless)?;
+    // 8-9. Record the launch (found by block when the controller reports its session, #3584), start, then show.
+    let show = !headless && into_block.is_none();
+    steps::start_then_show(state, &tab_id, &block_id, show, &cmd, || {
+        record_agent_open_launch(&state.mstore, &agent.id, &block_id)?;
+        steps::start_controller(state, provider, &tab_id, &block_id, headless)
+    })
+    .await?;
 
     // 10. Broadcast block + tab + layout updates to frontend
     super::open_updates::broadcast_block_in_tab(state, &block_id, &tab_id);
@@ -509,9 +509,13 @@ pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab
         focus: Some(false),
         into_block_id: None,
     };
-    let block_id = steps::create_agent_block(state, tab_id, meta_val, false, &cmd).await?;
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-    super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+    let block_id = steps::create_agent_block(state, tab_id, meta_val, false).await?;
+    steps::start_then_show(state, tab_id, &block_id, true, &cmd, || {
+        steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
+        super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+        Ok(())
+    })
+    .await?;
     super::open_updates::broadcast_block_in_tab(state, &block_id, tab_id);
     Ok(block_id)
 }
@@ -1124,3 +1128,7 @@ mod record_agent_open_launch_tests {
 #[cfg(test)]
 #[path = "agent_open_single_live_instance_tests.rs"]
 mod single_live_instance_tests;
+
+#[cfg(test)]
+#[path = "agent_open_show_tests.rs"]
+mod show_tests;

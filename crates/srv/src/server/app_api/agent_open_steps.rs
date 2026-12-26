@@ -543,7 +543,7 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     // `layout.open` and Import…: the pane already exists and sits
     // in the rebuilt tree — give it the agent's meta through
     // the reducer (like `pane.open`'s editor reuse) and skip
-    // the layout insert (`create_agent_block`'s job).
+    // the layout insert (`start_then_show`'s job).
     let target_block = mstore
         .get::<Block>(target)
         .map_err(|e| format!("agent.open: read target pane: {e}"))?
@@ -581,34 +581,52 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     Ok(target.to_string())
 }
 
-/// Step 7 for a new pane: create the block through the reducer, then place it in the layout (or park it for a start).
+/// Step 7: the block the agent runs in, the pane named by `into_block` or a new one.
+pub(super) async fn agent_block(state: &AppState, tab_id: &str, meta: &MetaMapType, into_block: Option<&str>, headless: bool) -> Result<String, String> {
+    let meta_val = serde_json::to_value(meta).map_err(|e| format!("agent.open: meta serialize: {e}"))?;
+    match into_block {
+        Some(target) => fill_existing_pane(state, target, meta_val).await,
+        None => create_agent_block(state, tab_id, meta_val, headless).await,
+    }
+}
+
+/// Step 7 for a new pane: create the block through the reducer (parked for a start). It has no place in the layout
+/// until [`start_then_show`] gives it one.
 ///
 /// Through the reducer (#1681), not wcore-direct: a store-only block is invisible to the reducer-canonical
 /// `state.blocks` (only hydrated from SQLite at bootstrap), so tearing this agent pane off later was rejected
 /// "block not found". `BlockCreated` carries meta, and `apply_block_created` writes the mstore Block, which the
 /// controller resync reloads by id.
-pub(super) async fn create_agent_block(
+pub(super) async fn create_agent_block(state: &AppState, tab_id: &str, meta_val: serde_json::Value, headless: bool) -> Result<String, String> {
+    let block_id = crate::server::service::create_block_in_tab(state, tab_id, meta_val, "agent.open").await?;
+    if headless {
+        super::agent_attach::park_new(state, tab_id, &block_id).await?; // a start: parked, no pane
+    }
+    Ok(block_id)
+}
+
+/// Runs `start`, then, with `show`, places the new pane in the layout: srv's tree, then the queued `insert` for the
+/// window. Placing is best-effort: a failure leaves the block unplaced, for the orphan reaper. `focus` defaults to
+/// true, as the UI flow does (#3032). A split of a named pane, as `pane.open`.
+///
+/// In that order: a window that can see the pane starts its agent itself, and a forced start after that would kill
+/// the process at once and run another. The pane is placed also when `start` fails, which its error is returned for.
+pub(super) async fn start_then_show(
     state: &AppState,
     tab_id: &str,
-    meta_val: serde_json::Value,
-    headless: bool,
+    block_id: &str,
+    show: bool,
     cmd: &CommandAgentOpenData,
-) -> Result<String, String> {
-    let block_id = crate::server::service::create_block_in_tab(state, tab_id, meta_val, "agent.open").await?;
-
-    // Place it: srv's tree, then the queued `insert` for the
-    // window. Best-effort: a failure leaves the block unplaced,
-    // for the orphan reaper. `focus` defaults to true, as the UI
-    // flow does (#3032). A split of a named pane, as `pane.open`.
-    if headless {
-        super::agent_attach::park_new(state, &tab_id, &block_id).await?; // a start: parked, no pane
-    } else {
+    start: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let started = start();
+    if show {
         let placement = super::pane::resolve_placement(cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref(), cmd.focus.unwrap_or(true));
-        if let Err(e) = crate::server::service::layout_intents::place_block(state, &tab_id, &block_id, placement).await {
+        if let Err(e) = crate::server::service::layout_intents::place_block(state, tab_id, block_id, placement).await {
             tracing::warn!("agent.open: placing the pane failed: {e}");
         }
     }
-    Ok(block_id)
+    started
 }
 
 /// Step 9: register the block's controller (not for a terminal-tier CLI: its term view starts it once attached).
