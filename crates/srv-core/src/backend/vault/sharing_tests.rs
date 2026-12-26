@@ -903,6 +903,25 @@ fn three_in_work() -> (Machine, Machine, Machine, String, String, String) {
 }
 
 #[test]
+fn a_machine_that_joins_while_another_member_is_gone_for_good_is_given_the_key_and_the_entries() {
+    let (a, c) = (machine(1), machine(3));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    b_joins(&a, &c, "maple-laptop");
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    c.pass(NOW + 1);
+    // c never runs again and is not removed. b joins after that.
+    let b = machine(2);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert_eq!(b.step(false, |ctx| ctx.keys.held(&collection)), [0], "the key came with the join");
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert_eq!(b.pass(NOW + 2).taken, 1);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    assert_eq!(b.label_in(&on_b, &record).as_deref(), Some("Invoice provider key"));
+}
+
+#[test]
 fn removing_a_machine_starts_a_key_it_is_never_given_and_the_machines_left_go_on_without_it() {
     let (a, b, c, collection, on_b, _) = three_in_work();
     let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
