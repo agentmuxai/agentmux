@@ -450,14 +450,11 @@
 }
 
 .drone-trigger-tiles {
-    display: grid;
-    // The track minimum is capped at the container's own width, so one tile still fits a pane
-    // narrower than 6rem (a 200% zoom at 168 px) instead of running past its edge.
-    grid-template-columns: repeat(auto-fill, minmax(min(6rem, 100%), 1fr));
-    // Rows take their tile's height: otherwise a row squeezed by the strip's own height
-    // would shrink and the square tiles would overlap down the strip.
-    grid-auto-rows: min-content;
-    align-content: start;
+    // A wrapping row, so the room a short row has to spare goes to its triggers. Rows take
+    // their tiles' height even when the strip is squeezed, so tiles never overlap.
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
     gap: 6px;
     min-width: 0;
     // The tiles' own container, so the very-narrow rules below answer at the tiles' own width
@@ -477,6 +474,10 @@ div.drone-trigger-tile {
     --ui-line-hover: var(--accent-color);
     // The tile's glyph: element/ui sizes a button's <i> from this variable, which outranks a plain class rule.
     --ui-icon-size: 2.5em;
+    // The basis is capped at the row's own width, so a tile still fits a pane narrower than
+    // 6rem (a 200% zoom at 168 px) instead of running past its edge.
+    flex: 0 1 min(6rem, 100%);
+    align-self: flex-start;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -500,6 +501,10 @@ div.drone-trigger-tile {
 // A trigger's tile carries its actions under the main area, taller than the by-hand tile's square:
 // it takes its content's height, top-aligned, instead of centring overflow past a square box.
 div.drone-trigger-tile {
+    // Grows into spare room, up to two tiles' width, so its name and kind are not cut.
+    flex-grow: 1;
+    max-width: 12rem;
+    align-self: stretch;
     aspect-ratio: auto;
     justify-content: flex-start;
     padding: 6px;
@@ -525,13 +530,13 @@ div.drone-trigger-tile {
     overflow: hidden;
 }
 
+// In a full row the tile stays narrow, so the kind wraps rather than ending in "...".
 .drone-trigger-tile-kind {
     min-width: 0;
-    overflow: hidden;
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 // The tile's main area (icon beside its name and kind) is the button that opens the trigger's

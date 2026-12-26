@@ -6411,7 +6411,7 @@
     "drone.when.maxAgeSecs": "Stop after this long",
     "drone.when.runOnHost": "Run on host",
     "drone.when.runOnLabel": "Run on",
-    "drone.when.runOnNone": "Here, on this computer",
+    "drone.when.runOnNone": "This computer",
     "drone.when.runOnHelp": "A peer by name; leave blank to run here. Set one of host or run-on, not both.",
     "drone.when.runOnLabelExample": "os:linux",
     "drone.when.overlapSkip": "Skip the new run",
