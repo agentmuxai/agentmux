@@ -234,7 +234,7 @@ mod tests {
         let idle_block = registered_block(&state, idle_uid, true, done);
         let shown_block = registered_block(&state, shown_uid, false, running);
         let stopped_block = registered_block(&state, stopped_uid, true, done);
-        set_desired(&state.mstore, &stopped_block, DESIRED_STOPPED);
+        set_desired(&state, &stopped_block, DESIRED_STOPPED);
 
         for block in [&running_block, &idle_block, &shown_block, &stopped_block] {
             unregister(&state, block, false).await;

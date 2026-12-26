@@ -128,6 +128,14 @@ impl Pane {
         events[0].data.as_ref().unwrap()["title"].as_str().unwrap().to_string()
     }
 
+    /// The last status the pane was told: (what the process does, whether a turn runs).
+    fn status(&self) -> (String, bool) {
+        let events = self.broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, &format!("block:{}", self.block_id), 1);
+        let last = events.last().expect("a status was published").data.clone().unwrap();
+        let last: BlockControllerRuntimeStatus = serde_json::from_value(last).unwrap();
+        (last.shellprocstatus, last.turn_active)
+    }
+
     fn end(&self) -> Option<TurnEnd> {
         self.c.health_monitor.last_end()
     }
@@ -188,4 +196,16 @@ async fn a_cli_killed_between_turns_is_no_failure() {
     pane.gone().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
     assert_eq!(pane.end(), Some(TurnEnd::Completed), "the finished turn stays finished");
+}
+
+/// The turn is over but a subagent still runs in the background when the agent is stopped: no turn's heartbeat is left to say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_between_turns_tells_the_pane_nothing_runs() {
+    let Some(pane) = Pane::told("hello") else { return };
+    until("the turn to end", || pane.end() == Some(TurnEnd::Completed)).await;
+    assert_eq!(pane.status().0, STATUS_RUNNING);
+    Controller::stop(pane.c.as_ref(), true, STATUS_DONE).unwrap();
+    pane.gone().await;
+    // At once: the ended turn's heartbeat may still wake once, up to 20 seconds later, and would say it too.
+    assert_eq!(pane.status(), (STATUS_DONE.to_string(), false));
 }

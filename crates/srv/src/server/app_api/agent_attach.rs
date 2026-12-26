@@ -47,16 +47,20 @@ static DESIRED_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Record the agent's desired state on its block. Best effort: a failed write costs a restart's
 /// resume, not the start or stop itself. A `stopped` is logged with the caller that decided it: an
 /// agent that comes back from a restart stopped has to be traceable to the code that stopped it.
+/// The open windows are told: a Fleet row says "stopped" from this meta, and a stop often ends in no other
+/// change of the block.
 #[track_caller]
-pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
-    record_desired(mstore, block_id, desired, None);
+pub(crate) fn set_desired(state: &AppState, block_id: &str, desired: &str) {
+    record_desired(&state.mstore, block_id, desired, None);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Record a `stopped` that AgentMux decided by itself, with `why`, in one write. Nobody chose it, so a
 /// message may start the agent again ([`stopped_on_purpose`]).
 #[track_caller]
-pub(crate) fn set_stopped_by_agentmux(mstore: &Store, block_id: &str, why: &str) {
-    record_desired(mstore, block_id, DESIRED_STOPPED, Some(why));
+pub(crate) fn set_stopped_by_agentmux(state: &AppState, block_id: &str, why: &str) {
+    record_desired(&state.mstore, block_id, DESIRED_STOPPED, Some(why));
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
@@ -64,8 +68,9 @@ pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
     blockcontroller::core::stopped_on_purpose(&block.meta)
 }
 
+/// The write behind [`set_desired`] and [`set_stopped_by_agentmux`], which also tell the open windows.
 #[track_caller]
-fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
+pub(crate) fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());
@@ -221,15 +226,8 @@ fn start_in_place(
     tab_id: &str,
 ) -> Result<(), String> {
     ensure_controller(state, agent, provider, block_id, tab_id)?;
-    want_running(state, block_id);
+    set_desired(state, block_id, DESIRED_RUNNING);
     Ok(())
-}
-
-/// Record a started agent as wanted running and send its block to the open windows. The write alone
-/// reaches the store, not a pane, which went on saying the agent was stopped while it ran.
-fn want_running(state: &AppState, block_id: &str) {
-    set_desired(&state.mstore, block_id, DESIRED_RUNNING);
-    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Bring the window to the pane that shows `block_id` in `tab_id`: `block.reveal` makes it its pane's

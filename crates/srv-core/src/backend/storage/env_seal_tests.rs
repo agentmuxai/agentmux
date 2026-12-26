@@ -462,3 +462,22 @@ fn a_sealed_environment_only_in_the_shared_record_is_not_overwritten_when_it_can
     assert!(err.contains("Vault key") && err.contains("nothing was changed"), "{err}");
     assert_eq!(registry_cell(&registry, "remote-2"), before, "the shared record keeps its sealed cell");
 }
+
+#[test]
+fn a_running_agent_known_only_by_its_pane_is_not_written_to_when_its_environment_cannot_be_opened() {
+    use crate::backend::memory::native_files::{memory_dir_for_write_by_id, resolve_memory_dir_with, MemoryDirProvenance};
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    let mut pane = crate::backend::obj::Block { oid: "block-1".into(), ..Default::default() };
+    pane.meta.insert("agentId".into(), serde_json::json!("agent-1"));
+    pane.meta.insert("cmd:cwd".into(), serde_json::json!("/work/container"));
+    store.insert(&mut pane).unwrap();
+    assert!(store.instance_record_launch("agent-1", "block-1", 1_000, "").unwrap());
+    let def = store.agent_def_get("agent-1").unwrap().unwrap();
+    assert_eq!(resolve_memory_dir_with(&store, &def, None).unwrap().provenance, MemoryDirProvenance::Spawn, "its pane says where it runs");
+
+    put_unopenable(&store, "agent-1");
+    assert_eq!(resolve_memory_dir_with(&store, &def, None).unwrap().provenance, MemoryDirProvenance::ConfigDirUnreadable);
+    let err = memory_dir_for_write_by_id(&store, &def).unwrap_err();
+    assert!(err.contains("environment can't be read") && err.contains("nothing is written"), "{err}");
+}

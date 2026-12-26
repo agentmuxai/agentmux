@@ -38,6 +38,7 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { PROVIDERS } from "@/app/view/agent/providers";
 import type { Bundle, GlobalMemoryVersionMeta } from "@/app/store/rpc-api";
@@ -371,7 +372,8 @@ export class GlobalBundleViewModel {
         );
         void this.refresh();
         void this.fetchClaudeGlobalConfig();
-        this.unsubChanged = onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh());
+        const stops = [onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     /** Fetches the shared Claude provider config's CLAUDE.md once. Failure

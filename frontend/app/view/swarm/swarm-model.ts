@@ -16,6 +16,7 @@ import {
 } from "./swarm-fleet-targets";
 import { hasRenderableBlock, holdsNoAgent } from "./swarm-row-filter";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { derivedRunningStatus } from "./swarm-display-status";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { MOS } from "@/app/store/global";
@@ -652,27 +653,6 @@ export function createDispatchDetail(dispatchId: string, backfillAgentId?: strin
     };
 }
 
-// ── Status derivation ────────────────────────────────────────────────────
-
-/**
- * `turn_active` is turn-precise (from the health monitor on the NDJSON stream) but only meaningful
- * for persistent/ACP agent controllers. `is_agent_pane` is the discriminator, because the Rust
- * struct omits `false` fields (`skip_serializing_if = "is_false"`), so `turn_active: false` and
- * "never populated" look the same on the wire. For `is_agent_pane` panes trust `turn_active` alone:
- * `shellprocstatus` stays `"running"` for a persistent agent's whole process lifetime, idle
- * included, so OR-ing it in would show an idle agent as working. Other panes (shell/PTY, no turn
- * concept) fall back to `shellprocstatus`. See
- * docs/specs/REPORT_AGENT_PANE_STATE_RECONCILIATION_2026_07_07.md Finding 1.
- */
-function derivedRunningStatus(
-    isAgentPane: boolean | undefined,
-    turnActive: boolean | undefined,
-    shellprocstatus: string | undefined,
-): "running" | "idle" {
-    if (isAgentPane) return turnActive ? "running" : "idle";
-    return shellprocstatus === "running" ? "running" : "idle";
-}
-
 // ── ViewModel ────────────────────────────────────────────────────────────
 
 /** Swarm's state behind its native pane tab (`swarmPaneTab`, swarm.tsx). */
@@ -880,11 +860,11 @@ export class SwarmViewModel {
         // in MOS updates reactively and the view's memo already reacts.
     }
 
-    // An event sent while the socket was down is gone: read the lists and each block's state again.
+    // Events sent while the socket was down are gone: read all again, without loadAll's "Loading" in place of the list.
     private reloadAfterReconnect(): void {
         this.unsubs.push(
             onReconnectRefresh(() => {
-                void this.loadAll();
+                void this.reloadAll();
                 this.subscribeToBlockStatuses([...this.lastSubscribedBlockIds], new Set());
             })
         );
@@ -1014,27 +994,32 @@ export class SwarmViewModel {
     loadAll = async (): Promise<void> => {
         this.setLoading(true);
         try {
-            const [, subagentsOk, dispatchesOk] = await Promise.all([
-                this.loadTrackedBlocks(),
-                this.loadSubagents(),
-                this.loadDispatches(),
-                this.loadShells(),
-                this.loadCrons(),
-                this.loadBackgroundTasks(),
-                this.loadOtherInstances(),
-            ]);
-            // A transient ListActive/ListDispatches failure is swallowed by its loader (silent
-            // catch below) and leaves the atom stale or empty; pruning against that would treat
-            // "not loaded yet" as "gone" and permanently delete persisted retire entries (#2677).
-            // Prune only once BOTH sources reflect real backend state.
-            if (subagentsOk && dispatchesOk) {
-                this.pruneRetiredRowKeys();
-            }
-            this.reconcileCountdowns();
+            await this.reloadAll();
         } finally {
             this.setLoading(false);
         }
     };
+
+    /** Every list read again, with what is on screen left there meanwhile. */
+    private async reloadAll(): Promise<void> {
+        const [, subagentsOk, dispatchesOk] = await Promise.all([
+            this.loadTrackedBlocks(),
+            this.loadSubagents(),
+            this.loadDispatches(),
+            this.loadShells(),
+            this.loadCrons(),
+            this.loadBackgroundTasks(),
+            this.loadOtherInstances(),
+        ]);
+        // A transient ListActive/ListDispatches failure is swallowed by its loader (silent
+        // catch below) and leaves the atom stale or empty; pruning against that would treat
+        // "not loaded yet" as "gone" and permanently delete persisted retire entries (#2677).
+        // Prune only once BOTH sources reflect real backend state.
+        if (subagentsOk && dispatchesOk) {
+            this.pruneRetiredRowKeys();
+        }
+        this.reconcileCountdowns();
+    }
 
     loadTrackedBlocks = async (): Promise<void> => {
         try {

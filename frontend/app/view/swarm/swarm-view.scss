@@ -118,7 +118,8 @@
 // Below 280 px the fixed parts (a long state word, the marks) can leave the chip group narrower than one chip, so
 // the row wraps and the group takes a line of its own, full width, with the state word below it. From 300 px up
 // the row stays one line as before; the group shrinks and its chips wrap inside it, never the row's other parts
-// onto their own line (Kanban #49711, macOS look check).
+// onto their own line (Kanban #49711, macOS look check). The Supervisor chip stays at every width: with the group on
+// its own line there is room for it, and it is where the mode is seen and changed.
 @container swarm-tree (max-width: 280px) {
     .swarm-tree .swarm-agent-row {
         flex-wrap: wrap;
@@ -1036,6 +1037,7 @@
     &--working { color: var(--error-text-color); }
     &--question { color: var(--accent-color); }
     &--idle { color: var(--success-text-color); }
+    &--stopped { color: var(--secondary-text-color); }
 }
 
 // An agent that can't start a turn: out of quota until a reset, or signed out. It takes the

@@ -920,6 +920,77 @@ async fn startup_records_slots_missed_while_off_by_catch_up_policy() {
     }
 }
 
+/// A slot that passed while the job was paused, with AgentMux closed so nothing recorded it, was not missed: resumed by
+/// either way in, the job doesn't catch it up at the next start (#51436).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slot_that_passed_while_the_job_was_paused_is_not_caught_up() {
+    for by_edit in [false, true] {
+        let rig = rig();
+        let now_dt = chrono::Utc::now();
+        let mut job = test_job("j-resumed", "p", "AgentY", "uid-y", "c");
+        job.expression = "0 * * * *".into();
+        job.catch_up = CATCH_UP_LATEST.into();
+        job.created_at = now_dt.timestamp() - 86_400;
+        job.last_fired = Some(now_dt.timestamp() - 3 * 3_600);
+        job.enabled = false;
+        rig.store.cron_create(&job).unwrap();
+        if by_edit {
+            job.enabled = true;
+            rig.store.cron_update_definition(&job).unwrap();
+        } else {
+            rig.store.cron_set_enabled(&job.id, true).unwrap();
+        }
+        let resumed = rig.store.cron_get(&job.id).unwrap().unwrap().enabled_at.expect("the resume is recorded");
+        // Switched on again while it is on: still resumed when it was.
+        rig.store.cron_set_enabled(&job.id, true).unwrap();
+        assert_eq!(rig.store.cron_get(&job.id).unwrap().unwrap().enabled_at, Some(resumed));
+
+        rig.sched.start_at(now_dt).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        rig.sched.cancel_job(&job.id);
+        assert!(rig.runs(&job.id).is_empty(), "by_edit={by_edit}: {:?}", rig.runs(&job.id));
+        assert!(rig.seen.lock().unwrap().is_empty());
+    }
+}
+
+/// A scheduler on `rig`'s ledger whose deliveries say when they are reached, then wait for `go` and answer `answer`.
+fn held_delivery(rig: &Rig, answer: &'static str) -> (Arc<CronScheduler>, tokio::sync::watch::Sender<bool>, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let slow = CronScheduler::new(Some(rig.store.clone()), reqwest::Client::new(), String::new(), String::new(), rig.broker.clone());
+    slow.install_runs(rig.ledger.clone());
+    let (go, wait) = tokio::sync::watch::channel(false);
+    let (reached, at_delivery) = tokio::sync::mpsc::unbounded_channel();
+    slow.install_delivery(Arc::new(move |_, _| {
+        let (mut wait, reached) = (wait.clone(), reached.clone());
+        Box::pin(async move {
+            let _ = reached.send(());
+            let _ = wait.wait_for(|go| *go).await;
+            serde_json::from_str(answer).unwrap()
+        })
+    }));
+    (slow, go, at_delivery)
+}
+
+/// Pausing or editing a job while its fire is being delivered ends its timer, not the delivery: the run is closed as
+/// any other, and takes no place afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_job_while_it_fires_leaves_no_open_run() {
+    let rig = rig();
+    let mut job = rig.job("j-paused-mid-fire", CATCH_UP_SKIP);
+    // Due in a moment, so the timer itself fires. Stored too: the timer reads the job again when it wakes.
+    job.trigger_kind = "once".to_string();
+    job.once_at_ms = Some(agentmux_common::time::now_ms() + 500);
+    assert!(rig.store.cron_update_definition(&job).unwrap());
+    let (slow, go, mut at_delivery) = held_delivery(&rig, DELIVERED);
+    slow.schedule_job(&job);
+    tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it fires").unwrap();
+    assert_eq!(rig.store.job_runs_occupying().unwrap().len(), 1);
+
+    slow.cancel_job(&job.id);
+    go.send(true).unwrap();
+    let run_id = rig.runs(&job.id)[0].id.clone();
+    rig.wait_for(&run_id, |r| r.state != state::SCHEDULED).await;
+}
+
 /// Two schedulers sharing the identity store account for the same startup
 /// interval: the downtime is counted once, whether its skip starts a row or
 /// folds into an earlier one.
@@ -1105,4 +1176,53 @@ async fn a_drone_run_that_is_resuming_is_left_open_by_the_restart() {
     let drone: std::collections::HashMap<String, String> = mstore.drone_runs_for("d1", 10).unwrap().into_iter().map(|r| (r.id, r.status)).collect();
     assert_eq!((drone["dr-resume"].as_str(), drone["dr-lost"].as_str()), ("running", DRONE_STATUS_INTERRUPTED));
     assert_eq!(ledger.open_run_of_drone("dr-lost"), None, "a closed row is not open");
+}
+
+/// Paused while its message is being delivered, a one-time job sends nothing later: neither when its agent, which turns
+/// out to be stopped, is back, nor as a retry of a delivery that failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_paused_while_it_fires_is_not_sent_later() {
+    const FAILED: &str = r#"{"success": false, "error": "the pane did not answer"}"#;
+    for (id, answer) in [("j-paused-away", NOT_FOUND), ("j-paused-failed", FAILED)] {
+        let rig = rig();
+        let at = agentmux_common::time::now_ms() - 1_000;
+        let mut job = test_job(id, "p", "AgentY", "uid-y", "c");
+        job.trigger_kind = "once".into();
+        job.expression = String::new();
+        job.once_at_ms = Some(at);
+        job.policy.retries = 1;
+        rig.store.cron_create(&job).unwrap();
+        let (slow, go, mut at_delivery) = held_delivery(&rig, answer);
+        let (sched, fired) = (slow.clone(), job.clone());
+        let fire = tokio::spawn(async move { sched.fire(&fired, Slot::Scheduled(at)).await });
+        tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it fires").unwrap();
+
+        rig.store.cron_set_enabled(&job.id, false).unwrap();
+        rig.ledger.end_waiting_on_pause(&job);
+        go.send(true).unwrap();
+        fire.await.unwrap();
+
+        let runs = rig.runs(&job.id);
+        assert_eq!(runs.len(), 1, "{id}: no retry is filed: {runs:?}");
+        assert!(runs[0].ended_at_ms.is_some(), "{id}: nothing waits: {:?}", runs[0]);
+        *rig.present.lock().unwrap() = true;
+        assert_eq!(rig.sched.deliver_pending().await, 0, "{id}");
+        assert!(rig.seen.lock().unwrap().is_empty(), "{id}: sent after the pause");
+    }
+}
+
+/// Whoever asked for a run may be gone before it is delivered (a request whose caller hung up): the run is closed all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_now_whose_caller_is_gone_is_still_closed() {
+    let rig = rig();
+    let job = rig.job("j-gone-caller", CATCH_UP_SKIP);
+    let (slow, go, mut at_delivery) = held_delivery(&rig, DELIVERED);
+    let (sched, asked) = (slow.clone(), job.clone());
+    let caller = tokio::spawn(async move { sched.run_now(&asked, "operator").await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it is delivered").unwrap();
+    caller.abort();
+    let _ = caller.await;
+    go.send(true).unwrap();
+    let run_id = rig.runs(&job.id)[0].id.clone();
+    rig.wait_for(&run_id, |r| r.state != state::SCHEDULED).await;
 }

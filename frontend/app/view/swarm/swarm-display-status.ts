@@ -7,6 +7,25 @@ import { getBlockTurnPhase } from "@/app/store/agentActivity";
 export type AgentDisplayStatus =
     "working" | "tools" | "stopping" | "idle" | "error" | "disconnected" | "unknown" | "interrupted";
 
+/**
+ * `turn_active` is turn-precise (from the health monitor on the NDJSON stream) but only meaningful
+ * for persistent/ACP agent controllers. `is_agent_pane` is the discriminator, because the Rust
+ * struct omits `false` fields (`skip_serializing_if = "is_false"`), so `turn_active: false` and
+ * "never populated" look the same on the wire. For `is_agent_pane` panes trust `turn_active` alone:
+ * `shellprocstatus` stays `"running"` for a persistent agent's whole process lifetime, idle
+ * included, so OR-ing it in would show an idle agent as working. Other panes (shell/PTY, no turn
+ * concept) fall back to `shellprocstatus`. See
+ * docs/specs/REPORT_AGENT_PANE_STATE_RECONCILIATION_2026_07_07.md Finding 1.
+ */
+export function derivedRunningStatus(
+    isAgentPane: boolean | undefined,
+    turnActive: boolean | undefined,
+    shellprocstatus: string | undefined,
+): "running" | "idle" {
+    if (isAgentPane) return turnActive ? "running" : "idle";
+    return shellprocstatus === "running" ? "running" : "idle";
+}
+
 export function phaseToDisplayStatus(blockId: string, fallback: "running" | "idle"): AgentDisplayStatus {
     const phaseAccessor = getBlockTurnPhase(blockId);
     // A block only has a registered TurnPhase while its pane is mounted in
@@ -19,8 +38,7 @@ export function phaseToDisplayStatus(blockId: string, fallback: "running" | "idl
     // docs/specs/SPEC_AMBIENT_MODEL_CALLS_FRAMEWORK_2026_07_03.md §1.4/§3.5.
     //
     // `fallback` is `node.agentStatus` — backend-verified via
-    // `GetControllerStatus`/`ControllerStatus` (swarm-model.ts's
-    // `derivedRunningStatus`), independent of whether this renderer has a
+    // `GetControllerStatus`/`ControllerStatus` (`derivedRunningStatus`), independent of whether this renderer has a
     // mounted pane for the block. For agent panes it's turn-precise (keyed
     // off `turn_active`, not raw process-alive `shellprocstatus` — see
     // docs/specs/REPORT_AGENT_PANE_STATE_RECONCILIATION_2026_07_07.md

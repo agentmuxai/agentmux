@@ -103,7 +103,7 @@ fn record_running_as_desired(state: &AppState, block_id: &str) {
     let running = crate::backend::blockcontroller::get_controller(block_id)
         .is_some_and(|c| c.get_runtime_status().shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
     if running && desired_of(&block).is_none() {
-        set_desired(&state.mstore, block_id, DESIRED_RUNNING);
+        set_desired(state, block_id, DESIRED_RUNNING);
     }
 }
 

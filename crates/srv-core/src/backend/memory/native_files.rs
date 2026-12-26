@@ -758,13 +758,38 @@ pub fn resolve_memory_dir_with(
     // An agent of another harness (agy, Codex, ...) with no working directory of its own: the folder its spawn ran in is
     // its verified one, so its first memory write is not refused until some later launch.
     if let Some(cwd) = spawn_cwd_of_other_harness(segments_fs, &agent.id) {
-        let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, &agent.id) {
-            Ok(dir) => (dir, MemoryDirProvenance::Spawn),
-            Err(_) => (agent_claude_config_dir(mstore, &agent.id), MemoryDirProvenance::ConfigDirUnreadable),
-        };
-        return Some(ResolvedMemoryDir { path: memory_dir_for_cwd(&config_dir, &cwd), provenance });
+        return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
+    }
+    // Not every spawn is on record: a container agent's leaves none, and another harness's only once it names its
+    // session. Its pane says which folder it was launched in, so a running agent isn't refused its own memory.
+    if agent.working_directory.is_empty() {
+        if let Some(cwd) = launched_cwd_of_pane(mstore, &agent.id) {
+            return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
+        }
     }
     legacy_memory_dir_by_id(mstore, agent).map(|(path, provenance)| ResolvedMemoryDir { path, provenance })
+}
+
+/// The memory dir of an agent known to run in `cwd`. When its environment can't be opened the folder is only to look at:
+/// it may name another account's, so a write is refused.
+fn spawned_memory_dir(mstore: &crate::backend::storage::store::Store, agent_uid: &str, cwd: &str) -> ResolvedMemoryDir {
+    let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, agent_uid) {
+        Ok(dir) => (dir, MemoryDirProvenance::Spawn),
+        Err(_) => (agent_claude_config_dir(mstore, agent_uid), MemoryDirProvenance::ConfigDirUnreadable),
+    };
+    ResolvedMemoryDir { path: memory_dir_for_cwd(&config_dir, cwd), provenance }
+}
+
+/// The folder the agent's last launch gave its pane. `None` when it was never launched, or the pane it names is gone or
+/// has become another agent's.
+fn launched_cwd_of_pane(mstore: &crate::backend::storage::store::Store, agent_uid: &str) -> Option<String> {
+    use crate::backend::obj::{meta_get_string, Block};
+    let row = mstore.instance_get(agent_uid).ok().flatten().filter(|row| row.started_at > 0 && !row.block_id.is_empty())?;
+    let pane = mstore.get::<Block>(&row.block_id).ok().flatten()?;
+    if meta_get_string(&pane.meta, "agentId", "") != agent_uid {
+        return None;
+    }
+    Some(meta_get_string(&pane.meta, "cmd:cwd", "")).filter(|cwd| !cwd.is_empty())
 }
 
 /// The memory dir of `agent_uid`'s latest spawn, if one is on record — for a
@@ -784,7 +809,7 @@ pub fn memory_dir_for_write_by_id(
         Some(r) if r.provenance == MemoryDirProvenance::ConfigDirUnreadable => Err(unreadable_env_write_refusal(&agent.id)),
         Some(_) => Err(format!(
             "agent {} has no verified memory directory yet (no working directory and no spawn on record); \
-             it becomes writable after the agent's next launch",
+             it becomes writable at the agent's next launch: start it, or give it a working directory in its settings, and try again",
             agent.id
         )),
         None => Err(format!("agent {} has no resolvable memory directory", agent.id)),
