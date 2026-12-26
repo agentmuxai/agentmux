@@ -198,6 +198,7 @@ fn the_drafts_files_are_kept_once_each_until_taken() {
     let file = |id: &str| crate::backend::rpc_types::AttachmentRef { id: id.into(), name: format!("{id}.png") };
     assert_eq!(store.input_draft_files_add("a", &[file("1")]).unwrap().unwrap(), vec![file("1")]);
     assert_eq!(store.input_draft_files_add("a", &[file("1"), file("2")]).unwrap().unwrap(), vec![file("1"), file("2")]);
+    assert_eq!(store.input_draft_file_ids().unwrap(), ["1".to_string(), "2".to_string()].into());
     // Writing the text leaves them.
     store.input_draft_set("a", "", 1).unwrap();
     assert!(store.input_draft_files_add("nobody", &[file("3")]).unwrap().is_none());

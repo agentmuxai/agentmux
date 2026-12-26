@@ -501,6 +501,15 @@ impl Store {
         Ok(files)
     }
 
+    /// The ids of the files that any agent's draft names.
+    pub fn input_draft_file_ids(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT files FROM db_agent_input_draft_files")?;
+        let lists = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        let files = lists.iter().filter_map(|s| serde_json::from_str::<Vec<AttachmentRef>>(s).ok()).flatten();
+        Ok(files.map(|f| f.id).collect())
+    }
+
     /// The agent's unsent draft, if it has one.
     pub fn input_draft_get(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
