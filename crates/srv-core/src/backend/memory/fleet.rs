@@ -127,9 +127,10 @@ pub struct FleetMeta {
 }
 
 impl FleetMeta {
-    /// Whether the other machine still has, as an ordinary instruction set, what is deleted here.
+    /// Whether the other machine still has, as an ordinary instruction set, what was deleted here since. One it took out of
+    /// Global Memory after the delete was kept there on purpose.
     fn is_left_over_on(&self, theirs: &FleetMeta) -> bool {
-        self.deleted == Some(true) && theirs.deleted == Some(false)
+        self.deleted == Some(true) && theirs.deleted == Some(false) && self.updated_at >= theirs.updated_at
     }
 }
 
@@ -493,6 +494,9 @@ fn remove_once(store: &Store, removal: &FleetRemoval, actor: Actor<'_>) -> Resul
         // Removed here, deleted there: what is left of it here goes too.
         if !removal.deleted || store.bundle_is_deleted(&removal.id)? {
             return Ok(Outcome::Skipped(Skipped::AlreadyRemoved));
+        }
+        if removal.removed_at < bundle.updated_at {
+            return Ok(Outcome::Skipped(Skipped::Older));
         }
     } else if !wins(removal.removed_at, REMOVED_HASH, bundle.updated_at, &bundle_hash(&bundle)) {
         return Ok(Outcome::Skipped(Skipped::Older));
