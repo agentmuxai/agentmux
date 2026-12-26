@@ -40,8 +40,8 @@ struct Seen {
     tty: bool,
     /// Its cgroup v2 path.
     cgroup: String,
-    /// The system's record of the login session it is in says that a person logged in to it, and that this process is the one
-    /// the session was opened for.
+    /// The system's record of the login session it is in says that a person is logged in to it, and that this process, run by
+    /// root, is the one the session was opened for.
     logged_in: bool,
     /// Its program is the desktop's shell, installed for the machine.
     desktop_shell: bool,
@@ -162,9 +162,17 @@ fn is_a_persons_login(record: &str) -> bool {
     record.lines().find_map(|l| l.strip_prefix("CLASS=")).is_some_and(|class| matches!(class, "user" | "user-early" | "user-light" | "user-early-light"))
 }
 
-/// Whether `pid`, in `cgroup`, is the process that a person's login session was opened for, by the session's record.
-fn opened_a_login(pid: u32, cgroup: &str, record_of: impl Fn(&str) -> String) -> bool {
-    login_session(cgroup).map(record_of).is_some_and(|record| is_a_persons_login(&record) && is_opened_for(&record, pid))
+/// Whether `pid`, in `cgroup`, is the process that a person's login session was opened for, by the session's record. What opens
+/// one (ssh, the console's login, the desktop's login screen) is run by root.
+fn opened_a_login(pid: u32, root: bool, cgroup: &str, record_of: impl Fn(&str) -> String) -> bool {
+    let opened_it = |record: String| is_a_persons_login(&record) && is_open(&record) && is_opened_for(&record, pid);
+    root && login_session(cgroup).map(record_of).is_some_and(opened_it)
+}
+
+/// Whether a session's record says that the login goes on. A session whose login has ended is `closing` for as long as anything
+/// is left in it.
+fn is_open(record: &str) -> bool {
+    record.lines().find_map(|l| l.strip_prefix("STATE=")).is_some_and(|state| matches!(state, "opening" | "online" | "active"))
 }
 
 /// Whether a session's record says that it was opened for process `pid`.
@@ -207,13 +215,14 @@ fn read_one(pid: u32, apps: &InstalledApps) -> Option<Seen> {
     let (name, ppid, tty) = parse_stat(&text("stat")?)?;
     let cgroup = text("cgroup").and_then(|c| cgroup_in(&c)).unwrap_or_default();
     let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(present_path).filter(|p| only_root_writes(p));
+    let root = text("status").and_then(|s| real_uid(&s)) == Some(0);
     Some(Seen {
         pid,
         ppid,
         name,
         tty,
-        root: text("status").and_then(|s| real_uid(&s)) == Some(0),
-        logged_in: opened_a_login(pid, &cgroup, session_record),
+        root,
+        logged_in: opened_a_login(pid, root, &cgroup, session_record),
         cgroup,
         desktop_shell: program.as_deref().is_some_and(is_desktop_shell),
         terminal: program.as_deref().is_some_and(|p| is_terminal_server(p) || apps.has(p)),

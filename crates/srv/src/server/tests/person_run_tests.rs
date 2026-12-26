@@ -128,9 +128,37 @@ fn a_session_is_a_persons_by_its_record() {
     let opened_for = |pid: u32| is_opened_for("CLASS=user\nLEADER_FD_SAVED=1\nLEADER=1994\nLEADER_PIDFDID=12529\n", pid);
     assert!(opened_for(1994) && !opened_for(1) && !opened_for(12529) && !opened_for(199));
     assert!(!is_opened_for("CLASS=user\n", 1994) && !is_opened_for("", 0));
-    let greeter = |_: &str| "CLASS=greeter\nLEADER=12\n".to_string();
-    assert!(!opened_a_login(12, "/user.slice/user-1000.slice/session-7.scope", greeter));
-    assert!(!opened_a_login(12, "/system.slice/ssh.service", |_: &str| "CLASS=user\nLEADER=12\n".to_string()), "in no session");
+    let greeter = |_: &str| "CLASS=greeter\nSTATE=active\nLEADER=12\n".to_string();
+    assert!(!opened_a_login(12, true, "/user.slice/user-1000.slice/session-7.scope", greeter));
+    let person = |_: &str| "CLASS=user\nSTATE=active\nLEADER=12\n".to_string();
+    assert!(!opened_a_login(12, true, "/system.slice/ssh.service", person), "in no session");
+    for state in ["opening", "online", "active"] {
+        assert!(is_open(&format!("ACTIVE=0\nSTATE={state}\n")), "{state}");
+    }
+    for record in ["STATE=closing\n", "STATE=\n", "ACTIVE=1\n", ""] {
+        assert!(!is_open(record), "{record:?}");
+    }
+}
+
+/// A command whose parents reach process 12, in a login session opened for process 12.
+fn a_command_in_the_session(root: bool, state: &str) -> Option<Proof> {
+    let session = "/user.slice/user-1000.slice/session-7.scope";
+    let record = |_: &str| format!("CLASS=user\nSTATE={state}\nLEADER=12\n");
+    let twelve = Seen { root, logged_in: opened_a_login(12, root, session, record), ..p(12, "sh", session) };
+    let chain = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "sh", session)), twelve]);
+    shows_person(&chain, &Here { srv_cgroup: session.into(), ..here() })
+}
+
+#[test]
+fn only_the_login_itself_shows_the_person() {
+    assert_eq!(a_command_in_the_session(false, "active"), None);
+    assert_eq!(a_command_in_the_session(true, "active"), Some(Proof::Login), "the login itself");
+}
+
+#[test]
+fn a_login_that_has_ended_shows_no_person() {
+    assert_eq!(a_command_in_the_session(true, "closing"), None);
+    assert_eq!(a_command_in_the_session(true, "online"), Some(Proof::Login), "a login that goes on");
 }
 
 #[test]
@@ -217,8 +245,8 @@ fn in_any_login_session_the_chain_must_reach_the_login() {
         for here in [&in_own_session, &here()] {
             // Both sessions were opened for process 12, by the system's record.
             let read = |chain: Vec<Seen>| -> Vec<Seen> {
-                let record = |_: &str| "CLASS=user\nLEADER=12\n".to_string();
-                chain.into_iter().map(|s| Seen { logged_in: opened_a_login(s.pid, &s.cgroup, record), ..s }).collect()
+                let record = |_: &str| "CLASS=user\nSTATE=active\nLEADER=12\n".to_string();
+                chain.into_iter().map(|s| Seen { logged_in: opened_a_login(s.pid, s.root, &s.cgroup, record), ..s }).collect()
             };
             let as_root = |chain: &[Seen]| -> Vec<Seen> { chain.iter().map(|s| root(s.clone())).collect() };
             let left = read(ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "sh", session))]));
