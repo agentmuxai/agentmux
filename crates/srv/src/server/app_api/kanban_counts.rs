@@ -69,13 +69,31 @@ fn claimed_needs_holder(holder: Option<&str>) -> bool {
     matches!(holder, None | Some("gone" | "waiting" | "limited" | "signed_out" | "error" | "stopped"))
 }
 
+/// Research or progress: where a task's work is when no pull request places it.
+fn in_hand_column(t: &BoardTask) -> &'static str {
+    if is_research_kind(&t.item.kind) {
+        "research"
+    } else {
+        "progress"
+    }
+}
+
 /// The column of a task's work in hand: where its pull request puts it, else research or progress.
 fn working_column(t: &BoardTask) -> &'static str {
-    pr_stage(t).unwrap_or(if is_research_kind(&t.item.kind) { "research" } else { "progress" })
+    pr_stage(t).unwrap_or(in_hand_column(t))
+}
+
+/// The column of a paused task: the one its work reached, but never Merged. Its pull request may have merged and the
+/// task is still unfinished, and nobody looks for unfinished work there.
+fn paused_column(t: &BoardTask) -> &'static str {
+    match working_column(t) {
+        "merged" => in_hand_column(t),
+        column => column,
+    }
 }
 
 /// A held task that was taken and has something to show for it (a pull request, a note or a checklist): paused work,
-/// which stays in the column it reached. The frontend's `isPausedWork`.
+/// which stays in the column it reached, short of Merged. The frontend's `isPausedWork`.
 fn is_paused_work(t: &BoardTask) -> bool {
     t.item.state == work_state::HELD
         && t.item.attempts > 0
@@ -85,7 +103,7 @@ fn is_paused_work(t: &BoardTask) -> bool {
 /// The column a task belongs in: the port of the frontend's `columnOf`.
 pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
-        work_state::HELD if is_paused_work(t) => working_column(t),
+        work_state::HELD if is_paused_work(t) => paused_column(t),
         work_state::OPEN | work_state::HELD => {
             if is_specd(t) {
                 "specd"
@@ -401,7 +419,9 @@ mod tests {
         t.card.pr_url = "https://github.com/acme/app/pull/8".into();
         assert_eq!(column_of(&t, None), "review");
         t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
-        assert_eq!(column_of(&t, None), "merged");
+        assert_eq!(column_of(&t, None), "research", "merged, and still unfinished");
+        t.item.kind = String::new();
+        assert_eq!(column_of(&t, None), "progress");
         let mut bare = task("held");
         bare.item.attempts = 1;
         assert_eq!(column_of(&bare, None), "backlog", "taken, with nothing to show");

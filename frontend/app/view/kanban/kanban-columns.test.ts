@@ -135,7 +135,9 @@ describe("which column a task is in", () => {
         expect(paused({ checklist: [{ text: "a", status: "completed" }] })).toBe("progress");
         expect(paused({ note: "half way" }, { kind: "spec" })).toBe("research");
         expect(paused({ pr_url: "https://github.com/o/r/pull/1" })).toBe("review");
-        expect(paused({ pr_url: "https://github.com/o/r/pull/1", pr: { merged_at: 5 } })).toBe("merged");
+        // Merged, and still unfinished: not where finished work goes.
+        expect(paused({ pr_url: "https://github.com/o/r/pull/1", pr: { merged_at: 5 } })).toBe("progress");
+        expect(paused({ pr_url: "https://github.com/o/r/pull/1", pr: { merged_at: 5 } }, { kind: "spec" })).toBe("research");
         // Never taken, or taken with nothing to show: not started.
         expect(paused({ note: "waiting on a reply" }, { attempts: 0 })).toBe("backlog");
         expect(paused({})).toBe("backlog");

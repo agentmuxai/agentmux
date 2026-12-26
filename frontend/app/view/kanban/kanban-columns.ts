@@ -129,17 +129,28 @@ function linksOtherRepo(card: KanbanTask["card"]): boolean {
     return !!linked && card.repo.includes("/") && linked !== card.repo.toLowerCase();
 }
 
+/** Research or progress: where a task's work is when no pull request places it. */
+function inHandColumn(t: KanbanTask): ColumnId {
+    return isResearchKind(t.kind) ? "research" : "progress";
+}
+
 /** Where a task's work in hand is: Merged once the pull request its link names merged, Review while it waits, else
  *  research or progress. A merged pull request of another repository is something the work needed, so it counts as
  *  neither. srv's `pr_stage` does the same. */
 function workingColumn(t: KanbanTask): ColumnId {
-    const inProgress: ColumnId = isResearchKind(t.kind) ? "research" : "progress";
-    if (t.card.pr?.merged_at) return linksOtherRepo(t.card) ? inProgress : "merged";
-    return t.card.pr_url ? "review" : inProgress;
+    if (t.card.pr?.merged_at) return linksOtherRepo(t.card) ? inHandColumn(t) : "merged";
+    return t.card.pr_url ? "review" : inHandColumn(t);
+}
+
+/** The column of a paused task: the one its work reached, but never Merged. Its pull request may have merged and the
+ *  task is still unfinished, and nobody looks for unfinished work there. srv's `paused_column` does the same. */
+function pausedColumn(t: KanbanTask): ColumnId {
+    const column = workingColumn(t);
+    return column === "merged" ? inHandColumn(t) : column;
 }
 
 /** A held task that was taken and has something to show for it (a pull request, a note or a checklist): paused work,
- *  which stays in the column it reached. srv's `is_paused_work` does the same. */
+ *  which stays in the column it reached, short of Merged. srv's `is_paused_work` does the same. */
 function isPausedWork(t: KanbanTask): boolean {
     return t.state === "held" && t.attempts > 0 && !!(t.card.pr_url || t.card.note || t.card.checklist?.length);
 }
@@ -157,7 +168,7 @@ export function columnOf(t: KanbanTask): ColumnId {
     switch (t.state) {
         case "open":
         case "held":
-            if (isPausedWork(t)) return workingColumn(t);
+            if (isPausedWork(t)) return pausedColumn(t);
             return isSpecd(t) ? "specd" : "backlog";
         case "review":
             return "review";

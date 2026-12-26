@@ -50,7 +50,8 @@ An agent holding a claimed task may put it on hold with its `attempt`. This is "
 - The claim is given up and the task becomes `held`. It stays the agent's own: a task it took from anyone or from a group becomes its own (its group target is cleared), so the pause comes back to it (unlike `release`, which hands such a task back).
 - The attempt isn't counted against the task, because pausing is not failing: the store raises `max_attempts` by one in the same update. It never lowers `attempts`, which is the claim's fence: the next claim gets a new number, so a late call from the paused claim is refused (Codex on #5326).
 - The card is greyed "on hold", with the reason. One with a pull request, a note or a checklist stays in the column its
-  work reached (In progress, In research, Review or Merged); one with nothing to show yet goes to the Backlog.
+  work reached (In progress, In research or Review, never Merged: the task is unfinished); one with nothing to show yet
+  goes to the Backlog.
 
 Any other agent's `hold` on a claimed task is refused ("#12 is being worked on by Loap-3; message them"). A task someone is working on is that agent's to pause.
 
