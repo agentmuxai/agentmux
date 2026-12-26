@@ -279,6 +279,8 @@ interface RecoveryState {
     lastFailureAt: number;
     /** A retry that didn't go, or whose answer never came, waits here for the pane to be idle. */
     putBackDue: Accessor<FailedTurn | null>;
+    /** A row that is no turn's failure is up (a message not sent): it outranks a restored one. */
+    otherRowUp: Accessor<boolean>;
     setPutBackDue: Setter<FailedTurn | null>;
 }
 
@@ -332,7 +334,8 @@ function watchFailure(r: RecoveryState): void {
         untrack(() => {
             const t = r.turn();
             if (!f) {
-                if (!t || t.offered || flying(r)) return;
+                // One waiting to be put back is away already: the row seen going is not its own.
+                if (!t || t.offered || flying(r) || isTurn(r.putBackDue(), t.failure.at)) return;
                 if (!t.typedSince) r.setTurn(null);
                 // Its Retry went with the row: decide again, to offer it once their message has gone.
                 else if (t.decided) r.setTurn({ ...t, decided: false });
@@ -386,7 +389,7 @@ function putBack(r: RecoveryState, t: FailedTurn): void {
 function watchPutBack(r: RecoveryState): void {
     createEffect(() => {
         const t = r.putBackDue();
-        if (!t || r.deps.working()) return;
+        if (!t || r.otherRowUp() || r.deps.working()) return;
         untrack(() => {
             r.setPutBackDue(null);
             const cur = r.turn();
@@ -616,6 +619,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         lastFailureAt: -Infinity,
         putBackDue,
         setPutBackDue,
+        otherRowUp: () => !!deps.failure() && !turnFailure(deps.failure()),
     };
     onCleanup(() => {
         r.disposed = true;
