@@ -483,7 +483,7 @@ fn said(answer: RemoteResult) -> String {
 async fn every_op(state: &AppState, who: &Peer, collection: &str) -> Vec<String> {
     let from = || caller(&who.subject.id);
     vec![
-        said(hello(state, &from(), json!({ "collections": [collection] })).await),
+        said(hello(state, &from(), json!({ "collections": [collection], "rules": RULES })).await),
         said(pull(state, &from(), json!({ "collection": collection, "vector": {}, "limit": 10 })).await),
         said(push(state, &from(), json!({ "collection": collection, "records": [] })).await),
         said(members(state, &from(), json!({ "collection": collection, "have_n": 0, "offered": [] })).await),
@@ -509,8 +509,8 @@ async fn every_op_answers_an_unserved_collection_as_one_that_is_not_here() {
     assert_eq!(every_op(&state, &p, C).await, every_op(&state, &p, "vsync-none").await);
 }
 
-#[test]
-fn an_unserved_collection_is_offered_to_no_machine() {
+#[tokio::test]
+async fn an_unserved_collection_is_offered_to_no_machine() {
     let state = with_identity();
     let inst = me(&state);
     {
