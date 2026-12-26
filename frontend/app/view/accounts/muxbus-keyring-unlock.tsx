@@ -24,7 +24,7 @@ export function MuxBusKeyringUnlock(props: { withLine?: boolean }): JSX.Element 
     const [error, setError] = createSignal("");
     const unlock = () => {
         setError("");
-        void unlockMuxBusKeyring().catch((e) => setError(String(e?.message ?? e)));
+        return unlockMuxBusKeyring().catch((e) => setError(String(e?.message ?? e)));
     };
     return (
         <Show when={muxbusDelivery()?.keyring_locked}>

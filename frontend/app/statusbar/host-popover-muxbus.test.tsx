@@ -57,6 +57,16 @@ describe("the host popover's MuxBus Cloud block", () => {
         expect(connect).not.toHaveBeenCalled();
     });
 
+    it("holds Unlock while the system is being asked", () => {
+        acceptMuxbusDelivery({ state: "keyring_locked", since_ms: Date.now(), keyring_locked: true });
+        unlock.mockImplementationOnce(() => new Promise(() => {}));
+        renderBlock();
+        const button = screen.getByRole("button", { name: tr("muxbusDelivery.unlock") });
+        fireEvent.click(button);
+        fireEvent.click(button);
+        expect(unlock).toHaveBeenCalledTimes(1);
+    });
+
     it("offers Sign in for a channel that isn't signed in", () => {
         acceptMuxbusDelivery({ state: "signed_out", since_ms: Date.now() });
         renderBlock();

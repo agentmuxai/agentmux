@@ -228,7 +228,7 @@ function MuxBusRow(props: StateProps): JSX.Element {
                                 <Button
                                     density="compact"
                                     style={{ "margin-left": "6px" }}
-                                    onClick={() => void unlockMuxBusKeyring().catch((e) => console.warn("muxbus: unlock was not asked", e))}
+                                    onClick={() => unlockMuxBusKeyring().catch((e) => console.warn("muxbus: unlock was not asked", e))}
                                 >
                                     {tr("muxbusDelivery.unlock")}
                                 </Button>
