@@ -28,7 +28,11 @@ const send = (store: DemoStore, block: string, message: string, id: string, extr
     rpc(store, "agentinput", { blockid: block, message, message_id: id, ...extra });
 const read = (store: DemoStore, block: string) =>
     (rpc(store, "blockfile:read_range", { block_id: block, offset: 0, limit: 1_000 }).data as { lines: string[] }).lines.map((line) => JSON.parse(line) as Line);
-const said = (store: DemoStore, block: string) => read(store, block).filter((l) => l.type === "user").map((l) => l.message!.content);
+// What the person said: a teammate's note is a user line too.
+const said = (store: DemoStore, block: string) =>
+    read(store, block)
+        .filter((l) => l.type === "user" && !l.message!.content.startsWith("[JEKT:"))
+        .map((l) => l.message!.content);
 const results = (store: DemoStore, block: string) => read(store, block).filter((l) => l.type === "result").length;
 const state = (store: DemoStore, slug: string) => seedRuntime(store.story).find((r) => r.name === slug)?.state;
 const named = (events: Event[], name: string) => events.filter((e) => e.event === name).map((e) => e.data.message_id);

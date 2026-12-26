@@ -34,6 +34,8 @@ function check(work: Work, label: string): void {
     const lines = linesOf(work);
     expect(lines.at(-1)?.type, label).toBe("result");
     expect(lines.filter((l) => l.type === "result"), label).toHaveLength(1);
+    // The statuses the pane knows how to draw.
+    for (const line of lines) if (line.type === "tool_result") expect(["success", "failed"], label).toContain(line.status);
     // Every call is followed by its own result before anything else.
     lines.forEach((line, at) => {
         if (line.type !== "tool_call") return;
@@ -114,6 +116,23 @@ describe("an answer", () => {
         expect(new Set(Array.from({ length: 50 }, (_, seed) => say(seed))).size).toBe(50);
     });
 
+    it("gives the job a message names, and does it when asked to", () => {
+        const asked: [string, string][] = [
+            ["can you add dark mode?", "theme"],
+            ["add a discount code field", "discounts"],
+            ["the search is slow to type in", "search"],
+            ["export orders to CSV", "export"],
+            ["make the menu work with a keyboard", "menu"],
+            ["write up the refunds rules", "refunds"],
+            ["a 404 page please", "not-found"],
+        ];
+        for (let seed = 0; seed < 50; seed++) {
+            for (const [message, slug] of asked) expect(reply(createDealer(seed), message, who()).job.slug, message).toBe(slug);
+            expect(reply(createDealer(seed), "please update it", who()).beats).toContain("change");
+        }
+        for (const job of [...CODE_JOBS, ...DOC_JOBS]) expect(job.asks.test(job.job), job.slug).toBe(true);
+    });
+
     it("works through every code job before repeating one", () => {
         const dealer = createDealer(5);
         const seen: string[] = [];
@@ -148,7 +167,7 @@ describe("an answer", () => {
     it("fails a test once and then passes it, when something trips", () => {
         const work = reply(createDealer(2), "there is a bug, fix it", who());
         const runs = linesOf(work).filter((l) => l.type === "tool_result" && l.result?.stdout?.includes("Tests"));
-        expect(runs.map((r) => r.status)).toEqual(["error", "success"]);
+        expect(runs.map((r) => r.status)).toEqual(["failed", "success"]);
         expect(runs.map((r) => r.result?.exitCode)).toEqual([1, 0]);
     });
 

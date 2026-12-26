@@ -168,7 +168,7 @@ export function drain(store: DemoStore, agent: Agent): void {
     if (isBusy(store, agent)) return;
     const next = state.queue.shift();
     if (!next) return;
-    state.queue.forEach((item, ahead) => sayWaiting(store, item, ahead + 1));
+    state.queue.forEach((item, ahead) => sayWaiting(store, item, ahead));
     begin(store, agent, next);
 }
 
@@ -202,8 +202,9 @@ export function input(store: DemoStore, data: Input): { handled: boolean; notice
         begin(store, agent, item);
         return { handled: true };
     }
-    state.queue.push(item);
+    // How many messages are ahead of this one, as srv says it.
     const ahead = state.queue.length;
+    state.queue.push(item);
     store.io.after(ACCEPT_DELAY_MS, () => {
         if (state.queue.includes(item)) sayWaiting(store, item, ahead);
     });

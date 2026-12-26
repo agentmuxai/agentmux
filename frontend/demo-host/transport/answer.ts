@@ -343,7 +343,7 @@ function dismissQuestion(store: DemoStore): void {
     store.story.dismissed = true;
     const foreman = AGENTS.find((a) => a.blockId === DEMO.agentBlock)!;
     const lines = [
-        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "error", duration: 0.1, result: "Cancelled" },
+        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "denied", duration: 0.1, result: "Cancelled" },
         { type: "text", content: "No answer, so I'll leave the payment stub for now." },
         { type: "result", subtype: "success" },
     ];

@@ -176,6 +176,10 @@ const HOST_MODULE = process.env.AGENTMUX_HOST_MODULE ? path.resolve(process.env.
 const HOST_TSCONFIG = process.env.AGENTMUX_HOST_TSCONFIG ? path.resolve(process.env.AGENTMUX_HOST_TSCONFIG) : null;
 // The landing demo is served from /demo/ and ships no source maps (scripts/build-demo.mjs).
 const DEMO_BUILD = process.env.AGENTMUX_DEMO === "1";
+// The demo page allows no WebAssembly, so its code highlighter runs on Shiki's JavaScript engine.
+const DEMO_ALIASES: Record<string, string> = DEMO_BUILD
+    ? { "shiki/engine/oniguruma": path.resolve(__dirname, "frontend/demo-host/shiki-engine.ts") }
+    : {};
 
 export default defineConfig({
     root: ".",
@@ -183,7 +187,7 @@ export default defineConfig({
     define: {
         __AGENTMUX_VERSION__: JSON.stringify(APP_VERSION),
     },
-    resolve: HOST_MODULE ? { alias: { "@host-module": HOST_MODULE } } : {},
+    resolve: { alias: { ...DEMO_ALIASES, ...(HOST_MODULE ? { "@host-module": HOST_MODULE } : {}) } },
     optimizeDeps: {
         // Solid is pre-bundled in dev, which skips the plugin list above: the same guard goes in here, so a dev
         // build answers a stale <Show> read the way the release does (scripts/solid-stale-read-guard.mjs).

@@ -119,7 +119,7 @@ export function createDealer(seed: number): Dealer {
     };
 }
 
-export type Tilt = { careful: boolean; testing: boolean; docs: boolean; shipping: boolean; greeting: boolean };
+export type Tilt = { careful: boolean; testing: boolean; docs: boolean; shipping: boolean; greeting: boolean; doing: boolean };
 
 export function tiltOf(message: string): Tilt {
     return {
@@ -128,6 +128,7 @@ export function tiltOf(message: string): Tilt {
         docs: /\b(docs?|readme|documentation|changelog|release notes)\b/i.test(message),
         shipping: /\b(deploy|ship|publish)\b|\brelease\b(?! notes)/i.test(message),
         greeting: /^\s*(hi|hello|hey|yo|howdy|good (morning|afternoon|evening))\b/i.test(message),
+        doing: /\b(add|update|fix|write|make|change|build|create|implement|improve)\b/i.test(message),
     };
 }
 
@@ -144,7 +145,8 @@ function chooseBeats(rng: Rng, tilt: Tilt, job: Scenario, who: Who): Beat[] {
     const testing = tilt.testing && !job.docs;
     // A writing job's one shell command is a look around.
     chosen.add(job.docs ? "look" : testing ? "trip" : pick(rng, SHELL_BEATS));
-    if (chosen.has("trip")) chosen.add("change");
+    // Asked to do something, the agent changes something.
+    if (chosen.has("trip") || tilt.doing) chosen.add("change");
     chosen.add(pick(rng, PROSE_BEATS));
     const size = between(rng, 3, 6);
     while (chosen.size < size) {
@@ -193,7 +195,7 @@ class Pen {
         this.steps.push({ after: between(this.rng, 300, 800), lines: [{ type: "tool_call", tool, id, params }] });
         this.steps.push({
             after: took,
-            lines: [{ type: "tool_result", tool, id, status: options.failed ? "error" : "success", duration: Math.round(took / 100) / 10, result }],
+            lines: [{ type: "tool_result", tool, id, status: options.failed ? "failed" : "success", duration: Math.round(took / 100) / 10, result }],
             ...(options.card ? { card: options.card } : {}),
         });
         this.afterText = false;
@@ -356,9 +358,11 @@ function pace(steps: Step[], targetMs: number): number {
 export function reply(dealer: Dealer, message: string, who: Who): Work {
     const { rng } = dealer;
     const tilt = tiltOf(message);
-    // Now and then a writing job comes up unasked, never when the person asked about tests.
+    // A message that names a job gets it. Otherwise one is dealt: now and then a writing job comes up unasked, never
+    // when the person asked about tests.
+    const named = tilt.careful ? undefined : [...CODE_JOBS, ...DOC_JOBS].find((each) => each.asks.test(message));
     const writing = tilt.docs || (!tilt.testing && rng() < 0.08);
-    const job = (writing ? dealer.docs : dealer.code).draw();
+    const job = named ?? (writing ? dealer.docs : dealer.code).draw();
     const beats = chooseBeats(rng, tilt, job, who);
     const pen = new Pen(rng, who);
     // The joke is told once: at the start or at the end.

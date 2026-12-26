@@ -87,7 +87,7 @@ No new dependency and no network. A library (Tracery) would save little over the
 
 ### Your words
 
-The visitor's text is never pasted into a command or an output. A few keywords only tilt the choice: "test" or "bug" leads to tests and the trip-and-fix beat, "docs" or "readme" to a writing scenario, "deploy" or "ship" to a closer that says the demo ships nothing. "delete", "password" and the like get a light answer: there is nothing real here to harm.
+The visitor's text is never pasted into a command or an output. A message that names one of the jobs ("dark mode", "CSV") gets that job, and one that asks for something ("add", "fix") makes a change. Other keywords only tilt the choice: "test" or "bug" leads to tests and the trip-and-fix beat, "docs" or "readme" to a writing scenario, "deploy" or "ship" to a closer that says the demo ships nothing. "delete", "password" and the like get a light answer: there is nothing real here to harm.
 
 ### Two examples
 
@@ -122,6 +122,8 @@ The visitor's text is never pasted into a command or an output. A few keywords o
 | `transport/answer.ts` | a message starts a turn; Stop, taking a message back, closing the question and shutdown |
 | `transport/seed.ts` | the three window tabs and their agents; only one busy at load; filed cards |
 | `transport/fake-transport.ts` | lets a turn write to the open socket, and starts the busy agent's job |
+| `shiki-engine.ts` (new), `vite.config.ts` | the demo build colours code with Shiki's JavaScript engine, as its page allows no WebAssembly |
+| `tour.ts` | the headless tour opens each window tab |
 
 The app's own panes are not changed: the demo writes the same transcript lines a real agent does.
 
