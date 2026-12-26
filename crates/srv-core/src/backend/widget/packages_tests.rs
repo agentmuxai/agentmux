@@ -581,6 +581,8 @@ fn an_update_still_waiting_is_asked_about_again_after_a_restart() {
     // No agent's name: the first asker isn't stored, and the prompt has its own sentence.
     let said = asked.iter().map(|r| (r.hash.as_str(), r.block_id.as_str(), r.agent.as_str(), r.source)).collect::<Vec<_>>();
     assert_eq!(said, [(second.as_str(), "", "", Some(super::super::requests::WidgetAskSource::Waiting))]);
+    // The same words as before the restart: it is an update of the version the person approved.
+    assert_eq!(asked[0].installed_version.as_deref(), Some(first.version.as_str()));
 }
 
 /// An approved widget turned off, with an update still waiting: what the catalog then puts in its place is the version

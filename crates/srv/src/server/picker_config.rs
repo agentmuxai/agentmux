@@ -51,6 +51,9 @@ pub(crate) fn picker_files(
         .filter(|id| !id.is_empty())
         .map(|id| crate::backend::global_recipient::Recipient::for_agent_id(mstore, id))
         .unwrap_or_default();
+    // The factory rules for the agent's seat, between Global Memory and its picks, as `agent.open` puts them.
+    let rules = agent_id.filter(|id| !id.is_empty()).map(|id| crate::backend::factory_rules::block_for(mstore, id, !recipient.is_limited()));
+    let agent_block = crate::backend::storage::join_startup_blocks(&rules.unwrap_or_default(), &agent_block);
     for file in &mut files {
         if file.path == "CLAUDE.md" || crate::backend::providers::is_known_startup_instructions_filename(&file.path) {
             file.content = inject_global_bundles(&file.content, id_store, agent_mode, &agent_block, &recipient);
