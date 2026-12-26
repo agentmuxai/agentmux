@@ -4,7 +4,7 @@
 // The loop's decisions without a network: which members are on the LAN, when a round is due, what is remembered of
 // one, and how a peer's answer is read.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -183,4 +183,16 @@ fn a_failed_ask_for_offered_vaults_is_made_again_soon_and_less_often_until_a_new
     assert!(!offers_due(Some(&failing), false, now + RETRY - secs(1)), "the knock that started it does not keep it at 30 s");
     assert!(offers_due(Some(&failing), false, now + RETRY));
     assert_eq!(failed_ask(Some(&failing), true, now).failures, 1, "a new knock starts the waits again");
+}
+
+/// Red until the gate changes: a computer that has just joined has finished a round with one member, another is listed
+/// and never answers, and what arrived should still reach the Vault.
+#[test]
+fn a_listed_member_that_never_answers_does_not_hold_back_what_another_member_sent() {
+    let planned = [plan("vsync-a", &["first", "gone"], "f")];
+    let listed = targets(&planned, &[seen("first", "h1"), seen("gone", "h2")]);
+    let contacted = BTreeSet::from([("vsync-a".to_string(), "first".to_string())]);
+    let mut verified = BTreeSet::new();
+    settle_verified(&planned, &listed, &contacted, &mut verified);
+    assert!(verified.contains("vsync-a"), "the collection is held back by a member that never answers");
 }

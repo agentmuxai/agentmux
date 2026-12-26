@@ -364,6 +364,18 @@ pub(super) fn still_names(state: &AppState, machine: &str, collection: &str) -> 
     heard.recv_timeout(NAMES_WITHIN).unwrap_or(false)
 }
 
+/// Puts each planned collection in `verified`, or takes it out, by the rounds finished with its members on the LAN.
+pub(super) fn settle_verified(planned: &[Plan], targets: &[Target], contacted: &BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) {
+    for plan in planned {
+        let members: Vec<&Target> = targets.iter().filter(|t| t.collection == plan.collection).collect();
+        if !members.is_empty() && members.iter().all(|t| contacted.contains(&(t.collection.clone(), t.machine.clone()))) {
+            verified.insert(plan.collection.clone());
+        } else {
+            verified.remove(&plan.collection);
+        }
+    }
+}
+
 /// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
 /// while a round has finished for every member of it that is on the LAN now, so a restored machine does not write before it has heard
 /// from each peer that may hold more of its own records than it does. A member that appears later takes it out again until it has been heard.
@@ -449,14 +461,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             }
         }
     }
-    for plan in &planned {
-        let members: Vec<&Target> = all_targets.iter().filter(|t| t.collection == plan.collection).collect();
-        if !members.is_empty() && members.iter().all(|t| contacted.contains(&(t.collection.clone(), t.machine.clone()))) {
-            verified.insert(plan.collection.clone());
-        } else {
-            verified.remove(&plan.collection);
-        }
-    }
+    settle_verified(&planned, &all_targets, contacted, verified);
     let now_ms = agentmux_common::time::now_ms();
     let mut tell = false;
     for plan in planned.iter().filter(|p| p.kind == sync_capture::KIND) {
