@@ -60,7 +60,7 @@ interface AgentSessionStatsProps {
     /** Hover text the strip already computed for the reading. */
     title?: string;
     /** The reading itself, e.g. `104k / 200k`. */
-    label: string;
+    label: JSX.Element;
 }
 
 /** `3m ago` / `2h ago` / `—` when never. */

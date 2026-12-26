@@ -6,9 +6,9 @@
 # <path>::<module>::<Type>::<name>.
 242 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 136 crates/bashwrap/src/bash_wrap.rs::run_command
-160 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-230 crates/bashwrap/src/bash_wrap.rs::run_via_pty
-146 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
+155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
+225 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+133 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
@@ -60,8 +60,8 @@
 134 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
-142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-893 crates/cef/src/ipc.rs::route_command
+121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
+880 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -100,15 +100,15 @@
 145 crates/launcher/src/saga/mod.rs::SagaCoordinator::apply_action
 126 crates/launcher/src/saga/mod.rs::SagaCoordinator::spawn_saga
 185 crates/launcher/src/saga/mod.rs::run_coordinator
-153 crates/launcher/src/second_instance.rs::bind_socket_with_recovery
+151 crates/launcher/src/second_instance.rs::bind_socket_with_recovery
 120 crates/launcher/src/splash.rs::draw_stages
 178 crates/launcher/src/splash.rs::run_splash
 163 crates/launcher/src/splash_linux/x11.rs::run
 161 crates/launcher/src/splash_mac.rs::build_window_with
 109 crates/launcher/src/splash_mac.rs::flatten_rows
 230 crates/launcher/src/srv_spawner.rs::spawn_srv_once
-795 crates/launcher/src/supervisor/unix.rs::run_unix
-1201 crates/launcher/src/supervisor/windows.rs::run_windows
+792 crates/launcher/src/supervisor/unix.rs::run_unix
+1192 crates/launcher/src/supervisor/windows.rs::run_windows
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
 153 crates/launcher/src/wrr/mod.rs::apply_hwnd_position_changed
@@ -151,8 +151,8 @@
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
-115 crates/srv-core/src/backend/history/index.rs::search_candidates
-201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
+113 crates/srv-core/src/backend/history/index.rs::search_candidates
+195 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
@@ -165,7 +165,7 @@
 149 crates/srv-core/src/backend/reactive/handler.rs::Handler::register_agent_full
 110 crates/srv-core/src/backend/resume_preflight.rs::preflight
 155 crates/srv-core/src/backend/rpc/engine.rs::WshRpcEngine::handle_request
-238 crates/srv-core/src/backend/shell_node.rs::ShellNodeRunner::run
+232 crates/srv-core/src/backend/shell_node.rs::ShellNodeRunner::run
 111 crates/srv-core/src/backend/slug_migration/plan.rs::holder_of
 129 crates/srv-core/src/backend/spawn_env/build.rs::build_persistent_spawn_env
 239 crates/srv-core/src/backend/storage/agents/instance.rs::Store::instance_create
@@ -183,7 +183,7 @@
 184 crates/srv-core/src/backend/tower/sampler.rs::render
 108 crates/srv-core/src/backend/vault/import/kdbx.rs::entry_into
 206 crates/srv-core/src/backend/vault/import/onepux.rs::item_into
-123 crates/srv-core/src/backend/widget/packages.rs::describe
+121 crates/srv-core/src/backend/widget/packages.rs::describe
 153 crates/srv-core/src/broker/state.rs::update
 134 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
 122 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
@@ -207,7 +207,7 @@
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-196 frontend/app-init.ts::initAppInner
+195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
@@ -262,7 +262,6 @@
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
 206 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
-114 frontend/app/view/agent/components/composer-stats-zone.tsx::useStatsZone
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
 182 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
@@ -286,7 +285,7 @@
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 116 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
-220 frontend/app/view/agent/useAgentStream.ts::useAgentStream
+215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease
 115 frontend/app/view/audit/audit-manager.tsx::AuditManager
 101 frontend/app/view/browser/browser-profile-menu.tsx::BrowserProfileButton

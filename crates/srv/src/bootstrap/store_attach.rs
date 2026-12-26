@@ -338,6 +338,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                     Ok(fs) => {
                         crate::backend::storage::filestore::at_rest::secure_at_start(&dir);
                         tracing::info!(dir = %dir.display(), "global transcripts: store attached");
+                        fs.on_damage(crate::backend::transcript::damage::note_check);
                         // This srv reads compressed frames (transcript::framer).
                         crate::backend::transcript::framer::mark_reader(&dir);
                         ask_for_the_rewrite_if_wanted(&path, &fs);

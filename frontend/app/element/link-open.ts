@@ -10,10 +10,19 @@
 
 import { takeFloatRequest } from "@/app/store/float-modifier";
 import { getApi, openLink } from "@/app/store/global";
+import { parseLink } from "@/app/deeplinks/parse";
 import { createBlock } from "@/app/store/block-layout-actions";
 import type { MediaOwner } from "./local-media";
 import { sayFailed } from "./link-failed";
 import { classifyHref } from "./link-target";
+
+/** Why an `agentmux:` link that is no place here did not open; nothing for any other link. */
+function sayUnknownPlace(href: string): void {
+    const text = href.trim();
+    if (!/^agentmux:/i.test(text)) return;
+    const read = parseLink(text);
+    if (read.ok === false) sayFailed(href, read.reason);
+}
 
 /** Open what `href` points at inside AgentMux. False for a link that isn't one of those. */
 function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean {
@@ -52,7 +61,9 @@ function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean
             // where a middle-clicked link from a web page also arrives.
             return true;
         case "blocked":
-            // An `agentmux:` URL that isn't a task or agent link: a link only navigates, so the OS never gets it.
+            // An `agentmux:` URL that names no place (or a path on another computer): a link only navigates, so the OS
+            // never gets it. A click that does nothing says why.
+            sayUnknownPlace(href);
             return true;
         default:
             return false;

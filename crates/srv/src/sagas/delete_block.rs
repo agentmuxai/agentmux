@@ -28,7 +28,7 @@
 // 2b. `queue_source_layout_delete` — tells any frontend that already
 //    has this tab's tree loaded (via `LayoutState.pendingbackendactions`)
 //    to prune the node too. Added after
-//    `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`
+//    `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`
 //    found that without this, step 2's direct backend write is
 //    invisible to an already-loaded frontend, whose next unrelated
 //    edit in the tab silently resurrects the just-pruned node as a
@@ -238,7 +238,7 @@ async fn run_inner(
     // block deletion itself (the block + controller are already gone).
     //
     // CORRECTION (found via INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_
-    // RESURRECTION_2026_07_08.md): this comment used to claim "an
+    // RESURRECTION_2026_07_08): this comment used to claim "an
     // orphaned node is exactly what the frontend's own delete-push
     // converges away" — that's backwards. The frontend's `LayoutModel`
     // doesn't auto-sync from a bare backend rootnode write (see
@@ -418,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn saga_queues_a_pendingbackendactions_delete_for_a_stale_frontend() {
         // Regression test for
-        // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md:
+        // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08:
         // Step 2 (LayoutDeleteNodeByBlock) alone prunes db_layout correctly
         // but is invisible to a frontend that already has this tab's tree
         // loaded — its next unrelated edit re-pushes its stale copy and

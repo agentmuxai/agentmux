@@ -11,7 +11,7 @@ pulse when=true on=agent-activity-row shell running
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 -- still landing
@@ -24,7 +24,7 @@ pulse when=true on=agent-activity-row shell running
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 pulse when=false on=agent-activity-row shell running
@@ -38,7 +38,7 @@ pulse when=false on=agent-activity-row shell running
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 -- two minutes in
@@ -51,7 +51,7 @@ pulse when=false on=agent-activity-row shell running
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "2m 6s"
+          "2m6s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 onToggle
@@ -68,7 +68,7 @@ onStop
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "2m 6s"
+          "2m6s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 -- done
@@ -81,7 +81,7 @@ onStop
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 4s"
+          "1m4s"
 -- failed
 <div>
   <div class="agent-activity-row shell error">
@@ -92,7 +92,7 @@ onStop
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="CloseButton:Dismiss" data-props="{\"size\":\"sm\",\"class\":\"agent-activity-dismiss\",\"tooltip\":false}">
 CloseButton:Dismiss.onClick
 stopPropagation
@@ -107,6 +107,6 @@ onDismiss
         "npm run dev"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
 -- gone
 <div>

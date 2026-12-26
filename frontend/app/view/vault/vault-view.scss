@@ -336,6 +336,10 @@
     gap: var(--space-1);
 }
 
+.vault-use-account strong {
+    overflow-wrap: anywhere;
+}
+
 .vault-use-unseen {
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
@@ -1156,9 +1160,20 @@
     margin-bottom: var(--space-2);
 }
 
-// The picture a sign-in step left, inside its History row: as wide as the row, never wider than the picture.
+// The picture a sign-in step left, under its History row: as wide as the table, never wider than the picture.
 .vault-history-shot {
     margin-top: var(--space-1);
+}
+
+// A row and its picture read as one: no line between them.
+.vault-history-table tbody tr:has(+ .vault-history-shot-row),
+.vault-history-table tbody tr:has(+ .vault-history-shot-row) td {
+    border-bottom: 0;
+}
+
+// Its own width doesn't count towards the table's, so a wide picture never widens the dialog.
+.vault-history-shot-wide {
+    contain: inline-size;
 }
 
 .vault-history-shot-image {
@@ -1352,9 +1367,8 @@
     box-sizing: border-box;
 }
 
-.vault-code__file input[type="file"] {
-    min-width: 0;
-    max-width: 100%;
+.vault-code__file {
+    align-self: flex-start;
 }
 
 .vault-code__row {
@@ -1494,6 +1508,16 @@
 .vault-machine-name {
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+// Which computer leaves: a box of its own, so the question does not read as more of the sync line.
+.vault-question {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
 }
 
 // A machine's question panel sits a little below its line (the macOS look check).

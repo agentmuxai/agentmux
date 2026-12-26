@@ -6,24 +6,30 @@
  * lives only in the page, so without this they were dropped unsent and unsaid. Each one is taken off the queue first, so
  * it has one owner, and then:
  *
- * - the agent keeps running: it is sent now, and joins the turn under way;
+ * - the agent keeps running: it is sent now, and joins the turn under way. A pane moved to another tab is such a case
+ *   whatever the setting says, and the newer pane is already there;
  * - the agent ends with the pane, or it can't be sent (a refused sign-in, a send that fails, a pane that has moved to
  *   another agent): it goes into that agent's message box;
+ * - the agent is being shut down, from here or elsewhere: nothing sent would be read, so it goes into the box too;
  * - the page reloads: nothing can be waited for, so it is stored in the page and the new one puts it in the box.
  */
 
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { turnToJoin } from "@/app/store/agent-pane-state/turn-ledger";
-import { isAuthFailure, workingFromPhase, type PaneFailure } from "@/app/store/agent-pane-state/types";
+import { isAuthFailure, workingFromPhase, type AgentPaneState, type PaneFailure } from "@/app/store/agent-pane-state/types";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { settingsAtom } from "@/store/config-signals";
+import * as MOS from "@/app/store/mos";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { getPaneModel, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { flushAgentDraft, historyAgentId } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
 import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
+import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
 
 /** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
@@ -85,10 +91,24 @@ const CLOSE_WAIT_MS = 5_000;
 const RELOAD_KEY = "agentmux:held-at-reload:";
 
 const panes = new Set<Pane>();
+/** What the panes already gone are still putting away: a closing window waits for this too. */
+const leaving = new Set<Promise<unknown>>();
+/** Blocks srv has said it is shutting down, wherever the close was asked for. */
+const ending = new Set<string>();
 
-/** The turn a held message joins. A stop ends the turn, so what was held during it starts a new one. */
-export function joinsTurnOf(blockId: string, item: HeldMessage): number | undefined {
-    const snap = paneSnapshot(blockId);
+/** Whether the agent of `blockId` is being shut down: this pane has asked for it, or srv says so. */
+export function agentEnding(blockId: string): boolean {
+    const log = shutdownLogFor(blockId);
+    return ending.has(blockId) || (!!log && !log.error);
+}
+
+/** The turn a held message joins. A stop ends the turn, so what was held during it starts a new one. `snap`: the state
+ *  of the pane that holds it, where that is no longer the block's. */
+export function joinsTurnOf(
+    blockId: string,
+    item: HeldMessage,
+    snap: Pick<AgentPaneState, "turnPhase" | "turnLedger"> | null | undefined = paneSnapshot(blockId)
+): number | undefined {
     const phase = snap?.turnPhase;
     const stopped = phase?.kind === "Interrupting" || (phase?.kind === "Done" && phase.outcome !== "completed");
     return item.initiatedTurnOptimistically || stopped ? undefined : turnToJoin(snap?.turnLedger);
@@ -96,11 +116,17 @@ export function joinsTurnOf(blockId: string, item: HeldMessage): number | undefi
 
 /**
  * Watch over what a pane holds. The answer is its cleanup, to run before the queue is cleared: a pane that is closed,
- * moved or rebuilt hands its messages on. A pane that mounts after a reload gets back what the old page held.
+ * moved or rebuilt hands its messages on. A pane that mounts after a reload gets back what the old page held. `resume`
+ * sends what was kept back for a shutdown that then failed.
  */
-export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
+export function registerHeldPane(opts: PaneOptions, s: PaneState, resume: () => void): () => void {
     const pane = { opts, s };
     panes.add(pane);
+    const unsubscribe = onMuxEvent(WpsEvent.AgentShutdown, (data) => {
+        if ((data as { step?: string }).step !== "error") return void ending.add(opts.blockId);
+        ending.delete(opts.blockId);
+        resume();
+    }, MOS.makeORef("block", opts.blockId));
     const kept = readSession<UnsentMessage[]>(RELOAD_KEY + opts.blockId);
     if (kept) {
         writeSession(RELOAD_KEY + opts.blockId, undefined);
@@ -108,10 +134,32 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
     }
     return () => {
         panes.delete(pane);
+        unsubscribe?.();
+        const over = agentEnding(opts.blockId);
+        ending.delete(opts.blockId);
+        // A newer pane on the block: this one only moved to another tab, and its agent stays with it.
+        const current = getPaneModel(opts.blockId);
+        const newer = current && current !== opts.model ? current : undefined;
+        if (newer) showOn(newer, opts.model, s.heldQueue);
         if (s.heldQueue.length === 0) return;
         const settings = settingsAtom() as Record<string, unknown> | null | undefined;
-        void settle(pane, keepsRunningSetting(settings?.["agents:always_available"]), true);
+        const keeps = !over && (!!newer || keepsRunningSetting(settings?.["agents:always_available"]));
+        const done = settle(pane, keeps, true, newer).finally(() => leaving.delete(done));
+        leaving.add(done);
     };
+}
+
+/**
+ * A pane draws a sent message only from its own queue, so a moved pane's messages still to be accepted are put on the
+ * newer one: those it holds, and those srv holds behind the agent.
+ */
+function showOn(newer: AgentPaneModel, older: AgentPaneModel, held: HeldMessage[]): void {
+    for (const m of older.state.pending) {
+        if (!m.waiting && !held.some((item) => item.id === m.id)) continue;
+        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, waiting } = m;
+        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend }, "system");
+        if (waiting) newer.dispatchPane({ type: "PendingMessageWaiting", id, ahead: waiting.ahead }, "system");
+    }
 }
 
 /**
@@ -121,12 +169,12 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState): () => void {
 export async function settleHeldForClose(keepsRunning: boolean): Promise<() => Promise<void>> {
     const boxed: Array<[string, UnsentMessage[]]> = [];
     const all = [...panes].map(async (pane) => {
-        const messages = await settle(pane, keepsRunning, false);
+        const messages = await settle(pane, keepsRunning && !agentEnding(pane.opts.blockId), false);
         if (messages.length > 0) boxed.push([pane.opts.blockId, messages]);
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)));
-    await Promise.race([Promise.allSettled(all), tooLong]);
+    await Promise.race([Promise.allSettled([...all, ...leaving]), tooLong]);
     clearTimeout(timer);
     return async () => {
         for (const [blockId, messages] of boxed) await putBackUnsent(blockId, { agentId: null, messages });
@@ -134,14 +182,17 @@ export async function settleHeldForClose(keepsRunning: boolean): Promise<() => P
 }
 
 /** Send or keep everything `pane` holds. The answer is what went to a message box. `rebuilt`: the pane is going but its
- *  window stays, so the same block may show again. */
-async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Promise<UnsentMessage[]> {
+ *  window stays, so the same block may show again. `newer`: the pane that already shows the block, after a move. */
+async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer?: AgentPaneModel): Promise<UnsentMessage[]> {
     const { opts, s } = pane;
+    const rows = newer ?? opts.model; // where the messages are listed as still to be accepted
     if (s.heldQueue.length === 0) return [];
     // Read and taken before any wait: the pane may be gone after one, and a message taken here is nobody else's.
     const agentNow = opts.block()?.meta?.["agentId"];
-    const snap = paneSnapshot(opts.blockId);
-    const idle = !workingFromPhase(snap?.turnPhase ?? { kind: "Idle" });
+    // The pane's own state, not the block's: a moved pane's block already answers for the newer one.
+    const snap = opts.model.state;
+    const turn = { turnPhase: snap.turnPhase, turnLedger: snap.turnLedger };
+    const idle = !workingFromPhase(turn.turnPhase);
     const refreshPending = s.controllerRefreshPendingUntilIdle;
     const draining = s.inFlightHeldFlush;
     const taken: Taken[] = s.heldQueue.splice(0).map((item) => ({
@@ -156,7 +207,7 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Prom
         s.resendMessages.delete(item.id);
     }
 
-    let open = keepsRunning && !isAuthFailure(snap?.failure);
+    let open = keepsRunning && !isAuthFailure(snap.failure);
     await draining;
     const unsent: Taken[] = [];
     for (const held of taken) {
@@ -166,14 +217,14 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Prom
         const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
         const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
         if (open && sameAgent && !bad && !stale) {
-            if (await send(opts, held)) continue;
+            if (await send(opts, held, turn, rows)) continue;
             open = false; // nothing overtakes the one that failed
         }
         if (item.initiatedTurnOptimistically) opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
-        opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+        rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
         unsent.push(held);
     }
-    return box(opts.blockId, unsent, agentNow, rebuilt);
+    return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
 
 /**
@@ -182,8 +233,13 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean): Prom
  * AgentMux's start-up text is sent like the rest. A fresh agent with no session id can get it twice, as the next pane
  * queues it again in that first turn: dropping this copy could leave the agent with none if the window closes for good.
  */
-async function send(opts: PaneOptions, { item, attachments, system, resend }: Taken): Promise<boolean> {
-    const joinsTurn = joinsTurnOf(opts.blockId, item);
+async function send(
+    opts: PaneOptions,
+    { item, attachments, system, resend }: Taken,
+    turn: Pick<AgentPaneState, "turnPhase" | "turnLedger">,
+    rows: AgentPaneModel
+): Promise<boolean> {
+    const joinsTurn = joinsTurnOf(opts.blockId, item, turn);
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -198,16 +254,27 @@ async function send(opts: PaneOptions, { item, attachments, system, resend }: Ta
         console.warn("[held-on-leaving] couldn't send a held message", e);
         return false;
     }
-    opts.model.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
+    rows.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
     return true;
 }
 
 /** Into the message box of the agent each was typed to; AgentMux's own messages are not the person's to send again. */
-async function box(blockId: string, unsent: Taken[], agentNow: unknown, rebuilt: boolean): Promise<UnsentMessage[]> {
+async function box(
+    blockId: string,
+    unsent: Taken[],
+    agentNow: unknown,
+    rebuilt: boolean,
+    moved: boolean
+): Promise<UnsentMessage[]> {
     const boxed: UnsentMessage[] = [];
     for (const { item, attachments, system } of unsent) {
         if (system) continue;
         const message = { text: item.text, ...(attachments?.length ? { attachments } : {}) };
+        // The newer pane's box has read the agent's draft already, so a message of this agent goes into the box itself.
+        if (moved && (item.agent === undefined || item.agent === agentNow)) {
+            await putBackUnsent(blockId, { agentId: null, messages: [message] });
+            continue;
+        }
         const agentId = historyAgentId({ agentId: item.agent ?? agentNow });
         if (agentId) await flushAgentDraft(agentId);
         const saved = await saveUnsent({ agentId, messages: [message] });

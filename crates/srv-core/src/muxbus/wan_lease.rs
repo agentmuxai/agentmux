@@ -429,7 +429,7 @@ pub(crate) async fn release(
 /// allows that only within one account). A holder older than #3899 answers
 /// the release but keeps renewing the lease for as long as it runs, so
 /// without this the new pane is fenced seconds after it starts
-/// (`docs/investigations/INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27.md`).
+/// (`INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27`).
 /// Another computer is never taken from: Take over only works on this one.
 pub(crate) async fn take_over(base: &str, agent_id: &str, token: &str, http: &reqwest::Client) -> Outcome {
     let op = op_lock(agent_id);
@@ -460,7 +460,7 @@ pub(crate) async fn take_over(base: &str, agent_id: &str, token: &str, http: &re
 
 /// The relay's answer to "which install holds `agent`'s lease?" —
 /// `GET /agents/lease/:agent_id`
-/// (`docs/plans/PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md` §7.1). Asked by
+/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02` §7.1). Asked by
 /// a *sender* about a message's target, so it never touches this
 /// instance's own lease state ([`record`], admission): a read only.
 #[derive(Debug, Clone, PartialEq, Eq)]

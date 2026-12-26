@@ -48,6 +48,9 @@ pub(crate) struct RecordSession {
     /// Receive times of its first and last lines (unix ms); 0 = unknown.
     pub first_ms: i64,
     pub last_ms: i64,
+    /// `(zone, file)` of what only the provider's own file held, imported when the session ended
+    /// (`transcript::provider_end`) and the file removed.
+    pub imported: Option<(String, String)>,
 }
 
 /// What one zone holds of a session: a session carries on after "New
@@ -219,6 +222,7 @@ impl AgentRecords {
                         parts: Vec::new(),
                         first_ms: 0,
                         last_ms: 0,
+                        imported: None,
                     }
                 });
                 session.add_run(zone, run, stamps.get(i).copied().unwrap_or((0, 0)));
@@ -230,8 +234,12 @@ impl AgentRecords {
 
         // The segment log (#3676) names every session a spawn ran since it
         // shipped, even one whose output never reached the record.
+        let mut whole = std::collections::HashSet::new();
         for segment in crate::backend::continuity_segments::segments(store, uid) {
             let Some(sid) = segment.start.provider_session_id else { continue };
+            if crate::backend::provider_sessions::imports_whole(&segment.start.provider) {
+                whole.insert(sid.clone());
+            }
             by_id.entry(sid.clone()).or_insert_with(|| {
                 order.push(sid.clone());
                 RecordSession {
@@ -241,18 +249,42 @@ impl AgentRecords {
                     parts: Vec::new(),
                     first_ms: segment.start.started_at_ms,
                     last_ms: segment.ended_at_ms.unwrap_or(segment.start.started_at_ms),
+                    imported: None,
                 }
             });
         }
 
         let position: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         let mut sessions: Vec<RecordSession> = by_id.into_values().collect();
+        if let Some(provider) = crate::backend::provider_sessions::provider_zone(uid) {
+            for session in sessions.iter_mut().filter(|s| !whole.contains(&s.session_id)) {
+                let sid = &session.session_id;
+                let file = crate::backend::transcript::provider_end::import_name(sid, &format!("{sid}.jsonl"));
+                if matches!(store.stat(&provider, &file), Ok(Some(_))) {
+                    session.imported = Some((provider.clone(), file));
+                }
+            }
+        }
         sessions.sort_by(|a, b| {
             b.last_ms
                 .cmp(&a.last_ms)
                 .then(position[b.session_id.as_str()].cmp(&position[a.session_id.as_str()]))
         });
         (sessions, problems)
+    }
+
+    /// The harnesses (provider ids) the segment log names for `uid` within a time window, each once.
+    pub(crate) fn harnesses_of(&self, uid: &str, since_ms: Option<i64>, until_ms: Option<i64>) -> std::collections::BTreeSet<String> {
+        let Some(store) = self.store() else {
+            return Default::default();
+        };
+        crate::backend::continuity_segments::segments(&store, uid)
+            .into_iter()
+            // One with no end recorded may have run on.
+            .filter(|s| since_ms.is_none_or(|since| s.ended_at_ms.is_none_or(|ended| ended >= since)))
+            .filter(|s| until_ms.is_none_or(|until| s.start.started_at_ms <= until))
+            .map(|s| s.start.provider)
+            .collect()
     }
 
     /// A session's messages, from the record, with the receive time of each
@@ -288,6 +320,9 @@ impl AgentRecords {
         let (Some(_), Some(last)) = (messages.get(first_pos as usize), messages.get(last_pos as usize)) else {
             return Ok(None);
         };
+        if last.zone.is_empty() {
+            return Ok(None);
+        }
         Ok(Some(MessageRange {
             zone: last.zone.clone(),
             end: last.end,
@@ -339,8 +374,33 @@ impl AgentRecords {
             }
             messages.extend(zone_messages);
         }
+        if let Some((zone, file)) = &session.imported {
+            skipped += add_imported(store, zone, file, &mut messages)?;
+        }
         Ok((messages, skipped))
     }
+}
+
+/// Adds what the record lacks of a session (a turn cut off by a crash or a full disk), from what was imported when
+/// it ended: each message goes before the first later one. It has no line of its own in the record, so it takes the
+/// place of the message before it. Returns how many imported lines couldn't be read.
+fn add_imported(store: &FileStore, zone: &str, file: &str, messages: &mut Vec<LocatedMessage>) -> Result<u32, HistoryError> {
+    let bytes = store.read_file(zone, file).map_err(|e| HistoryError::Other(format!("agent record {zone}: {e}")))?;
+    let mut skipped = 0;
+    for line in bytes.unwrap_or_default().split(|b| *b == b'\n').filter(|l| !l.iter().all(u8::is_ascii_whitespace)) {
+        let Ok(entry) = serde_json::from_slice::<serde_json::Value>(&crate::backend::transcript::withhold::lines(line)) else {
+            skipped += 1;
+            continue;
+        };
+        let written = entry.get("timestamp").and_then(|v| v.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        let at = written.map_or(0, |t| t.timestamp_millis());
+        let Some(message) = super::claude_adapter::message_from_entry(&entry, at) else { continue };
+        let later = messages.iter().position(|m| at != 0 && m.message.timestamp > at);
+        let before = later.unwrap_or(messages.len());
+        let (zone, end) = messages[..before].last().map(|m| (m.zone.clone(), m.end)).unwrap_or_default();
+        messages.insert(before, LocatedMessage { message, zone, end });
+    }
+    Ok(skipped)
 }
 
 /// The origin kind of a record that [`vet_line`](crate::backend::transcript::origin_sig::vet_line) let
@@ -621,6 +681,53 @@ mod tests {
         crate::backend::transcript::withhold::register(value);
         let after = shown(&records);
         assert!(!after.contains(value) && after.contains(crate::backend::transcript::withhold::MARK), "{after}");
+    }
+
+    /// Ending a session imports what only its provider file held, then removes the file: History must still show it.
+    #[test]
+    fn a_session_s_messages_include_what_only_its_import_holds() {
+        let fs = store();
+        append(&fs, &zone(), &[init("s1", "/work/a"), assistant("s1", "in the record")]);
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/s1/s1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let only = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"cut off by a crash"}]}}"#;
+        fs.append_data(&provider, "import/s1/s1.jsonl", format!("{only}\n").as_bytes()).unwrap();
+        let records = AgentRecords::new(Some(fs));
+        let (sessions, _) = records.sessions_of(UID);
+        let texts: Vec<String> = records.read(&sessions[0]).unwrap().0.into_iter().map(|m| m.content).collect();
+        assert_eq!(texts, vec!["in the record", "cut off by a crash"]);
+    }
+
+    /// A Codex rollout is imported whole, and none of its lines is a message History reads: nothing to load for it.
+    #[test]
+    fn a_session_imported_as_a_whole_file_is_not_read_as_messages() {
+        let fs = store();
+        let start = crate::backend::continuity_segments::Start {
+            segment_id: String::new(),
+            agent_uid: UID.into(),
+            definition_id: Some(UID.into()),
+            provider: "codex".into(),
+            config_dir: None,
+            provider_session_id: Some("thread-1".into()),
+            cwd: "/work/a".into(),
+            channel: "test".into(),
+            agentmux_version: "0.0.0".into(),
+            block_id: "b".into(),
+            zone: None,
+            byte_start: None,
+            started_at_ms: 1_000,
+            continuity_rung: crate::backend::continuity_segments::Rung::Fresh,
+            predecessor_segment_id: None,
+            lease_epoch: None,
+            identity_key: None,
+            forked_from: None,
+        };
+        crate::backend::continuity_segments::record_start(&fs, start).unwrap();
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/thread-1/thread-1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let (sessions, _) = AgentRecords::new(Some(fs)).sessions_of(UID);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].imported, None);
     }
 
     /// Sessions come from the `session_id` each line carries; the message a

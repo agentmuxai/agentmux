@@ -55,10 +55,51 @@ pub(super) const SCHEMA: &str = "
         baseline   INTEGER NOT NULL,
         PRIMARY KEY (collection, machine)
     );
+    -- The records of a Vault the store still could not take when it tried again, and how many times it has tried (`sync_capture::stuck`).
+    CREATE TABLE IF NOT EXISTS db_sync_vault_retries (
+        vault  TEXT NOT NULL,
+        record TEXT NOT NULL,
+        tries  INTEGER NOT NULL,
+        PRIMARY KEY (vault, record)
+    );
+    -- The machines whose changes to a shared Vault were refused for being dated ahead, and when last (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_clock (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine)
+    );
+    -- The machines the person kept in a shared Vault after removing them did not go through, and when (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_kept (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine)
+    );
+    -- When an entry that puts a machine out of a shared Vault was first heard here (a question about it says so).
+    CREATE TABLE IF NOT EXISTS db_sync_vault_heard (
+        vault    TEXT NOT NULL,
+        hash     TEXT NOT NULL,
+        heard_ms INTEGER NOT NULL,
+        PRIMARY KEY (vault, hash)
+    );
+    -- The machines this machine removed from a shared Vault that were let in again without its removal, by whom, and when
+    -- first seen (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_let_back (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        by_machine TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine, by_machine)
+    );
     -- The shared Vaults this machine was removed from and has asked to join again, until it is let in.
     CREATE TABLE IF NOT EXISTS db_vault_rejoin (
         collection TEXT PRIMARY KEY,
         asked_at   INTEGER NOT NULL
+    );
+    -- An ask whose answer was not taken, its list not holding all this machine holds.
+    CREATE TABLE IF NOT EXISTS db_vault_rejoin_short (
+        collection TEXT PRIMARY KEY
     );
     -- A stop that has not finished: the entries of the Vault judged to be on the other machines, each with what it held then.
     CREATE TABLE IF NOT EXISTS db_vault_stopping (
@@ -127,6 +168,10 @@ pub enum ShareError {
     NoSuchMachine,
     /// A removal made by a machine that has itself been removed from the Vault.
     Removed,
+    /// A removal that did not take: the machine is still listed, because of a removal made apart from this one.
+    NotTaken,
+    /// An answer to a question about the Vault's machines that is not open, or has changed since it was shown.
+    NoQuestion,
     /// An ask to join again, made by a machine that was not removed from the Vault.
     NotRemoved,
     /// Not now: this machine is catching up with the others, or an earlier removal is still being settled.
@@ -148,6 +193,8 @@ impl std::fmt::Display for ShareError {
             ShareError::ThisMachine => f.write_str("this is the machine you are on: use Stop syncing here"),
             ShareError::NoSuchMachine => f.write_str("that machine is not in this Vault"),
             ShareError::Removed => f.write_str("this machine was removed from the Vault"),
+            ShareError::NotTaken => f.write_str("that computer was not removed: your computers disagree about which of them was, and that has to be answered first"),
+            ShareError::NoQuestion => f.write_str("that question has changed or is answered: look at the Vault again"),
             ShareError::NotRemoved => f.write_str("this machine was not removed from the Vault"),
             ShareError::Busy => f.write_str("this machine is catching up with the others: try again in a minute"),
             ShareError::Layer(why) => write!(f, "{why}"),
@@ -341,6 +388,64 @@ pub fn joined_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec
     rows.collect()
 }
 
+/// Notes that a change of `machine` to the Vault `collection` was refused for being dated ahead: one line for each machine, at
+/// the last time.
+pub fn note_clock(conn: &Connection, collection: &str, machine: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT INTO db_vault_sync_clock (collection, machine, seen_ms) VALUES (?1, ?2, ?3)
+         ON CONFLICT (collection, machine) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)",
+        params![collection, machine, now_ms],
+    )?;
+    Ok(())
+}
+
+/// The machines noted by [`note_clock`] for `collection`, each with when, oldest first.
+pub fn clock_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_clock WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+/// Notes that the person kept `machine` in the Vault `collection`: one line for each machine, at the last time.
+pub fn note_kept(conn: &Connection, collection: &str, machine: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT INTO db_vault_sync_kept (collection, machine, seen_ms) VALUES (?1, ?2, ?3)
+         ON CONFLICT (collection, machine) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)",
+        params![collection, machine, now_ms],
+    )?;
+    Ok(())
+}
+
+/// The machines noted by [`note_kept`] for `collection`, each with when, oldest first.
+pub fn kept_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_kept WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+/// Notes that `machine`, which this machine removed from the Vault `collection`, was let in again by `by`: one line for each
+/// pair, at the first time it was seen.
+pub fn note_let_back(conn: &Connection, collection: &str, machine: &str, by: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO db_vault_sync_let_back (collection, machine, by_machine, seen_ms) VALUES (?1, ?2, ?3, ?4)",
+        params![collection, machine, by, now_ms],
+    )?;
+    Ok(())
+}
+
+/// What [`note_let_back`] noted for `collection`: the machine, who let it in and when, oldest first.
+pub fn let_back_noted(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, by_machine, seen_ms FROM db_vault_sync_let_back WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    rows.collect()
+}
+
 /// This machine as it asks to join (the request `sync.join` takes).
 pub fn me(ctx: &Ctx, host_label: &str) -> Option<Subject> {
     let box_key = crate::backend::jekt_seal::box_public(ctx.me.private)?;
@@ -400,9 +505,6 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     if !ops::join_keys_signed(&chain, &offer.collection, from, ctx.me.id, &keys, &sigs) {
         return Err(ShareError::Unsigned);
     }
-    if ctx.keys.take(&offer.collection, &keys) == 0 {
-        return Err(ShareError::NoKey);
-    }
     let conn = ctx.conn;
     sync_capture::init(conn).map_err(db)?;
     init(conn).map_err(db)?;
@@ -410,8 +512,14 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     let named = clean_text(&offer.name, MAX_NAME);
     let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
+    let delivery = ctx.keys;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {
+        // After the chain, since a key is kept as the entry's that starts its epoch; inside the change, so a join that
+        // fails keeps none.
+        if delivery.take(&offer.collection, &keys) == 0 {
+            return Err(ShareError::NoKey);
+        }
         let name = free_name(conn, &format!("{called} (from {label})")).map_err(db)?;
         let vault_id = format!("{VAULT_PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         // The same row `Store::vault_add` writes, with no agent allowed.

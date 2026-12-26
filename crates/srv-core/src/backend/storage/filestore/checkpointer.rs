@@ -225,10 +225,25 @@ fn copy_back(conn: &rusqlite::Connection, pass: &Mutex<()>) {
     }
 }
 
+/// Told the problem each time a check has found one.
+pub(super) type OnDamage = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Tell `told`, if anyone asked, of the problem the last check found, if it found one.
+fn tell_damage(record: &Mutex<Option<Integrity>>, told: &Mutex<Option<OnDamage>>) {
+    let Some(problem) = record.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|i| i.problem.clone()) else { return };
+    // Called with neither lock held.
+    let tell = told.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(tell) = tell {
+        tell(&problem);
+    }
+}
+
 pub(super) struct Checkpointer {
     stop: Arc<AtomicBool>,
     /// The last `quick_check` (at start, then every [`QUICK_CHECK_EVERY`]).
     integrity: Arc<Mutex<Option<Integrity>>>,
+    /// Who is told when a check finds a problem.
+    on_damage: Arc<Mutex<Option<OnDamage>>>,
     /// Ends a scan in progress when the store is dropped, so a close does not wait for the whole store to be read.
     interrupt: rusqlite::InterruptHandle,
     /// Checkpoints this thread has run. Only the tests read it.
@@ -274,6 +289,8 @@ impl Checkpointer {
         let restarts = Arc::new(Restarts::default());
         let mut bound = Bound::new(over, retry, Arc::clone(&restarts));
         let thread_integrity = Arc::clone(&integrity);
+        let on_damage: Arc<Mutex<Option<OnDamage>>> = Arc::default();
+        let thread_on_damage = Arc::clone(&on_damage);
         let slowest = poll * IDLE_BACKOFF;
         let thread = std::thread::Builder::new()
             .name("filestore-checkpoint".into())
@@ -284,6 +301,7 @@ impl Checkpointer {
                 // that is already being dropped is not scanned.
                 if !thread_stop.load(Ordering::Relaxed) {
                     run_quick_check(&conn, &thread_integrity);
+                    tell_damage(&thread_integrity, &thread_on_damage);
                 }
                 let mut next_check = std::time::Instant::now() + check_every;
                 while !thread_stop.load(Ordering::Relaxed) {
@@ -293,6 +311,7 @@ impl Checkpointer {
                     }
                     if std::time::Instant::now() >= next_check {
                         run_quick_check(&conn, &thread_integrity);
+                        tell_damage(&thread_integrity, &thread_on_damage);
                         next_check = std::time::Instant::now() + check_every;
                     }
                     let written = std::fs::metadata(&wal).and_then(|m| m.modified()).ok();
@@ -314,12 +333,19 @@ impl Checkpointer {
                 }
             })
             .ok()?;
-        Some(Self { stop, integrity, interrupt, runs, restarts, pass, thread: Some(thread) })
+        Some(Self { stop, integrity, on_damage, interrupt, runs, restarts, pass, thread: Some(thread) })
     }
 
     /// The last structural check, or `None` before the first one has finished.
     pub(super) fn integrity(&self) -> Option<Integrity> {
         self.integrity.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Have `tell` told of a problem the checks find, one already found among them. It may be told of the same one again.
+    pub(super) fn on_damage(&self, tell: OnDamage) {
+        *self.on_damage.lock().unwrap_or_else(|e| e.into_inner()) = Some(tell);
+        // A check that ended before this line told nobody.
+        tell_damage(&self.integrity, &self.on_damage);
     }
 
     /// Wait for this thread's pass to end, if one is running, and keep the next
