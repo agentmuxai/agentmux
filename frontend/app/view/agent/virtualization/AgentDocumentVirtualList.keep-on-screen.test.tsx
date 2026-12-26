@@ -155,10 +155,13 @@ describe("AgentDocumentVirtualList: rows on screen stay put when rows above are 
     // page was asked for: the row they are at when it comes in is the one that stays.
     // At the very top nothing scrolled to ask for it ("Show older", a wheel turned up there); it holds there as well.
     it.each([
-        ["half past the third row", 250],
-        ["at the very top", 0],
-    ])("keeps the row being read when a page of older rows comes in above it, in the tail too: %s", (_, from) => {
-        const { nodes, setNodes, scroller, viewState } = setup(8, (i) => line(1000 + i));
+        ["half past the third row", 250, false],
+        ["at the very top", 0, false],
+        ["at the very top, below the divider of a day that the page is from too", 0, true],
+    ])("keeps the row being read when a page of older rows comes in above it, in the tail too: %s", (_, from, divided) => {
+        // The day's divider goes to the day's first row: with the page it is the top row again, and not where it was.
+        const day: DocumentNode[] = divided ? [{ type: "day_divider", id: "day-2026-08-10", dayLabel: "Mon, Aug 10, 2026", timestamp: 1 }] : [];
+        const { nodes, setNodes, scroller, viewState } = setup(8, (i) => day[i] ?? line(1000 + i));
         const ROW = 100;
         let drawn = nodes(); // what the page has laid out: the old rows until the change is through
         const frames: FrameRequestCallback[] = [];
@@ -171,7 +174,7 @@ describe("AgentDocumentVirtualList: rows on screen stay put when rows above are 
         viewState.disengageStickToBottom();
         scroller().scrollTop = from;
         dispatch(BID, { type: "Scrolled", scrollTop: from, viewportPx: 300 });
-        setNodes((prev) => [...Array.from({ length: 5 }, (_, i) => line(i)), ...prev]);
+        setNodes((prev) => [...day, ...Array.from({ length: 5 }, (_, i) => line(i)), ...prev.slice(day.length)]);
         drawn = nodes();
         for (let n = 0; n < 6 && frames.length > 0; n++) frames.splice(0).forEach((cb) => cb(0));
         expect(scroller().scrollTop).toBe(from + 5 * ROW);
