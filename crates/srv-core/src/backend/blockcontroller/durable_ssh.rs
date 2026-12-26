@@ -225,6 +225,8 @@ pub(super) struct Done {
 }
 const PING_EVERY: Duration = Duration::from_secs(15);
 const STALLED_AFTER: Duration = Duration::from_secs(35);
+/// How long the host may take to notice that a client closed here is gone.
+pub(super) const OWN_CLIENT_GONE: Duration = Duration::from_secs(1);
 
 /// What a pane says when its session was opened somewhere else, or detached by hand.
 pub(super) fn let_go_note(conn: &str) -> String {
@@ -1172,7 +1174,8 @@ impl Run {
                         self.size = (cols, rows);
                     }
                     let end = frame == Frame::End;
-                    if stdin.write_all(&frame.encode()).await.is_err() {
+                    // An End waits for the session's answer, as the pane's close does (below).
+                    if (attached || !end) && stdin.write_all(&frame.encode()).await.is_err() {
                         break None;
                     }
                     if end {
@@ -1203,20 +1206,18 @@ impl Run {
             link::pane_ended(&self.conn, None);
         }
         if let Some(how) = ended {
-            // The pane left: say how, give ssh a moment to carry it, then go.
-            let frame = if how == Leave::End {
-                Frame::End
-            } else {
-                Frame::Detach
-            };
-            let _ = stdin.write_all(&frame.encode()).await;
-            let _ = stdin.shutdown().await;
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            // The pane left: say how, give ssh a moment to carry it, then go. An ssh that has not reached the session yet gets
+            // neither: reaching it in that moment would take it from whoever has it open, and then end it.
+            if attached {
+                let frame = if how == Leave::End { Frame::End } else { Frame::Detach };
+                let _ = stdin.write_all(&frame.encode()).await;
+                let _ = stdin.shutdown().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            }
             let _ = child.kill().await;
             // Closed while this ssh was still trying to reach the session
-            // (the host down, a reconnect under way): the End never got
-            // there, and the session would run on with nothing able to
-            // reach it. End it the way a pane closed while disconnected does.
+            // (the host down, a reconnect under way): end it the way a pane
+            // closed while disconnected does.
             if how == Leave::End && !attached {
                 self.end_remote().await;
             }
@@ -1254,15 +1255,21 @@ impl Run {
     /// End the session on the host with one short `ssh` (`agentmux-remote
     /// end-detached`): a pane closed while disconnected must not leave its shell
     /// running there with nothing able to reach it, unless somebody opened it
-    /// somewhere else meanwhile. Best effort, bounded.
+    /// somewhere else meanwhile. The client the host still sees may be this
+    /// pane's own, closed just now, so it is asked once more. Best effort, bounded.
     async fn end_remote(&self) {
         let remote = format!("{} end-detached --session {}", helper_path(), self.session);
-        let mut cmd = self.ssh_command(&remote);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if let Ok(mut child) = cmd.spawn() {
-            let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+        for last in [false, true] {
+            let mut cmd = self.ssh_command(&remote);
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            let Ok(child) = cmd.spawn() else { return };
+            let said = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await;
+            if last || !matches!(said, Ok(Ok(out)) if out.stdout.trim_ascii() == b"attached") {
+                return;
+            }
+            tokio::time::sleep(OWN_CLIENT_GONE).await;
         }
     }
 

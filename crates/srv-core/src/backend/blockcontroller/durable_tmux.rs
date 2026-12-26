@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::durable_mode::Backend;
 use super::durable_ssh::{
-    append_checked, backoff, login_refused, note_backend, note_let_go, Done, Leave, EXIT_SSH_FAILED,
+    append_checked, backoff, login_refused, note_backend, note_let_go, Done, Leave, EXIT_SSH_FAILED, OWN_CLIENT_GONE,
 };
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps;
@@ -39,8 +39,6 @@ const TMUX_SCREEN: &[u8] = b"\x1b[?1049h";
 /// A client still running this long after its first words has attached, whatever it drew: an `ssh` that says why it failed
 /// ends right after. Terminal codes alone are no words: Windows' ConPTY sends some before `ssh` has said anything.
 const ATTACHED_AFTER: Duration = Duration::from_secs(3);
-/// How long the host may take to notice that a client closed here is gone.
-const OWN_CLIENT_GONE: Duration = Duration::from_secs(1);
 /// How often a running client is asked whether it has ended.
 const EXIT_POLL: Duration = Duration::from_millis(100);
 /// An ended client's output is read until none has come for this long,

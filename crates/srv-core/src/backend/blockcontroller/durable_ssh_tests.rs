@@ -239,17 +239,17 @@ async fn until_logged(log: &std::path::Path, prefix: &str) {
     logged.await.unwrap_or_else(|_| panic!("nothing logged starting with {prefix:?}"));
 }
 
-/// Every attach fails (the host is unreachable); `end` is logged.
+/// Every attach fails (the host is unreachable); `end-detached` is logged.
 const FAKE_SSH_DOWN: &str = r#"
 import os, sys
 remote = sys.argv[-1].split()
 with open(os.environ['FAKE_SSH_LOG2'], 'ab') as log:
     log.write((' '.join(remote[1:3]) + '\n').encode())
-sys.exit(0 if remote[1] == 'end' else 255)
+sys.exit(0 if remote[1] == 'end-detached' else 255)
 "#;
 
 /// A pane closed while its host is unreachable still ends its session
-/// there (one `agentmux-remote end`), rather than leaving the shell
+/// there (one `agentmux-remote end-detached`), rather than leaving the shell
 /// running with nothing able to reach it.
 #[tokio::test]
 async fn closing_while_disconnected_still_ends_the_session() {
@@ -287,13 +287,13 @@ async fn closing_while_disconnected_still_ends_the_session() {
 }
 
 /// A host slow to answer: attach hangs, as ssh does while its connection
-/// is being made; `end` answers at once.
+/// is being made; `end-detached` answers at once.
 const FAKE_SSH_SLOW: &str = r#"
 import os, sys, time
 remote = sys.argv[-1].split()
 with open(os.environ['FAKE_SSH_LOG_SLOW'], 'ab') as log:
     log.write((' '.join(remote[1:3]) + '\n').encode())
-if remote[1] == 'end':
+if remote[1] == 'end-detached':
     sys.exit(0)
 time.sleep(30)
 sys.exit(255)
@@ -328,6 +328,60 @@ async fn closing_while_still_connecting_ends_the_session() {
     assert_eq!(ended, None, "closed, not the session's own end");
     let calls = std::fs::read_to_string(&log).unwrap();
     assert_eq!(calls.lines().collect::<Vec<_>>(), ["attach --session", "end-detached --session"], "{calls:?}");
+}
+
+/// An attach that hears what is written to it, as a connection that completes in the end does, and never answers. The host
+/// says that somebody is attached.
+const FAKE_SSH_LISTENS: &str = r#"
+import os, struct, sys
+remote = sys.argv[-1].split()
+log = open(os.environ['FAKE_SSH_LOG_LISTENS'], 'ab', buffering=0)
+log.write((remote[1] + '\n').encode())
+if remote[1] == 'end-detached':
+    print('attached')
+    sys.exit(0)
+while True:
+    head = sys.stdin.buffer.read(5)
+    if len(head) < 5:
+        break
+    kind, size = struct.unpack('>BI', head)
+    sys.stdin.buffer.read(size)
+    log.write(b'frame %d\n' % kind)
+"#;
+
+/// The pane is closed, or its shell is told to end, before the helper has answered: the session may be open on another
+/// computer, so nothing goes down that ssh that would end it, or let it go, once it gets there. The host decides, and is
+/// asked again, as the client it still sees may be this pane's own.
+#[tokio::test]
+async fn closing_before_the_helper_answers_sends_the_session_no_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh_path) = fake_ssh(dir.path(), "fake_ssh_listens", FAKE_SSH_LISTENS) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    let kind = |frame: Frame| format!("frame {}", frame.encode()[0]);
+    for by_signal in [false, true] {
+        let log = dir.path().join(format!("log_{by_signal}"));
+        std::env::set_var("FAKE_SSH_LOG_LISTENS", &log);
+        let state = crate::test_support::core_parts();
+        let run = test_run(&state, "durable-listens-block", "listenshost", "amx-listens", ssh_path.clone());
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let task = tokio::spawn(run.run(input_rx, leave_rx, Box::new(|_| {})));
+        until_logged(&log, &format!("attach\n{}\n", kind(Frame::Ping))).await;
+        if by_signal {
+            input_tx.send(Frame::End).unwrap();
+        } else {
+            leave_tx.send(Leave::End).unwrap();
+        }
+        let ended = tokio::time::timeout(Duration::from_secs(20), task).await.expect("the run ends").unwrap();
+        assert_eq!(ended, by_signal.then_some(Done { code: -1, session_over: true }));
+        let said = std::fs::read_to_string(&log).unwrap();
+        for frame in [Frame::End, Frame::Detach] {
+            assert!(!said.lines().any(|l| l == kind(frame.clone())), "{frame:?} was sent: {said:?}");
+        }
+        assert_eq!(said.lines().filter(|l| *l == "end-detached").count(), 2, "{said:?}");
+    }
 }
 
 /// A host without the helper: attach fails with 127 until the helper is
@@ -619,7 +673,7 @@ fn windows_shells_are_told_by_their_answer() {
 }
 
 /// The host refuses the login (stderr is the point); each run logs its
-/// helper command (`attach` or `end`).
+/// helper command (`attach` or `end-detached`).
 const FAKE_SSH_REFUSED: &str = r#"
 import os, sys
 with open(os.environ['FAKE_SSH_LOG3'], 'ab') as log:
