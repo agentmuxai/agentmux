@@ -80,7 +80,11 @@ describe("recovery notices", () => {
         muxHandlers.get("incident:recorded")?.({ id: "4-d", at_ms: 9_500, kind: "transcript_damaged", what: "Saved history for agent 4775c42b is damaged", did: ["x"], lost: [] });
         expect(pushed.at(-1)?.id).toBe("incident-4-d");
         expect(pushed.at(-1)?.title).toBe("Saved history for agent 4775c42b is damaged");
-        handlers.get("incident-acknowledged")?.({ id: "4-d" });
+        // srv closes one itself when a newer one replaces it: it comes again, acknowledged.
+        const shown = pushed.length;
+        muxHandlers.get("incident:recorded")?.({ id: "4-d", at_ms: 9_500, kind: "transcript_damaged", what: "Saved history for agent 4775c42b is damaged", did: ["x"], lost: [], acknowledged_at_ms: 9_600 });
+        expect(removed.at(-1)).toBe("incident-4-d");
+        expect(pushed.length).toBe(shown);
 
         // The status bar's history (§4.3): every one, closed or not, newest first.
         expect(recentIncidents().map((i) => i.id)).toEqual(["4-d", "3-c", "2-b", "1-a", "0-z"]);

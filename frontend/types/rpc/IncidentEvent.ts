@@ -7,4 +7,8 @@ export type IncidentEvent = { id: string,
 /**
  * Milliseconds since the epoch; a JSON number on the wire, as the window's incident record has it.
  */
-at_ms: number, kind: string, what: string, cause?: string, did: Array<string>, lost: Array<string>, evidence?: string, };
+at_ms: number, kind: string, what: string, cause?: string, did: Array<string>, lost: Array<string>, evidence?: string, 
+/**
+ * When it was closed, for one that srv closed itself: the window takes its notice away.
+ */
+acknowledged_at_ms?: number, };
