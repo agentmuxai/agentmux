@@ -439,7 +439,7 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
     // drained any queued tasks holding `WeakPtr<View>` to its BrowserView.
     {
         let stashed = state.pending_overlay_destroy.lock().remove(label);
-        if let Some(controller) = stashed {
+        if let Some((_, controller)) = stashed {
             controller.destroy();
             tracing::info!(
                 label = %label,

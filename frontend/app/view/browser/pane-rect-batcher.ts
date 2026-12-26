@@ -9,7 +9,7 @@
  * placeholder moved. In a window drag over a tab of nine panes that was ~190
  * requests a second, up to 111 in flight, each applied one at a time by the
  * host, so a pane was drawn where a request from half a second ago put it
- * (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06.md).
+ * (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06).
  *
  * Now a pane only records its newest rect. The window's shared observer
  * (`pane-resize-observer.ts`) sends them from the rendering step that laid the

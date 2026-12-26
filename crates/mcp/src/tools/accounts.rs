@@ -169,29 +169,29 @@ mod tests {
 
     #[test]
     fn accounts_on_a_host_asks_for_the_listing() {
-        let (op, params) = remote_request("IdentityAccounts", &json!({ "host": "charlie" })).unwrap();
+        let (op, params) = remote_request("IdentityAccounts", &json!({ "host": "chamber" })).unwrap();
         assert_eq!((op, params), ("identity.accounts", json!({})));
     }
 
     #[test]
     fn signin_starts_without_a_session_and_waits_with_one() {
-        let (op, params) = remote_request("IdentitySignin", &json!({ "host": "charlie", "provider": "claude" })).unwrap();
+        let (op, params) = remote_request("IdentitySignin", &json!({ "host": "chamber", "provider": "claude" })).unwrap();
         assert_eq!((op, params), ("identity.signin.start", json!({ "provider": "claude" })));
-        let args = json!({ "host": "charlie", "session": "s1", "code": "abc" });
+        let args = json!({ "host": "chamber", "session": "s1", "code": "abc" });
         let (op, params) = remote_request("IdentitySignin", &args).unwrap();
         assert_eq!((op, params), ("identity.signin.finish", json!({ "session": "s1", "code": "abc" })));
-        let (op, params) = remote_request("IdentitySignin", &json!({ "host": "charlie", "session": "s1" })).unwrap();
+        let (op, params) = remote_request("IdentitySignin", &json!({ "host": "chamber", "session": "s1" })).unwrap();
         assert_eq!((op, params), ("identity.signin.finish", json!({ "session": "s1" })));
     }
 
     #[test]
     fn a_switch_on_a_host_names_the_agent_and_the_account() {
-        let args = json!({ "host": "charlie", "agent": "Opaz", "account": "any with quota", "when": "now" });
+        let args = json!({ "host": "chamber", "agent": "Opaz", "account": "any with quota", "when": "now" });
         let (op, params) = remote_request("IdentitySwitch", &args).unwrap();
         assert_eq!(op, "identity.switch");
         assert_eq!(params, json!({ "agent_id": "Opaz", "account": "any with quota", "when": "now" }));
-        let e = remote_request("IdentitySwitch", &json!({ "host": "charlie", "account": "x" })).unwrap_err().to_string();
+        let e = remote_request("IdentitySwitch", &json!({ "host": "chamber", "account": "x" })).unwrap_err().to_string();
         assert!(e.contains("name the agent"), "{e}");
-        assert!(remote_request("IdentitySwitch", &json!({ "host": "charlie", "agent": "Opaz" })).is_err());
+        assert!(remote_request("IdentitySwitch", &json!({ "host": "chamber", "agent": "Opaz" })).is_err());
     }
 }

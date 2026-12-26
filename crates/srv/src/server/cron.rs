@@ -42,6 +42,10 @@ use super::caller::Caller;
 use super::cron_one_step::{one_step_prompt_or_task, one_step_spawn_job, patch_before_definition, patch_targets_one_step_drone, starts_on_the_host, sync_patched_one_step_graph};
 use super::AppState;
 
+#[path = "cron_agent_checks.rs"]
+mod agent_checks;
+use agent_checks::{check_agent_drone_job, check_agents_edit, check_turn_on};
+
 #[derive(Debug, Deserialize)]
 pub struct CronCreateRequest {
     pub name: String,
@@ -359,26 +363,6 @@ pub(crate) fn may_define_job(state: &AppState, who: &Who, def: &JobDefinition, c
     may_define_with(who, def, current_owner, simple)
 }
 
-/// Refuse a drone job an agent makes or enables when its drone could not run: the drone must be there, start nothing
-/// that spends (no Agent or spawn step), and pass the same check an agent's `Drone fire` does. The operator's jobs are
-/// unchanged (its turn-on prompt and caps apply).
-fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition) -> Result<(), String> {
-    use crate::backend::storage::drone_store::DroneStore;
-    if !def.enabled {
-        return Ok(());
-    }
-    let Action::Drone { drone_id, .. } = &def.action else { return Ok(()) };
-    let drone = state
-        .id_store
-        .drone_get(drone_id)
-        .map_err(|e| format!("the drone could not be read: {e}"))?
-        .ok_or_else(|| format!("no drone {drone_id:?} on this computer (Drone list gives the ids)"))?;
-    match crate::server::drone_agent::job_check(state, who, &drone) {
-        Some(why) => Err(why),
-        None => Ok(()),
-    }
-}
-
 /// What this build can't run yet, though the definition is valid. Refused
 /// rather than stored and silently ignored: `max_turns` is a flag at the CLI's
 /// launch, which a message to a running agent can't set.
@@ -550,7 +534,7 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return stop.answer();
     }
     if let Who::Agent { uid, slug, .. } = &who {
-        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def) {
+        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def, false) {
             return bad_request(why);
         }
     }
@@ -1206,10 +1190,8 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         return stop.answer();
     }
     if let Who::Agent { uid, slug, .. } = &editor {
-        if fields.contains_key("action") || fields.contains_key("trigger") || fields.get("enabled").and_then(Value::as_bool) == Some(true) {
-            if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def) {
-                return bad_request(why);
-            }
+        if let Err(refused) = check_agents_edit(state, (uid.as_str(), slug.as_str()), &job, &def, fields, origin) {
+            return refused;
         }
     }
     let notes = match job_caps::apply_rules(state, &mut def, Some(&before), origin) {
@@ -1283,11 +1265,8 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
             if let Err(stop) = super::drone_turn_on::allowed(state, &def, origin, true) {
                 return stop.answer();
             }
-            if !super::job_actions::operator_made(job) && matches!(def.action, Action::Drone { .. }) {
-                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                if let Err(why) = check_agent_drone_job(state, who, &def) {
-                    return bad_request(why);
-                }
+            if let Err(why) = check_turn_on(state, job, &def, origin) {
+                return bad_request(why);
             }
         }
     }

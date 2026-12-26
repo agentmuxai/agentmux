@@ -1,6 +1,6 @@
 # Phase E.5 Sagas — Execution Plan
 
-**Status:** historical — executed; the sagas it planned are in `crates/srv/src/sagas/`. Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** historical — executed; the sagas it planned are in `crates/srv/src/sagas/`. Verified against code 2026-10-14 (triage).
 
 **Date:** 2026-04-30
 **Companion to:** [`docs/specs/SPEC_PHASE_E_SAGAS_2026-04-30.md`](SPEC_PHASE_E_SAGAS_2026-04-30.md) (the design spec)
@@ -266,7 +266,7 @@ RPC handlers migrated:
 - Audit `agentmux-srv/src/server/service.rs` for any remaining wcore-direct mutations of reducer-tracked state. Should be zero.
 - Remove the `ensure_workspace_in_reducer` helper (if Option-A hot-fix was ever shipped). **Per current plan: never shipped, so nothing to remove.**
 - Drop `wstore_workspace_exists` if no longer used (was added for DeleteWorkspace fallback in E.2c.2 / E.2c.3; now redundant).
-- Update [`docs/retro/multi-reducer-status-2026-04-29.md`](../retro/multi-reducer-status-2026-04-29.md) and `phase-e-status-2026-04-30.md` to mark E.5 complete.
+- Update `multi-reducer-status-2026-04-29.md` and `phase-e-status-2026-04-30.md` to mark E.5 complete.
 
 ### What stays the same in PR 4
 - Phase E.6 + E.7 still ahead — renderer multi-source + saga buffering, then phase exit.

@@ -398,15 +398,13 @@ fn register_skill_catalog_bind(engine: &Arc<WshRpcEngine>, state: &AppState) {
 /// `Store::skill_list_global_for_agent`'s doc comment and
 /// docs/reports/REPORT_ARMORY_ARCHITECTURE_AND_NAMING_REVIEW_2026_07_23.md §2.2.
 fn register_skill_catalog_list_for_agent(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let mstore = state.mstore.clone();
-    let identity_store = state.identity_store.clone();
+    let state = state.clone();
     engine.register_typed(
         COMMAND_SKILL_CATALOG_LIST_FOR_AGENT,
         move |req: SkillAgentScopeData, _ctx| {
-            let mstore = mstore.clone();
-            let identity_store = identity_store.clone();
+            let state = state.clone();
             async move {
-                let skills = mstore.skill_list_global_for_agent(&identity_store, &req.agent_id)
+                let skills = state.mstore.skill_list_global_for_agent(&state.identity_store, &state.id_store, &req.agent_id)
                     .map_err(|e| format!("skill.catalog.list_for_agent: {e}"))?;
                 Ok(skills)
             }

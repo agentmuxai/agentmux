@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::storage::work_board::WorkCard;
+use crate::backend::storage::work_board::{CardUpdate, WorkCard};
 use crate::backend::storage::work_prs::WorkPr;
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
@@ -210,6 +210,41 @@ fn a_merged_pr_accepts_its_task_once_and_only_from_review() {
     let accepted: Vec<_> = events.iter().filter(|e| e.kind == "accepted").collect();
     assert_eq!(accepted.len(), 1);
     assert_eq!((accepted[0].actor.as_str(), accepted[0].body.as_str()), ("GitHub", "PR #12 merged"));
+}
+
+#[test]
+fn another_repositorys_link_gives_way_to_the_tasks_own_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
+    let engine = "https://github.com/o/engine/pull/7";
+    s.work_card_update("t", &CardUpdate { pr_url: Some(engine.into()), ..Default::default() }, 1100).unwrap();
+    s.work_pr_merged("t", 1200, 1200).unwrap();
+
+    assert!(!link(&s, "t", &PrRef { repo: "o/other".into(), number: 3 }, PrSource::Holder, 1300), "not the task's repository");
+    assert!(link(&s, "t", &PrRef { repo: "o/r".into(), number: 12 }, PrSource::Holder, 1400));
+    let card = s.work_board_get("t").unwrap().unwrap().card;
+    assert_eq!(card.pr_url, "https://github.com/o/r/pull/12");
+    assert!(card.pr.is_none(), "the other pull request's merge is not this one's");
+    assert!(!link(&s, "t", &PrRef { repo: "o/r".into(), number: 13 }, PrSource::Holder, 1500), "its own link is kept");
+}
+
+#[test]
+fn a_person_linking_the_tasks_own_pull_request_replaces_another_repositorys() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::Person, 1100).unwrap();
+    s.work_pr_merged("t", 1200, 1200).unwrap();
+
+    s.work_card_pr_link("t", "o/r", 12, PrSource::Person, 1300).unwrap();
+    let card = s.work_board_get("t").unwrap().unwrap().card;
+    assert_eq!(card.pr_url, "https://github.com/o/r/pull/12");
+    assert!(card.pr.is_none());
 }
 
 #[test]

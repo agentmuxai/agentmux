@@ -492,7 +492,7 @@ test("splitHorizontal - missing target is a no-op (logs error)", () => {
 });
 
 // ── splitHorizontal / splitVertical — sizeFraction (ghost-landing fix) ───────
-// See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
+// See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.
 
 test("splitHorizontal - sizeFraction splice branch conserves unrelated siblings' size", () => {
     // Row of 3 siblings, split the MIDDLE one horizontally (matches parent's

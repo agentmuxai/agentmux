@@ -18,7 +18,7 @@
 // things a build log or a TUI emits. Those cost parser and renderer time per
 // byte, not just bandwidth. A repro built on `yes` can be perfectly green
 // while the thing users complain about is untouched — see
-// docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md
+// ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04
 // §3.5 and its 09-15 follow-up.
 //
 // THE MODE THAT REPRODUCES IS A CLUE, not a detail. Each one leans on a

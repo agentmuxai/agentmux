@@ -374,7 +374,7 @@ const measureRenderedHeight = (el: HTMLElement): number => el.offsetHeight;
  * changes (running -> terminal, most commonly): `ChunkList` and
  * `ToolOverlayResult` are different component trees with different
  * natural heights, and today they swap with zero transition — the
- * "jerk" in ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md.
+ * "jerk" in ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.
  * Migrated to the shared contract (step 3 of
  * SPEC_CONTENT_RESIZE_CONTRACT_2026_08_31.md) — see resize-contract.ts
  * for the FLIP mechanics themselves (reduced motion, magnitude cap,

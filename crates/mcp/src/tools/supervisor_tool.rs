@@ -7,10 +7,10 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["status", "set_mode", "decisions", "mute", "limits", "health"];
+const ACTIONS: &[&str] = &["status", "set_mode", "decisions", "mute", "limits", "health", "initiatives", "initiative_add", "initiative_set"];
 
 /// The fields a call may carry; nothing else is sent, and none of them says who is asking.
-const FIELDS: &[&str] = &["agent", "mode", "minutes", "reason", "limit", "since_ms", "continuations", "daily", "clear"];
+const FIELDS: &[&str] = &["agent", "mode", "minutes", "reason", "limit", "since_ms", "continuations", "daily", "clear", "id", "name", "aim", "signs", "until_ms", "state"];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {

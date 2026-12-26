@@ -115,7 +115,7 @@ reads as the tool call interrupting the thinking-row text mid-reveal.
 - **Visual confirmation was not directly possible from this session**:
   `UIScreenshot`/`UIQuery` are scoped to "your own pane and shared app
   chrome" only (confirmed via tool description) — there is no cross-pane
-  capture capability today (see [`docs/analysis/ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md`](../analysis/ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md),
+  capture capability today (see `ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md`,
   written the same day, for exactly why that boundary exists and isn't a
   quick widening).
   `GetAgentTranscript` only returns text, and only the tail (server-capped
@@ -180,5 +180,5 @@ append notification in a single synchronous pass. See
   (thinking-node accumulation, ruled out as the cause)
 - [`docs/specs/SPEC_AGENT_WORKING_INDICATOR_SHIMMER_AND_MIC_RELOCATION_2026_07_08.md`](../specs/SPEC_AGENT_WORKING_INDICATOR_SHIMMER_AND_MIC_RELOCATION_2026_07_08.md)
   (existing shimmer/type-out design)
-- [`docs/analysis/ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md`](../analysis/ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md)
+- `ANALYSIS_AGENT_UI_AUTOMATION_CROSS_PANE_AND_CROSS_INSTANCE_TARGETING_2026_08_21.md`
   (why cross-pane visual capture isn't available to confirm this live)

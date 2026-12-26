@@ -197,7 +197,7 @@ the table above is the memory result.
 
 ### 2.3 `main` baseline, direct mode (Phase 0)
 
-[`docs/analysis/ANALYSIS_AGENT_PANE_FULL_CONVERSATION_BASELINE_2026_09_23.md`](../analysis/ANALYSIS_AGENT_PANE_FULL_CONVERSATION_BASELINE_2026_09_23.md).
+`ANALYSIS_AGENT_PANE_FULL_CONVERSATION_BASELINE_2026_09_23.md`.
 Direct mode injects straight into the document store; see §3.2 for why those
 absolute numbers understate real cost.
 

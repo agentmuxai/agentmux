@@ -169,7 +169,7 @@ impl BrowserPaneManager {
             // clipping the pane alone leaves the wrapper claiming its full rect in the hole: it paints nothing (the
             // DOM shows through) but swallows the input there. Every region therefore goes to both, in the same
             // wrapper-local coordinates; no wrapper (a real race, not the common case) degrades to pane-only.
-            // docs/analysis/ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.md.
+            // ANALYSIS_WINDOWS_PANE_OVERLAY_WRAPPER_HITTEST_GAP_2026_07_13.
             let wrapper_hwnd = crate::browser_pane::wrapper::peek_wrapper_hwnd(label)
                 .map(|h| h as *mut std::ffi::c_void);
 

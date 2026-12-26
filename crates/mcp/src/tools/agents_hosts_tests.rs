@@ -35,6 +35,22 @@ fn host_all_asks_each_instance_once_and_nobody_without_a_name() {
 }
 
 #[test]
+fn host_all_asks_every_computer_though_all_on_one_release_have_the_same_instance_id() {
+    let peer = |host: &str, install_id: &str| json!({ "hostname": host, "channel": "stable", "instance_id": "v0.60.97", "install_id": install_id });
+    let local = json!({ "peers": [peer("linux-box", "a"), peer("mac-box", "b"), peer("win-box", "c"), peer("win-box", "d")] });
+    let names: Vec<String> = peers_of(&local).into_iter().map(|(n, _)| n).collect();
+    // Two installs that go by one name are both listed: asking by that name then says there are two.
+    assert_eq!(names, ["linux-box/stable", "mac-box/stable", "win-box/stable", "win-box/stable"]);
+}
+
+#[test]
+fn a_peer_that_has_not_said_its_name_is_listed_by_its_address() {
+    let local = json!({ "peers": [{ "hostname": "", "channel": "", "address": "192.0.2.7", "instance_id": "v0.60.97" }] });
+    let names: Vec<String> = peers_of(&local).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["192.0.2.7"]);
+}
+
+#[test]
 fn an_answer_is_ok_or_says_whether_the_peer_is_too_old_not_trusting_or_out_of_reach() {
     let done = json!({ "status": "done", "result": { "version": "0.60.37", "as_of_ms": 5, "answer": { "agents": [] } } });
     let ok = reply_of("there", &done);

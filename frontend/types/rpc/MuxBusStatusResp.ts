@@ -11,6 +11,10 @@ export type MuxBusStatusResp = { connected: boolean, email: string, cognitoDomai
  */
 needsReauth: boolean, 
 /**
+ * When this sign-in ends and only a new one carries on (unix seconds). Absent when not signed in, or its token does not say.
+ */
+signInEndsAt?: number, 
+/**
  * Whether cloud messages are reaching this channel's agents
  * (`muxbus::delivery_status`); live changes arrive as the
  * `muxbus:status` event. Always present from this srv.

@@ -4,7 +4,7 @@
 > computed, how panes render (DOM **and** native browser HWNDs), and how (and why not yet)
 > panes animate when they open/close/split. Living document.
 >
-> Companion: [`docs/CEF_ARCHITECTURE.md`](../CEF_ARCHITECTURE.md) (host/CEF), [`docs/analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`](../analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md)
+> Companion: [`docs/CEF_ARCHITECTURE.md`](../CEF_ARCHITECTURE.md) (host/CEF), `ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`
 > (the animation problem), [`docs/specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md`](../specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md) (the animation design).
 
 ---
@@ -175,4 +175,4 @@ A one-shot runtime diagnostic confirmed it (live app, `.tile-node`): `.animate` 
 | Frontend render + styles | [`frontend/layout/lib/TileLayout.win32.tsx`](../../frontend/layout/lib/TileLayout.win32.tsx) (+ darwin/linux), `tilelayout.scss`; [`frontend/app/block/block.tsx`](../../frontend/app/block/block.tsx), `block.scss` |
 | Reveal gate | [`frontend/app/store/tab-reveal.ts`](../../frontend/app/store/tab-reveal.ts) |
 | Native pane positioning (FE) | [`frontend/app/view/browser/browser-view.tsx`](../../frontend/app/view/browser/browser-view.tsx), `frontend/app/platform/{pane-rect-registry,pane-overlay,pane-anim,ipc}.ts` |
-| Reflow animation design/analysis | [`docs/specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md`](../specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md), [`docs/analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`](../analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md) |
+| Reflow animation design/analysis | [`docs/specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md`](../specs/SPEC_PANE_REFLOW_ANIMATION_2026_05_29.md), `ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md` |

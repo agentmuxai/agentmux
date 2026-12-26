@@ -296,10 +296,11 @@ fn history(identity: &Store, work_id: &str, kind: &str, from: &str, to: &str, bo
 }
 
 /// Link a task to its PR, unless it has one already; `source` says whose finding it is (the holder's own
-/// `gh pr create`, or a hand-in's text). Returns whether it did.
+/// `gh pr create`, or a hand-in's text). A link that names another repository than the task's gives way to a pull
+/// request of the task's own. Returns whether it did.
 pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_ms: i64) -> bool {
     let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
-    if !t.card.pr_url.is_empty() {
+    if !t.card.pr_url.is_empty() && !crate::backend::storage::work_prs::gives_way(&t.card.repo, &t.card.pr_url, &pr.repo) {
         return false;
     }
     let url = pr.url();

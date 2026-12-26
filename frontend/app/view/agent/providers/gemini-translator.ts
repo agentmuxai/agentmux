@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
-import { announced, deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
+import { deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
 
 /**
@@ -89,7 +89,7 @@ export class GeminiTranslator implements OutputTranslator {
                             message: content,
                             timestamp: Date.now(),
                             ...(fromDevice ? { fromDevice } : {}),
-                            ...originFields(announced(rawEvent), true),
+                            ...originFields(rawEvent, true),
                         },
                     ];
                 }

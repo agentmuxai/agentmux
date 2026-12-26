@@ -245,7 +245,7 @@ function tileLayout(
     // `animate` only eases the drag-rearrange placeholder. It isn't dropped
     // while the window or a splitter resizes: its class flips restyled the
     // whole tab, every ~90 ms of a window drag
-    // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §10).
+    // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §10).
     return (
         <div
             class={clsx("tile-layout", props.contents.className, { animate: animate() })}

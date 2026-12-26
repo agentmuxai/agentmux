@@ -242,23 +242,23 @@ mod tests {
 
     #[test]
     fn the_window_is_told_when_the_brief_changed_and_whether_it_is_served_and_never_what_it_says() {
-        let ok = brief_info(Some((true, false, "rules", 1234)), "narko");
+        let ok = brief_info(Some((true, false, "rules", 1234)), "niche");
         assert_eq!((ok.changed_at, ok.served, ok.why_not), (Some(1234), true, None));
-        let leaky = brief_info(Some((true, false, "the box at 10.0.0.12", 99)), "narko");
+        let leaky = brief_info(Some((true, false, "the box at 10.0.0.12", 99)), "niche");
         assert_eq!((leaky.changed_at, leaky.served), (Some(99), false), "the time is shown even when it is held back");
         let why = leaky.why_not.unwrap();
         assert!(why.contains("not served") && !why.contains("10.0.0"), "{why}");
-        let none = brief_info(None, "narko");
+        let none = brief_info(None, "niche");
         assert_eq!((none.changed_at, none.served), (None, false));
         assert!(none.why_not.unwrap().contains("not set up"));
     }
 
     #[test]
     fn the_brief_is_served_only_as_an_ordinary_global_memory_entry() {
-        assert_eq!(brief_text(true, false, "rules", "narko").unwrap(), "rules");
-        assert!(brief_text(true, true, "rules", "narko").is_err(), "a system entry is not it");
-        assert!(brief_text(false, false, "rules", "narko").is_err(), "an agent's own bundle is not it");
-        let leaky = brief_text(true, false, "rules; the box at 10.0.0.12 and ghp_abcdefghijklmnop1234567890", "narko").unwrap_err();
+        assert_eq!(brief_text(true, false, "rules", "niche").unwrap(), "rules");
+        assert!(brief_text(true, true, "rules", "niche").is_err(), "a system entry is not it");
+        assert!(brief_text(false, false, "rules", "niche").is_err(), "an agent's own bundle is not it");
+        let leaky = brief_text(true, false, "rules; the box at 10.0.0.12 and ghp_abcdefghijklmnop1234567890", "niche").unwrap_err();
         assert!(leaky.contains("not served") && leaky.contains("an IP address") && !leaky.contains("10.0.0"), "{leaky}");
     }
 }

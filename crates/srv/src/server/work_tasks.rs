@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use agentmux_common::time::now_ms;
 
 use crate::backend::kanban::prs::{link_if_from, pr_in_text};
+use crate::backend::storage::work_prs::gives_way;
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_done::{Answer, Judged};
@@ -1192,7 +1193,9 @@ async fn finish_task(
             // merge can close the task, once GitHub says it is from the
             // branch the agent is on (kanban::prs).
             if let Ok(Some(t)) = state.work_store.work_board_get(id) {
-                if let Some(pr) = t.card.pr_url.is_empty().then(|| pr_in_text(result, &t.card.repo)).flatten() {
+                let found = pr_in_text(result, &t.card.repo)
+                    .filter(|pr| t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo));
+                if let Some(pr) = found {
                     let (repo, branch) = repo_of(state, caller_reg(state, caller).as_ref()).await;
                     link_if_from(id.to_string(), pr, repo, branch);
                 }

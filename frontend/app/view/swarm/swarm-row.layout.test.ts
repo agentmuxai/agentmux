@@ -29,7 +29,7 @@ const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accen
 --font-sans:Arial,sans-serif;--text-2xs:10px;--text-xs:11px;--text-sm:12px;--text-base:13px;--leading-tight:1.2;
 --space-1:2px;--space-1-5:3px;--space-2:4px;--radius-full:999px;--radius-sm:3px;--tint-3:#2a2a2a;--success-color:#58c142;
 --success-edge:#3a7a2c;--modal-bg-color:#1c1c1c;--highlight-bg-color:#333;--model-sonnet:#497bf8;--model-sonnet-edge:#9ab4fb;
---warning-text-color:#e8a33d}
+--warning-text-color:#e8a33d;--warning-color:#e8a33d}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
 .swarm-supervisor-chip{display:inline-flex;align-items:center;gap:2px}
 .pane{margin:6px 0}`;
@@ -59,7 +59,9 @@ function row(
     quiet = false,
     state = "Waiting for an answer",
     name = "Quill",
-    unavailable?: UnavailableKind
+    unavailable?: UnavailableKind,
+    aims?: "healthy" | "slipped",
+    chip: { mode: string; words: string } = { mode: "auto", words: "1 slipped" }
 ): string {
     const mark = parked
         ? `<span class="swarm-nopane-slot"><span class="ui-tag ui-tag--chip ui-tag--ok ui-tag--sm">No pane</span></span>`
@@ -82,7 +84,7 @@ ${mark}
 <span class="swarm-last-active">1m ago</span>
 ${stateMarkup}
 ${quiet ? `<span class="swarm-quiet">quiet 22 min</span>` : ""}
-<span class="swarm-supervisor-chip"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">auto</span></span>
+<span class="swarm-supervisor-chip${aims === "slipped" ? " swarm-supervisor-chip--slipped" : ""}"><i style="display:inline-block;width:14px;height:14px;background:#777"></i><span class="swarm-supervisor-mode">${chip.mode}</span>${aims ? `<span class="swarm-supervisor-aims">${chip.words}</span><span class="swarm-supervisor-aims-count">2</span>` : ""}</span>
 </div></div></div>`;
 }
 
@@ -106,6 +108,11 @@ const LONG_NAME_PANES = [240, 300, 440];
 // The "agent can't run" chip is the widest state chip: at 320 px and below, the name's group gives way to its floor
 // and the chip is cut with an ellipsis, never the name painting over it (#50065).
 const UNAVAILABLE_WIDTHS = [160, 200, 220, 240, 260, 280, 300, 320, 340, 360, 400, 440, 560];
+
+// A narrow pane shows the number of initiatives for their words; a wide one, the words.
+const AIMS_WIDTHS = [200, 300, 440, 480, 520];
+// The longest words the chip says of initiatives, beside a mode, at the widths where the name lost its room to them.
+const AIMS_NAME_WIDTHS = [330, 340, 360, 380, 420, 460, 480, 500, 540];
 
 const MEASURE = `
 const fits = (el, whole) => {
@@ -170,6 +177,11 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
       return t ? +t.getBoundingClientRect().height.toFixed(1) : 0;
     })(),
     seatVisible: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
+    // The Supervisor button, whole enough to press and inside the row.
+    supervisor: (() => { const c = q('.swarm-supervisor-chip').getBoundingClientRect(); return c.width >= 14 && c.height > 0 && c.left >= rr.left - 0.5 && c.right <= rr.right + 0.5; })(),
+    mode: (() => { const m = q('.swarm-supervisor-mode'); return !!m && getComputedStyle(m).display !== 'none'; })(),
+    // What says the initiatives are there, and in what colour: the words, or the number in their place.
+    aims: (() => { const el = [q('.swarm-supervisor-aims'), q('.swarm-supervisor-aims-count')].find((x) => x && getComputedStyle(x).display !== 'none'); return el ? { text: el.textContent, color: getComputedStyle(el).color } : null; })(),
     note: fits(q('.swarm-quiet'), q('.swarm-quiet')) && q('.swarm-quiet').scrollWidth <= q('.swarm-quiet').clientWidth + 0.5,
     mark: fits(q('.swarm-nopane-slot .ui-tag'), q('.swarm-nopane-slot')),
     markVisibleWidth: (() => { const t = q('.swarm-nopane-slot .ui-tag'), s = q('.swarm-nopane-slot'); if (!t) return 0; const a = t.getBoundingClientRect(), b = s.getBoundingClientRect(); const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right), top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom); return right > left && bottom > top ? Math.round(right - left) : 0; })(),
@@ -190,6 +202,7 @@ interface Measured {
     chipLabelCut: boolean;
     name: boolean;
     nameCut: boolean;
+    mode: boolean;
     status: boolean;
     model: boolean;
     modelWhole: boolean;
@@ -200,6 +213,8 @@ interface Measured {
     badgeBox: { top: number; bottom: number; h: number; slotH: number } | null;
     lanH: number;
     seatVisible: boolean;
+    supervisor: boolean;
+    aims: { text: string; color: string } | null;
     note: boolean;
     mark: boolean;
     markVisibleWidth: number;
@@ -223,6 +238,8 @@ if (BROWSER) beforeAll(async () => {
         ...UNAVAILABLE_WIDTHS.flatMap((w) => UNAVAILABLE_KINDS.map((kind) => row(`${kind}-${w}`, w, false, false, "idle", "Deephar", kind))),
         // A name longer than its floor with the widest chip: it ellipsizes at the floor, never over the chip.
         row("quota-long-320", 320, false, false, "idle", "Quillmaster-the-third-of-its-name", "quota"),
+        ...AIMS_WIDTHS.flatMap((w) => (["healthy", "slipped"] as const).map((a) => row(`aims-${a}-${w}`, w, false, false, "idle", "Quill", undefined, a))),
+        ...AIMS_NAME_WIDTHS.map((w) => row(`named-${w}`, w, false, false, "idle", "web-frontend", undefined, "healthy", { mode: "Steady", words: "2 initiatives" })),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -316,6 +333,42 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
             expect(measured[`l32-${w}`].status, `state word cut at ${w}px`).toBe(true);
             expect(measured[`l32-${w}`].seatVisible && measured[`l32-${w}`].modelWhole, `a chip cut at ${w}px`).toBe(true);
         }
+    });
+
+    it("keeps the Supervisor button at every width, since it is the way to its menu and the initiatives", () => {
+        for (const w of WIDTHS) {
+            for (const key of [`plain-${w}`, `parked-${w}`]) {
+                expect(measured[key].supervisor, `no Supervisor button at ${key}: ${JSON.stringify(measured[key])}`).toBe(true);
+            }
+        }
+        for (const w of UNAVAILABLE_WIDTHS) {
+            for (const kind of UNAVAILABLE_KINDS) {
+                expect(measured[`${kind}-${w}`].supervisor, `no Supervisor button at ${kind}-${w}`).toBe(true);
+            }
+        }
+    });
+
+    it("colours a slipped initiative in a narrow pane too, where its number stands for the words", () => {
+        for (const w of AIMS_WIDTHS) {
+            const slipped = measured[`aims-slipped-${w}`].aims;
+            const healthy = measured[`aims-healthy-${w}`].aims;
+            expect(slipped?.text, `at ${w}`).toBe(w <= 480 ? "2" : "1 slipped");
+            expect(slipped?.color, `at ${w}`).toBe("rgb(232, 163, 61)");
+            expect(healthy?.color, `at ${w}`).not.toBe("rgb(232, 163, 61)");
+        }
+    });
+
+    it("keeps the name whole and the row on one line beside an agent's initiatives", () => {
+        const oneLine = measured["named-540"].row.height;
+        for (const w of AIMS_NAME_WIDTHS) {
+            const got = measured[`named-${w}`];
+            expect({ name: got.name, height: got.row.height }, `at ${w}`).toEqual({ name: true, height: oneLine });
+        }
+    });
+
+    it("gives up the chip's mode word below 395 px where it carries a count of initiatives", () => {
+        expect([340, 380, 420].map((w) => measured[`named-${w}`].mode)).toEqual([false, false, true]);
+        expect(measured["plain-380"].mode).toBe(true);
     });
 
     it("keeps the state word whole at every width we test", () => {

@@ -10,7 +10,7 @@ use super::{tasks_enqueue, tasks_list};
 use crate::server::tests::test_state;
 use crate::server::AppState;
 
-const ACTOR: &str = "naki@narko";
+const ACTOR: &str = "naki@niche";
 
 /// A state with the stored agent `Zed` (slug `zed`), which a remote task can be filed for.
 fn state_with_zed() -> (AppState, String) {

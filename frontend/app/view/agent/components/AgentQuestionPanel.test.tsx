@@ -709,7 +709,7 @@ describe("AgentQuestionPanel scroll structure (SPEC_ASK_USER_QUESTION_PANEL_SCRO
 // The timeout runs whether or not the pane is visible: the panel takes no
 // visibility input at all, so a question in a background pane tab or window
 // tab is answered on time
-// (docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md).
+// (RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17).
 describe("AgentQuestionPanel timeout runs regardless of visibility", () => {
     beforeEach(() => {
         vi.useFakeTimers();

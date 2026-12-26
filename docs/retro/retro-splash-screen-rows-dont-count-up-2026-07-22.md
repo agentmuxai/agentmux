@@ -40,7 +40,7 @@ if out.len() + 2 <= MAX_STAGE_ROWS {
 
 This whole block runs only inside `if let Some(ms) = total_ms { ... }` — and `total_ms` is only `Some` once `ready_at` is set, i.e. once the host has already signaled first paint and startup is effectively over. So the "other" row is computed **once**, from already-final numbers (`total_ms - accounted_ms`), and appended already at its final value. It was never designed to animate — it has no `started_at`, no "running" state, nothing to count from. Same pattern the pre-existing "total" row already used.
 
-The same PR added [`docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`](../analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md), which investigated the *count-up* behavior as background research while diagnosing the total-vs-items gap — but the doc is explicit that this was investigation only:
+The same PR added `ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`, which investigated the *count-up* behavior as background research while diagnosing the total-vs-items gap — but the doc is explicit that this was investigation only:
 
 > "Not implemented here — investigation only, per the ask."
 

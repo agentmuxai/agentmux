@@ -121,7 +121,7 @@ async fn bind_with_no_target_binds_the_caller_and_reach_updates_only_what_is_giv
     let id = made["id"].as_str().unwrap().to_string();
 
     call(&state, Some(&token), json!({ "action": "bind", "agent_id": AGENT, "skill_id": id })).await;
-    let bound = state.mstore.effective_skills(&state.identity_store, &format!("uid-{AGENT}"));
+    let bound = state.mstore.effective_skills(&state.identity_store, &state.id_store, &format!("uid-{AGENT}"));
     assert!(bound.iter().any(|s| s.name == "bound"));
 
     let (_, v) = call(&state, Some(&token), json!({ "action": "reach", "agent_id": AGENT, "skill_id": id, "all_agents": true })).await;
