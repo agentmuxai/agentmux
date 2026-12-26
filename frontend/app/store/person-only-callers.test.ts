@@ -31,6 +31,10 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "attachments.clean-up-sent-files",
     "attachments.sent-files",
     "audit.query",
+    "away.confirm",
+    "away.offer",
+    "away.pairings",
+    "away.revoke",
     "blockstats.detail",
     "browser.signin_fill",
     "browser.signin_offer_answer",
@@ -70,6 +74,7 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "tower.peers",
     "tower.sample",
     "vault.deepseek_key",
+    "viewer.stop-watching",
     "widgets.session",
     "writeagentconfig",
 ]);
@@ -97,6 +102,7 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/tower/tower-model.ts": ["app/view/tower/tower-view.tsx"],
     "app/view/settings/sections/sent-files.tsx": ["app/view/settings/sections/sent-files.tsx"],
     "app/view/warden-jobs/jobs-model.ts": ["app/view/warden-jobs/job-template-approval.tsx"],
+    "app/statusbar/host-popover-away-state.ts": ["app/statusbar/host-popover-away.tsx"],
 };
 
 const READ = "reads state for a view; answers nothing for the person";
@@ -112,6 +118,7 @@ const CONTROLS: Record<string, string> = {
     "app/statusbar/HistoryUsageIndicator.tsx": READ,
     "app/statusbar/LanPeerRow.tsx": READ,
     "app/statusbar/gpu-panel-state.ts": READ,
+    "app/statusbar/viewing-state.ts": "stops a device watching; a stop only limits, and nothing is granted",
     "app/statusbar/dreams-pulse.ts": READ,
     "app/store/account-availability.ts": OWN_VIEW,
     "app/store/account-usage.ts": READ,
@@ -141,6 +148,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/drone/drone-model.ts": OWN_VIEW,
     "app/view/drone/drone-runs-model.ts": OWN_VIEW,
     "app/view/kanban/kanban-model.ts": OWN_VIEW,
+    "app/view/settings/sections/devices-section-state.ts": SETTING,
     "app/view/settings/sections/pinned-senders.tsx": SETTING,
     "app/view/skill/skill-app-run-test.tsx": OWN_VIEW,
     "app/view/swarm/swarm-row-registration.tsx": AGENT_API,
@@ -240,6 +248,8 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
     "app/view/browser/browser-model.ts": ["app/view/browser/browser-attention.tsx"],
     "app/view/browser/browser-credential-approval.tsx": ["app/view/browser/browser-credential-approval.tsx"],
     "app/block/ssh-approvals.tsx": ["app/block/ssh-approvals.tsx"],
+    "app/view/toolchain/packs/PackAskPanel.tsx": ["app/view/toolchain/packs/PackAskPanel.tsx"],
+    "app/view/toolchain/packs/PacksSection.tsx": ["app/view/toolchain/packs/PackRemovePanel.tsx"],
     "app/view/settings/sections/remembered-signins.tsx": ["app/view/settings/sections/remembered-signins.tsx"],
     "app/store/app-update.ts": ["app/statusbar/RestartToUpdatePopover.tsx", "app/statusbar/MaintenanceSection.tsx"],
     "app/statusbar/maintenance-store.ts": ["app/statusbar/MaintenanceSection.tsx"],

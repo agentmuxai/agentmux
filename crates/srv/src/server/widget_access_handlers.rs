@@ -314,6 +314,7 @@ mod tests {
             files_url: None,
             implied: false,
             folder: String::new(),
+            pack: None,
         }
     }
 

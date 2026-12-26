@@ -2,6 +2,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openListRefusal, PRIVATE_SELECTOR } from "./capture-mask";
 import { EXIT_COPY_ATTR, keepOverlayAnchor, OVERLAY_SELECTOR, overlayAnchor, setOverlayAnchor } from "./overlay-anchors";
@@ -13,7 +15,7 @@ describe("a list of Vault entries drawn by the system", () => {
         document.body.innerHTML = `<div class="setting-vault-key"><select><option>a</option></select></div><select id="other"><option>b</option></select>`;
         const inPanel = document.querySelector(".setting-vault-key select") as HTMLSelectElement;
         inPanel.focus();
-        expect(openListRefusal(document.activeElement)).toBe("a list of Vault entries may be open");
+        expect(openListRefusal(document.activeElement)).toBe("a list in a private panel may be open");
         (document.getElementById("other") as HTMLSelectElement).focus();
         expect(openListRefusal(document.activeElement)).toBeUndefined();
         expect(openListRefusal(null)).toBeUndefined();
@@ -34,6 +36,20 @@ describe("a list of Vault entries drawn by the system", () => {
             document.body.innerHTML = `<div class="${cls}"></div>`;
             expect(document.querySelectorAll(PRIVATE_SELECTOR)).toHaveLength(1);
         }
+    });
+});
+
+describe("what the other agent captures hide", () => {
+    // The selector a pane picture and a recording black out, read from the host's page script.
+    const script = readFileSync(resolve(__dirname, "../../../crates/cef/src/browser_api/scripts/query.js"), "utf8");
+    const hidden = /__amq_hidden_boxes = [\s\S]*?querySelectorAll\('([^']+)'\)/.exec(script)?.[1];
+
+    it("is hidden from a window picture too", () => {
+        expect(hidden).toBe("[data-agent-hidden]");
+        document.body.innerHTML = `<div data-agent-hidden="contact-lobby">a request</div><div data-agent-hidden="ssh-approval">a prompt</div><div data-agent-hidden="vault">a Vault</div><div data-agent-hidden="something-new">new</div>`;
+        const marked = [...document.querySelectorAll(hidden!)];
+        expect(marked).toHaveLength(4);
+        expect(marked.filter((e) => !e.matches(PRIVATE_SELECTOR)).map((e) => e.getAttribute("data-agent-hidden"))).toEqual([]);
     });
 });
 

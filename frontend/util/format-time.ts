@@ -8,22 +8,31 @@
  *
  * Two genuinely different conventions were already live in the product, so
  * this exports both rather than forcing one on every call site:
- *   - `formatElapsedCompact` — prose form ("42s", "3m 5s"), used in the
- *     composer strip and footer.
+ *   - `formatElapsedCompact` — prose form ("42s", "3m5s", "1h3m43s"), used in
+ *     the composer strip and footer.
  *   - `formatElapsedClock`   — mm:ss form ("3:05"), used in the activity
  *     dock, persistent shell block, and swarm pane.
  *
  * See docs/specs/SPEC_TOKEN_STATS_NUMBER_FORMATTING_2026_08_02.md §7.1.
  */
 
-/** Prose form: "42s" under a minute, "3m 5s" at/above a minute. */
+/**
+ * Prose form, tight, with a field added as the time grows: "42s", "3m5s", "1h3m43s", "1d2h3m43s". The seconds are
+ * always shown, so a running time is seen to run.
+ */
 export function formatElapsedCompact(ms: number): string {
     const s = Math.max(0, Math.floor(ms / 1000));
-    return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+    if (s < 60) return `${s}s`;
+    const seconds = `${s % 60}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m${seconds}`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h${m % 60}m${seconds}`;
+    return `${Math.floor(h / 24)}d${h % 24}h${m % 60}m${seconds}`;
 }
 
 /** A countdown in the prose form: whole seconds rounded up, so a wait that
- *  has not quite run out never reads "0s". "up to 14s", "retrying in 1m 5s". */
+ *  has not quite run out never reads "0s". "up to 14s", "retrying in 1m5s". */
 export function formatCountdownCompact(ms: number): string {
     return formatElapsedCompact(Math.ceil(Math.max(0, ms) / 1000) * 1000);
 }

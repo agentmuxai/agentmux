@@ -3,7 +3,11 @@ import type { WidgetAskSource } from "./WidgetAskSource";
 import type { WidgetKind } from "./WidgetKind";
 import type { WidgetSignatureInfo } from "./WidgetSignatureInfo";
 
-export type WidgetInstallRequest = { id: string, hash: string, name: string, version: string, description: string | null, author: string | null, kind: WidgetKind, permissions: Array<string>, 
+export type WidgetInstallRequest = { id: string, hash: string, name: string, version: string, 
+/**
+ * The approved version installed now, when this asks to put another in its place: the request is an update.
+ */
+installed_version?: string, description: string | null, author: string | null, kind: WidgetKind, permissions: Array<string>, 
 /**
  * Who signed it (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
  */
