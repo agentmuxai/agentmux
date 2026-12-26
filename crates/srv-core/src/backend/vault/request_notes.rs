@@ -10,11 +10,10 @@
 //!
 //! An agent that starts again runs in a new pane, so this is also where its open requests move to that pane.
 
-use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use super::requests::{requests, Answer, Ended, Untold};
+use super::requests::{requests, Answer, Ended, ForNote, Requests, Untold};
 use crate::backend::blockcontroller::core::stopped_on_purpose;
 use crate::backend::mps::Broker;
 use crate::backend::obj::Block;
@@ -30,12 +29,6 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 static BROKER: OnceLock<Arc<Broker>> = OnceLock::new();
 /// The store that has the agents' blocks.
 static BLOCKS: OnceLock<Arc<Store>> = OnceLock::new();
-/// The requests whose note is on its way, so none is sent twice.
-static SENDING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
-
-fn sending() -> MutexGuard<'static, HashSet<String>> {
-    SENDING.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// At start, before an agent can ask: take up the requests this channel left in the Vault's store, and from now on tell the
 /// agents that asked how each ended. Called within the runtime.
@@ -120,32 +113,44 @@ fn tell(uid: &str) {
 /// Sends `uid` one note about everything it hasn't heard. One that doesn't go through stays owed.
 async fn send(uid: &str) {
     let Some(blocks) = BLOCKS.get() else { return };
-    let mine: Vec<Untold> = {
-        let mut sending = sending();
-        requests().untold(uid).into_iter().filter(|u| sending.insert(u.req.id.clone())).collect()
-    };
-    if mine.is_empty() {
-        return;
+    let mut sent = None;
+    let tried = deliver_with_retry(
+        || {
+            sent = one_try(requests(), uid, |text| deliver(get_global_handler(), blocks, uid, text))?;
+            Ok(())
+        },
+        RETRIES,
+        RETRY_GAP,
+    )
+    .await;
+    if let Err(e) = tried {
+        tracing::info!(uid, error = %e, "vault requests: the note about how one ended is still owed");
     }
-    let text = note(&mine);
-    let sent = deliver_with_retry(|| deliver(get_global_handler(), blocks, uid, &text), RETRIES, RETRY_GAP).await;
-    let ids: Vec<String> = mine.into_iter().map(|u| u.req.id).collect();
-    match sent {
-        Ok(()) => {
-            let told = ids.clone();
-            let _ = tokio::task::spawn_blocking(move || told.iter().for_each(|id| requests().told(id))).await;
-        }
-        Err(e) => tracing::info!(uid, error = %e, "vault requests: the note about how one ended is still owed"),
+    if let Some(sent) = sent {
+        let _ = tokio::task::spawn_blocking(move || sent.told()).await;
     }
-    sending().retain(|id| !ids.contains(id));
 }
 
-/// Hands `text` to the agent `uid`, unless it isn't there or somebody stopped it.
+/// One try to tell `uid` what it hasn't heard by now, which between two tries a call of its own may have heard. The note has it
+/// only while `hand_over` runs, and after that until it is written down as told. None when nothing is left to tell.
+fn one_try<'a>(from: &'a Requests, uid: &str, hand_over: impl FnOnce(&str) -> Result<(), Undelivered>) -> Result<Option<ForNote<'a>>, Undelivered> {
+    let Some(mine) = from.for_note(uid) else { return Ok(None) };
+    if mine.untold.is_empty() {
+        // That note may fail, and its tries may be over.
+        return Err(Undelivered::Retry("another note has it".to_string()));
+    }
+    hand_over(&note(&mine.untold))?;
+    Ok(Some(mine))
+}
+
+/// Hands `text` to the agent `uid`, unless it isn't there or somebody stopped it. A block that can't be read doesn't say
+/// whether somebody did, so the note is tried again rather than started on a guess.
 fn deliver(handler: &ReactiveHandler, blocks: &Store, uid: &str, text: &str) -> Result<(), Undelivered> {
     let Some(block_id) = handler.block_for_uid(uid) else {
         return Err(Undelivered::Gone("it isn't running".to_string()));
     };
-    if blocks.get::<Block>(&block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b.meta)) {
+    let block = blocks.get::<Block>(&block_id).map_err(|e| Undelivered::Retry(format!("whether somebody stopped it could not be read: {e}")))?;
+    if block.is_some_and(|b| stopped_on_purpose(&b.meta)) {
         return Err(Undelivered::Gone("somebody stopped it".to_string()));
     }
     handler.deliver_system_note(uid, text).map_err(Undelivered::Retry)
@@ -171,7 +176,8 @@ fn line(u: &Untold) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::vault::requests::VaultRequest;
+    use crate::backend::vault::requests::{Asked, VaultRequest};
+    use std::sync::Mutex;
 
     fn untold(label: &str, ended: Ended) -> Untold {
         let req = VaultRequest {
@@ -211,9 +217,8 @@ mod tests {
         assert!(!text.contains("[USER:"), "{text}");
     }
 
-    #[test]
-    fn a_note_never_starts_an_agent_somebody_stopped_though_it_is_still_registered() {
-        use crate::backend::blockcontroller::core::{META_DESIRED, META_STOPPED_BY_AGENTMUX};
+    /// A handler, and what reached its agents.
+    fn handler_that_records() -> (ReactiveHandler, Arc<Mutex<Vec<String>>>) {
         use crate::backend::reactive::SenderDelivery;
         let got = Arc::new(Mutex::new(Vec::<String>::new()));
         let handler = ReactiveHandler::new();
@@ -222,6 +227,13 @@ mod tests {
             sink.lock().unwrap().push(text.to_string());
             Ok(SenderDelivery::Delivered)
         }));
+        (handler, got)
+    }
+
+    #[test]
+    fn a_note_never_starts_an_agent_somebody_stopped_though_it_is_still_registered() {
+        use crate::backend::blockcontroller::core::{META_DESIRED, META_STOPPED_BY_AGENTMUX};
+        let (handler, got) = handler_that_records();
         let blocks = Store::open_in_memory().unwrap();
         let agent = |uid: &str, meta: &[(&str, &str)]| {
             let mut block = Block { oid: format!("block-{uid}"), ..Default::default() };
@@ -239,6 +251,96 @@ mod tests {
         assert!(deliver("running").is_ok());
         assert!(deliver("made-room").is_ok(), "nobody chose that stop, so the answer may start it");
         assert_eq!(*got.lock().unwrap(), ["[AgentMux] for running", "[AgentMux] for made-room"]);
+    }
+
+    #[test]
+    fn a_block_that_cannot_be_read_is_tried_again_and_one_that_is_not_there_is_told() {
+        let (handler, got) = handler_that_records();
+        handler.register_agent_full("uid-1", "block-1", None, 0, None, Some("uid-1"), "test").unwrap();
+        let blocks = Store::open_in_memory().unwrap();
+        assert!(deliver(&handler, &blocks, "uid-1", "[AgentMux] no block").is_ok(), "nothing says that somebody stopped it");
+        blocks.vault_run_sql_for_tests("DROP TABLE db_block");
+        assert!(matches!(deliver(&handler, &blocks, "uid-1", "[AgentMux] unread"), Err(Undelivered::Retry(_))), "it stays owed, and is tried again");
+        assert_eq!(*got.lock().unwrap(), ["[AgentMux] no block"], "nothing was sent on a guess");
+    }
+
+    /// Requests on a disk, with one of `uid-1` for each of `labels` that the person dismissed while no call waited.
+    fn dismissed(labels: &[&str]) -> (Requests, Arc<Store>) {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        let store = Arc::new(store);
+        let r = started(&store);
+        labels.iter().for_each(|label| dismiss(&r, label));
+        (r, store)
+    }
+
+    fn started(store: &Arc<Store>) -> Requests {
+        let r = Requests::default();
+        r.keep_in(store.clone(), "stable".into(), |_| true, |_| {});
+        r
+    }
+
+    fn asked_for(label: &str) -> VaultRequest {
+        VaultRequest { id: format!("ask-{}", uuid::Uuid::new_v4()), requested_ms: agentmux_common::time::now_ms_u64(), ..untold(label, Ended::Expired).req }
+    }
+
+    fn dismiss(r: &Requests, label: &str) {
+        let req = asked_for(label);
+        let id = req.id.clone();
+        drop(r.ask_kept(req, "uid-1").unwrap());
+        assert!(r.answer(&id, Answer::Declined));
+    }
+
+    fn failed() -> Result<(), Undelivered> {
+        Err(Undelivered::Retry("not up yet".to_string()))
+    }
+
+    #[test]
+    fn an_ask_between_two_tries_gets_the_answer_and_the_next_try_sends_nothing() {
+        let (r, store) = dismissed(&["Mail"]);
+        assert!(one_try(&r, "uid-1", |_| failed()).is_err());
+        assert!(matches!(r.ask_kept(asked_for("Mail"), "uid-1").unwrap(), Asked::Answered { answer: Answer::Declined, .. }));
+        let next = one_try(&r, "uid-1", |text| panic!("it is told a second time: {text}"));
+        assert!(matches!(next, Ok(None)));
+        assert!(started(&store).owed().is_empty(), "nor after a restart");
+    }
+
+    #[test]
+    fn an_ask_while_a_note_has_the_answer_gets_no_second_one_and_opens_no_form() {
+        let (r, store) = dismissed(&["Mail"]);
+        let ask = || match r.ask_kept(asked_for("Mail"), "uid-1").unwrap() {
+            Asked::OnItsWay { request_id } => request_id,
+            other => panic!("the note has it: {other:?}"),
+        };
+        let mut during = String::new();
+        let sent = one_try(&r, "uid-1", |_| {
+            during = ask();
+            Ok(())
+        });
+        let sent = sent.ok().flatten().expect("it was sent");
+        assert_eq!(ask(), during, "nor before it is written down as told");
+        assert!(r.list().is_empty(), "the person isn't asked again");
+        assert_eq!(started(&store).owed(), ["uid-1"], "AgentMux stopping here loses nothing");
+        sent.told();
+        assert!(r.owed().is_empty() && started(&store).owed().is_empty(), "told once");
+    }
+
+    #[test]
+    fn a_failed_try_gives_the_answer_back_and_the_next_note_says_what_is_owed_by_then() {
+        let (r, store) = dismissed(&["Mail"]);
+        assert!(one_try(&r, "uid-1", |_| failed()).is_err());
+        assert_eq!(started(&store).owed(), ["uid-1"], "AgentMux stopping here loses nothing");
+        dismiss(&r, "Bank");
+        let mut text = String::new();
+        let sent = one_try(&r, "uid-1", |t| {
+            text = t.to_string();
+            // A second note at the same time waits for this one to end.
+            assert!(matches!(one_try(&r, "uid-1", |_| panic!("two notes tell it")), Err(Undelivered::Retry(_))));
+            Ok(())
+        });
+        assert!(text.contains("\"Mail\"") && text.contains("\"Bank\""), "{text}");
+        sent.ok().flatten().expect("it was sent").told();
+        assert!(matches!(one_try(&r, "uid-1", |_| panic!("told already")), Ok(None)));
     }
 
     #[test]

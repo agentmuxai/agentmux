@@ -20,7 +20,7 @@ vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ 
 // The live Kanban count would start the board's feed; a test that wants tasks passes `tasks`.
 vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0, HeldTaskChip: () => null }));
 const goTo = vi.hoisted(() => vi.fn());
-vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, isParkedItem: (i: { blockId: string }) => i.blockId === "parked" }));
+vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, attentionClick: () => () => true, isParkedItem: (i: { blockId: string }) => i.blockId === "parked" }));
 vi.mock("@/app/notification/attention-list", () => ({ attentionItems: () => [], sharedAttentionRows: () => [], attentionTint: (hex?: string) => hex }));
 vi.mock("@/app/notification/waiting-for-you", () => ({ waitingApps: () => [] }));
 vi.mock("@/app/view/vault/vault-store", () => ({ vaultUses: () => [], vaultRequests: () => [] }));

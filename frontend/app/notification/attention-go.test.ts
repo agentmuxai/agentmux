@@ -50,7 +50,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 
-import { blockToFocus, goToAttention, isParkedItem } from "./attention-go";
+import { attentionClick, blockToFocus, goToAttention, isParkedItem } from "./attention-go";
 
 beforeEach(() => {
     blocks.clear();
@@ -179,6 +179,18 @@ describe("goToAttention", () => {
         await Promise.all([clickA, clickB]);
         expect(reveal).toHaveBeenCalledTimes(1);
         expect(reveal).toHaveBeenCalledWith("b", { source: "attention", quiet: true });
+    });
+
+    it("lets a click that looks something up act only while no newer click and no selection of the person came after it", async () => {
+        const first = attentionClick();
+        expect(first()).toBe(true);
+        const second = attentionClick();
+        expect([first(), second()]).toEqual([false, true]);
+        epoch.value++;
+        expect(second()).toBe(false);
+        const third = attentionClick();
+        await goToAttention({ blockId: "", name: "Korp" });
+        expect(third()).toBe(false);
     });
 
     it("labels a parked agent from what this window already has, and only when the click would open it", () => {

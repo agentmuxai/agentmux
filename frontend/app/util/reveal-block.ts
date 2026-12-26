@@ -73,6 +73,22 @@ export async function findTabHolding(blockId: string, hint?: string): Promise<st
 }
 
 /**
+ * Whether a window shows the agent pane `blockId`: this one, in any of its tabs, or another. Not a parked agent's, which has
+ * no pane, nor one whose workspace is open in no window. It only looks: `revealBlock` opens a window on such a workspace, so a
+ * caller with another place to go asks this first. No when srv can't say.
+ */
+export async function isInAWindow(blockId: string): Promise<boolean> {
+    if (isParkedMeta((await loadObject<Block>("block", blockId))?.meta)) return false;
+    if (await findTabHolding(blockId)) return true;
+    try {
+        const { panes } = await RpcApi.AgentOpenPanesCommand(TabRpcClient, {});
+        return panes.some((p) => p.block_id === blockId && p.window_ids.length > 0);
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Whether `blockId` is one of the shown tab's blocks that no pane of its loaded layout holds (a stray: nothing on screen
  * can show it). False while the layout has not loaded, and for a block of another tab.
  */

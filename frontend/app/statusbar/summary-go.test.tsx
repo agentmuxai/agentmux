@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KIND_PLACES } from "./summary-kinds";
 
 const goTo = vi.hoisted(() => vi.fn());
-vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo }));
+const isNewest = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, attentionClick: () => isNewest }));
 const openPane = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: openPane }));
 // A bare view is opened through the resolver (deeplinks/open-view.ts).
@@ -16,6 +17,10 @@ const openVersionPanel = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/app-update", () => ({ openVersionPanel }));
 const openVaultAt = vi.hoisted(() => vi.fn());
 vi.mock("@/app/view/vault/open-vault", () => ({ openVaultAt }));
+
+const isInAWindow = vi.hoisted(() => vi.fn());
+const revealBlock = vi.hoisted(() => vi.fn());
+vi.mock("@/app/util/reveal-block", () => ({ isInAWindow, revealBlock }));
 
 import { goToSummaryRow } from "./summary-go";
 
@@ -30,6 +35,48 @@ describe("goToSummaryRow", () => {
         expect(openVaultAt).toHaveBeenCalledWith("u1");
         await goToSummaryRow({ to: "kanban" });
         expect(openPane).toHaveBeenCalledWith("kanban");
+    });
+
+    describe("a Vault request whose agent has a pane", () => {
+        const click = { to: "vault", id: "r1", pane: "p1" } as const;
+
+        it("goes to that pane, where its card is, while a window shows it", async () => {
+            isInAWindow.mockResolvedValue(true);
+            revealBlock.mockResolvedValue({ ok: true });
+            await goToSummaryRow(click);
+            expect(isInAWindow).toHaveBeenCalledWith("p1");
+            expect(revealBlock).toHaveBeenCalledWith("p1", { source: "attention", quiet: true });
+            expect(openVaultAt).not.toHaveBeenCalled();
+        });
+
+        it("opens the Vault at it for a parked agent: nothing is revealed, opened or started", async () => {
+            isInAWindow.mockResolvedValue(false);
+            await goToSummaryRow(click);
+            expect(openVaultAt).toHaveBeenCalledWith("r1");
+            expect(revealBlock).not.toHaveBeenCalled();
+            expect(goTo).not.toHaveBeenCalled();
+        });
+
+        it("opens the Vault when the pane could not be shown after all, and leaves a person who went elsewhere there", async () => {
+            isInAWindow.mockResolvedValue(true);
+            revealBlock.mockResolvedValue({ ok: false, reason: "not-found" });
+            await goToSummaryRow(click);
+            expect(openVaultAt).toHaveBeenCalledWith("r1");
+            openVaultAt.mockClear();
+            revealBlock.mockResolvedValue({ ok: false, reason: "superseded" });
+            await goToSummaryRow(click);
+            expect(openVaultAt).not.toHaveBeenCalled();
+        });
+
+        it.each([true, false])("leaves a person who went elsewhere during the lookup there (in a window: %s)", async (shown) => {
+            isInAWindow.mockImplementation(async () => {
+                isNewest.mockReturnValueOnce(false);
+                return shown;
+            });
+            await goToSummaryRow(click);
+            expect(revealBlock).not.toHaveBeenCalled();
+            expect(openVaultAt).not.toHaveBeenCalled();
+        });
     });
 
     it("takes a request with no pane to where its kind is answered", async () => {

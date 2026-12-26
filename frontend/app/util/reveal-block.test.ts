@@ -30,6 +30,8 @@ let blockReveal: (d: { block_id: string; await_ack?: boolean; open_if_closed?: b
 /** Opening a window on a workspace no window shows: made to fail by a test. */
 let openWorkspaceInNewWindow: (workspaceId: string) => Promise<string>;
 let otherWorkspaces: any[];
+/** srv's list of the agents' panes, with the windows that show each. */
+let openPanes: () => Promise<{ panes: { block_id: string; window_ids: string[] }[] }> = async () => ({ panes: [] });
 /** The window tab the window shows, and the notices the selection machine pushed. */
 const win = vi.hoisted(() => ({ activeTab: "t1", commitDelayMs: 0 }));
 const notices: { title: string; message: string }[] = [];
@@ -95,6 +97,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             calls.push(`block.reveal:${d.block_id}`);
             return blockReveal(d);
         },
+        AgentOpenPanesCommand: async () => openPanes(),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -112,7 +115,7 @@ vi.mock("@/app/store/services", () => ({
 import { isWorkspaceClosedFailure } from "@/app/selection/reveal-failure";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { installTrailRunners } from "@/app/store/trail-hooks";
-import { findOpenBlockByView, revealBlock, showBlockInPane, showBlockWithoutFocus, tellRevealFailure } from "./reveal-block";
+import { findOpenBlockByView, isInAWindow, revealBlock, showBlockInPane, showBlockWithoutFocus, tellRevealFailure } from "./reveal-block";
 
 /** A layout model whose one pane holds `members` as tabs. */
 function modelWithPane(nodeId: string, members: string[], magnified?: string, minimized = false) {
@@ -590,6 +593,36 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
         expect(await revealBlock("remote", { tabId: "t1", localOnly: true, quiet: true })).toEqual({ ok: true });
         expect(await first).toEqual({ ok: false, reason: "superseded" });
         answer({ found: false }); // the late answer finds no one waiting
+    });
+});
+
+describe("isInAWindow", () => {
+    const parked = { meta: { view: "agent", "agent:parked": true } };
+
+    it("finds a pane of any tab of this window without asking srv", async () => {
+        openPanes = async () => Promise.reject(new Error("not asked"));
+        tabs = { t1: { blockids: ["a"] }, t2: { blockids: ["b"] } };
+        expect(await isInAWindow("b")).toBe(true);
+    });
+
+    it("finds a pane another window shows, and not one whose workspace is open in none", async () => {
+        openPanes = async () => ({ panes: [{ block_id: "there", window_ids: ["win-other"] }, { block_id: "closed", window_ids: [] }] });
+        expect(await isInAWindow("there")).toBe(true);
+        expect(await isInAWindow("closed")).toBe(false);
+        expect(await isInAWindow("gone")).toBe(false);
+    });
+
+    it("a parked agent is in none, though its tab still lists it", async () => {
+        openPanes = async () => ({ panes: [{ block_id: "orphan", window_ids: ["win-here"] }] });
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: parked } as unknown as typeof tabs;
+        expect(await isInAWindow("orphan")).toBe(false);
+    });
+
+    it("says no when srv can't say, and shows, opens and raises nothing", async () => {
+        openPanes = async () => Promise.reject(new Error("older srv"));
+        expect(await isInAWindow("there")).toBe(false);
+        expect(calls).toEqual([]);
+        expect(notices).toEqual([]);
     });
 });
 
