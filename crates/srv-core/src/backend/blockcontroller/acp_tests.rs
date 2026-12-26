@@ -650,14 +650,45 @@ async fn a_message_after_two_silent_minutes_replaces_the_unanswered_prompt_inste
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind it");
 }
 
-/// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
+/// A message sent while the process is gone is refused and not kept: its caller still has it, and starts the agent with it.
+/// What was already waiting for the next start stays, and a start that then fails leaves nothing of the refused one behind.
 #[tokio::test]
-async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
+async fn a_message_while_the_process_is_gone_is_refused_and_not_kept() {
     let c = controller();
     c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
     let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
-    assert!(err.contains("queued for next start"), "{err}");
-    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
+    assert!(err.contains("not running"), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+    assert!(c.ensure_started(Default::default()).is_err(), "no command to start");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+}
+
+/// The message that starts a stopped agent reaches it once, and so do the held `[AgentMux]` notes that ride along: the
+/// delivery is refused, the caller starts the process and sends the same text while the session is still opening.
+#[tokio::test]
+async fn the_message_that_starts_a_stopped_agent_waits_for_its_session_once() {
+    use crate::backend::agent_route::{route_agent_message_from, AgentRoute};
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    let block_id = "acp-test-starting-message";
+    let c = Arc::new(AcpController::new("tab".to_string(), block_id.to_string(), None, None, None, None));
+    crate::backend::blockcontroller::register_controller(block_id, c.clone());
+    held_notes::hold(block_id, "test:note", "[AgentMux] a note");
+
+    let route = route_agent_message_from(block_id, "the message", None, MessageOrigin::system(), &[], None);
+    assert!(matches!(route, Ok(AgentRoute::StartTurn { subprocess: false })));
+
+    // What the turn then does, with the process up and no session yet (`run_agent_turn`).
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    let (text, notes) = held_notes::attach(block_id, "the message");
+    assert!(matches!(c.send_message(text, None), Ok(SendOutcome::Deferred)));
+    notes.delivered();
+
+    let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("waits for the session");
+    assert_eq!(waiting.matches("the message").count(), 1, "{waiting}");
+    assert_eq!(waiting.matches("a note").count(), 1, "{waiting}");
+    crate::backend::blockcontroller::delete_controller(block_id);
 }
 
 /// `/compact` is taken between turns only: during one it is refused (the sender waits and tries again), never queued, where
