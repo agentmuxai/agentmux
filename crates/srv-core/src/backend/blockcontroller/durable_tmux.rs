@@ -401,9 +401,10 @@ impl TmuxClient {
         name: &SessionName,
     ) -> Result<Client, Ended> {
         let words = tmux::attach_words(name, tmux::PANE_TERM, version);
+        let (shell, words) = tmux::with_utf8_ctype(program, words);
         let mut args = crate::backend::remote::ssh::launch(
             &self.host.dest,
-            program,
+            shell,
             &words,
             "",
             self.host.control_dir.as_deref(),

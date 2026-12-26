@@ -39,6 +39,7 @@ import { parseCliTurn } from "../../agent-model/cli-wrappers";
 import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
 import { agentRouteName } from "./agent-slug";
+import { notChecked } from "./components/jekt-trust-wording";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { t } from "@/app/i18n/i18n";
@@ -1050,7 +1051,7 @@ export class ClaudeCodeStreamParser {
     /** One user turn's message (a jekt block, a broadcast, the human's own words), with no notes in it. */
     private messageToNode(event: UserMessageEvent): DocumentNode {
         const jekt = this.tryParseJekt(event);
-        if (jekt) return jekt;
+        if (jekt) return notChecked(jekt); // no origin srv verified (that is `typedMessageToNodes`)
 
         // A Swarm broadcast: show the user's words with a "Broadcast" note, not the
         // header line srv put in front of them.

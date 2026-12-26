@@ -284,6 +284,9 @@ mod controller_e2e {
     const FAKE_SSH: &str = r#"
 import os, shlex, subprocess, sys, time
 argv = shlex.split(sys.argv[-1])
+# ssh does not carry this machine's locale to the other one.
+for key in ('LC_ALL', 'LC_CTYPE', 'LANG'):
+    os.environ.pop(key, None)
 with open(os.environ['FAKE_TMUX_LOG'], 'a') as log:
     log.write(' '.join(argv) + '\n')
 if 'new-session' not in argv:
@@ -412,6 +415,46 @@ os.execvp(argv[0], argv)
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// A host whose login sets no locale still gives the session's shell a UTF-8 character set.
+    #[tokio::test]
+    async fn a_session_on_a_host_without_a_locale_gets_a_utf8_character_set() {
+        let _ = require_tmux!();
+        let dir = tempfile::tempdir().unwrap();
+        let Some(ssh) = write_fake_ssh(dir.path()) else {
+            eprintln!("skipped: no python to stand in for ssh");
+            return;
+        };
+        let bin = tmux_bin();
+        let bin_text = bin.display().to_string();
+        let found = tmux::probe("local", Some(&bin_text)).await.expect("the tmux on this machine");
+        let socket_dir = dir.path().join("sockets");
+        std::fs::create_dir_all(&socket_dir).unwrap();
+        let state = core_parts();
+        let block = "tmux-e2e-locale";
+        let conn = "amx-e2e-locale-host";
+        let env = fake_env(dir.path(), &socket_dir, None);
+        let client = e2e_client(&state, block, conn, "amx-e2e", ssh, env, (bin_text, found.version()));
+        let (input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+
+        until_sessions(&socket_dir, &bin, "amx-e2e").await;
+        // The typed line reads `%s`, so only the shell's own answer can match. Typed again until it does: keys sent
+        // before the client is ready are dropped.
+        let expected = if cfg!(target_os = "macos") { "CT=[en_US.UTF-8]" } else { "CT=[C.UTF-8]" };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while !term_text(&state, block).contains(expected) {
+            assert!(tokio::time::Instant::now() < deadline, "no {expected:?} in:\n{}", term_text(&state, block));
+            let typed = b"printf 'CT=[%s]\\n' \"$LC_CTYPE\"\r".to_vec();
+            input_tx.send(Frame::Input(typed)).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+
+        let _ = leave_tx.send(Leave::End);
+        let _ = tokio::time::timeout(Duration::from_secs(20), run).await;
+        run_tmux(&socket_dir, &bin, &["kill-server"]);
     }
 
     /// A dropped link reattaches the same shell in the same session, says so once, appends each

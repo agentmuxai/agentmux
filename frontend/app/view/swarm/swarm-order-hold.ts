@@ -9,7 +9,8 @@
  */
 
 import { createComputed, onCleanup, onMount, type Accessor } from "solid-js";
-import type { Snapshot } from "@/app/motion/primitives";
+import { attentionLevel } from "@/app/attention/attention";
+import { MOTION, motionAllowed, type Snapshot } from "@/app/motion/primitives";
 import { SwarmOrderController, type SwarmOrderItem } from "./swarm-order";
 import { captureRows, playRowMoves } from "./swarm-order-motion";
 
@@ -40,12 +41,17 @@ export function useSwarmOrder(opts: {
     list: () => HTMLElement | undefined;
     zoom: Accessor<number>;
 }): SwarmOrder {
-    let before: Snapshot = new Map();
+    // Where the rows were before the move, when it is one to slide.
+    let before: Snapshot | undefined;
     const control = new SwarmOrderController(undefined, undefined, {
         beforeMove: () => {
-            before = captureRows(opts.list());
+            // Measuring the rows lays the page out twice more. A window that is only watched moves them without the slide.
+            before = attentionLevel() === "active" && motionAllowed(MOTION.move.category) ? captureRows(opts.list()) : undefined;
         },
-        afterMove: () => playRowMoves(opts.list(), before, opts.zoom()),
+        afterMove: () => {
+            if (before) playRowMoves(opts.list(), before, opts.zoom());
+            before = undefined;
+        },
         stillHeld: (hold) => {
             const list = opts.list();
             if (!list) return false;
