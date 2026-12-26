@@ -3,13 +3,16 @@
 
 /**
  * What a row's button does (docs/specs/SPEC_STATUS_BAR_COMPACT_SUMMARY_AND_VAULT_REQUESTS_2026_11_15.md §2): a pane is
- * revealed (`goToAttention`, the one reveal path), a Vault request opens the Vault's Requests list at it, the Kanban's
- * row opens the Kanban, and a request that belongs to no pane goes to where its kind is answered (`KIND_PLACES`).
+ * revealed (`goToAttention`, the one reveal path), a Vault request goes to its card in its agent's pane or opens the
+ * Vault's Requests list at it, the Kanban's row opens the Kanban, and a request that belongs to no pane goes to where its
+ * kind is answered (`KIND_PLACES`).
  */
 
 import { goToAttention } from "@/app/notification/attention-go";
 import { openVersionPanel } from "@/app/store/app-update";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { isFailure } from "@/app/selection/selection-machine";
+import { isInAWindow, revealBlock } from "@/app/util/reveal-block";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { openVaultAt } from "@/app/view/vault/open-vault";
 import type { SummaryClick } from "./summary";
@@ -36,13 +39,25 @@ export async function goToAnswerPlace(kind: string, key: string): Promise<void> 
     return openViewForPerson("swarm");
 }
 
+/** Shows the Vault request `id`: in its agent's `pane`, where its card is, while a window shows that pane; else in the
+ *  Vault's Requests list. A parked agent's pane is on no screen, and the agent is not opened for this. A widget's click
+ *  comes here too, so it only ever shows a place. */
+export async function goToVaultRequest(id: string, pane?: string): Promise<void> {
+    if (pane && (await isInAWindow(pane))) {
+        const shown = await revealBlock(pane, { source: "attention", quiet: true });
+        // Superseded: the person went somewhere else meanwhile, so they are left there.
+        if (!isFailure(shown) || shown.reason === "superseded") return;
+    }
+    return openVaultAt(id);
+}
+
 /** Takes the person to what `click` names; resolves once the pane is shown. */
 export async function goToSummaryRow(click: SummaryClick): Promise<void> {
     switch (click.to) {
         case "pane":
             return goToAttention(click.item);
         case "vault":
-            return openVaultAt(click.id);
+            return goToVaultRequest(click.id, click.pane);
         case "swarm":
             return openViewForPerson("swarm");
         case "kanban":
