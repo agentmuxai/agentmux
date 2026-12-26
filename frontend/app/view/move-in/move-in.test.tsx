@@ -1321,6 +1321,8 @@ describe("MoveInView dry run", () => {
         expect(queryByText(/and imported sessions\./)).toBeNull();
         fireEvent.click(getByTestId("move-in-remove-kept"));
         await settle();
+        // Removing them deletes data, so the confirm is the destructive one.
+        expect(getByRole("button", { name: "Remove the imported sessions" }).closest(".ui-confirm-panel--destructive")).not.toBeNull();
         fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
         await settle();
         await settle();
