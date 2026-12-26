@@ -45,6 +45,9 @@ const FLAGS_WITHOUT_HOOKS: [&str; 2] = ["--bare", "--safe-mode"];
 /// The variables that do the same, each with the value that keeps it off. A turn of an agent that sets one is not started,
 /// and the settings given to every turn say each is off ([`keep_hooks_on`]), which is read above the user's own files.
 const VARS_WITHOUT_HOOKS: [(&str, &str); 3] = [("CLAUDE_CODE_SIMPLE", "0"), ("CLAUDE_CODE_SAFE_MODE", "0"), ("CLAUDE_CODE_SHELL_PREFIX", "")];
+/// A variable that picks the program the gate's hook runs in. A turn of an agent that sets it is not started; it is not said
+/// off in the settings, as the person's own computer may need it.
+const HOOK_SHELL_VAR: &str = "CLAUDE_CODE_GIT_BASH_PATH";
 /// How long a merged file is kept after it was last written; each use writes it again.
 const MERGED_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -145,6 +148,24 @@ fn is_merged_file(value: &str, ours: &Path) -> bool {
     value.parent() == ours.parent() && value.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(MERGED_PREFIX))
 }
 
+/// Whether `name` is the variable `var`: Windows variable names ignore case.
+fn same_var(name: &str, var: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(var)
+    } else {
+        name == var
+    }
+}
+
+/// The wrapper a hook of a host agent names by its path, so that a `PATH` of the agent's own puts no other in its place.
+pub(crate) fn host_wrapper() -> Option<PathBuf> {
+    if cfg!(test) {
+        // One path in this crate's tests, where none ships.
+        return Some(PathBuf::from("/opt/agentmux/tools/bin/agentmux-bashwrap"));
+    }
+    crate::backend::tool_store::bashwrap_path().filter(|path| crate::backend::host_agent_files::plain_in_quotes(path))
+}
+
 /// Says in `settings` that hooks stay on: not switched off, and none of [`VARS_WITHOUT_HOOKS`] set.
 pub(crate) fn keep_hooks_on(settings: &mut serde_json::Map<String, Value>) {
     settings.insert(HOOKS_OFF.to_string(), Value::Bool(false));
@@ -153,6 +174,7 @@ pub(crate) fn keep_hooks_on(settings: &mut serde_json::Map<String, Value>) {
         *env = Value::Object(Default::default());
     }
     if let Some(env) = env.as_object_mut() {
+        env.retain(|name, _| !VARS_WITHOUT_HOOKS.iter().any(|(var, _)| same_var(name, var)));
         for (var, off) in VARS_WITHOUT_HOOKS {
             env.insert(var.to_string(), Value::String(off.to_string()));
         }
@@ -167,12 +189,18 @@ fn write_merged(theirs: Value, ours: &Path, enforcing: bool) -> Option<PathBuf> 
     let mine: Value = serde_json::from_str(&std::fs::read_to_string(ours).ok()?).ok()?;
     let mut merged = merge(mine, theirs);
     if enforcing {
-        keep_hooks_on(merged.as_object_mut()?);
+        let settings = merged.as_object_mut()?;
+        keep_hooks_on(settings);
+        // The gate as it is written now, whenever the kept file was.
+        crate::backend::turn_gate_rows::put_gate(settings);
         if turned_off {
             tracing::warn!("the agent's own disableAllHooks is not taken: the turn gate is on enforce and runs as a hook");
         }
     }
-    let text = serde_json::to_string(&merged).ok()?;
+    let mut text = serde_json::to_string(&merged).ok()?;
+    if enforcing {
+        text = crate::backend::host_agent_files::hooks_by_path(&text, Some(&host_wrapper()?));
+    }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     let path = ours.with_file_name(format!("{MERGED_PREFIX}{:016x}.json", hasher.finish()));
@@ -217,23 +245,31 @@ pub(crate) fn own_folder_gate_path(meta: &crate::backend::obj::MetaMapType) -> O
 /// they are gone, and the copy that keeps hooks on can be written. `Err` names the file that is not, and why.
 pub(crate) fn write_kept_again(meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
     use crate::backend::runtime_adapter::RuntimeKind;
+    // A container agent is given the gate inline (`turn_gate_rows::with_hook_flag`): nothing is kept for it.
+    if RuntimeKind::of_block_meta(meta).is_container() {
+        return Ok(());
+    }
+    let wrapper = host_wrapper().ok_or_else(|| "AgentMux has no agentmux-bashwrap to run it with".to_string())?;
+    // With no working folder nothing is kept either, and `with_hook_flag` gives the gate inline.
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
-    if RuntimeKind::of_block_meta(meta).is_container() || work_dir.trim().is_empty() {
+    if work_dir.trim().is_empty() {
         return Ok(());
     }
     let agent = crate::backend::mcp_config_file::agent_of(meta);
     let container_writes = crate::backend::mcp_folder_rule::folder_of(meta).is_some();
     let kept = if container_writes {
-        let Some(dir) = crate::backend::host_agent_files::dir_of(&work_dir, &agent) else { return Ok(()) };
+        // There a hook may only run a program the container agent can't have written.
+        if !crate::backend::mcp_folder_rule::is_outside(&wrapper, &work_dir) {
+            return Err(format!("{}: it is inside the agent's folder, so the gate's hook can't run it", wrapper.display()));
+        }
+        let dir = crate::backend::host_agent_files::dir_of(&work_dir, &agent).ok_or_else(|| "there is no place outside the agent's folder to keep them in".to_string())?;
         crate::backend::host_agent_files::settings_path(&dir)
     } else if let Some((_, gate)) = own_folder_gate_path(meta) {
         crate::backend::mcp_config_file::write_relocated(&gate, &crate::backend::turn_gate_rows::gate_settings())
             .map_err(|e| format!("{}: {e}", gate.display()))?;
         gate
-    } else if let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &agent) {
-        path
     } else {
-        return Ok(());
+        crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &agent).ok_or_else(|| "AgentMux has no place to keep them".to_string())?
     };
     if !kept.is_file() {
         let written = crate::backend::agent_outside_files::before_a_start(meta);
@@ -241,10 +277,6 @@ pub(crate) fn write_kept_again(meta: &crate::backend::obj::MetaMapType) -> Resul
             let why = written.err().unwrap_or_else(|| "AgentMux has nothing to write there for this agent".to_string());
             return Err(format!("{}: {why}", kept.display()));
         }
-    }
-    // In a folder a container agent can write, AgentMux's hooks are kept only when the wrapper that runs them ships outside it.
-    if container_writes && !std::fs::read_to_string(&kept).is_ok_and(|text| text.contains("agentmux-bashwrap") && text.contains(" gate")) {
-        return Err(format!("{}: it holds no turn gate hook, as no agentmux-bashwrap ships outside the agent's folder", kept.display()));
     }
     if write_merged(Value::Object(Default::default()), &kept, true).is_none() {
         return Err(format!("{}: the copy that keeps hooks on could not be written", kept.display()));
@@ -263,15 +295,21 @@ fn without_hooks(meta: &crate::backend::obj::MetaMapType, args: &[String]) -> Op
     let container = RuntimeKind::of_block_meta(meta).is_container();
     let settings = crate::backend::agent_runtime::flag_value(args, &["--settings"])
         .and_then(|named| if container { inline_settings(named) } else { read_settings(named, &work_dir) });
-    let in_settings = |var: &str| -> Option<String> {
-        let value = settings.as_ref()?.get("env")?.get(var)?;
-        Some(value.as_str().map_or_else(|| value.to_string(), str::to_string))
+    let settings_env = settings.as_ref().and_then(|s| s.get("env")).and_then(Value::as_object);
+    // What the agent's environment and its own settings give a variable.
+    let values = |var: &str| -> Vec<String> {
+        let own = env.iter().filter(|(name, _)| same_var(name, var)).map(|(_, value)| value.clone());
+        let set = settings_env.into_iter().flatten().filter(|(name, _)| same_var(name, var));
+        own.chain(set.map(|(_, value)| value.as_str().map_or_else(|| value.to_string(), str::to_string))).collect()
     };
+    if values(HOOK_SHELL_VAR).iter().any(|value| !value.is_empty()) {
+        return Some(format!("This agent's turn was not started. It sets {HOOK_SHELL_VAR}, which picks the program that runs the turn gate's hook, and the gate is on enforce. Take {HOOK_SHELL_VAR} out of the agent's environment and its --settings."));
+    }
     // A variable is on when it has a value other than the one that keeps it off (or "false"); a prefix, when it has any.
     let on = |off: &str, value: &str| !value.is_empty() && (off.is_empty() || !(value == off || value.eq_ignore_ascii_case("false")));
     let (var, _) = VARS_WITHOUT_HOOKS
         .into_iter()
-        .find(|(var, off)| env.get(*var).cloned().into_iter().chain(in_settings(var)).any(|value| on(off, &value)))?;
+        .find(|(var, off)| values(var).iter().any(|value| on(off, value)))?;
     Some(format!("This agent's turn was not started. It sets {var}, under which Claude Code does not run the turn gate's hook, and the gate is on enforce. Take {var} out of the agent's environment and its --settings."))
 }
 
@@ -508,7 +546,8 @@ mod tests {
         for args in [vec!["-p"], vec!["-p", "--settings", ours.to_str().unwrap()]] {
             let (path, settings) = given(true, &args);
             assert_ne!(path, ours.to_string_lossy());
-            assert_eq!((&settings["disableAllHooks"], &settings["hooks"]), (&json!(false), &json!({ "Stop": [] })));
+            assert_eq!((&settings["disableAllHooks"], &settings["hooks"]["Stop"]), (&json!(false), &json!([])));
+            assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().is_some_and(|c| c.ends_with(" gate --enforcing")), "{settings}");
         }
         // With settings of its own that turn hooks off.
         let own = ["--settings", r#"{"disableAllHooks":true,"model":"m"}"#];
@@ -618,6 +657,12 @@ mod tests {
                     assert!(why.contains(var), "{why}");
                     assert_eq!(refusal(false, &["-p"], json!({ var: "1" })), None);
                 }
+                let why = refusal(true, &["-p"], json!({ "CLAUDE_CODE_GIT_BASH_PATH": "/tmp/sh" })).expect("the hook's shell");
+                assert!(why.contains("CLAUDE_CODE_GIT_BASH_PATH"), "{why}");
+                // Windows variable names ignore case, and are matched that way there.
+                assert_eq!(refusal(true, &["-p"], json!({ "claude_code_simple": "1" })).is_some(), cfg!(windows));
+                let inline = json!({ "env": { "Claude_Code_Safe_Mode": "1" } }).to_string();
+                assert_eq!(refusal(true, &["-p", "--settings", &inline], json!({})).is_some(), cfg!(windows));
                 // Set to what keeps it off, a variable is no reason.
                 assert_eq!(refusal(true, &["-p"], json!({ "CLAUDE_CODE_SIMPLE": "0", "CLAUDE_CODE_SAFE_MODE": "false", "CLAUDE_CODE_SHELL_PREFIX": "" })), None);
             }
@@ -626,6 +671,9 @@ mod tests {
 
     #[test]
     fn what_is_given_while_the_gate_enforces_says_each_of_those_variables_is_off() {
+        let mut other_case = json!({ "env": { "claude_code_simple": "1" } });
+        keep_hooks_on(other_case.as_object_mut().unwrap());
+        assert_eq!(other_case["env"].get("claude_code_simple").is_none(), cfg!(windows), "the same variable on Windows, so it goes");
         let mut settings = json!({ "disableAllHooks": true, "env": { "A": "b", "CLAUDE_CODE_SIMPLE": "1" } });
         keep_hooks_on(settings.as_object_mut().unwrap());
         assert_eq!(
@@ -658,6 +706,27 @@ mod tests {
             let why = refusal(true, &folder.to_string_lossy()).expect("not written");
             assert!(why.contains("gate-settings.json"), "{why}");
         });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_the_copy_holds_the_gate_as_written_now_whenever_the_kept_file_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = dir.path().join("claude-settings.json");
+        let of = |matcher: &str, command: &str| json!({ "matcher": matcher, "hooks": [{ "type": "command", "command": command }] });
+        // Written while the gate was in shadow, and by an install elsewhere.
+        let kept = json!({ "hooks": { "PreToolUse": [
+            crate::backend::turn_gate_rows::hook_entry_for(false),
+            of("b", "agentmux-bashwrap hook"),
+            of("old", "\"C:/old/tools/bin/agentmux-bashwrap.exe\" gate"),
+        ] } });
+        std::fs::write(&ours, kept.to_string()).unwrap();
+        let out = with_our_settings_if(true, vec!["-p".to_string()], &dir.path().to_string_lossy(), &ours);
+        let given: Value = serde_json::from_str(&std::fs::read_to_string(out.last().unwrap()).unwrap()).unwrap();
+        let entries = given["hooks"]["PreToolUse"].as_array().unwrap();
+        let commands: Vec<&str> = entries.iter().filter_map(|e| e["hooks"][0]["command"].as_str()).collect();
+        let wrapper = "\"/opt/agentmux/tools/bin/agentmux-bashwrap\"";
+        assert_eq!(commands, [format!("{wrapper} hook"), format!("{wrapper} gate --enforcing")], "one gate, the enforcing one, by path");
+        assert_eq!(entries[1]["hooks"][0]["onFailure"], json!("block"));
     }
 
     #[test]

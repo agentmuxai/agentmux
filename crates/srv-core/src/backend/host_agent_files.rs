@@ -218,7 +218,7 @@ fn wrapper_by_path(command: &str, wrapper: &Path) -> Option<String> {
 }
 
 /// Whether `path` can stand in a quoted shell word as it is.
-fn plain_in_quotes(path: &Path) -> bool {
+pub(crate) fn plain_in_quotes(path: &Path) -> bool {
     !path.to_string_lossy().chars().any(|c| matches!(c, '"' | '$' | '`' | '\n'))
 }
 
@@ -235,7 +235,7 @@ pub fn settings_with_hooks_by_path(settings: &str, work_dir: &str) -> String {
     hooks_by_path(settings, wrapper.as_deref())
 }
 
-fn hooks_by_path(settings: &str, wrapper: Option<&Path>) -> String {
+pub(crate) fn hooks_by_path(settings: &str, wrapper: Option<&Path>) -> String {
     let Ok(mut doc) = serde_json::from_str::<Value>(settings) else { return settings.to_string() };
     let Some(events) = doc.get_mut("hooks").and_then(Value::as_object_mut) else { return settings.to_string() };
     for entries in events.values_mut().filter_map(Value::as_array_mut) {

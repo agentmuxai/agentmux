@@ -232,39 +232,58 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, a
         return args;
     }
     if super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
-        return with_gate_inline(args);
+        return with_gate_inline(args, None);
+    }
+    // With no working folder `agent_mcp_flag` gives no settings, so the gate is given here.
+    if crate::backend::obj::meta_get_string(meta, "cmd:cwd", "").trim().is_empty() {
+        return with_gate_inline(args, super::claude_project_settings::host_wrapper().as_deref());
     }
     let Some((work_dir, ours)) = super::claude_project_settings::own_folder_gate_path(meta) else { return args };
     if let Err(e) = super::mcp_config_file::write_relocated(&ours, &gate_settings()) {
         tracing::warn!(path = %ours.display(), error = %e, "could not write the turn gate's settings: given on the command line in place of the agent's own");
-        return with_gate_inline(args);
+        return with_gate_inline(args, super::claude_project_settings::host_wrapper().as_deref());
     }
     // As for a user's project: the agent's own --settings are merged into a copy that says hooks stay on.
     super::claude_project_settings::with_our_settings_if(true, args, &work_dir, &ours)
 }
 
-/// `settings` with hooks on and the gate's hook among its `PreToolUse` ones, whatever shape it had them in.
+/// Whether `command` is a gate hook of AgentMux's: the wrapper, by name or by path, asked for the gate.
+fn is_gate_command(command: &str) -> bool {
+    let Some(program) = command.strip_suffix(" gate --enforcing").or_else(|| command.strip_suffix(" gate")) else { return false };
+    let program = program.trim_matches('"');
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    name.strip_suffix(".exe").unwrap_or(name) == "agentmux-bashwrap"
+}
+
+/// `settings` with the gate's hook, as written while it enforces, among its `PreToolUse` ones, in place of any gate hook of
+/// AgentMux's it held, and whatever shape it had them in.
+pub(crate) fn put_gate(settings: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::{json, Value};
+    let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
+    if !hooks.is_object() {
+        *hooks = json!({});
+    }
+    let Some(hooks) = hooks.as_object_mut() else { return };
+    let before = hooks.entry("PreToolUse").or_insert_with(|| json!([]));
+    if !before.is_array() {
+        *before = json!([]);
+    }
+    let Some(list) = before.as_array_mut() else { return };
+    list.retain_mut(|entry| {
+        let Some(own) = entry.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+        let had = own.len();
+        own.retain(|hook| !hook.get("command").and_then(Value::as_str).is_some_and(is_gate_command));
+        had == 0 || !own.is_empty()
+    });
+    list.push(hook_entry_for(true));
+}
+
+/// `settings` with hooks on and the gate's hook.
 fn with_gate(mut settings: serde_json::Value) -> serde_json::Value {
-    use serde_json::json;
-    let entry = hook_entry_for(true);
     if let Some(map) = settings.as_object_mut() {
         // Its own files may turn every hook off; what the command line says is read above them.
         super::claude_project_settings::keep_hooks_on(map);
-        let hooks = map.entry("hooks").or_insert_with(|| json!({}));
-        if !hooks.is_object() {
-            *hooks = json!({});
-        }
-        if let Some(hooks) = hooks.as_object_mut() {
-            let before = hooks.entry("PreToolUse").or_insert_with(|| json!([]));
-            if !before.is_array() {
-                *before = json!([]);
-            }
-            if let Some(list) = before.as_array_mut() {
-                if !list.contains(&entry) {
-                    list.push(entry);
-                }
-            }
-        }
+        put_gate(map);
     }
     settings
 }
@@ -276,9 +295,14 @@ pub(crate) fn gate_settings() -> String {
 
 /// `args` with the gate in what they name by `--settings`, or with the gate's settings alone when they name none, or one that
 /// can't take it because it is not written inline: the turn of that one is not started (`claude_project_settings::turn_refusal`).
-fn with_gate_inline(args: Vec<String>) -> Vec<String> {
+/// On the host `wrapper` is the path the hooks name; in a container they keep the bare name.
+fn with_gate_inline(args: Vec<String>, wrapper: Option<&std::path::Path>) -> Vec<String> {
     let theirs = super::agent_runtime::flag_value(&args, &["--settings"]).and_then(super::claude_project_settings::inline_settings);
-    let given = with_gate(theirs.clone().unwrap_or_else(|| serde_json::json!({})));
+    let mut given = with_gate(theirs.clone().unwrap_or_else(|| serde_json::json!({})));
+    if let Some(wrapper) = wrapper {
+        let by_path = super::host_agent_files::hooks_by_path(&given.to_string(), Some(wrapper));
+        given = serde_json::from_str(&by_path).unwrap_or(given);
+    }
     if theirs.as_ref() == Some(&given) {
         return args;
     }

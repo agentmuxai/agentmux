@@ -121,6 +121,13 @@ fn meta_of(provider: &str, mode: &str) -> crate::backend::obj::MetaMapType {
     meta
 }
 
+/// The gate's hook as a host agent is given it: the wrapper named by its path.
+fn host_gate() -> serde_json::Value {
+    let mut entry = hook_entry_for(true);
+    entry["hooks"][0]["command"] = serde_json::json!("\"/opt/agentmux/tools/bin/agentmux-bashwrap\" gate --enforcing");
+    entry
+}
+
 fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
@@ -134,7 +141,11 @@ fn a_claude_turn_in_a_container_is_given_the_hook_on_its_command_line_under_enfo
     assert_eq!(settings["disableAllHooks"], serde_json::json!(false), "the folder's own files can't turn it off");
     assert_eq!(with_hook_flag_if(true, &meta_of("claude", "container"), out.clone()), out, "once");
     assert_eq!(with_hook_flag_if(false, &meta_of("claude", "container"), argv(&["-p"])), argv(&["-p"]), "shadow and off leave the command line alone");
-    assert_eq!(with_hook_flag_if(true, &meta_of("claude", "host"), argv(&["-p"])), argv(&["-p"]), "a host agent has its settings written at every launch");
+    // A host agent with no working folder is given no settings any other way, so the gate is given here too.
+    let out = with_hook_flag_if(true, &meta_of("claude", "host"), argv(&["-p"]));
+    assert_eq!(out[..2], argv(&["-p", "--settings"])[..]);
+    let settings: serde_json::Value = serde_json::from_str(&out[2]).unwrap();
+    assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([host_gate()]));
     assert_eq!(with_hook_flag_if(true, &meta_of("codex", "container"), argv(&["exec"])), argv(&["exec"]), "only Claude Code has the hook");
     assert!(with_hook_flag_if(true, &meta_of("claude", "container"), Vec::new()).is_empty());
 }
@@ -184,7 +195,7 @@ fn a_host_agent_in_agentmuxs_own_folder_is_given_settings_that_keep_hooks_on() {
         let out = with_hook_flag_if(true, &meta, argv(&["-p"]));
         let settings = given(&out);
         assert_eq!(settings["disableAllHooks"], serde_json::json!(false), "the user's files and settings.local.json can't turn it off");
-        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]));
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([host_gate()]));
         assert_eq!(with_hook_flag_if(true, &meta, out.clone()), out, "once");
         assert_eq!(with_hook_flag_if(false, &meta, argv(&["-p"])), argv(&["-p"]), "shadow and off leave the command line alone");
         // With a settings file of its own that turns hooks off.
@@ -192,7 +203,7 @@ fn a_host_agent_in_agentmuxs_own_folder_is_given_settings_that_keep_hooks_on() {
         let out = with_hook_flag_if(true, &meta, argv(&["-p", "--settings", "mine.json"]));
         let settings = given(&out);
         assert_eq!((&settings["disableAllHooks"], &settings["env"]["A"]), (&serde_json::json!(false), &serde_json::json!("held-in-the-file")));
-        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]));
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([host_gate()]));
         assert!(!out.iter().any(|a| a.contains("held-in-the-file")), "what its file holds is not put on the command line: {out:?}");
     });
 }
