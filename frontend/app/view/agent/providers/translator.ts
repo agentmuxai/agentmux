@@ -81,16 +81,6 @@ export function writtenInContainer(rawEvent: unknown): boolean {
 const WRITER_RUNTIMES_THAT_CONFINE: ReadonlySet<string> = new Set(["container"]);
 
 /**
- * `rawEvent`, a record taken from a live line, as a read would show it. srv announces a line before any read has
- * marked it `verified`, and takes every `amx` it did not sign out of it first (`drop_unsigned_amx`), so a signature
- * on an announced line is srv's own.
- */
-export function announced(rawEvent: unknown): unknown {
-    const record = rawEvent as { amx?: { sig?: unknown } } | null;
-    return typeof record?.amx?.sig === "string" ? { ...record, amx: { ...record.amx, verified: true } } : rawEvent;
-}
-
-/**
  * The origin fields of a `user_message` event for the stored record `rawEvent`. `recorded`: the
  * provider is one srv writes the user record for (the CLIs, ACP and the Codex App Server), so a
  * record with no verified origin is untyped; for Gemini, whose CLI echoes the prompt, a record that has
