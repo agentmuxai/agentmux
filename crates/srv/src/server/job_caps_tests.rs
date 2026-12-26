@@ -329,6 +329,45 @@ async fn an_agent_cannot_resume_a_drone_trigger_that_messages_a_provider_with_no
     }
 }
 
+/// The other way to turn a trigger on, an edit that says `enabled`, is held to the same rule; and the person can turn on
+/// the trigger an agent saved off for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agents_edit() {
+    let (state, owner) = state();
+    let saved_off = |target: &str, name: &str| {
+        let graph = crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob {
+            target: target.to_string(),
+            prompt: "go".to_string(),
+            ..Default::default()
+        });
+        let trigger = crate::drone::types::DroneTrigger { name: "nightly".into(), enabled: false, kind: "cron".into(), cron: "0 2 * * *".into(), tz: "UTC".into(), ..Default::default() };
+        let drone = crate::drone::types::DroneDefinition {
+            id: String::new(),
+            name: name.to_string(),
+            description: String::new(),
+            graph,
+            viewport: Default::default(),
+            triggers: Some(vec![trigger]),
+            created_at: 0,
+            updated_at: 0,
+        };
+        crate::server::drone_handlers::upsert_drone_as(&state, drone, "agent:caps-owner").unwrap().triggers()[0].id.clone()
+    };
+
+    for (target, expected) in [("uid-caps-codex", StatusCode::FORBIDDEN), ("uid-caps-claude", StatusCode::OK)] {
+        let id = saved_off(target, &format!("Edit {target}"));
+        let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "enabled": true }))).await;
+        assert_eq!(status, expected, "{target}: {v}");
+        state.cron_scheduler.cancel_job(&id);
+    }
+
+    let id = saved_off("uid-caps-codex", "Person");
+    let person = crate::server::job_caps::Origin { from_host: true, confirm_turn_on: true, ..Default::default() };
+    let (status, v) = crate::server::cron::patch_job(&state, None, &id, json!({ "action": "resume" }), person);
+    assert_eq!(status, StatusCode::OK, "{}", v.0);
+    state.cron_scheduler.cancel_job(&id);
+}
+
 /// A scheduled prompt is stored as a one-step drone. It is weighed as the message it sends: its target's account, and
 /// the messages-a-day limit.
 #[tokio::test(flavor = "multi_thread")]

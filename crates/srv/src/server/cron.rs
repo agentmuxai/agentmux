@@ -358,8 +358,9 @@ pub(crate) fn may_define_job(state: &AppState, who: &Who, def: &JobDefinition, c
 
 /// Refuse a drone job an agent makes or enables when its drone could not run: the drone must be there, start nothing
 /// that spends (no Agent or spawn step), and pass the same check an agent's `Drone fire` does. The operator's jobs are
-/// unchanged (its turn-on prompt and caps apply).
-fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition, was_on: bool) -> Result<(), String> {
+/// unchanged (its turn-on prompt and caps apply). `answered`: someone has already said yes to what its agents cost,
+/// because it is on, or the person is the one turning it on.
+fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinition, answered: bool) -> Result<(), String> {
     use crate::backend::storage::drone_store::DroneStore;
     if !def.enabled {
         return Ok(());
@@ -373,8 +374,8 @@ fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &JobDefinitio
     if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
         return Err(why);
     }
-    // Turning it on needs the person when a step's agent reports no cost; one already on was answered for then.
-    match (!was_on).then(|| job_caps::no_cost_refusal(state, def, &drone.graph, None)).flatten() {
+    // Turning it on needs the person when a step's agent reports no cost.
+    match (!answered).then(|| job_caps::no_cost_refusal(state, def, &drone.graph, None)).flatten() {
         Some(why) => Err(format!("{why}. Or leave it off")),
         None => Ok(()),
     }
@@ -1210,6 +1211,14 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
             }
         }
     }
+    // A drone's trigger saved off was weighed for nobody, and a one-step drone's edit reads as its step's message, to an
+    // agent the job already names: an agent turning it on is asked as for a new job.
+    let turns_on = !job.enabled && def.enabled && matches!(JobDefinition::from_job(&job).action, Action::Drone { .. });
+    if turns_on && matches!(editor, Who::Agent { .. }) {
+        if let Err(refused) = job_caps::apply_rules(state, &mut def.clone(), None, origin) {
+            return refused;
+        }
+    }
     let notes = match job_caps::apply_rules(state, &mut def, Some(&before), origin) {
         Ok(notes) => notes,
         Err(refused) => return refused,
@@ -1283,7 +1292,8 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
             }
             if !super::job_actions::operator_made(job) && matches!(def.action, Action::Drone { .. }) {
                 let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                if let Err(why) = check_agent_drone_job(state, who, &def, job.enabled) {
+                // The person's own Resume is the yes an agent's trigger on such a provider waits for.
+                if let Err(why) = check_agent_drone_job(state, who, &def, job.enabled || origin.from_host) {
                     return bad_request(why);
                 }
             }
