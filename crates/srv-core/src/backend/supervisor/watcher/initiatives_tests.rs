@@ -115,7 +115,7 @@ async fn judge_says(answer: &'static str, during: impl std::future::Future<Outpu
 
 #[tokio::test]
 async fn what_changes_while_the_judge_reads_stops_the_reminder() {
-    for case in ["nothing", "muted", "switched off", "all switched off", "a turn ended", "ended", "paused", "edited"] {
+    for case in ["nothing", "muted", "switched off", "all switched off", "a turn ended", "ended", "paused", "edited", "signs edited", "renamed"] {
         let agent = format!("agent-during-{}", case.replace(' ', "-"));
         let (store, sup, pane) = idle(&agent);
         let aim_id = aim(&store, &agent, "Nightly build");
@@ -132,7 +132,7 @@ async fn what_changes_while_the_judge_reads_stops_the_reminder() {
                 "a turn ended" => {
                     during.new_generation_for_test(&id);
                 }
-                "ended" | "paused" | "edited" => person_changes(&theirs, &whose, &aim_id, case),
+                "ended" | "paused" | "edited" | "signs edited" | "renamed" => person_changes(&theirs, &whose, &aim_id, case),
                 _ => {}
             }
         })
@@ -148,6 +148,8 @@ fn person_changes(store: &Store, agent: &str, id: &str, what: &str) {
     let change = match what {
         "ended" => Change { state: Some(InitiativeState::Ended), ..Change::default() },
         "paused" => Change { state: Some(InitiativeState::Paused), ..Change::default() },
+        "signs edited" => Change { signs: Some("The last run is green.".to_string()), ..Change::default() },
+        "renamed" => Change { name: Some("Weekly build".to_string()), ..Change::default() },
         _ => Change { aim: Some("Something else.".to_string()), ..Change::default() },
     };
     initiative::change(store, agent, id, &SetBy { rank: Rank::Person, by: String::new(), at_ms: 2 }, change).unwrap();
@@ -155,7 +157,7 @@ fn person_changes(store: &Store, agent: &str, id: &str, what: &str) {
 
 #[tokio::test]
 async fn an_end_a_pause_or_an_edit_made_while_a_reminder_goes_is_kept() {
-    for case in ["ended", "paused", "edited"] {
+    for case in ["ended", "paused", "edited", "signs edited", "renamed"] {
         let agent = format!("agent-delivery-{case}");
         let (store, sup, pane) = idle(&agent);
         let id = aim(&store, &agent, "Nightly build");
@@ -168,7 +170,8 @@ async fn an_end_a_pause_or_an_edit_made_while_a_reminder_goes_is_kept() {
         match case {
             "ended" => assert_eq!(after.state, InitiativeState::Ended),
             "paused" => assert_eq!(after.state, InitiativeState::Paused),
-            _ => assert_eq!((after.aim.as_str(), after.finding), ("Something else.", None)),
+            "edited" => assert_eq!((after.aim.as_str(), after.finding), ("Something else.", None)),
+            _ => assert_eq!(after.finding, None, "{case}: it was found of the old words"),
         }
         assert_eq!(after.reminded_at_ms, 10 * HOUR, "{case}: that one went is kept");
     }
@@ -314,6 +317,31 @@ fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
     crate::backend::reactive::get_global_handler().register_agent("agent-arrives", &pane, None).unwrap();
     assert!(sup.sweep_initiatives(now + 5 * HOUR).is_empty(), "arrived again");
     assert!(!due(now + 5 * HOUR));
+}
+
+/// AgentMux was restarted while a reminder's turn ran. No turn's end came for it, and no look was ever due again.
+#[tokio::test]
+async fn a_reminder_whose_turn_a_restart_cut_off_does_not_keep_later_looks_away() {
+    let agent = "agent-restarted";
+    let (store, sup, pane) = idle(agent);
+    store.insert(&mut Tab { oid: uuid::Uuid::new_v4().to_string(), blockids: vec![pane.clone()], ..Default::default() }).unwrap();
+    aim(&store, agent, "Nightly build");
+    let now = agentmux_common::time::now_ms_u64();
+    let read = || initiative::list(&store, agent).remove(0);
+    sup.sweep_initiatives(now - 2 * HOUR);
+    sup.take_findings(&pane, agent, &initiative::list(&store, agent), &slipped(), now - HOUR, Call::Alone).await;
+    sup.sweep_initiatives(now);
+    assert!(read().awaits_turn(), "the agent has been here since before it: its turn may still come");
+
+    let mut restarted = for_test(store.clone());
+    Arc::get_mut(&mut restarted).unwrap().started_ms = now;
+    restarted.sweep_initiatives(now);
+    let after = read();
+    assert_eq!((after.ran_since_reminder, after.unproductive), (true, 0), "cut off: neither work nor none");
+    assert_eq!(chip(&store, &pane), json!({ "active": 1, "slipped": false }));
+    let gap_over = now - HOUR + initiative::REMIND_GAP_MS;
+    assert!(!restarted.idle_look_due(&pane, agent, gap_over - 1, 60), "inside the gap");
+    assert!(restarted.idle_look_due(&pane, agent, gap_over, 60) && restarted.busy_look_due(&pane, agent, &[after], gap_over));
 }
 
 #[test]
