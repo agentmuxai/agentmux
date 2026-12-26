@@ -4,9 +4,9 @@
 //! Whether a process was started by the person at this Linux machine, by what its parents and its control group show. It is
 //! taken for theirs only on something that shows it, never because nothing speaks against it:
 //!
-//! - a login: a parent that is the system's own ssh or login program, or that is in the control group of a session a person
-//!   logged in to (a console, ssh, a desktop that runs inside its session), which only the system's login service puts a
-//!   process in. The service's own record says what a session is for;
+//! - a login: a parent that is the system's own ssh or login program, or that is the process a person's login session was
+//!   opened for (a console, ssh, a desktop that runs inside its session), by the login service's own record. That keeps the
+//!   server's own processes told apart from the person's login;
 //! - the desktop: a parent that is the desktop's shell, or a terminal or code editor installed for the whole machine, with the
 //!   process on a terminal;
 //! - tmux, whose server leaves its parents behind: the caller asks the same of the clients attached to that server
@@ -40,7 +40,8 @@ struct Seen {
     tty: bool,
     /// Its cgroup v2 path.
     cgroup: String,
-    /// It is in a login session, and the system's record of that session says that a person logged in to it.
+    /// The system's record of the login session it is in says that a person is logged in to it, and that this process, run by
+    /// root, is the one the session was opened for.
     logged_in: bool,
     /// Its program is the desktop's shell, installed for the machine.
     desktop_shell: bool,
@@ -61,6 +62,11 @@ struct Here {
 /// What in `chain` (a process and its parents, nearest first) shows that the person started its first process.
 pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
     shows_person(&read(chain), &here())
+}
+
+/// Whether an ssh server is above the first process of `chain`.
+pub(super) fn through_ssh(chain: &[u32]) -> bool {
+    read(chain).iter().skip(1).any(|p| login_program(&p.name) == Some(Proof::Ssh))
 }
 
 /// The tmux server `chain` runs under. None when it runs under none, or below an AgentMux server.
@@ -110,15 +116,7 @@ fn shows_person(chain: &[Seen], here: &Here) -> Option<Proof> {
     if !here.sessions {
         return (sender.tty && !sender.root && parents.iter().any(|p| p.root && p.pid != 1)).then_some(Proof::Login);
     }
-    let own = login_session(&here.srv_cgroup);
-    let logged_in = chain.iter().filter(|p| p.logged_in).any(|p| match login_session(&p.cgroup) {
-        None => false,
-        // This server runs in that session too, and so may a process an agent left behind: the chain must reach what logged
-        // the person in, which root runs.
-        Some(session) if own == Some(session) => !sender.root && parents.iter().any(|q| q.root && login_session(&q.cgroup) == own),
-        Some(_) => true,
-    });
-    logged_in.then_some(Proof::Login)
+    chain.iter().any(|p| p.logged_in).then_some(Proof::Login)
 }
 
 /// The programs that let a person in over the network or from a console. Only one that root runs counts, for a process it does not.
@@ -169,6 +167,24 @@ fn is_a_persons_login(record: &str) -> bool {
     record.lines().find_map(|l| l.strip_prefix("CLASS=")).is_some_and(|class| matches!(class, "user" | "user-early" | "user-light" | "user-early-light"))
 }
 
+/// Whether `pid`, in `cgroup`, is the process that a person's login session was opened for, by the session's record. What opens
+/// one (ssh, the console's login, the desktop's login screen) is run by root.
+fn opened_a_login(pid: u32, root: bool, cgroup: &str, record_of: impl Fn(&str) -> String) -> bool {
+    let opened_it = |record: String| is_a_persons_login(&record) && is_open(&record) && is_opened_for(&record, pid);
+    root && login_session(cgroup).map(record_of).is_some_and(opened_it)
+}
+
+/// Whether a session's record says that the login goes on. A session whose login has ended is `closing` for as long as anything
+/// is left in it.
+fn is_open(record: &str) -> bool {
+    record.lines().find_map(|l| l.strip_prefix("STATE=")).is_some_and(|state| matches!(state, "opening" | "online" | "active"))
+}
+
+/// Whether a session's record says that it was opened for process `pid`.
+fn is_opened_for(record: &str, pid: u32) -> bool {
+    record.lines().find_map(|l| l.strip_prefix("LEADER=")).and_then(|leader| leader.parse().ok()) == Some(pid)
+}
+
 /// Whether a process name is tmux's (its server is `tmux: server`, a client `tmux: client`).
 fn is_tmux(name: &str) -> bool {
     name == "tmux" || name.starts_with("tmux:")
@@ -204,13 +220,14 @@ fn read_one(pid: u32, apps: &InstalledApps) -> Option<Seen> {
     let (name, ppid, tty) = parse_stat(&text("stat")?)?;
     let cgroup = text("cgroup").and_then(|c| cgroup_in(&c)).unwrap_or_default();
     let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(present_path).filter(|p| only_root_writes(p));
+    let root = text("status").and_then(|s| real_uid(&s)) == Some(0);
     Some(Seen {
         pid,
         ppid,
         name,
         tty,
-        root: text("status").and_then(|s| real_uid(&s)) == Some(0),
-        logged_in: login_session(&cgroup).is_some_and(|session| is_a_persons_login(&session_record(session))),
+        root,
+        logged_in: opened_a_login(pid, root, &cgroup, session_record),
         cgroup,
         desktop_shell: program.as_deref().is_some_and(is_desktop_shell),
         terminal: program.as_deref().is_some_and(|p| is_terminal_server(p) || apps.has(p)),

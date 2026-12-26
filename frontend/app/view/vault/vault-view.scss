@@ -336,6 +336,10 @@
     gap: var(--space-1);
 }
 
+.vault-use-account strong {
+    overflow-wrap: anywhere;
+}
+
 .vault-use-unseen {
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;

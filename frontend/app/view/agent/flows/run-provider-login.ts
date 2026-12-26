@@ -193,6 +193,7 @@ export type ProviderLoginOutcome =
     | "terminal-wizard-ended" // tier 3, cli-managed provider with no status command (Hermes' wizard): its terminal closed; nothing says it took
     | "terminal-timeout" // tier 3: terminal opened, but no login within 5 min (or cancelled)
     | "terminal-closed" // tier 3: the person closed the terminal before a login was detected
+    | "terminal-unchanged" // tier 3, a reconnect: the pane closed or time ran out with the old sign-in still the one there
     | "terminal-unavailable" // tier 3 itself couldn't open (e.g. unsupported platform)
     | "no-sign-in"; // the harness has no sign-in command, and what it signs in with is not there (`signInHelp` says what to add)
 
@@ -351,13 +352,15 @@ async function pollForCliAuthReady(
     authCheckArgs: string[],
     authEnv: Record<string, string>,
     isCancelled: () => boolean,
-    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean> } = {},
+    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean>; before?: SignInBefore } = {},
 ): Promise<CliAuthWait> {
     const pollMs = opts.pollMs ?? 5_000;
     const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1_000;
     const deadline = performance.now() + timeoutMs;
     let first = true;
     let closed = false;
+    let before = opts.before;
+    let unchanged = false;
     while (performance.now() < deadline) {
         if (isCancelled()) return "timeout";
         // Check-then-sleep (not sleep-then-check) — see the doc comment. The sleep is in one-second steps so a
@@ -377,24 +380,46 @@ async function pollForCliAuthReady(
                 { cli_path: cliPath, auth_check_args: authCheckArgs, auth_env: authEnv },
                 { timeout: 10000 },
             );
-            if (result.authenticated) return "ready";
+            // The start could not be read: the first answer is it.
+            if (before === null) before = { stamp: result.sign_in_stamp };
+            // On a reconnect the rejected sign-in's file is still there and reads as signed in: only a new one counts.
+            unchanged = result.authenticated && before?.stamp !== undefined && result.sign_in_stamp === before.stamp;
+            if (result.authenticated && !unchanged) return "ready";
         } catch {
             // keep polling on transient RPC errors
         }
         // One check after the window closed: a sign-in finished in its last second still counts.
-        if (closed) return "closed";
+        if (closed) return unchanged ? "unchanged" : "closed";
     }
-    return "timeout";
+    return unchanged ? "unchanged" : "timeout";
 }
 
 /** How a wait on a CLI's sign-in ended: it signed in, the terminal it ran in was closed first, or time ran out. */
-type CliAuthWait = "ready" | "closed" | "timeout";
+type CliAuthWait = "ready" | "closed" | "timeout" | "unchanged";
+
+/** The sign-in a reconnect started from: its stamp (none when the folder held no sign-in file), `null` when it could not
+ *  be read. Not given at all for a sign-in that is no reconnect. */
+type SignInBefore = { stamp?: string } | null;
 
 /** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
-function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number, before?: SignInBefore): Promise<CliAuthWait> {
     // Only a CLI that keeps its own login: an OAuth provider with no check command (Grok, Muse) is asked through its credential file.
     if (p.provider.authCheckCommand.length === 0 && p.provider.authType === "cli-managed") return waitForWizardEnd(isCancelled, terminal);
-    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
+    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal), before });
+}
+
+/** The sign-in the account's folder holds now (`CheckCliAuthResult.sign_in_stamp`), or `null` when the check fails. */
+async function readSignInBefore(p: RunProviderLoginParams, env: Record<string, string>): Promise<SignInBefore> {
+    try {
+        const result = await RpcApi.CheckCliAuthCommand(
+            TabRpcClient,
+            { cli_path: p.cliPath, auth_check_args: p.provider.authCheckCommand, auth_env: env },
+            { timeout: 10000 },
+        );
+        return { stamp: result.sign_in_stamp };
+    } catch {
+        return null;
+    }
 }
 
 /** A sign-in with no status command (Hermes: `hermes setup`, a wizard in a terminal) is over when its terminal is closed: the
@@ -409,9 +434,24 @@ async function waitForWizardEnd(isCancelled: () => boolean, terminal?: number): 
     return "timeout";
 }
 
+/** Opens the Sign in pane for this login, or nothing when none could be opened. On a reconnect the old sign-in is read
+ *  first, before the pane can write anything: agy's check reads a file that a rejected sign-in leaves behind. The other
+ *  CLIs are asked as before. */
+async function openSignInPane(p: RunProviderLoginParams, env: Record<string, string>, reconnect: boolean): Promise<{ terminal?: number; before?: SignInBefore } | undefined> {
+    const before = reconnect && p.provider.id === "agy" ? await readSignInBefore(p, env) : undefined;
+    try {
+        const args = accountLoginArgs(p.provider.id, p.provider.authLoginCommand, env, p.provider.authConfigDirEnvVar);
+        return { terminal: await loginBackend().openTerminal(p.cliPath, args, env, p.loginId), before };
+    } catch (err: any) {
+        p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
+        return undefined;
+    }
+}
+
 /** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
 function terminalOutcome(wait: CliAuthWait, signedIn: ProviderLoginOutcome = "terminal-success"): ProviderLoginOutcome {
     if (wait === "ready") return signedIn;
+    if (wait === "unchanged") return "terminal-unchanged";
     return wait === "closed" ? "terminal-closed" : "terminal-timeout";
 }
 
@@ -726,13 +766,9 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         Object.assign(terminalEnv, withAccountEnv(p.provider.id, { ...terminalEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar));
     }
 
-    let terminal: number | undefined;
-    try {
-        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv, p.loginId);
-    } catch (err: any) {
-        p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
-        return "terminal-unavailable";
-    }
+    const pane = await openSignInPane(p, terminalEnv, !!(minted && p.existingAccountId));
+    if (!pane) return "terminal-unavailable";
+    const { terminal, before } = pane;
     p.log("auth", "the Sign in pane opened — complete the login there");
     // Matches pollForCliAuthReady's own default timeoutMs below (the call passes no custom one) — if that default ever changes, this display value
     // must move with it. It used to name a second sibling,
@@ -744,7 +780,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
     if (minted) {
         // One completion strategy for every provider now (see terminalEnv
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
-        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal);
+        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal, before);
         if (wait !== "ready") return terminalOutcome(wait);
     } else if (p.provider.authType === "cli-managed" && (p.provider.authCheckCommand.length > 0 || p.provider.requiresLoginTty)) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal

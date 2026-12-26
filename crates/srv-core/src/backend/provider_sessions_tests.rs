@@ -326,6 +326,40 @@ fn what_the_store_lacks_is_imported_into_the_agents_own_zone_before_the_file_goe
     assert!(String::from_utf8(imported).unwrap().contains("only the provider has this"));
 }
 
+/// The file may be the only other place that holds what a damaged page held.
+#[test]
+fn a_session_of_an_agent_whose_saved_history_is_damaged_is_kept() {
+    let e = Env::new();
+    let zone = "agent:def-prov-damaged:current";
+    let ended = |e: &Env| Ended {
+        agent_uid: UID.to_string(),
+        definition_id: "def-prov-damaged".to_string(),
+        sid: SID1.to_string(),
+        harness: Harness::Claude,
+        files: SessionFiles::at(e.file(SID1).parent().unwrap(), SID1).unwrap(),
+        reason: Reason::Replaced,
+    };
+    e.put(SID1, "A-marker");
+    e.store(zone, SID1, "A-marker");
+    let end = |report: &mut Report| end_one(&e.fs, UID, &ended(&e), &e.roots, &e.admit, &|| true, report, &mut Vec::new());
+
+    // Damage found while the session is proved: it is looked for again before a file is touched.
+    let mut report = Report::default();
+    let meanwhile = || {
+        damage::note_corrupt(zone, "read", &damage::test_support::corrupt_error());
+        true
+    };
+    end_one(&e.fs, UID, &ended(&e), &e.roots, &e.admit, &meanwhile, &mut report, &mut Vec::new());
+    assert!(e.file(SID1).is_file());
+    assert_eq!((report.skipped, report.failed, report.removed_files), (1, 0, 0), "{report:?}");
+
+    // Known before: it isn't proved at all.
+    let mut report = Report::default();
+    end(&mut report);
+    assert!(e.file(SID1).is_file());
+    assert_eq!((report.skipped, report.failed, report.removed_files), (1, 0, 0), "{report:?}");
+}
+
 #[test]
 fn an_agent_that_holds_its_lease_is_not_swept_and_is_once_it_lets_go() {
     let e = Env::new();

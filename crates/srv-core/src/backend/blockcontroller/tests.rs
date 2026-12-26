@@ -5,6 +5,25 @@
 
 use super::*;
 
+/// After a backend restart there is no controller. A command made to run only when asked (`cmd:runonstart` false: the
+/// vendor installer pane, which the click starts once) must come back without running.
+#[test]
+fn a_resync_with_no_controller_leaves_a_run_when_asked_command_unstarted() {
+    let block_id = "block-resync-run-when-asked";
+    let mut meta = MetaMapType::new();
+    meta.insert(META_KEY_CONTROLLER.to_string(), serde_json::json!(BLOCK_CONTROLLER_CMD));
+    meta.insert("cmd".to_string(), serde_json::json!("echo ran"));
+    meta.insert(META_KEY_CMD_RUN_ON_START.to_string(), serde_json::json!(false));
+    let block = Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() };
+
+    let result = resync_controller(&block, "tab-1", None, false, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None);
+
+    let status = get_controller(block_id).map(|c| c.get_runtime_status().shellprocstatus);
+    delete_controller(block_id);
+    assert!(result.is_ok(), "resync_controller failed: {result:?}");
+    assert_eq!(status.as_deref(), Some(STATUS_INIT));
+}
+
 // ── Deferred-restart guard (reagent P2 on PR #2858) ─────────────────
 
 /// The case the deferral exists for: /model, /effort, /permission on a
@@ -564,4 +583,62 @@ fn a_message_to_an_acp_agent_during_its_turn_is_answered_as_queued() {
     assert!(rx.try_recv().is_err(), "so it is not sent yet");
 
     remove_controller_entry_only(block_id);
+}
+
+const AGENT_CONTROLLERS: [&str; 5] =
+    [BLOCK_CONTROLLER_SUBPROCESS, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_APP_SERVER];
+
+/// An agent's block with a session to resume, and `more` in its meta. Its command does not exist: a start that runs it fails.
+fn agent_block(block_id: &str, controller: &str, more: &[(&str, &str)]) -> Block {
+    let mut meta = MetaMapType::new();
+    for (k, v) in [(META_KEY_CONTROLLER, controller), (core::META_SESSION_ID, "sid-1"), (META_KEY_CMD, "/no/such/agentmux-test-cli")].iter().chain(more) {
+        meta.insert(k.to_string(), serde_json::json!(v));
+    }
+    Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() }
+}
+
+fn show(block: &Block, force: bool) -> Result<(), String> {
+    resync_controller(block, "tab-1", None, force, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None)
+}
+
+/// A pane shown again asked for its controller, and that ran the agent again although somebody had stopped it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shown_pane_of_a_stopped_agent_gets_its_controller_and_no_process_whatever_the_harness() {
+    for controller in AGENT_CONTROLLERS {
+        let id = format!("blk-stay-stopped-{controller}");
+        let block = agent_block(&id, controller, &[(core::META_DESIRED, core::DESIRED_STOPPED)]);
+        // After a restart (no controller yet), then after a window reload (the controller is there).
+        for time in ["first", "second"] {
+            show(&block, false).unwrap_or_else(|e| panic!("{controller}, {time}: it was started: {e}"));
+            let status = get_block_controller_status(&id).unwrap_or_else(|| panic!("{controller}: no controller"));
+            assert_eq!(status.shellprocstatus, STATUS_DONE, "{controller}, {time}: as a stop leaves it, which a start or a message starts");
+            assert_eq!((status.shellprocexitcode, status.turn_active, status.spawn_ts_ms), (0, false, None), "{controller}, {time}");
+        }
+        delete_controller(&id);
+    }
+}
+
+/// The other side: nothing but a stop somebody chose holds an agent back, and an explicit start is not held back by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_nobody_stopped_is_started_by_its_pane_and_a_forced_start_runs_a_stopped_one() {
+    let stopped = (core::META_DESIRED, core::DESIRED_STOPPED);
+    let starts: [(&str, bool, &[(&str, &str)]); 4] = [
+        ("unset", false, &[]),
+        ("running", false, &[(core::META_DESIRED, "running")]),
+        ("by-agentmux", false, &[stopped, (core::META_STOPPED_BY_AGENTMUX, "idle with no view")]),
+        ("forced", true, &[stopped]),
+    ];
+    for (name, force, meta) in starts {
+        for controller in [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_MSP] {
+            let id = format!("blk-starts-{name}-{controller}");
+            let started = show(&agent_block(&id, controller, meta), force);
+            assert!(started.is_err(), "{name}, {controller}: it tried to run the (missing) CLI");
+            delete_controller(&id);
+        }
+        // A persistent agent with no stores to start it is registered, waiting for its first message.
+        let id = format!("blk-starts-{name}-persistent");
+        show(&agent_block(&id, BLOCK_CONTROLLER_PERSISTENT, meta), force).unwrap();
+        assert_ne!(get_block_controller_status(&id).unwrap().shellprocstatus, STATUS_DONE, "{name}: not left stopped");
+        delete_controller(&id);
+    }
 }
