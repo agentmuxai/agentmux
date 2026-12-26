@@ -21,6 +21,7 @@ use crate::backend::vault::cloud::canon;
 use crate::backend::vault::cloud::store::{Kept, Unread};
 use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::vaults;
 
 const NOW: i64 = 1_800_000_000_000;
 const VAULT: &str = "vault-made-up";
@@ -341,6 +342,17 @@ async fn a_copy_written_since_it_was_last_seen_is_left_alone() {
     a.marks.write(VAULT, &before);
     assert_eq!(a.run().await, Outcome::Newer);
     assert_eq!(a.heads(), 2);
+}
+
+#[tokio::test]
+async fn a_vault_with_a_copy_in_the_cloud_is_deleted_like_any_empty_one() {
+    let a = computer().await;
+    assert_eq!(a.run().await, SENT);
+    assert!(vaults::remove_by_person(&a.store, VAULT).unwrap_err().contains("still holds entries"));
+    assert_eq!(sharing::list_if_any(&a.store).unwrap().len(), 1, "a refused delete drops nothing");
+    a.store.vault_delete("entry-1").unwrap();
+    vaults::remove_by_person(&a.store, VAULT).unwrap();
+    assert!(sharing::list_if_any(&a.store).unwrap().is_empty());
 }
 
 #[tokio::test]

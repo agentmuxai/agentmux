@@ -376,12 +376,14 @@ pub fn remove(store: &Store, id: &str) -> Result<(), String> {
 }
 
 /// The person's delete of a Vault: [`remove`], refused while the Vault is shared with other machines, which would go on
-/// writing entries into it.
+/// writing entries into it. One whose collection is served to no machine is deleted with what was kept of that.
 pub fn remove_by_person(store: &Store, id: &str) -> Result<(), String> {
-    if super::sharing::list_if_any(store)?.iter().any(|s| s.vault_id == id) {
+    let Some(shared) = super::sharing::list_if_any(store)?.into_iter().find(|s| s.vault_id == id) else { return remove(store, id) };
+    if !unserved(store)?.contains(&shared.collection) {
         return Err("this Vault is shared with your other computers: stop syncing it on this computer first".into());
     }
-    remove(store, id)
+    remove(store, id)?;
+    super::sharing_stop::drop_unserved(store, id, &shared.collection, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
 }
 
 /// Puts an entry in another Vault, keeping its id, versions and grants. Only the person

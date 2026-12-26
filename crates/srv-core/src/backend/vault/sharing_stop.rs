@@ -79,6 +79,17 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     Ok(())
 }
 
+/// Drops everything kept of the sharing of `vault_id`, whose collection is served to no machine and whose Vault the
+/// person has just deleted. Nothing is signed or sent, and no entry is touched.
+pub(super) fn drop_unserved(store: &Store, vault_id: &str, collection: &str, now_ms: i64) -> Result<(), ShareError> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    forget_collection(&conn, collection).map_err(db)?;
+    forget_vault_sync(&conn, collection).map_err(db)?;
+    declined::decline(&conn, collection, now_ms).map_err(db)?;
+    conn.execute("DELETE FROM db_vault_sharing WHERE vault_id = ?1", params![vault_id]).map_err(db)?;
+    Ok(())
+}
+
 /// What a stop that has not finished wrote down, and when.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Judged {
