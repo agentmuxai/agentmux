@@ -171,7 +171,7 @@ Whichever option:
 
 - [`SPEC_FLOATING_PANE_REDOCK_2026-05-27.md`](./SPEC_FLOATING_PANE_REDOCK_2026-05-27.md) — parent spec
 - [`SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md`](./SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md) — Phase 4 acceptance criteria
-- [`ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`](../analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md) — why floater drag is JS-driven today
+- `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md` — why floater drag is JS-driven today
 - `ANALYSIS_EXTERNAL_APP_ACCEPTS_PANE_DRAG_2026-05-26.md` — VS Code dragover quirk
 - `agentmux-srv/src/sagas/tear_off_block.rs:40-177` — saga template for `RedockFloatingPane`
 - [`frontend/layout/lib/TileLayout.win32.tsx:661-752`](../../frontend/layout/lib/TileLayout.win32.tsx) — existing pane-drop targets to extend under Option B
