@@ -87,7 +87,12 @@ impl From<Outcome> for UpdateAnswer {
 }
 
 /// Said to a caller that is not the person's own run and has no agent to file for.
-const NOT_FOUND_TEXT: &str = concat!("this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in their own terminal, or presses Upgrade in the page", super::confirm_peer::on_this_mac!());
+const NOT_FOUND_TEXT: &str = concat!(
+    "this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in ",
+    super::confirm_peer::persons_terminal!(),
+    ", or presses Upgrade in the page",
+    super::confirm_peer::on_this_mac!()
+);
 
 /// Added on Linux and macOS for an upgrade by a run that nothing shows to be the person's, as a scheduled job's is.
 const SCHEDULED_TEXT: &str = "A scheduled job cannot start an upgrade, and need not: with automatic updates on (update:auto, update:autodownload and update:autoapply, all on by default) a server installed with the install command installs a new release by itself";

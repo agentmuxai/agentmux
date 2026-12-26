@@ -39,6 +39,9 @@ pub mod windows;
 #[cfg(target_os = "linux")]
 pub mod cgroup_linux;
 
+#[cfg(target_os = "linux")]
+pub mod logout_linux;
+
 #[cfg(unix)]
 pub mod roots_file;
 
