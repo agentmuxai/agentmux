@@ -104,6 +104,11 @@ pub fn remove_session(gfs: &FileStore, zone: &str) {
     }
 }
 
+/// Whether the agent's memory record knows a file of this name, also one deleted since.
+pub fn knows_memory_file(fs: &FileStore, uid: &str, name: &str) -> bool {
+    crate::backend::memory::record::heads(fs, uid).is_ok_and(|heads| heads.files.contains_key(name))
+}
+
 /// What placing the memory files did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MemoryPlaced {

@@ -847,16 +847,20 @@ pub(super) fn packet_history_tail(
         .or_else(|| filestore.and_then(|fs| read_transcript_tail(fs, block_id, PERSISTENT_OUTPUT_SUBJECT, max_bytes)))
 }
 
-/// The agent's global transcript zone, when this pane would render it:
-/// agent-anchored and not archived.
+/// The agent's global transcript zone, when this pane's next session goes on
+/// with what it holds: agent-anchored, and the conversation was not ended by an
+/// archive. One the sweep archived because the agent was left alone for a week
+/// was not: the pane shows it again as soon as the agent writes, so the agent
+/// has to know it too.
 pub(super) fn global_prior_zone(mstore: Option<&Store>, block_id: &str) -> Option<String> {
+    use crate::backend::session_archive as archive;
     let block = mstore?.must_get::<crate::backend::obj::Block>(block_id).ok()?;
-    let archived = block
-        .meta
-        .get(crate::backend::session_archive::META_SESSION_ARCHIVED_AT)
-        .and_then(|v| v.as_i64())
-        .is_some_and(|v| v > 0);
-    if archived {
+    if archive::ended_by_archive(&block.meta) {
+        return None;
+    }
+    // A quick launch's zone is shared by every pane of its provider, and its own copy is in the archive only.
+    let quick_launch = || crate::backend::providers::get_provider(&crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).is_some();
+    if archive::archived_idle(&block.meta) && quick_launch() {
         return None;
     }
     crate::backend::agent_session::agent_zone_for_block_meta(&block.meta)

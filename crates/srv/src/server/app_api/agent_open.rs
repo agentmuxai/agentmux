@@ -242,9 +242,14 @@ pub(super) fn require_local_agent_row(mstore: &Store, agent_id: &str) -> Result<
 /// spawn would otherwise resolve to nothing, tokenless and past the
 /// credential gate (Codex P1 on #3584). A failed stamp is only logged — for a
 /// user agent the block's `agentId` already names its row.
-pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id: &str) -> Result<(), String> {
+pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
     let now = agentmux_common::time::now_ms();
-    match mstore.instance_record_launch(agent_id, block_id, now) {
+    mstore
+        .note_default_folder(agent_id, work_dir)
+        .map_err(|e| format!("AGENT_ROW_UNAVAILABLE: recording the folder of agent '{agent_id}' failed ({e}) — not started"))?;
+    // The whole path, as a launch from the picker saves it.
+    let folder = crate::backend::base::expand_home_dir_safe(work_dir);
+    match mstore.instance_record_launch(agent_id, block_id, now, &folder.to_string_lossy()) {
         Ok(true) => {
             let mut stamp = obj::MetaMapType::new();
             stamp.insert("agentInstanceId".to_string(), json!(agent_id));
@@ -1049,7 +1054,7 @@ mod record_agent_open_launch_tests {
         assert!(require_local_agent_row(&store, "agent-gone-mid").is_ok());
         assert!(store.agent_def_delete("agent-gone-mid").unwrap());
         let err =
-            record_agent_open_launch(&store, "agent-gone-mid", &uuid::Uuid::new_v4().to_string())
+            record_agent_open_launch(&store, "agent-gone-mid", &uuid::Uuid::new_v4().to_string(), "")
                 .unwrap_err();
         assert!(err.starts_with("AGENT_ROW_UNAVAILABLE"), "{err}");
     }
@@ -1076,7 +1081,7 @@ mod record_agent_open_launch_tests {
         };
         store.insert(&mut block).unwrap();
 
-        record_agent_open_launch(&store, "agent-open-x", &block_id).unwrap();
+        record_agent_open_launch(&store, "agent-open-x", &block_id, "~/.agentmux/agents/openx").unwrap();
 
         let stamped: Block = store.must_get(&block_id).unwrap();
         assert_eq!(
@@ -1086,11 +1091,35 @@ mod record_agent_open_launch_tests {
         let row = store.instance_get("agent-open-x").unwrap().unwrap();
         assert_eq!(row.block_id, block_id);
         assert_eq!(row.status, "running");
+        let folder = std::path::Path::new(&row.working_directory);
+        assert!(folder.is_absolute() && folder.ends_with("agents/openx"), "the folder it runs in is saved: {folder:?}");
         let resolved = store
             .instance_get_active_for_block(&block_id)
             .unwrap()
             .map(|r| r.id);
         assert_eq!(resolved.as_deref(), Some("agent-open-x"));
+    }
+
+    /// The folder an open saves on an agent that had none was taken for the agent's own from the next open on, although every
+    /// agent of that name runs there.
+    #[test]
+    fn the_default_folder_an_open_saves_is_still_known_as_the_default_one() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, name, own) in [("agent-none", "Nofolder", ""), ("agent-own", "Ownfolder", "/home/u/agents/ownfolder")] {
+            let mut def = test_agent_def(id, name, "claude", "agent", 1, "");
+            def.working_directory = own.to_string();
+            store.agent_def_insert(&mut def).unwrap();
+            let runs_in = super::super::agent_open_steps::agent_work_dir(&store.agent_def_get(id).unwrap().unwrap());
+            for _ in 0..2 {
+                record_agent_open_launch(&store, id, &uuid::Uuid::new_v4().to_string(), &runs_in).unwrap();
+            }
+        }
+        let saved = |id: &str| store.agent_def_get(id).unwrap().unwrap().working_directory;
+
+        assert!(saved("agent-none").replace('\\', "/").ends_with(".agentmux/agents/nofolder"), "{}", saved("agent-none"));
+        assert!(store.is_recorded_fallback_folder("agent-none", &saved("agent-none")), "shared by every agent of that name");
+        assert_eq!(saved("agent-own"), "/home/u/agents/ownfolder");
+        assert!(!store.is_recorded_fallback_folder("agent-own", &saved("agent-own")), "a folder of its own stays its own");
     }
 
     fn def(id: &str, name: &str, is_seeded: i64) -> AgentDefinition {
