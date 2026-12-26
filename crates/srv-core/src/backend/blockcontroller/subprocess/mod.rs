@@ -58,6 +58,7 @@ pub mod argv;
 pub mod codex_compact;
 pub mod codex_context;
 pub mod codex_usage;
+mod codex_turn_key;
 pub mod codex_mcp;
 mod codex_route;
 pub mod codex_fresh;
