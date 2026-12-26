@@ -4,6 +4,7 @@
 use agentmux_common::message_terms::MessageTerms;
 
 use super::*;
+use crate::server::jekt_held::replay_one;
 use crate::backend::storage::jekt_held::HoldOutcome;
 use crate::backend::storage::work_queue::WorkItem;
 
@@ -74,6 +75,9 @@ fn a_status_waits_for_a_warm_idle_agent_whose_digest_is_on() {
     assert!(why(&Receiver { activity: Some((true, Some(NOW))), ..idle() }, false).is_some(), "a turn in flight");
     assert!(why(&Receiver { activity: None, ..idle() }, false).is_some(), "nothing here can tell");
     assert!(why(&Receiver { activity: Some((false, Some(NOW - AFTER - 1))), ..idle() }, false).is_some(), "cold");
+    let quiet = |ms: i64| Receiver { activity: Some((false, Some(NOW - ms))), ..idle() };
+    assert!(why(&quiet(AFTER - WAIT_MS + 1), false).is_some(), "warm now, cold when the digest would go");
+    assert_eq!(why(&quiet(AFTER - WAIT_MS), false), None);
     assert!(why(&Receiver { joins: false, ..idle() }, false).is_some(), "its harness queues a message as a turn of its own");
     assert!(why(&idle(), true).is_some(), "a sender that waits for its person");
 }

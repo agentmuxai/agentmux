@@ -404,6 +404,17 @@ where
     }
 }
 
+/// When what `update` changed, with no model or effort pick among it, takes effect.
+fn when_it_applies(changed: &[String]) -> String {
+    let digest_at_once = "the message digest applies at once: a running agent needs no relaunch";
+    let at_launch = "a running agent keeps what it launched with until it is launched again; a spend cap applies at its next request";
+    match changed.iter().any(|c| c == "message_digest") {
+        true if changed.len() == 1 => digest_at_once.to_string(),
+        true => format!("{at_launch}; {digest_at_once}"),
+        false => at_launch.to_string(),
+    }
+}
+
 /// `Agents update`: the change, and what the answer and the audit row say about it.
 fn update_response(s: &AppState, actor: &str, req: &UpdateRequest) -> Result<(Value, String), Refusal> {
     let Updated { agent_id, changed, spend_done, applied, warning } = update(s, actor, req)?;
@@ -417,7 +428,7 @@ fn update_response(s: &AppState, actor: &str, req: &UpdateRequest) -> Result<(Va
     changed.extend(spend_done.iter().map(|_| "spend".to_string()));
     let shown = match &applied {
         Some(a) => a["when"].as_str().unwrap_or_default().to_string(),
-        None => "a running agent keeps what it launched with until it is launched again; a spend cap applies at its next request".to_string(),
+        None => when_it_applies(&changed),
     };
     let mut body = json!({ "agent_id": agent_id, "changed": changed, "note": shown });
     if let Some(applied) = applied {

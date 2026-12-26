@@ -14,7 +14,7 @@ use crate::backend::reactive::InjectionRequest;
 use crate::backend::storage::jekt_held::HeldJekt;
 use crate::backend::storage::store::Store;
 
-use super::jekt_held::{replay_one, ReplayOutcome};
+use super::jekt_held::{reachable, replay_in_order, ReplayOutcome, DIGEST_ORDER};
 use super::AppState;
 
 /// What delivery knows of the agent a message is for.
@@ -78,8 +78,8 @@ pub(super) fn why_not(
     let Some((false, last_output)) = to.activity else {
         return Some("a turn is in flight, or nothing here can tell");
     };
-    if to.cold_after_ms.is_some_and(|after| cold_hold::is_cold(last_output, now_ms, after)) {
-        return Some("its session is cold");
+    if to.cold_after_ms.is_some_and(|after| cold_hold::is_cold(last_output, now_ms.saturating_add(WAIT_MS), after)) {
+        return Some("its session would be cold by the time the digest goes");
     }
     if hands_over_or_unblocks(identity, req, to, now_ms) {
         return Some("it hands over or unblocks a task");
@@ -137,7 +137,8 @@ pub(super) fn open(mstore: &Store, uid: &str, activity: Option<(bool, Option<i64
 }
 
 /// Before a message that does not wait: deliver what its sender has waiting for the same agent, oldest first, so the
-/// sender's messages keep their order. One that cannot be delivered now stays, and the replay takes it.
+/// sender's messages keep their order. One that cannot be delivered now stays, and the replay takes it: nothing is
+/// pushed at an agent that is signed out, out of quota, offline or not running.
 pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     if !message_digest::any_waiting() {
         return;
@@ -146,6 +147,11 @@ pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     let Some(route) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else { return };
     let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else { return };
     let Some(uid) = reg.uid else { return };
+    if !reachable(state, &uid, None).await.is_some_and(|r| r.running) {
+        return;
+    }
+    // Before the rows are read: the replay then has none of them half delivered, and takes none while these go.
+    let _order = DIGEST_ORDER.lock().await;
     let mstore = state.mstore.clone();
     let now = agentmux_common::time::now_ms();
     let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_digest_from(&uid, &source, now))
@@ -154,7 +160,8 @@ pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
         .and_then(Result::ok)
         .unwrap_or_default();
     for row in rows {
-        if replay_one(state, row).await != ReplayOutcome::Delivered {
+        // One that expired or was already taken does not stop the rest.
+        if matches!(replay_in_order(state, row).await, ReplayOutcome::Deferred | ReplayOutcome::Failed) {
             break;
         }
     }

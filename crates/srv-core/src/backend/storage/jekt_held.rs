@@ -446,8 +446,9 @@ impl Store {
     /// [`Self::jekt_held_ready`] with the quota gate: a row held by quota mode goes when
     /// `gate.quota_open`, when the agent wrote output after it was sent, or at its expiry.
     ///
-    /// A row held for a digest goes while the agent is warm, when `gate.digest_open` or when its sender has a later
-    /// message for the agent that does not wait in one (a sender's messages keep their order), or at its expiry.
+    /// A row held for a digest goes when `gate.digest_open`, warm or not (it has waited as long as its sender was told
+    /// it would); while the agent is warm, when its sender has a later message for the agent that does not wait in one
+    /// (a sender's messages keep their order); or at its expiry.
     ///
     /// Never a row `Message inbox` marked read (it is kept for its expiry, not replayed), and never one
     /// a replay pass has claimed (it is being delivered now).
@@ -464,11 +465,11 @@ impl Store {
                 AND (hold_reason NOT IN (?5, ?6, ?10)
                      OR (hold_reason = ?5 AND (?3 OR expires_at_ms <= ?4))
                      OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4))
-                     OR (hold_reason = ?10 AND ((?3 AND (?11 OR EXISTS(
+                     OR (hold_reason = ?10 AND (?11 OR expires_at_ms <= ?4
+                         OR (?3 AND EXISTS(
                              SELECT 1 FROM db_jekt_held AS later
                               WHERE later.target_uid = h.target_uid AND later.source_agent = h.source_agent
-                                AND later.hold_reason != ?10 AND later.read_at_ms = 0 AND later.sent_at_ms >= h.sent_at_ms)))
-                         OR expires_at_ms <= ?4)))
+                                AND later.hold_reason != ?10 AND later.read_at_ms = 0 AND later.sent_at_ms >= h.sent_at_ms)))))
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
@@ -916,12 +917,12 @@ mod idle_tests {
     }
 
     #[test]
-    fn a_digest_row_goes_only_when_the_digest_is_open_and_the_agent_is_warm() {
+    fn a_digest_row_goes_when_the_digest_is_open_even_if_the_session_has_gone_cold() {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&digest("d1", "qa", 100)).unwrap();
         s.jekt_held_insert(&digest("d2", "ops", 200)).unwrap();
         assert!(open_to(&s, true, false, 1_000).is_empty());
-        assert!(open_to(&s, false, true, 1_000).is_empty(), "a session gone cold keeps them, as an idle hold");
+        assert_eq!(open_to(&s, false, true, 1_000), ["d1", "d2"], "due: its senders were told when it goes");
         assert_eq!(open_to(&s, true, true, 1_000), ["d1", "d2"], "oldest first");
         assert_eq!(open_to(&s, false, false, HELD_TTL_MS + 200), ["d1", "d2"], "waited out its 24 h: delivered anyway");
         assert_eq!(s.jekt_held_digest_waiting("uid-y").unwrap(), Some((2, 100)));

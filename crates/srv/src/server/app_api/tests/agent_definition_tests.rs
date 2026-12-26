@@ -62,6 +62,7 @@ async fn an_update_switches_an_agents_message_digest_on_and_off() {
     let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": true })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["changed"], json!(["message_digest"]));
+    assert!(body["note"].as_str().unwrap().contains("applies at once"), "{body}");
     assert!(enabled());
     let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": false })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
