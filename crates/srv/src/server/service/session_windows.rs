@@ -398,6 +398,7 @@ pub(crate) fn save_on_last_close(
     ws_id: &str,
     name: Option<&str>,
     appearance: &serde_json::Map<String, Value>,
+    parked: &[String],
 ) {
     let kept = super::session_restore::load_last_session_snapshot(store)
         .is_some_and(|r| is_recent_quit_record(&r, agentmux_common::time::now_ms()));
@@ -422,6 +423,10 @@ pub(crate) fn save_on_last_close(
         snapshot["saved_at_ms"] = json!(agentmux_common::time::now_ms());
         // The close keeps the workspace: the restore reopens it as it was.
         snapshot["workspaceid"] = json!(ws_id);
+        // Agents about to be parked because AgentMux stays running: the restore puts them back in their tabs.
+        if !parked.is_empty() {
+            snapshot["parked"] = json!(parked);
+        }
         super::session_restore::save_last_session_snapshot(store, snapshot.clone());
         // The open workspace keeps it too (`user_workspace`), whole: the saver
         // makes no save with no window open.

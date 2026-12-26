@@ -13,6 +13,7 @@ pub mod kind;
 pub mod mentions;
 pub mod process;
 pub mod prompt;
+pub mod save_as;
 pub mod store;
 
 use std::collections::HashMap;
@@ -440,7 +441,12 @@ impl Service {
     /// ([`Self::ensure_derived`]). For a file whose sender is not proven.
     pub async fn store_undecoded(self: &Arc<Self>, tmp: PathBuf, id: String, name: String) -> Result<(), process::ProcessError> {
         let svc = Arc::clone(self);
-        blocking(move || svc.store.place_undecoded(&tmp, &id, &name)).await
+        blocking(move || {
+            // Not while a failed job is deciding whether to discard these bytes.
+            let _no_discard = svc.inflight.lock().unwrap();
+            svc.store.place_undecoded(&tmp, &id, &name)
+        })
+        .await
     }
 
     /// The size of the stored original of `id`, from the file system alone.

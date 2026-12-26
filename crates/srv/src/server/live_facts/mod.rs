@@ -325,11 +325,12 @@ fn block_of(ctx: &Ctx, a: &Agent) -> Option<Block> {
     a.block_id.and_then(|b| ctx.state.mstore.get::<Block>(b).ok().flatten())
 }
 
-/// The model a pane's meta says was asked for, for an agent of `provider`. The DeepSeek Harness has no model picker the pane's
-/// choice reaches: the "sonnet" its pane remembers is a placeholder, not what it runs, so it is not offered as the model asked
-/// for (the harness says its own, which is what `Agents list` then shows).
+/// The model a pane's meta says was asked for, for an agent of `provider`. A pane stores Claude's alias when nothing picked
+/// a model, and only Claude Code is given one, so for another harness an alias names nothing it runs. The DeepSeek Harness
+/// has no model picker the pane's choice reaches at all. Such a harness says its own model, or none is shown.
 fn asked_by_pane<'a>(provider: &str, meta_model: Option<&'a str>) -> Option<&'a str> {
-    meta_model.filter(|_| provider != "dsh")
+    let claude = provider.is_empty() || crate::backend::providers::resolve_provider_alias(provider) == "claude";
+    meta_model.filter(|m| provider != "dsh" && (claude || !matches!(*m, "sonnet" | "opus" | "haiku")))
 }
 
 /// The model and effort: the one group every row carries (short, as `model_label` and `model_source`).
@@ -346,7 +347,9 @@ pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let meta = block.map(|b| &b.meta);
     let meta_runtime = meta.and_then(|m| m.get("agent:runtime"));
     let meta_model = meta_runtime.and_then(|r| r.get("model")).and_then(Value::as_str).or_else(|| meta.and_then(|m| m.get("agent:model")).and_then(Value::as_str));
-    let meta_model = asked_by_pane(a.provider, meta_model);
+    // What the pane runs, which a bundle can set apart from the definition's own provider.
+    let pane_provider = meta.and_then(|m| m.get("agentProvider")).and_then(Value::as_str).filter(|p| !p.is_empty());
+    let meta_model = asked_by_pane(pane_provider.unwrap_or(a.provider), meta_model);
     let definition_model = def.and_then(|d| {
         let argv: Vec<String> = d.provider_flags.split_whitespace().map(str::to_string).collect();
         spawn_runtime_from_args(&argv).model
@@ -420,6 +423,11 @@ fn account_of(ctx: &Ctx, block: Option<&Block>) -> Option<(AccountFacts, Option<
         label: safe_label(acct),
     };
     Some((facts, Some(AccountUsage::of(&acct.provider, id, ctx.now_ms))))
+}
+
+/// The account `block`'s run launched on, for a reader that asks for no other fact.
+pub fn account_facts(ctx: &Ctx, block: &Block) -> Option<AccountFacts> {
+    account_of(ctx, Some(block)).map(|(account, _)| account)
 }
 
 /// The account's name for a reader of the fleet: its display name or its name, never an email (a name can be one, and the

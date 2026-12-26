@@ -23,6 +23,7 @@ import { t } from "@/app/i18n/i18n";
 import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
+import { refusesNothing } from "../spend-stopped";
 
 /** The block meta key a dismissal is written under: `{kind, at}`, so it holds in every window. */
 export const UNAVAILABLE_DISMISSED_META_KEY = "agent:unavailable_dismissed";
@@ -116,7 +117,7 @@ export interface UnavailableFacts {
     /** The in-app sign-in can add an account for this provider. */
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
-    spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string } | null;
+    spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string; routeId?: string } | null;
     /** The model API: down, degraded, or the CLI is retrying. */
     api: { offline: boolean; degraded: boolean; retrying: boolean };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
@@ -293,6 +294,15 @@ export function codeLineOf(
 
 const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
+/** A "not signed in" record: from before any turn, or for want of a sign-in to use. No provider refused anything. */
+function nothingRefused(failure: { turnAttempted?: boolean; title?: string }): boolean {
+    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE;
+}
+
+function notStarted(f: UnavailableFacts): boolean {
+    return f.verdict === "active" && f.failure?.code === "auth" && nothingRefused(f.failure);
+}
+
 function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
 }
@@ -317,7 +327,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "signed_out":
             return {
-                sentence: t("unavailable.sentence.signedOut", { provider }),
+                sentence: t(notStarted(f) ? "unavailable.sentence.notSignedIn" : "unavailable.sentence.signedOut", { provider }),
                 suffix: containerSuffix(f),
             };
         case "route_credits":
@@ -354,9 +364,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             if (spend.scope === "route") {
                 return { sentence: t("unavailable.sentence.spendCapRoute", { route: spend.route ?? t("unavailable.sentence.thisRoute") }) };
             }
-            return {
-                sentence: t("unavailable.sentence.spendCap", { spent: money(spend.spent), cap: money(spend.cap) }),
-            };
+            const key = refusesNothing(spend.routeId) ? "unavailable.sentence.spendCapUnrefused" : "unavailable.sentence.spendCap";
+            return { sentence: t(key, { spent: money(spend.spent), cap: money(spend.cap) }) };
         }
         case "api_offline":
             return {
@@ -424,6 +433,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
         };
     }
     const signedOut = kind === "signed_out";
+    const signedOutDetail = notStarted(f) ? "unavailable.detail.notSignedIn" : "unavailable.detail.signedOut";
     return {
         tone: signedOut ? "error" : "warning",
         sigil: "🔑",
@@ -435,7 +445,7 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             "details",
             "dismiss",
         ],
-        detail: t(signedOut ? "unavailable.detail.signedOut" : "unavailable.detail.signInExpired", { provider: f.provider }),
+        detail: t(signedOut ? signedOutDetail : "unavailable.detail.signInExpired", { provider: f.provider }),
         codeLine: codeLineOf(failure),
         dismissible: true,
         dismissKey: `${kind}:${failure?.at ?? ""}`,
@@ -563,7 +573,9 @@ function describeSpend(f: UnavailableFacts): DescribedState {
         sigil: "💳",
         title: t(agentScope ? "unavailable.title.spendCap" : "unavailable.title.spendCapRoute"),
         primary: agentScope ? "raise_cap" : "open_settings",
-        secondaries: [...(agentScope ? (["reset_spend"] as UnavailableActionId[]) : []), "details", "dismiss"],
+        // A day read from a harness's logs can't be zeroed (srv turns a reset down), so it is not offered. Nor are Details: the
+        // figures are in the sentence, and a spend card has nothing else to show.
+        secondaries: [...(agentScope && !refusesNothing(spend.routeId) ? (["reset_spend"] as UnavailableActionId[]) : []), "dismiss"],
         dismissible: true,
         dismissKey: `spend_cap:${spend.scope}:${spend.cap}:${spend.at}`,
     };
@@ -681,12 +693,12 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     // 2. The person stopped it.
     if (runtime?.desired === "stopped") return describe("stopped", f);
 
-    // 3–5. The account: no account, expired, or refused. The pre-launch "not signed in" record (no turn was
-    // attempted) is "no account yet"; a real turn's 401 is a refused sign-in.
+    // 3–5. The account: no account, expired, or refused. A "not signed in" record (no turn was attempted, or srv found
+    // no sign-in to use) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE) return describe("no_account", f);
+        if (nothingRefused(failure) && !f.account?.linked) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {

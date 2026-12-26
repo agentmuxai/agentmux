@@ -40,3 +40,9 @@ export function restoresLastWindow(opts: {
     const open = opts.otherLiveWindows ?? opts.windowIds?.length ?? 0;
     return !opts.reattached && !opts.workspaceId && !opts.view && open === 0;
 }
+
+/** The host's open windows that count as one beside `own`: not a floating pane, which stays open after the
+ *  window it was torn from has closed. */
+export function otherMainWindows<T extends { label: string }>(windows: T[], own: string): T[] {
+    return windows.filter((w) => w.label !== own && !w.label.startsWith("floating-"));
+}

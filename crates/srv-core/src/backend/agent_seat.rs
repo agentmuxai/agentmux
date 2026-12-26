@@ -62,9 +62,9 @@ pub fn is_remote_lead(lead: &str) -> bool {
     lead.contains('@')
 }
 
-/// Whether a seat names its agent this computer's steward: in its qualifier or the line about what it owns.
-/// There is no steward role; the steward is who the machine's own notes go to (a low disk, a flag of the record).
-pub fn is_steward(seat: &AgentSeat) -> bool {
+/// Whether a seat names its agent this computer's steward in words: in its qualifier or the line about what it owns. It
+/// counts only while no agent holds the duty ([`is_steward`]).
+pub fn seat_says_steward(seat: &AgentSeat) -> bool {
     [seat.qualifier.as_deref(), seat.area.as_deref()].into_iter().flatten().any(|t| t.to_ascii_lowercase().contains("steward"))
 }
 
@@ -237,12 +237,46 @@ fn holder_of(mstore: &Store, defs: &[AgentDefinition], role: &str) -> Option<Str
         .map(|d| d.id.clone())
 }
 
+/// The uid of the agent that holds this computer's steward duty, if any. There is no steward role: the duty is held beside a
+/// role, and the steward is who the machine's own notes go to (a low disk, a flag of the record).
+pub fn steward_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    defs.iter()
+        .filter(|d| d.is_seeded == 0)
+        .find(|d| mstore.agent_steward_get(&d.id))
+        .map(|d| d.id.clone())
+}
+
+/// Whether the agent `id`, whose seat is `seat`, is this computer's steward: the one holding the duty (`holder`, from
+/// [`steward_holder`]); while nobody holds it, one whose seat says so ([`seat_says_steward`]).
+pub fn is_steward(holder: Option<&str>, id: &str, seat: &AgentSeat) -> bool {
+    match holder {
+        Some(holder) => holder == id,
+        None => seat_says_steward(seat),
+    }
+}
+
 /// The role of a leader.
 pub const LEADER_ROLE: &str = "leader";
 
 /// Whether `role` may change any agent's seat and retire any agent: a leader, the foreman or the super agent.
 pub fn leads_the_roster(role: &str) -> bool {
     [LEADER_ROLE, FOREMAN_ROLE, SUPER_ROLE].contains(&role)
+}
+
+/// Whether the agent `uid` (`None`: an agent on another machine) may give an agent whose role is `current` the role
+/// `new_role`. A leader's role and the foreman's are given only by the super agent or this computer's foreman, and by
+/// the person in their own window. A role already held, or a lower one, is not checked here.
+pub fn may_give_rank(mstore: &Store, defs: &[AgentDefinition], uid: Option<&str>, current: Option<&str>, new_role: &str) -> Result<(), String> {
+    let (raises, what) = match new_role {
+        FOREMAN_ROLE => (current != Some(FOREMAN_ROLE), "the foreman"),
+        LEADER_ROLE => (!matches!(current, Some(LEADER_ROLE | FOREMAN_ROLE)), "a leader"),
+        _ => (false, ""),
+    };
+    let ranks = || uid.is_some() && (super_holder(mstore, defs).as_deref() == uid || foreman_holder(mstore, defs).as_deref() == uid);
+    if !raises || ranks() {
+        return Ok(());
+    }
+    Err(format!("only the person, the super agent or the foreman makes an agent {what}: ask one of them"))
 }
 
 /// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
@@ -313,7 +347,8 @@ pub enum SeatCaller<'a> {
 
 /// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
 ///
-/// - An agent may set its own seat, but not give itself the leader or the foreman role.
+/// - An agent may set its own seat.
+/// - Only the super agent or the foreman makes an agent, itself included, a leader or the foreman ([`may_give_rank`]).
 /// - Another agent's seat is changed only by its current lead, by a leader, the foreman or the super agent. (A person's own window sets
 ///   seats through `agent.setSeat`, which does not come here.)
 /// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
@@ -347,15 +382,11 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
     if holder.as_deref() == Some(target_id) && !itself {
         return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
     }
+    if let Some(new_role) = new_role {
+        let current = effective_seat_by_id(mstore, target_id).map(|s| s.role);
+        may_give_rank(mstore, defs, caller_uid, current.as_deref(), new_role)?;
+    }
     if itself {
-        let was = mstore.agent_seat_get(target_id).map(|s| s.role);
-        let had = |r: &str| was.as_deref() == Some(r);
-        if new_role == Some(LEADER_ROLE) && !had(LEADER_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
-            return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
-        }
-        if new_role == Some(FOREMAN_ROLE) && !had(FOREMAN_ROLE) && !is_holder {
-            return Err("an agent does not make itself the foreman: ask a leader, the super agent or the person".to_string());
-        }
         return Ok(());
     }
     // Only the primary lead changes a seat: a further lead assigns work and nothing more.
@@ -390,6 +421,8 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
         lead: seat.lead.as_ref().map(lead_of),
         also_leads: (!seat.also_leads.is_empty()).then(|| seat.also_leads.iter().map(lead_of).collect()),
         area: seat.area.clone(),
+        // Not part of the seat: [`summary_in`] reads it from the record.
+        steward: None,
     }
 }
 
@@ -399,7 +432,9 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
 pub fn summary_in(mstore: &Store, defs: &[AgentDefinition], def_id: &str) -> Option<SeatSummary> {
     let def = defs.iter().find(|d| d.id == def_id)?;
     let seat = effective_seat(mstore, def)?;
-    Some(summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone())))
+    let mut summary = summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone()));
+    summary.steward = mstore.agent_steward_get(def_id).then_some(true);
+    Some(summary)
 }
 
 /// [`summary_in`] by uid, for a reader that has no definition list. The
@@ -488,6 +523,7 @@ pub fn sanitize_peer_summary(value: &serde_json::Value, max_name_chars: usize) -
             })
             .filter(|list| !list.is_empty()),
         area: cut(summary.area.as_deref(), MAX_AREA_CHARS),
+        steward: summary.steward.filter(|held| *held),
     })
 }
 

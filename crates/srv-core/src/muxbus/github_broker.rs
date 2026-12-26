@@ -527,6 +527,12 @@ pub async fn caller(mstore: &std::sync::Arc<crate::backend::storage::store::Stor
     let bearer = crate::muxbus::cloud_subscriber::load_valid_token(mstore, &scheduler)
         .await
         .ok_or_else(|| BrokerError::NotSignedIn(NO_VALID_SIGN_IN.to_string()))?;
+    let (instance_id, seed) = install_identity(mstore)?;
+    Ok(Caller { base: crate::muxbus::relay::rest_base_url().trim_end_matches('/').to_string(), bearer, instance_id, seed })
+}
+
+/// This install's id and the seed of its instance key. For a caller that holds the account's sign-in itself.
+pub fn install_identity(mstore: &std::sync::Arc<crate::backend::storage::store::Store>) -> Result<(String, [u8; 32]), BrokerError> {
     // The install's identity is attached to the channel's own store, and installed process-wide;
     // `mstore` is often the shared account store, which doesn't carry it.
     let wan = mstore
@@ -536,12 +542,7 @@ pub async fn caller(mstore: &std::sync::Arc<crate::backend::storage::store::Stor
     let instance = wan
         .instance_ensure(&crate::backend::reactive::registry::local_host_label())
         .map_err(|e| BrokerError::NotSignedIn(format!("this install's key can't be read: {e}")))?;
-    Ok(Caller {
-        base: crate::muxbus::relay::rest_base_url().trim_end_matches('/').to_string(),
-        bearer,
-        instance_id: instance.instance_id,
-        seed: instance.private_key,
-    })
+    Ok((instance.instance_id, instance.private_key))
 }
 
 #[cfg(test)]

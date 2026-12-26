@@ -959,21 +959,19 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
 
     #[cfg(target_os = "windows")]
     {
-        // Convert forward slashes (from JS normalisation) back to backslashes.
-        let native = file_path.replace('/', "\\");
+        let native = explorer_path(file_path)?;
         let is_dir = std::path::Path::new(&native).is_dir();
-        let arg = if is_dir {
+        use std::os::windows::process::CommandExt;
+        let mut explorer = std::process::Command::new("explorer.exe");
+        if is_dir {
             // Open the directory itself.
-            native.clone()
+            explorer.arg(&native);
         } else {
-            // /select,<path> must be a single argument — the comma delimits the
-            // switch from the path. Reveals the file in its parent directory.
-            format!("/select,{}", native)
-        };
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(arg)
-            .spawn()
-            .map_err(|e| format!("Failed to open in Explorer: {}", e))?;
+            // Reveals the file in its parent directory. Raw: quoting the whole argument (what `arg` does for a path
+            // with a space) makes Explorer open its default folder instead.
+            explorer.raw_arg(select_argument(&native));
+        }
+        let _ = explorer.spawn().map_err(|e| format!("Failed to open in Explorer: {}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -1007,6 +1005,23 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
     Ok(serde_json::Value::Null)
 }
 
+/// The path as Explorer is given it, with the forward slashes of the page's form turned back. One holding a `"` is
+/// refused: no Windows path does, and in the raw `/select` argument it would end the quoted path and hand Explorer the
+/// rest as more arguments.
+#[cfg(any(windows, test))]
+fn explorer_path(path: &str) -> Result<String, String> {
+    if path.contains('"') {
+        return Err("a file path can't hold a quote".to_string());
+    }
+    Ok(path.replace('/', "\\"))
+}
+
+/// Explorer's `/select,"<path>"`: only the path is quoted, and a Windows path holds no quote ([`explorer_path`]).
+#[cfg(any(windows, test))]
+fn select_argument(path: &str) -> String {
+    format!("/select,\"{path}\"")
+}
+
 /// Hold for the lifetime of a native file dialog: on Windows it steps
 /// "Always on top" floaters down so the (unowned) dialog can't end up behind
 /// one (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §3.1). No-op elsewhere.
@@ -1033,9 +1048,17 @@ pub(super) struct NoDialogGuard;
 /// responds — wrapped in `spawn_blocking` so it doesn't stall a shared
 /// Tokio worker, matching `get_window_position`'s precedent in `ipc.rs`.
 pub async fn show_open_file_dialog(
-    _args: &serde_json::Value,
+    args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let path = super::file_dialog::ask(DialogSpec::new(Kind::Open, ""), "show_open_file_dialog").await?;
+    // `folder: true` chooses a folder instead of a file; `title` says what it is for.
+    let folder = args.get("folder").and_then(|v| v.as_bool()) == Some(true);
+    let kind = if folder { Kind::Folder } else { Kind::Open };
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let path =
+        super::file_dialog::ask(DialogSpec::new(kind, title), "show_open_file_dialog").await?;
     Ok(match path {
         Some(p) => serde_json::json!(p.to_string_lossy()),
         None => serde_json::Value::Null,
@@ -1059,6 +1082,44 @@ pub async fn show_open_bundle_dialog(
         Some(p) => serde_json::json!(p.to_string_lossy()),
         None => serde_json::Value::Null,
     })
+}
+
+/// The two save dialogs: a file the page holds, and a layout or workspace.
+pub async fn show_save_dialog(cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if cmd == "show_save_file_dialog" {
+        show_save_file_dialog(args).await
+    } else {
+        show_save_layout_dialog(args).await
+    }
+}
+
+/// Save dialog for a file the page holds (a conversation's export, a Chat attachment): AgentMux's own windows
+/// have no download handler, so the page asks here and srv writes the file. Returns the chosen absolute path, or
+/// `null` on cancel. Writes nothing itself.
+pub async fn show_save_file_dialog(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let name = save_file_name(args.get("defaultName").and_then(|v| v.as_str()).unwrap_or(""));
+    let spec = DialogSpec::new(Kind::Save, "Save file").file_name(name);
+    let path = super::file_dialog::ask(spec, "show_save_file_dialog").await?;
+    Ok(match path {
+        Some(p) => serde_json::json!(p.to_string_lossy()),
+        None => serde_json::Value::Null,
+    })
+}
+
+/// A suggested file name: path separators and characters Windows rejects become `-`, a leading dot stays,
+/// trailing dots and spaces go; empty becomes `file`.
+fn save_file_name(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '-' } else { c })
+        .collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe.is_empty() {
+        "file".to_string()
+    } else {
+        safe.to_string()
+    }
 }
 
 /// The extension every layout file carries
@@ -1202,6 +1263,15 @@ mod layout_dialog_tests {
     use std::path::PathBuf;
 
     #[test]
+    fn a_suggested_file_name_is_safe_and_keeps_its_extension() {
+        assert_eq!(save_file_name("page.html"), "page.html");
+        assert_eq!(save_file_name(".env"), ".env");
+        assert_eq!(save_file_name("../a\\b:c.txt"), "..-a-b-c.txt");
+        assert_eq!(save_file_name(".."), "file");
+        assert_eq!(save_file_name("  "), "file");
+    }
+
+    #[test]
     fn names_become_safe_file_stems() {
         assert_eq!(layout_file_stem("Review setup"), "Review setup");
         assert_eq!(layout_file_stem("a/b\\c:d*e?f\"g<h>i|j"), "a-b-c-d-e-f-g-h-i-j");
@@ -1306,5 +1376,21 @@ mod file_manager_tests {
         );
         assert_eq!(link_for_log("https://docs.agentmux.ai/a/b"), "https://docs.agentmux.ai");
         assert_eq!(link_for_log("https://x.test/?only=query"), "https://x.test");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{explorer_path, select_argument};
+
+    #[test]
+    fn a_path_holding_a_quote_never_reaches_explorer() {
+        assert!(explorer_path(r#"C:\a" /root,C:\"#).is_err());
+        assert_eq!(explorer_path("C:/a b/c.pdf").unwrap(), r"C:\a b\c.pdf");
+    }
+
+    #[test]
+    fn explorer_is_given_the_path_quoted_and_the_switch_not() {
+        assert_eq!(select_argument(r"C:\a b\c d.pdf"), r#"/select,"C:\a b\c d.pdf""#);
     }
 }

@@ -121,6 +121,22 @@ describe("the Vault pane", () => {
         vi.unstubAllGlobals();
     });
 
+    it("opens an entry's details in the pane they are asked in, with a second pane listing the same entry", async () => {
+        renderVault();
+        renderVault();
+        await waitFor(() => expect(screen.getAllByRole("button", { name: "Details of Alex" })).toHaveLength(2));
+        const [first, second] = screen.getAllByRole("button", { name: "Details of Alex" });
+        const open = () => [first, second].map((b) => b.getAttribute("aria-expanded"));
+
+        fireEvent.click(first);
+        expect(open()).toEqual(["true", "false"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+
+        fireEvent.click(second);
+        expect(open()).toEqual(["false", "true"]);
+        expect(document.querySelectorAll(".vault-details")).toHaveLength(1);
+    });
+
     it("lists an entry by label and last characters, and marks itself hidden from agents", async () => {
         const { container } = renderVault();
         await screen.findByText("Alex");
@@ -525,6 +541,14 @@ describe("the Vault pane", () => {
         fireEvent.click(within(note).getByRole("button", { name: "Got it" }));
         expect(blockMeta()["vault:prompts-read"]).toBe(true);
         await waitFor(() => expect(screen.queryByRole("note", { name: "What the Vault may ask you" })).toBeNull());
+    });
+
+    it("puts a waiting request above the intro on what the Vault may ask", async () => {
+        requests = [{ id: "req-1", agent: "Agent1", kind: "api-key", label: "Stripe test key", why: "", requested_ms: Date.now(), block_id: "pane-1", pane: "pane-1", vault: "" }];
+        renderVault();
+        const asked = await screen.findByText("Stripe test key");
+        const note = screen.getByRole("note", { name: "What the Vault may ask you" });
+        expect(asked.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("warns on macOS before the first save, which creates the key", async () => {

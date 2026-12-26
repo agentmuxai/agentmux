@@ -165,19 +165,34 @@ describe("resolveUnavailable: precedence", () => {
                 facts({ failure: auth, verdict: "active", account: { linked: true, label: "Work", status: "valid" } })
             )?.kind
         ).toBe("signed_out");
-        // The pre-launch "not signed in" record (no turn attempted) is "no account yet".
-        const synthetic = resolveUnavailable(
+        // The pre-launch "not signed in" record (no turn attempted) is "no account yet" when none is linked.
+        const notStarted = { code: "auth" as const, turnAttempted: false, at: NOW };
+        const none = resolveUnavailable(facts({ failure: notStarted, verdict: "active", account: { linked: false } }));
+        expect(none?.kind).toBe("no_account");
+    });
+
+    it("never says no account is linked while one is (a pane that has not started a turn)", () => {
+        const d = resolveUnavailable(
             facts({
                 failure: { code: "auth", turnAttempted: false, at: NOW },
                 verdict: "active",
                 account: { linked: true, label: "Work", status: "valid" },
             })
-        );
-        expect(synthetic?.kind).toBe("no_account");
+        )!;
+        expect(d.kind).toBe("signed_out");
+        // No provider refused anything yet, so the row does not say one did.
+        expect(d.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(d.detail).not.toContain("refused");
     });
 
     it("an agent with no sign-in to use is not told one was refused", () => {
-        expect(resolveUnavailable(facts({ failure: { code: "auth", title: "Not signed in", turnAttempted: true, at: NOW }, verdict: "active" }))?.kind).toBe("no_account");
+        const failure = { code: "auth" as const, title: "Not signed in", turnAttempted: true, at: NOW };
+        const unlinked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }));
+        expect(unlinked?.kind).toBe("no_account");
+        const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(linked.kind).toBe("signed_out");
+        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).not.toContain("refused");
     });
 
     it("srv's signed_out with no failure record still answers", () => {
@@ -560,5 +575,32 @@ describe("layoutZoom", () => {
     it("falls back to the published pane zoom when no element reports one", () => {
         expect(layoutZoom([], 2)).toBe(2);
         expect(layoutZoom([undefined, Number.NaN, 0, -1], 1.25)).toBe(1.25);
+    });
+});
+
+describe("a spend cap on a harness whose requests nothing can refuse", () => {
+    const stopped = (routeId: string) =>
+        resolveUnavailable(facts({ spend: { at: NOW, scope: "agent", spent: 3.6, cap: 2, routeId } }))!;
+
+    it("says what does happen on the DeepSeek Harness, and offers no reset the server would turn down", () => {
+        const d = stopped("dsh");
+        expect(d.sentence).toContain("$3.60 of its $2");
+        expect(d.sentence).toContain("can't refuse the DeepSeek Harness's requests");
+        expect(d.sentence).toContain("still runs and spends");
+        expect(d.sentence).not.toContain("are refused");
+        expect(d.primary).toBe("raise_cap");
+        expect(d.secondaries).not.toContain("reset_spend");
+    });
+
+    it("offers no Details on a spend card, which has nothing to put there", () => {
+        for (const routeId of ["dsh", "openrouter"]) expect(stopped(routeId).secondaries).not.toContain("details");
+        const route = resolveUnavailable(facts({ spend: { at: NOW, scope: "route", spent: 100, cap: 100, route: "OpenRouter" } }))!;
+        expect(route.secondaries).toEqual(["dismiss"]);
+    });
+
+    it("leaves a route through the gateway as it is: its requests are refused, and the day can be reset", () => {
+        const d = stopped("openrouter");
+        expect(d.sentence).toContain("its requests are refused");
+        expect(d.secondaries).toContain("reset_spend");
     });
 });

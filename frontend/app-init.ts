@@ -92,7 +92,7 @@ import { installFocusFollowsSelection } from "@/app/store/focusManager";
 import { installPaneHistory } from "@/app/store/pane-history";
 import { installSideButtons } from "@/app/store/side-buttons";
 import { reopenRestoredWindows } from "@/app/init/restored-windows";
-import { restoresLastWindow } from "@/app/init/last-window";
+import { otherMainWindows, restoresLastWindow } from "@/app/init/last-window";
 import { installWorkspaceFlushOnBlur, surfaceWorkspaceRestoreNotice } from "@/app/store/user-workspace";
 
 // How a window reads the Kanban's boards, for the surfaces below the views that ask for it (store/held-tasks.ts).
@@ -421,7 +421,7 @@ async function initHostNewWindow(seedView?: string | null, seedMeta?: Record<str
         // yet, as a second tray click makes) doesn't count: srv lets exactly
         // one opener restore (#5363).
         const others = await withTimeout(getApi().listWindowInstances(), RPC_TIMEOUT, "listWindowInstances")
-            .then((ws) => ws.filter((w) => w.label !== currentWindowLabel()))
+            .then((ws) => otherMainWindows(ws, currentWindowLabel()))
             .catch(() => null);
         const otherLiveWindows = others ? others.filter((w) => !!w.windowId).length : null;
         // Another window still opening beside this one (a double click on the
@@ -564,6 +564,14 @@ function installEarlyListeners(): void {
     listenForRefusedLinks();
 }
 
+/** Closes of this window that start outside its page. */
+function installCloseRequests(): void {
+    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
+    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    // And another window about to close this one, so that what its panes hold is not lost.
+    void import("@/app/window/held-before-close").then(({ answerCloses }) => answerCloses(currentWindowLabel()));
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -656,8 +664,7 @@ async function initAppInner() {
         void showReloadCover();
         installRecycleRequests();
     });
-    // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
-    void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
+    installCloseRequests();
 
     // Use Promise.race to add a timeout fallback for fonts.ready
 
@@ -1090,7 +1097,9 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/view/editor/editor-unsaved-reveal").then(({ keepUnsavedFromAgents }) => keepUnsavedFromAgents(() => atoms.activeTabId()));
     void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
+    void import("@/app/view/editor/editor-quit-held").then(({ watchQuitHeld }) => watchQuitHeld(label));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {

@@ -159,11 +159,11 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
             &Some(mstore.clone()),
             &block_id,
         );
-        crate::backend::blockcontroller::shell::handle_append_block_file(
+        // As a note: the agent may be running elsewhere (one reason to refuse), with a reply still streaming.
+        crate::backend::transcript::append::append_note_line(
             &broker,
             &block_id,
-            crate::backend::blockcontroller::subprocess::SUBPROCESS_OUTPUT_SUBJECT,
-            format!("{error_frame}\n").as_bytes(),
+            &error_frame,
             Some(&filestore_gate),
             global_zone.as_deref(),
         );
@@ -343,6 +343,10 @@ pub(crate) fn rehome_for_container(
         item.path = std::path::PathBuf::from(container_path);
         item.note = item.note.map(|note| rehome_text_companion(&note, &workdir, &container_root));
         rehomed.push(item);
+    }
+    // The copies are for the agent to read, never part of the project.
+    if !rehomed.is_empty() {
+        crate::backend::git_exclude::keep_out_of_git(std::path::Path::new(host_cwd), &[CONTAINER_ATTACHMENTS_SUBDIR]);
     }
     (rehomed, missing)
 }

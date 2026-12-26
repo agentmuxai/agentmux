@@ -48,16 +48,20 @@ const OWN_FOLDER_PREFIX: &str = "agentmux-test-";
 /// AgentMux that runs there holds its locks and changes its files, and a test would write into the person's settings, notes and
 /// logins. Each test program calls it before its tests start (`own_folder_test_init.rs`). A folder named from outside stays. All of
 /// it is removed when the program ends.
-///
-/// Windows reads the home from the account, not from a variable, so there only the AgentMux folder is a test's own.
 pub fn use_an_own_agentmux_folder() {
+    // A test of the person's real keychain is run by hand, and macOS finds the keychain through the home.
+    let own_home = !crate::identity::secret_store::stand_in::real_is_asked_for();
+    if !own_home {
+        name_the_home(dirs::home_dir());
+    }
     // A copy of a test program that a test starts keeps its parent's, which goes with the parent: the copy may be killed.
     let parents = std::env::var_os("AGENTMUX_DATA_HOME").is_some_and(|f| std::path::Path::new(&f).file_name().is_some_and(|n| n.to_string_lossy().starts_with(OWN_FOLDER_PREFIX)));
     if parents {
+        if own_home {
+            name_the_home(std::env::var_os("HOME").map(std::path::PathBuf::from));
+        }
         return;
     }
-    // A test of the person's real keychain is run by hand, and macOS finds the keychain through the home.
-    let own_home = cfg!(unix) && !crate::identity::secret_store::stand_in::real_is_asked_for();
     let named = |var: &str| std::env::var_os(var).is_some_and(|v| !v.is_empty());
     let own_root = !named("AGENTMUX_HOME_OVERRIDE") && !named("AGENTMUX_DATA_HOME");
     // What the AgentMux this runs in tells its agents: where it answers, its logs, and the account's folder.
@@ -86,6 +90,14 @@ pub fn use_an_own_agentmux_folder() {
     }
 }
 
+/// Where this test program's home is, for all that asks `agentmux_common::home`. Windows answers for the account, whatever a variable
+/// says.
+fn name_the_home(home: Option<std::path::PathBuf>) {
+    if let Some(home) = home {
+        agentmux_common::home::name_for_tests(&home).for_all_tests();
+    }
+}
+
 fn use_an_own_home(home: &std::path::Path) {
     // Rust's own tools keep their place in the real home, for a test that builds something.
     for (var, dir) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
@@ -95,8 +107,14 @@ fn use_an_own_home(home: &std::path::Path) {
         }
     }
     std::fs::create_dir_all(home).expect("a home for the tests");
-    // As the system names it: on macOS the temp folder is behind a link.
-    std::env::set_var("HOME", home.canonicalize().expect("the home just made"));
+    // As the system names it: on macOS the temp folder is behind a link, and on Windows it may be spelled in its short form.
+    let home = home.canonicalize().expect("the home just made");
+    let home = std::path::PathBuf::from(crate::backend::fs_ops::platform::display_path(&home));
+    std::env::set_var("HOME", &home);
+    if cfg!(windows) {
+        std::env::set_var("USERPROFILE", &home);
+    }
+    name_the_home(Some(home));
     for var in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
         std::env::remove_var(var);
     }
