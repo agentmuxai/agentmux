@@ -27,7 +27,7 @@ import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
 import { AcceptButton, DoneSection } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
-import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
+import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, releaseOf, requestedBy } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import type {
     KanbanActRequest,
@@ -346,8 +346,8 @@ function DrawerFacts(props: { m: DrawerState }): JSX.Element {
             <Show when={t().card.pr?.merged_at}>
                 {(at) => (
                     <span class="warden-manager-dim">
-                        {t().card.pr?.released_in
-                            ? tr("kanban.drawer.mergedReleased", { age: formatAge(Math.max(0, m.props.now - at())), release: t().card.pr?.released_in ?? "" })
+                        {releaseOf(t())
+                            ? tr("kanban.drawer.mergedReleased", { age: formatAge(Math.max(0, m.props.now - at())), release: releaseOf(t()) })
                             : tr("kanban.drawer.merged", { age: formatAge(Math.max(0, m.props.now - at())) })}
                     </span>
                 )}

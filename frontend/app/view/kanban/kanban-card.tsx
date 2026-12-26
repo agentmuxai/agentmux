@@ -30,6 +30,7 @@ import {
     requestedBy,
     stageWord,
     waitingOn,
+    releaseOf,
 } from "./kanban-columns";
 import { refOf } from "./kanban-boards";
 import { DonePills } from "./kanban-done";
@@ -401,7 +402,7 @@ function StatusPills({ s }: { s: CardState }) {
             <Show when={column() === "needs" || column() === "review"}>
                 <Pill title={tr("kanbanBoard.card.whatItIs")}>{stageWord(t())}</Pill>
             </Show>
-            <Show when={t().card.pr?.released_in}>
+            <Show when={releaseOf(t())}>
                 {(tag) => (
                     <Pill icon="box" tone="ok" title={tr("kanbanBoard.card.shipped")}>
                         {tag()}
