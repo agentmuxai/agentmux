@@ -146,7 +146,6 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const yOverlap = sr ? Math.min(nr.bottom, sr.bottom) - Math.max(nr.top, sr.top) : 0;
   const groupMin = parseFloat(getComputedStyle(grp).minWidth);
   result[tree.id] = {
-    supervisor: supR.width >= 14 && supR.left >= rr.left - 0.5 && supR.right <= rr.right + 0.5 && supR.bottom <= rr.bottom + 0.5 && sup.scrollWidth <= sup.clientWidth + 1,
     row: { scrollWidth: r.scrollWidth, clientWidth: r.clientWidth, height: +rr.height.toFixed(1) },
     groupW: +gr.width.toFixed(1),
     groupMin: isNaN(groupMin) ? 0 : +groupMin.toFixed(1),
@@ -181,7 +180,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     })(),
     seatVisible: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
     // The Supervisor button, whole enough to press and inside the row.
-    supervisor: (() => { const c = q('.swarm-supervisor-chip').getBoundingClientRect(); return c.width >= 14 && c.height > 0 && c.left >= rr.left - 0.5 && c.right <= rr.right + 0.5; })(),
+    supervisor: supR.width >= 14 && supR.left >= rr.left - 0.5 && supR.right <= rr.right + 0.5 && supR.bottom <= rr.bottom + 0.5 && sup.scrollWidth <= sup.clientWidth + 1,
     mode: (() => { const m = q('.swarm-supervisor-mode'); return !!m && getComputedStyle(m).display !== 'none'; })(),
     // What says the initiatives are there, and in what colour: the words, or the number in their place.
     aims: (() => { const el = [q('.swarm-supervisor-aims'), q('.swarm-supervisor-aims-count')].find((x) => x && getComputedStyle(x).display !== 'none'); return el ? { text: el.textContent, color: getComputedStyle(el).color } : null; })(),
@@ -197,7 +196,6 @@ const out = document.createElement('pre'); out.id = 'result'; out.textContent = 
 
 interface Measured {
     row: { scrollWidth: number; clientWidth: number; height: number };
-    supervisor: boolean;
     groupW: number;
     groupMin: number;
     labelW: number;
