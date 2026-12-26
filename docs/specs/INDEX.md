@@ -238,6 +238,7 @@ partial list.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23`](SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md) | Spec: AgentMux keeps conversation history in one lossless compact form | active | 2026-11-23 | replaces part of [`SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21`](SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md) |
+| [`SPEC_TRANSCRIPT_RECOVERY_JOURNAL_2026_11_19`](SPEC_TRANSCRIPT_RECOVERY_JOURNAL_2026_11_19.md) | Spec: getting a conversation back after the history store is damaged | proposed | 2026-11-19 |  |
 | [`SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23`](SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23.md) | SPEC: give disk space back after history compression | active | 2026-10-23 |  |
 | [`SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21`](SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md) | Spec: the shared transcript store gets smaller: compressed frames, and the streaming deltas cleaned out | active | 2026-10-21 | partly replaced by [`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23`](SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md) |
 | [`SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19`](SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19.md) | Spec: an agent's transcript is written once, to the agent's own zone | active | 2026-10-19 |  |
@@ -288,7 +289,9 @@ than none. Add the line when you touch one and know which area it belongs to.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
+| [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
 | [`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24`](SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md) | Spec: Supervisor initiatives | active | 2026-12-24 |  |
+| [`SPEC_PACK_FILE_2026_12_23`](SPEC_PACK_FILE_2026_12_23.md) | The pack file: read, check, sign and install | active | 2026-12-23 |  |
 | [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
 | [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |
 | [`SPEC_VAULT_KEY_RESET_2026_12_22`](SPEC_VAULT_KEY_RESET_2026_12_22.md) | SPEC: A person can reset a lost Vault key | active | 2026-12-22 |  |

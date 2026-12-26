@@ -37,6 +37,13 @@ use super::StoreError;
 mod matching;
 pub use matching::TaskMatch;
 
+#[cfg(test)]
+thread_local! {
+    /// Runs once inside the next list's read transaction, after its reads: a test's stand-in for another process
+    /// committing at that point.
+    static DURING_LIST_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The cards' and their history's tables are created and migrated by [`super::work_schema`]
 /// (versioned, ordered steps), with the rest of the Kanban's.
 
@@ -392,8 +399,10 @@ impl Store {
         since_ms: i64,
         limit: usize,
         now_ms: i64,
-    ) -> Result<(Vec<BoardTask>, i64), StoreError> {
+    ) -> Result<(Vec<BoardTask>, i64, i64), StoreError> {
         let conn = self.conn().lock().unwrap();
+        // These can write, so they come before the read transaction: one that has read and then writes is refused at
+        // once (SQLITE_BUSY_SNAPSHOT) when another process committed in between.
         number_unboarded(&conn)?;
         let mut stmt =
             conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
@@ -402,12 +411,17 @@ impl Store {
         for id in &missing {
             ensure_card(&conn, id, now_ms)?;
         }
+        // One read transaction gives the changed rows and the full-window count the same snapshot: a writer in
+        // another process committing between two autocommit SELECTs used to make the client think a row vanished
+        // and resync the whole board.
+        let tx = conn.unchecked_transaction()?;
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
                 AND (
                     q.updated_at >= ?4 OR c.updated_at >= ?4
-                    OR (q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (q.claimed_by != '' OR q.claimed_by_uid != ''))
+                    -- A claimed task's holder state (working/waiting/out of quota) rides in the answer's `agents`
+                    -- list and is re-linked on the client, so unchanged claimed rows are not resent on every delta.
                     OR EXISTS (
                         SELECT 1 FROM db_work_deps d JOIN db_work_queue p ON p.id = d.after_id
                          WHERE d.work_id = q.id AND p.updated_at >= ?4
@@ -425,7 +439,7 @@ impl Store {
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,
         );
-        let mut stmt = conn.prepare(&sql)?;
+        let mut stmt = tx.prepare(&sql)?;
         let rows = stmt.query_map(params![finished_since_ms, limit as i64, board_id.unwrap_or(""), since_ms], |r| {
             Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
         })?;
@@ -433,16 +447,26 @@ impl Store {
         for r in rows {
             out.push(r?);
         }
-        attach_boards(&conn, &mut out)?;
-        attach_after(&conn, &mut out)?;
-        super::work_prs::attach_prs(&conn, &mut out)?;
-        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
-        super::work_done::attach_done(&conn, &mut out)?;
-        super::work_media::attach_media(&conn, &mut out)?;
+        attach_boards(&tx, &mut out)?;
+        attach_after(&tx, &mut out)?;
+        super::work_prs::attach_prs(&tx, &mut out)?;
+        super::work_card_prs::attach_card_prs(&tx, &mut out)?;
+        super::work_done::attach_done(&tx, &mut out)?;
+        super::work_media::attach_media(&tx, &mut out)?;
+        let q: i64 = tx.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
+        let c: i64 = tx.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_cards", [], |r| r.get(0))?;
+        // The full-list count read under this same connection lock and snapshot as the changed rows: a task created
+        // or purged between two separate queries made the client think a row vanished and resync the whole board.
+        let total = super::work_board_counts::count_window(&tx, board_id, finished_since_ms, limit)?;
+        #[cfg(test)]
+        if let Some(commit_elsewhere) = DURING_LIST_READ.take() {
+            commit_elsewhere();
+        }
+        drop(stmt);
+        tx.commit()?;
+        // After the read transaction, for the reason above: this records how a cancelled or failed task ended.
         super::work_spend::attach_tokens(&conn, &mut out)?;
-        let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
-        let c: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_cards", [], |r| r.get(0))?;
-        Ok((out, q.max(c)))
+        Ok((out, q.max(c), total))
     }
 
     /// Finished tasks (done, cancelled, failed) last changed before the `(before_ms, before_id)` cursor (or before
@@ -511,24 +535,6 @@ impl Store {
         Ok((out, more))
     }
 
-    /// How many tasks the full list shows (the same rows and limit as `work_board_list_in`), for a delta's client to
-    /// notice a purged/deleted task and resync the board.
-    pub fn work_board_count_in(&self, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        let sql = format!(
-            "SELECT COUNT(*) FROM (
-                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-                 WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                   AND (?3 = '' OR c.board_id = ?3)
-                 LIMIT ?2
-             )",
-            done = work_state::DONE,
-            cancelled = work_state::CANCELLED,
-            failed = work_state::FAILED,
-        );
-        let n: i64 = conn.query_row(&sql, params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| r.get(0))?;
-        Ok(n)
-    }
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).
     pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {

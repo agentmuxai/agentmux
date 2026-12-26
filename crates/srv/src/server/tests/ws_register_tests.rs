@@ -58,6 +58,59 @@ async fn controller_resync_of_an_unknown_block_is_an_error() {
     assert_eq!(err, "controllerresync: block no-such-block not found");
 }
 
+/// An agent's pane as it is after a restart: a session to resume, and a CLI (a script `node` runs) that stays up. `None` without `node`.
+fn agent_pane(state: &AppState, desired: serde_json::Value) -> Option<(String, tempfile::TempDir)> {
+    let has_node = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("node").is_file() || d.join("node.exe").is_file()));
+    if !has_node {
+        eprintln!("ws_register_tests: `node` not on PATH, skipping");
+        return None;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let stub = dir.path().join("cli.js");
+    std::fs::write(&stub, r#"process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-1" }) + "\n"); setInterval(() => {}, 1000);"#).unwrap();
+    let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    let meta = serde_json::json!({
+        "view": "agent", "controller": "persistent", "agentProvider": "claude", "agent:sessionid": "sid-1",
+        "cmd": "node", "cmd:args": [stub.to_string_lossy()], "cmd:env": {}, "agent:desired": desired,
+    });
+    block.meta = serde_json::from_value(meta).unwrap();
+    state.mstore.insert(&mut block).unwrap();
+    Some((block.oid, dir))
+}
+
+/// The pane is shown (a window reload, a restart, an upgrade): what the window asks for when it mounts one.
+fn show_pane(state: &AppState, id: &str) -> String {
+    controller_resync(state, &RpcContext::default(), serde_json::json!({ "blockid": id, "tabid": "t", "forcerestart": false })).unwrap();
+    blockcontroller::get_block_controller_status(id).expect("a controller").shellprocstatus
+}
+
+fn desired(state: &AppState, id: &str) -> Option<String> {
+    crate::server::app_api::agent_attach::desired_of(&state.mstore.must_get::<Block>(id).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_a_stopped_agent_does_not_run_it_and_leaves_its_record() {
+    let state = test_state();
+    let Some((id, _dir)) = agent_pane(&state, serde_json::json!("stopped")) else { return };
+    for _ in 0..2 {
+        assert_eq!(show_pane(&state, &id), "done", "a controller and no process");
+        assert_eq!(desired(&state, &id).as_deref(), Some("stopped"), "its record is unchanged");
+    }
+    blockcontroller::delete_controller(&id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_that_was_running_resumes_it() {
+    let state = test_state();
+    for wanted in [serde_json::json!("running"), serde_json::Value::Null] {
+        let Some((id, _dir)) = agent_pane(&state, wanted.clone()) else { return };
+        assert_eq!(show_pane(&state, &id), "running", "{wanted}");
+        assert_eq!(desired(&state, &id).as_deref(), wanted.as_str(), "{wanted}: its record is unchanged");
+        blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
+        blockcontroller::delete_controller(&id);
+    }
+}
+
 fn decision(outcome: &str, scope: &str) -> CommandToolDecisionData {
     req(serde_json::json!({ "blockid": "no-such-block", "request_id": "tu-1", "outcome": outcome, "scope": scope }))
 }

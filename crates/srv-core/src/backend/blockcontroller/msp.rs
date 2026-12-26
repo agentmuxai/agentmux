@@ -734,6 +734,13 @@ struct Launch {
     model: Option<String>,
 }
 
+impl super::resync_steps::LeftStopped for MspController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
+}
+
 impl Controller for MspController {
     fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
         use super::super::obj::meta_get_string;

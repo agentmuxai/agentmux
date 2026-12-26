@@ -27,7 +27,7 @@ struct AcpStdoutReader {
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
     /// What the brakes have seen of this process's output.
-    watch: Mutex<Brakes>,
+    watch: Arc<Mutex<Brakes>>,
 }
 
 /// The agent's context size, in tokens, at which its leader is told how much each call now reads. Once per level and process.
@@ -46,6 +46,16 @@ struct Brakes {
     reply: String,
     /// How many times this turn was sent again because the provider said it was busy (`acp_busy`); 0 once a turn works.
     busy_attempts: usize,
+    /// This turn was moved to the fallback model: it is not moved again, so its ladder is started again once at most.
+    busy_moved: bool,
+}
+
+impl Brakes {
+    /// The turn's busy ladder is over: the next one has all its waits and may move the model.
+    fn end_busy_turn(&mut self) {
+        self.busy_attempts = 0;
+        self.busy_moved = false;
+    }
 }
 
 /// What one line of output turned out to be, for how it is written to the pane.
@@ -867,8 +877,9 @@ impl AcpStdoutReader {
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(loaded);
-        self.answer_option_switch(json);
+        // Its options first: whoever waits for a switch then sees the model the answer shows.
         self.observe_harness_options(json, session.as_deref());
+        self.answer_option_switch(json);
         if let Some(sid_owned) = session {
             {
                 let sid = sid_owned.as_str();
@@ -1062,6 +1073,7 @@ impl AcpStdoutReader {
         }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
+        inner.hold_turn_gate();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
         let req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -1218,6 +1230,7 @@ fn flush_held_prompt(
     // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
     // pane as idle and force-restart the controller while this prompt is genuinely in flight.
     health.mark_turn_active_returning_was_active();
+    inner.hold_turn_gate();
     if let Some(broker) = broker {
         let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
         super::super::publish_controller_status(broker, &status);
