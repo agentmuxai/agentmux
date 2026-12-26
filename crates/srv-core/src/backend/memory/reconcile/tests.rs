@@ -997,6 +997,180 @@ fn a_file_written_moments_ago_waits_until_it_settles() {
     assert_eq!(capture_while_running(&f.fs, UID, &f.dir(), Duration::ZERO).unwrap(), 1);
 }
 
+// ── Notes the record has not met yet, in the folder the agent used before ──
+
+fn read(dir: &Path, name: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// A start of the agent as srv logs it: where the folders it used before are known from.
+fn log_start(f: &Fixture, cfg: &str, cwd: &str) {
+    let start = serde_json::from_value(serde_json::json!({
+        "segment_id": "", "agent_uid": UID, "definition_id": null, "provider": "claude", "config_dir": cfg,
+        "provider_session_id": null, "cwd": cwd, "channel": "test", "agentmux_version": "0", "block_id": "b",
+        "zone": null, "byte_start": null, "started_at_ms": 1, "continuity_rung": "fresh", "predecessor_segment_id": null,
+    }))
+    .unwrap();
+    crate::backend::continuity_segments::record_start(&f.fs, start).unwrap();
+}
+
+/// The folder as a build before this one left it: the agent started there while it was empty, and nothing says so but its
+/// claim and its log of starts.
+fn started_before_this_build(f: &Fixture, cfg: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    crate::backend::memory::dir_claims::check_and_claim(&f.fs, &f.store, UID, &Fixture::dir_for(cfg), CWD, deadline).unwrap();
+    log_start(f, cfg, CWD);
+}
+
+/// A new agent's first start finds no folder. What it then writes is recorded while it runs, as any later note is.
+#[test]
+fn a_new_agents_first_notes_are_recorded_while_it_runs() {
+    let f = fixture();
+    f.run();
+    f.put("MEMORY.md", "- [a](a.md)\n");
+    f.put("a.md", "the first fact");
+    assert_eq!(capture_while_running(&f.fs, UID, &f.dir(), Duration::ZERO).unwrap(), 2);
+    assert_eq!(f.head_body("a.md").as_deref(), Some("the first fact"));
+}
+
+/// The automatic move restarts the agent at once: nothing captured the notes yet.
+#[test]
+fn a_new_agents_first_notes_follow_a_switch_made_before_anything_recorded_them() {
+    let f = fixture();
+    f.run();
+    f.put("MEMORY.md", "- [a](a.md)\n");
+    f.put("a.md", "the first fact");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(read(&dir, "MEMORY.md").as_deref(), Some("- [a](a.md)\n"));
+    assert_eq!(read(&dir, "a.md").as_deref(), Some("the first fact"));
+    let again = f.run_in(&cfg);
+    assert_eq!((again.captured, again.written, again.conflicts), (0, 0, 0), "{again:?}");
+}
+
+/// A note changed or added just before the switch, with nothing deleted there.
+#[test]
+fn a_change_made_just_before_the_switch_follows_with_no_deletion_beside_it() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("notes.md", "v1");
+    f.run();
+    f.put("notes.md", "v2");
+    f.put("new.md", "added");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "notes.md").as_deref(), read(&dir, "new.md").as_deref()), (Some("v2"), Some("added")));
+    assert!(Fixture::conflict_files(&dir).is_empty());
+}
+
+#[test]
+fn notes_left_in_an_old_accounts_folder_come_back_at_the_next_start() {
+    let f = fixture();
+    started_before_this_build(&f, &f.cfg());
+    f.put("MEMORY.md", "- [a](a.md)\n");
+    f.put("a.md", "the first fact");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(read(&dir, "a.md").as_deref(), Some("the first fact"));
+    assert_eq!(read(&dir, "MEMORY.md").as_deref(), Some("- [a](a.md)\n"));
+}
+
+/// The agent wrote notes under the new account since: those stay as they are, and the older text is kept beside them, once.
+#[test]
+fn notes_left_behind_never_replace_a_newer_note_of_the_same_name() {
+    let f = fixture();
+    started_before_this_build(&f, &f.cfg());
+    f.put("MEMORY.md", "old index");
+    f.put("a.md", "old a");
+    f.put("only-there.md", "only there");
+    let (_config, cfg, dir) = other_account();
+    put_in(&dir, "MEMORY.md", "new index\n");
+    put_in(&dir, "a.md", "new a");
+    f.run_in(&cfg);
+    f.run_in(&cfg);
+    assert_eq!(read(&dir, "a.md").as_deref(), Some("new a"));
+    assert_eq!(read(&dir, "only-there.md").as_deref(), Some("only there"));
+    let index = read(&dir, "MEMORY.md").unwrap();
+    assert!(index.starts_with("new index\n") && index.matches(CONFLICT_MARK).count() == 2, "{index}");
+    let copies = Fixture::conflict_files(&dir);
+    let mut texts: Vec<String> = copies.iter().filter_map(|c| read(&dir, c)).collect();
+    texts.sort();
+    assert_eq!(texts, ["old a", "old index"]);
+    // Merged and removed by the agent: not brought back.
+    for c in &copies {
+        std::fs::remove_file(dir.join(c)).unwrap();
+    }
+    f.run_in(&cfg);
+    f.run_in(&cfg);
+    assert!(Fixture::conflict_files(&dir).is_empty());
+    assert_eq!((f.get("a.md").as_deref(), f.get("MEMORY.md").as_deref()), (Some("old a"), Some("old index")), "the old folder is left as it is");
+}
+
+/// A note the agent deletes after it came back stays deleted, though the old folder still holds it.
+#[test]
+fn a_note_that_came_back_and_was_deleted_since_stays_deleted() {
+    let f = fixture();
+    started_before_this_build(&f, &f.cfg());
+    f.put("MEMORY.md", "idx");
+    f.put("a.md", "old a");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    std::fs::remove_file(dir.join("a.md")).unwrap();
+    f.run_in(&cfg);
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "a.md"), f.head_body("a.md")), (None, None));
+}
+
+/// A folder that isn't the agent's alone gives nothing: one another agent uses, one keyed by a whole repository, or one it
+/// never claimed.
+#[test]
+fn a_folder_that_is_not_the_agents_own_gives_no_notes() {
+    // Another agent uses it too.
+    let f = fixture();
+    started_before_this_build(&f, &f.cfg());
+    f.put("a.md", "whose is it");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    crate::backend::memory::dir_claims::check_and_claim(&f.fs, &f.store, "other", &f.dir(), "/work/other", deadline).unwrap();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "a.md"), f.head_body("a.md")), (None, None));
+    drop(f);
+
+    // Never claimed by this agent.
+    let f = fixture();
+    log_start(&f, &f.cfg(), CWD);
+    f.put("a.md", "whose is it");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "a.md"), f.head_body("a.md")), (None, None));
+    drop(f);
+
+    // A person's home folder: whatever ran there without AgentMux wrote to it too.
+    let f = fixture();
+    let home = agentmux_common::home::dir().unwrap().to_string_lossy().into_owned();
+    let of_home = crate::backend::memory::native_files::memory_dir_for_cwd(&f.cfg(), &home);
+    crate::backend::memory::dir_claims::check_and_claim(&f.fs, &f.store, UID, &of_home, &home, deadline).unwrap();
+    log_start(&f, &f.cfg(), &home);
+    put_in(&of_home, "a.md", "the person's own");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "a.md"), f.head_body("a.md")), (None, None));
+}
+
+/// Another agent's record holds the text already: held for the adoption list, as at any first sighting.
+#[test]
+fn a_note_left_behind_that_another_agents_record_has_is_not_taken() {
+    let f = fixture();
+    put_in_other_record(&f, "another agent's fact");
+    started_before_this_build(&f, &f.cfg());
+    f.put("copied.md", "another agent's fact");
+    f.put("mine.md", "mine");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    f.run_in(&cfg);
+    assert_eq!((read(&dir, "copied.md"), read(&dir, "mine.md").as_deref()), (None, Some("mine")));
+}
+
 // ── First sighting: content another agent's record already holds ───────
 
 fn put_in_other_record(f: &Fixture, body: &str) {
