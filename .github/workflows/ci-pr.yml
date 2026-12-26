@@ -1996,7 +1996,8 @@ jobs:
   demo:
     name: landing demo tour
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    # Not for a release PR (R7): it has `frontend` true for the vitest job, whose shards run the demo's tests too.
+    if: ${{ !cancelled() && needs.changes.outputs.version_only != 'true' && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

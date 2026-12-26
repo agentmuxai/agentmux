@@ -323,7 +323,7 @@ describe("R7 — version-only release PRs", () => {
         expect(versionOnlyChange(release())).toEqual({ ok: true, from: "0.59.15", to: "0.59.16" });
         expect(classifyPullFiles(release())).toMatchObject({
             rust: false,
-            frontend: false,
+            frontend_build: false,
             docs_index: false,
             docs_only: false,
             // The release moves the version in Cargo.toml and Cargo.lock, which the agentmux-cef crate is built from (R10).
@@ -332,6 +332,21 @@ describe("R7 — version-only release PRs", () => {
         });
         // ... but a release that also changes a crate's code does run it.
         expect(classifyPullFiles([...release(), { filename: "crates/cef/src/ipc.rs", patch: "@@ -1 +1 @@\n-a\n+b" }]).cef).toBe(true);
+    });
+
+    // A test can depend on the version number. The merge queue runs vitest with the new one, so the PR does too.
+    it("still runs the frontend tests, which may depend on the version number", () => {
+        expect(classifyPullFiles(release())).toMatchObject({ frontend: true, version_only: true });
+        // The queue's entry for the same files runs them as well.
+        expect(classifyQueueEntry(release().map((e) => e.filename))).toMatchObject({ frontend: true });
+    });
+
+    it("leaves the demo job out of a release PR, and keeps it in the required gate otherwise", () => {
+        const workflow = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../.github/workflows/ci-pr.yml"), "utf8");
+        const condition = (job) => new RegExp(`\\n  ${job}:\\n(?:    .*\\n|\\n)*?    if: (.*)\\n`).exec(workflow.replace(/\r\n/g, "\n"))?.[1];
+        expect(condition("frontend")).toBe("${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}");
+        // An empty output (the classifier failed) is not 'true', so the job runs.
+        expect(condition("demo")).toContain("needs.changes.outputs.version_only != 'true' && ");
     });
 
     it("runs everything when the release also changes code or CI", () => {
@@ -452,7 +467,7 @@ describe("R8 — a PR that only touches the frontend skips the Rust legs", () =>
     it("still skips both for documentation alone, and keeps the version-only rule", () => {
         expect(classifyChanges(["docs/specs/SPEC_X.md"])).toMatchObject({ rust: false, frontend: false, docs_only: true });
         const entries = [{ filename: "package.json", patch: '@@ -1,3 +1,3 @@\n-  "version": "0.60.14",\n+  "version": "0.60.15",' }];
-        expect(classifyPullFiles(entries)).toMatchObject({ rust: false, frontend: false, version_only: true });
+        expect(classifyPullFiles(entries)).toMatchObject({ rust: false, frontend: true, frontend_build: false, version_only: true });
     });
 
     it("classifies a frontend-only PR from the PR files API too", () => {
