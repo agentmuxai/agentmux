@@ -128,13 +128,28 @@ pub fn note_corrupt_text(zone: &str, op: &str, text: &str) -> bool {
     true
 }
 
-/// The regular check of the shared store (`PRAGMA quick_check`) found `problem`: the first time, the person is told and a repair
-/// is asked for. The check logs every time.
+/// The regular check of the shared store (`PRAGMA quick_check`) found `problem`: a repair is asked for and the person is told.
+/// After a repair that failed none is asked for until a week later ([`request_repair`]), so each check that finds the damage
+/// asks again, and the person is told again once one is. The check logs every time.
 pub fn note_check(problem: &str) {
-    if DAMAGED.mark(CHECK_ZONE) {
-        tracing::error!(problem = %problem, "shared transcript store: its check found damage; a repair is asked for");
-        announce(CHECK_ZONE, "quick_check");
+    DAMAGED.mark(CHECK_ZONE);
+    let news = check_news(&mut CHECK_ASKED.lock().unwrap_or_else(|e| e.into_inner()), || request_repair(CHECK_ZONE, "quick_check"));
+    if let Some(asked) = news {
+        tracing::error!(problem = %problem, repair_asked = asked, "shared transcript store: its check found damage");
+        tell_person(CHECK_ZONE, "quick_check", asked);
     }
+}
+
+/// Whether the regular check has asked for a repair in this process; none before it found damage.
+static CHECK_ASKED: Mutex<Option<bool>> = Mutex::new(None);
+
+/// What `ask` said (whether a repair is asked for), when that is news to `last`. Once one is asked for, nothing is asked again.
+fn check_news(last: &mut Option<bool>, ask: impl FnOnce() -> bool) -> Option<bool> {
+    if *last == Some(true) {
+        return None;
+    }
+    let asked = ask();
+    (last.replace(asked) != Some(asked)).then_some(asked)
 }
 
 /// The shared transcript store, unless `zone` of it was found corrupt in this process: a
@@ -350,24 +365,41 @@ fn no_repair_soon(incident: &mut agentmux_common::incidents::Incident) {
     incident.did.push("The last repair of this database failed, so AgentMux doesn't try again at every start: it does a week after that one, or as soon as an agent's own history turns out to be damaged. Do not delete or move anything in shared/agents/transcripts.".to_string());
 }
 
-/// Writes the incident to `incidents.jsonl` in `dir` unless an unacknowledged one
-/// for the same agent is already there (a restart finds the same damage again).
+/// The unacknowledged incidents in `dir` for the same agent (or store) as `zone`.
+fn open_incidents(dir: &Path, zone: &str) -> Vec<agentmux_common::incidents::Incident> {
+    let mut all = agentmux_common::incidents::read(&dir.join(agentmux_common::incidents::FILE_NAME), 200);
+    all.retain(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.evidence.as_deref().is_some_and(|e| e.ends_with(&zone_tag(zone))));
+    all
+}
+
+/// Whether the incident tells the person to start AgentMux again for the repair.
+fn asks_for_a_restart(incident: &agentmux_common::incidents::Incident) -> bool {
+    incident.did.iter().any(|line| line.contains("quit every AgentMux window"))
+}
+
+/// Writes the incident to `incidents.jsonl` in `dir` unless an unacknowledged one for the same agent is already there that says
+/// the same of the repair (a restart finds the same damage again). One that says otherwise is closed: the person would follow
+/// what no longer holds.
 pub fn write_incident(dir: &Path, zone: &str, incident: agentmux_common::incidents::Incident) -> Option<agentmux_common::incidents::Incident> {
     let path = dir.join(agentmux_common::incidents::FILE_NAME);
-    let seen = agentmux_common::incidents::read(&path, 200)
-        .iter()
-        .any(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.evidence.as_deref().is_some_and(|e| e.ends_with(&zone_tag(zone))));
-    if seen {
+    let open = open_incidents(dir, zone);
+    if open.iter().any(|i| asks_for_a_restart(i) == asks_for_a_restart(&incident)) {
         return None;
     }
+    // The new one first: if it can't be written, the old one stays.
     if let Err(e) = agentmux_common::incidents::append(&path, &incident) {
         tracing::warn!(error = %e, zone = %zone, "shared transcript store: couldn't record the damage as an incident");
         return None;
     }
+    for old in &open {
+        if let Err(e) = agentmux_common::incidents::append_ack(&path, &old.id, incident.at_ms) {
+            tracing::warn!(error = %e, id = %old.id, "shared transcript store: couldn't close the earlier notice of the damage");
+        }
+    }
     Some(incident)
 }
 
-/// Shows `incident` in every open window now. One not published here (already open from an
+/// Shows `incident` in every open window now, or takes it away there when it is acknowledged. One not published here (already open from an
 /// earlier start, or no window yet) is shown from the file when a window starts.
 fn publish(incident: &agentmux_common::incidents::Incident) {
     if let Some(broker) = BROKER.get() {
@@ -406,19 +438,28 @@ fn request_repair(zone: &str, op: &str) -> bool {
     true
 }
 
-fn announce(zone: &str, op: &str) {
+/// Tells the person of the damage; `asked` is whether a repair is asked for.
+fn tell_person(zone: &str, op: &str, asked: bool) {
     let mut incident = incident_for(zone, op);
-    if !request_repair(zone, op) {
+    if !asked {
         no_repair_soon(&mut incident);
     }
-    match std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) {
-        Some(dir) => {
-            if let Some(incident) = write_incident(Path::new(&dir), zone, incident) {
-                publish(&incident);
-            }
+    let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) else {
+        tracing::warn!(zone = %zone, "shared transcript store: no data folder to record the damage in");
+        return;
+    };
+    let open = open_incidents(Path::new(&dir), zone);
+    if let Some(incident) = write_incident(Path::new(&dir), zone, incident) {
+        for mut old in open {
+            old.acknowledged_at_ms = Some(incident.at_ms);
+            publish(&old);
         }
-        None => tracing::warn!(zone = %zone, "shared transcript store: no data folder to record the damage in"),
+        publish(&incident);
     }
+}
+
+fn announce(zone: &str, op: &str) {
+    tell_person(zone, op, request_repair(zone, op));
     // Only the agent's saved history is news to the agent; a memory record is not.
     let Kind::History(id) = kind_of(zone) else { return };
     let id = id.to_string();
@@ -599,9 +640,35 @@ mod tests {
         let did = later.did.join(" ");
         assert!(did.contains("a week after") && !did.contains("quit every AgentMux window"), "no repair is promised: {did}");
 
+        // Once no repair is coming, the open notice that asks for a restart gives way to one that doesn't, and back.
+        let path = dir.path().join(agentmux_common::incidents::FILE_NAME);
+        let open = || -> Vec<bool> { open_incidents(dir.path(), CHECK_ZONE).iter().map(asks_for_a_restart).collect() };
+        assert_eq!(open(), [true]);
+        assert!(write_incident(dir.path(), CHECK_ZONE, later.clone()).is_some());
+        assert_eq!(open(), [false], "the earlier one is closed");
+        assert!(write_incident(dir.path(), CHECK_ZONE, later).is_none(), "told once");
+        assert!(write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).is_some());
+        assert_eq!((open(), agentmux_common::incidents::read(&path, 50).len()), (vec![true], 4), "the agent's own notice is left alone");
+
         note_check("row 1 missing from index");
         note_check("row 1 missing from index");
         assert!(is_damaged(CHECK_ZONE) && !is_damaged("agent:check-incident-2:current"));
+    }
+
+    #[test]
+    fn each_check_asks_again_for_a_repair_until_one_is_asked_for() {
+        let (mut last, mut asks) = (None, 0);
+        let mut check = |answer: bool| {
+            check_news(&mut last, || {
+                asks += 1;
+                answer
+            })
+        };
+        assert_eq!(check(false), Some(false), "the first check that finds damage tells");
+        assert_eq!(check(false), None, "asked again, and nothing new to say");
+        assert_eq!(check(true), Some(true), "the week is over: told again");
+        assert_eq!(check(true), None);
+        assert_eq!(asks, 3, "a repair that is asked for is not asked for again");
     }
 
     #[test]
