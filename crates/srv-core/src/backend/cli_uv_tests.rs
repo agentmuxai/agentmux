@@ -119,6 +119,35 @@ fn an_install_dir_with_a_venv_program_counts_only_once_marked_complete() {
     assert!(cli_install::is_valid_install(dir.path(), "hermes"));
 }
 
+/// A complete install of Hermes's program in `dir`, as an install leaves it.
+fn hermes_in(dir: &Path) -> std::path::PathBuf {
+    let bin = venv_bin(dir, "hermes");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, b"").unwrap();
+    cli_install::mark_complete(dir, "0.19.0").unwrap();
+    bin
+}
+
+#[test]
+fn a_copy_made_from_an_earlier_lock_of_the_same_pin_is_not_the_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = crate::backend::cli_test_fixtures_tests::paths_in(tmp.path());
+    let spec = uv_spec("hermes").unwrap();
+    // The folder named by the pin alone: an install made before the folder named its lock, whichever lock that was.
+    hermes_in(&paths.shared_dir.join("cli").join("hermes").join(spec.version));
+    assert_eq!(cli_install::find_installed(&paths, "hermes", spec.version, "hermes"), None);
+
+    let dir = cli_install::install_dir(&paths, "hermes", spec.version);
+    assert_eq!(dir.file_name().unwrap().to_string_lossy(), format!("{}+lock-{}", spec.version, lock_digest(spec)));
+    assert!(cli_install::is_safe_version_component(&cli_install::install_key("hermes", spec.version)));
+    let bin = hermes_in(&dir);
+    assert_eq!(cli_install::find_installed(&paths, "hermes", spec.version, "hermes"), Some(bin));
+    // A pin this build has no lock for, or a folder's own name, is left as it is.
+    assert_eq!(cli_install::install_key("hermes", "0.18.0"), "0.18.0");
+    let key = cli_install::install_key("hermes", spec.version);
+    assert_eq!(cli_install::install_key("hermes", &key), key);
+}
+
 #[test]
 fn the_lock_beside_a_folder_is_held_until_dropped() {
     let tmp = tempfile::tempdir().unwrap();
