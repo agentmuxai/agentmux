@@ -22,7 +22,7 @@ pub(crate) async fn registered_without_process(state: &AppState, agent: &str, st
     blockcontroller::register_controller(&block, Arc::new(controller));
     state.reactive_handler.register_agent_full(agent, &block, None, 0, Some(agent), Some(agent), "registration.start").unwrap();
     if stopped {
-        set_desired(&state.mstore, &block, DESIRED_STOPPED);
+        set_desired(state, &block, DESIRED_STOPPED);
     }
     (tabs[0].clone(), block)
 }
