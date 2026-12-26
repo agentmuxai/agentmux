@@ -59,19 +59,25 @@ describe("AgentTranscriptRegion's bottom actions", () => {
         expect(cluster.querySelector(".agent-new-activity-pill")).not.toBeNull();
     });
 
-    it("says what Up is waiting for at the top, and a failed read right above the strip with the button", () => {
-        const [phase, setPhase] = createSignal<JumpPhase>("looking");
-        const { container } = render(() => <AgentTranscriptRegion {...props({ jumpPhase: phase })} />);
-        const said = () => container.querySelector(".agent-earlier-status");
-        expect(said()?.textContent).toBe("Loading earlier messages…");
-        expect(said()?.closest(".agent-transcript-actions")).toBeNull();
-        setPhase("failed");
-        expect(container.querySelectorAll(".agent-earlier-status")).toHaveLength(1);
-        expect(said()?.textContent).toContain("Couldn't load earlier messages");
-        expect(said()?.closest(".agent-transcript-actions")).not.toBeNull();
-        setPhase("end");
-        expect(said()?.textContent).toBe("No earlier message");
+    it("says what Up is waiting for above the strip, in the New activity pill's place", () => {
+        const [phase, setPhase] = createSignal<JumpPhase>("idle");
+        const { container } = render(() => <AgentTranscriptRegion {...props({ jumpPhase: phase, newActivityVisible: () => true })} />);
+        const cluster = container.querySelector(".agent-transcript-actions")!;
+        const pill = () => container.querySelector(".agent-new-activity-pill");
+        const said = () => [...container.querySelectorAll(".agent-earlier-status")].map((e) => (cluster.contains(e) ? e.textContent : "elsewhere"));
+        expect(pill()).not.toBeNull();
+        expect(said()).toEqual([]);
+        for (const [now, words] of [
+            ["looking", "Loading earlier messages…"],
+            ["failed", "Couldn't load earlier messages. Press again to retry."],
+            ["end", "No earlier message"],
+        ] as const) {
+            setPhase(now);
+            expect(said()).toEqual([words]);
+            expect(pill()).toBeNull();
+        }
         setPhase("idle");
-        expect(said()).toBeNull();
+        expect(said()).toEqual([]);
+        expect(pill()).not.toBeNull();
     });
 });

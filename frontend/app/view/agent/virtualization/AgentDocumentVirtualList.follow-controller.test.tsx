@@ -405,6 +405,31 @@ describe("follow controller (one-way flow)", () => {
         expect(s.g.top).toBe(200);
     });
 
+    it("shows no new activity for older rows coming in above, and does for what arrives below them", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.grow(0); // the page's rows are laid out: 500 px more, all above
+        expect(s.g.content).toBe(1500);
+        expect(s.viewState.newActivity()).toBe(false);
+        place(s, "a", 528); // a row of the page is measured a little taller
+        s.grow(28);
+        expect(s.viewState.newActivity()).toBe(false);
+        s.setNodes((prev) => [...prev, md("b")]);
+        s.grow(60);
+        expect(s.viewState.newActivity()).toBe(true);
+    });
+
+    it("still goes by the height when the newest row the reader saw is gone", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.grow(0);
+        s.setNodes([md("old"), md("c")]);
+        s.grow(0);
+        expect(s.viewState.newActivity()).toBe(false);
+        s.grow(60);
+        expect(s.viewState.newActivity()).toBe(true);
+    });
+
     it("pages for its parent one page at a time, and says so when it is busy", () => {
         const s = setup({ geo, hasOlder: true });
         expect(s.pageOlder()).toBe(true);

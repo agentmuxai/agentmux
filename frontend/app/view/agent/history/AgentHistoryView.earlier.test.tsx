@@ -163,7 +163,7 @@ describe("opened by Up from the conversation", () => {
 });
 
 describe("Up in History while a page is being read", () => {
-    const status = () => document.querySelector(".agent-earlier-status")?.textContent ?? "";
+    const status = () => document.querySelector(".agent-history-body > .agent-transcript-actions > .agent-earlier-status")?.textContent ?? "";
     const filler = (n: number) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: "text", content: `t${i}` }));
     const mount = (startAt?: () => unknown) =>
         render(() => <AgentHistoryView blockId="hist" agentId="a1" outputFormat={() => "claude-stream-json"} startAt={startAt} />);
