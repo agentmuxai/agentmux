@@ -392,6 +392,13 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         return snapshot("panel-owns-the-row");
     });
 
+    it("lets a failure row wrap when the row asks, so a long reason reads in full", () => {
+        const row = { sigil: "!", title: "Not sent. A long reason", meta: "", accent: "error", actions: [], expanded: false, detail: "", wrap: true };
+        mount({ failureRow: row });
+        const drawn = Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(drawn.find((p) => p.includes("A long reason"))).toContain("wrap");
+    });
+
     it("the panel hides a failure row it does not absorb, so one state never shows twice", () => {
         const row = {
             sigil: "!",

@@ -206,11 +206,11 @@ function AgyVertexSpendSettings(): JSX.Element {
                 control={
                     <div>
                         <div>
-                            <strong>{t("settings.advanced.agyVertexSpend.project")}</strong>
+                            <strong>{t("settings.advanced.agyVertexSpend.project")}</strong>{" "}
                             <span>{project() ?? t("settings.advanced.agyVertexSpend.notConnected")}</span>
                         </div>
                         <div>
-                            <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
+                            <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>{" "}
                             <span>{serviceAccount()}</span>
                         </div>
                         <div>

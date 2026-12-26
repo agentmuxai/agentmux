@@ -103,6 +103,7 @@ vi.mock("../spend-stopped", async (importOriginal) => {
 
 import { useAgentUnavailable } from "./useAgentUnavailable";
 import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
+import { refusedMessageFailure } from "../failure/refused-message";
 
 const NOW = 1_700_000_000_000;
 
@@ -700,6 +701,51 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await Promise.resolve();
         expect(c.result().view()?.refused).toContain("no agent runs in block b");
+    });
+
+    // A row for a message that did not go is no turn's failure: nothing of it is in the conversation.
+    const notSent = () => ({ at: NOW - 1000, turnAttempted: true, data: refusedMessageFailure("no controller for block b1") });
+
+    it("Retry now lifts the hold when the row up is for a message that was not sent", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const retryLastTurn = vi.fn();
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const c = mount({ offline: { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] }, retryLastTurn });
+        c.setFailure(notSent());
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const outage = c.result().view()!;
+        expect(outage.descriptor.kind).toBe("api_offline");
+        // The row's time is not the outage's: a dismissed outage panel stays dismissed.
+        expect(outage.descriptor.dismissKey).toBe("api_offline:offline:");
+        outage.primary.onClick();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+    });
+
+    it("signs in without resending when the row up is for a message that was not sent", async () => {
+        const relogin = vi.fn((_opts?: { retryAfterLogin?: boolean; event?: MouseEvent }) => Promise.resolve());
+        const expired = { id: "acct-1", name: "work", display_name: "work", status: "expired" };
+        const c = mount({
+            account: {
+                currentAccount: () => expired,
+                switchCandidates: () => [],
+                bindCandidates: () => [],
+                switchToAccount: () => {},
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+            status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
+        });
+        h.runtimeRow = { state: "signed_out", desired: "running", runtime: "host" };
+        c.setFailure(notSent());
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const click = new MouseEvent("click");
+        c.result().view()!.primary.onClick(click);
+        expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
     });
 
     it("keeps the failed-turn flag and the click for the sign-in it opens", async () => {

@@ -32,6 +32,8 @@ import type { AgentPaneEvent } from "@/app/store/agent-pane-state-store";
 import { __resetListeners, fireEvent } from "@/app/store/agent-pane-state-store";
 import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
+import { raiseFailure } from "../failure/failure-writer";
+import { refusedMessageFailure } from "../failure/refused-message";
 
 const hub = vi.hoisted(() => ({
     handlers: new Map<string, (e: unknown) => void>(),
@@ -469,6 +471,63 @@ describe("useAgentFailure — a failed turn ends too, and that is not a success 
             failingTurn();
             expect(ui.row()?.title).toBe("Throttled, tried 3 times, next in 30 s");
             expect(ui.row()?.meta).toBe("rate_limited · retryable");
+            dispose();
+        });
+    });
+});
+
+describe("useAgentFailure — a message that was not sent is not healed by a turn completing", () => {
+    beforeEach(() => {
+        hub.handlers.clear();
+        hub.persistedFailure = null;
+        __resetListeners();
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    // A held message is sent as its turn ends, or at a tool boundary inside it: the turn completes around the refusal.
+    it.each([
+        ["after its turn ended", true],
+        ["before its turn ended", false],
+    ])("keeps the row of a message refused %s", async (_when, endedFirst) => {
+        await createRoot(async (dispose) => {
+            const { ui, model } = mkUI(vi.fn());
+            await Promise.resolve();
+            if (endedFirst) turnEnded();
+            vi.advanceTimersByTime(1000);
+            raiseFailure(model, { source: "command", failure: refusedMessageFailure("no controller for block 1"), at: Date.now(), endsTurn: false });
+            vi.advanceTimersByTime(1000);
+            if (!endedFirst) turnEnded();
+            vi.advanceTimersByTime(COMPLETION_GRACE_MS * 2);
+            expect(ui.row()?.title).toContain("Not sent.");
+            dispose();
+        });
+    });
+
+    // Dismissing "Not sent" says nothing about an earlier turn that failed on the network and waits to be offered.
+    it("leaves the reconnect recovery alone when its row is dismissed", async () => {
+        await createRoot(async (dispose) => {
+            const reconnect = { waitsForReconnect: () => false, reconnectHint: () => null, retry: () => false, retryBusy: () => false, failureDismissed: vi.fn() };
+            const { ui, model } = mkUI(vi.fn(), reconnect);
+            await Promise.resolve();
+            raiseFailure(model, { source: "command", failure: refusedMessageFailure("no controller for block 1"), at: Date.now(), endsTurn: false });
+            ui.row()!.actions.find((a) => a.close)!.onClick();
+            expect(ui.row()).toBeNull();
+            expect(reconnect.failureDismissed).not.toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    // With no answer the message may have arrived, and a turn completing is its answer.
+    it("removes the row of a send that got no answer once a turn completes", async () => {
+        await createRoot(async (dispose) => {
+            const { ui, model } = mkUI(vi.fn());
+            await Promise.resolve();
+            raiseFailure(model, { source: "command", failure: refusedMessageFailure("EC-TIME: still running"), at: Date.now(), endsTurn: false });
+            expect(ui.row()).not.toBeNull();
+            vi.advanceTimersByTime(1000);
+            successfulTurnEnded();
+            expect(ui.row()).toBeNull();
             dispose();
         });
     });
