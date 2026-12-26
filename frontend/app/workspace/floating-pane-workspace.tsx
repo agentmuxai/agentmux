@@ -276,7 +276,8 @@ const clearEdgeCursor = (): void => {
 };
 
 // Coalesce moves the same way the header MOVE does: one IPC in
-// flight at a time, last position wins (no timers/RAF).
+// flight at a time, last position wins (no timers/RAF). `onDrained` hears that no rect is left to send: a drag can end by
+// a pixel that fires no `resize` (floater-ring-fit.ts), so the page is fitted again at its end and after its last rect.
 function createRectSender(
     label: string,
     onSent: () => void,
@@ -344,12 +345,8 @@ function installEdgeResize(label: string, tabId: () => string | undefined): void
     let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
     // The page keeps its size while an edge is dragged and the border follows the pointer (floater-edge-hold.ts).
-    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""));
-    // A drag can end by a pixel that fires no `resize` (floater-ring-fit.ts): ask at the release, and again if the last
-    // rect is applied only after it.
-    const sendRect = createRectSender(label, hold.rectSent, () => {
-        if (!resizing) refitFloater();
-    });
+    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""), refitFloater);
+    const sendRect = createRectSender(label, hold.rectSent, () => { if (!resizing) refitFloater(); });
 
     const onPointerDown = (e: PointerEvent): void => {
         if (e.button !== 0) return;
@@ -390,7 +387,6 @@ function installEdgeResize(label: string, tabId: () => string | undefined): void
         pressedPointer = null;
         clearEdgeCursor();
         hold.end();
-        refitFloater();
         // A drag that began on a header control (Close) must not click it on release; a press that never moved does.
         if (moved) swallowNextClick();
         moved = false;
