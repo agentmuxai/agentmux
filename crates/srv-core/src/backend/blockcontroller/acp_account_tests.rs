@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::backend::blockcontroller::msp::MspController;
 use crate::backend::blockcontroller::{delete_controller, resync_controller};
 use crate::backend::obj::{Block, MetaMapType};
 use crate::backend::storage::agents::{test_agent_def, test_agent_instance};
@@ -75,6 +76,20 @@ fn a_start_runs_on_the_linked_folder_not_on_the_one_the_pane_was_opened_with() {
         let env = controller(&mstore, &identity_store, block_id).start_env(&block.meta).unwrap();
         assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir), "recorded={recorded}");
         assert_eq!(env.get(crate::backend::agy_signin::FILE_STORAGE_VAR).map(String::as_str), Some("1"), "recorded={recorded}");
+    }
+}
+
+#[test]
+fn a_muse_start_runs_on_the_linked_folder_not_on_the_one_the_pane_was_opened_with() {
+    for (recorded, block_id) in [(true, "muse-linked-folder"), (false, "muse-linked-folder-unrecorded")] {
+        let (_home, mstore, identity_store, block, dir) = opened("muse", "msp", block_id, true, recorded);
+        let ctrl = MspController::new(block_id.to_string(), None, None, Some(mstore.clone()), None)
+            .with_identity_store(Some(identity_store.clone()))
+            .with_id_store(Some(mstore.clone()));
+        let env = ctrl.start_env(&block.meta).unwrap();
+        assert_eq!(env.get("XDG_CONFIG_HOME"), Some(&dir), "recorded={recorded}");
+        // A later message compares against the same folder, so it does not restart the process.
+        assert!(!ctrl.on_another_auth_dir(&block.meta), "recorded={recorded}");
     }
 }
 

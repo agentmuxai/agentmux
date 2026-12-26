@@ -55,7 +55,7 @@ mod signin_notice;
 pub use errors::{SpawnGateError, MODEL_ROUTE_UNUSABLE_MARK};
 pub use inject::block_agent_id;
 pub use inject::{
-    inject_identity_env, inject_identity_env_async, inject_identity_env_for_spawn, linked::inject_linked_account, resolve_account,
+    inject_identity_env, inject_identity_env_async, inject_identity_env_for_spawn, linked::{inject_linked_account, linked_account_dir}, resolve_account,
     agent_has_identity_binding, resolve_bound_claude_config_dir_for_agent, resolve_bound_oauth_config_dir,
 };
 pub use effective_links::effective_identity_links;

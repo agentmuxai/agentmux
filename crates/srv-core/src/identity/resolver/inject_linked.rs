@@ -24,12 +24,59 @@ pub fn inject_linked_account(
     block_meta: &MetaMapType,
     env_vars: &mut HashMap<String, String>,
 ) -> Result<(), SpawnGateError> {
+    let Some(linked) = linked_account(mstore, id_store, identity_store, block_id, block_meta)? else { return Ok(()) };
+    let mut injector = steps::BindingInjector {
+        id_store,
+        identity_store,
+        broker,
+        instance: &linked.instance,
+        injected_oauth: std::collections::HashSet::new(),
+        mstore,
+        def_provider: linked.def_provider.as_deref(),
+        own_endpoint: false,
+    };
+    injector.inject(&linked.binding, env_vars)?;
+    steps::recheck_agent_not_deleted(mstore, &linked.instance)
+}
+
+/// The folder [`inject_linked_account`] puts in a start's environment, for a caller that compares it with the
+/// one a running process was given; nothing is injected. `None` where there is none to put, or the start would
+/// be refused for want of it.
+pub fn linked_account_dir(
+    mstore: &Arc<Store>,
+    id_store: &Arc<Store>,
+    identity_store: &Arc<Store>,
+    block_id: &str,
+    block_meta: &MetaMapType,
+) -> Option<std::path::PathBuf> {
+    let linked = linked_account(mstore, id_store, identity_store, block_id, block_meta).ok().flatten()?;
+    let (account, _store) = resolve_account_for_spawn(id_store, &linked.binding.account_id).ok().flatten()?;
+    match account.secret_ref {
+        SecretRef::OAuthConfigDir { dir } => Some(std::path::PathBuf::from(dir)),
+        _ => None,
+    }
+}
+
+/// The account linked for a pane's harness, and what injecting it needs to know of its agent.
+struct LinkedAccount {
+    instance: AgentInstance,
+    def_provider: Option<String>,
+    binding: IdentityBinding,
+}
+
+fn linked_account(
+    mstore: &Arc<Store>,
+    id_store: &Arc<Store>,
+    identity_store: &Arc<Store>,
+    block_id: &str,
+    block_meta: &MetaMapType,
+) -> Result<Option<LinkedAccount>, SpawnGateError> {
     let unreadable = |e: StoreError| SpawnGateError::InjectionUnavailable { detail: e.to_string() };
     let instance = match mstore.instance_get_active_for_block(block_id).map_err(unreadable)? {
         Some(instance) => instance,
         // No record to read (none written yet, or none here): what is linked to the agent the pane names still applies.
         None => {
-            let Some(agent) = block_meta_agent_id(block_meta).map(str::trim).filter(|a| !a.is_empty()) else { return Ok(()) };
+            let Some(agent) = block_meta_agent_id(block_meta).map(str::trim).filter(|a| !a.is_empty()) else { return Ok(None) };
             AgentInstance { id: agent.to_string(), definition_id: agent.to_string(), block_id: block_id.to_string(), ..Default::default() }
         }
     };
@@ -45,27 +92,14 @@ pub fn inject_linked_account(
         || steps::on_model_route(mstore, id_store, &instance)?
         || steps::signs_in_at_home(mstore, &instance, def_provider.as_deref())
     {
-        return Ok(());
+        return Ok(None);
     }
     for agent in [instance.definition_id.as_str(), parent_template_id.as_str()].into_iter().filter(|a| !a.is_empty()) {
         identity_store.agent_identity_list_for_agent(agent).map_err(unreadable)?;
     }
     let bindings = resolve_bindings_for_instance(identity_store, &instance, &parent_template_id, None);
-    let Some(binding) = bindings.iter().find(|b| canonical(&b.provider) == harness) else {
-        return Ok(());
-    };
-    let mut injector = steps::BindingInjector {
-        id_store,
-        identity_store,
-        broker,
-        instance: &instance,
-        injected_oauth: std::collections::HashSet::new(),
-        mstore,
-        def_provider: def_provider.as_deref(),
-        own_endpoint: false,
-    };
-    injector.inject(binding, env_vars)?;
-    steps::recheck_agent_not_deleted(mstore, &instance)
+    let binding = bindings.into_iter().find(|b| canonical(&b.provider) == harness);
+    Ok(binding.map(|binding| LinkedAccount { instance, def_provider, binding }))
 }
 
 /// A provider id as the account tables name it (`claude-code` is `claude`); an unknown id as it is.
