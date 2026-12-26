@@ -321,8 +321,6 @@ describe("a refused message", () => {
         expect(shown()).toBe(LIMIT);
     });
 
-    // With the failed turn's Retry waiting behind the first refusal's row, the second send takes that row down, and the
-    // pane is idle again before the second refusal is said: the old turn's row must not slip in and stand for it.
     /** A failed turn whose Retry is on its way, behind the real refusal rows; `reject` answers it. */
     function retryOnItsWay() {
         const model = pane();
@@ -362,6 +360,8 @@ describe("a refused message", () => {
         return { model, recovery, dispose, reject: () => answer("rejected") };
     }
 
+    // With the failed turn's Retry waiting behind the first refusal's row, the second send takes that row down, and the
+    // pane is idle again before the second refusal is said: the old turn's row must not slip in and stand for it.
     it("says a second message was not sent while a failed turn's Retry waits to come back", async () => {
         const { model, dispose, reject } = retryOnItsWay();
         hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
