@@ -76,6 +76,16 @@ fn credentials_and_private_identifiers_are_refused() {
 }
 
 #[test]
+fn a_key_prefix_inside_a_word_is_not_a_credential() {
+    let none = Against::default();
+    // "sk-" sits inside "disk-" and "ask-".
+    assert_eq!(run("Check the disk-usage-report-weekly job first.", none), Ok(()));
+    assert_eq!(run("Read ask-before-deploying-to-production first.", none), Ok(()));
+    let token = format!("sk-{}", "a1".repeat(12));
+    assert_eq!(run(&format!("Send {token} in the header."), none), Err(Refusal::Credential));
+}
+
+#[test]
 fn a_skill_never_says_to_check_less() {
     for line in [
         "Then push without asking.",

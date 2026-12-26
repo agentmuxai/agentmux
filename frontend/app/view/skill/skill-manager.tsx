@@ -360,7 +360,10 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
     return (
         <div class="agent-primitive-modal-readonly">
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
-            <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
+            {/* Not for an archived learned skill: it is given to no one, and its record says so. */}
+            <Show when={!p.m.learned().some((item) => item.id === skill().id && item.state === "archived")}>
+                <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
+            </Show>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
             <Show when={p.m.learned().find((item) => item.id === skill().id)}>
                 {(item) => <SkillLearnedDetail model={model} item={item()} />}

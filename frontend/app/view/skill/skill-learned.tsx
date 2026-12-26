@@ -48,7 +48,8 @@ export function learnedFacts(
     reach: (skill: SkillCatalogItem) => string[] = reachFacts,
 ): string[] {
     const learner = agents.find((a) => a.id === item.agent);
-    const facts = [...(skill ? reach(skill) : []), t("skill.learned.from", { name: learner?.name ?? item.agent })];
+    // An archived skill is given to no one, whatever its switches say.
+    const facts = [...(skill && item.state !== "archived" ? reach(skill) : []), t("skill.learned.from", { name: learner?.name ?? item.agent })];
     const oneAgent = !!skill && !skill.all_agents && !skill.new_agents && skill.bound_count === 1;
     if (item.last_used_ms !== null) {
         facts.push(t("skill.learned.used", { count: item.use_count, ago: formatTimeAgo(item.last_used_ms) }));
@@ -106,8 +107,7 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
             <span class="agent-primitive-modal-field-label">{t("skill.learned.recordLabel")}</span>
             <p class="agent-primitive-modal-global-note">
                 <Pill tone={stateTone(props.item.state)}>{stateLabel(props.item.state)}</Pill>{" "}
-                {/* An archived skill is given to no one, whatever its switches say: the note below says so instead. */}
-                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog(), archived() ? () => [] : reachSentences)}>
+                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog(), reachSentences)}>
                     {(fact) => <span>{fact}. </span>}
                 </For>
             </p>

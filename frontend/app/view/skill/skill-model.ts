@@ -114,8 +114,8 @@ export class SkillCatalogModel extends CatalogModel<SkillCatalogItem, SkillDraft
             await RpcApi.SkillLearnedSetArchivedCommand(TabRpcClient, { skill_id: skillId, archived });
             await this.refresh();
         } catch (e) {
-            const failed = archived ? "Couldn't archive this skill" : "Couldn't restore this skill";
-            this.setError(`${failed}: ${(e as Error).message ?? e}`);
+            const key = archived ? "skill.learned.archiveFailed" : "skill.learned.restoreFailed";
+            this.setError(t(key, { error: String((e as Error).message ?? e) }));
         }
     }
 

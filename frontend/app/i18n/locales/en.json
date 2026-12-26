@@ -261,6 +261,8 @@
     "skill.learned.archiveConfirm": "Archive",
     "skill.learned.archiveBody": "No agent is given it while it is archived. You can restore it.",
     "skill.learned.archivedNote": "Archived: no agent is given it.",
+    "skill.learned.archiveFailed": "Couldn't archive this skill: {{error}}",
+    "skill.learned.restoreFailed": "Couldn't restore this skill: {{error}}",
     "skill.manager.boundAria": "Agents it is bound to",
     "skill.manager.unbind": "Unbind",
     "skill.manager.unbindAria": "Unbind {{name}}",

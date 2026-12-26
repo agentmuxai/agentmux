@@ -1,7 +1,6 @@
 # Skills from completed tasks: a learning loop built into AgentMux, for every harness
 
 **Status:** active. Approved 2026-12-13 (task #49779; the build is #49780). Written 2026-12-10. Step 1 of §11 is `crates/srv-core/src/backend/learned_skills/`.
-**Author:** Loap@narko.
 **Scope:** a new skill class and a review of finished tasks, on top of Dreams v2 (`SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md`, built as #49756), the skills store (`crates/srv-core/src/backend/storage/skills.rs`, `skill_reach.rs`, `skill_optout.rs`) and how skills reach each harness (`agent_config::build_config_files`, `host_agent_files`). No code in this document.
 
 Words. A **learned skill** is a skill AgentMux wrote or patched from finished work: one `SKILL.md` in the Agent Skills format (agentskills.io), text only. The **library** is every skill an agent can see. A **task review** is the pass of §3, one per finished task. A **library dream** is the nightly pass of §4. A **protected skill** is any skill the loop may never change (§6.3). Everything about passes (proposer, checker, refused, undo, budget) is Dreams v2's and is used by its names.
@@ -99,9 +98,9 @@ The skill loop is a third **kind** of pass on Dreams v2's runner. Nothing here d
 | Budgets: per pass $0.25, per agent per day $0.50, fleet $5 a night | One shared budget; a per-kind line (§9) |
 | Read-only handle to the condensed record by time range | The task's span |
 
-**What the build needs from Dreams v2, and where it stands** (agreed with its author, Loap-3, #49756, 2026-12-10):
+**What the build needs from Dreams v2, and where it stands** (agreed with its author, #49756, 2026-12-10):
 - **(a) The pass record typed by kind: ready.** `memory_kind` is a free string on the dream row, so `skills` needs no schema change; the states `checking`, `refused`, `partly_applied` and a verdict row per operation (approved, refused or unchecked; by flag, checker or rule; the checker's problems and model) are in its PR #9781.
-- **(b) A target adapter: not isolated yet.** The runner is generic over the two model calls, but its `Pass`, prompt and validation are memory-specific and the file IO of `dream_exec` works on the memory folder. Loap-3 will factor that IO into a small **`Target`** (heads, write, remove, publish, owner and directory) with memory as its first implementation, in its step 2b-3, and make the memory hard rules a function the runner is given (a hook). The skills target is mine. Those five methods are enough: heads (a skill's current text and hash), write (a `SKILL.md` only), remove (an archive), publish (render into each harness's place and rebuild the index), owner and directory (agent or workspace).
+- **(b) A target adapter: not isolated yet.** The runner is generic over the two model calls, but its `Pass`, prompt and validation are memory-specific and the file IO of `dream_exec` works on the memory folder. Dreams v2's author will factor that IO into a small **`Target`** (heads, write, remove, publish, owner and directory) with memory as its first implementation, in its step 2b-3, and make the memory hard rules a function the runner is given (a hook). The skills target is this build's. Those five methods are enough: heads (a skill's current text and hash), write (a `SKILL.md` only), remove (an archive), publish (render into each harness's place and rebuild the index), owner and directory (agent or workspace).
 - **(c) A checker prompt per kind and (d) per-kind budget lines and the privacy class of a route: not built; Dreams v2's step 3.** A skills pass is marked private-only there.
 - **(e) The read handle onto the condensed record by agent and time range: not built; Dreams v2's step 4.** A task review needs it first, so this build asks that the handle (read-only, by agent and time range) be moved ahead of the rest of that step.
 - **Order that follows:** this build's step 3 (the task review on the runner) starts after Dreams v2's 2b-3 (the `Target`) and the read handle; this build's steps 1 and 2 need neither.
@@ -133,10 +132,10 @@ A learned skill is rendered like any effective skill: `Store::effective_skills` 
 
 ### 6.5 Hermes
 
-Hermes writes its own skills into its own home. Those stay Hermes's and are not synced into the library in this version. Agreed with Jory (#49776), from Hermes 0.19.0's source:
+Hermes writes its own skills into its own home. Those stay Hermes's and are not synced into the library in this version. Agreed with the Hermes work (#49776), from Hermes 0.19.0's source:
 - **Hermes reads the library from an external skills directory.** Hermes's background review and its curator are hard-refused there (they treat it as externally owned and read-only to autonomous curation). A foreground turn in which the person directs an edit can still patch an external skill, so **AgentMux makes the materialized folder read-only on disk**: the guarantee is ours to set.
-- **The contract.** When the folder exists, AgentMux puts its absolute path in the launch environment of a Hermes agent as `AGENTMUX_SKILLS_DIR`; Jory's prepare step (`blockcontroller/hermes_home.rs`) adds it to the managed `skills.external_dirs` block of Hermes's `config.yaml`. Nothing else in Hermes's config is ours. If the person has their own `skills:` key in `config.yaml`, the file is left alone and neither folder is read (Jory's step logs it).
-- **Homes.** The change AgentY approved and Jory is building makes one `HERMES_HOME` per agent (`<account home>/agents/<uid>`), so Hermes's own memory, sessions and skills are per agent; the old shared home stays untouched as an archive and its `skills/` folder joins every agent's external directories. Our library is a separate store, reaching every harness.
+- **The contract.** When the folder exists, AgentMux puts its absolute path in the launch environment of a Hermes agent as `AGENTMUX_SKILLS_DIR`; the Hermes prepare step (`blockcontroller/hermes_home.rs`) adds it to the managed `skills.external_dirs` block of Hermes's `config.yaml`. Nothing else in Hermes's config is ours. If the person has their own `skills:` key in `config.yaml`, the file is left alone and neither folder is read (that step logs it).
+- **Homes.** The approved change the Hermes work is building makes one `HERMES_HOME` per agent (`<account home>/agents/<uid>`), so Hermes's own memory, sessions and skills are per agent; the old shared home stays untouched as an archive and its `skills/` folder joins every agent's external directories. Our library is a separate store, reaching every harness.
 - **Both loops stay on.** Hermes's review writes only into its own home; ours writes only into the library. They do not collide.
 
 ## 7. Safety

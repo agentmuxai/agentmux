@@ -111,11 +111,33 @@ describe("learned skills in Memory → Skills", () => {
         rpc.SkillLearnedListCommand.mockResolvedValue([learned({ state: "archived" })]);
         render(() => <SkillManager />);
         await screen.findByText("Learned");
+        // Not on its card in the list either (the details replace the list once opened).
+        expect(screen.getByText("fix-ci").closest(".skill-card")!.textContent).not.toMatch(/New agents|Every agent|\d agents?/);
         fireEvent.click(screen.getByText("fix-ci"));
         const line = (await screen.findByText("Learned from finished tasks")).nextElementSibling!;
         expect(line.textContent).toContain("Learned from Korp.");
         expect(line.textContent).not.toMatch(/Given to|Used by/);
         expect(screen.getByText("Archived: no agent is given it.")).toBeTruthy();
+        // Nor does the line under its name.
+        const details = document.querySelector(".agent-primitive-modal-readonly")!;
+        expect(details.textContent).not.toMatch(/Given to|Used by/);
+    });
+
+    it.each([
+        ["active", "Archive", "Couldn't archive this skill: boom"],
+        ["archived", "Restore", "Couldn't restore this skill: boom"],
+    ])("says why when %s skill's %s fails", async (state, button, message) => {
+        rpc.SkillLearnedListCommand.mockResolvedValue([learned({ state })]);
+        rpc.SkillLearnedSetArchivedCommand.mockRejectedValue(new Error("boom"));
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        fireEvent.click(await screen.findByRole("button", { name: button }));
+        if (button === "Archive") {
+            await screen.findByText("Archive “fix-ci”?");
+            fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        }
+        expect(await screen.findByText(message)).toBeTruthy();
     });
 
     it.each([

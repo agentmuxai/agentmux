@@ -139,7 +139,7 @@ pub(crate) fn added<'a>(text: &'a str, previous: Option<&str>) -> Vec<&'a str> {
 fn check_added(lines: &[&str], against: Against) -> Result<(), Refusal> {
     for line in lines {
         let low = line.to_lowercase();
-        if agentmux_common::redact::redact_secrets(line) != *line {
+        if agentmux_common::redact::redact_secrets_at_word_starts(line) != *line {
             return Err(Refusal::Credential);
         }
         if names_a_private_thing(&low, against.host_names) {
