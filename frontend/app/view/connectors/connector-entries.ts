@@ -144,6 +144,20 @@ interface Face {
     service?: GoogleService;
 }
 
+const serviceOn = (a: Account, service: GoogleService): boolean =>
+    serviceState(SERVICES.find((x) => x.service === service)!, a.context.granted_scopes ?? []) !== "off";
+
+/**
+ * A Google card listing only accounts with that service off (the Gmail card holds those with every service off, such as
+ * a sign-in made for the Gemini CLI): it says so, not "Connected", which would read as if agents could use it.
+ */
+function serviceOffState(face: Face): string | null {
+    const { service, accounts } = face;
+    if (!service || accounts.length !== 1 || serviceOn(accounts[0], service) || accountState(accounts[0]).tone !== "ok") return null;
+    const state = t("connectors.state.serviceOff", { service: face.name });
+    return t("connectors.state.withWho", { state, who: accountLabel(accounts[0], accounts) });
+}
+
 /**
  * The cards one catalog tile makes: one, except Google, which is one account per sign-in but three connectors (§4.10).
  * A Google service's card holds the accounts that have that service on, so one account can show under several cards. An
@@ -153,11 +167,9 @@ interface Face {
 function facesOf(tile: ServiceTile, sorted: readonly Account[]): Face[] {
     const mine = tile.id === "agentmux" ? [] : sorted.filter((a) => brandForProvider(a.provider) === tile.id);
     if (tile.id !== "google") return [{ key: tile.id, name: connectorName(tile), line: connectorLine(tile.id), accounts: mine }];
-    const on = (a: Account, service: GoogleService) =>
-        serviceState(SERVICES.find((x) => x.service === service)!, a.context.granted_scopes ?? []) !== "off";
     return GOOGLE_CARDS.map((service, i) => {
         const info = SERVICES.find((x) => x.service === service)!;
-        const accounts = mine.filter((a) => on(a, service) || (i === 0 && !GOOGLE_CARDS.some((s) => on(a, s))));
+        const accounts = mine.filter((a) => serviceOn(a, service) || (i === 0 && !GOOGLE_CARDS.some((s) => serviceOn(a, s))));
         return { key: service, name: info.label, line: connectorLine(service), accounts, service };
     });
 }
@@ -183,7 +195,8 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
                 const reconnect = mine.length === 1 && needing.length === 1 ? needing[0] : undefined;
                 // Reconnect stands in for Connect while a sign-in has run out; otherwise Connect stays (§4.10).
                 const control = reconnect ? "reconnect" : base.canAdd ? "connect" : "open";
-                return { ...base, connected: true, tone: s.tone, state: s.state, control, reconnect };
+                const off = serviceOffState(face);
+                return { ...base, connected: true, tone: off ? "idle" : s.tone, state: off ?? s.state, control, reconnect };
             }
             return { ...base, connected: false, tone: "idle", state: null, control: textOnly ? "howto" : "connect" };
         })

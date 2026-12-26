@@ -204,7 +204,7 @@ function desktopOnlyApi() {
         approvals: {
             ...unavailableHostApi<ApprovalHostApi>(
                 "approvals",
-                refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget")
+                refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget", "decidePack", "removePack")
             ),
             // The version panel's buttons and the answer to an agent's upgrade request. A browser has no host to relay
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
@@ -429,6 +429,7 @@ function logAndDialogApi() {
         allowForeground: resolved(undefined),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
+        showOpenFolderDialog: resolved(null),
         showSaveFileDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),
         showImportWorkspaceDialog: resolved(null),

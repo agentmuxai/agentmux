@@ -26,7 +26,12 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { createPaneFlushQueue, paneCursorHold, paneFlushRate } from "./stream-flush-rate";
 import { createStreamFlushQueue } from "./stream-flush-queue";
-import { HIDDEN_DELAY_MS, __resetStreamSchedulerForTests } from "./stream-scheduler";
+import {
+    HIDDEN_DELAY_MS,
+    __markInputForTests,
+    __resetStreamSchedulerForTests,
+    requestStreamFlush,
+} from "./stream-scheduler";
 import type { DocumentNode } from "../../agent-model/types";
 
 describe("paneFlushRate", () => {
@@ -142,6 +147,34 @@ describe("a pane's flush queue asks the scheduler for the pane's rate", () => {
         setDormant(false); // the helper's effect asks again, which re-arms the scheduler
         runFrame();
         expect(docs.length).toBeGreaterThan(0);
+        dispose();
+    });
+
+    it("a hidden pane held for typing loses no line, and shows them all in the frame after it is shown", () => {
+        const [isDormant, setDormant] = createSignal(true);
+        dormant.set("b", isDormant);
+        state.focused = "b";
+        const { model: m, docs } = model();
+        let q!: ReturnType<typeof createPaneFlushQueue>;
+        const dispose = createRoot((d) => {
+            q = createPaneFlushQueue(m, "b");
+            return d;
+        });
+        runFrame();
+        docs.length = 0;
+        __markInputForTests();
+        for (const id of ["n1", "n2", "n3"]) {
+            q.pushNewNode(node(id));
+            q.scheduleFlush();
+        }
+        clock += HIDDEN_DELAY_MS;
+        requestStreamFlush("seen", () => {}); // a shown pane asks too, so the frame weighs every pending one
+        runFrame();
+        expect(docs).toHaveLength(0);
+        setDormant(false);
+        runFrame();
+        const shown = JSON.stringify(docs);
+        for (const id of ["n1", "n2", "n3"]) expect(shown).toContain(`"${id}"`);
         dispose();
     });
 

@@ -24,18 +24,28 @@ import { followSrvList } from "@/app/store/srv-list-feed";
 import type { WidgetInstallRequest } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
-import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
-import { InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
+import { WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
+import { approveLabel, denyLabel, InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
 import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<WidgetInstallRequest[]>([]);
+
+/** Asks srv for its list again; set once the window follows it. */
+let askAgain: () => Promise<void> = async () => {};
 
 // The signer is part of a version: a re-signed package is a new prompt.
 const keyOf = (r: Pick<WidgetInstallRequest, "id" | "hash" | "signature">) => `${r.id}@${r.hash}@${r.signature?.fingerprint ?? ""}`;
 
 /** Sends the answer to srv through the host, the one way an approval can. */
-const decide = (r: WidgetInstallRequest, approve: boolean): Promise<void> =>
-    getApi().approvals.decideWidget(r.id, r.hash, approve, r.signature?.fingerprint ?? "", { kind: r.kind, permissions: r.permissions });
+async function decide(r: WidgetInstallRequest, approve: boolean): Promise<void> {
+    try {
+        await getApi().approvals.decideWidget(r.id, r.hash, approve, r.signature?.fingerprint ?? "", { kind: r.kind, permissions: r.permissions });
+    } catch (e) {
+        // An answer that failed may be to a request srv no longer has: its list, asked again, closes what is left of it.
+        void askAgain();
+        throw e;
+    }
+}
 
 function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCloseProps): JSX.Element {
     const r = props.request;
@@ -61,8 +71,8 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
             // Not signed by the publisher's usual key: the risky choice isn't
             // the bright one, and focus starts on "Don't install".
             destructive={r.signature?.state === "key_changed"}
-            confirmLabel={installLabel(r)}
-            cancelLabel={t("widgetInstall.deny")}
+            confirmLabel={approveLabel(r)}
+            cancelLabel={denyLabel(r)}
             onConfirm={() => answer(true)}
             onCancel={() => void answer(false)}
         >
@@ -85,7 +95,9 @@ function showCard(r: WidgetInstallRequest): PaneRequestHandle {
         operatorOnly: true,
         Component: WidgetInstallCard,
         props: { request: r, decide: (approve: boolean) => decide(r, approve) },
-        summary: r.source ? installTitle(r) : `${r.agent}: install ${r.name}`,
+        summary: r.source
+            ? installTitle(r)
+            : t(r.installed_version ? "widgetInstall.summaryUpdate" : "widgetInstall.summaryInstall", { agent: r.agent, name: r.name }),
         waits: false,
         // The pane was closed with the question open: No.
         onGone: () => void decide(r, false).catch(() => {}),
@@ -124,7 +136,7 @@ export function startWidgetInstallRequests(): void {
             })
         )
     );
-    followSrvList({
+    askAgain = followSrvList({
         name: "widget install requests",
         subscribe: (onAnswer) => onMuxEvent(WpsEvent.WidgetRequests, onAnswer),
         fetch: () => RpcApi.WidgetsRequestsCommand(TabRpcClient),

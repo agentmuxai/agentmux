@@ -63,7 +63,14 @@ describe("useSyntheticAuthRow", () => {
 });
 
 describe("useAuthHealth", () => {
-    function mount(opts: { failure?: PaneFailure | null; canRetry?: boolean; recheck?: () => Promise<boolean> }) {
+    function mount(opts: {
+        failure?: PaneFailure | null;
+        canRetry?: boolean;
+        recheck?: () => Promise<boolean>;
+        account?: () => { id: string; status: string; updated_at: string } | undefined;
+        signingIn?: boolean;
+        container?: boolean;
+    }) {
         const pane = fakePane(opts.failure ?? null);
         const notifyControllerHealthy = vi.fn();
         const refreshLinkedAccountId = vi.fn(async () => {});
@@ -77,8 +84,9 @@ describe("useAuthHealth", () => {
                     canRetry: () => opts.canRetry ?? false,
                     notifyControllerHealthy,
                     recheckAuthAfterBind: opts.recheck ?? (async () => true),
+                    loginWaiting: () => opts.signingIn ?? false,
                 },
-                refreshLinkedAccountId,
+                account: { currentAccount: (opts.account ?? (() => undefined)) as never, refreshLinkedAccountId },
                 deps: {
                     failureCode: () => pane.state.failure?.data.code,
                     subscribe: (eventType, handler) => {
@@ -86,6 +94,7 @@ describe("useAuthHealth", () => {
                         return () => delete handlers[eventType];
                     },
                     sleep: async () => {},
+                    container: () => opts.container ?? false,
                 },
             });
             return { ...h, dispose };
@@ -125,6 +134,46 @@ describe("useAuthHealth", () => {
         // A passing recheck is proof of health: the auth row clears.
         expect(blocked.pane.state.failure).toBeNull();
         blocked.dispose();
+    });
+
+    // A sign-in redone in Connectors changes the linked account and no link, so no identity event comes.
+    type Linked = { id: string; status: string; updated_at: string };
+    const linkedAt = (status: string, updated_at: string, id = "a1"): Linked => ({ id, status, updated_at });
+    async function accountRedone(over: { from?: Linked; to: Linked; failure?: PaneFailure | null; signingIn?: boolean; container?: boolean }) {
+        const recheck = vi.fn(async () => true);
+        const [account, setAccount] = createSignal<Linked | undefined>(over.from ?? linkedAt("needs_reauth", "1"));
+        const m = mount({
+            recheck,
+            failure: over.failure === undefined ? failure("auth") : over.failure,
+            account,
+            signingIn: over.signingIn,
+            container: over.container,
+        });
+        setAccount(over.to);
+        await new Promise((r) => setTimeout(r, 0));
+        const left = m.pane.state.failure;
+        m.dispose();
+        return { recheck, left };
+    }
+
+    it("rechecks a signed-out pane when its linked account is signed in again", async () => {
+        const redone = await accountRedone({ to: linkedAt("valid", "2") });
+        expect(redone.recheck).toHaveBeenCalled();
+        expect(redone.left).toBeNull();
+        // Already "valid" (nothing had noticed the refusal): the new sign-in shows by its time alone.
+        const again = await accountRedone({ from: linkedAt("valid", "1"), to: linkedAt("valid", "2") });
+        expect(again.recheck).toHaveBeenCalled();
+    });
+
+    it.each([
+        ["the account still needs a sign-in", { to: linkedAt("needs_reauth", "2") }],
+        ["nothing about the account changed", { from: linkedAt("valid", "1"), to: linkedAt("valid", "1") }],
+        ["the pane is not signed out", { to: linkedAt("valid", "2"), failure: null }],
+        ["a sign-in made from this pane is under way", { to: linkedAt("valid", "2"), signingIn: true }],
+        ["the agent signs in inside its container", { to: linkedAt("valid", "2"), container: true }],
+        ["another account was linked (the identity event's job)", { to: linkedAt("valid", "2", "a2") }],
+    ])("does not recheck on an account change when %s", async (_name, over) => {
+        expect((await accountRedone(over)).recheck).not.toHaveBeenCalled();
     });
 
     it("unsubscribes when disposed", () => {

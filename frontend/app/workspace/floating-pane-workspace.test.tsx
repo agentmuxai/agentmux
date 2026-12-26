@@ -36,12 +36,15 @@ const h = vi.hoisted(() => {
             sample: vi.fn<(s: unknown) => { clearIndicator: boolean }>(() => ({ clearIndicator: false })),
         },
         api: null as unknown as ReturnType<typeof makeApi>,
+        // What the Editors answer before a move: false when the person keeps their unsaved text.
+        askBeforeMoving: vi.fn<(blockIds: string[]) => Promise<boolean>>(async () => true),
     };
 });
 
 function makeApi() {
     return {
         closeWindowByLabel: vi.fn<(label: string) => Promise<void>>(async () => {}),
+        focusWindow: vi.fn<(label: string) => Promise<void>>(async () => {}),
         listen: vi.fn<(event: string, handler: (payload: Record<string, unknown>) => void) => Promise<() => void>>(
             async (event, handler) => {
                 h.listeners[event] = handler;
@@ -128,6 +131,10 @@ vi.mock("./floater-panes", () => ({
     redockFloaterPane: (...a: unknown[]) => h.redockFloaterPane(...a),
 }));
 vi.mock("./redock-arming", () => ({ createRedockArming: () => h.arming }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({
+    askBeforeMoving: (blockIds: string[]) => h.askBeforeMoving(blockIds),
+    blocksOfTab: () => ["b1"],
+}));
 
 import * as Global from "@/store/global";
 import * as MOS from "@/store/mos";
@@ -706,6 +713,8 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
             await vi.waitFor(() => expect(h.api.windows.getFloatingRedockTarget).toHaveBeenCalledWith("main-1"));
             await flush();
             expect(h.redockFloaterPane).not.toHaveBeenCalled();
+            // Nothing docked, so no window is raised over what the person is doing.
+            expect(h.api.focusWindow).not.toHaveBeenCalled();
         });
 
         it("aborts when the cursor resolves to a different window than the armed target", async () => {
@@ -971,6 +980,50 @@ describe("FloatingPaneWorkspace: header drag on Windows (host-side move loop)", 
         await vi.waitFor(() => expect(h.api.closeWindowByLabel).toHaveBeenCalledWith(LABEL));
         expect(h.api.closeWindowByLabel).toHaveBeenCalledTimes(1);
         log.mockRestore();
+    });
+
+    it("brings the window that took the pane forward after a drag redock, before this one closes", async () => {
+        h.arming.isArmed.mockReturnValue(true);
+        h.arming.target.mockReturnValue("main-1");
+        h.api.windows.resolveWindowAtCursor.mockResolvedValue({ label: "main-1", window_id: "w1" });
+        h.reload.mockImplementation(async (oref: string) =>
+            oref === "window:w1" ? { workspaceid: "ws2" } : { oid: "ws2", activetabid: "tab9" }
+        );
+        h.redockFloaterPane.mockImplementation(async () => {
+            setPlainBlocks([]);
+        });
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        const { gap } = mount();
+        await flush();
+        press(gap);
+        document.dispatchEvent(mouse("mouseup", { screenX: 640, screenY: 360 }));
+        h.listeners["window_drag_ended"]({ label: LABEL, moved: true });
+        await vi.waitFor(() => expect(h.api.closeWindowByLabel).toHaveBeenCalledWith(LABEL));
+        expect(h.api.focusWindow).toHaveBeenCalledWith("main-1");
+        expect(h.api.focusWindow.mock.invocationCallOrder[0]).toBeLessThan(
+            h.api.closeWindowByLabel.mock.invocationCallOrder[0]
+        );
+        log.mockRestore();
+    });
+
+    it("asks about unsaved text before a drag redock, and leaves the pane floating when the person keeps it", async () => {
+        h.arming.isArmed.mockReturnValue(true);
+        h.arming.target.mockReturnValue("main-1");
+        h.api.windows.resolveWindowAtCursor.mockResolvedValue({ label: "main-1", window_id: "w1" });
+        h.reload.mockImplementation(async (oref: string) =>
+            oref === "window:w1" ? { workspaceid: "ws2" } : { oid: "ws2", activetabid: "tab9" }
+        );
+        h.askBeforeMoving.mockResolvedValueOnce(false);
+        const { gap } = mount();
+        await flush();
+        press(gap);
+        document.dispatchEvent(mouse("mouseup", { screenX: 640, screenY: 360 }));
+        h.listeners["window_drag_ended"]({ label: LABEL, moved: true });
+        await vi.waitFor(() => expect(h.askBeforeMoving).toHaveBeenCalledWith(["b1"]));
+        await flush();
+        expect(h.redockFloaterPane).not.toHaveBeenCalled();
+        expect(h.api.closeWindowByLabel).not.toHaveBeenCalled();
+        expect(h.api.focusWindow).not.toHaveBeenCalled();
     });
 
     it("closes the floater after a drag redock even when this window's copy of the tab has not emptied yet, by reading the tab again", async () => {

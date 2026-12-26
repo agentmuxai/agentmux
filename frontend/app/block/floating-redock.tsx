@@ -9,6 +9,7 @@
 
 import { PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
 import * as MOS from "@/app/store/mos";
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { closeFloaterAfterRedock } from "@/app/workspace/floater-close";
 import { holdRedock } from "@/app/workspace/floating-redock-guard";
 import { floaterPanes, redockFloaterPane } from "@/app/workspace/floater-panes";
@@ -140,6 +141,8 @@ export async function redockThisFloater(): Promise<boolean> {
     if (!floatingWindowLabel()) return false;
     const target = await findRedockTarget();
     if (!target) return false;
+    // The window that takes the pane builds it again from what is saved, so an Editor with unsaved text is asked first.
+    if (!(await askBeforeMoving(blocksOfTab(atoms.activeTabId())))) return false;
     // Hold the guard across the saga AND the focus call: the floater's empty-tab watcher
     // closes the window as soon as the tab empties, which is before the saga call returns
     // (the backend broadcasts the tab update first), and a closed window runs no more code.

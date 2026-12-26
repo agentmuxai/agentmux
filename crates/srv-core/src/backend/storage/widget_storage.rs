@@ -61,6 +61,14 @@ impl Store {
         Ok(keys)
     }
 
+    /// Gives everything stored under `from` to `to`: how one maker's data is set aside when another's widget takes
+    /// its id, and comes back. A widget id never holds `@`, so a set-aside name is nobody's widget.
+    pub fn widget_storage_move(&self, from: &str, to: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE OR REPLACE db_widget_storage SET widget_id = ?2 WHERE widget_id = ?1", params![from, to])?;
+        Ok(())
+    }
+
     /// Everything the package stored (when it's uninstalled).
     pub fn widget_storage_purge(&self, widget_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();

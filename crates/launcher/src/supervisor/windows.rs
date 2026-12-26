@@ -277,14 +277,8 @@ pub(crate) async fn run_windows(
                         // Published its port but never answered: hung. Show
                         // the dialog rather than a silent no-op (#598).
                         log(&format!("forward fatal: {} — surfacing dialog", reason));
-                        show_fatal_dialog(
-                            "AgentMux",
-                            &format!(
-                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {}\n\nClose any leftover AgentMux processes and try again. If the problem persists, check the launcher log.",
-                                paths.data_dir.display(),
-                                reason
-                            ),
-                        );
+                        let words = crate::second_instance::not_responding_words(&paths.data_dir);
+                        show_fatal_dialog("AgentMux", &format!("{words} If the problem persists, check the launcher log."));
                         std::process::exit(2);
                     }
                 }
@@ -671,9 +665,6 @@ pub(crate) async fn run_windows(
         tokio::time::interval(std::time::Duration::from_secs(5));
     teardown_check_interval
         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Distinct exit code so the wedged-host teardown is unambiguous in any
-    // log/exit-code triage (spec: "launcher exit with a distinct code").
-    const TEARDOWN_BACKSTOP_EXIT_CODE: i32 = 86;
     // SPEC_SRV_HANG_WHILE_ALIVE_DETECTION_2026_08_03 (#942 family) — srv
     // liveness prober. Unlike the host's UI-thread probe, srv exposes a
     // synchronous HTTP health endpoint, so each tick gets a pass/fail
@@ -729,10 +720,10 @@ pub(crate) async fn run_windows(
                     unsafe {
                         windows_sys::Win32::System::JobObjects::TerminateJobObject(
                             job_handle,
-                            TEARDOWN_BACKSTOP_EXIT_CODE as u32,
+                            crate::teardown_backstop::EXIT_CODE as u32,
                         );
                     }
-                    break TEARDOWN_BACKSTOP_EXIT_CODE;
+                    break crate::teardown_backstop::EXIT_CODE;
                 }
             }
             _ = ui_probe_interval.tick() => {
@@ -874,7 +865,7 @@ pub(crate) async fn run_windows(
                 };
                 if clean_exit_ends_windows_run(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), &state).await {
                     log("CEF host exited cleanly (code 0) — shutting down");
-                    break 0;
+                    break crate::last_words::host_left_code(0, relaunch.is_some());
                 }
                 // Classify: a *system-OOM* exit (the OS ran out of commit) is
                 // transient and must be WAITED OUT, not hammered into the same
@@ -997,7 +988,7 @@ pub(crate) async fn run_windows(
                             Some(c) => host_child = c,
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }
@@ -1019,7 +1010,7 @@ pub(crate) async fn run_windows(
                                 host_restarts.len(),
                                 HOST_RESTART_WINDOW.as_secs(),
                             ));
-                            break code;
+                            break crate::last_words::give_up_code(code);
                         }
                         host_restarts.push(now);
                         // Crash classification + retry ladder (spec §7): the same fault
@@ -1085,7 +1076,7 @@ pub(crate) async fn run_windows(
                             Some(c) => host_child = c,
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }

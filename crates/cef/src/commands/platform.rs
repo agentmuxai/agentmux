@@ -1072,9 +1072,17 @@ pub(super) struct NoDialogGuard;
 /// responds — wrapped in `spawn_blocking` so it doesn't stall a shared
 /// Tokio worker, matching `get_window_position`'s precedent in `ipc.rs`.
 pub async fn show_open_file_dialog(
-    _args: &serde_json::Value,
+    args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let path = super::file_dialog::ask(DialogSpec::new(Kind::Open, ""), "show_open_file_dialog").await?;
+    // `folder: true` chooses a folder instead of a file; `title` says what it is for.
+    let folder = args.get("folder").and_then(|v| v.as_bool()) == Some(true);
+    let kind = if folder { Kind::Folder } else { Kind::Open };
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let path =
+        super::file_dialog::ask(DialogSpec::new(kind, title), "show_open_file_dialog").await?;
     Ok(match path {
         Some(p) => serde_json::json!(p.to_string_lossy()),
         None => serde_json::Value::Null,
