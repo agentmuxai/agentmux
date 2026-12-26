@@ -23,6 +23,7 @@ use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::Board;
+use crate::backend::storage::work_prs::pr_stage;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::server::app_api::kanban::holder_of;
 
@@ -68,6 +69,11 @@ fn claimed_needs_holder(holder: Option<&str>) -> bool {
     matches!(holder, None | Some("gone" | "waiting" | "limited" | "signed_out" | "error" | "stopped"))
 }
 
+/// The column of a task's work in hand: where its pull request puts it, else research or progress.
+fn working_column(t: &BoardTask) -> &'static str {
+    pr_stage(t).unwrap_or(if is_research_kind(&t.item.kind) { "research" } else { "progress" })
+}
+
 /// The column a task belongs in: the port of the frontend's `columnOf`.
 pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
@@ -88,19 +94,8 @@ pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
         }
         work_state::CANCELLED => "merged",
         work_state::BLOCKED | work_state::FAILED => "needs",
-        work_state::CLAIMED => {
-            if claimed_needs_holder(holder) {
-                "needs"
-            } else if t.card.pr.as_ref().and_then(|p| p.merged_at).is_some() {
-                "merged"
-            } else if !t.card.pr_url.is_empty() {
-                "review"
-            } else if is_research_kind(&t.item.kind) {
-                "research"
-            } else {
-                "progress"
-            }
-        }
+        work_state::CLAIMED if claimed_needs_holder(holder) => "needs",
+        work_state::CLAIMED => working_column(t),
         _ => "backlog",
     }
 }
@@ -311,6 +306,7 @@ mod tests {
     use crate::backend::storage::work_board::WorkCard;
     use crate::backend::storage::work_deps::AfterTask;
     use crate::backend::storage::work_prs::WorkPr;
+    use crate::backend::storage::work_spend::factory_stage_of;
     use crate::backend::storage::work_spend::CardTokens;
 
     fn task(state: &str) -> BoardTask {
@@ -382,6 +378,20 @@ mod tests {
         assert_eq!(column_of(&with_pr, Some("working")), "review");
         with_pr.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
         assert_eq!(column_of(&with_pr, Some("working")), "merged");
+    }
+
+    #[test]
+    fn a_merged_pull_request_of_another_repository_is_not_the_tasks_merge() {
+        let mut t = task("claimed");
+        t.card.repo = "Acme/App".into();
+        t.card.pr_url = "https://github.com/acme/engine/pull/7".into();
+        assert_eq!(column_of(&t, Some("working")), "review", "open, so still in review");
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        assert_eq!(column_of(&t, Some("working")), "progress");
+        assert_eq!(factory_stage_of(&t), "progress");
+        t.card.pr_url = "https://github.com/acme/app/pull/8".into();
+        assert_eq!(column_of(&t, Some("working")), "merged");
+        assert_eq!(factory_stage_of(&t), "merged");
     }
 
     #[test]
