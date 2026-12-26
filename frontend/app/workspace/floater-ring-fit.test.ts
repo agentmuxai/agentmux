@@ -13,6 +13,7 @@ import {
     FIT_W_VAR,
     fitFloaterRoot,
     installFloaterRingFit,
+    refitFloater,
     type FloaterWindowSize,
 } from "./floater-ring-fit";
 
@@ -78,6 +79,21 @@ describe("installFloaterRingFit", () => {
         await vi.waitFor(() => expect(read(el, FIT_W_VAR) * window.devicePixelRatio).toBeCloseTo(700));
         stop();
         window.dispatchEvent(new Event("resize"));
+        expect(windowSize).toHaveBeenCalledTimes(2);
+    });
+
+    it("fits again when asked: a change of a device pixel fires no resize", async () => {
+        const el = root();
+        let width = 903;
+        const windowSize = vi.fn(async () => ({ width, height: 400 }));
+        const wide = () => read(el, FIT_W_VAR) * window.devicePixelRatio;
+        const stop = installFloaterRingFit(windowSize);
+        await vi.waitFor(() => expect(wide()).toBeCloseTo(903));
+        width = 902;
+        refitFloater();
+        await vi.waitFor(() => expect(wide()).toBeCloseTo(902));
+        stop();
+        refitFloater();
         expect(windowSize).toHaveBeenCalledTimes(2);
     });
 

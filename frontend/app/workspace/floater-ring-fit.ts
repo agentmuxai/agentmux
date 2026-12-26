@@ -20,6 +20,16 @@ const RING_CSS_PX = 2;
 
 const ROOT_SELECTOR = ".floating-pane-workspace";
 
+/**
+ * A window event that asks for the fit again. A window a device pixel wider or narrower can keep the page's CSS size,
+ * which fires no `resize`, so an edge drag asks when it has ended.
+ */
+export const REFIT_EVENT = "agentmux-floater-refit";
+
+export function refitFloater(): void {
+    window.dispatchEvent(new Event(REFIT_EVENT));
+}
+
 /** A window as the host measures it, in device pixels. `border` is what Windows draws over each of its edges. */
 export interface FloaterWindowSize {
     width: number;
@@ -63,11 +73,12 @@ export function installFloaterRingFit(windowSize: () => Promise<FloaterWindowSiz
         } while (again && !stopped);
         asking = false;
     };
-    const onResize = (): void => void fit();
-    window.addEventListener("resize", onResize);
-    onResize();
+    const onChange = (): void => void fit();
+    const events = ["resize", REFIT_EVENT];
+    for (const type of events) window.addEventListener(type, onChange);
+    onChange();
     return () => {
         stopped = true;
-        window.removeEventListener("resize", onResize);
+        for (const type of events) window.removeEventListener(type, onChange);
     };
 }
