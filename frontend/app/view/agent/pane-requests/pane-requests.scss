@@ -19,10 +19,15 @@
     overflow-y: auto;
 }
 
-// A card that goes ahead unless stopped, in a narrow pane: its headline and countdown wrap, and at 40% of a short
-// pane the Stop button was below the fold. The larger share gives way first, as a question's does (below).
-// Before the question's rule, whose 85% wins when both are there.
+// A card that goes ahead unless stopped keeps its buttons at its bottom edge, so in a card shorter than its head,
+// headline, countdown and buttons together they lie over the words. In a short pane it therefore gets more than 40%,
+// and gives way first when the rows under it need the room. In a narrow pane its headline and countdown wrap too, and
+// it takes a larger share. Before the question's rule, whose share wins when both are there.
 .agent-request-stack:has(.agent-notice-card) {
+    max-height: max(40%, 11rem);
+    flex-shrink: 1000;
+    min-height: min(40%, 6rem);
+
     @container agent-pane (max-width: 280px) {
         max-height: 60%;
         flex-shrink: 1000;
