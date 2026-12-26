@@ -1119,6 +1119,42 @@ describe("MoveInView dry run", () => {
         expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("says why a row can't run also after an earlier pass, but not beside a pass in flight", async () => {
+        const job = (proposedId: string, state: string, reason: string) => ({
+            proposedId,
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: "d-7",
+            state,
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason,
+            canRun: false,
+            canApply: false,
+            canRevert: false,
+        });
+        const jobs = [job("a-1", "applied", "this agent's work is marked private or skipped"), job("a-2", "queued", "a pass is already queued")];
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "m", priced: false }, jobs } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("this agent's work is marked private or skipped");
+        expect(container.textContent).not.toContain("a pass is already queued");
+    });
+
     it("reads the pass list again after a domain is left out, so no row still offers its work", async () => {
         const job = {
             proposedId: "a-1",

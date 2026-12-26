@@ -1060,7 +1060,8 @@ function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
         if (stoppedPartWay(props.job)) return t("moveIn.dream.stopped");
         if (props.job.holdReason) return props.job.holdReason;
         if (props.job.error) return props.job.error;
-        if (props.job.reason && props.job.state === "idle") return props.job.reason;
+        // A pass in flight or waiting for review says so itself; any other row says why it can't run.
+        if (props.job.reason && !["queued", "running", "checking", "ready"].includes(props.job.state)) return props.job.reason;
         return "";
     };
     const checkTotal = () => (props.job.checks.approved ?? 0) + (props.job.checks.refused ?? 0) + (props.job.checks.unchecked ?? 0);
