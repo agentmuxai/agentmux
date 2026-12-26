@@ -88,6 +88,7 @@ fn reveal(label: &str, reason: &str) {
     let Some((hwnd, cloaked_at)) = entry else { return };
     // Fails harmlessly if the window was closed meanwhile.
     set_cloak(hwnd, false);
+    keyboard_to_page(hwnd);
     tracing::info!(
         target: "startup-paint",
         label = %label,
@@ -95,6 +96,88 @@ fn reveal(label: &str, reason: &str) {
         cloaked_ms = cloaked_at.elapsed().as_millis() as u64,
         "[floating-pane] cold floater revealed",
     );
+}
+
+/// The floater's own page: the bottom-most direct child of its frame. A browser pane adds its web content as a second
+/// child, above it. Null when the browser is not embedded yet.
+pub(super) unsafe fn frontend_child(frame: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GW_CHILD, GW_HWNDNEXT};
+    let mut bottom = GetWindow(frame, GW_CHILD);
+    let mut next = bottom;
+    while !next.is_null() {
+        bottom = next;
+        next = GetWindow(next, GW_HWNDNEXT);
+    }
+    bottom
+}
+
+/// A window shown before its page painted can have the keyboard on its frame, where the page never sees a key. Pass it
+/// to the page. Only from the frame itself, so it is never taken from where the person is typing.
+fn keyboard_to_page(hwnd: isize) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    let frame = hwnd as *mut std::ffi::c_void;
+    // SAFETY: plain window queries, on the UI thread that owns the frame.
+    unsafe {
+        if GetFocus() != frame {
+            return;
+        }
+        let page = frontend_child(frame);
+        if !page.is_null() {
+            SetFocus(page);
+            tracing::info!(target: "startup-paint", "[floating-pane] the keyboard was on the frame: passed to the page");
+        }
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::{frontend_child, keyboard_to_page};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SetWindowPos, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, WS_CHILD, WS_POPUP,
+    };
+
+    /// A plain window of the built-in "STATIC" class, never shown.
+    unsafe fn window(style: u32, parent: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let (name, extra, none) = (std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
+        let made = CreateWindowExW(0, class.as_ptr(), name, style, 0, 0, 10, 10, parent, none, none, extra);
+        assert!(!made.is_null());
+        made
+    }
+
+    #[test]
+    fn the_page_is_the_bottom_child_also_with_web_content_above_it() {
+        unsafe {
+            let frame = window(WS_POPUP, std::ptr::null_mut());
+            assert!(frontend_child(frame).is_null());
+            let page = window(WS_CHILD, frame);
+            let content = window(WS_CHILD, frame);
+            SetWindowPos(content, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            assert_eq!(frontend_child(frame), page);
+            DestroyWindow(frame);
+        }
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_the_page_only_from_the_frame() {
+        unsafe {
+            let frame = window(WS_POPUP, std::ptr::null_mut());
+            let page = window(WS_CHILD, frame);
+            let other = window(WS_POPUP, std::ptr::null_mut());
+
+            SetFocus(other);
+            keyboard_to_page(frame as isize);
+            assert_eq!(GetFocus(), other);
+
+            SetFocus(frame);
+            keyboard_to_page(frame as isize);
+            assert_eq!(GetFocus(), page);
+
+            DestroyWindow(frame);
+            DestroyWindow(other);
+        }
+    }
 }
 
 mod task {
