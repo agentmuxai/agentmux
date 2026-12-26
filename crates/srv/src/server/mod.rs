@@ -484,6 +484,7 @@ mod old_versions_handlers;
 mod http_fleet;
 mod http_viewer;
 mod http_viewer_attachments;
+mod http_viewer_computer_pair;
 mod http_viewer_computers;
 mod http_viewer_history;
 mod http_viewer_input;

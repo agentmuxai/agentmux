@@ -152,6 +152,8 @@ pub struct ViewerService {
     data_dir: Option<PathBuf>,
     tls: parking_lot::Mutex<Option<Arc<cert::ViewerTls>>>,
     pub pairing: pairing::Pairing,
+    /// The challenges my computers sign to connect with no code.
+    pub challenges: parking_lot::Mutex<pairing::Challenges>,
     pub hub: Arc<feed::FeedHub>,
     feeds: Arc<parking_lot::Mutex<FeedRegistry>>,
     max_per_device: usize,
@@ -197,6 +199,7 @@ impl ViewerService {
             data_dir,
             tls: parking_lot::Mutex::new(None),
             pairing: pairing::Pairing::new(),
+            challenges: Default::default(),
             hub,
             feeds: Arc::new(parking_lot::Mutex::new(FeedRegistry::default())),
             max_per_device,

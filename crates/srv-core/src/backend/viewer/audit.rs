@@ -36,6 +36,8 @@ pub enum Proof {
     Token,
     /// Its token, and the request signed by the key it paired with.
     Signed,
+    /// The request signed by its install key, for a computer of mine that is ticked on this one.
+    Install,
 }
 
 impl Proof {
@@ -44,6 +46,7 @@ impl Proof {
             Proof::Code => "the pairing code shown on this computer",
             Proof::Token => "its viewer token",
             Proof::Signed => "signed by its paired key",
+            Proof::Install => "signed by its install key; ticked for it on this computer",
         }
     }
 }

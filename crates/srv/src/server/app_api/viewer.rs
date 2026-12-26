@@ -177,6 +177,11 @@ fn register_devices(engine: &Arc<WshRpcEngine>, state: &AppState) {
 pub(crate) fn revoke_impl(state: &AppState, device_id: &str) -> Result<ViewerRevokeResult, String> {
     let revoked = state.mstore.viewer_device_delete(device_id).map_err(|e| format!("viewer.revoke: {e}"))?;
     if revoked {
+        if let Some(wan) = crate::server::lan_computers::identity(state) {
+            if let Err(e) = wan.lan_grant_device_forget(device_id) {
+                tracing::warn!(error = %e, "viewer: could not drop a revoked computer's mark");
+            }
+        }
         state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
     }
     let feeds_closed = state.viewer.close_device_feeds(device_id);
