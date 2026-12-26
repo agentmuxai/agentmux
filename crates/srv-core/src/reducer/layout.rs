@@ -113,7 +113,7 @@ pub(super) fn handle_layout_set_tree(
     // the exact vector — a wholesale tree replace — that once let a stale
     // frontend copy resurrect a deleted block's leaf. Windows no longer push
     // trees, but srv's seeders still replace whole trees here
-    // (INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md).
+    // (INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08).
     // Re-derive `new_tree`/the event from the now-authoritative (possibly
     // pruned) `tab.rootnode` rather than the caller's original value, so
     // what gets persisted matches what the reducer actually holds — a
