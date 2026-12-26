@@ -63,6 +63,8 @@ const CASES = [
     { id: "narrow-tall", width: 237, height: 741 },
     { id: "narrow-short", width: 237, height: 325 },
     { id: "wide", width: 600, height: 741 },
+    // Wider than the narrow layout's 280 px, in a pane so short that the card is about 104 px.
+    { id: "wide-short", width: 345, height: 260 },
 ];
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
