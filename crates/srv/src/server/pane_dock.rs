@@ -9,6 +9,7 @@
 use agentmux_common::api_types::PanePlaceRequest;
 
 use super::app_api::floater_place;
+use super::unsaved_editor::{self, Act};
 use super::*;
 use crate::backend::obj::Block;
 use crate::backend::rpc_types::{CommandPaneOpenData, PaneOpenResult};
@@ -43,6 +44,7 @@ fn service_call(method: &str, args: Vec<serde_json::Value>) -> WebCallType {
 
 /// Redock the floating pane `target` (in `src`, a tab and its workspace) into `tgt`: beside `beside`'s pane on its
 /// side code, or, with none, where it was torn from when that place can still be found. The pane is no floater after.
+/// This is an agent's move, not the person's, so the layout's focus stays where it is.
 async fn redock_into(
     state: &AppState,
     target: &str,
@@ -50,7 +52,7 @@ async fn redock_into(
     tgt: (&str, &str),
     beside: Option<(&str, u8)>,
 ) -> Result<serde_json::Value, String> {
-    // [block, source tab, source workspace, target tab, target workspace, beside block, side, as tab, members, active, to origin]
+    // [block, source tab, source workspace, target tab, target workspace, beside block, side, as tab, members, active, to origin, quiet]
     let call = service_call(
         "RedockFloatingPane",
         vec![
@@ -65,6 +67,7 @@ async fn redock_into(
             json!(null),
             json!(null),
             json!(beside.is_none()),
+            json!(true),
         ],
     );
     let ret = crate::server::service::handle_redock_floating_pane(state, &call).await;
@@ -75,6 +78,20 @@ async fn redock_into(
     Ok(ret.data.unwrap_or_default())
 }
 
+/// Put a pane back where it was torn from when the window would not open its floater. Says where it ended up.
+async fn undo_float(state: &AppState, target: &str, floater_ws: &str, home: (&str, &str)) -> &'static str {
+    let docked = match home_of(state, target).await {
+        Some((tab, ws)) => redock_into(state, target, (&tab, &ws), home, None).await.map(|_| ()),
+        None => Err("it is no longer in a tab".to_string()),
+    };
+    if let Err(e) = docked {
+        tracing::warn!(pane = %target, "float: the pane could not be docked again: {e}");
+        return "and it could not be docked again";
+    }
+    super::app_api::pane::delete_floater_workspace(state, floater_ws).await;
+    "the pane stays docked"
+}
+
 /// A Stop of the agent `agent_uid`: each floating pane it opened is docked into the tab `home_block` (its own pane)
 /// is in, where it was torn from when that place can still be found. Nothing is closed. Returns how many were docked.
 pub(crate) async fn dock_all(state: &AppState, agent_uid: &str, home_block: &str) -> usize {
@@ -83,6 +100,10 @@ pub(crate) async fn dock_all(state: &AppState, agent_uid: &str, home_block: &str
     for pane in floater_place::live_floaters(state, agent_uid).await {
         let Some((src_tab, src_ws)) = home_of(state, &pane).await else { continue };
         if src_tab == tgt_tab {
+            continue;
+        }
+        if let Some((_, why)) = unsaved_editor::refusal(state, &pane, Act::Move).await {
+            tracing::info!(pane = %pane, "agent stop: a floating pane stays floating: {why}");
             continue;
         }
         match redock_into(state, &pane, (&src_tab, &src_ws), (&tgt_tab, &tgt_ws), None).await {
@@ -124,19 +145,29 @@ pub(super) async fn dock(state: &AppState, agent: &str, req: &PanePlaceRequest) 
     if src_tab == tgt_tab {
         return refuse(StatusCode::CONFLICT, format!("NOT_FLOATING: {target} is already in your tab"));
     }
+    if let Some((status, text)) = unsaved_editor::refusal(state, target, Act::Move).await {
+        return refuse(status, text);
+    }
     let beside = split.map(|c| (own, c));
     let ret = match redock_into(state, target, (&src_tab, &src_ws), (&tgt_tab, &tgt_ws), beside).await {
         Ok(data) => data,
         Err(e) => return refuse(StatusCode::BAD_GATEWAY, format!("the pane could not be docked: {e}")),
     };
     let at = ret.get("placed").cloned().unwrap_or(json!(null));
-    (StatusCode::OK, Json(json!({ "pane": target, "docked": true, "tab_id": tgt_tab, "placed_by": at }))).into_response()
+    // With no side named the pane goes back where it was torn from, which need not be the caller's tab.
+    let landed = home_of(state, target).await.map_or(tgt_tab, |(tab, _)| tab);
+    (StatusCode::OK, Json(json!({ "pane": target, "docked": true, "tab_id": landed, "placed_by": at }))).into_response()
+}
+
+/// Whether a window shows the workspace `ws_id`.
+async fn has_window(state: &AppState, ws_id: &str) -> bool {
+    state.srv_state.lock().await.windows.values().any(|w| w.workspace_id == ws_id)
 }
 
 /// `float`: a docked pane the caller opened gets a window of its own, placed as an open's `floating` places one
 /// (the same size, spot, x and y; none gives the default, a browser's 1040 x 760 flush right).
 pub(super) async fn float(state: &AppState, agent: &str, req: &PanePlaceRequest) -> Response {
-    match float_pane(state, agent, &req.target_id, &req.place).await {
+    match float_pane(state, agent, req.block_id.as_deref(), &req.target_id, &req.place).await {
         Ok(body) => (StatusCode::OK, Json(body)).into_response(),
         Err((status, text)) => refuse(status, text),
     }
@@ -147,6 +178,7 @@ pub(super) async fn float(state: &AppState, agent: &str, req: &PanePlaceRequest)
 pub(crate) async fn float_pane(
     state: &AppState,
     agent: &str,
+    own: Option<&str>,
     target: &str,
     place: &agentmux_common::place_args::PlaceArgs,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
@@ -170,10 +202,21 @@ pub(crate) async fn float_pane(
     let Some((src_tab, src_ws)) = home_of(state, target).await else {
         return Err((StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab")));
     };
-    let open = floater_place::live_floaters(state, agent).await;
-    if open.len() >= floater_place::MAX_FLOATERS {
-        return Err((StatusCode::TOO_MANY_REQUESTS, floater_place::limit_text(&open)));
+    if let Some(refusal) = unsaved_editor::refusal(state, target, Act::Move).await {
+        return Err(refusal);
     }
+    let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
+    // The caller's window opens the floater, and the pane's own where the caller's is not known or has none. With
+    // neither there is nothing to open it: the pane is left where it is instead of being torn off unseen.
+    let own_ws = match own.filter(|b| !b.is_empty()) {
+        Some(block) => home_of(state, block).await.map(|(_, ws)| ws),
+        None => None,
+    };
+    let via_ws = match own_ws {
+        Some(ws) if has_window(state, &ws).await => ws,
+        _ if has_window(state, &src_ws).await => src_ws.clone(),
+        _ => return Err((StatusCode::CONFLICT, format!("NO_WINDOW: no open window can show {target} floating; it stays in its tab"))),
+    };
     super::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     let view = state.mstore.get::<Block>(target).ok().flatten().map(|b| crate::backend::obj::meta_get_string(&b.meta, "view", "")).unwrap_or_default();
     if view == "browser" {
@@ -192,8 +235,13 @@ pub(crate) async fn float_pane(
         return Err((StatusCode::BAD_GATEWAY, "the pane could not be floated: no workspace was made for it".to_string()));
     };
     super::pane_openers::set_floating(target, true);
+    // On the agent's record now, which the cap counts.
+    drop(slot);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
-    super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, open.len()).await;
+    if let Err(why) = super::app_api::pane::announce_floater(state, &via_ws, &new_ws, &cmd, &mut result, ahead).await {
+        let end = undo_float(state, target, &new_ws, (&src_tab, &src_ws)).await;
+        return Err((StatusCode::BAD_GATEWAY, format!("the window could not open the floating pane ({why}); {end}")));
+    }
     let mut body = json!({ "pane": target });
     if let Some(placed) = &result.placed {
         body["placed"] = json!(placed);
@@ -228,7 +276,8 @@ pub(crate) async fn float_for_handoff(state: &AppState, asked: Option<bool>, age
     if super::pane_openers::opened_by(pane, agent) && super::pane_openers::is_floating(pane) {
         return Some(json!({ "floated": true }));
     }
-    Some(match float_pane(state, agent, pane, &Default::default()).await {
+    let own = super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, agent).ok().flatten().map(|b| b.block.oid);
+    Some(match float_pane(state, agent, own.as_deref(), pane, &Default::default()).await {
         Ok(_) => json!({ "floated": true }),
         Err((_, why)) => json!({ "floated": false, "why": why }),
     })

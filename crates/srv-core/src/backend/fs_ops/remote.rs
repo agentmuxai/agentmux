@@ -82,9 +82,9 @@ async fn open(r: Remote<'_>) -> Result<std::sync::Arc<RemoteFiles>, String> {
 
 /// `path` on the host, absolute and tidy: `~` and a relative path under
 /// `home`, `.` and empty parts dropped, `..` taken back a level (never above
-/// `/`), no trailing `/`.
+/// `/`), no trailing `/`. Spaces are kept: they are part of a name, and what
+/// is deleted or written must be what was named.
 pub fn resolve(home: &str, path: &str) -> String {
-    let path = path.trim();
     let full = if path.is_empty() || path == "~" {
         home.to_string()
     } else if let Some(rest) = path.strip_prefix("~/") {
@@ -342,7 +342,7 @@ pub async fn write_file(r: Remote<'_>, path: &str, bytes: Vec<u8>) -> Result<(),
     let target = resolve(&home, path);
     if !editor_may_write(&home, &target) {
         return Err(format!(
-            "writeeditorfile: {target} on {} is outside your home folder there",
+            "The Editor saves only inside your home folder on {}.",
             r.connection
         ));
     }
@@ -380,6 +380,14 @@ mod tests {
         assert_eq!(parent("/"), None);
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(join("/home/u", "a"), "/home/u/a");
+    }
+
+    #[test]
+    fn a_space_at_either_end_is_part_of_the_name() {
+        let h = "/home/u";
+        assert_eq!(resolve(h, "/home/u/proj/ "), "/home/u/proj/ ");
+        assert_eq!(resolve(h, "report "), "/home/u/report ");
+        assert_eq!(resolve(h, " notes"), "/home/u/ notes");
     }
 
     #[test]
@@ -516,7 +524,7 @@ mod tests {
         assert!(write_file(r, "/etc/x", b"x".to_vec())
             .await
             .unwrap_err()
-            .contains("outside your home"));
+            .contains("saves only inside your home folder on "));
         assert!(read_file(r, "~").await.unwrap_err().contains("folder"));
     }
 

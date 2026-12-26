@@ -18,6 +18,9 @@ import { DiskEncryptionNotice } from "@/app/element/disk-encryption-notice";
 import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { LanLocalNetworkNotice } from "@/app/statusbar/LanLocalNetworkNotice";
 import { lanDiscoverabilityAtom, settingsAtom } from "@/app/store/global";
+import { serverCapIs } from "@/app/store/server-caps";
+import { Notice } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { CLOUD_GATEWAY_SETTING, CloudGateway } from "./cloud-gateway";
@@ -27,6 +30,7 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { JEKT_CARD_SETTING, JektInstallCard } from "./jekt-install-card";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
+import { ContactLobby, LOBBY_SETTING } from "./contact-lobby";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
 import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
 import { WatchedComputersList } from "./watched-computers";
@@ -86,6 +90,7 @@ export const DEVICES_SETTINGS = {
     cloudPresence: CLOUD_PRESENCE_SETTING,
     cloudGateway: CLOUD_GATEWAY_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
+    lobby: LOBBY_SETTING,
     jektCard: JEKT_CARD_SETTING,
     pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
@@ -136,6 +141,43 @@ function PairedMachinesBlock(): JSX.Element {
     );
 }
 
+/** Whether a program on this machine may message an agent without a token. */
+function TokenlessJektsRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="jekt:tokenless_sends"
+            id={DEVICES_SETTINGS.tokenlessJekts.id}
+            label={DEVICES_SETTINGS.tokenlessJekts.label}
+            description={DEVICES_SETTINGS.tokenlessJekts.description}
+            control={
+                <ToggleControl
+                    checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
+                    // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
+                    onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
+                />
+            }
+        />
+    );
+}
+
+/** Whether the status bar shows AgentMux Cloud. */
+function StatusbarCloudRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="statusbar:showmuxbuscloud"
+            id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
+            label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
+            description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
+            control={
+                <ToggleControl
+                    checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
+                    onChange={(v) => set("statusbar:showmuxbuscloud", v)}
+                />
+            }
+        />
+    );
+}
+
 /** What this machine tells the cloud and the status bar, each on by default. */
 function CloudToggles(): JSX.Element {
     return (
@@ -164,23 +206,13 @@ function CloudToggles(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="statusbar:showmuxbuscloud"
-                id={DEVICES_SETTINGS.statusbarMuxbusCloud.id}
-                label={DEVICES_SETTINGS.statusbarMuxbusCloud.label}
-                description={DEVICES_SETTINGS.statusbarMuxbusCloud.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["statusbar:showmuxbuscloud"] !== false}
-                        onChange={(v) => set("statusbar:showmuxbuscloud", v)}
-                    />
-                }
-            />
+            <StatusbarCloudRow />
         </>
     );
 }
 
-export function DevicesSection(): JSX.Element {
+/** Every setting of a machine that phones and other computers can reach. */
+function ReachableDevices(): JSX.Element {
     const s = createDevices();
 
     return (
@@ -228,19 +260,7 @@ export function DevicesSection(): JSX.Element {
                     />
                 }
             />
-            <SettingRow
-                settingKey="jekt:tokenless_sends"
-                id={DEVICES_SETTINGS.tokenlessJekts.id}
-                label={DEVICES_SETTINGS.tokenlessJekts.label}
-                description={DEVICES_SETTINGS.tokenlessJekts.description}
-                control={
-                    <ToggleControl
-                        checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
-                        // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
-                        onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
-                    />
-                }
-            />
+            <TokenlessJektsRow />
             <SectionHeader label={DEVICES_SETTINGS.hiddenAgents.label} />
             <HiddenAgents />
             <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
@@ -250,11 +270,34 @@ export function DevicesSection(): JSX.Element {
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
             <PairedMachinesBlock />
+            <SectionHeader label={DEVICES_SETTINGS.lobby.label} />
+            <ContactLobby />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
             <SectionHeader label={DEVICES_SETTINGS.jektCard.label} />
             <JektInstallCard />
             <CloudToggles />
         </div>
+    );
+}
+
+/** A cloud workspace: nothing can connect to it, so it says that once and shows only the settings that do something there. */
+function WorkspaceDevices(): JSX.Element {
+    return (
+        <div class="settings-section-body settings-section-body--single">
+            <Notice tone="accent">{t("settings.devices.workspaceUnreachable")}</Notice>
+            <TokenlessJektsRow />
+            <SectionHeader label={DEVICES_SETTINGS.muxbus.label} />
+            <MuxBusSignIn />
+            <StatusbarCloudRow />
+        </div>
+    );
+}
+
+export function DevicesSection(): JSX.Element {
+    return (
+        <Show when={!serverCapIs("lan.discovery", "never")} fallback={<WorkspaceDevices />}>
+            <ReachableDevices />
+        </Show>
     );
 }

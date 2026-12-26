@@ -21,6 +21,8 @@ $kanban-narrow: 760px;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    // Text that sets no colour of its own follows the pane's backdrop ink, like the board inside it.
+    color: var(--main-text-color);
 }
 
 // The section is its own named container, so it measures itself and not the pane it sits in (`.kanban-pane`
@@ -129,6 +131,23 @@ $kanban-narrow: 760px;
     color: var(--secondary-text-color);
 }
 
+.kanban-pending-delete {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--accent-color);
+    border-radius: var(--radius-sm);
+
+    // The words keep room to read in; a narrower pane puts the button under them.
+    > span {
+        flex: 1 1 12em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}
+
 .kanban-error {
     display: flex;
     align-items: center;
@@ -169,6 +188,12 @@ $kanban-narrow: 760px;
     @include mixins.when-motion-reduced(transition) {
         transition: none;
     }
+}
+
+// The counted strip is the board's first row and is only as tall as its words. With two `auto` rows the grid splits a
+// tall pane's spare height between the strip and the columns, which leaves a blank band above the columns.
+.kanban-board:has(> .kanban-stage-strip) {
+    grid-template-rows: min-content;
 }
 
 // Narrow panes: one long list with one scrollbar, each column a section under its sticky header, Needs you

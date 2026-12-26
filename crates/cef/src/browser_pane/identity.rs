@@ -133,11 +133,15 @@ pub fn set_for_block(block: &str, identity: Option<&str>) {
     }
 }
 
+/// Whether the pane of `block` has browsed in an Incognito jar, so a log names nothing of where it is.
+pub fn is_incognito_block(block: &str) -> bool {
+    registry().incognito_blocks.contains(block)
+}
+
 /// What a log may hold of an address the pane of `block` is at, or asks for: scheme and host, and for an Incognito pane
 /// nothing of it. `block` is empty for an address no pane is known for.
 pub fn address_for_log(block: &str, url: &str) -> String {
-    let incognito = registry().incognito_blocks.contains(block);
-    agentmux_common::log_address::log_address(url, incognito)
+    agentmux_common::log_address::log_address(url, is_incognito_block(block))
 }
 
 /// Drop the jars no tab uses any more, by srv's last list, past their grace.
@@ -267,8 +271,8 @@ pub fn wait_once_more(label: &str) -> bool {
     true
 }
 
-/// Whether pane `label` has waited for its profile: a creation run now is a
-/// retry.
+/// Whether pane `label` has waited for its profile.
+#[cfg(test)]
 pub fn is_waiting(label: &str) -> bool {
     registry().waits.contains_key(label)
 }
@@ -290,16 +294,16 @@ pub enum PaneJarStep {
 
 /// The jar step for pane `label` of `block`, shared by both creation paths
 /// (`creation.rs`): resolves the jar ([`context_for_block`]) and counts the
-/// waits for a profile that is still opening. `still_wanted` is asked only
-/// on a retry: a tab closed or re-created while it waited isn't created.
+/// waits for a profile that is still opening. `still_wanted` is asked on
+/// every run: a tab closed or re-created before this one isn't created.
 pub fn pane_jar_step(
     block: &str,
     label: &str,
     cache_root: Option<&str>,
     still_wanted: impl FnOnce() -> bool,
 ) -> PaneJarStep {
-    if is_waiting(label) && !still_wanted() {
-        tracing::info!(block, "[browser-identity] pane closed while its profile opened; not creating it");
+    if !still_wanted() {
+        tracing::info!(block, "[browser-identity] pane closed before it was made; not creating it");
         done_waiting(label);
         return PaneJarStep::Abort;
     }
@@ -531,6 +535,13 @@ mod tests {
         assert!(wait_once_more("idt-wait"), "the count starts over");
         done_waiting("idt-wait");
         assert!(!is_waiting("idt-wait"));
+    }
+
+    // A tab closed before its creation task ran: the first run asks too, not only a retry.
+    #[test]
+    fn a_pane_nothing_wants_any_more_is_not_created() {
+        let step = pane_jar_step("idt-gone", "browser-pane-idt-gone-1", None, || false);
+        assert!(matches!(step, PaneJarStep::Abort));
     }
 
     #[test]

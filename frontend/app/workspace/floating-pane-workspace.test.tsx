@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
         platform: { windows: false, mac: true, linux: false, wayland: false },
         maximized: false,
         blockIds: ["b1"] as string[],
+        panes: [] as { blockId: string; members: string[]; activeBlockId: string }[],
         listeners: {} as Record<string, (payload: Record<string, unknown>) => void>,
         reapply: vi.fn<(...a: unknown[]) => void>(),
         redockFloaterPane: vi.fn<(...a: unknown[]) => Promise<unknown>>(async () => {}),
@@ -35,12 +36,15 @@ const h = vi.hoisted(() => {
             sample: vi.fn<(s: unknown) => { clearIndicator: boolean }>(() => ({ clearIndicator: false })),
         },
         api: null as unknown as ReturnType<typeof makeApi>,
+        // What the Editors answer before a move: false when the person keeps their unsaved text.
+        askBeforeMoving: vi.fn<(blockIds: string[]) => Promise<boolean>>(async () => true),
     };
 });
 
 function makeApi() {
     return {
         closeWindowByLabel: vi.fn<(label: string) => Promise<void>>(async () => {}),
+        focusWindow: vi.fn<(label: string) => Promise<void>>(async () => {}),
         listen: vi.fn<(event: string, handler: (payload: Record<string, unknown>) => void) => Promise<() => void>>(
             async (event, handler) => {
                 h.listeners[event] = handler;
@@ -123,10 +127,14 @@ vi.mock("@/app/block/floating-maximize", () => ({ isFloatingMaximized: () => h.m
 vi.mock("@/app/block/floating-ontop", () => ({ useReapplyFloatingOnTop: (...a: unknown[]) => h.reapply(...a) }));
 vi.mock("./floater-panes", () => ({
     floaterPaneBlockId: (tabId: string) => (tabId ? h.blockIds[0] : undefined),
-    floaterPanes: () => [{ blockId: "b1", members: ["b1"], activeBlockId: "b1" }],
+    floaterPanes: () => h.panes,
     redockFloaterPane: (...a: unknown[]) => h.redockFloaterPane(...a),
 }));
 vi.mock("./redock-arming", () => ({ createRedockArming: () => h.arming }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({
+    askBeforeMoving: (blockIds: string[]) => h.askBeforeMoving(blockIds),
+    blocksOfTab: () => ["b1"],
+}));
 
 import * as Global from "@/store/global";
 import * as MOS from "@/store/mos";
@@ -157,6 +165,7 @@ beforeEach(() => {
     h.platform = { windows: false, mac: true, linux: false, wayland: false };
     h.maximized = false;
     h.blockIds = ["b1"];
+    h.panes = [{ blockId: "b1", members: ["b1"], activeBlockId: "b1" }];
     h.listeners = {};
     h.api = makeApi();
     h.reapply.mockReset();
@@ -661,6 +670,42 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
             );
         });
 
+        const second = { blockId: "b2", members: ["b2"], activeBlockId: "b2" };
+        const ghosts = () => h.redockFloaterPane.mock.calls.map((c) => [(c[0] as { blockId: string }).blockId, c[3]]);
+
+        it("docks every pane of a split floater, the next beside the one before, on the drop's axis", async () => {
+            h.panes = [h.panes[0], second, { blockId: "b3", members: ["b3"], activeBlockId: "b3" }];
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(3));
+            expect(ghosts()).toEqual([
+                ["b1", { blockId: "ghost-block", dir: 2, asTab: false }],
+                ["b2", { blockId: "b1", dir: 2, asTab: false }],
+                ["b3", { blockId: "b2", dir: 2, asTab: false }],
+            ]);
+        });
+
+        it("keeps the panes' order when they are dropped to the left of a pane", async () => {
+            h.panes = [h.panes[0], second];
+            h.api.windows.getFloatingRedockTarget.mockResolvedValue({ block_id: "ghost-block", dir: 3 });
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(2));
+            expect(ghosts()[1]).toEqual(["b2", { blockId: "b1", dir: 1, asTab: false }]);
+        });
+
+        it("adds every pane of a split floater to the pane's tabs when dropped on its middle", async () => {
+            h.panes = [h.panes[0], second];
+            h.api.windows.getFloatingRedockTarget.mockResolvedValue({ block_id: "ghost-block", dir: 8 });
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(2));
+            expect(ghosts()).toEqual([
+                ["b1", { blockId: "ghost-block", dir: 8, asTab: true }],
+                ["b2", { blockId: "ghost-block", dir: 8, asTab: true }],
+            ]);
+        });
+
         it("floats on when the window holds no drop for it: the pointer was on none of its landing guides", async () => {
             await armedDrag();
             h.api.windows.getFloatingRedockTarget.mockResolvedValue({} as { block_id: string; dir: number });
@@ -668,6 +713,8 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
             await vi.waitFor(() => expect(h.api.windows.getFloatingRedockTarget).toHaveBeenCalledWith("main-1"));
             await flush();
             expect(h.redockFloaterPane).not.toHaveBeenCalled();
+            // Nothing docked, so no window is raised over what the person is doing.
+            expect(h.api.focusWindow).not.toHaveBeenCalled();
         });
 
         it("aborts when the cursor resolves to a different window than the armed target", async () => {
@@ -933,6 +980,50 @@ describe("FloatingPaneWorkspace: header drag on Windows (host-side move loop)", 
         await vi.waitFor(() => expect(h.api.closeWindowByLabel).toHaveBeenCalledWith(LABEL));
         expect(h.api.closeWindowByLabel).toHaveBeenCalledTimes(1);
         log.mockRestore();
+    });
+
+    it("brings the window that took the pane forward after a drag redock, before this one closes", async () => {
+        h.arming.isArmed.mockReturnValue(true);
+        h.arming.target.mockReturnValue("main-1");
+        h.api.windows.resolveWindowAtCursor.mockResolvedValue({ label: "main-1", window_id: "w1" });
+        h.reload.mockImplementation(async (oref: string) =>
+            oref === "window:w1" ? { workspaceid: "ws2" } : { oid: "ws2", activetabid: "tab9" }
+        );
+        h.redockFloaterPane.mockImplementation(async () => {
+            setPlainBlocks([]);
+        });
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        const { gap } = mount();
+        await flush();
+        press(gap);
+        document.dispatchEvent(mouse("mouseup", { screenX: 640, screenY: 360 }));
+        h.listeners["window_drag_ended"]({ label: LABEL, moved: true });
+        await vi.waitFor(() => expect(h.api.closeWindowByLabel).toHaveBeenCalledWith(LABEL));
+        expect(h.api.focusWindow).toHaveBeenCalledWith("main-1");
+        expect(h.api.focusWindow.mock.invocationCallOrder[0]).toBeLessThan(
+            h.api.closeWindowByLabel.mock.invocationCallOrder[0]
+        );
+        log.mockRestore();
+    });
+
+    it("asks about unsaved text before a drag redock, and leaves the pane floating when the person keeps it", async () => {
+        h.arming.isArmed.mockReturnValue(true);
+        h.arming.target.mockReturnValue("main-1");
+        h.api.windows.resolveWindowAtCursor.mockResolvedValue({ label: "main-1", window_id: "w1" });
+        h.reload.mockImplementation(async (oref: string) =>
+            oref === "window:w1" ? { workspaceid: "ws2" } : { oid: "ws2", activetabid: "tab9" }
+        );
+        h.askBeforeMoving.mockResolvedValueOnce(false);
+        const { gap } = mount();
+        await flush();
+        press(gap);
+        document.dispatchEvent(mouse("mouseup", { screenX: 640, screenY: 360 }));
+        h.listeners["window_drag_ended"]({ label: LABEL, moved: true });
+        await vi.waitFor(() => expect(h.askBeforeMoving).toHaveBeenCalledWith(["b1"]));
+        await flush();
+        expect(h.redockFloaterPane).not.toHaveBeenCalled();
+        expect(h.api.closeWindowByLabel).not.toHaveBeenCalled();
+        expect(h.api.focusWindow).not.toHaveBeenCalled();
     });
 
     it("closes the floater after a drag redock even when this window's copy of the tab has not emptied yet, by reading the tab again", async () => {

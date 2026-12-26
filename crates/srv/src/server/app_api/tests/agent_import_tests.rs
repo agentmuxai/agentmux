@@ -76,11 +76,19 @@ struct World {
 
 /// An exporter with memory and a conversation, its archive in the importer's folder, and the importer.
 async fn world() -> World {
-    let mut state = test_state();
+    world_in(test_state(), None).await
+}
+
+/// [`world`] on `state`, the exporter given the seat role `role` first.
+async fn world_in(mut state: AppState, role: Option<&str>) -> World {
     state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
     let dir = tempfile::tempdir().unwrap();
     let exporter = leader_in_dir(&state, "Traveller", dir.path(), "host").await;
     let importer = leader_in_dir(&state, "Receiver", dir.path(), "host").await;
+    if let Some(role) = role {
+        let seat = crate::registry::AgentSeat { role: role.to_string(), ..Default::default() };
+        state.mstore.agent_seat_set(&exporter.id, Some(&seat)).unwrap();
+    }
     state.id_store.agent_native_memory_upsert(&exporter.id, "notes.md", "remember the plan", None, "", 17, 1).unwrap();
     let gfs = state.global_transcript_store.clone().unwrap();
     put(&gfs, &format!("agent:{}:current", exporter.id), &format!("{}\n{}\n", user("fix the build"), assistant("on it")));
@@ -133,6 +141,11 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!((made.name.as_str(), made.provider.as_str()), ("Wanderer", "claude"));
     assert!(made.shell.is_empty() && made.environment.is_empty(), "nothing a computer decides is taken");
     assert_eq!(made.working_directory, crate::backend::storage::agents::default_agent_working_dir("Wanderer"), "its folder is named, so its memory is written to it");
+    // Shaped like the fallback, but its own: a launch there leaves automatic memory on.
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("agents").join("wanderer");
+    let files = crate::server::picker_config::launch_files(&w.state.mstore, &w.state.id_store, &w.state.identity_store, &id, None, &folder.to_string_lossy()).unwrap();
+    assert!(!files.iter().any(|f| f.content.contains("autoMemoryEnabled")), "automatic memory stays on");
 
     let current = zone_text(&w.state, &format!("agent:{id}:current"));
     assert!(current.contains("fix the build") && current.contains("on it"), "{current}");
@@ -154,7 +167,7 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
 #[tokio::test]
 async fn a_move_keeps_the_id_and_is_refused_where_that_id_is_already_an_agent() {
     let w = world().await;
-    let (status, body) = import(&w.state, &w.importer, &w.file, None, None, false).await;
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("move"), None, false).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let why = body["error"].as_str().unwrap();
     assert!(why.contains("already an agent here"), "{why}");
@@ -282,4 +295,69 @@ async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_age
     assert_eq!(body["arrival_note_given_to_agent"], json!(false));
     assert!(body["warnings"].to_string().contains("codex"), "{body}");
     assert!(body["next"].as_str().unwrap().contains("not given the arrival note"), "{body}");
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_a_hand_over_is_imported_as_a_new_agent_unless_the_same_agent_is_asked_for() {
+    let w = world().await;
+    // The plain export left the agent running: with no mode, the file makes a new agent with an id of its own.
+    let (status, body) = import(&w.state, &w.importer, &w.file, None, None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mode"], json!("copy"));
+    assert_ne!(body["agent_id"], json!(w.exporter.id), "{body}");
+    assert_eq!(body["name"], json!("Traveller copy"));
+    assert_eq!(body["ok"], json!(true), "{body}");
+    let said = body["warnings"].to_string();
+    assert!(said.contains("may still be running"), "{body}");
+    // A hand-over an older build wrote has no mark: the answer says how to bring that agent in as itself.
+    assert!(said.contains("older build") && said.contains("mode move"), "{said}");
+
+    // Asked for in words, the same agent arrives, with a warning that the original may still run where it was made.
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("move"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["mode"].as_str(), body["agent_id"].as_str()), (Some("move"), Some(w.exporter.id.as_str())));
+    assert!(body["warnings"].to_string().contains("two computers now run one agent"), "{body}");
+
+    // A real import with no mode makes the new agent and leaves the original's record and history alone.
+    let (status, body) = import(&w.state, &w.importer, &w.file, None, None, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["agent_id"].as_str().unwrap();
+    assert_ne!(id, w.exporter.id);
+    assert!(w.state.mstore.agent_def_get(id).unwrap().is_some());
+    assert!(zone_text(&w.state, &format!("agent:{}:current", w.exporter.id)).contains("amx"), "the original's history is untouched");
+}
+
+#[tokio::test]
+async fn a_file_a_hand_over_wrote_is_the_same_agent_arriving_with_no_mode_and_no_warning() {
+    let w = world().await;
+    let file = w.dir.path().join("handed.abf");
+    crate::server::app_api::agent_export::write_archive_file(&w.state, &w.exporter, &file, (true, true, false), Some("narko".to_string())).await.unwrap();
+    let (status, body) = import(&w.state, &w.importer, "handed.abf", None, None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["mode"].as_str(), body["agent_id"].as_str()), (Some("move"), Some(w.exporter.id.as_str())), "{body}");
+    let warnings = body["warnings"].to_string();
+    assert!(!warnings.contains("may still be running") && !warnings.contains("two computers now run one agent"), "{warnings}");
+    // Its blocker is the one a move always had: the id is an agent here still.
+    assert!(body["blockers"].to_string().contains("already an agent here"), "{body}");
+    // An unmarked file named as a copy is a copy, and a marked one asked for as a copy is too.
+    let (_, body) = import(&w.state, &w.importer, "handed.abf", Some("copy"), None, true).await;
+    assert_eq!(body["mode"], json!("copy"));
+}
+
+#[tokio::test]
+async fn an_imported_leader_arrives_with_no_seat_unless_the_importer_may_make_one() {
+    let seats = tempfile::tempdir().unwrap();
+    let state = test_state();
+    state.mstore.set_def_registry(Arc::new(crate::registry::DefinitionStore::open(seats.path().join("definitions")).unwrap()));
+    let w = world_in(state, Some("leader")).await;
+
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["warnings"].to_string().contains("arrives with no seat"), "{body}");
+
+    let seat = crate::registry::AgentSeat { role: "foreman".into(), ..Default::default() };
+    w.state.mstore.agent_seat_set(&w.importer.id, Some(&seat)).unwrap();
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body["warnings"].to_string().contains("arrives with no seat"), "{body}");
 }

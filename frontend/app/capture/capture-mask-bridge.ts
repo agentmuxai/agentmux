@@ -15,7 +15,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { CaptureMaskEvent } from "@/types/rpc/CaptureMaskEvent";
 import type { WindowCaptureMask } from "@/types/rpc/WindowCaptureMask";
 import { OVERLAY_SELECTOR, overlayAnchor } from "./overlay-anchors";
-import { CaptureWatch, measure, openListRefusal, PRIVATE_SELECTOR, toMask, type MaskSource, type Measured } from "./capture-mask";
+import { CaptureWatch, drawnPanels, measure, openListRefusal, PRIVATE_SELECTOR, toMask, type MaskSource, type Measured } from "./capture-mask";
 
 /** A watch not ended by then stops measuring. */
 const WATCH_MS = 15_000;
@@ -76,7 +76,7 @@ function windowSource(): MaskSource {
         scale: window.devicePixelRatio || 1,
         panes: () =>
             [...document.querySelectorAll("[data-blockid]")].map((el) => ({ blockId: el.getAttribute("data-blockid") ?? "", rect: rectOf(el) })),
-        panels: () => [...document.querySelectorAll(PRIVATE_SELECTOR)].map(rectOf),
+        panels: () => drawnPanels(document).map(rectOf),
         overlays: () =>
             [...document.querySelectorAll(OVERLAY_SELECTOR)].flatMap((el) => {
                 const anchor = overlayAnchor(el);

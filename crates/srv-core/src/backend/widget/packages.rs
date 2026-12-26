@@ -36,7 +36,7 @@ const PUBLISHERS_FILE: &str = "widget-publishers.json";
 
 /// Every permission a manifest may ask for (spec §6.4). `net:<origin>` is
 /// checked separately.
-pub const PERMISSIONS: &[&str] = &["storage", "files", "clipboard:write", "links:open", "panes", "agents:read", "agents:send", "tasks:read"];
+pub const PERMISSIONS: &[&str] = &["storage", "files", "clipboard:write", "links:open", "panes", "agents:read", "agents:details", "agents:accounts", "agents:send", "tasks:read", "waiting:read", "drones:read"];
 
 // ── The manifest (spec §5.3) ────────────────────────────────────────────────
 
@@ -147,7 +147,7 @@ impl Manifest {
         self.kind.clone().unwrap_or(WidgetKind::Sandboxed)
     }
 
-    fn default_entry(&self) -> String {
+    pub(crate) fn default_entry(&self) -> String {
         self.entry.clone().unwrap_or_else(|| match self.kind() {
             WidgetKind::Sandboxed => "index.html".to_string(),
             WidgetKind::Trusted => "index.js".to_string(),
@@ -155,7 +155,7 @@ impl Manifest {
     }
 }
 
-fn is_slug(s: &str) -> bool {
+pub(crate) fn is_slug(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
@@ -163,8 +163,18 @@ pub fn valid_id(id: &str) -> bool {
     id.len() <= 64 && matches!(id.split_once('.'), Some((a, b)) if is_slug(a) && is_slug(b))
 }
 
+/// Whether `view` names a widget's pane: `ext:<publisher>.<name>/<pane>` under the rules a manifest is held to, or a
+/// `widgets.json` module's own `ext:<name>` ([`implied_from_v1`]).
+pub fn is_widget_view(view: &str) -> bool {
+    let Some(rest) = view.strip_prefix("ext:") else { return false };
+    match rest.split_once('/') {
+        Some((id, pane)) => valid_id(id) && is_slug(pane) && pane.len() <= 64,
+        None => !rest.is_empty() && rest.len() <= 64 && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+    }
+}
+
 /// A Font Awesome name: lowercase letters, digits and `-`.
-fn valid_icon(icon: &Option<String>) -> bool {
+pub(crate) fn valid_icon(icon: &Option<String>) -> bool {
     icon.as_deref().is_none_or(|i| i.len() <= 60 && is_slug(i))
 }
 
@@ -330,9 +340,17 @@ fn validate_contributions(m: &Manifest) -> Result<(), String> {
 
 // ── Files and the content hash (spec §5.1, §8.2) ────────────────────────────
 
+/// A file or folder the system adds to a folder, which is never part of a package: Finder's `.DS_Store`, the `._`
+/// files it writes beside others on some disks, and the `__MACOSX` folder of a zip it makes. Left out of the hash,
+/// the copy and the unzip alike, so it never changes an approval and is never served (a name that is left out has
+/// no approved hash to be served under). The signing tool in sdk/widget-sdk leaves out the same names.
+pub(crate) fn is_system_litter(name: &str) -> bool {
+    name == ".DS_Store" || name.starts_with("._") || name == "__MACOSX"
+}
+
 /// Every file in `dir` (relative path → SHA-256 hex), within the limits, with
 /// no symlinks. `widget.sig` at the root is left out: it signs the hash of
-/// the rest (SPEC_WIDGET_SHARING_2026_10_10.md §2.1).
+/// the rest (SPEC_WIDGET_SHARING_2026_10_10.md §2.1), and so is [`is_system_litter`].
 pub fn hash_files(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     hash_files_except(dir, sig::WIDGET.sig_file)
 }
@@ -347,6 +365,9 @@ pub fn hash_files_except(dir: &Path, sig_file: &str) -> Result<BTreeMap<String, 
         let entries = std::fs::read_dir(&d).map_err(|e| format!("can't read {}: {e}", d.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| e.to_string())?;
+            if is_system_litter(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
             let ft = entry.file_type().map_err(|e| e.to_string())?;
             let path = entry.path();
             if ft.is_symlink() {
@@ -516,6 +537,8 @@ pub struct WidgetPackageInfo {
     /// A v1 `widgets.json` module entry, shown as an implied package.
     pub implied: bool,
     pub folder: String,
+    /// The pack it came with, if it came with one (docs/specs/SPEC_PACK_FILE_2026_12_23.md).
+    pub pack: Option<String>,
 }
 
 // ── The scan ────────────────────────────────────────────────────────────────
@@ -641,6 +664,12 @@ pub fn files_key(secret: &str, id: &str, hash: &str) -> String {
     hex::encode(&mac.finalize().into_bytes()[..16])
 }
 
+/// A pane's entry file that the package doesn't have.
+fn missing_entry(m: &Manifest, files: &BTreeMap<String, String>) -> Option<String> {
+    let entries = m.contributes.panes.iter().map(|p| p.entry.clone().unwrap_or_else(|| m.default_entry()));
+    entries.into_iter().find(|entry| !files.contains_key(entry))
+}
+
 /// Combine what's on disk with this instance's approvals and pins.
 pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str, v1_view: Option<&str>) -> WidgetPackageInfo {
     let folder = found.dir.display().to_string();
@@ -666,6 +695,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url: None,
         implied: found.implied,
         folder: folder.clone(),
+        pack: None,
     };
     let m = match &found.manifest {
         Ok(m) => m,
@@ -675,11 +705,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         Ok(f) => f,
         Err(e) => return invalid(e.clone()),
     };
-    let entry_missing = m.contributes.panes.iter().find_map(|p| {
-        let entry = p.entry.clone().unwrap_or_else(|| m.default_entry());
-        (!files.contains_key(&entry)).then_some(entry)
-    });
-    if let Some(entry) = entry_missing {
+    if let Some(entry) = missing_entry(m, files) {
         return invalid(format!("its entry {entry:?} isn't in the package"));
     }
     let hash = package_hash(files);
@@ -763,6 +789,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url,
         implied: found.implied,
         folder,
+        pack: None,
     }
 }
 
@@ -861,10 +888,17 @@ impl WidgetPackages {
                 found.push(f);
             }
         }
+        let owners = crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(&self.widgets_dir));
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let packages = found
             .iter()
-            .map(|f| describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str)))
+            .map(|f| {
+                let mut info = describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str));
+                if let Some(owner) = owners.get(&f.id) {
+                    owner.apply(&mut info, &inner.pins);
+                }
+                info
+            })
             .collect::<Vec<_>>();
         inner.found = found;
         inner.v1_views = v1_views;
@@ -882,6 +916,8 @@ impl WidgetPackages {
     /// changed since the prompt was shown: `widget.sig` isn't in the hash, so
     /// it is checked here (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
     pub fn approve(&self, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+        // What the list showed for a widget only its pack signs.
+        let by_pack = self.held_by_pack(id, hash)?;
         self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let found = inner.found.iter().find(|f| f.id == id).ok_or("no such widget")?;
@@ -895,14 +931,9 @@ impl WidgetPackages {
             Some(Ok(key)) => Some(key),
             Some(Err(e)) => return Err(e),
         };
-        if signer.as_deref().map(sig::fingerprint).unwrap_or_default() != shown_signer {
+        if signer.as_deref().map(sig::fingerprint).or(by_pack).unwrap_or_default() != shown_signer {
             return Err("the widget's signature changed since you were asked; review it again".to_string());
         }
-        // The first signed package of a publisher pins it to its key; a
-        // later one signed otherwise doesn't move the pin
-        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
-        let publisher = sig::publisher_of(id).to_string();
-        let pin = signer.clone().filter(|_| !inner.pins.contains_key(&publisher));
         let approval = Approval {
             hash: hash.to_string(),
             kind: m.kind(),
@@ -912,11 +943,12 @@ impl WidgetPackages {
             enabled: true,
             signer,
         };
-        if let Some(key) = pin {
-            inner.pins.insert(publisher, key);
+        // The first signed package of a publisher pins it to its key; a
+        // later one signed otherwise doesn't move the pin
+        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
+        if batch::record_approval(&mut inner, id, approval) {
             sig::write_pins(&self.pins_path, &inner.pins)?;
         }
-        inner.approvals.insert(id.to_string(), approval);
         write_approvals(&self.approvals_path, &inner.approvals)
     }
 
@@ -995,6 +1027,12 @@ impl WidgetPackages {
     /// Forget a package's approval (uninstall does this; so does a v1 entry
     /// leaving widgets.json, at the next rescan's caller's choice).
     pub fn forget(&self, id: &str) -> Result<(), String> {
+        self.forget_kept(id)?;
+        self.forget_approval(id)
+    }
+
+    /// [`Self::forget`], leaving what is kept under `id` for its maker.
+    pub fn forget_approval(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         self.drop_waiting(id);
         inner.approvals.remove(id);
@@ -1091,9 +1129,12 @@ pub fn start(
         tracing::warn!(dir = %dir.display(), error = %e, "can't create the widgets folder; widget packages off");
         return;
     }
-    WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
+    // Before the first scan: a pack change that was stopped half way is finished or taken back.
+    crate::backend::pack::store::repair_at_start(&dir);
+    let service = WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
     let packages = refresh(&config_watcher, &event_bus, &broker);
     tracing::info!(dir = %dir.display(), count = packages.len(), "widget packages scanned");
+    service.ask_again_for_waiting(); // a UI reads the requests when it starts (`widgets.requests`)
 
     let mut events = pool.events();
     let _sub = pool.subscribe_dir_recursive(&dir);
@@ -1160,7 +1201,7 @@ connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 /// `.zip`) into the widgets folder; returns its id. Validates first; refuses
 /// to replace an existing package unless `replace`.
 pub fn install(widgets_dir: &Path, source: &Path, replace: bool) -> Result<String, String> {
-    install_package(widgets_dir, source, replace, MANIFEST_FILE, validate_manifest)
+    install_package(widgets_dir, source, replace, MANIFEST_FILE, |root| validate_manifest(root).and_then(|id| batch::not_a_packs(widgets_dir, id)))
 }
 
 /// [`install`] for a package a container agent built in its workspace, whose host folder is `root`:
@@ -1174,7 +1215,8 @@ pub fn install_within(widgets_dir: &Path, source: &Path, replace: bool, root: &P
         Ok(rel) => canonical.join(rel),
         Err(_) => source.to_path_buf(),
     };
-    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), validate_manifest)
+    let check = |root: &Path| validate_manifest(root).and_then(|id| batch::not_a_packs(widgets_dir, id));
+    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), check)
 }
 
 fn validate_manifest(root: &Path) -> Result<String, String> {
@@ -1192,7 +1234,11 @@ pub(crate) fn package_root(stage: &Path, manifest_file: &str) -> Result<PathBuf,
     if stage.join(manifest_file).exists() {
         return Ok(stage.to_path_buf());
     }
-    let mut dirs = std::fs::read_dir(stage).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().is_dir());
+    // A zip made by Finder holds a `__MACOSX` folder beside the package's: not a second top folder.
+    let mut dirs = std::fs::read_dir(stage)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.path().is_dir() && !is_system_litter(&e.file_name().to_string_lossy()));
     match (dirs.next(), dirs.next()) {
         (Some(d), None) if d.path().join(manifest_file).exists() => Ok(d.path()),
         _ => Err(format!("no {manifest_file} at the package's top level")),
@@ -1347,6 +1393,9 @@ fn copy_tree_beneath(dir: &std::os::fd::OwnedFd, to: &Path, budget: &mut Budget)
     use super::beneath::Kind;
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for (name, kind) in super::beneath::entries(dir).map_err(|e| format!("can't read the folder: {e}"))? {
+        if is_system_litter(&name.to_string_lossy()) {
+            continue;
+        }
         let target = to.join(&name);
         let shown = || name.to_string_lossy().into_owned();
         match kind {
@@ -1374,6 +1423,9 @@ fn copy_tree(from: &Path, to: &Path, budget: &mut Budget, within: Option<&Path>)
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(from).map_err(|e| format!("can't read {}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
+        if is_system_litter(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
         let ft = entry.file_type().map_err(|e| e.to_string())?;
         let target = to.join(entry.file_name());
         if ft.is_symlink() {
@@ -1409,6 +1461,9 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
             None if crate::backend::bundle_export::is_root_zip_entry(&raw_name) => continue,
             None => return Err(format!("unsafe path in the zip: {raw_name}")),
         };
+        if rel.split('/').any(is_system_litter) {
+            continue;
+        }
         if f.is_symlink() {
             return Err(format!("{raw_name} is a link; a package can't contain links"));
         }
@@ -1427,6 +1482,7 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
 
 use std::io::Read as _;
 
+pub(crate) mod batch;
 mod gone;
 pub mod pending;
 

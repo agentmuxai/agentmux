@@ -54,6 +54,8 @@ function webUrl(url: string): string {
 
 /** The page a reserved login window shows until its URL arrives (public/login-wait.html). */
 const LOGIN_WAIT_PAGE = "/login-wait.html";
+/** How long the waiting page has to say it is up before a window with no handle is taken to be blocked. */
+const PAGE_UP_MS = 5000;
 
 /**
  * A provider login's window, opened during the click that started the login
@@ -64,16 +66,19 @@ const LOGIN_WAIT_PAGE = "/login-wait.html";
  * that gives a page none (a pane of AgentMux's own Browser) still opens the
  * tab, and an empty window there would stay blank for good. The waiting page
  * cuts itself off from this page (no opener, no referrer) and accepts only
- * http(s). Null when the browser can't do it; `navigate` refuses when the
- * browser blocked the window, so the login then shows its link to click instead.
+ * http(s). Null when the browser can't do it; `navigate` fails when the
+ * browser blocked the window (no handle, and no word from the page in
+ * `PAGE_UP_MS`), so the login then points at its link instead.
  */
 function reserveExternalWindow(): ExternalWindow | null {
     if (typeof BroadcastChannel === "undefined") return null;
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     const channel = new BroadcastChannel(`agentmux-login-window-${id}`);
     const w = window.open(`${LOGIN_WAIT_PAGE}?c=${id}`, "_blank");
+    const openedAt = Date.now();
     let ready = false;
     let waiting: string | null = null;
+    let shown: (() => void) | null = null;
     const finish = () => setTimeout(() => channel.close(), 1000);
     const go = (href: string) => {
         channel.postMessage({ type: "go", url: href });
@@ -83,17 +88,29 @@ function reserveExternalWindow(): ExternalWindow | null {
         if (e.data?.type !== "ready") return;
         ready = true;
         if (waiting) go(waiting);
+        shown?.();
     };
     return {
         navigate(url) {
             const href = webUrl(url);
             if (ready) return go(href);
-            // The page has not said it is up: it may still be loading, unless the browser blocked the window.
-            if (!w) {
-                channel.close();
-                throw new Error("the sign-in window did not open");
-            }
+            // The page has not said it is up: it may still be loading.
             waiting = href;
+            if (w) return;
+            // With no handle, only the page's word says it opened. None in all this time: the browser blocked it.
+            return new Promise<void>((resolve, reject) => {
+                const give = setTimeout(
+                    () => {
+                        channel.close();
+                        reject(new Error("the sign-in window did not open"));
+                    },
+                    Math.max(0, openedAt + PAGE_UP_MS - Date.now()),
+                );
+                shown = () => {
+                    clearTimeout(give);
+                    resolve();
+                };
+            });
         },
         close() {
             channel.postMessage({ type: "close" });
@@ -187,20 +204,28 @@ function desktopOnlyApi() {
         approvals: {
             ...unavailableHostApi<ApprovalHostApi>(
                 "approvals",
-                refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget")
+                refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget", "decidePack", "removePack")
             ),
             // The version panel's buttons and the answer to an agent's upgrade request. A browser has no host to relay
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
             appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
             lanPairing: (args) => personRequest("/api/v1/person/lan_pairing", args),
-            // A Headless page has no host, so the Vault pane itself cannot open; the DeepSeek key's request can still be
-            // answered, through the person's own route, which creates that one entry and nothing else.
-            vaultKey: (args) => personRequest("/api/v1/person/vault_key", args),
+            // A page with no host cannot open the Vault pane; the DeepSeek key's request can still be answered, by a
+            // command srv takes only from the person's own window, which creates that one entry and nothing else.
+            vaultKey: (args) => deepSeekKeyCommand(args),
             decideUpgrade: async (id, version, accept) => {
                 await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
             },
         },
     } satisfies Partial<AppApi>;
+}
+
+/** `vault.deepseek_key` over the page's own connection, held until that connection is proven to be the person's. The
+ * app's modules are loaded when first asked for: this file runs before they do. */
+async function deepSeekKeyCommand(args: Parameters<NonNullable<ApprovalHostApi["vaultKey"]>>[0]) {
+    const [{ RpcApi }, { TabRpcClient }] = await Promise.all([import("@/app/store/rpc-api"), import("@/app/store/rpc-util")]);
+    const answer = await RpcApi.VaultDeepSeekKeyCommand(TabRpcClient, { ...args, op: args.op ?? "save" });
+    return answer;
 }
 
 /**
@@ -257,6 +282,36 @@ function linkAndClipboardApi() {
         reclaimWindowFocus: resolved(undefined),
         inputOwnerState: resolved(null),
     } satisfies Partial<AppApi>;
+}
+
+/**
+ * Notifications through the browser: srv decides what is worth one, the desktop's launcher shows them, and here the
+ * tab does. A phone's browser shows them only from a service worker, which this page has none of; and a page that is
+ * not a secure context (plain http) is answered "denied", which no setting of the person's changes.
+ */
+function systemNotificationsApi(): SystemNotificationsHostApi {
+    const shown = new Map<string, Notification>();
+    const able = () =>
+        typeof Notification === "function" && window.isSecureContext !== false && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    const state = (): SystemNotificationsState => (able() ? Notification.permission : "unsupported");
+    return {
+        state,
+        request: async () => (able() ? Notification.requestPermission() : "unsupported"),
+        show({ tag, title, body }, onClick) {
+            if (state() !== "granted") return;
+            const notification = new Notification(title, { tag, body });
+            notification.onclick = () => {
+                window.focus();
+                notification.close();
+                onClick();
+            };
+            shown.set(tag, notification);
+        },
+        close(tag) {
+            shown.get(tag)?.close();
+            shown.delete(tag);
+        },
+    };
 }
 
 /** Who and where this host is, with no srv key. */
@@ -369,9 +424,11 @@ function logAndDialogApi() {
         sendLogStructured: (level, module, message, data) =>
             console.debug(`[agentmux] ${level} ${module}: ${message}`, data ?? ""),
         onQuicklook: noop,
-        revealInFileExplorer: resolved(undefined),
+        revealInFileExplorer: notInBrowser("Showing a file in its folder"),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
+        showOpenFolderDialog: resolved(null),
+        showSaveFileDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),
         showImportWorkspaceDialog: resolved(null),
         captureScreenshot: notInBrowser("A screenshot"),
@@ -406,6 +463,7 @@ function dragApi() {
         tearOffSCMoveHandshake: notInBrowser("Tear-off"),
         closeWindowByLabel: resolved(undefined),
         hideFloater: resolved(undefined),
+        showFloater: resolved(undefined),
         startTabDragTracking: resolved(undefined),
         stopTabDragTracking: resolved(undefined),
         setDragCursor: resolved(undefined),
@@ -442,5 +500,6 @@ export function buildWebApi(options: { streamedBrowserPane?: boolean } = {}): Ap
         ...logAndDialogApi(),
         ...loginApi(),
         ...dragApi(),
+        systemNotifications: systemNotificationsApi(),
     } satisfies AppApi;
 }

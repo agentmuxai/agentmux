@@ -45,6 +45,14 @@ const h = vi.hoisted(() => ({
     senders: [] as Array<{ id: string; sent: string[] }>,
     zoomWheel: [] as Array<[() => HTMLElement | undefined, () => string | null | undefined, number | undefined]>,
     selection: { text: "" },
+    reconnect: new Set<() => void>(),
+}));
+
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        h.reconnect.add(refresh);
+        return () => void h.reconnect.delete(refresh);
+    },
 }));
 
 vi.mock("@/app/store/mps", () => {
@@ -310,6 +318,63 @@ describe("AgentShellSubblock — the calls it makes", () => {
         expect(el()).toBe(m.surface);
         expect(id()).toBe("new-sub-block-id");
         expect(base).toBe(13);
+    });
+});
+
+describe("AgentShellSubblock — when the page is connected again", () => {
+    const pageReconnects = async () => {
+        for (const refresh of [...h.reconnect]) refresh();
+        await settle();
+    };
+
+    it("asks for its shell again and keeps the terminal when it is still there", async () => {
+        const { RpcApi } = await import("@/app/store/rpc-api");
+        const m = mountShell();
+        await waitFor(() => expect(m.onTermReady).toHaveBeenCalledTimes(1));
+        await pageReconnects();
+        expect(RpcApi.ControllerResyncCommand).toHaveBeenCalledWith(
+            {},
+            { tabid: "tab-1", blockid: "new-sub-block-id", forcerestart: false, norespawn: true }
+        );
+        expect(wraps()).toHaveLength(1);
+        expect(wraps()[0].dispose).not.toHaveBeenCalled();
+    });
+
+    it("starts a new shell when a restarted server no longer has it", async () => {
+        const m = mountShell();
+        await waitFor(() => expect(m.onTermReady).toHaveBeenCalledTimes(1));
+        h.resyncFail.add("new-sub-block-id");
+        h.createQueue.push(() => Promise.resolve("block:after-restart"));
+        await pageReconnects();
+        expect(wraps().map((w) => w.id)).toEqual(["new-sub-block-id", "after-restart"]);
+        expect(wraps()[0].dispose).toHaveBeenCalledTimes(1);
+        expect(m.onSubBlockCreated).toHaveBeenLastCalledWith("after-restart");
+        expect(errorText()).toBeNull();
+    });
+
+    it("keeps what an ended shell wrote", async () => {
+        const { RpcApi } = await import("@/app/store/rpc-api");
+        const m = mountShell();
+        await waitFor(() => expect(m.onTermReady).toHaveBeenCalledTimes(1));
+        vi.mocked(RpcApi.ControllerResyncCommand).mockRejectedValueOnce(
+            new Error("resync_controller: controller already exited (respawn suppressed)")
+        );
+        await pageReconnects();
+        expect(RpcApi.ControllerResyncCommand).toHaveBeenCalledTimes(1);
+        expect(wraps()).toHaveLength(1);
+        expect(wraps()[0].dispose).not.toHaveBeenCalled();
+    });
+
+    it("does nothing once the drawer is closed, also when the answer comes after that", async () => {
+        const { RpcApi } = await import("@/app/store/rpc-api");
+        const m = mountShell();
+        await waitFor(() => expect(m.onTermReady).toHaveBeenCalledTimes(1));
+        h.resyncFail.add("new-sub-block-id");
+        for (const refresh of [...h.reconnect]) refresh();
+        m.unmount();
+        await settle();
+        expect(RpcApi.CreateSubBlockCommand).toHaveBeenCalledTimes(1);
+        expect(h.reconnect.size).toBe(0);
     });
 });
 

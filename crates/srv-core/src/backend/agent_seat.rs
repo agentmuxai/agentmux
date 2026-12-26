@@ -20,7 +20,10 @@ use crate::backend::storage::AgentDefinition;
 use crate::registry::AgentSeat;
 
 /// The roles a seat may name, as stored.
-pub const ROLES: [&str; 6] = ["leader", "worker", "specialist", "platform_tester", "analyst", SUPER_ROLE];
+pub const ROLES: [&str; 7] = [FOREMAN_ROLE, "leader", "worker", "specialist", "platform_tester", "analyst", SUPER_ROLE];
+/// The role of the one agent the person works with, above the leaders: at most one in the shared agent roster, and never
+/// the super agent. It does with seats and retiring what a leader does ([`leads_the_roster`]).
+pub const FOREMAN_ROLE: &str = "foreman";
 /// The role of the one agent that reviews sensitive operations
 /// (`SPEC_SUPER_AGENT_2026_10_25.md`): at most one in the shared agent roster,
 /// since a seat is stored on the shared definition.
@@ -59,9 +62,9 @@ pub fn is_remote_lead(lead: &str) -> bool {
     lead.contains('@')
 }
 
-/// Whether a seat names its agent this computer's steward: in its qualifier or the line about what it owns.
-/// There is no steward role; the steward is who the machine's own notes go to (a low disk, a flag of the record).
-pub fn is_steward(seat: &AgentSeat) -> bool {
+/// Whether a seat names its agent this computer's steward in words: in its qualifier or the line about what it owns. It
+/// counts only while no agent holds the duty ([`is_steward`]).
+pub fn seat_says_steward(seat: &AgentSeat) -> bool {
     [seat.qualifier.as_deref(), seat.area.as_deref()].into_iter().flatten().any(|t| t.to_ascii_lowercase().contains("steward"))
 }
 
@@ -219,14 +222,62 @@ pub fn effective_seat_by_id(mstore: &Store, id: &str) -> Option<AgentSeat> {
 
 /// The uid of the agent whose stored seat is the super agent's, if any.
 pub fn super_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    holder_of(mstore, defs, SUPER_ROLE)
+}
+
+/// The uid of the agent whose stored seat is the foreman's, if any.
+pub fn foreman_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    holder_of(mstore, defs, FOREMAN_ROLE)
+}
+
+fn holder_of(mstore: &Store, defs: &[AgentDefinition], role: &str) -> Option<String> {
     defs.iter()
         .filter(|d| d.is_seeded == 0)
-        .find(|d| mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == SUPER_ROLE))
+        .find(|d| mstore.agent_seat_get(&d.id).is_some_and(|s| s.role == role))
         .map(|d| d.id.clone())
+}
+
+/// The uid of the agent that holds this computer's steward duty, if any. There is no steward role: the duty is held beside a
+/// role, and the steward is who the machine's own notes go to (a low disk, a flag of the record).
+pub fn steward_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> {
+    defs.iter()
+        .filter(|d| d.is_seeded == 0)
+        .find(|d| mstore.agent_steward_get(&d.id))
+        .map(|d| d.id.clone())
+}
+
+/// Whether the agent `id`, whose seat is `seat`, is this computer's steward: the one holding the duty (`holder`, from
+/// [`steward_holder`]); while nobody holds it, one whose seat says so ([`seat_says_steward`]).
+pub fn is_steward(holder: Option<&str>, id: &str, seat: &AgentSeat) -> bool {
+    match holder {
+        Some(holder) => holder == id,
+        None => seat_says_steward(seat),
+    }
 }
 
 /// The role of a leader.
 pub const LEADER_ROLE: &str = "leader";
+
+/// Whether `role` may change any agent's seat and retire any agent: a leader, the foreman or the super agent.
+pub fn leads_the_roster(role: &str) -> bool {
+    [LEADER_ROLE, FOREMAN_ROLE, SUPER_ROLE].contains(&role)
+}
+
+/// Whether the agent `uid` (`None`: an agent on another machine) may give an agent whose role is `current` the role
+/// `new_role`. A leader's role and the foreman's are given only by the super agent or this computer's foreman, and by
+/// the person in their own window. A role already held, or a lower one, is not checked here.
+pub fn may_give_rank(mstore: &Store, defs: &[AgentDefinition], uid: Option<&str>, current: Option<&str>, new_role: &str) -> Result<(), String> {
+    let (raises, what) = match new_role {
+        FOREMAN_ROLE => (current != Some(FOREMAN_ROLE), "the foreman"),
+        LEADER_ROLE => (!matches!(current, Some(LEADER_ROLE | FOREMAN_ROLE)), "a leader"),
+        _ => (false, ""),
+    };
+    let ranks = || uid.is_some() && (super_holder(mstore, defs).as_deref() == uid || foreman_holder(mstore, defs).as_deref() == uid);
+    if !raises || ranks() {
+        return Ok(());
+    }
+    Err(format!("only the person, the super agent or the foreman makes an agent {what}: ask one of them"))
+}
 
 /// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
 /// leads (`also_leads`, which assign and unblock its work and are given nothing more), or neither.
@@ -296,8 +347,9 @@ pub enum SeatCaller<'a> {
 
 /// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
 ///
-/// - An agent may set its own seat, but not give itself the leader role.
-/// - Another agent's seat is changed only by its current lead, by a leader, or by the super agent. (A person's own window sets
+/// - An agent may set its own seat.
+/// - Only the super agent or the foreman makes an agent, itself included, a leader or the foreman ([`may_give_rank`]).
+/// - Another agent's seat is changed only by its current lead, by a leader, the foreman or the super agent. (A person's own window sets
 ///   seats through `agent.setSeat`, which does not come here.)
 /// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
 ///
@@ -315,7 +367,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
         SeatCaller::Remote { role, .. } => role.map(str::to_string),
     };
-    let leads = role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE);
+    let leads = role.as_deref().is_some_and(leads_the_roster);
     if new_role == Some(SUPER_ROLE) {
         match holder.as_deref() {
             // Nobody holds it: only a leader (or the person, through the window) sets it, for itself or another agent.
@@ -330,11 +382,11 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
     if holder.as_deref() == Some(target_id) && !itself {
         return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
     }
+    if let Some(new_role) = new_role {
+        let current = effective_seat_by_id(mstore, target_id).map(|s| s.role);
+        may_give_rank(mstore, defs, caller_uid, current.as_deref(), new_role)?;
+    }
     if itself {
-        let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);
-        if new_role == Some(LEADER_ROLE) && !was_leader && !is_holder {
-            return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
-        }
         return Ok(());
     }
     // Only the primary lead changes a seat: a further lead assigns work and nothing more.
@@ -346,7 +398,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         return Ok(());
     }
     let name = defs.iter().find(|d| d.id == target_id).map_or(target_id, |d| d.name.as_str());
-    Err(format!("only {name}, its lead, a leader or the super agent can change its seat: {ask}"))
+    Err(format!("only {name}, its lead, a leader, the foreman or the super agent can change its seat: {ask}"))
 }
 
 /// Give every definition in `defs` (as `agent_def_list` returns them) its
@@ -369,6 +421,8 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
         lead: seat.lead.as_ref().map(lead_of),
         also_leads: (!seat.also_leads.is_empty()).then(|| seat.also_leads.iter().map(lead_of).collect()),
         area: seat.area.clone(),
+        // Not part of the seat: [`summary_in`] reads it from the record.
+        steward: None,
     }
 }
 
@@ -378,7 +432,9 @@ pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> 
 pub fn summary_in(mstore: &Store, defs: &[AgentDefinition], def_id: &str) -> Option<SeatSummary> {
     let def = defs.iter().find(|d| d.id == def_id)?;
     let seat = effective_seat(mstore, def)?;
-    Some(summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone())))
+    let mut summary = summarize(&seat, |id| defs.iter().find(|d| d.id == id).map(|d| d.name.clone()));
+    summary.steward = mstore.agent_steward_get(def_id).then_some(true);
+    Some(summary)
 }
 
 /// [`summary_in`] by uid, for a reader that has no definition list. The
@@ -467,6 +523,7 @@ pub fn sanitize_peer_summary(value: &serde_json::Value, max_name_chars: usize) -
             })
             .filter(|list| !list.is_empty()),
         area: cut(summary.area.as_deref(), MAX_AREA_CHARS),
+        steward: summary.steward.filter(|held| *held),
     })
 }
 

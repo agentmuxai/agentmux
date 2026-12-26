@@ -77,6 +77,10 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
         if let Some(dir) = spec.dir.as_ref().filter(|d| d.is_dir()) {
             dialog = dialog.set_directory(dir);
         }
+        #[cfg(target_os = "windows")]
+        if let Some(owner) = spec.owner.and_then(owner::Owner::of) {
+            dialog = dialog.set_parent(&owner);
+        }
         for f in &spec.filters {
             let extensions: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
             dialog = dialog.add_filter(f.label.as_str(), &extensions);
@@ -84,12 +88,60 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
         match spec.kind {
             Kind::Save => dialog.save_file(),
             Kind::Open => dialog.pick_file(),
+            Kind::Folder => dialog.pick_folder(),
         }
     }));
     match shown {
         Ok(Some(path)) => Outcome::Chosen(path),
         Ok(None) => Outcome::Cancelled,
         Err(_) => Outcome::Failed("the file window stopped before it answered".into()),
+    }
+}
+
+/// The window a dialog belongs to, as `rfd` takes it.
+#[cfg(target_os = "windows")]
+mod owner {
+    use std::num::NonZeroIsize;
+
+    use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    pub(super) struct Owner(NonZeroIsize);
+
+    impl Owner {
+        /// None for a window that is gone: the dialog then opens with no owner rather than not at all.
+        pub(super) fn of(hwnd: isize) -> Option<Self> {
+            // SAFETY: `IsWindow` takes any value and only says whether it is a window now.
+            let there = unsafe { IsWindow(hwnd as _) } != 0;
+            NonZeroIsize::new(hwnd).filter(|_| there).map(Self)
+        }
+    }
+
+    impl HasWindowHandle for Owner {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            // SAFETY: a window's handle is a plain number here. The dialog checks it itself when it opens.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(self.0))) })
+        }
+    }
+
+    impl HasDisplayHandle for Owner {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::windows())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::Owner;
+
+        #[test]
+        fn a_window_that_is_gone_owns_no_dialog() {
+            assert!(Owner::of(0).is_none());
+            assert!(Owner::of(-1).is_none());
+            // SAFETY: no arguments; the desktop window is always there.
+            let desktop = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+            assert!(Owner::of(desktop as isize).is_some());
+        }
     }
 }
 

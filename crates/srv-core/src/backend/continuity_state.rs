@@ -24,7 +24,7 @@ use super::memory::record::sha256_hex;
 
 use agentmux_common::redact::redact_secrets;
 use crate::backend::agent_session::{agent_zone_for_block_meta, global_transcript_store, OUTPUT_FILE};
-use crate::backend::continuity::{defuse_delimiters, is_relayed, render, turns_from_stream, Turn};
+use crate::backend::continuity::{defuse_delimiters, render, turns_from_stream, Turn};
 use crate::backend::continuity_sections::shorten;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
 use crate::backend::storage::filestore::FileStore;
@@ -160,7 +160,7 @@ fn should_update(latest: Option<&StateVersion>, new_person_turns: usize, now_ms:
 }
 
 fn person_turns(turns: &[Turn]) -> usize {
-    turns.iter().filter(|t| matches!(t, Turn::User(u) if !is_relayed(u))).count()
+    turns.iter().filter(|t| matches!(t, Turn::User(_))).count()
 }
 
 fn summarizer_prompt(previous: Option<&str>, turns: &[Turn]) -> String {
@@ -544,9 +544,33 @@ mod tests {
     fn relayed_messages_are_not_person_turns() {
         let turns = vec![
             Turn::User("do the thing".into()),
-            Turn::User("[JEKT:FROM=github-consumer TIER=coord]\nPR approved".into()),
+            Turn::Relayed("[JEKT:FROM=github-consumer TIER=coord]\nPR approved".into()),
             Turn::Assistant { text: "ok".into(), tools: vec![] },
         ];
+        assert_eq!(person_turns(&turns), 1);
+    }
+
+    /// A line is the person's by the origin recorded on it, and an older line with no origin by the mark it starts with.
+    #[test]
+    fn only_what_the_person_wrote_counts_as_their_turn() {
+        let line = |text: &str, origin: Option<&str>| {
+            let mut record = serde_json::json!({"type": "user", "message": {"role": "user", "content": text}});
+            if let Some(kind) = origin {
+                record["amx"] = serde_json::json!({"v": 1, "origin": {"kind": kind}});
+            }
+            format!("{record}\n")
+        };
+        let stream = [
+            line("add the three tests", Some("user")),
+            line("[KANBAN:FROM=x BY=agent]\nsent back", Some("agent")),
+            line("carry on", Some("system")),
+            line("[KANBAN:FROM=x BY=agent]\nstarted", None),
+            line("[AgentMux] cloud messages resumed", None),
+        ]
+        .concat();
+        let turns = turns_from_stream(stream.as_bytes(), false);
+        assert_eq!(turns[0], Turn::User("add the three tests".into()));
+        assert!(turns[1..].iter().all(|t| matches!(t, Turn::Relayed(_))), "{turns:?}");
         assert_eq!(person_turns(&turns), 1);
     }
 

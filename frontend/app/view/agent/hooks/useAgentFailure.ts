@@ -66,6 +66,7 @@ import { sourceOf } from "@/app/store/agent-pane-state/failure-precedence";
 import type { FailureClearReason } from "@/app/store/agent-pane-state/types";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { watchNoAnswerRow } from "../failure/no-answer-row";
+import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
 
@@ -125,8 +126,8 @@ const FAILURE_BEFORE_END_MS = 2000;
 /** A usage limit's automatic resend comes this long after the reset, like srv's wake (`limit_wake.rs`), plus jitter. */
 export const RESEND_AFTER_RESET_MS = 60_000;
 export const RESEND_JITTER_MS = 120_000;
-/** How often the quota line's "in N min" is refreshed. */
-const QUOTA_LINE_TICK_MS = 60_000;
+/** How often a row that counts minutes is redrawn: a quota line's "in N min", a lapsed note's "N min ago". */
+const MINUTES_TICK_MS = 60_000;
 
 export interface UseAgentFailureOptions {
     blockId: string;
@@ -218,6 +219,10 @@ function recordedAt(f: unknown, fallback: number): number {
     return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : fallback;
 }
 
+/** What srv adds to the `agentfailure` event: when it was recorded, and that this copy comes from the events srv keeps
+ *  (sent to a window that subscribes anew: after a reload or a reconnect, or for a pane moved there). */
+type FailureEvent = AgentFailure & { atMs?: number; replayed?: boolean };
+
 /** Everything the hook's handlers share: view-local signals and the bookkeeping behind the countdown and the seed. */
 interface FailureHookState {
     opts: UseAgentFailureOptions;
@@ -264,6 +269,9 @@ interface FailureHookState {
     selfInitiatedClear: boolean;
     // True while the failure showing was read back from block meta at mount.
     failureFromMeta: boolean;
+    // When the hook began, and when srv recorded the last failure event it took: what a replayed event is judged by.
+    mountedAt: number;
+    heardAt: number;
     // A `turn-ended completed` waiting out COMPLETION_GRACE_MS, and when the last live failure arrived.
     completionTimer: ReturnType<typeof setTimeout> | undefined;
     lastFailureAt: number;
@@ -303,6 +311,8 @@ function createFailureHookState(opts: UseAgentFailureOptions): FailureHookState 
         autoRetries: 0,
         selfInitiatedClear: false,
         failureFromMeta: false,
+        mountedAt: Date.now(),
+        heardAt: 0,
         completionTimer: undefined,
         lastFailureAt: 0,
         resendTimer: undefined,
@@ -449,8 +459,21 @@ function seedStoredFailure(s: FailureHookState, verdictOf: (pf: JudgedFailure) =
     return { settle, stop: () => clearTimeout(seedTimer) };
 }
 
-function onLiveFailure(s: FailureHookState, f: AgentFailure, settleSeed: () => void) {
+/** Whether a replayed failure says nothing new: it is from before this pane (the stored one's business,
+ *  `seedStoredFailure`), the pane has had it already, or its cause is over. */
+function replayToIgnore(s: FailureHookState, f: FailureEvent, recorded: number): boolean {
+    if (recorded < s.mountedAt || recorded <= s.heardAt) return true;
+    const live = { account: s.opts.liveAccount?.() ?? "unknown", completedTurnAt: s.completedTurnAt(), ladderEnded: true };
+    return failureVerdict({ data: f, at: recorded }, live, Date.now()) === "healed";
+}
+
+function onLiveFailure(s: FailureHookState, f: FailureEvent, settleSeed: () => void) {
     const { opts } = s;
+    // A replayed failure that is left was missed while the pane was up: it is shown, and never retried by itself.
+    const replayed = f.replayed === true;
+    const recorded = recordedAt(f, 0);
+    if (replayed && replayToIgnore(s, f, recorded)) return;
+    s.heardAt = recorded;
     settleSeed();
     cancelCountdown(s);
     // A new failure never inherits an armed Take over: its row must
@@ -461,12 +484,14 @@ function onLiveFailure(s: FailureHookState, f: AgentFailure, settleSeed: () => v
     resetCopyState(s);
     // Reducer-side: records state.failure AND unconditionally ends
     // a still-working turn — see FailureObserved's reducer case.
-    s.failureFromMeta = false;
+    // Like a stored one, a replayed failure is older than the pane's view of the account: the state is current.
+    s.failureFromMeta = replayed;
     s.lastFailureAt = Date.now();
-    raiseFailure(opts.model, { source: "live", failure: f, at: Date.now() });
-    // A failure that finds the ladder spent is the end of it: the row becomes the lapsed note.
-    s.setLadderEnded(isTransient(f.code) && s.autoRetries >= AUTO_RETRY_BACKOFF_S.length);
-    if (isTransient(f.code) && !opts.reconnect?.waitsForReconnect(f.code)) armAutoRetry(s);
+    raiseFailure(opts.model, { source: "live", failure: f, at: replayed ? recorded : Date.now() });
+    // A failure that finds the ladder spent is the end of it: the row becomes the lapsed note. A replayed one gets
+    // no ladder.
+    s.setLadderEnded(isTransient(f.code) && (replayed || s.autoRetries >= AUTO_RETRY_BACKOFF_S.length));
+    if (!replayed && isTransient(f.code) && !opts.reconnect?.waitsForReconnect(f.code)) armAutoRetry(s);
 }
 
 // Restore the full auto-retry budget once the LAST turn genuinely
@@ -662,11 +687,20 @@ function watchUsageReset(s: FailureHookState) {
         if (wait <= 0 || wait > 2 ** 31 - 1) return;
         const timer = setTimeout(() => s.setClockTick((n) => n + 1), wait + 1000);
         // A usage limit's row says how long is left, so it is redrawn as the minutes go.
-        const tick = failure?.code === "usage_limit" ? setInterval(() => s.setClockTick((n) => n + 1), QUOTA_LINE_TICK_MS) : undefined;
+        const tick = failure?.code === "usage_limit" ? setInterval(() => s.setClockTick((n) => n + 1), MINUTES_TICK_MS) : undefined;
         onCleanup(() => {
             clearTimeout(timer);
             clearInterval(tick);
         });
+    });
+}
+
+// A lapsed note says how long ago it failed, and nothing else happens to it: redraw it as the minutes go.
+function watchLapsedAge(s: FailureHookState, verdict: Accessor<FailureVerdict | null>) {
+    createEffect(() => {
+        if (verdict() !== "lapsed") return;
+        const tick = setInterval(() => s.setClockTick((n) => n + 1), MINUTES_TICK_MS);
+        onCleanup(() => clearInterval(tick));
     });
 }
 
@@ -702,6 +736,14 @@ function watchUsageResend(s: FailureHookState) {
     });
 }
 
+/** The refused message a row says was not sent: for an agent open in another pane, and for a sign-in failure. AgentMux's
+ *  own document is not the person's words. */
+function heldFor(blockId: string, code: PaneFailure["data"]["code"]): string | undefined {
+    if (code !== "open_in_other_pane" && code !== "auth") return undefined;
+    const kept = refusedSendOf(blockId);
+    return kept?.system ? undefined : kept?.text;
+}
+
 /** The row's view flags: what is expanded, counting down, armed or copied, and what the recovery says. */
 function rowViewState(s: FailureHookState, pf: PaneFailure, verdict: FailureVerdict | null): FailureViewState {
     const { opts } = s;
@@ -720,7 +762,7 @@ function rowViewState(s: FailureHookState, pf: PaneFailure, verdict: FailureVerd
         takingOver: s.takingOver(),
         copyState: s.copyState(),
         reconnectHint: opts.reconnect?.reconnectHint() ?? null,
-        notSent: pf.data.code === "open_in_other_pane" ? refusedSendOf(opts.blockId)?.text : undefined,
+        notSent: heldFor(opts.blockId, pf.data.code),
         verdict: verdict ?? undefined,
         agoLabel: agoLabel(pf.at, Date.now()),
         quotaLine: quotaLine(pf.data, Date.now()),
@@ -775,7 +817,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
 
 export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureResult {
     const s = createFailureHookState(opts);
-    // A reload doesn't re-arm the countdown (only a live failure does).
+    // A reload doesn't re-arm the countdown: neither the stored failure nor a replayed event does.
     onCleanup(registerRecycleBlocker(() => (s.autoRetryIn() != null ? "a failed turn is about to be retried" : null), IN_FLIGHT_BLOCKER));
 
     onMount(() => {
@@ -800,6 +842,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
 
     watchFailureCleared(s);
     watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
+    watchUnusableRouteRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
     watchAccount(s);
     watchUsageResend(s);
@@ -814,6 +857,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
     createEffect(() => {
         if (verdict() === "healed") endEpisode(s);
     });
+    watchLapsedAge(s, verdict);
 
     const row = (): FailureRow | null => {
         const pf = opts.failure();

@@ -56,7 +56,7 @@ fn a_change_is_undone_when_its_first_turn_is_refused_and_it_is_not_before_the_ha
     assert_eq!((undone.back_on.route.as_str(), undone.tried.model.as_str()), ("", FLASH));
     assert_eq!(launch::choice_of(&s, "a1"), None, "back on the harness's own sign-in");
     assert_eq!(switch::previous_of(&s, "a1"), Some(Previous { route: "openrouter".into(), model: FLASH.into() }), "the panel can still offer it");
-    assert!(launch::leaving(&s, "a1").is_some(), "the route it was refused on is left like any other");
+    assert!(!launch::leaving(&s, "a1").is_empty(), "the route it was refused on is left like any other");
     assert!(pending(&s, "a1").is_none());
 }
 
@@ -85,7 +85,7 @@ fn a_refused_change_goes_back_to_the_model_the_agent_worked_on() {
     let undone = settle(&s, "a1", "blk", &error_frame("API Error: 400 history refused")).unwrap();
     assert_eq!((undone.back_on.model.as_str(), undone.tried.model.as_str()), (FLASH, PRO));
     assert_eq!(launch::choice_of(&s, "a1"), Some(on(FLASH)));
-    assert!(launch::leaving(&s, "a1").is_none(), "same route: nothing to end");
+    assert!(launch::leaving(&s, "a1").is_empty(), "same route: nothing to end");
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn a_message_to_a_running_pane_does_not_take_the_trial_and_a_relaunch_does() {
     assert_eq!(pending(&s, "a1").map(|t| (t.armed, t.block)), Some((true, "pane-a".to_string())));
 
     // A message to pane B, still finishing an old-model turn, builds the route environment (and no process is started).
-    launch::carry_for_block(&s, "pane-b", &mut Default::default());
+    launch::carry_for_block(&s, &s, "pane-b", &mut Default::default());
     assert_eq!(pending(&s, "a1").map(|t| t.block), Some("pane-a".to_string()), "the trial stays with the pane that relaunched");
     assert!(settle(&s, "a1", "pane-b", &error_frame("API Error: 400 bad request")).is_none(), "the old-model pane settles nothing");
 

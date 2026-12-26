@@ -4,13 +4,15 @@
 // The operator writes a task down (SPEC_WARDEN_KANBAN_2026_10_20.md §6.4): for an agent or anyone,
 // now or on hold.
 
-import { createSignal, type JSX } from "solid-js";
+import { createSignal, onCleanup, type JSX } from "solid-js";
 
 import { Button, Select, Switch, TextArea, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 
 import { agentsByRecentUse } from "./kanban-agent-order";
 import { agentLabel, parseAfter } from "./kanban-columns";
+import { DoneWhenBox, parseDoneWhen } from "./kanban-done";
 import type { KanbanModel } from "./kanban-model";
 import type { KanbanAgent } from "./kanban-types";
 import { tip } from "@/app/element/tip";
@@ -24,7 +26,10 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
     // A feature starts as a spec, then its build (the stages spec §5.1); untick for a small fix.
     const [specFirst, setSpecFirst] = createSignal(true);
     const [after, setAfter] = createSignal("");
+    const [doneWhen, setDoneWhen] = createSignal("");
     const [busy, setBusy] = createSignal(false);
+    // What is typed here is kept nowhere else, so a window reload would lose it.
+    onCleanup(registerRecycleBlocker(() => ((title() + payload() + after()).trim() ? "a new task is typed but not added" : null)));
 
     const submit = async (e?: Event) => {
         e?.preventDefault();
@@ -39,6 +44,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
             after: parseAfter(after()).length ? parseAfter(after()) : undefined,
             first: specFirst() ? "spec" : undefined,
             board: props.board || undefined,
+            done_when: doneWhen().trim() ? parseDoneWhen(doneWhen()) : undefined,
         });
         setBusy(false);
         if (res) props.onDone();
@@ -62,6 +68,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
                 value={payload()}
                 onInput={(e) => setPayload(e.currentTarget.value)}
             />
+            <DoneWhenBox value={doneWhen()} onInput={setDoneWhen} />
             <div class="kanban-drawer__row">
                 <TextInput
                     density="compact"

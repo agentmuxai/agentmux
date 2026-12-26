@@ -59,17 +59,145 @@ fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
             conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
         }
     }
-    let (before, _) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    let (before, _, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
     assert!(before.is_empty(), "nothing changed since 1000");
+    assert_eq!(total, 2, "the delta carries the live window's count from the same snapshot");
     {
         let conn = s.conn().lock().unwrap();
         conn.execute("UPDATE db_work_queue SET updated_at = 2000 WHERE id = 'a'", []).unwrap();
         conn.execute("UPDATE db_work_cards SET updated_at = 2000 WHERE work_id = 'a'", []).unwrap();
     }
-    let (after, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
     let ids: Vec<&str> = after.iter().map(|t| t.item.id.as_str()).collect();
     assert!(ids.contains(&"a"), "predecessor changed: {ids:?}");
     assert!(ids.contains(&"b"), "dependent follows its predecessor: {ids:?}");
+}
+
+#[test]
+fn a_delta_leaves_an_unchanged_claimed_task_out_and_the_count_uses_the_same_window() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    s.work_queue_enqueue(&item("other", 1000)).unwrap();
+    s.work_card_create("other", &NewCard::default(), 1000).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        for (id, at) in [("c", 900i64), ("other", 900i64)] {
+            conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", params![id, at]).unwrap();
+            conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
+        }
+    }
+    let (delta, _stamp, capped) = s.work_board_list_since_in(None, 0, 1000, 1, 1500).unwrap();
+    assert!(delta.is_empty(), "a claimed row whose row did not change is not resent: {:?}", delta.iter().map(|t| &t.item.id).collect::<Vec<_>>());
+    assert_eq!(capped, 1, "the count is capped by the same limit as the list, from the same snapshot");
+    let (delta, _stamp, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    assert!(delta.is_empty(), "still no changed rows at a wider limit");
+    assert_eq!(total, 2, "the live window's count includes the unchanged claimed task");
+    let rows = s.work_board_need_rows(0, 10, 1500).unwrap();
+    assert_eq!(rows.len(), 2);
+    let claimed = rows.iter().find(|r| r.state == work_state::CLAIMED).expect("claimed row");
+    assert_eq!((claimed.claimed_by.as_str(), claimed.claimed_by_uid.as_str()), ("Loap-3", "uid-l"));
+}
+
+#[test]
+fn a_delta_resends_a_claimed_task_when_only_its_done_points_or_their_marks_change() {
+    use crate::backend::storage::work_done_rules::PointKind;
+    use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
+
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    let age = || {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 900", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 900", []).unwrap();
+    };
+    let sent = || s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap().0.len();
+    age();
+    assert_eq!(sent(), 0);
+    s.work_done_set("c", &[(PointKind::Evidence, "the build runs".to_string())], false).unwrap();
+    assert_eq!(sent(), 1, "new points change the card");
+    age();
+    let mark = NewMark {
+        board: "main".to_string(),
+        gate: "done-1".to_string(),
+        work_id: "c".to_string(),
+        state: mark_state::PASSED.to_string(),
+        by: "Loap-3".to_string(),
+        ..Default::default()
+    };
+    s.factory_gate_mark(&mark, 2000).unwrap();
+    assert_eq!(sent(), 1, "a verdict on a point changes the card");
+    age();
+    s.factory_gate_reset_task("c", 3000).unwrap();
+    assert_eq!(sent(), 1, "undoing the verdict changes the card");
+}
+
+#[test]
+fn a_delta_still_answers_when_another_connection_commits_during_its_read() {
+    let (s, d) = store();
+    s.work_queue_enqueue(&item("x", 1000)).unwrap();
+    s.work_card_create("x", &NewCard::default(), 1000).unwrap();
+    // Ended with no closure record yet, so filling its tokens writes one.
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 'x'", params![work_state::CANCELLED]).unwrap();
+    let other = rusqlite::Connection::open(d.path().join("identity-store.db")).unwrap();
+    DURING_LIST_READ.set(Some(Box::new(move || {
+        other.execute("UPDATE db_work_cards SET updated_at = updated_at + 1", []).unwrap();
+    })));
+    let (rows, _, _) = s.work_board_list_since_in(None, 0, 0, 10, 1500).unwrap();
+    assert!(DURING_LIST_READ.take().is_none(), "the other connection committed during the read");
+    assert_eq!(rows[0].card.tokens.as_ref().and_then(|t| t.closed_as.as_deref()), Some(work_state::CANCELLED));
+}
+
+#[test]
+fn a_matching_read_filters_before_it_cuts() {
+    let (s, _d) = store();
+    for (id, at) in [("old", 1000), ("new-1", 5000), ("new-2", 6000), ("new-3", 7000)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>, limit: usize| -> Vec<String> {
+        s.work_board_match(&wanted, 0, limit, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = TaskMatch { updated_at_most: Some(2000), ..Default::default() };
+    assert_eq!(ids(idle, 1), ["old"], "newer tasks do not use up the limit");
+    assert_eq!(ids(TaskMatch::default(), 2), ["new-3", "new-2"]);
+    assert!(ids(TaskMatch { state: "claimed", ..Default::default() }, 10).is_empty());
+    assert_eq!(claim(&s, "masty", "uid-m").unwrap().id, "old");
+    assert_eq!(ids(TaskMatch { claimed_by: "masty", state: "claimed", ..Default::default() }, 1), ["old"]);
+}
+
+#[test]
+fn an_idle_read_with_more_matches_than_its_limit_keeps_the_longest_untouched() {
+    let (s, _d) = store();
+    for n in 0..250i64 {
+        s.work_queue_enqueue(&item(&format!("t{n:03}"), 1000 + n)).unwrap();
+    }
+    let ids = |wanted: TaskMatch<'_>| -> Vec<String> {
+        s.work_board_match(&wanted, 0, 200, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    let idle = ids(TaskMatch { updated_at_most: Some(2000), ..Default::default() });
+    assert_eq!((idle.len(), idle[0].as_str(), idle[199].as_str()), (200, "t000", "t199"));
+    // Without an idle filter the order stays newest first.
+    let newest = ids(TaskMatch::default());
+    assert_eq!((newest[0].as_str(), newest[199].as_str()), ("t249", "t050"));
+}
+
+#[test]
+fn an_idle_read_pages_from_the_last_task_seen() {
+    let (s, _d) = store();
+    // Three of them changed in the same millisecond.
+    for (id, at) in [("a", 1000), ("b", 1100), ("c", 1100), ("d", 1100), ("e", 1200)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+    }
+    let page = |after: Option<(i64, &str)>| -> Vec<String> {
+        let wanted = TaskMatch { updated_at_most: Some(2000), after, ..Default::default() };
+        s.work_board_match(&wanted, 0, 2, 8000).unwrap().into_iter().map(|t| t.item.id).collect()
+    };
+    assert_eq!(page(None), ["a", "b"]);
+    assert_eq!(page(Some((1100, "b"))), ["c", "d"]);
+    assert_eq!(page(Some((1100, "d"))), ["e"]);
 }
 
 #[test]
@@ -443,6 +571,37 @@ fn taking_a_task_back_reopens_it_without_counting_the_attempt_and_fences_the_old
 }
 
 #[test]
+fn a_blocked_task_can_be_completed_or_released_by_its_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("c", 1000)).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    let cc = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert!(s.work_ask("c", "Loap-3", "uid-l", cc.attempts, 1500).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::BLOCKED);
+    assert!(s.work_queue_complete("c", "Loap-3", "uid-l", cc.attempts, "done", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::DONE);
+
+    s.work_queue_enqueue(&item("r", 1000)).unwrap();
+    s.work_card_create("r", &NewCard::default(), 1000).unwrap();
+    let cr = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!(cr.id, "r");
+    s.work_ask("r", "Loap-3", "uid-l", cr.attempts, 1500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 1600).unwrap();
+    assert!(s.work_queue_release("r", "Loap-3", "uid-l", cr.attempts, "back", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "release clears the open question");
+
+    // And a hand-back from blocked clears it too, giving the attempt back.
+    let cr2 = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!((cr2.id.as_str(), cr2.attempts), ("r", cr.attempts + 1));
+    s.work_ask("r", "Loap-3", "uid-l", cr2.attempts, 2500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 2600).unwrap();
+    assert!(s.work_queue_hand_back("r", "Loap-3", "uid-l", cr2.attempts, "outside my seat", 3000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "hand-back clears the open question");
+}
+
+#[test]
 fn a_blocked_task_can_be_taken_back_too() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("t", 1000)).unwrap();
@@ -641,6 +800,52 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
     // A reap again leaves it where it is (the other task, claimed since, is the one that reopens).
     s.work_queue_reap(2_000_000).unwrap();
     assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+}
+
+#[test]
+fn a_quit_holder_s_claims_follow_the_rules_of_a_run_out_lease() {
+    use crate::backend::work_claims::release_claims;
+    let (s, _d) = store();
+    let mstore = Store::open_in_memory().unwrap();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item("noted", 1100) }).unwrap();
+    s.work_card_create("noted", &NewCard::default(), 1100).unwrap();
+    s.work_card_update("noted", &CardUpdate { note: Some("half done".into()), ..Default::default() }, 1500).unwrap();
+    s.work_queue_enqueue(&item("theirs", 1200)).unwrap();
+    for (agent, uid, id) in [("mirin", "uid-m", "open-pr"), ("mirin", "uid-m", "noted"), ("korp", "uid-k", "theirs")] {
+        assert_eq!(claim(&s, agent, uid).unwrap().id, id);
+    }
+
+    assert_eq!(release_claims(&s, &mstore, "mirin", Some("uid-m"), "quit", 1_000_000), 2);
+
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, "quit"));
+    let history = s.work_events("noted", 10).unwrap();
+    assert!(history.iter().any(|e| e.kind == "released" && e.actor == "agentmux" && e.body == "quit"), "{history:?}");
+    // Another agent's claim stays, though its lease has run out too.
+    assert_eq!(s.work_queue_get("theirs").unwrap().unwrap().state, work_state::CLAIMED);
+}
+
+#[test]
+fn a_hold_comes_back_with_a_send_back_and_ends_on_a_hand_back_or_a_pause() {
+    let (s, _d) = store();
+    let line = |id: &str, at: i64, kind: &str, from: &str, to: &str| {
+        let ev = WorkEvent { work_id: id.into(), at, actor: "mirin".into(), kind: kind.into(), from_state: from.into(), to_state: to.into(), ..Default::default() };
+        s.work_event_add(&ev).unwrap();
+    };
+    for id in ["sent", "given", "paused"] {
+        line(id, 1000, "claimed", "open", "claimed");
+    }
+    line("sent", 2000, "submitted", "claimed", "review");
+    line("sent", 3000, "sent_back", "review", "claimed");
+    line("given", 3000, "handed_back", "claimed", "open");
+    line("paused", 3000, "held", "claimed", "held");
+
+    assert_eq!(s.work_holds_at("mirin", 3500).unwrap(), vec!["sent".to_string()]);
+    // While it waited in Review it was not held.
+    assert!(!s.work_holds_at("mirin", 2500).unwrap().contains(&"sent".to_string()));
 }
 
 #[test]

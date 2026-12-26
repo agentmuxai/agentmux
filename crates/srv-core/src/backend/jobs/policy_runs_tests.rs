@@ -156,6 +156,61 @@ async fn a_waiting_run_of_a_finished_one_time_job_still_starts() {
     assert_eq!(run.state, state::RUNNING, "it started: {:?}", states(&rig, "j-once-w2"));
 }
 
+/// A one-time job's run that waits for its place is called off by a pause, and by a new time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_jobs_run_waiting_for_a_place_ends_on_a_pause_or_a_new_time() {
+    for paused in [true, false] {
+        let rig = rig();
+        let a = make(&rig, "j-off-a", |j| j.policy.group = Some("g".into()));
+        let mut b = make(&rig, "j-off-b", |j| {
+            j.policy.group = Some("g".into());
+            j.trigger_kind = "once".into();
+            j.once_at_ms = Some(SLOT0);
+        });
+        let busy = rig.sched.fire(&a, slot(0)).await.run_id.unwrap();
+        let waits = rig.sched.fire(&b, slot(0)).await.run_id.unwrap();
+        if paused {
+            rig.store.cron_set_enabled(&b.id, false).unwrap();
+            rig.ledger.end_waiting_on_pause(&b);
+        } else {
+            b.once_at_ms = Some(SLOT0 + 3_600_000);
+            rig.store.cron_update_definition(&b).unwrap();
+        }
+        end(&rig, &busy);
+        rig.sched.run_policy_pass().await;
+        let run = rig.store.job_run_get(&waits).unwrap().unwrap();
+        let why = if paused { reason::PAUSED } else { reason::EXPIRED };
+        assert_eq!((run.state.as_str(), run.reason.as_str()), (state::SKIPPED, why), "paused: {paused}");
+    }
+}
+
+/// AgentMux instances may share a job: a pause in one ends the runs another recorded, or that one still sends them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_ends_a_one_time_jobs_runs_another_instance_recorded() {
+    let rig = rig();
+    let once = |j: &mut CronJob| {
+        j.trigger_kind = "once".into();
+        j.once_at_ms = Some(SLOT0);
+    };
+    let busy = make(&rig, "j-two-a", |j| j.policy.group = Some("g".into()));
+    let queued = make(&rig, "j-two-b", |j| {
+        once(j);
+        j.policy.group = Some("g".into());
+    });
+    let away = make(&rig, "j-two-c", once);
+    rig.sched.fire(&busy, slot(0)).await;
+    let waits = rig.sched.fire(&queued, slot(0)).await.run_id.unwrap();
+    rig.answer(NOT_FOUND);
+    let pending = rig.sched.fire(&away, slot(0)).await.run_id.unwrap();
+    rig.store.conn().lock().unwrap().execute("UPDATE db_job_runs SET recorded_by = 'other@elsewhere'", []).unwrap();
+    rig.ledger.end_waiting_on_pause(&queued);
+    rig.ledger.end_waiting_on_pause(&away);
+    for run_id in [waits, pending] {
+        let run = rig.store.job_run_get(&run_id).unwrap().unwrap();
+        assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PAUSED, true), "{run:?}");
+    }
+}
+
 /// A job whose run waits for its group doesn't queue a second one for the next
 /// slot: skip skips it, buffer_one keeps the one it has.
 #[tokio::test(flavor = "multi_thread")]
@@ -509,6 +564,65 @@ async fn drone_agents_reserve_shared_capacity_counting_other_unattended_jobs() {
     end(&rig, &other_run);
 }
 
+/// A drone job's run as it is while its graph runs: its row, linked to Drone run `drone_run`.
+fn open_drone_job(rig: &Rig, job_id: &str, drone_run: &str) -> String {
+    let job = make(rig, job_id, |j| j.action_kind = "drone".into());
+    let crate::backend::jobs::Begin::Run(run) = rig.ledger.begin_cron(&job, TRIGGER_MANUAL, None, BY_OPERATOR) else {
+        panic!("a drone row")
+    };
+    rig.ledger.drone_attached(&run, drone_run, &Value::Null, agentmux_common::time::now_ms());
+    run
+}
+
+/// Runs with no agent at work (at a Wait, or asking what to do) can't hold every agent slot between them.
+#[tokio::test(flavor = "multi_thread")]
+async fn open_job_runs_with_no_agent_leave_a_slot_for_a_run_started_by_hand() {
+    let rig = rig();
+    for i in 0..3 {
+        open_drone_job(&rig, &format!("j-idle{i}"), &format!("drone-{i}"));
+    }
+    rig.ledger.drone_started("by-hand", "d-hand", "By hand", agentmux_common::time::now_ms(), &Value::Null);
+    let capacity = rig.ledger.agent_capacity();
+    let held = capacity.try_acquire("by-hand");
+    assert!(held.is_some(), "three runs that only wait don't take all three slots");
+    // Admission still counts every open run: the next job waits.
+    let next = make(&rig, "j-next", |_| {});
+    assert_eq!(rig.sched.fire(&next, slot(0)).await.waiting, Some(reason::GLOBAL_LIMIT));
+}
+
+/// Admission can let one more in than the limit (two instances, one place left): one of them must still get a slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_of_four_open_drone_runs_gets_an_agent_slot() {
+    let rig = rig();
+    for i in 0..4 {
+        open_drone_job(&rig, &format!("j-four{i}"), &format!("drone-{i}"));
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("drone-0").is_some(), "an open run that waits for its first agent gets one");
+}
+
+/// A run whose drone ended but whose message is still being worked on has an agent at work: it keeps its slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drone_run_that_follows_a_turn_keeps_its_slot() {
+    let rig = rig();
+    for i in 0..3 {
+        let run = open_drone_job(&rig, &format!("j-turn{i}"), &format!("drone-{i}"));
+        rig.ledger.follow_message_delivery(&run, "uid-y", &format!("block-{i}"), agentmux_common::time::now_ms());
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("by-hand").is_none(), "three agents are working");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_of_four_runs_started_by_hand_gets_an_agent_slot() {
+    let rig = rig();
+    for i in 0..4 {
+        rig.ledger.drone_started(&format!("hand-{i}"), &format!("d-{i}"), "By hand", agentmux_common::time::now_ms(), &Value::Null);
+    }
+    let capacity = rig.ledger.agent_capacity();
+    assert!(capacity.try_acquire("hand-0").is_some(), "a run started by hand holds no slot until its agent starts");
+}
+
 /// Two drone runs at once share the fleet's three agent slots: their reservations together stay at
 /// the limit, and a run waiting for a slot gets it when another releases one.
 #[tokio::test(flavor = "multi_thread")]
@@ -624,6 +738,29 @@ async fn a_run_past_its_timeout_is_interrupted_and_ends_with_infra_timeout() {
     assert_eq!(rig.store.job_run_get(&recent).unwrap().unwrap().state, state::RUNNING);
     assert_eq!(rig.ledger.enforce_timeouts(), 0, "a stopped run isn't stopped twice");
     assert!(!super::policy::infra_retryable(&done), "its own timeout isn't retried");
+}
+
+/// A run whose message joined a turn already going is closed at its timeout without stopping that turn: the turn also
+/// holds the other work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_only_joined_a_turn_is_closed_without_interrupting_it() {
+    let rig = rig();
+    let stopped = interrupts(&rig);
+    let job = make(&rig, "j-joined", |j| j.policy.timeout_minutes = Some(30));
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert!(rig.store.job_run_bind_turn(&run, 1, true).unwrap());
+    rig.store
+        .conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_job_runs SET started_at_ms = ?2 WHERE id = ?1", rusqlite::params![run, agentmux_common::time::now_ms() - 31 * 60_000])
+        .unwrap();
+
+    assert_eq!(rig.ledger.enforce_timeouts(), 1);
+    let done = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((done.state.as_str(), done.infra.as_str()), (state::FINISHED, infra::TIMEOUT));
+    assert!(done.summary.contains("left running"), "{}", done.summary);
+    assert!(stopped.lock().unwrap().is_empty(), "the turn is not interrupted");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -885,6 +1022,52 @@ async fn a_one_time_job_fires_once_and_is_then_disabled() {
     assert_eq!(rig.runs("j-once").len(), 1, "fired once");
     assert_eq!(rig.runs("j-once")[0].scheduled_for_ms, Some(at));
     assert_eq!(rig.fire_count("j-once"), 1);
+}
+
+/// Another AgentMux sharing the store deletes or pauses a job: this one's sleeping timer hears of neither, and must not fire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_deleted_or_paused_behind_the_timer_does_not_fire() {
+    let rig = rig();
+    let at = agentmux_common::time::now_ms() + 300;
+    for id in ["j-gone", "j-off"] {
+        let job = make(&rig, id, |j| {
+            j.expression = String::new();
+            j.trigger_kind = "once".into();
+            j.once_at_ms = Some(at);
+        });
+        rig.sched.schedule_job(&job);
+    }
+    rig.store.cron_delete("j-gone").unwrap();
+    rig.store.cron_set_enabled("j-off", false).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    assert!(rig.runs("j-gone").is_empty(), "a deleted job fired");
+    assert!(rig.runs("j-off").is_empty(), "a paused job fired");
+}
+
+/// The same for a change of time: the timer takes the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_moved_behind_the_timer_fires_at_its_new_time() {
+    let rig = rig();
+    let at = agentmux_common::time::now_ms() + 300;
+    let job = make(&rig, "j-moved", |j| {
+        j.expression = String::new();
+        j.trigger_kind = "once".into();
+        j.once_at_ms = Some(at);
+    });
+    rig.sched.schedule_job(&job);
+    let mut moved = job.clone();
+    moved.once_at_ms = Some(at + 600);
+    rig.store.cron_delete("j-moved").unwrap();
+    rig.store.cron_create(&moved).unwrap();
+    for _ in 0..200 {
+        if !rig.runs("j-moved").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let runs = rig.runs("j-moved");
+    assert_eq!(runs.len(), 1, "fired once");
+    assert_eq!(runs[0].scheduled_for_ms, Some(at + 600), "at the new time");
 }
 
 /// A run that asks again after a restart keeps the time it first asked, and a job's run says what it holds up.

@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::home::{fold, has_column, in_tx, open_ro, open_rw, table_exists};
 use super::steps::{parse, to_value, Agent, Ctx};
+use super::steps_chat::ChatBefore;
 
 const KEY_TABLES: [&str; 3] = ["db_agent_jekt_keys", "db_agent_lan_keys", "db_agent_wan_keys"];
 
@@ -188,6 +189,16 @@ pub(super) fn s3_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
 /// Rows matching a filter: `(table, sql filter, params)`.
 type Rows = [(String, String, Vec<String>)];
 
+/// The columns `table` has both live and in the attached backup, as a SQL
+/// list. A later build may have added one since the backup was taken.
+fn shared_columns(c: &Connection, table: &str) -> Result<String, String> {
+    let mut stmt = c
+        .prepare("SELECT name FROM pragma_table_info(?1, 'main') WHERE name IN (SELECT name FROM pragma_table_info(?1, 'bk'))")
+        .map_err(err)?;
+    let names: Vec<String> = stmt.query_map([table], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    Ok(names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "))
+}
+
 /// Delete `clear`, then put `rows` back from the backup copy of `db`, then
 /// run `extra`, in one transaction.
 fn restore_rows(ctx: &Ctx, db: &Path, clear: &Rows, rows: &Rows, extra: impl FnOnce(&Connection) -> Result<(), String>) -> Result<usize, String> {
@@ -205,9 +216,9 @@ fn restore_rows(ctx: &Ctx, db: &Path, clear: &Rows, rows: &Rows, extra: impl FnO
         }
         let mut restored = 0;
         for (table, filter, args) in rows {
-            restored += c
-                .execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM bk.{table} WHERE {filter}"), rusqlite::params_from_iter(args))
-                .map_err(err)?;
+            let columns = shared_columns(c, table)?;
+            let sql = format!("INSERT OR IGNORE INTO main.{table} ({columns}) SELECT {columns} FROM bk.{table} WHERE {filter}");
+            restored += c.execute(&sql, rusqlite::params_from_iter(args)).map_err(err)?;
         }
         extra(c)?;
         Ok(restored)
@@ -398,6 +409,9 @@ struct S6Before {
     /// Absent in a journal written before blocks were carried.
     #[serde(default)]
     blocks: Vec<S6Block>,
+    /// Chat and the boards; absent in a journal written before they were carried.
+    #[serde(default)]
+    chat: ChatBefore,
 }
 
 fn blocks_before(conn: &Connection, db: &Path, a: &Agent) -> Result<Vec<S6Block>, String> {
@@ -515,6 +529,7 @@ pub(super) fn s6_before(ctx: &Ctx, a: &Agent) -> Result<Value, String> {
             }
         }
         b.blocks.extend(blocks_before(&conn, &db, a)?);
+        b.chat.read(&conn, &db, a)?;
     }
     to_value(&b)
 }
@@ -542,6 +557,7 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
     dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
+    dbs.extend(b.chat.dbs());
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
@@ -578,6 +594,7 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
                 n += delete_block(c, k, &k.id)?;
                 insert_block(c, k, &fold(&a.new))?;
             }
+            n += b.chat.apply(c, &db, a)?;
             Ok(n)
         })?;
         if n > 0 {
@@ -592,6 +609,7 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
     dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
+    dbs.extend(b.chat.dbs());
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
@@ -629,6 +647,7 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
                     delete_block(c, k, &fold(&a.new))?;
                 }
             }
+            b.chat.undo(c, &db, a)?;
             Ok(())
         })?;
         changes.push(format!("{db}: name-only rows back to {}", fold(&a.old)));

@@ -378,6 +378,20 @@ fn the_published_schema_matches_the_envelope() {
 }
 
 #[test]
+fn a_tabs_colour_is_written_and_planned_back() {
+    let store = seeded_store();
+    let mut tab = store.get::<Tab>("t-main").unwrap().unwrap();
+    tab.meta.insert("tab:color".into(), json!("#3b82f6"));
+    store.update(&mut tab).unwrap();
+
+    let doc = export_window(&store, "w-1", "x", &ctx(false)).unwrap().doc;
+    assert_eq!(doc.windows[0].tabs[0].color.as_deref(), Some("#3b82f6"));
+    assert_eq!(doc.windows[0].tabs[1].color, None);
+    let plan = plan_from_doc(&store, &doc, &opts(Path::new("/home/x"), false));
+    assert_eq!(plan.tabs[0].color.as_deref(), Some("#3b82f6"));
+}
+
+#[test]
 fn an_unknown_window_or_an_empty_one_is_an_error() {
     let store = seeded_store();
     assert!(export_window(&store, "no-such-window", "x", &ctx(false)).is_err());
@@ -539,6 +553,24 @@ fn unknown_types_open_as_empty_panes_with_a_sanitized_name() {
     assert_eq!(block_meta(&plan, 0, 0)["view"], "holoscriptgram");
     assert_eq!(block_meta(&plan, 0, 0).len(), 1, "nothing from an unknown type's config is carried");
     assert!(plan.notes.iter().any(|n| n.contains("isn't known")));
+}
+
+#[test]
+fn a_widget_pane_keeps_its_view_on_import() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let import = |view: &str| plan_from_doc(&store, &one_pane(json!({ "type": view })), &opts(home.path(), false));
+    for view in ["ext:acme.board/main", "ext:my-widget"] {
+        let plan = import(view);
+        assert_eq!(block_meta(&plan, 0, 0)["view"], view);
+        assert!(plan.notes.is_empty(), "{view}: {:?}", plan.notes);
+    }
+    // Not a widget's view under the id rules: an unknown type, sanitized as before.
+    for view in ["ext:acme.board/../x", "ext:Acme.Board/main", "ext:"] {
+        let plan = import(view);
+        assert!(plan.notes.iter().any(|n| n.contains("isn't known")), "{view}");
+        assert!(!block_meta(&plan, 0, 0)["view"].as_str().unwrap().contains(':'), "{view}");
+    }
 }
 
 /// The Shortcuts pane (once the launcher) is a plain view under either name: a saved layout that
@@ -960,4 +992,57 @@ fn an_audit_block_is_written_with_the_section_it_shows() {
     assert_eq!(Value::Object(v.config.clone()), json!({ "section": "typed" }));
     let v = view_from_block(&store, &meta(json!({ "view": "audit" })), &ctx(false), &mut Vec::new());
     assert_eq!(Value::Object(v.config.clone()), json!({}));
+}
+
+/// A closed window as srv keeps it: the agent is parked, out of its tab's blocks, its leaf still in the tree.
+fn closed_window_with(store: &Store, beside: &[&str]) -> Vec<WorkspaceWindow> {
+    block(store, "b-parked", json!({
+        "view": "agent",
+        "agentId": "def-uuid-1",
+        "agent:parked": true,
+        "agent:parkedFromTab": "t-closed",
+    }));
+    let mut children = vec![leaf("n-parked", "b-parked", 1.0)];
+    for id in beside {
+        block(store, id, json!({ "view": "term" }));
+        children.push(leaf(&format!("n-{id}"), id, 1.0));
+    }
+    let rootnode = if children.len() == 1 {
+        children.remove(0)
+    } else {
+        LayoutNode { id: "n-closed".into(), flex_direction: FlexDirection::Row, children, ..Default::default() }
+    };
+    let mut layout = LayoutState { oid: "l-closed".into(), rootnode: Some(rootnode), ..Default::default() };
+    store.insert(&mut layout).unwrap();
+    let mut tab = Tab {
+        oid: "t-closed".into(),
+        layoutstate: "l-closed".into(),
+        blockids: beside.iter().map(|id| id.to_string()).collect(),
+        ..Default::default()
+    };
+    store.insert(&mut tab).unwrap();
+    let mut ws = Workspace { oid: "ws-closed".into(), tabids: vec!["t-closed".into()], ..Default::default() };
+    store.insert(&mut ws).unwrap();
+    vec![WorkspaceWindow { workspace_id: "ws-closed".into(), name: None, closed: true }]
+}
+
+fn views_of(doc: &Exported) -> Vec<String> {
+    let panes = &doc.doc.windows[0].tabs[0].panes;
+    panes.values().flat_map(|p| p.views.iter().map(|v| v.view_type.clone())).collect()
+}
+
+#[test]
+fn a_closed_windows_parked_agent_is_exported_in_its_pane() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &["b-beside"]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent", "term"]);
+}
+
+#[test]
+fn a_closed_window_that_held_only_an_agent_is_in_the_file() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &[]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent"]);
 }

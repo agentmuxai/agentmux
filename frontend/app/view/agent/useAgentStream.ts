@@ -52,11 +52,12 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { createPaneFlushQueue, paneCursorHold, releaseCursorWhenShown } from "./stream-flush-rate";
 import { createPaneInbox } from "./stream-inbox";
+import { renameOwnSend } from "./offline/own-send";
 import { createRekeyAccepted } from "./rekey-accepted";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { CATCH_UP_META_KEY, clearCatchUpRequest, parseCatchUpRequest } from "./catch-up-request";
 import { markTitleStale } from "@/app/store/title-stale";
-import { createStreamMemoryReinjection } from "./stream-memory-reinjection";
+import { createStreamMemoryReinjection, watchReinjectionTurns } from "./stream-memory-reinjection";
 import { createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
 import { FALLBACK_CONTEXT_WINDOW } from "./memory-reinjection";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
@@ -81,7 +82,7 @@ import {
     type TranscriptFileEvent,
     type TranscriptSettleLatch,
 } from "./transcript-cursor";
-import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream } from "./stream-pipeline";
+import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream, type StreamPipeline } from "./stream-pipeline";
 import type { RemotePaneSource } from "./remote-pane-source";
 
 export { fillCompactionCard, pushContextCompactedNodes } from "./compaction-cards";
@@ -171,6 +172,14 @@ interface UseAgentStreamOpts {
     transcriptSettle?: TranscriptSettleLatch;
     /** A remote pane's transcript (remote-pane-source.ts): its live lines come from there, not from this block. */
     remote?: RemotePaneSource;
+}
+
+/** The cursor's reset: a `truncate` that names a line is a remote pane's new transcript, which the pane is told. */
+function transcriptReset(pipeline: StreamPipeline, remote: RemotePaneSource | undefined) {
+    return (fileop: "truncate" | "replace" | "delete", startsAt?: number): void => {
+        resetStream(pipeline, fileop, startsAt !== undefined);
+        if (startsAt !== undefined) remote?.startedOver(startsAt);
+    };
 }
 
 /** The pane's live transcript events: a remote pane's feed, or the block's output file. */
@@ -271,12 +280,7 @@ export function useAgentStream({
     const memoryReinjectionController = createStreamMemoryReinjection({ blockId, agentName, model, contextWindow: currentContextWindow });
     const { queue, subscribe: subscribeThroughInbox } = createPaneInbox<TranscriptFileEvent>(blockId, rawQueue, memoryReinjectionController.isHiding);
 
-    // A deferred reinjection or catch-up fires when the pane goes quiet, by whatever route: a turn
-    // the controller dropped (an account switch) ends with no session_end, and nothing else would drain it.
-    createEffect(() => {
-        if (!enabled || !blockId) return;
-        if (!workingFromPhase(turnPhase())) memoryReinjectionController.maybeFireDeferred();
-    });
+    if (enabled && blockId) watchReinjectionTurns(turnPhase, memoryReinjectionController);
 
     // The user resumed this conversation (catch-up-request.ts): the agent says where it is picking
     // up. The request is cleared whether or not it is acted on, so it cannot fire again.
@@ -339,7 +343,7 @@ export function useAgentStream({
             recordId: (record, at) =>
                 parseHistoryLines([record], outputFormat, agentName, undefined, { idFirstLine: at.line, idGen: at.gen })
                     .nodes.find((n) => n.type === "user_message")?.id,
-            rekey: (from, to) => batch(() => model.dispatchDoc({ type: "RekeyNode", from, to })).length > 0,
+            rekey: (from, to) => renameOwnSend(blockId, from, to, batch(() => model.dispatchDoc({ type: "RekeyNode", from, to })).length > 0),
             isQueued: (id) => queue.pendingNewNodes().some((n) => n.id === id),
             onRekeyed: addNodeId,
             nextFrame: (run) => requestAnimationFrame(run),
@@ -404,7 +408,7 @@ export function useAgentStream({
             deliver: (text, from) => parseRecords(pipeline, text, from),
             echo: (text, from) => echoLedger.echoed(text, from),
             isOwnEcho: (line, at) => echoLedger.isOwnEcho(line, at),
-            reset: (fileop) => resetStream(pipeline, fileop),
+            reset: transcriptReset(pipeline, remote),
             readRange: transcriptRangeReader(blockId, remote),
             log: (message, level) =>
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),

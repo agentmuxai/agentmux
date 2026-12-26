@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use super::act::{check_click, click_element, fail, isolated_context, resolve, ClickCheck};
 use super::cdp::CdpSession;
+use super::put_back::PutBack;
 use super::types::ApiResponse;
 use super::vault_fill::locate;
 use crate::state::AppState;
@@ -126,10 +127,16 @@ async fn copy(state: &Arc<AppState>, root: &mut CdpSession, req: &CopyReq) -> Re
     }
     let _taking = Taking::on(&req.block_id)?;
     let nonce = format!("__am{}", uuid::Uuid::new_v4().simple());
+    // A caller that hangs up drops this part way: the page's own functions go back even so.
+    let (mut later, restore) = (root.in_session(None), run(&nonce, "restore"));
+    let back = PutBack::if_dropped(move || {
+        tokio::spawn(async move { eval(&mut later, restore).await });
+    });
     eval(root, run(&nonce, "install")).await?;
     let taken = click_and_wait(root, &mut on_page, &obj, &nonce, req).await;
     // The page's own functions go back whatever happened.
     let _ = eval(root, run(&nonce, "restore")).await;
+    back.done();
     let value = taken?;
     serde_json::to_value(Copied { value, origin: located.origin, page: located.page }).map_err(|e| e.to_string())
 }

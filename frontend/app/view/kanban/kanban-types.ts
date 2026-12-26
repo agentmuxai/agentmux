@@ -175,7 +175,38 @@ export interface KanbanCardFields {
     doc?: string;
     /** The files it carries and the UI-change flag (absent from an older srv). */
     media?: KanbanMediaSummary;
+    /** Its "done means" points and where they stand; absent for a card without any. */
+    done?: KanbanCardDone | null;
 }
+
+/** One "done means" point (`CardPoint` in crates/srv-core/src/backend/storage/work_done.rs). */
+export interface KanbanDonePoint {
+    id: number;
+    /** `evidence` is the holder's to show; `merged` and `checks` AgentMux reads itself. */
+    kind: "evidence" | "merged" | "checks";
+    text: string;
+    standing: "met" | "unanswered" | "failed" | "waiting";
+    /** What was said for it, and by whom; empty when nothing was. */
+    evidence: string;
+    by: string;
+}
+
+/** A card's points (`CardDone`). */
+export interface KanbanCardDone {
+    points: KanbanDonePoint[];
+    met: number;
+    /** Handed in, in Review only until a check turns true. */
+    waiting: boolean;
+    /** Handed in by a caller that said nothing about the points. */
+    unanswered: boolean;
+    holder_changed: boolean;
+    /** The most often one point was sent back, and what was said the last time. */
+    rounds: number;
+    sent_back: string;
+}
+
+/** A point as it is filed: a sentence, or a check AgentMux makes itself. */
+export type KanbanDoneWhen = string | { check: "merged" | "checks" };
 
 /** A thumbnail on the card (`MediaPreview` in crates/srv-core/src/backend/storage/work_media.rs). */
 export interface KanbanMediaPreview {
@@ -231,6 +262,8 @@ export interface KanbanAgent {
     color?: string | null;
     /** When it went quiet (unix ms): it holds work and has done nothing for the quiet time. Absent when it is not. */
     quiet_since_ms?: number | null;
+    /** Why it can't work (out of quota, signed out), when it can't. */
+    unavailable?: KanbanUnavailable | null;
 }
 
 export interface KanbanTask {
@@ -261,7 +294,9 @@ export interface KanbanTask {
     holder: KanbanAgent | null;
     /** Why that agent can't work, when it can't. */
     holder_unavailable?: KanbanUnavailable | null;
-    /** Set on a Done task an agent accepted, in the last 7 days (the operator can reopen it). */
+    /** Set on a Done task accepted in the last 7 days, whoever accepted it: it can be reopened. */
+    reopen_by?: { name: string; you: boolean } | null;
+    /** Set on a Done task an agent accepted, in the last 7 days. */
     accepted_by?: KanbanAcceptedBy | null;
 }
 
@@ -282,8 +317,10 @@ export interface KanbanBoardInfo {
     /** `local` (this machine); `lan` and `cloud` come with sync. */
     tier: string;
     readable: boolean;
-    /** The agents that see it; empty means all. */
+    /** The agents that see it; empty means all. Each is a UID, or a name kept as written. */
     agents: string[];
+    /** The display names of the entries that are UIDs, absent from an older srv. */
+    agent_names?: Record<string, string>;
     default: boolean;
     archived: boolean;
     /** Tasks not finished, and all tasks. */
@@ -339,6 +376,27 @@ export interface KanbanBoard {
     task_limit?: number | null;
     /** Agent uid -> display name, so unchanged rows pick up a renamed agent on merge. */
     names?: Record<string, string> | null;
+}
+
+/** One unavailable-holder group in a `counts_only` answer. */
+export interface KanbanNeedsGroup {
+    block_id?: string;
+    uid?: string;
+    claimed_by_uid?: string;
+    counts?: Record<string, number>;
+    count?: number;
+}
+
+/** The counts-only payload: per-board Needs-you counts beyond unavailable holders, and those holder groups. */
+export interface KanbanNeedsCounts {
+    needs_by_board?: Record<string, number>;
+    unavailable?: KanbanNeedsGroup[];
+}
+
+/** Answer of `kanban.list` with `counts_only: true`. */
+export interface KanbanCountsAnswer {
+    counts?: KanbanNeedsCounts;
+    now?: number;
 }
 
 export interface KanbanEvent {
@@ -562,6 +620,8 @@ export interface KanbanActRequest {
     number?: number;
     /** ui_change: whether the task changes the UI. */
     ui_change?: boolean;
+    /** create, edit: the "done means" points. */
+    done_when?: KanbanDoneWhen[];
     /** create: the board to file on; move: the board to move the task to; board_*: the board acted on (name or slug). */
     board?: string;
     /** move to a board: remove the dependencies the task has, which stay inside one board. */

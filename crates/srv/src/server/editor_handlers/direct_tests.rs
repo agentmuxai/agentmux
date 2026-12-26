@@ -27,7 +27,8 @@ fn write_cmd(path: &Path, content: &str) -> CommandWriteEditorFileData {
 
 fn scratch_meta(dir: &Path, id: &str, created_at: u64, saved_to: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join(format!("{id}.md")), "").unwrap();
+    let note = std::fs::File::create(dir.join(format!("{id}.md"))).unwrap();
+    note.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(created_at)).unwrap();
     let meta = serde_json::json!({ "scratch_id": id, "created_at": created_at, "display_name": id, "saved_to": saved_to });
     std::fs::write(dir.join(format!("{id}.md.meta")), meta.to_string()).unwrap();
 }
@@ -60,7 +61,7 @@ fn a_write_lands_under_home_and_never_outside_it() {
 
     let elsewhere = outside.path().join("note.txt");
     let err = file_io::write_local_file(home.path(), &write_cmd(&elsewhere, "no")).unwrap_err();
-    assert!(err.contains("outside home directory"), "{err}");
+    assert_eq!(err, "The Editor saves only inside your home folder.");
     assert!(!elsewhere.exists());
 }
 
@@ -158,19 +159,35 @@ fn deleting_a_symlink_unlinks_it_and_leaves_its_target() {
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
 }
 
+fn scratch_of(home: &Path) -> std::path::PathBuf {
+    scratch::scratch_dir_in(home, None)
+}
+
+#[test]
+fn an_isolated_instance_keeps_scratch_files_in_its_own_data_home() {
+    let home = Path::new("/home/p");
+    let own = home.join(".agentmux").join("cache").join("scratch");
+    assert_eq!(scratch::scratch_dir_in(home, None), own);
+    assert_eq!(scratch::scratch_dir_in(home, Some("".into())), own);
+    assert_eq!(
+        scratch::scratch_dir_in(home, Some("/work/.dev-home/5173".into())),
+        Path::new("/work/.dev-home/5173").join("cache").join("scratch")
+    );
+}
+
 #[test]
 fn a_scratch_file_is_minted_once_then_a_second_call_gets_another() {
     let home = tempfile::tempdir().unwrap();
     let req = || CreateScratchFileReq { display_name: Some("Draft".to_string()), exclude_scratch_ids: None };
 
-    let first = scratch::create_scratch_file(home.path(), req()).unwrap();
+    let first = scratch::create_scratch_file(&scratch_of(home.path()), req()).unwrap();
     assert_eq!(first.display_name, "Draft");
     assert!(Path::new(&first.file_path).is_file());
     let dir = Path::new(&first.file_path).parent().unwrap().to_path_buf();
     assert!(dir.join(format!("{}.md.meta", first.scratch_id)).is_file());
     assert!(dir.join(format!("{}.md.claim", first.scratch_id)).is_file());
 
-    let second = scratch::create_scratch_file(home.path(), req()).unwrap();
+    let second = scratch::create_scratch_file(&scratch_of(home.path()), req()).unwrap();
     assert_ne!(first.scratch_id, second.scratch_id, "a buffer claimed by this process is not handed out again");
 }
 
@@ -183,10 +200,10 @@ fn an_unclaimed_scratch_buffer_is_handed_out_again_unless_excluded() {
     scratch_meta(&dir, "new-one", now - 1_000, None);
 
     let excluded = CreateScratchFileReq { display_name: None, exclude_scratch_ids: Some(vec!["new-one".to_string()]) };
-    assert_eq!(scratch::create_scratch_file(home.path(), excluded).unwrap().scratch_id, "old-one");
+    assert_eq!(scratch::create_scratch_file(&scratch_of(home.path()), excluded).unwrap().scratch_id, "old-one");
 
     let open = CreateScratchFileReq { display_name: None, exclude_scratch_ids: None };
-    assert_eq!(scratch::create_scratch_file(home.path(), open).unwrap().scratch_id, "new-one");
+    assert_eq!(scratch::create_scratch_file(&scratch_of(home.path()), open).unwrap().scratch_id, "new-one");
 }
 
 #[test]
@@ -205,6 +222,19 @@ fn the_scan_skips_saved_buffers_and_prunes_those_over_thirty_days_old() {
 }
 
 #[test]
+fn a_note_written_lately_is_kept_however_long_ago_it_was_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    scratch_meta(dir.path(), "in-use", now - 31 * 24 * 60 * 60 * 1000, None);
+    std::fs::write(dir.path().join("in-use.md"), "written today").unwrap();
+
+    let found = scratch::scan_candidates(dir.path(), None, now);
+    let ids: Vec<&str> = found.iter().map(|c| c.scratch_id.as_str()).collect();
+    assert_eq!(ids, ["in-use"]);
+    assert!(dir.path().join("in-use.md").exists() && dir.path().join("in-use.md.meta").exists());
+}
+
+#[test]
 fn a_claim_from_an_earlier_run_is_replaced_and_one_from_this_run_is_respected() {
     let dir = tempfile::tempdir().unwrap();
     let now = 5_000_u64;
@@ -220,21 +250,43 @@ fn a_claim_from_an_earlier_run_is_replaced_and_one_from_this_run_is_respected() 
 }
 
 #[test]
+fn a_note_another_running_agentmux_holds_is_not_handed_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    scratch_meta(dir.path(), "a", now, None);
+    let candidates = || scratch::scan_candidates(dir.path(), None, now);
+
+    // Another process's claim: its token, and the lock it holds while it runs.
+    std::fs::write(dir.path().join("a.md.claim"), "token-of-the-other").unwrap();
+    let other = std::fs::File::create(dir.path().join("a.md.claim.lock")).unwrap();
+    other.try_lock().unwrap();
+    assert!(scratch::claim_most_recent(dir.path(), candidates(), "this-run").is_none());
+
+    // An expired note it holds is not pruned either.
+    let later = now + 31 * 24 * 60 * 60 * 1000;
+    assert!(scratch::scan_candidates(dir.path(), None, later).is_empty());
+    assert!(dir.path().join("a.md").exists());
+
+    // It ends: the note is free again.
+    drop(other);
+    assert_eq!(scratch::claim_most_recent(dir.path(), candidates(), "this-run").unwrap().0, "a");
+}
+
+#[test]
 fn saving_a_scratch_buffer_moves_it_and_removes_its_sidecars() {
     let home = tempfile::tempdir().unwrap();
-    let made = scratch::create_scratch_file(home.path(), CreateScratchFileReq::default()).unwrap();
+    let made = scratch::create_scratch_file(&scratch_of(home.path()), CreateScratchFileReq::default()).unwrap();
     std::fs::write(&made.file_path, "draft").unwrap();
     let dest = home.path().join("docs").join("saved.md");
 
-    let moved = scratch::move_scratch_file(
-        home.path(),
+    let moved = scratch::move_scratch_file(home.path(), &scratch_of(home.path()),
         &MoveScratchFileReq { scratch_id: made.scratch_id.clone(), destination_path: dest.to_string_lossy().into_owned() },
     )
     .unwrap();
     assert!(moved.file_path.ends_with("saved.md"));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "draft");
     let dir = Path::new(&made.file_path).parent().unwrap();
-    for ext in ["md", "md.meta", "md.claim"] {
+    for ext in ["md", "md.meta", "md.claim", "md.claim.lock"] {
         assert!(!dir.join(format!("{}.{ext}", made.scratch_id)).exists(), "{ext}");
     }
 }
@@ -243,41 +295,41 @@ fn saving_a_scratch_buffer_moves_it_and_removes_its_sidecars() {
 fn saving_a_scratch_buffer_refuses_a_bad_id_a_dotdot_path_and_a_place_outside_home() {
     let home = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    let made = scratch::create_scratch_file(home.path(), CreateScratchFileReq::default()).unwrap();
+    let made = scratch::create_scratch_file(&scratch_of(home.path()), CreateScratchFileReq::default()).unwrap();
     let req = |id: &str, dest: &Path| MoveScratchFileReq {
         scratch_id: id.to_string(),
         destination_path: dest.to_string_lossy().into_owned(),
     };
 
-    assert!(scratch::move_scratch_file(home.path(), &req("../x", &home.path().join("d"))).unwrap_err().contains("invalid scratch_id"));
-    assert!(scratch::move_scratch_file(home.path(), &req("nope", &home.path().join("d"))).unwrap_err().contains("not found"));
-    assert!(scratch::move_scratch_file(home.path(), &req(&made.scratch_id, &outside.path().join("d")))
+    assert!(scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req("../x", &home.path().join("d"))).unwrap_err().contains("invalid scratch_id"));
+    assert!(scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req("nope", &home.path().join("d"))).unwrap_err().contains("not found"));
+    assert!(scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req(&made.scratch_id, &outside.path().join("d")))
         .unwrap_err()
         .contains("only inside your home folder"));
     let dotdot = home.path().join("a").join("..").join("..").join("evil");
-    assert!(scratch::move_scratch_file(home.path(), &req(&made.scratch_id, &dotdot)).unwrap_err().contains("“..”"));
+    assert!(scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req(&made.scratch_id, &dotdot)).unwrap_err().contains("“..”"));
     assert!(Path::new(&made.file_path).exists(), "a refused save leaves the buffer in place");
 }
 
 #[test]
 fn saving_a_scratch_buffer_never_replaces_a_file_and_follows_the_name_rules() {
     let home = tempfile::tempdir().unwrap();
-    let made = scratch::create_scratch_file(home.path(), CreateScratchFileReq::default()).unwrap();
+    let made = scratch::create_scratch_file(&scratch_of(home.path()), CreateScratchFileReq::default()).unwrap();
     std::fs::write(&made.file_path, "draft").unwrap();
     let req = |dest: &Path| MoveScratchFileReq { scratch_id: made.scratch_id.clone(), destination_path: dest.to_string_lossy().into_owned() };
 
     let taken = home.path().join("taken.md");
     std::fs::write(&taken, "keep").unwrap();
-    let err = scratch::move_scratch_file(home.path(), &req(&taken)).unwrap_err();
+    let err = scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req(&taken)).unwrap_err();
     assert_eq!(err, "Something named “taken.md” already exists here.");
     assert_eq!(std::fs::read_to_string(&taken).unwrap(), "keep");
 
     // A name rule is refused before any folder is made for it.
-    let err = scratch::move_scratch_file(home.path(), &req(&home.path().join("new-folder").join(".."))).unwrap_err();
+    let err = scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req(&home.path().join("new-folder").join(".."))).unwrap_err();
     assert!(err.contains("“..”"), "{err}");
     #[cfg(windows)]
     {
-        let err = scratch::move_scratch_file(home.path(), &req(&home.path().join("new-folder").join("nul.txt"))).unwrap_err();
+        let err = scratch::move_scratch_file(home.path(), &scratch_of(home.path()), &req(&home.path().join("new-folder").join("nul.txt"))).unwrap_err();
         assert!(err.contains("reserved by Windows"), "{err}");
         assert!(!home.path().join("new-folder").exists());
     }

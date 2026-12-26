@@ -18,7 +18,7 @@ const STREAM = "g:agent:a1:current";
 const ARCHIVE = "agent:a1:archive:1000";
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
-const user = (message: string) => ev({ type: "user_message", message });
+const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 const disk = { lines: [] as string[], archived: [] as string[], gen: "g1", stream: STREAM, failCount: false };
 const counts = { n: 0 };
@@ -129,6 +129,8 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe("full history loaded");
+        // And the list offers nothing earlier beside it.
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(false);
     });
 
     it("counts the lines and points up when older ones remain", async () => {
@@ -136,6 +138,7 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe(`${HISTORY_PAGE + 40} lines · scroll up for earlier`);
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(true);
     });
 
     it("names the lines a jump shows, and an archive says so", async () => {

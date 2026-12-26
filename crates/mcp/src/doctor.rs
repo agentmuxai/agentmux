@@ -150,7 +150,7 @@ fn resolve_config_path(workdir: &Path, configured: Option<&Path>, in_container: 
         }
     }
     let expanded = agentmux_common::mcp_config_path::expand_home(workdir);
-    agentmux_common::mcp_config_path::config_path_for(&expanded)
+    agentmux_common::mcp_config_path::config_path_for(&expanded, "")
 }
 
 /// Whether doctor may start a command read from `config` (its `agentmux` entry, and the shell prefix it is
@@ -541,26 +541,21 @@ mod tests {
     fn the_config_checked_follows_the_agent_where_its_config_lives() {
         // Not `config_path`: that reads AGENTMUX_MCP_CONFIG, which a test run inside an agent
         // pane inherits from the real spawn and would otherwise override this fixture.
+        let home = agentmux_common::home::name_a_temp_one_for_tests();
         let project = Path::new("/agentmux-test-project");
         let path = resolve_config_path(project, None, false);
         assert!(!path.starts_with(project), "the project file is not the agent's: {}", path.display());
         assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("mcp.json"));
 
-        let owned = dirs_home().join(".agentmux").join("agents").join("aria");
+        let owned = home.join(".agentmux").join("agents").join("aria");
         assert_eq!(resolve_config_path(&owned, None, false), owned.join(".mcp.json"));
-    }
-
-    fn dirs_home() -> PathBuf {
-        std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .map(PathBuf::from)
-            .unwrap_or_default()
     }
 
     /// #47385: the path srv resolved at spawn wins over any reconstruction, and without it the
     /// fallback still relocates a user's project.
     #[test]
     fn the_config_is_the_path_srv_resolved_when_it_is_given() {
+        agentmux_common::home::name_a_temp_one_for_tests();
         let dir = tempfile::tempdir().unwrap();
         let configured = dir.path().join("mcp.json");
         assert_eq!(resolve_config_path(Path::new("/agentmux-test-project"), Some(&configured), false), configured);

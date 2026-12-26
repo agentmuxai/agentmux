@@ -30,6 +30,8 @@ pub mod agent_identity;
 pub mod container_pane;
 pub mod controller;
 pub mod file_ops;
+#[cfg(unix)]
+mod hang_up;
 pub mod indexing;
 pub mod lifecycle;
 pub mod post_spawn;

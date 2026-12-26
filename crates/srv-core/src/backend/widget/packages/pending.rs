@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{describe, hash_files, read_package, sig, valid_id, Found, WidgetPackageInfo, WidgetPackages, WidgetState};
+use crate::backend::widget::requests::{requests, WidgetAskSource, WidgetInstallRequest};
 
 /// Holds no `widget.json` of its own, so a scan of the widgets folder passes it by.
 const PENDING_DIR: &str = ".pending";
@@ -72,6 +73,29 @@ impl WidgetPackages {
         Some(describe(&found, &inner.approvals, &inner.pins, &self.secret, None))
     }
 
+    /// The version of `id` installed and approved, if one is: a version waiting beside it is an update of it.
+    pub fn approved_version(&self, id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.packages.iter().find(|p| p.id == id && p.state == WidgetState::Approved).map(|p| p.version.clone())
+    }
+
+    /// Asks the person again about each update still waiting. The request is kept in memory only, and the list shows
+    /// just the installed version, so after a restart nothing else says one is there.
+    pub fn ask_again_for_waiting(&self) {
+        let Ok(entries) = std::fs::read_dir(self.widgets_dir.join(PENDING_DIR)) else { return };
+        for id in entries.flatten().filter_map(|e| e.file_name().into_string().ok()) {
+            if self.turned_off(&id) || !self.widgets_dir.join(&id).exists() {
+                continue;
+            }
+            let waiting = self.waiting(&id).filter(|w| !matches!(w.state, WidgetState::Approved | WidgetState::Invalid));
+            if let Some(pkg) = waiting {
+                // Nobody waits on the answer: the prompt is the person's.
+                let ask = WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting);
+                drop(requests().ask(ask.updating(self.approved_version(&id))));
+            }
+        }
+    }
+
     /// Whether the person turned `id` off.
     pub fn turned_off(&self, id: &str) -> bool {
         self.inner.lock().unwrap_or_else(|p| p.into_inner()).approvals.get(id).is_some_and(|a| !a.enabled)
@@ -82,6 +106,18 @@ impl WidgetPackages {
         if valid_id(id) {
             let _ = std::fs::remove_dir_all(held(&self.widgets_dir, id));
         }
+    }
+
+    /// A version put straight where the installed one is supersedes one still waiting: the waiting copy goes, and the
+    /// question about it, so the older files are never offered over the newer ones. Returns whether a question was closed.
+    pub fn supersede_waiting(&self, id: &str) -> bool {
+        if !valid_id(id) || !held(&self.widgets_dir, id).exists() {
+            return false;
+        }
+        // The very files now installed: the question still fits them.
+        let same = same_package(&self.widgets_dir.join(id), &held(&self.widgets_dir, id));
+        self.drop_waiting(id);
+        !same && requests().decline_all(id)
     }
 
     /// The person said no to `hash`: a waiting version with those files goes, and the installed one stays as it was.

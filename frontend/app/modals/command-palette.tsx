@@ -81,6 +81,13 @@ function keyIntent(e: KeyboardEvent, i: number, last: number, list: HTMLElement)
     return e.key === "Enter" ? { kind: "run", forceNew: e.shiftKey } : null;
 }
 
+/** A close, from the press to the frame that shows the palette gone. */
+function timeClose(closed: () => void): void {
+    const timing = startInstant("palette", "close", { firstPaintMs: INSTANT_FIRST_PAINT_MS, worstFrameMs: INSTANT_WORST_FRAME_MS }, { extra: () => ({ items: paletteStats.items }) });
+    closed();
+    timing.handlerDone();
+}
+
 /** A typed character's budget: its rows drawn within this of the key, and no frame over the worst-frame number after it. */
 const KEYSTROKE_BUDGET = { firstPaintMs: INSTANT_FIRST_PAINT_MS / 2, worstFrameMs: INSTANT_WORST_FRAME_MS };
 
@@ -352,7 +359,9 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
 
     useShownState(open, () => inputRef, () => startClean(query, { setQuery, setSelectedIdx, restart }, listRef));
 
-    const close = () => props.close();
+    // Escape, Enter, a row, the backdrop and the palette's own key all close through here. A toggle from outside is timed
+    // by openCommandPalette, and doesn't come this way.
+    const close = () => timeClose(() => props.close());
 
     function executeSelected(forceNew = false) {
         const cmds = filtered();
@@ -387,6 +396,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             onClose={close}
             placement="dropdown"
             backdrop="none"
+            pinsStayAbove
             paintFirst
             lockPage={false}
             panelClass="command-palette-panel"

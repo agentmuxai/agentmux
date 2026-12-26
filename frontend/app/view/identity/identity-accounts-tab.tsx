@@ -19,6 +19,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, t
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
+import { GoogleDeleteLosses } from "./delete-google-losses";
 import { AccountUsageField } from "@/app/view/account-usage/account-usage";
 import type { Account, IdentityViewModel } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
@@ -26,9 +27,8 @@ import { accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesO
 import "./identity-view.scss";
 
 // CLI providers whose config dir holds conversation history that a delete
-// keeps: those with a `history_native_subdir` in
-// crates/srv-core/src/backend/providers.rs (Copilot has none).
-const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini"]);
+// keeps: those crates/srv-core/src/identity/kept_data.rs keeps something for.
+const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini", "grok", "pi", "opencode", "hermes", "copilot", "agy", "dsh"]);
 
 const STATUS_DOT: Record<string, string> = {
     valid: "status-dot status-valid",
@@ -575,6 +575,9 @@ function useDeleteAccountCopy(model: IdentityViewModel, account: Account): { tit
                 <p>{t("accountsTab.delete.forgets")}</p>
                 <Show when={usedBy().length > 0}>
                     <p>{t("accountsTab.delete.usedBy", { count: usedBy().length, agents: usedBy().join(", ") })}</p>
+                </Show>
+                <Show when={account.provider === "google"}>
+                    <GoogleDeleteLosses accountId={account.id} />
                 </Show>
                 <Show when={keepsHistory}>
                     <p>{t("accountsTab.delete.historyKept")}</p>

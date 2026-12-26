@@ -56,12 +56,14 @@ impl SubprocessController {
                 Ok(args)
             })
         };
+        let config = &super::one_turn(config.clone());
         let mcp = self.codex_mcp(config);
         let route = codex_route::overrides(&config.env_vars);
         let args = build(&codex_mcp::with_overrides(&config.cli_args, &[route.as_slice(), &mcp.overrides].concat()))?;
         let logged = if mcp.overrides.is_empty() { args.clone() } else { build(&codex_mcp::with_overrides(&config.cli_args, &route))? };
         let mut env = mcp.env;
         env.extend(self.gemini_mcp(config));
+        env.extend(config.env_vars.get_key_value(super::PER_TURN_VAR).map(|(k, v)| (k.clone(), v.clone())));
         Ok(TurnArgv { args, logged, env })
     }
 }
@@ -407,6 +409,8 @@ impl SubprocessController {
             let reader = BufReader::new(stdout);
             let mut lines = reader.lines();
             let mut stats = session_stats::SessionStatsAccumulator::new(block_id_read.clone());
+            // This reader is one turn's: its Codex item lines are stored under one key.
+            let turn_key = super::codex_turn_key::new_turn_key();
 
             tracing::info!(block_id = %block_id_read, "stdout_reader started");
 
@@ -425,6 +429,9 @@ impl SubprocessController {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        // On a model route the line that ends the turn says what the gateway was charged.
+                        let real = super::session::route_result_line(&mstore_read, &block_id_read, trimmed);
+                        let trimmed = real.as_deref().unwrap_or(trimmed);
 
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs
@@ -456,7 +463,7 @@ impl SubprocessController {
                             crate::backend::transcript::append::append_agent_output_line(
                                 broker,
                                 &block_id_read,
-                                trimmed,
+                                &super::codex_turn_key::with_turn_key(trimmed, &turn_key),
                                 filestore_read.as_ref(),
                                 global_output_zone.as_deref(),
                                 crate::backend::transcript::origin_sig::WriterRuntime::Host,
@@ -751,20 +758,15 @@ impl TurnEnd {
         let inband_error_frame = last_inband_error.lock().unwrap().clone();
         let inband_is_api_error = inband_error_frame.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
+            super::session_missing::drop_missing(&self.inner, &self.block_id, &self.mstore, &self.event_bus, &stderr_tail.lock().unwrap());
             let tail = stderr_tail.lock().unwrap().join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = inband_error_frame.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 exit_signal,
-                &combined_tail,
+                &tail,
+                &inband_text,
                 result_frame.as_ref(),
             ));
         }
@@ -867,6 +869,8 @@ impl TurnEnd {
                 );
             }
         }
+        // This turn's process echoes nothing more. Before the lock goes, so a next turn's words are not taken.
+        crate::backend::transcript::origin_ledger::forget(&self.block_id);
         self.run_lock.store(false, Ordering::SeqCst);
     }
 

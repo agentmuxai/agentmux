@@ -61,6 +61,12 @@
 #      separate call, which compiles nothing. The retry runs every build with one job. The trace line gains `top2=`, the
 #      second biggest process, so the next trace names the pair. docs/analysis/ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.md.
 #
+#   8. 2026-12-24: on a starved machine the sampler itself can stop for as long as the attempt lasts (33 minutes without
+#      a sample on PR 11248, its last one reading 1.6 GB free and memory pressure 85), so it cannot end anything, while
+#      `timeout`, which only waits, still fires on time. So a second watcher waits the same way: the sampler writes the
+#      time of each sample to a file, and when that is CI_STARVED_SECONDS old (300; healthy runs never leave more than 8
+#      seconds between samples) the attempt is ended then, not at its limit, and counts as a stall.
+#
 # CI_ATTEMPT_CMD replaces the cargo commands, CI_MONITOR=0 turns the trace and watchdog off, CI_CEILING=0 turns the
 # ceiling off: all three are for scripts/ci-nextest-run.test.sh.
 #
@@ -84,6 +90,9 @@ CEILING_RAM="${CI_MEM_MAX:-14G}"
 CEILING_SWAP="${CI_SWAP_MAX:-7G}"
 GAP_SECONDS=20
 GAP_MEM_MB=2048
+# How old the last sample may be before the attempt is ended as starved, and how often that is looked at: see 8.
+STARVED_SECONDS="${CI_STARVED_SECONDS:-300}"
+STARVED_CHECK="${CI_STARVED_CHECK_SECONDS:-10}"
 CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
 # What the merge queue's run builds and tests (see attempt()).
 QUEUE_CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp -p agentmux-tray -p agentmux-local-proof"
@@ -219,6 +228,7 @@ monitor() {
         sample
         echo "$SAMPLE"
         echo "$SAMPLE" >> "$TRACE"
+        printf '%(%s)T\n' -1 > "$TRACE.beat"
         if [ "$gap" -ge "$GAP_SECONDS" ]; then
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging"
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging" >> "$TRACE"
@@ -240,9 +250,35 @@ monitor() {
     done
 }
 
+# Ends the running attempt (its `timeout`, whose process id is in $TRACE.pid) once the sampler's last sample is STARVED_SECONDS old (8. in the header). Like the
+# sampler it starts no process while it waits, and it reads one small file and nothing of /proc, which is where a paging
+# machine can hold a reader. With no sample yet (or the monitor off) it does nothing.
+starve_guard() {
+    local pid beat now fd="" tick="$TRACE.guard"
+    mkfifo "$tick" 2>/dev/null && exec {fd}<>"$tick"
+    while true; do
+        if [ -n "$fd" ]; then read -r -t "$STARVED_CHECK" -u "$fd" || true; else sleep "$STARVED_CHECK"; fi
+        beat=""
+        { read -r beat; } 2>/dev/null < "$TRACE.beat"
+        [ -n "$beat" ] || continue
+        printf -v now '%(%s)T' -1
+        [ $((now - beat)) -ge "$STARVED_SECONDS" ] || continue
+        # End it first: saying so may itself have to wait for memory.
+        : > "$FIRED"
+        pid=""
+        { read -r pid; } 2>/dev/null < "$TRACE.pid"
+        [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null
+        local line="[watchdog] no sample for $((now - beat))s: the machine has starved; ending the attempt"
+        echo "$line"
+        echo "$line" >> "$TRACE"
+        return 0
+    done
+}
+
 # One attempt: the build and the tests. A failure of any command is the attempt's status.
 attempt() {
     set -o pipefail
+    [ "${CI_CALLER_HAD_NO_TERM:-}" = 1 ] && unset TERM
     local line=""
     read -r line < /proc/self/cgroup 2>/dev/null && echo "${line#*::}" > "$TRACE.cgroup"
     if [ -n "${CI_ATTEMPT_CMD:-}" ]; then
@@ -270,19 +306,32 @@ attempt() {
         # compiling: with one job each rustc also gets one LLVM thread, and the core's harness took 5.5 minutes, not 3.5).
         # The order keeps what the staged calls were for: the server layer's harness (8 to 9 GB) is built alone, and the
         # run's call then builds the core's harness (about 10 GB) beside only small crates (mcp, common's one test).
-        # shellcheck disable=SC2086 # pkgs is a list of arguments
-        cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
-        # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
-        # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
-        # build).
-        cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # The queue runs as two legs on two runners (ci-pr.yml, the rust job's matrix): CI_QUEUE_HALF=server builds the
+        # server layer's and mcp's tests and checks the other crates, core builds the library tests. With no half named
+        # one run does both. Both name the same packages, so each leg builds with the features of the whole.
+        local half="${CI_QUEUE_HALF:-all}" targets
+        case "$half" in
+            all) targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            server) targets="--bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            core) targets="--lib" ;;
+            *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
+        esac
+        if [ "$half" != core ]; then
+            # shellcheck disable=SC2086 # pkgs is a list of arguments
+            cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
+            # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
+            # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
+            # build).
+            cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+        fi
         # One job for this call, as for a PR's last build. 2026-12-23: with two, the step's memory demand peaked at a
         # median 16.7 GB (17.8 at most) and it swapped 5.1 GB (6.9 of the 7 GB allowed), and 7 of about 200 queue runs
         # lost their runner in two days; a PR's one job peaked at 15.4 GB with 2.5 GB swapped, and none of 138 PR runs
         # in the same window did. That memory is the cause is likely, not proven: a dead runner leaves no log. It costs
         # a minute or two (the core's harness then has one LLVM thread).
         # shellcheck disable=SC2086
-        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # shellcheck disable=SC2086 # targets is a list of arguments
+        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
     fi
     # One build of everything, with one job, and the run after it. A PR attempt used to build the core's test harness
@@ -296,6 +345,12 @@ attempt() {
     # come from the cache; a PR that changes the lock file compiles them here with one job.
     # shellcheck disable=SC2086
     CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG" || return $?
+    # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
+    # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
+    # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
+    # shellcheck disable=SC2086
+    cargo nextest run --profile ci $pkgs -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
+    bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
     # shellcheck disable=SC2086
     cargo nextest run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG"
 }
@@ -312,6 +367,9 @@ confine_probe() {
     # sudo resets the environment, and `-E` is not honoured by every sudo (sudo-rs ignores it), so the names of the variables
     # to keep are listed one by one; PATH and HOME are set for the build itself (sudo's secure_path replaces PATH).
     export CI_NEXTEST_PROBE=1
+    # sudo gives TERM=unknown to a caller that has no TERM, and tmux 3.2a refuses that as a terminal. The attempt takes it
+    # away again, so the guarded command sees what it would see without the guard.
+    printenv TERM > /dev/null || export CI_CALLER_HAD_NO_TERM=1
     local names
     names=$(compgen -e | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | grep -vE '^(PATH|HOME|SUDO_.*)$' | paste -sd, -)
     local cmd=(sudo -n "--preserve-env=$names" systemd-run --scope --quiet --collect "--uid=$(id -u)" "--gid=$(id -g)" -p "MemoryMax=$CEILING_RAM" -p "MemorySwapMax=$CEILING_SWAP" "--setenv=PATH=$PATH" "--setenv=HOME=$HOME")
@@ -342,7 +400,7 @@ main() {
         monitor &
         monitor_pid=$!
         # shellcheck disable=SC2064
-        trap "kill $monitor_pid 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup'" EXIT
+        trap "kill $monitor_pid \${GUARD_PID:-} 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup' '$TRACE.beat' '$TRACE.guard' '$TRACE.pid'" EXIT
     fi
     confine_probe
     local limits=("${CI_ATTEMPT1_SECONDS:-1500}" "${CI_ATTEMPT2_SECONDS:-900}") status=0 n
@@ -354,8 +412,17 @@ main() {
         # was probed.)
         local attempt_jobs="$CARGO_JOBS"
         [ "$n" -eq 2 ] && attempt_jobs=1
-        timeout --kill-after=30 "${limits[$((n - 1))]}" "${confine[@]}" bash "$SELF" --attempt "$attempt_jobs"
+        rm -f "$TRACE.beat" "$TRACE.pid"
+        starve_guard &
+        GUARD_PID=$!
+        # In the foreground, so the build and the tests keep the default signals (a background job ignores SIGINT and
+        # SIGQUIT, and what it starts would inherit that). The shell writes its id and becomes `timeout`, for the guard.
+        bash -c 'echo "$$" > "$0.pid"; exec "$@"' "$TRACE" timeout --kill-after=30 "${limits[$((n - 1))]}" "${confine[@]}" bash "$SELF" --attempt "$attempt_jobs"
         status=$?
+        kill "$GUARD_PID" 2>/dev/null
+        wait "$GUARD_PID" 2>/dev/null
+        GUARD_PID=""
+        rm -f "$TRACE.guard"
         confine_cleanup "$n"
         [ "$status" -eq 0 ] && return 0
         if [ "$n" -eq 1 ] && stalled "$status"; then

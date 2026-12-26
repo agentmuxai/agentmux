@@ -18,6 +18,8 @@ fn entry(scopes: &[&str], status: &str) -> Entry {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        expires_at: None,
+        home: None,
     }
 }
 
@@ -573,6 +575,17 @@ async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
     grok.vendor = "grok".into();
     let refused = leader_answers(&state, &grok, &lead.slug).unwrap_err();
     assert!(refused.contains("public work only"), "{refused}");
+}
+
+#[tokio::test]
+async fn next_right_after_the_claim_says_the_pass_is_starting() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write", "dreams:propose"], "active");
+    let work_id = super::dream_pass::make_task(&state, &e).unwrap();
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": work_id })).await.is_error);
+    let next = run(&state, &e, "Dreams", &json!({ "action": "next", "id": work_id })).await;
+    assert!(!next.is_error && next.text.contains("starting"), "{}", next.text);
+    super::dream_exchange::exchange().forget(&work_id);
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@
 
 /** The hover bridge: the grace period that keeps a tall panel up while the pointer crosses to it. */
 
+import { isMenuAtOpen } from "@/app/util/menu-at-open";
 import { createComputed, on, onCleanup, untrack } from "solid-js";
 import {
     beginPeekBridge,
@@ -136,4 +137,21 @@ export function usePeekLinger(s: PeekState, b: PeekBridge) {
         clearPeekPanelOpenAfterLeave(s.markedRow);
         s.markedRow = undefined;
     });
+}
+
+/** A menu opened (`openMenuAt`): the panel goes now, lingering or held, and only the row's next peek brings one. */
+export function usePeekGivesWay(s: PeekState, b: PeekBridge) {
+    createComputed(
+        on(
+            isMenuAtOpen,
+            (open) => {
+                if (!open) return;
+                b.clearBridgeTimer();
+                b.releaseBridge();
+                s.held = false;
+                s.setOpen(false);
+            },
+            { defer: true },
+        ),
+    );
 }

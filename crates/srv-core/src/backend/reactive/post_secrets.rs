@@ -105,7 +105,7 @@ pub(super) fn letter_lookalike(c: char) -> char {
 /// letters they imitate, with the case kept (a registered value is matched with its case).
 fn as_read(text: &str) -> String {
     text.chars()
-        .filter(|c| !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{00AD}' | '\u{180E}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}'))
+        .filter(|c| !(super::sanitize::is_invisible(*c) || matches!(*c, '\u{200C}' | '\u{200D}')))
         .map(|c| match c as u32 {
             0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
             _ => letter_lookalike(c),
@@ -142,6 +142,13 @@ pub fn refusal_rule(text: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::backend::transcript::withhold;
+
+    #[test]
+    fn a_post_is_read_through_the_same_invisible_characters_as_a_message() {
+        // Direction marks, joiners, the soft hyphen and a tag character: none of them hides a word.
+        assert_eq!(as_read("pa\u{200E}ss\u{200F}wo\u{061C}rd"), "password");
+        assert_eq!(as_read("to\u{200D}k\u{200C}en\u{00AD}\u{E0041}"), "token");
+    }
 
     #[test]
     fn a_value_the_registry_holds_is_refused_in_every_spelling_and_never_named() {

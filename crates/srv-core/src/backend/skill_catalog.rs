@@ -31,9 +31,7 @@ pub const CATALOG_URL: &str = "https://agentmuxai.github.io/skills/index.json";
 /// The catalog keys AgentMux trusts for this index (base64 Ed25519 public keys), more than one for a rotation. The
 /// private half is a secret of the catalog's own repository; the widget catalog has a different key.
 pub const PACK_CATALOG_KEYS: &[&str] = &[
-    // 2026-11-06, the first skills catalog key.
-    "VBSn+oh9qB6bnv+BoGifqfwqDXTh3BPIsQb/8RMg+Do=",
-    // 2026-12-19, the rotated skills catalog key. Trusted beside the first one until the first is dropped.
+    // 2026-12-19, the rotated skills catalog key.
     "/Yt/UUaEMMSPVhrlwpUICcL2/zcg+nGXSfqP0dZfQkU=",
 ];
 
@@ -127,8 +125,8 @@ pub struct AppSkillCatalogItem {
     /// `agentmux` when the AgentMux catalog key signed it, else `community`.
     pub badge: String,
     /// `not_installed`, `current` (exactly what the catalog lists), `update` (installed here is older), `newer_here`
-    /// (installed here is newer than the catalog's), or `changed` (the same version, but not as the catalog lists it:
-    /// other files, an edited text, or added another way).
+    /// (installed here is newer than the catalog's), `update_edited` (older, and not as the catalog listed it), or
+    /// `changed` (the same version, but not as the catalog lists it: other files, an edited text, or added another way).
     pub state: String,
     pub installed_version: Option<String>,
     pub skill_id: Option<String>,
@@ -217,7 +215,9 @@ pub fn items(entries: Vec<CatalogEntry>, installed: &BTreeMap<String, SkillApp>)
                 // The same files, but not as the catalog lists them: edited in Memory, or added another way.
                 Some((_, a)) if a.content_hash == entry.hash => "changed",
                 Some((_, a)) => match version_cmp(&entry.version, &a.info.version) {
-                    std::cmp::Ordering::Greater => "update",
+                    std::cmp::Ordering::Greater if a.from_catalog => "update",
+                    // Not what the catalog listed (edited, or added another way): updating replaces the person's text.
+                    std::cmp::Ordering::Greater => "update_edited",
                     std::cmp::Ordering::Less => "newer_here",
                     std::cmp::Ordering::Equal => "changed",
                 },

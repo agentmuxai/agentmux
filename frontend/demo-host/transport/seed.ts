@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { SeatSummary } from "@/types/rpc/SeatSummary";
+
 /** Invented ids and story data for the acme-web landing story. Nothing here is a real host, person, project, or fleet name. */
 export const DEMO = {
     client: "demo-client",
@@ -12,7 +14,7 @@ export const DEMO = {
     kanban: "block-kanban",
     board: "demo-board",
     boardSlug: "acme-web",
-    agentBlock: "demo-agent-endpoint-tests",
+    agentBlock: "demo-agent-foreman",
     editorFile: "/acme-web/src/components/Header.tsx",
     product: "acme-web",
     boardName: "Acme Web",
@@ -25,16 +27,18 @@ const DefaultNodeSize = 10;
 
 /** Story branches the visitor's own actions can take in the in-memory demo. */
 export type DemoStoryState = {
-    /** The payment-provider option chosen for the tests agent's question. */
+    /** The payment-provider option chosen for the question the foreman brings. */
     paymentProvider: string | null;
     /** The one named Kanban card was dragged to its agent. */
     movedCard: boolean;
-    /** How far the tests agent has carried on since the answer: 0 none, 1 told, 2 stub written, 3 tests pass, 4 in review. */
+    /** How far the crew has carried on since the answer: 0 none, 1 told, 2 stub written, 3 tests pass, 4 in review. */
     phase?: number;
     /** Where the visitor's drags left waiting cards, by card id. */
     moves?: Record<string, { agent: string; rank?: number }>;
     /** Cards the visitor started on an agent, by card id. */
     started?: Record<string, string>;
+    /** The agents the visitor shut down, by slug. */
+    stopped?: string[];
 };
 
 function row(otype: string, oid: string, extra: Obj): Obj {
@@ -47,17 +51,30 @@ function leaf(id: string, blockId: string): Obj {
 }
 
 /**
- * The first pane holds every agent as a pane tab, the tests agent in front. An agent pane a tab lists but no layout
+ * The first pane holds every agent as a pane tab, the foreman in front. An agent pane a tab lists but no layout
  * node holds would be given a pane of its own when the app loads.
  */
 function teamLeaf(id: string): Obj {
-    const tests = DEMO.agentBlock as string;
-    const stack = [tests, ...AGENT_BLOCK_IDS.filter((block) => block !== tests)];
-    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId: tests, blockStack: stack, activeBlockId: tests } };
+    const front = DEMO.agentBlock as string;
+    const stack = [front, ...AGENT_BLOCK_IDS.filter((block) => block !== front)];
+    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId: front, blockStack: stack, activeBlockId: front } };
 }
 
-/** The five invented role agents of the acme-web story; names match the landing scenes. */
+/**
+ * The invented crew of the acme-web story: the person works with the foreman, the foreman with the lead, and the lead
+ * with the workers, a specialist and a tester.
+ */
 export const AGENTS = [
+    {
+        slug: "foreman",
+        name: "foreman",
+        blockId: "demo-agent-foreman",
+        color: "#e0808c", // colour: fixed
+        provider: "claude",
+        state: "working",
+        line: "Running the cart total work through delivery-lead",
+        seat: { role: "foreman", lead: null, area: null },
+    },
     {
         slug: "web-frontend",
         name: "web-frontend",
@@ -66,6 +83,7 @@ export const AGENTS = [
         provider: "claude",
         state: "working",
         line: "Editing Header.tsx to show the cart total",
+        seat: { role: "worker", lead: "delivery-lead", area: null },
     },
     {
         slug: "totals-service",
@@ -75,6 +93,7 @@ export const AGENTS = [
         provider: "codex",
         state: "working",
         line: "Adding GET /cart/total with tax",
+        seat: { role: "worker", lead: "delivery-lead", area: null },
     },
     {
         slug: "endpoint-tests",
@@ -83,7 +102,8 @@ export const AGENTS = [
         color: "#67b58c", // colour: fixed
         provider: "claude",
         state: "working",
-        line: "Writing cart total tests and waiting on the payment stub choice",
+        line: "Writing the cart total tests",
+        seat: { role: "platform_tester", lead: "delivery-lead", area: null },
     },
     {
         slug: "readme-writer",
@@ -93,6 +113,7 @@ export const AGENTS = [
         provider: "claude",
         state: "idle",
         line: "Updating README with the cart total endpoint",
+        seat: { role: "specialist", lead: "delivery-lead", area: "docs" },
     },
     {
         slug: "delivery-lead",
@@ -101,7 +122,8 @@ export const AGENTS = [
         color: "#d6c168", // colour: fixed
         provider: "gemini",
         state: "working",
-        line: "Writing the cart total build card",
+        line: "Splitting the cart total work and checking it",
+        seat: { role: "leader", lead: "foreman", area: "cart and checkout" },
     },
 ] as const;
 
@@ -119,10 +141,17 @@ function agentMeta(agent: (typeof AGENTS)[number]): Obj {
         agentColor: agent.color,
         "term:live_phrase": agent.line,
         "term:live_phrase_src": "agent",
+        "agent:seat": seatSummary(agent),
     };
 }
 
-/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Swarm, Kanban. */
+/** The seat as srv puts it on an agent pane: the pane tab, Fleet and Atlas read it from here. */
+function seatSummary(agent: (typeof AGENTS)[number]): SeatSummary {
+    const { role, lead, area } = agent.seat;
+    return { role, qualifier: null, lead: lead ? { id: lead, name: lead } : null, area };
+}
+
+/** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Fleet, Kanban. */
 export function seedObjects(): Map<string, Obj> {
     const layout = row("layout", DEMO.layout, {
         focusednodeid: "demo-n-agent",
@@ -162,16 +191,17 @@ export function seedObjects(): Map<string, Obj> {
 }
 
 /**
- * A created agent pane shows one of the story's agents, not an empty picker: the tests agent, which holds the
- * question, unless its pane is already open, then the next one that is not. With all five open, a second view of
+ * A created agent pane shows one of the story's agents, not an empty picker: the foreman, which holds the
+ * question, unless its pane is already open, then the next one that is not. With all of them open, a second view of
  * the next teammate, in a block of its own.
  */
 export function seededCreatedBlock(def: unknown, shown: Set<string> = new Set(), made = 0): { oid?: string; meta: Obj } | null {
     const meta = (def as { meta?: Obj } | null)?.meta ?? {};
     if (meta.view !== "agent") return null;
-    const tests = AGENTS.find((a) => a.slug === "endpoint-tests")!;
-    const free = [tests, ...AGENTS].find((a) => !shown.has(a.blockId));
-    const agent = free ?? AGENTS[made % AGENTS.length];
+    const free = AGENTS.find((a) => !shown.has(a.blockId));
+    // With every agent open, a second view of a teammate: there is one foreman, so never of the foreman.
+    const crew = AGENTS.slice(1);
+    const agent = free ?? crew[made % crew.length];
     return { ...(free ? { oid: free.blockId } : {}), meta: { ...meta, ...agentMeta(agent) } };
 }
 
@@ -179,30 +209,39 @@ function isoAt(now: number, minutesAgo: number): string {
     return new Date(now - minutesAgo * 60_000).toISOString();
 }
 
-/** One agent pane's transcript: the tests agent's early cart-total test and its pending three-option question. */
+/** A message from one agent of the crew to another, as the pane shows it. */
+function fromAgent(from: string, to: string, body: string, timestamp: string): Obj {
+    const marker = `[JEKT:FROM=${from} TO=${to} TIER=coord DELIVERY=host TRUST=host-verified MSGID=demo-${from}-${to} PRIORITY=normal]`;
+    return { type: "user", message: { role: "user", content: `${marker}\n${body}\n[/JEKT]` }, timestamp };
+}
+
+function toolRun(name: string, id: string, params: Obj, duration: number, result?: Obj): Obj[] {
+    return [
+        { type: "tool_call", tool: name, id, params },
+        { type: "tool_result", tool: name, id, status: "success", duration, ...(result ? { result } : {}) },
+    ];
+}
+
+/** The front pane's transcript: the person's request to the foreman and the one decision that comes back. */
 export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string[] {
     const raws: Obj[] = [
         {
             type: "user",
-            message: { role: "user", content: "Can you wire tests for the cart total and the new endpoint?" },
+            message: { role: "user", content: "Can you show the cart total in the header, with tests?" },
             timestamp: isoAt(now, 42),
         },
         {
             type: "text",
-            content:
-                "I'll cover the header total and the endpoint total. One choice blocks the stub tests before I continue.",
+            content: "I've handed it to delivery-lead, who leads the cart work. I'll come back when something needs your call.",
         },
-        {
-            type: "tool_call",
-            tool: "Write",
-            id: "demo-tool-tests",
-            params: { file_path: "/acme-web/tests/cart.test.ts" },
-        },
-        { type: "tool_result", tool: "Write", id: "demo-tool-tests", status: "success", duration: 0.2 },
-        {
-            type: "text",
-            content: "The header test is ready. One decision blocks the stub tests before I can finish.",
-        },
+        fromAgent(
+            "delivery-lead",
+            "foreman",
+            "The header and the endpoint are moving. The tests need one decision: which payment provider should they stub?",
+            isoAt(now, 5)
+        ),
+        // The app files messages between agents apart from the transcript, so the foreman says what it was told.
+        { type: "text", content: "\n\ndelivery-lead says the header and the endpoint are moving. The tests need one decision from you first." },
         {
             type: "tool_call",
             tool: "AskUserQuestion",
@@ -230,52 +269,95 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
 /** The last phase of the story: the tests are written, they pass, and the card is in review. */
 export const STORY_DONE = 4;
 
-/** What the tests agent says and does after the answer, up to `phase`. */
+const stubFile = (provider: string) =>
+    `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
+
+/** What the person reads after the answer, up to `phase`: the crew does the work, the foreman reports it. */
 function replyLines(provider: string, phase: number): Obj[] {
-    const stub = `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
-    const tool = (name: string, id: string, params: Obj, duration: number, result?: Obj): Obj[] => [
-        { type: "tool_call", tool: name, id, params },
-        { type: "tool_result", tool: name, id, status: "success", duration, ...(result ? { result } : {}) },
-    ];
     const lines: Obj[] = [
         { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "success", duration: 0.4, result: provider },
-        { type: "text", content: `Using ${provider} as the test stub. Writing it now, then the cart total tests.` },
+        { type: "text", content: `Using ${provider} as the test stub. I've told delivery-lead.` },
     ];
-    if (phase >= 2) lines.push(...tool("Bash", "demo-tool-stub", { command: "git diff --stat" }, 0.3, { stdout: ` ${stub} | 5 +++++\n 1 file changed, 5 insertions(+)\n` }));
-    if (phase >= 3) {
-        lines.push(...tool("Bash", "demo-tool-run", { command: "npm test -- cart" }, 6.2, { stdout: "\u2713 cart total (12 tests)\n\nTests  12 passed (12)\n" }));
-        lines.push({ type: "text", content: "All 12 cart total tests pass. Opening a pull request." });
-    }
+    if (phase >= 2) lines.push({ type: "text", content: "\n\nendpoint-tests has the answer and is writing the stub." });
+    if (phase >= 3) lines.push({ type: "text", content: "\n\nAll 12 cart total tests pass." });
     if (phase >= STORY_DONE) {
         // colour: fixed (a pull request reference in demo copy, not a colour)
-        lines.push({ type: "text", content: "\n\nPull request #143 is up and the card is in Review." });
+        lines.push({ type: "text", content: "\n\nPull request #143 is up. The card is in Review for you." });
         // The turn ends here; without it a live pane stays on "Working…".
         lines.push({ type: "result", subtype: "success" });
     }
     return lines;
 }
 
-/** A neutral transcript for the other seeded role agents; only endpoint-tests carries the pending question. */
-export function seedNeutralAgentLines(now = Date.now()): string[] {
-    const raws: Obj[] = [
-        {
-            type: "user",
-            message: { role: "user", content: "Can you show the cart total in the header too?" },
-            timestamp: isoAt(now, 60),
-        },
-        { type: "text", content: "I'll keep this lane scoped to the cart-total change and report on the board.\n\nThe work is in progress; no decision is waiting on the person in this lane." },
+/** The tester's own transcript: the work itself, ordered by its lead. */
+function testerLines(now: number, story?: DemoStoryState): Obj[] {
+    const lines: Obj[] = [
+        fromAgent("delivery-lead", "endpoint-tests", "Write tests for the cart total and the new endpoint.", isoAt(now, 30)),
+        { type: "text", content: "I'll cover the header total and the endpoint total." },
+        ...toolRun("Write", "demo-tool-tests", { file_path: "/acme-web/tests/cart.test.ts" }, 0.2),
+        { type: "text", content: "The header test is ready. The stub tests need one decision: which payment provider? I've asked delivery-lead." },
+        { type: "result", subtype: "success" },
     ];
+    const provider = story?.paymentProvider;
+    const phase = story?.phase ?? STORY_DONE;
+    if (provider) {
+        lines.push(fromAgent("delivery-lead", "endpoint-tests", `Stub ${provider}.`, isoAt(now, 0)));
+        if (phase >= 2) lines.push(...toolRun("Bash", "demo-tool-stub", { command: "git diff --stat" }, 0.3, { stdout: ` ${stubFile(provider)} | 5 +++++\n 1 file changed, 5 insertions(+)\n` }));
+        if (phase >= 3) lines.push(...toolRun("Bash", "demo-tool-run", { command: "npm test -- cart" }, 6.2, { stdout: "\u2713 cart total (12 tests)\n\nTests  12 passed (12)\n" }));
+        if (phase >= STORY_DONE) {
+            lines.push({ type: "text", content: "All 12 cart total tests pass. The pull request is up." });
+            lines.push({ type: "result", subtype: "success" });
+        }
+    }
+    return lines;
+}
+
+/** What each of the others was told, and by whom; only the foreman's pane carries the pending question. */
+const CREW_WORK: Record<string, { from: string; told: string; says: string }> = {
+    "delivery-lead": {
+        from: "foreman",
+        told: "Show the cart total in the header, with tests.",
+        says: "I've split it: web-frontend takes the header, totals-service the endpoint, endpoint-tests the tests. I check each one and report back.",
+    },
+    "web-frontend": {
+        from: "delivery-lead",
+        told: "Show the cart total in the header.",
+        says: "Editing Header.tsx now. I'll report when it's done.",
+    },
+    "totals-service": {
+        from: "delivery-lead",
+        told: "Add GET /cart/total with tax.",
+        says: "The endpoint's pull request is up for review.",
+    },
+    "readme-writer": {
+        from: "delivery-lead",
+        told: "Add GET /cart/total to the README.",
+        says: "I'll finish the README once the endpoint merges.",
+    },
+};
+
+/** The transcript of a pane other than the foreman's. */
+export function seedNeutralAgentLines(now = Date.now(), blockId = "", story?: DemoStoryState): string[] {
+    const slug = AGENTS.find((a) => a.blockId === blockId)?.slug ?? "web-frontend";
+    if (slug === "endpoint-tests") return testerLines(now, story).map((line) => JSON.stringify(line));
+    const work = CREW_WORK[slug] ?? CREW_WORK["web-frontend"];
+    const raws: Obj[] = [fromAgent(work.from, slug, work.told, isoAt(now, 60)), { type: "text", content: work.says }];
     return raws.map((raw) => JSON.stringify(raw));
+}
+
+/** The foreman waits on the person and the tester on that answer; both work after it and rest when it is done. */
+function storyState(agent: (typeof AGENTS)[number], story?: DemoStoryState): string {
+    if (agent.slug !== "foreman" && agent.slug !== "endpoint-tests") return agent.state;
+    if (!story?.paymentProvider) return agent.slug === "foreman" ? "waiting_on_user" : "idle";
+    return (story.phase ?? 0) >= STORY_DONE ? "idle" : "working";
 }
 
 /** Every agent's live row: what the status bar counts and what "Open agent" looks the pane up in. */
 export function seedRuntime(story?: DemoStoryState): Obj[] {
     return AGENTS.map((agent) => {
-        const asking = agent.slug === "endpoint-tests" && !story?.paymentProvider;
-        const done = agent.slug === "endpoint-tests" && (story?.phase ?? 0) >= STORY_DONE;
         return {
             agent_id: `demo-uid-${agent.slug}`,
-            state: asking ? "waiting_on_user" : done ? "idle" : agent.state,
+            state: story?.stopped?.includes(agent.slug) ? "stopped" : storyState(agent, story),
             block_id: agent.blockId,
             desired: "running",
             name: agent.name,
@@ -696,7 +778,7 @@ export function spikeWidgets(): Record<string, Obj> {
     const one = { singleton: true };
     return {
         "defwidget@agent": entry("agent", "Agent", "robot", 1, { controller: "cmd" }),
-        "defwidget@swarm": entry("swarm", "Swarm", "people-group", 2, {}, one),
+        "defwidget@swarm": entry("swarm", "Fleet", "people-group", 2, { "swarm:groupby": "lead" }, one),
         "defwidget@kanban": entry("kanban", "Kanban", "table-columns", 3, {}, one),
         "defwidget@atlas": entry("atlas", "Atlas", "map", 4, {}, one),
         "defwidget@drone": entry("drone", "Drone", "diagram-project", 5, {}, one),

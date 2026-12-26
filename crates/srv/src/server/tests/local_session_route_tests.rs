@@ -664,7 +664,7 @@ async fn the_update_status_route_answers_the_app_update_status_on_a_signed_chann
 async fn the_key_itself_is_not_accepted_on_any_command_route() {
     ensure_shape();
     let router = build_router(test_state());
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, KEY)], r#"{"code":"x","accept":true}"#);
         let (status, _, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
@@ -1079,7 +1079,7 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
         let answer = decide(&state, &how, &available, None, false).await;
         let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
         assert!(message.contains("in their own terminal"), "{message}");
-        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(any(target_os = "linux", target_os = "macos")) && how == ConfirmHow::Unknown, "a scheduled job is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");
@@ -1111,7 +1111,7 @@ async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
     ensure_shape();
     let router = build_router(test_state());
     let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
         let (status, headers, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");

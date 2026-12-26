@@ -78,7 +78,8 @@ pub struct ImportAgentRequest {
     /// The archive: a name or path ending `.abf` under the caller's working folder.
     pub file: String,
     /// `move` keeps the agent's id (it is the same agent, arriving here) and is refused where that id is already an agent;
-    /// `copy` makes a new agent of it with a new id. Absent: `move`.
+    /// `copy` makes a new agent of it with a new id. Absent: `move` for a file a hand-over wrote (the agent was stopped where it
+    /// was made), `copy` for any other, which may be of an agent that still runs there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     /// The agent's name here; absent, its own (a copy gets " copy" after it).

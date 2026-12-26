@@ -60,6 +60,11 @@ fn a_session_of_every_harness_but_claude_is_recorded_once_with_where_its_files_a
         let got = segs::segments(gfs, &uid);
         assert_eq!(got.len(), 2, "{}: a new session is a new segment", p.id);
         assert_eq!(got[1].start.provider_session_id.as_deref(), Some(next.as_str()), "{}", p.id);
+        // Back to the earlier session: recorded again, so the newest segment is the session the agent resumes.
+        persist_session_id(&block, &sid, &Some(store.clone()), &None);
+        let got = segs::segments(gfs, &uid);
+        assert_eq!(got.len(), 3, "{}: a session gone back to is the latest again", p.id);
+        assert_eq!(got[2].start.provider_session_id.as_deref(), Some(sid.as_str()), "{}", p.id);
     }
 }
 

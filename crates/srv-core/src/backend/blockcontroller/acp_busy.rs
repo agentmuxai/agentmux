@@ -17,9 +17,10 @@
 //! repeated over it.
 //!
 //! A pool that stays busy through [`FALLBACK_AFTER`] sends is not waited on any longer by an agent that has a model in
-//! another pool (a Gemini 4 Neon agent has Gemini 4 Carbon, [`FALLBACKS`]): srv moves the running session to that model,
-//! says so in the pane, sends the turn again a moment later and gives it the whole ladder again on the new model. Only the
-//! session moves: the agent's saved model is not changed, so a restart is on its own model again.
+//! another pool (a Gemini 4 Neon agent has Gemini 4 Carbon, [`FALLBACKS`]): srv asks the harness to move the running
+//! session to that model and, once it has, says so in the pane, sends the turn again a moment later and gives it the whole
+//! ladder again on the new model. A switch the harness refuses changes nothing: the ladder goes on. Only the session moves:
+//! the agent's saved model is not changed, so a restart is on its own model again.
 //!
 //! A spent ladder also holds the agent: it is stored with a reset ten minutes ahead (`PROVIDER_BUSY_TITLE`), so it counts as
 //! limited until then and a message to it waits for the provider instead of starting a turn that would be turned away.
@@ -50,8 +51,11 @@ pub(super) const FALLBACK_AFTER: usize = 3;
 /// with every other Vertex user of it; Carbon has a pool of its own).
 const FALLBACKS: &[(&str, &str)] = &[("gemini-4-neon", "gemini-4-carbon")];
 
-/// The wait before a turn is sent on the fallback model, to let the switch reach the harness first.
+/// The wait before a turn is sent on the fallback model, once the harness has taken the switch.
 const FALLBACK_PAUSE_SECS: u64 = 3;
+
+/// How long the harness has to answer the switch to the fallback model before the ladder goes on without it.
+const SWITCH_ANSWER_SECS: u64 = 60;
 
 /// The longest reply that can be the provider's busy warning and nothing else: a long one is the agent talking.
 const BUSY_REPLY_MAX: usize = 400;
@@ -130,6 +134,16 @@ pub(super) fn busy_error(error: &Value) -> bool {
     status == Some(429) || classify(None, None, &error.to_string(), None).code == FailureClass::RateLimited
 }
 
+/// A switch to the fallback model that was sent and not yet answered.
+struct Switch {
+    /// The model it moves to, as the harness lists it.
+    value: String,
+    /// The two models' names, for the pane.
+    from_name: String,
+    to_name: String,
+    answer: tokio::sync::oneshot::Receiver<Result<(), String>>,
+}
+
 /// What became of a busy answer.
 enum Busy {
     /// The same prompt is sent again after the wait.
@@ -151,7 +165,7 @@ impl AcpStdoutReader {
     /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
     /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
     pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
-        match self.retry_busy_turn(retry_after) {
+        match self.retry_busy_turn(said, retry_after) {
             Busy::Retrying => true,
             Busy::Superseded => false,
             Busy::Spent => {
@@ -168,11 +182,11 @@ impl AcpStdoutReader {
         }
     }
 
-    /// Move the running session to the fallback model of its current one ([`fallback_for`]) and say so in the pane: the model
-    /// (as the harness lists it) it moved to, or `None` when it has none to move to, has no open session, or the harness's input
-    /// is closed.
-    fn fall_back_model(&self, sends: usize) -> Option<String> {
-        let (tx, request, from, to) = {
+    /// Ask the harness to move the running session to the fallback model of its current one ([`fallback_for`]): the switch
+    /// to wait for, or `None` when it has no model to move to, has no open session, or its input is closed. Nothing is said
+    /// or counted here: the harness may refuse it.
+    fn fall_back_model(&self) -> Option<Switch> {
+        let (tx, id, request, switch) = {
             let mut inner = self.inner_clone.lock().unwrap();
             let session = inner.session_id.clone()?;
             let tx = inner.stdin_tx.clone()?;
@@ -180,105 +194,219 @@ impl AcpStdoutReader {
             let to = fallback_for(&select)?;
             let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
             let request = harness_options::switch_request(id, &session, &select.config_id, &select.wire_value(&to)).to_string();
+            let (answer_tx, answer) = tokio::sync::oneshot::channel();
             // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
-            if select.config_id == harness_options::MODELS_BLOCK_ID {
-                let (nobody, _) = tokio::sync::oneshot::channel();
-                inner.option_switches.insert(id, (nobody, Some(to.clone())));
-            }
+            let moved_model = (select.config_id == harness_options::MODELS_BLOCK_ID).then(|| to.clone());
+            inner.option_switches.insert(id, (answer_tx, moved_model));
             let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
-            (tx, (id, request), name_of(&select.current), (to.clone(), name_of(&to)))
+            let switch = Switch { from_name: name_of(&select.current), to_name: name_of(&to), value: to, answer };
+            (tx, id, request, switch)
         };
-        let (id, request) = request;
         if tx.try_send(request).is_err() {
             self.inner_clone.lock().unwrap().option_switches.remove(&id);
             tracing::warn!(block_id = %self.block_id_stdout, "[acp] the fallback model could not be sent: channel full or closed");
             return None;
         }
-        let (value, to_name) = to;
-        tracing::info!(block_id = %self.block_id_stdout, to = %value, sends, "[acp] the provider stayed busy; the agent moves to its fallback model");
-        if let Some(broker) = self.broker_clone.as_ref() {
-            let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(&from, &to_name, sends) } });
-            crate::backend::blockcontroller::shell::handle_append_block_file(
-                broker,
-                &self.block_id_stdout,
-                ACP_OUTPUT_SUBJECT,
-                format!("{error}
-").as_bytes(),
-                self.filestore_clone.as_ref(),
-                self.global_output_zone.as_deref(),
-            );
-        }
-        Some(value)
+        Some(switch)
     }
 
-    fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
-        let sends = self.watch.lock().unwrap().busy_attempts;
-        // A pool that stayed busy through the first sends: the agent moves to its fallback model, and the ladder starts again there.
-        let fell_back = if sends >= FALLBACK_AFTER { self.fall_back_model(sends) } else { None };
-        let (attempt, wait) = if fell_back.is_some() {
-            (0, Duration::from_secs(FALLBACK_PAUSE_SECS))
-        } else {
-            let Some(wait) = backoff(sends, retry_after).map(|w| with_jitter(w, unit_random())) else {
-                // The next turn gets the whole ladder again.
-                self.watch.lock().unwrap().busy_attempts = 0;
-                return Busy::Spent;
-            };
-            (sends, wait)
+    fn retry_busy_turn(&self, said: &str, retry_after: Option<u64>) -> Busy {
+        if std::mem::take(&mut self.inner_clone.lock().unwrap().busy_retry_dropped) {
+            self.watch.lock().unwrap().end_busy_turn();
+        }
+        let (sends, moved) = {
+            let watch = self.watch.lock().unwrap();
+            (watch.busy_attempts, watch.busy_moved)
         };
+        // The ordinary next wait: what follows with no fallback model, and when the harness refuses one.
+        let step = backoff(sends, retry_after).map(|w| with_jitter(w, unit_random()));
+        // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
         let prompt = {
             let inner = self.inner_clone.lock().unwrap();
-            // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
-            if inner.pending_prompt.is_some() || !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
-                return Busy::Superseded;
-            }
-            match inner.last_prompt.clone() {
-                Some(prompt) => prompt,
-                None => return Busy::Superseded,
-            }
+            let superseded = inner.pending_prompt.is_some() || !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty();
+            inner.last_prompt.clone().filter(|_| !superseded)
         };
-        self.watch.lock().unwrap().busy_attempts = attempt + 1;
-        let max_retries = u32::try_from(MAX_ATTEMPTS).unwrap_or(u32::MAX);
-        let attempt_no = u32::try_from(attempt + 1).unwrap_or(u32::MAX);
-        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-        crate::backend::agent_api_retry::show_srv_retry(self.broker_clone.as_deref(), &self.block_id_stdout, attempt_no, max_retries, wait_ms);
-        tracing::info!(block_id = %self.block_id_stdout, attempt = attempt_no, wait_secs = wait.as_secs(), "[acp] the provider is busy; the turn is sent again after a wait");
-        let block_id = self.block_id_stdout.clone();
-        let broker = self.broker_clone.clone();
-        let inner = self.inner_clone.clone();
-        let rpc_id = self.rpc_id_clone.clone();
-        let outstanding = self.outstanding_prompt_ids_clone.clone();
-        let health = self.health_clone.clone();
-        let filestore = self.filestore_clone.clone();
-        let global_output_zone = self.global_output_zone.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
-            let mut inner = inner.lock().unwrap();
-            // Still the turn that was busy: no prompt in flight, nothing queued, and the last thing sent is the one waiting
-            // (a newer message the person sent in the wait changed it), on a process that is still there.
-            if inner.stdin_tx.is_none() || inner.pending_prompt.is_some() || inner.last_prompt.as_deref() != Some(prompt.as_str()) {
-                return;
-            }
-            if !outstanding.lock().unwrap().is_empty() {
-                return;
-            }
-            let Some(sid) = inner.session_id.clone() else { return };
-            inner.pending_prompt = Some(prompt);
-            inner.pending_failed_write = false;
-            flush_held_prompt(
-                &block_id,
-                &rpc_id,
-                &outstanding,
-                &health,
-                broker.as_ref(),
-                filestore.as_ref(),
-                global_output_zone.as_deref(),
-                &mut inner,
-                &sid,
-            );
-        });
+        // A pool that stayed busy through the first sends: the agent is moved to its fallback model, and the ladder starts
+        // again there once the harness shows the new model. One move a turn.
+        let switch = (prompt.is_some() && !moved && sends >= FALLBACK_AFTER).then(|| self.fall_back_model()).flatten();
+        if switch.is_none() && step.is_none() {
+            // The next turn gets the whole ladder again.
+            self.watch.lock().unwrap().end_busy_turn();
+            return Busy::Spent;
+        }
+        let Some(prompt) = prompt else { return Busy::Superseded };
+        let ticket = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+        self.inner_clone.lock().unwrap().busy_retry = Some(ticket);
+        self.watch.lock().unwrap().busy_attempts = sends + 1;
+        let pause = Duration::from_secs(FALLBACK_PAUSE_SECS);
+        show_wait(self.broker_clone.as_deref(), &self.block_id_stdout, sends + 1, if switch.is_some() { pause } else { step.unwrap_or(pause) });
+        let waiting = BusyWait {
+            block_id: self.block_id_stdout.clone(),
+            broker: self.broker_clone.clone(),
+            filestore: self.filestore_clone.clone(),
+            global_output_zone: self.global_output_zone.clone(),
+            inner: self.inner_clone.clone(),
+            watch: self.watch.clone(),
+            rpc_id: self.rpc_id_clone.clone(),
+            outstanding: self.outstanding_prompt_ids_clone.clone(),
+            health: self.health_clone.clone(),
+            mstore: self.mstore_clone.clone(),
+            event_bus: self.event_bus_clone.clone(),
+            ticket,
+            sends,
+            step,
+            prompt,
+            said: said.to_string(),
+        };
+        tokio::spawn(waiting.run(switch));
         Busy::Retrying
     }
+}
+
+/// One busy turn's wait: what it needs to send the turn again, or to give it up.
+struct BusyWait {
+    block_id: String,
+    broker: Option<Arc<mps::Broker>>,
+    filestore: Option<Arc<FileStore>>,
+    global_output_zone: Option<String>,
+    inner: Arc<Mutex<AcpInner>>,
+    watch: Arc<Mutex<Brakes>>,
+    rpc_id: Arc<AtomicU64>,
+    outstanding: Arc<Mutex<HashSet<u64>>>,
+    health: Arc<TurnActivityTracker>,
+    mstore: Option<Arc<Store>>,
+    event_bus: Option<Arc<EventBus>>,
+    /// This wait's own mark in `AcpInner::busy_retry`: gone or changed, the turn is no longer this wait's to send.
+    ticket: u64,
+    /// How many sends had been made again when the provider answered busy.
+    sends: usize,
+    /// The ladder's ordinary next wait, `None` when every wait is spent.
+    step: Option<Duration>,
+    prompt: String,
+    /// The busy answer, stored as the failure if the turn is given up.
+    said: String,
+}
+
+impl BusyWait {
+    /// Settle the fallback switch if one was asked for, wait, then send the turn again or give it up.
+    async fn run(self, switch: Option<Switch>) {
+        let wait = match switch {
+            None => self.step,
+            Some(switch) => self.settle(switch).await,
+        };
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
+        }
+        {
+            let mut inner = self.inner.lock().unwrap();
+            // Dropped by the person, or a later wait took its place.
+            if inner.busy_retry != Some(self.ticket) {
+                return;
+            }
+            inner.busy_retry = None;
+        }
+        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+        match wait {
+            Some(_) => self.send_again(),
+            // The switch was refused with every wait already spent.
+            None => self.give_up(),
+        }
+    }
+
+    /// What the harness answered to the switch: the wait that follows, `None` when the ladder is spent.
+    async fn settle(&self, switch: Switch) -> Option<Duration> {
+        let answered = tokio::time::timeout(Duration::from_secs(SWITCH_ANSWER_SECS), switch.answer).await;
+        // Dropped by the person, or a later wait took its place: nothing more is shown for this turn.
+        let ours = self.inner.lock().unwrap().busy_retry == Some(self.ticket);
+        let why = match answered {
+            Ok(Ok(Ok(()))) if self.runs(&switch.value) => {
+                // The model moved, whatever became of the turn: say so, and give it the whole ladder there.
+                {
+                    let mut watch = self.watch.lock().unwrap();
+                    watch.busy_attempts = 1;
+                    watch.busy_moved = true;
+                }
+                tracing::info!(block_id = %self.block_id, to = %switch.value, sends = self.sends, "[acp] the provider stayed busy; the agent moved to its fallback model");
+                self.say_moved(&switch.from_name, &switch.to_name);
+                let pause = Duration::from_secs(FALLBACK_PAUSE_SECS);
+                if ours {
+                    show_wait(self.broker.as_deref(), &self.block_id, 1, pause);
+                }
+                return Some(pause);
+            }
+            Ok(Ok(Ok(()))) => "its answer does not show the new model".to_string(),
+            Ok(Ok(Err(refusal))) => refusal,
+            Ok(Err(_)) => "the agent stopped before it answered".to_string(),
+            Err(_) => "it did not answer".to_string(),
+        };
+        tracing::warn!(block_id = %self.block_id, to = %switch.value, why = %why, "[acp] the harness did not take the fallback model; the ladder goes on");
+        if let (true, Some(step)) = (ours, self.step) {
+            show_wait(self.broker.as_deref(), &self.block_id, self.sends + 1, step);
+        }
+        self.step
+    }
+
+    /// Whether the harness shows `model` as the one it runs.
+    fn runs(&self, model: &str) -> bool {
+        self.inner.lock().unwrap().harness.model.as_ref().is_some_and(|select| select.current == model)
+    }
+
+    /// Say in the pane that the agent moved from one model to another.
+    fn say_moved(&self, from: &str, to: &str) {
+        let Some(broker) = self.broker.as_ref() else { return };
+        let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(from, to, self.sends) } });
+        crate::backend::blockcontroller::shell::handle_append_block_file(
+            broker,
+            &self.block_id,
+            ACP_OUTPUT_SUBJECT,
+            format!("{error}\n").as_bytes(),
+            self.filestore.as_ref(),
+            self.global_output_zone.as_deref(),
+        );
+    }
+
+    /// Send the same prompt again, when the turn is still the one that was busy.
+    fn send_again(self) {
+        let mut inner = self.inner.lock().unwrap();
+        // No prompt in flight, nothing queued, and the last thing sent is the one waiting (a newer message the person sent
+        // in the wait changed it), on a process that is still there.
+        if inner.stdin_tx.is_none() || inner.pending_prompt.is_some() || inner.last_prompt.as_deref() != Some(self.prompt.as_str()) {
+            return;
+        }
+        if !self.outstanding.lock().unwrap().is_empty() {
+            return;
+        }
+        let Some(sid) = inner.session_id.clone() else { return };
+        inner.pending_prompt = Some(self.prompt.clone());
+        inner.pending_failed_write = false;
+        flush_held_prompt(
+            &self.block_id,
+            &self.rpc_id,
+            &self.outstanding,
+            &self.health,
+            self.broker.as_ref(),
+            self.filestore.as_ref(),
+            self.global_output_zone.as_deref(),
+            &mut inner,
+            &sid,
+        );
+    }
+
+    /// Store the provider-busy failure, as a spent ladder does.
+    fn give_up(&self) {
+        self.watch.lock().unwrap().end_busy_turn();
+        let failure = spent_failure(&self.said, agentmux_common::time::now_ms_u64());
+        crate::backend::blockcontroller::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
+    }
+}
+
+/// Show the pane that the turn is sent again after `wait`, as send number `attempt`.
+fn show_wait(broker: Option<&crate::backend::mps::Broker>, block_id: &str, attempt: usize, wait: Duration) {
+    let max_retries = u32::try_from(MAX_ATTEMPTS).unwrap_or(u32::MAX);
+    let attempt_no = u32::try_from(attempt.min(MAX_ATTEMPTS)).unwrap_or(u32::MAX);
+    let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    crate::backend::agent_api_retry::show_srv_retry(broker, block_id, attempt_no, max_retries, wait_ms);
+    tracing::info!(block_id = %block_id, attempt = attempt_no, wait_secs = wait.as_secs(), "[acp] the provider is busy; the turn is sent again after a wait");
 }
 
 #[cfg(test)]

@@ -40,6 +40,7 @@ vi.mock("../agent-launch-env", () => ({
 
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { resetCapabilities } from "@/app/store/toolchain-capabilities";
 import type { Account } from "@/app/view/identity/identity-model";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
@@ -537,6 +538,30 @@ describe("the runtime row for a harness with no container build", () => {
         expect(opt().disabled).toBe(true);
         expect(opt().textContent).toContain("not available for");
         expect(opt().textContent).not.toContain("Docker not detected");
+    });
+});
+
+describe("the runtime row in a cloud workspace", () => {
+    beforeEach(() => onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never", "relay.connect": "no", "container.agents": "no", "secrets.store": "workspace-files" } }));
+    afterEach(() => onSrvInfo({ version: UI_VERSION }));
+
+    it("says the agent runs in this workspace, and offers no container and no Docker to install", async () => {
+        renderForm();
+        await settle();
+        expect(Array.from(runtimeSelect().options).map((o) => o.textContent)).toEqual(["Runs in this workspace"]);
+        expect(screen.getByTestId("create-from-template-runtime-note").textContent).toBe(
+            "Agents in a cloud workspace run in the workspace itself, with its files and tools."
+        );
+        expect(document.body.textContent).not.toMatch(/Docker|this computer|Native agent/);
+    });
+
+    it("runs a container template there too, even when Docker answers", async () => {
+        vi.mocked(RpcApi.ContainerRuntimeAvailableCommand).mockResolvedValue({ available: true });
+        resetCapabilities();
+        renderForm({ tpl: { ...template, agent_type: "container" } as AgentDefinition });
+        await settle();
+        expect(runtimeSelect().value).toBe("host");
+        expect(screen.queryByTestId("create-from-template-image-select")).toBeNull();
     });
 });
 

@@ -6,6 +6,7 @@
 //! process waiter, then send `initialize`. Moved out of `spawn_process` without a change in
 //! behaviour.
 
+use crate::backend::local_models::model_is_local;
 use super::*;
 use crate::backend::harness_options;
 
@@ -26,7 +27,7 @@ struct AcpStdoutReader {
     event_bus_clone: Option<Arc<EventBus>>,
     global_output_zone: Option<String>,
     /// What the brakes have seen of this process's output.
-    watch: Mutex<Brakes>,
+    watch: Arc<Mutex<Brakes>>,
 }
 
 /// The agent's context size, in tokens, at which its leader is told how much each call now reads. Once per level and process.
@@ -45,6 +46,16 @@ struct Brakes {
     reply: String,
     /// How many times this turn was sent again because the provider said it was busy (`acp_busy`); 0 once a turn works.
     busy_attempts: usize,
+    /// This turn was moved to the fallback model: it is not moved again, so its ladder is started again once at most.
+    busy_moved: bool,
+}
+
+impl Brakes {
+    /// The turn's busy ladder is over: the next one has all its waits and may move the model.
+    fn end_busy_turn(&mut self) {
+        self.busy_attempts = 0;
+        self.busy_moved = false;
+    }
 }
 
 /// What one line of output turned out to be, for how it is written to the pane.
@@ -341,6 +352,7 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
+                    inner.option_switches.clear();
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
@@ -371,6 +383,7 @@ impl AcpController {
                     }
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
+                    inner.option_switches.clear();
                     // The Vertex token endpoint serves only while the harness lives.
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
@@ -386,7 +399,7 @@ impl AcpController {
                     let turn_was_active = health_wait.is_active_turn();
                     if turn_was_active && !stop_asked {
                         // The failure first: whoever reacts to the turn's end reads it from the block.
-                        let failure = crate::agents::failure::classify(Some(exit_code), signal, reason.as_deref().unwrap_or(""), None);
+                        let failure = crate::agents::failure::classify_cut_off(exit_code, signal, reason.as_deref().unwrap_or(""));
                         super::super::persistent::surface_failure(&block_id_wait, &failure, broker_wait.as_deref(), &mstore_wait, &event_bus_wait);
                         health_wait.set_exited(exit_code);
                     } else {
@@ -864,8 +877,9 @@ impl AcpStdoutReader {
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(loaded);
-        self.answer_option_switch(json);
+        // Its options first: whoever waits for a switch then sees the model the answer shows.
         self.observe_harness_options(json, session.as_deref());
+        self.answer_option_switch(json);
         if let Some(sid_owned) = session {
             {
                 let sid = sid_owned.as_str();
@@ -1056,6 +1070,7 @@ impl AcpStdoutReader {
         }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
+        inner.hold_turn_gate();
         crate::backend::context_reading::begin_acp_compaction(&self.block_id_stdout);
         let req = serde_json::json!({
             "jsonrpc": "2.0",
@@ -1096,6 +1111,7 @@ impl AcpStdoutReader {
     fn append_line(&self, line: &str, state: &LineState) {
         if state.recovered_error {
             tracing::info!(block_id = %self.block_id_stdout, "[acp] session/load refused; opening a new session");
+            super::super::tell_conversation_gone(&self.block_id_stdout);
         } else if state.replaying {
             // Earlier turns the agent replays while loading: the pane
             // already has them, and their tool-call ids would collide.
@@ -1163,18 +1179,6 @@ fn vertex_turn_usage(json: &serde_json::Value) -> Option<crate::backend::agy_ver
 /// (`{"asked": ..., "hosted": ...}`), or null when none is held (#49491).
 pub(super) const MODEL_CHOICE_META_KEY: &str = "agent:model-choice";
 
-/// Whether a model value names a model served locally (Ollama, LM Studio, llama.cpp, a local endpoint), from its provider
-/// prefix or an endpoint in it. A harness leaves a local provider out of its model list when its own configuration is
-/// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
-pub(super) fn model_is_local(value: &str) -> bool {
-    let value = value.trim().to_ascii_lowercase();
-    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
-    LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
-        || value.contains("localhost")
-        || value.contains("127.0.0.1")
-        || value.contains("[::1]")
-}
-
 /// The choice to hold when the model the pane asked for is local and the harness would run a hosted model instead: the
 /// two names for the person's panel. `None` when the asked model is one the harness lists (it is switched to), is not
 /// local (a hosted-to-hosted mismatch keeps the note), or the harness itself runs a local model.
@@ -1223,6 +1227,7 @@ fn flush_held_prompt(
     // finished starting is invisible to is_active_turn()/wasTurnActive, so a deferred /login refresh could read the
     // pane as idle and force-restart the controller while this prompt is genuinely in flight.
     health.mark_turn_active_returning_was_active();
+    inner.hold_turn_gate();
     if let Some(broker) = broker {
         let status = agent_runtime_status(block_id, inner.status_version, &inner.proc_status, inner.proc_exit_code, true);
         super::super::publish_controller_status(broker, &status);

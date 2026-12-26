@@ -312,8 +312,8 @@ function EditorMainColumn(props: {
                     <EditorLspBanner state={lspState} onDismiss={banner.dismissBanner} onCopy={copyToClipboard} />
                 </Show>
 
-                <EditorUnsavedPanel question={model.unsavedQuestion} />
-                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined)}>
+                <EditorUnsavedPanel model={model} />
+                <Show when={model.diskConflicts.has(model.activeIdAtom() ?? undefined) || model.diskConflicts.isGone(model.activeIdAtom() ?? undefined)}>
                     <EditorDiskConflictPanel model={model} />
                 </Show>
 

@@ -181,6 +181,10 @@ export interface ApplyOutcome {
     error: string | null;
 }
 
+/** A seat refusal as a person reads it: without the method's name the server puts in front. */
+export const seatErrorText = (e: unknown): string =>
+    (e instanceof Error ? e.message : String(e)).replace(/^agent\.setSeat:\s*/, "");
+
 /**
  * Set `seats` (already in {@link orderForApply}'s order) with `set`, then
  * retry the ones srv refused as a cycle while a pass still lands something.
@@ -206,7 +210,7 @@ export async function applyInPasses(
                 outcomes[i] = { seat, error: null };
                 landed = true;
             } catch (e) {
-                const error = e instanceof Error ? e.message : String(e);
+                const error = seatErrorText(e);
                 outcomes[i] = { seat, error };
                 if (error.includes("cycle")) retry.push(i);
             }

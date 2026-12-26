@@ -43,11 +43,15 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 struct QueuedMessage {
     text: String,
     images: Vec<String>,
+    /// The person who sent it, when it is another person's: it goes with them if they are removed while it waits.
+    person: Option<String>,
+    /// srv's own notes appended to `text`.
+    notes: Vec<String>,
 }
 
 impl From<String> for QueuedMessage {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new() }
+        Self { text, images: Vec::new(), person: None, notes: Vec::new() }
     }
 }
 
@@ -320,7 +324,7 @@ impl AppServerController {
         drop(inner);
         if self.health_monitor.is_active_turn() {
             // The failure first: whoever reacts to the turn's end reads it from the block.
-            let failure = crate::agents::failure::classify(Some(exit_code), process.exit_signal(), &process.stderr_snapshot(), None);
+            let failure = crate::agents::failure::classify_cut_off(exit_code, process.exit_signal(), &process.stderr_snapshot());
             super::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
         }
         self.health_monitor.set_exited(exit_code);
@@ -395,12 +399,22 @@ impl AppServerController {
     /// sees each one (`localImage`), besides the numbered path list the words already hold.
     pub fn send_message_from(&self, message: String, images: Vec<String>, shown_by_pane: bool, record: Option<&RecordOrigin>) -> Result<(), String> {
         let words = record.map(|_| message.clone());
-        self.queue_or_start_turn(QueuedMessage { text: message, images })?;
+        let person = record.filter(|r| r.from_other_person()).and_then(|r| r.origin.person.as_ref()).map(|p| p.id.clone());
+        let notes = record.map(|r| r.notes.clone()).unwrap_or_default();
+        self.queue_or_start_turn(QueuedMessage { text: message, images, person, notes })?;
         if let Some(words) = words {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, shown_by_pane, record);
         }
         Ok(())
+    }
+
+    /// Drop the messages waiting for a turn that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.pending_messages.len();
+        inner.pending_messages.retain(|m| !m.person.as_ref().is_some_and(|id| person_ids.contains(id)));
+        before - inner.pending_messages.len()
     }
 
     fn queue_or_start_turn(&self, message: QueuedMessage) -> Result<(), String> {
@@ -468,6 +482,12 @@ impl AppServerController {
                 }
             });
         }
+    }
+}
+
+impl super::resync_steps::LeftStopped for AppServerController {
+    fn left_stopped(&self) {
+        self.set_status(STATUS_DONE);
     }
 }
 
@@ -577,6 +597,13 @@ impl Controller for AppServerController {
         self.stop_process();
         self.set_status(new_status);
         Ok(())
+    }
+
+    fn take_waiting_typed(&self) -> Vec<String> {
+        use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
+        let mut words = Vec::new();
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes));
+        words
     }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
@@ -792,6 +819,21 @@ mod tests {
             controller.controller_type(),
             super::super::BLOCK_CONTROLLER_APP_SERVER
         );
+    }
+
+    #[test]
+    fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
+        let controller = controller();
+        let message = |text: &str, person: Option<&str>| QueuedMessage { text: text.to_string(), images: Vec::new(), person: person.map(String::from), notes: Vec::new() };
+        {
+            let mut inner = controller.inner.lock().unwrap();
+            inner.pending_messages.push_back(message("theirs", Some("loc:pat")));
+            inner.pending_messages.push_back(message("another's", Some("loc:kit")));
+            inner.pending_messages.push_back(message("mine", None));
+        }
+        assert_eq!(controller.drop_queued_from(&["loc:pat".to_string()]), 1);
+        let inner = controller.inner.lock().unwrap();
+        assert_eq!(inner.pending_messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
     }
 
     #[test]

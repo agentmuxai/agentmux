@@ -3,7 +3,7 @@
 
 //! The editor's file RPCs (read, write, list, reveal, create, delete; a rename is `fs.rename`), moved out of
 //! `register_editor_handlers` unchanged as named functions. Each mutation takes the user's home folder as a
-//! parameter, so a test can point it at a temp dir; the registration passes `dirs::home_dir()`.
+//! parameter, so a test can point it at a temp dir; the registration passes `agentmux_common::home::dir()`.
 
 use std::path::Path;
 
@@ -96,7 +96,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         .map_err(|e| format!("writeeditorfile: {e}"))?;
 
     if !editor_may_change(&canonical, &canonical_home) {
-        return Err(format!("writeeditorfile: path {} is outside home directory", canonical.display()));
+        return Err(super::scratch::OUTSIDE_HOME.to_string());
     }
 
     let (out_bytes, had_unmappable) = encode_content(cmd);
@@ -107,7 +107,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         let enc = cmd.encoding.as_deref().filter(|s| !s.is_empty()).unwrap_or("its current encoding");
         return Err(format!("writeeditorfile: file contains characters that can't be represented in {enc} — save it as UTF-8 instead"));
     }
-    std::fs::write(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
+    super::save_whole::save_whole(&canonical, &out_bytes).map_err(|e| format!("writeeditorfile: {e}"))?;
     tracing::info!(path = %canonical.display(), bytes = out_bytes.len(), "editor file saved");
     Ok(())
 }

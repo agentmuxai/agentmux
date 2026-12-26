@@ -20,7 +20,7 @@
 use crate::browser_pane::identity::address_for_log;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cef::*;
 
@@ -70,9 +70,15 @@ wrap_task! {
 ///
 /// A redirect hop of an ALREADY-armed navigation must NOT call this — see
 /// `update_pane_load_watchdog_url` for why.
-pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String) {
+///
+/// A navigation whose `method` has no limit (`load_wait::has_limit`) only ends the limit of the load it replaces.
+pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String, method: &str) {
     // A fresh navigation of the pane starts here too: its timing (browser_pane::open_timing).
     crate::browser_pane::open_timing::begin_navigation(block_id);
+    if !crate::browser_pane::load_wait::has_limit(method) {
+        state.browser_pane_load_watchdog.lock().remove(block_id);
+        return;
+    }
     let epoch = PANE_LOAD_WATCHDOG_NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     state
         .browser_pane_load_watchdog
@@ -108,7 +114,8 @@ pub(crate) fn update_pane_load_watchdog_url(state: &Arc<AppState>, block_id: &st
 /// No-ops if the navigation already finished (disarmed by
 /// `on_loading_state_change_browser_pane`) or a newer navigation re-armed
 /// the same pane (epoch mismatch) — both mean this specific timeout is
-/// stale and must not act.
+/// stale and must not act. A load that waits on a sign-in question, or had one
+/// answered within the timeout, is looked at again later (`load_wait`).
 fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
     let entry = state.browser_pane_load_watchdog.lock().remove(block_id);
     let Some((armed_at, armed_epoch, browser, target_url)) = entry else { return };
@@ -122,6 +129,18 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
             .browser_pane_load_watchdog
             .lock()
             .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
+        return;
+    }
+    let timeout = Duration::from_millis(PANE_LOAD_WATCHDOG_TIMEOUT_MS as u64);
+    let question = crate::browser_pane::auth::waiting(block_id);
+    if let Some(left) = crate::browser_pane::load_wait::time_left(Instant::now(), armed_at, timeout, question) {
+        state
+            .browser_pane_load_watchdog
+            .lock()
+            .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
+        let mut task = PaneLoadWatchdogTask::new(state.clone(), block_id.to_string(), epoch);
+        // Rounded up, so the task does not come back a fraction of a millisecond early.
+        post_delayed_task(ThreadId::UI, Some(&mut task), left.as_millis() as i64 + 1);
         return;
     }
     let Some(mut frame) = browser.main_frame() else { return };
@@ -289,6 +308,10 @@ pub(crate) fn resolve_pane_label(state: &Arc<AppState>, browser: &Browser) -> Op
 pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     let views = browser_is_views_pane(state, browser);
     #[cfg(target_os = "windows")]
+    if !views && end_if_unwanted(state, browser) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
     if !views {
         if let Some(host) = browser.host() {
             let wh = host.window_handle();
@@ -376,6 +399,21 @@ pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
             crate::input_owner::views::pane_live(state, &block_id);
         }
     }
+}
+
+/// A pane that closed, or was made again, while CEF was making this browser: its window is destroyed (once CEF's
+/// creation has returned), which ends the browser. True when it was such a pane's.
+#[cfg(target_os = "windows")]
+fn end_if_unwanted(state: &Arc<AppState>, browser: &Browser) -> bool {
+    let Some((label, block_id)) = resolve_pane_label_and_block(state, browser) else {
+        return false;
+    };
+    if state.live_browser_pane_label(&block_id).as_deref() == Some(label.as_str()) {
+        return false;
+    }
+    tracing::info!(block_id = %block_id, label = %label, "[browser-pane] registered after its pane closed; ending it");
+    crate::browser_panes::destroy_window_of(&label);
+    true
 }
 
 /// Called from `AgentMuxHandler::on_before_close` after the browser has
@@ -494,6 +532,7 @@ pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     crate::credential_broker::challenge_kind::document_started(browser.identifier());
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         crate::browser_pane::open_timing::mark(&block_id, crate::browser_pane::open_timing::Phase::Committed);
+        crate::browser_api::last_input::new_document(&block_id);
         if state.browser_pane_load_watchdog.lock().remove(&block_id).is_some() {
             crate::browser_pane::trace::pane_trace(
                 &block_id,

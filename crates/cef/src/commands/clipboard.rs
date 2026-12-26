@@ -342,10 +342,19 @@ pub fn clear_if_holds(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// pbcopy or pbpaste, with a UTF-8 character set. They read and write text in the locale's character set, and an app
+/// started from the Dock has no locale: they then use Mac Roman, which turns accents, dashes, emoji and other scripts
+/// into other characters or `?`. LC_ALL would override LC_CTYPE, so it is taken out.
+#[cfg(target_os = "macos")]
+fn pb_command(program: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
+    c.env_remove("LC_ALL").env("LC_CTYPE", "UTF-8");
+    c
+}
+
 #[cfg(target_os = "macos")]
 fn read_clipboard_text() -> Result<String, String> {
-    use std::process::Command;
-    let output = Command::new("pbpaste")
+    let output = pb_command("pbpaste")
         .output()
         .map_err(|e| format!("pbpaste failed: {}", e))?;
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -354,8 +363,8 @@ fn read_clipboard_text() -> Result<String, String> {
 #[cfg(target_os = "macos")]
 fn write_clipboard_text(text: &str) -> Result<(), String> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("pbcopy")
+    use std::process::Stdio;
+    let mut child = pb_command("pbcopy")
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("pbcopy failed: {}", e))?;
@@ -604,7 +613,52 @@ fn read_clipboard_paths() -> Result<Vec<String>, String> {
     Ok(Vec::new())
 }
 
-/// macOS: a copied file via `«class furl»`, image data via `«class PNGf»`
+/// The paths of `file://` URLs, percent-decoded; any other URL is left out.
+#[cfg(target_os = "macos")]
+fn file_url_paths(urls: impl IntoIterator<Item = String>) -> Vec<String> {
+    urls.into_iter()
+        .filter_map(|url| {
+            let rest = url.strip_prefix("file://")?;
+            // `file:///path`, or `file://localhost/path`.
+            let path = rest.strip_prefix("localhost").unwrap_or(rest);
+            if !path.starts_with('/') {
+                return None;
+            }
+            let bytes = path.as_bytes();
+            let mut out = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                let hex = (bytes[i] == b'%').then(|| path.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
+                if let Some(b) = hex {
+                    out.push(b);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            Some(String::from_utf8_lossy(&out).into_owned())
+        })
+        .collect()
+}
+
+/// macOS: the file URL of every item on the pasteboard (Finder puts one item per copied file).
+#[cfg(target_os = "macos")]
+fn pasteboard_file_urls() -> Vec<String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
+    objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+        let pb = NSPasteboard::generalPasteboard();
+        let Some(items) = pb.pasteboardItems() else { return Vec::new() };
+        items
+            .iter()
+            .filter_map(|item| item.stringForType(unsafe { NSPasteboardTypeFileURL }))
+            .map(|url| url.to_string())
+            .collect()
+    }))
+    .unwrap_or_default()
+}
+
+/// macOS: every copied file via the pasteboard's file URLs, image data via `«class PNGf»`
 /// (AppleScript prints it as `«data PNGf<hex>»`).
 #[cfg(target_os = "macos")]
 fn read_clipboard_paths() -> Result<Vec<String>, String> {
@@ -613,8 +667,9 @@ fn read_clipboard_paths() -> Result<Vec<String>, String> {
         let out = Command::new("osascript").args(["-e", script]).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
-    if let Some(path) = run("POSIX path of (the clipboard as «class furl»)").filter(|p| !p.is_empty()) {
-        return Ok(vec![path]);
+    let files = file_url_paths(pasteboard_file_urls());
+    if !files.is_empty() {
+        return Ok(files);
     }
     if let Some(data) = run("the clipboard as «class PNGf»") {
         if let Some(hex) = data.strip_prefix("«data PNGf").and_then(|s| s.strip_suffix('»')) {
@@ -760,6 +815,50 @@ mod secret_tests {
         assert_eq!(read_clipboard_text().unwrap(), "vault-secret-for-test");
         clear_if_holds("vault-secret-for-test").unwrap();
         assert_eq!(read_clipboard_text().unwrap(), "");
+        write_clipboard_text(&before).unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    /// An app started from the Dock has no locale: pbcopy and pbpaste then read and write Mac Roman. Both are
+    /// started with a UTF-8 character set whatever AgentMux's own environment holds.
+    #[test]
+    fn pbcopy_and_pbpaste_carry_a_utf8_character_set() {
+        for program in ["pbcopy", "pbpaste"] {
+            let c = pb_command(program);
+            let envs: Vec<_> = c.get_envs().map(|(k, v)| (k.to_os_string(), v.map(|v| v.to_os_string()))).collect();
+            assert!(envs.contains(&("LC_CTYPE".into(), Some("UTF-8".into()))), "{program}: {envs:?}");
+            // LC_ALL would override LC_CTYPE: it is taken out.
+            assert!(envs.contains(&("LC_ALL".into(), None)), "{program}: {envs:?}");
+        }
+    }
+
+    /// Several files copied in Finder are several file URLs on the pasteboard: each becomes a path.
+    #[test]
+    fn every_copied_file_url_becomes_a_path() {
+        let urls = [
+            "file:///Users/me/a.txt",
+            "file:///Users/me/My%20Files/b%C3%A9.md",
+            "file://localhost/tmp/c.png",
+            "https://example.com/not-a-file",
+        ];
+        assert_eq!(
+            file_url_paths(urls.iter().map(|s| s.to_string())),
+            vec!["/Users/me/a.txt", "/Users/me/My Files/bé.md", "/tmp/c.png"]
+        );
+    }
+
+    /// The real pasteboard, so it is run by hand: `cargo test -p agentmux-cef mac_tests -- --ignored`.
+    #[test]
+    #[ignore = "writes the real clipboard"]
+    fn text_with_accents_dashes_emoji_and_other_scripts_goes_through_unchanged() {
+        let before = read_clipboard_text().unwrap_or_default();
+        let text = "café – 名 🙂";
+        write_clipboard_text(text).unwrap();
+        assert_eq!(read_clipboard_text().unwrap(), text);
         write_clipboard_text(&before).unwrap();
     }
 }

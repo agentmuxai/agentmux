@@ -151,6 +151,43 @@ pub fn archive(store: &Store, req: &ArchiveRequest, agent: &str, uid: Option<&st
     Ok(Done { message: message(&format!("{} is archived.", entry.label)), entry })
 }
 
+/// Sync sets `row` aside: a delete that arrived would have destroyed a value changed apart from it. It is archived like any
+/// other entry, so nothing reads it and the person can restore it for 30 days. One already archived stays as it was.
+pub(super) fn set_aside(store: &Store, row: &VaultRow, reason: &str) -> Result<(), String> {
+    if store.vault_archived_info(&row.id).map_err(|e| e.to_string())?.is_some() {
+        return Ok(());
+    }
+    archive_row(store, row, expiry::ACTOR, reason, "").map(|_| ())
+}
+
+/// Whether the entry is one [`set_aside`] archived.
+pub(super) fn is_set_aside(store: &Store, id: &str) -> Result<bool, String> {
+    Ok(store.vault_archived_info(id).map_err(|e| e.to_string())?.is_some_and(|a| a.by_actor == expiry::ACTOR))
+}
+
+/// Whether `id` is an entry [`set_aside`] archived that still has a value that waits.
+fn waits_set_aside(store: &Store, id: &str) -> Result<bool, String> {
+    if !is_set_aside(store, id)? {
+        return Ok(false);
+    }
+    match store.vault_get_any(id).map_err(|e| e.to_string())? {
+        Some(row) => super::versions::holds_unsettled_value(store, &row),
+        None => Ok(false),
+    }
+}
+
+/// Puts back an entry [`set_aside`] archived; any other is left alone.
+pub(super) fn bring_back(store: &Store, id: &str) -> Result<(), String> {
+    if !is_set_aside(store, id)? {
+        return Ok(());
+    }
+    let row = store.vault_get_any(id).map_err(|e| e.to_string())?;
+    if let (Some(row), Some(_)) = (row, store.vault_unarchive(id).map_err(|e| e.to_string())?) {
+        record(store, id, &row.label, expiry::ACTOR, RESTORED, "", "done");
+    }
+    Ok(())
+}
+
 /// What makes two logins the same account: the site, the user name, the realm and proxy of an HTTP prompt, and where the
 /// login is offered (its browser profile and its Vault): a duplicate in another profile or Vault is not one, because
 /// merging would take its sign-in away from that profile.
@@ -282,7 +319,7 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
 /// test-account tag (it lets a lease go ahead without the person), the site's refusal, a sign-up never sent, and a
 /// remembered yes.
 fn own_to_its_login(tag: &str) -> bool {
-    tag.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) || [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE].contains(&tag)
+    tag.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) || [signups::UNCONFIRMED, signins::APPROVED_USE].contains(&tag) || signins::is_refusal(tag)
 }
 
 /// The tags and the shares of every row, the kept row's first. A tag of another login's own sign-in stays behind.
@@ -325,6 +362,7 @@ fn carry(store: &Store, kept: &VaultRow, tags: &[String], shared: &[String], age
     }
     let what = [(new_tags != kept.tags).then_some("tags"), (new_fields != kept.fields).then_some("field shared")].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let details = DetailsKept {
+        id: 0,
         entry_id: kept.id.clone(),
         entry_created_at: kept.created_at,
         label: kept.label.clone(),
@@ -384,9 +422,9 @@ pub fn restore(store: &Store, id: &str) -> Result<String, String> {
 }
 
 /// Deletes from this machine the entries archived more than 30 days ago, each with a line saying so. Other machines that
-/// share the Vault keep them.
+/// share the Vault keep them. One sync set aside stays while it has a value that waits on the person or the site.
 pub fn purge(store: &Store) {
-    let gone = store.vault_purge_archived(now_ms() - KEEP_MS).unwrap_or_default();
+    let gone = store.vault_purge_archived(now_ms() - KEEP_MS, |id| waits_set_aside(store, id).unwrap_or(true)).unwrap_or_default();
     for (id, label) in gone {
         record(store, &id, &label, expiry::ACTOR, REMOVED, "", "done");
     }

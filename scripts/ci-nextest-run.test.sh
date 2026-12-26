@@ -45,6 +45,16 @@ echo "the stall message names where the trace is"
 run "a second stall says so" 124 2 "$COUNT; sleep 20" 1
 grep -q "stalled twice" <<< "$out" && ok "second stall is named" || bad "second stall is named" "$out"
 
+echo "a starved sampler ends the attempt"
+# A beat as old as the epoch is what a sampler that has stopped looks like. The attempt is ended long before its limit,
+# and retried.
+SECONDS=0
+CI_STARVED_CHECK_SECONDS=1 run "a sampler that stopped ends the attempt, which is retried" 0 2 "$COUNT; if [ \$n -eq 0 ]; then echo 1 > \"\$CI_TRACE_FILE.beat\"; sleep 60; fi" 90
+[ "$SECONDS" -lt 45 ] && ok "it did not wait for the limit" || bad "it did not wait for the limit" "${SECONDS}s"
+grep -q "the machine has starved" <<< "$out" && ok "the reason is said" || bad "the reason is said" "$out"
+CI_STARVED_CHECK_SECONDS=1 run "a recent sample leaves the attempt alone" 0 1 "$COUNT; printf '%(%s)T\\n' -1 > \"\$CI_TRACE_FILE.beat\"; sleep 3"
+CI_STARVED_CHECK_SECONDS=1 run "no sample at all leaves the attempt alone" 0 1 "$COUNT; sleep 3"
+
 echo "another step under the same guard"
 # CI_STEP_NAME puts the step's name in the messages, which say "nextest" when it is not set (the server package build uses it).
 out=$(STUB="$TMP/named" CI_STEP_NAME="server package build" CI_MONITOR=0 CI_CEILING=0 CI_TRACE_FILE="$TMP/named.trace" CI_BUILD_LOG="$TMP/named.build" \
@@ -108,6 +118,10 @@ top_process
 top_process runner-safe
 case "$TOP_COMM" in bash | ps | awk | Runner* | dotnet* | systemd* | sshd*) bad "the watchdog never picks a shell or the runner" "$TOP_COMM" ;; *) ok "the watchdog never picks a shell or the runner" ;; esac
 
+# The attempt asks the bindings check after its export tests; here a stub that says it ran stands in for it.
+printf 'echo "bindings-check $*"\nexit "${STUB_BINDINGS_STATUS:-0}"\n' > "$TMP/bindings-check.sh"
+export CI_BINDINGS_CHECK="$TMP/bindings-check.sh"
+
 echo "the cargo job limit"
 STUB_BIN="$TMP/stubbin"
 mkdir -p "$STUB_BIN"
@@ -170,15 +184,48 @@ for mode in pr queue; do
     else
         # A PR attempt builds everything once, with one job, and then runs: the staged builds before it were thrown away
         # (the last build names every target, which changes the features the core and the server layer are built with).
-        want_calls=2
-        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the run name the same packages" \
-            || bad "$mode lane: the one build and the run name the same packages" "$(cat "$log")"
+        want_calls=3
+        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the runs name the same packages" \
+            || bad "$mode lane: the one build and the runs name the same packages" "$(cat "$log")"
         case "${calls[0]:-}" in *"--no-run"*"--profile ci"*) ok "$mode lane: the build is of every target" ;; *) bad "$mode lane: the build is of every target" "${calls[0]:-}" ;; esac
         if grep -q -e "--lib" -e "--bin agentmux-srv" <<< "$(grep "^cargo nextest run --no-run" "$log")"; then bad "$mode lane: no staged build of the core or the server layer alone" "$(cat "$log")"; else ok "$mode lane: no staged build of the core or the server layer alone"; fi
     fi
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
 done
+echo "the queue's two legs"
+# Each leg is one half of the targets; together they are what one run with no half named builds and runs.
+for half in all server core; do
+    log="$TMP/half-$half.log"
+    rm -f "$log"
+    env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+done
+targets() { grep -h -- "--profile queue" "$@" | grep -o -E -e '--lib|--bin [a-z-]+|--test [a-z_]+' | sort | tr '\n' ' '; }
+whole=$(targets "$TMP/half-all.log")
+both=$(targets "$TMP/half-server.log" "$TMP/half-core.log")
+[ -n "$whole" ] && [ "$whole" = "$both" ] && ok "the two legs build what one run does, and no target twice" || bad "the two legs build what one run does" "all: $whole / both: $both"
+run_packages() { grep -- "--profile queue" "$1" | packages; }
+[ "$(run_packages "$TMP/half-server.log")" = "$(run_packages "$TMP/half-all.log")" ] && [ "$(run_packages "$TMP/half-core.log")" = "$(run_packages "$TMP/half-all.log")" ] \
+    && ok "each leg names the same packages" || bad "each leg names the same packages" "$(cat "$TMP"/half-*.log)"
+if [ "$(grep -c '^cargo' "$TMP/half-core.log")" -eq 1 ]; then ok "the core leg is one call: no server build, no check"; else bad "the core leg is one call" "$(cat "$TMP/half-core.log")"; fi
+if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server leg checks the other crates"; else bad "the server leg checks the other crates" "$(cat "$TMP/half-server.log")"; fi
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+[ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
+workflow="$HERE/../.github/workflows/ci-pr.yml"
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F "'[\"server\", \"core\"]'" "$workflow"; then ok "the workflow runs both halves in the queue"; else bad "the workflow runs both halves in the queue"; fi
+
+echo "the generated RPC types (said before the tests, not an hour later)"
+order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+case "$order" in
+    "cargo nextest run --no-run --profile ci|cargo nextest run --profile ci -E test(export_bindings)|bindings-check --check-only|cargo nextest run --profile ci|") ok "a PR checks the bindings after the export tests and before the run" ;;
+    *) bad "a PR checks the bindings after the export tests and before the run" "$order" ;;
+esac
+if grep -q "bindings-check" "$TMP/order-queue.log"; then bad "the queue's attempt is as before" "$(cat "$TMP/order-queue.log")"; else ok "the queue's attempt is as before"; fi
+log="$TMP/stale.log"
+rm -f "$log"
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE="" STUB_BINDINGS_STATUS=1 CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+status=$?
+if [ "$status" -eq 1 ] && [ "$(grep -c '^cargo nextest run' "$log")" -eq 2 ]; then ok "stale bindings end the attempt before the run"; else bad "stale bindings end the attempt before the run" "status $status: $(cat "$log")"; fi
 grep -q "^agentmux-common agentmux-mcp agentmux-srv agentmux-srv-core $" <<< "$(echo "cargo nextest run --profile queue -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp" | packages)" \
     && ok "the package list of a call is read" || bad "the package list of a call is read"
 grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-launcher" "$TMP/order-pr.log" && ! grep -q -- "-p agentmux-launcher" <<< "$(grep "^cargo nextest" "$TMP/order-queue.log")" \
@@ -186,11 +233,12 @@ grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-l
 
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
-# systemctl. SUDO_FAIL=1 makes it refuse.
+# systemctl. SUDO_FAIL=1 makes it refuse. Like the real one, it gives TERM=unknown to a caller that has none.
 cat > "$STUB_BIN/sudo" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "sudo $*" >> "$SUDO_LOG"
 [ -n "${SUDO_FAIL:-}" ] && { echo "sudo: a password is required" >&2; exit 1; }
+printenv TERM > /dev/null || export TERM=unknown
 args=("$@")
 for i in "${!args[@]}"; do
     if [ "${args[$i]}" = "--" ]; then
@@ -229,6 +277,14 @@ ceiling dropenv SUDO_DROP_ENV=1
     && ok "a sudo that drops the environment is detected, and the build runs without the ceiling" || bad "a sudo that drops the environment is detected" "$out"
 ceiling off CI_CEILING=0
 { grep -q "memory ceiling: off" <<< "$out" && [ ! -s "$SUDO_LOG" ]; } && ok "CI_CEILING=0 starts no sudo" || bad "CI_CEILING=0 starts no sudo" "$out / $(cat "$SUDO_LOG")"
+term_cmd='printenv TERM > "$STUB/term" || echo none > "$STUB/term"'
+saved_term=${TERM-}
+unset TERM
+ceiling noterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-noterm/term")" = none ] && ok "a caller with no TERM has none in the scope" || bad "a caller with no TERM has none in the scope" "$(cat "$TMP/c-noterm/term") / $out"
+ceiling term TERM=xterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-term/term")" = xterm ] && ok "a caller's TERM reaches the scope" || bad "a caller's TERM reaches the scope" "$(cat "$TMP/c-term/term") / $out"
+[ -n "$saved_term" ] && export TERM="$saved_term"
 
 echo "the attempt's cgroup in the trace"
 CGROOT="$TMP/cgroot"
@@ -258,6 +314,8 @@ wait "$mon" 2>/dev/null
 rm -f "$TRACE.tick"
 
 echo "the workflow's limits (the script ends a stall before the step's limit does, and the step before the job's)"
+# A PR's two attempts both fit under the step's limit. The queue's step only has to hold the first one: its retry has
+# room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits).
 WORKFLOW="$HERE/../.github/workflows/ci-pr.yml"
 # limits <line pattern>: the two numbers of each `queue == 'true' && A || B` line that matches, as "A B".
 limits() {
@@ -269,8 +327,10 @@ read -r qstep pstep <<< "$(sed -n '/name: cargo nextest (CEF-free crates)/,/run:
 read -r qjob pjob <<< "$(limits "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'")"
 for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0} ${qjob:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0} ${pjob:-0}"; do
     read -r name a1 a2 step job <<< "$lane"
-    if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ $((a1 + a2)) -lt $((step * 60)) ] && [ "$step" -lt "$job" ]; then
-        ok "$name lane: ${a1}s + ${a2}s is under the step's $step min, and that under the job's $job"
+    need=$((a1 + a2))
+    [ "$name" = queue ] && need=$a1
+    if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ "$need" -lt $((step * 60)) ] && [ "$step" -lt "$job" ]; then
+        ok "$name lane: ${need}s is under the step's $step min, and that under the job's $job"
     else
         bad "$name lane: the attempts under the step's limit, the step's under the job's" "a1=$a1 a2=$a2 step=$step job=$job"
     fi

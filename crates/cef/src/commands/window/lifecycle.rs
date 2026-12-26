@@ -70,6 +70,25 @@ mod open_window_ids_tests {
     }
 }
 
+/// Saves every window as a quit's, before any of them closes: each close deletes its workspace, and srv on its own
+/// keeps only the last window's (`session_windows.rs` in srv). Blocking, bounded by the helper's 1.5 s; a failure only
+/// means srv falls back to saving the last window as before. Returns the open user windows' labels.
+pub(crate) fn save_windows_for_quit(state: &Arc<AppState>) -> Vec<String> {
+    let labels: Vec<String> = {
+        let st = state.host_state.lock();
+        crate::reducer::live_user_window_labels(&st)
+    };
+    if !labels.is_empty() {
+        let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+        let auth_key = state.auth_key.lock().clone();
+        if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
+            super::window_count_log::note_quit(rows.len(), labels.len());
+        }
+        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true, open_window_ids(state).as_deref());
+    }
+    labels
+}
+
 /// Explicit, user-initiated application quit — issue #2977 Workstream 1, the
 /// tray's "Quit AgentMux" item.
 ///
@@ -128,32 +147,18 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     state.host_dispatch(crate::reducer::HostCommand::BeginDrain {
         reason: crate::state::QuitReason::LauncherRequested,
     });
+    // A quit is not background mode's rest: the launcher hears so before any window closes, and the last close arms
+    // its teardown backstop as any quit's does.
+    crate::launcher_ipc::report_background_service_enabled(false);
 
     // 2. Snapshot AFTER the flip — see above for why the order matters.
-    let labels: Vec<String> = {
-        let st = state.host_state.lock();
-        crate::reducer::live_user_window_labels(&st)
-    };
+    let labels = save_windows_for_quit(state);
 
     tracing::warn!(
         target: "wrr",
         window_count = labels.len(),
         "[quit] explicit quit requested (tray/launcher) — drained with LauncherRequested"
     );
-
-    // 2b. Save every window before any closes: each close deletes its
-    //     workspace, and srv on its own keeps only the last window's
-    //     (`session_windows.rs` in srv). Blocking, on this worker thread,
-    //     bounded by the helper's 1.5 s; a failure only means srv falls back
-    //     to saving the last window as before.
-    if !labels.is_empty() {
-        let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
-        let auth_key = state.auth_key.lock().clone();
-        if let Some(rows) = crate::client::backend_get_client_window_ids(&web_endpoint, &auth_key) {
-            super::window_count_log::note_quit(rows.len(), labels.len());
-        }
-        crate::client::backend_save_session_snapshot(&web_endpoint, &auth_key, true, open_window_ids(state).as_deref());
-    }
 
     // 3. Cascade-close the warm pool and re-run the Stage-2 gate. Posted:
     //    that part IS UI-thread-only. Its own `BeginDrain` is idempotent
@@ -257,6 +262,8 @@ pub fn close_window_by_label(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "missing label".to_string())?
         .to_string();
+    // Decided: a floating pane's `WM_CLOSE` below is not asked about.
+    super::close_ask::approve(&label);
 
     // task #29 round 2 (Client.windowids leak): a `window-*` label with a
     // registered browser MUST take `CloseWindowTask`, the same routing
@@ -278,8 +285,13 @@ pub fn close_window_by_label(
     // owned-popup DestroyWindow mechanism (see floating_pane.rs, which
     // also documents why routing floaters here would be wrong — the
     // GA_ROOT walk lands on MAIN for them).
-    if should_route_close_through_task(&label, state.get_browser(&label).is_some()) {
+    // As in `close_window`: the launcher hears now, so the window count, a floater's chip and its row go with the
+    // window. `on_before_close` reports it again, seconds later for a floater on macOS and Linux, and the launcher
+    // ignores that one.
+    if reports_close_at_once(&label) {
         crate::launcher_ipc::report_window_closed(label.clone());
+    }
+    if should_route_close_through_task(&label, state.get_browser(&label).is_some()) {
         crate::ui_tasks::post_close_window(state, &label);
         return Ok(serde_json::Value::Null);
     }
@@ -734,6 +746,12 @@ pub(crate) fn capture_hwnd_for_label(state: &Arc<AppState>, label: &str) {
     }
 }
 
+/// Whether a close asked for by label is one the launcher hears of at once: every window, a floater included, but
+/// not a browser pane, which it was never told of.
+pub(crate) fn reports_close_at_once(label: &str) -> bool {
+    !crate::browser_pane::label::is_pane_label(label)
+}
+
 /// Pure routing predicate for `close_window_by_label` (task #29 round 2)
 /// and the OS-close (WM_CLOSE) routing subclass in `client/wndproc.rs`
 /// (task #30). A `window-*` label whose browser is registered must close
@@ -748,7 +766,15 @@ pub(crate) fn should_route_close_through_task(label: &str, has_registered_browse
 
 #[cfg(test)]
 mod close_routing_tests {
-    use super::should_route_close_through_task;
+    use super::{reports_close_at_once, should_route_close_through_task};
+
+    /// A floater closed by label must not stay listed until CEF has finished tearing its browser down.
+    #[test]
+    fn closing_a_floater_or_a_window_by_label_is_reported_at_once() {
+        assert!(reports_close_at_once("floating-abc123"));
+        assert!(reports_close_at_once("window-abc123"));
+        assert!(!reports_close_at_once("browser-pane-abc123"), "a browser pane is not a window");
+    }
 
     #[test]
     fn promoted_pool_window_with_browser_routes_through_task() {

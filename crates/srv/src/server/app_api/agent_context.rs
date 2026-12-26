@@ -219,31 +219,42 @@ pub(crate) async fn handle_fresh_self(
         return refused(&why);
     }
     tracing::info!(block_id = %block_id, provider = %provider, handoff_chars = handoff.len(), "fresh session scheduled");
-    tokio::spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(&state), block_id, handoff_message(&handoff), None));
+    tokio::spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(&state), block_id, handoff_message(&provider, &handoff), None));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends" })).into_response()
+}
+
+/// Where an agent of the harness `provider` finds the conversation it had before: search_history is named only to one whose
+/// conversations it reads.
+fn where_the_earlier_conversation_is(provider: &str) -> &'static str {
+    if crate::backend::history::reads_harness(provider) {
+        "it is in your record (Agents search_history finds it)"
+    } else {
+        "your harness keeps it, and Agents search_history does not read that harness, so it can't tell you what you did there"
+    }
 }
 
 /// The new session's first message from AgentMux: the agent's own handoff and
 /// a pointer to the old session. Nothing else of the conversation comes with it.
-pub(crate) fn handoff_message(handoff: &str) -> String {
+pub(crate) fn handoff_message(provider: &str, handoff: &str) -> String {
+    let earlier = where_the_earlier_conversation_is(provider);
     format!(
         "[AgentMux] This is the fresh session you asked for. Nothing of the previous conversation is in your \
-         context; it is in your record (Agents search_history finds it). Your handoff:\n\n{handoff}"
+         context; {earlier}. Your handoff:\n\n{handoff}"
     )
 }
 
 /// The first message of the fresh session a model change starts (`agent.model.switch` and `Agents update` with
 /// `fresh`): where the agent was moved to, that the earlier conversation is in its record and not in its context, and
 /// what the caller said its next session must know (none: where to look for what it was doing).
-pub(crate) fn switch_message(place: &str, handoff: &str) -> String {
+pub(crate) fn switch_message(harness: &str, place: &str, handoff: &str) -> String {
+    let earlier = where_the_earlier_conversation_is(harness);
     let said = match handoff.trim() {
         "" => "Read your task list (Tasks list) and your last status to see what you were doing, then carry on.",
         h => h,
     };
     format!(
         "[AgentMux] You were moved to {place} and this is a fresh session: nothing of the earlier conversation is in your \
-         context, because a model that did not write a long conversation can read it badly. It is in your record \
-         (Agents search_history finds it).\n\n{said}"
+         context, because a model that did not write a long conversation can read it badly. Where it is: {earlier}.\n\n{said}"
     )
 }
 
@@ -594,10 +605,21 @@ mod tests {
 
     #[test]
     fn the_handoff_is_the_new_sessions_first_message_from_agentmux() {
-        let m = handoff_message("Task #1791: PR 3 open as #5410; next: wait for review.");
+        let m = handoff_message("claude", "Task #1791: PR 3 open as #5410; next: wait for review.");
         assert!(m.starts_with("[AgentMux] This is the fresh session you asked for."));
         assert!(m.contains("search_history"), "it points at the old session");
         assert!(m.ends_with("Task #1791: PR 3 open as #5410; next: wait for review."));
+    }
+
+    #[test]
+    fn a_fresh_session_is_sent_to_search_history_only_when_that_reads_its_harness() {
+        for (harness, finds) in [("claude", true), ("codex", false), ("gemini", false), ("hermes", false)] {
+            for m in [handoff_message(harness, "next: #1"), switch_message(harness, "a model", "next: #1")] {
+                assert_eq!(m.contains("search_history finds it"), finds, "{harness}: {m}");
+                assert_eq!(m.contains("search_history does not read"), !finds, "{harness}: {m}");
+                assert!(m.ends_with("next: #1"), "{m}");
+            }
+        }
     }
 
     #[test]

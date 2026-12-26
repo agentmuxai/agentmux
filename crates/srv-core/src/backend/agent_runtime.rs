@@ -34,7 +34,12 @@ use serde_json::{json, Value};
 use crate::backend::obj::MetaMapType;
 use crate::backend::providers::default_model_for;
 
+mod endpoint;
+pub use endpoint::{endpoint_model, own_server, OwnServer};
+
 mod choice;
+mod container_mode;
+pub use container_mode::turn_flags;
 pub use choice::{flags_pin, is_claude_effort, is_claude_model_name, provider_flags_pin, runtime_choice, RuntimeChoice};
 
 /// `DEFAULT_RUNTIME_CONFIG.permissionMode` in `frontend/app/agent-model/document-state.ts`.
@@ -346,7 +351,7 @@ impl Remembered {
 
 /// `args` without the permission flags (`--permission-mode X`,
 /// `--dangerously-skip-permissions`).
-fn without_permission_flags(args: Vec<String>) -> Vec<String> {
+pub(crate) fn without_permission_flags(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -543,37 +548,17 @@ pub(crate) fn model_takes_effort(model: &str) -> bool {
     !model.to_ascii_lowercase().contains("haiku")
 }
 
-/// The model a Claude Code agent pointed at a custom server (`ANTHROPIC_BASE_URL` in its `cmd:env` that is
-/// not Anthropic's) asks it for: `ANTHROPIC_MODEL`, else the alias (`sonnet`, `opus`, `haiku`) the CLI maps to
-/// that tier's `ANTHROPIC_DEFAULT_*_MODEL`. None where the agent is not on a custom server, or names no model.
-pub fn endpoint_model(meta: &MetaMapType) -> Option<String> {
-    let env = meta.get("cmd:env")?.as_object()?;
-    // Names are read without regard to case, as the launch does (`spawn_env::endpoint`).
-    let all = |name: &str| {
-        let mut spellings: Vec<_> = env.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name)).collect();
-        spellings.sort_by(|a, b| a.0.cmp(b.0));
-        spellings.into_iter().filter_map(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).collect::<Vec<_>>()
-    };
-    let get = |name: &str| all(name).into_iter().next();
-    all("ANTHROPIC_BASE_URL").into_iter().find(|u| !crate::backend::agent_env::is_anthropic_url(u))?;
-    get("ANTHROPIC_MODEL").map(str::to_string).or_else(|| {
-        [("ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"), ("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"), ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku")]
-            .into_iter()
-            .find(|(name, _)| get(name).is_some())
-            .map(|(_, alias)| alias.to_string())
-    })
-}
-
 /// Claude model names: the aliases and concrete ids. A pane carried over from
 /// before per-provider models can have one stored for a Codex agent; it must
 /// never reach Codex, which rejects it (frontend `buildRuntimeArgs.ts` guards the
 /// same way).
-fn is_claude_model(m: &str) -> bool {
+pub fn is_claude_model(m: &str) -> bool {
     matches!(m, "opus" | "sonnet" | "haiku") || m.starts_with("claude-")
 }
 
-/// A one-shot pane's (a container agent's) `cmd:args` with the `--model` and `--effort` the pane's runtime picker has
-/// since moved past taken out, so that `with_runtime_flags` lays the runtime's own over them. The picker records a
+/// A one-shot pane's (a container agent's) `cmd:args` brought up to what the pane's runtime picker has since chosen:
+/// its permission mode (`container_mode`), and the `--model` and `--effort` it has moved past taken out, so that
+/// `with_runtime_flags` lays the runtime's own over them. The picker records a
 /// container agent's choice in `agent:runtime` only (each turn reads `cmd:args` again, and no process restarts), but
 /// `with_runtime_flags` never overrides a flag already there, so a `--model` stored at launch kept the turns on the
 /// old model while the pane said the new one. The definition's own flags are the operator's choice and stay
@@ -592,7 +577,7 @@ pub fn runtime_over_stale_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<St
     if chose("effort") && !pins_effort {
         args = without_flags(args, &["--effort"]);
     }
-    args
+    container_mode::with_chosen_mode(meta, args)
 }
 
 /// `args` as stored in `cmd:args`, plus any runtime flag it lacks, taken from
@@ -605,7 +590,7 @@ pub fn runtime_over_stale_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<St
 pub fn with_runtime_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
     let raw_provider = crate::backend::obj::meta_get_string(meta, "agentProvider", "");
     let listed = account_listed_models(crate::backend::providers::resolve_provider_alias(&raw_provider));
-    let args = with_runtime_flags_listed(meta, args, &listed);
+    let args = with_runtime_flags_listed(meta, super::codex_turn_sandbox::with_picked_sandbox(meta, args), &listed);
     crate::backend::turn_gate_rows::with_hook_flag(meta, crate::backend::agent_mcp_flag::with_mcp_config_flag(meta, args))
 }
 
@@ -1250,7 +1235,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let project_str = project.path().to_string_lossy().into_owned();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let path = crate::backend::mcp_config_file::relocated_path(&project_str).unwrap();
+            let path = crate::backend::mcp_config_file::relocated_path(&project_str, "").unwrap();
             crate::backend::mcp_config_file::write_relocated(&path, r#"{"mcpServers":{"agentmux":{}}}"#).unwrap();
             let mut meta = meta_with("claude", None);
             meta.insert("cmd:cwd".to_string(), json!(project_str));

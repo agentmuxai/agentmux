@@ -55,14 +55,19 @@ function isSendKey(e: KeyboardEvent): boolean {
     return e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
 }
 
+/** A repository's channel, the one System conversation with a box, takes words only: srv refuses a file there. */
+function takesFiles(c: ChatConversation): boolean {
+    return c.kind !== "system";
+}
+
 /** Hands pasted or dropped files to whatever fills the files slot; true when it took them. */
-function offerFiles(conversation: string, files: FileList | null | undefined): boolean {
-    const list = files ? Array.from(files) : [];
-    return list.length > 0 && (chatSlots().onFiles?.(conversation, list) ?? false);
+function offerFiles(conversation: ChatConversation, files: FileList | null | undefined): boolean {
+    const list = files && takesFiles(conversation) ? Array.from(files) : [];
+    return list.length > 0 && (chatSlots().onFiles?.(conversation.id, list) ?? false);
 }
 
 /** The paste and drop handlers that hand files to the files slot, for the conversation shown now. */
-function fileHandlers(conversation: () => string) {
+function fileHandlers(conversation: () => ChatConversation) {
     return {
         onPaste: (e: ClipboardEvent) => {
             if (offerFiles(conversation(), e.clipboardData?.files)) e.preventDefault();
@@ -71,7 +76,7 @@ function fileHandlers(conversation: () => string) {
             if (offerFiles(conversation(), e.dataTransfer?.files)) e.preventDefault();
         },
         onDragOver: (e: DragEvent) => {
-            if (chatSlots().onFiles && e.dataTransfer?.types.includes("Files")) e.preventDefault();
+            if (takesFiles(conversation()) && chatSlots().onFiles && e.dataTransfer?.types.includes("Files")) e.preventDefault();
         },
     };
 }
@@ -228,7 +233,7 @@ function ComposerInput(props: {
             onClick={(e) => caretMoved(e.currentTarget)}
             onBlur={() => props.mentions.close()}
             onKeyDown={props.onKeyDown}
-            {...fileHandlers(() => props.conversation.id)}
+            {...fileHandlers(() => props.conversation)}
         />
     );
 }
@@ -281,7 +286,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             <Show when={composeTarget(props.conversation.id)}>
                 {(target) => <ComposeBanner target={target()} onCancel={() => clearCompose(props.conversation.id)} />}
             </Show>
-            {chatSlots().attachmentTray?.(props.conversation.id)}
+            {takesFiles(props.conversation) && chatSlots().attachmentTray?.(props.conversation.id)}
             <MentionList completion={mentions} />
             <div class="chat-composer-row">
                 <ComposerInput
@@ -292,7 +297,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     onEdit={edit}
                     onKeyDown={onKeyDown}
                 />
-                {chatSlots().composerExtras?.(props.conversation.id)}
+                {takesFiles(props.conversation) && chatSlots().composerExtras?.(props.conversation.id)}
                 <Button tone="accent" icon={editing() ? "check" : "paper-plane"} disabled={nothingToSend() || busy()} onClick={() => send()}>
                     {editing() ? t("chat.actions.save") : t("chat.composer.send")}
                 </Button>

@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::{json, Value};
 
+use crate::agents::tool_limit;
 use crate::drone::executor::schedule::{self, Issue, Plan};
 use crate::drone::kinds::{self, Kind, Param, Ty};
 use crate::drone::payload_schema::PayloadField;
@@ -260,6 +261,9 @@ fn node_params(
             near.map(|n| format!("did you mean `{n}`?")),
         ));
     }
+    if kind.kind == BlockKind::Agent {
+        report.warnings.extend(compound_commands(id, data));
+    }
     secrets(node, report);
     references(node, ids, variables, report);
     if kind.kind == BlockKind::Drone {
@@ -305,6 +309,29 @@ fn presence_needs_a_filter(id: &str, kind: &Kind, data: &serde_json::Map<String,
             Some("set data.repo, data.path or data.branch".to_string()),
         )
     })
+}
+
+/// The entries of an Agent node's `allow_commands` that the CLI reads as more than one command: a rule for the whole
+/// line does not allow it. A warning, since a line made only of read-only commands runs without one.
+fn compound_commands(id: &str, data: &serde_json::Map<String, Value>) -> Vec<Problem> {
+    let lines: Vec<&str> = match data.get("allow_commands") {
+        Some(Value::String(line)) => vec![line],
+        Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    lines
+        .into_iter()
+        .filter(|line| tool_limit::is_compound(line.trim()))
+        .map(|line| {
+            Problem::new(
+                id,
+                Some("allow_commands"),
+                "compound_command",
+                format!("`allow_commands` entry {line:?} is more than one command to the CLI, which asks about each part, so the agent may be refused it"),
+                Some("list each command as its own entry, or put them in a script and list that".to_string()),
+            )
+        })
+        .collect()
 }
 
 fn missing(id: &str, kind: &Kind, param: &Param) -> Problem {
@@ -555,6 +582,9 @@ fn effects(graph: &DroneGraph) -> Vec<Value> {
                 } else {
                     ("reads_outside", call)
                 }
+            }
+            BlockKind::Run if crate::drone::executor::blocks::run_host::is_host(node) => {
+                ("writes_outside", format!("runs on this computer: {}", node.data.get("command").cloned().unwrap_or(Value::Null)))
             }
             BlockKind::Run => ("writes_outside", format!("runs {}", node.data.get("command").and_then(Value::as_array).and_then(|c| c.first()).and_then(Value::as_str).unwrap_or("a command"))),
             BlockKind::Drone => ("writes_outside", format!("calls the drone {}", text("drone"))),

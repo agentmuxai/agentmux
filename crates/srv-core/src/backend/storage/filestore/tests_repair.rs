@@ -384,3 +384,36 @@ fn a_verified_original_is_kept_when_the_rebuilt_store_cannot_be_flushed() {
     assert_eq!(std::fs::read(&kept).unwrap(), vec![0xABu8; 70_000]);
     assert!(super::erase::seen::take().is_empty(), "nothing was overwritten");
 }
+
+#[test]
+fn the_regular_check_asks_for_a_repair_but_not_again_within_a_week_of_one_that_was_given_up() {
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    assert!(repair::request_by_check(&path, 1).unwrap() && repair::requested(&path), "asked for");
+    repair::cancel(&path).unwrap();
+
+    let gave_up = repair::Last { at_ms: DAY, error: Some("no".into()), ..Default::default() };
+    std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(&gave_up).unwrap()).unwrap();
+    assert!(!repair::request_by_check(&path, 7 * DAY).unwrap() && !repair::requested(&path), "six days after it");
+    assert!(repair::request_by_check(&path, 8 * DAY).unwrap() && repair::requested(&path), "a week after it");
+}
+
+#[test]
+fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    let last = |l: &repair::Last| std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(l).unwrap()).unwrap();
+    assert!(!repair::unfinished(&path, Some(true)));
+    assert!(repair::unfinished(&path, None), "not known before this process's first check has ended");
+    assert!(repair::unfinished(&path, Some(false)), "this process's check found a problem");
+    repair::request(&path, "read", None, 1).unwrap();
+    assert!(repair::unfinished(&path, Some(true)), "a repair is asked for, whatever the check says");
+    repair::cancel(&path).unwrap();
+    last(&repair::Last { restore_pending: true, ..Default::default() });
+    assert!(repair::unfinished(&path, Some(true)), "conversations are still to be put back");
+    last(&repair::Last { error: Some("no".into()), ..Default::default() });
+    assert!(!repair::unfinished(&path, Some(true)), "given up, and a check that passed since then settles it");
+    last(&repair::Last::default());
+    assert!(!repair::unfinished(&path, Some(true)), "repaired");
+}

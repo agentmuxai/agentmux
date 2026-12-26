@@ -14,9 +14,9 @@ use bollard::models::{Mount, MountTypeEnum};
 use futures_util::StreamExt as _;
 
 use super::{
-    normalize_host_path, ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE, CONTAINER_CLAUDE_DIR,
-    CONTAINER_WORKSPACE_DIR,
+    normalize_host_path, ContainerManager, ContainerMountSpec, CONTAINER_CLAUDE_DIR, CONTAINER_WORKSPACE_DIR,
 };
+use super::own_login::CONTAINER_LOGIN_DIR;
 
 /// Where Claude in the container reads and writes the agent's Personal Memory: the folder
 /// it names for its working directory, [`CONTAINER_WORKSPACE_DIR`], under its config dir.
@@ -76,7 +76,7 @@ pub fn on_a_gateway_route(env_vars: &std::collections::HashMap<String, String>) 
 }
 
 impl ContainerMountSpec {
-    /// The host side of every folder this spec binds into the container, besides the container's own copy of the login.
+    /// The host side of every folder this spec binds into the container, besides the container's own login.
     pub fn bound_host_dirs(&self) -> Vec<String> {
         [
             &self.workspace_host_dir,
@@ -93,11 +93,11 @@ impl ContainerMountSpec {
     }
 
     /// What an agent started with `env_vars` in `working_dir` gets mounted: its bound
-    /// account's credentials, its workspace, and, for an agent with a Claude config dir,
+    /// account's container login, its workspace, and, for an agent with a Claude config dir,
     /// its Personal Memory. A `~/...` working dir (what `agent.open` records for an agent with
     /// none of its own) is expanded here, against the AgentMux home an isolated instance
     /// overrides: Docker takes only an absolute bind source.
-    pub fn for_agent(env_vars: &std::collections::HashMap<String, String>, working_dir: &str) -> Self {
+    pub fn for_agent(env_vars: &std::collections::HashMap<String, String>, working_dir: &str, agent: &str) -> Self {
         let working_dir = crate::backend::base::expand_home_dir_safe(working_dir).to_string_lossy().into_owned();
         let working_dir = working_dir.as_str();
         let config_dir = env_vars.get("CLAUDE_CONFIG_DIR").map(String::as_str).filter(|d| !d.is_empty());
@@ -108,14 +108,12 @@ impl ContainerMountSpec {
         let own_server = env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| on_own_server(url));
         let claude_volume_key = config_dir.filter(|_| own_server).and_then(server_key_of);
         Self {
-            // Never the account's own file: the start of the container gives it a copy of its own (`keychain_credentials`).
-            claude_config_host_dir: None,
-            staged_login_config_dir: login_dir
-                .filter(|dir| cfg!(target_os = "macos") || super::credentials_dir_if_file_backed(dir).is_some())
-                .map(str::to_string),
+            // Never the account's own file on the host: the container signs in on its own, one login per account on this computer
+            // (`own_login`).
+            claude_config_host_dir: login_dir.and_then(super::own_login::login_dir_for),
             workspace_host_dir: Some(working_dir.to_string()).filter(|d| !d.is_empty()),
             memory_host_dir: config_dir.and_then(|dir| personal_memory_host_dir(Some(dir), working_dir)),
-            mcp_config_host_dir: crate::backend::mcp_config_file::relocated_path(working_dir)
+            mcp_config_host_dir: crate::backend::mcp_config_file::relocated_path(working_dir, agent)
                 .filter(|path| path.is_file())
                 .and_then(|path| path.parent().map(|dir| dir.to_string_lossy().into_owned())),
             github_hooks_host_dir: crate::identity::github_tokens::container_git_hooks().map(|d| d.to_string_lossy().into_owned()),
@@ -198,49 +196,20 @@ pub fn claude_volume_name_for(container_name: &str, server: Option<&str>) -> Str
 
 /// The mounts that make up the agent's home dir inside the container.
 ///
-/// The per-agent named volume stays mounted at [`CONTAINER_CLAUDE_DIR`] exactly
-/// as before, and a bound account contributes ONE extra mount: this container's own
-/// copy of its `.credentials.json`, bind-mounted as a single file on top of that volume.
+/// The per-agent named volume stays mounted at [`CONTAINER_CLAUDE_DIR`] exactly as before, and a bound account contributes ONE
+/// extra mount: the account's container login folder (`own_login`), bind-mounted at [`CONTAINER_LOGIN_DIR`], which the CLI is
+/// pointed at with `CLAUDE_SECURESTORAGE_CONFIG_DIR`. It holds the login and the refresh lock, so every container of the
+/// account shares both. It is a folder, not the credentials file alone, because the lock is a folder beside the file and the
+/// CLI may replace the file by renaming it, which a single-file bind does not follow.
 ///
-/// Binding the account's whole config dir over `…/.claude` would be the more
-/// obvious shape, and it does NOT work — both failures verified live on
-/// 2026-09-02 against `ghcr.io/agentmuxai/agent-claude:latest`:
+/// Binding the account's whole config dir over `…/.claude` would be the more obvious shape, and it does NOT work: that dir's
+/// `projects` entry is a symlink into the shared identities tree, which does not resolve in-container, and a nested volume
+/// cannot shadow a symlink inside a bind mount (both verified live on 2026-09-02). The login folder is outside `~/.claude`,
+/// so the volume keeps projects and sessions writable by uid 1000.
 ///
-///  1. That dir's `projects` entry is a symlink into the shared identities tree,
-///     which does not resolve in-container (`ls` → "No such file or directory").
-///  2. Shadowing it with a nested volume at `…/.claude/projects` SILENTLY does
-///     not mount — Docker will not mount over a path that is a symlink inside a
-///     bind mount. `mount` shows only the parent 9p bind, and the CLI is left
-///     writing session state through the broken link. Chowning does not help;
-///     there is nothing there to chown.
-///
-/// Keeping the volume and binding just the credential file avoids both, and
-/// preserves the existing ownership story: the volume is initialised from the
-/// image, so `projects`/`sessions` stay writable by uid 1000. Verified end to
-/// end — a container agent using this shape completed a real turn against the
-/// bound account (`"result":"AUTH_OK"`, `is_error: false`).
-///
-/// Known limitation — HOST UID PARITY. A bind preserves the host file's owner
-/// and mode (`.credentials.json` is typically 0600), while the image always
-/// execs as `agent`, uid 1000. On a host whose AgentMux user is not uid 1000,
-/// the container cannot read the token and authentication stays broken there.
-///
-/// That is deliberately NOT worked around here. It is the container design's
-/// pre-existing, documented assumption — "`agent` non-root user (UID 1000) …
-/// Host filesystem UID parity" (SPEC_CONTAINER_PANE_SUPPORT_2026_06_11.md §
-/// "What claw's containers provide"; the Dockerfile renames node:22-slim's
-/// uid-1000 user for exactly this) — and the `/workspace` bind below has the
-/// identical problem: at uid != 1000 the agent cannot write its own workspace
-/// either. Special-casing credentials would fix one symptom of that assumption
-/// and leave the other, while adding a second provisioning path to maintain.
-/// The real fix is to exec as the host uid/gid, which is an architectural change
-/// affecting every mount, and belongs in its own PR.
-///
-/// Known limitation: a single-file bind follows the inode. If the CLI ever
-/// replaces `.credentials.json` by atomic rename rather than writing in place, a
-/// refreshed token would land on the host but not be seen by the running
-/// container until it is recreated. Reads — the case that was totally broken —
-/// are unaffected.
+/// Known limitation: HOST UID PARITY. A bind preserves the host folder's owner and mode, while the image execs as `agent`,
+/// uid 1000. On a host whose AgentMux user is not uid 1000, the container cannot write its login. That is the container
+/// design's documented assumption (`/workspace` has the same problem), not worked around here.
 pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec) -> Vec<Mount> {
     let mut mounts = vec![Mount {
         target: Some(CONTAINER_CLAUDE_DIR.to_string()),
@@ -253,12 +222,11 @@ pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec)
     if let Some(host_dir) = spec.claude_config_host_dir.as_deref().filter(|d| !d.is_empty()) {
         let host_dir = normalize_host_path(host_dir);
         mounts.push(Mount {
-            target: Some(format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}")),
-            source: Some(format!("{}/{CLAUDE_CREDENTIALS_FILE}", host_dir.trim_end_matches('/'))),
+            target: Some(CONTAINER_LOGIN_DIR.to_string()),
+            source: Some(host_dir.trim_end_matches('/').to_string()),
             typ: Some(MountTypeEnum::BIND),
-            // Writable: the CLI refreshes its own token. The source is this container's own copy of the account's
-            // login, never the account's file, and a refresh in it is taken back by the account and the other
-            // containers' copies (`keychain_credentials::write_back`).
+            // Writable: the CLI signs in and refreshes its own token in it. The source is the account's container login
+            // (`own_login`), shared by the account's containers and never the host's file; AgentMux does not read or sync it.
             read_only: Some(false),
             ..Default::default()
         });
@@ -310,12 +278,17 @@ pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec)
     mounts
 }
 
+/// Where containers made before they signed in on their own had the host's login file bound. Nothing is mounted there
+/// now; it stays in the drift check, so a container that still has it is recreated without it, whatever it runs on.
+pub(super) const RETIRED_CREDENTIALS_TARGET: &str = "/home/agent/.claude/.credentials.json";
+
 /// Every mount target the container manager owns. Anything NOT in here (the caller's `agent:container_volumes`) is
 /// the user's business and is never a reason to rebuild their container.
-pub(super) fn owned_mount_targets() -> [String; 7] {
+pub(super) fn owned_mount_targets() -> [String; 8] {
     [
+        RETIRED_CREDENTIALS_TARGET.to_string(),
         CONTAINER_CLAUDE_DIR.to_string(),
-        format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}"),
+        CONTAINER_LOGIN_DIR.to_string(),
         CONTAINER_WORKSPACE_DIR.to_string(),
         crate::backend::container::CONTAINER_MCP_CONFIG_DIR.to_string(),
         crate::identity::github_tokens::CONTAINER_HOOKS_DIR.to_string(),
@@ -324,11 +297,14 @@ pub(super) fn owned_mount_targets() -> [String; 7] {
     ]
 }
 
-/// Whether the drift check looks at `target`: the AWS mounts count only where the host sets them, so a host that
-/// shares no AWS never has its containers rebuilt for it.
+/// Whether the drift check looks at `target`: the git hooks and the AWS mounts count only where the host asks for
+/// them, so a container that has one is not rebuilt, losing what was installed in it, once the host no longer does
+/// (and a host that shares no AWS never rebuilds for it). One that lacks a mount the host asks for is rebuilt: that
+/// is the only way the push scan gets into it.
 pub(super) fn is_checked(spec: &ContainerMountSpec, target: &str) -> bool {
     use crate::identity::aws_broker::{container::CONTAINER_AWS_DIR, tools::CONTAINER_TOOLS_DIR};
     match target {
+        crate::identity::github_tokens::CONTAINER_HOOKS_DIR => spec.github_hooks_host_dir.is_some(),
         CONTAINER_AWS_DIR => spec.aws_config_host_dir.is_some(),
         CONTAINER_TOOLS_DIR => spec.aws_tools_host_dir.is_some(),
         _ => true,
@@ -341,6 +317,7 @@ mod itest;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::container::CLAUDE_CREDENTIALS_FILE;
     use std::collections::HashMap;
 
     fn bind_at<'a>(mounts: &'a [Mount], target: &str) -> Option<&'a Mount> {
@@ -365,6 +342,26 @@ mod tests {
         assert!(bind_at(&agent_home_mounts("agentmux-abc", &without), crate::backend::container::CONTAINER_MCP_CONFIG_DIR).is_none());
     }
 
+    /// A container of no agent is given a folder of its own, never one that holds another agent's config.
+    #[test]
+    fn a_container_of_no_agent_is_not_given_another_agents_config() {
+        use crate::backend::mcp_config_file::{relocated_path, with_data_home};
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        with_data_home(data.path(), || {
+            let dir = project.path().to_string_lossy().into_owned();
+            let own = relocated_path(&dir, "").expect("a project's config");
+            let others = relocated_path(&dir, "agent-a").expect("a project's config");
+            for path in [&own, &others] {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "{}").unwrap();
+            }
+            let spec = ContainerMountSpec::for_agent(&HashMap::new(), &dir, "");
+            let mounted = std::path::PathBuf::from(spec.mcp_config_host_dir.expect("its own config folder"));
+            assert_eq!(Some(mounted.as_path()), own.parent());
+            assert!(!others.starts_with(&mounted), "{mounted:?} holds {others:?}");
+        });
+    }
+
     #[test]
     fn the_git_hooks_are_a_read_only_bind_and_only_when_there_are_some() {
         let with = ContainerMountSpec { github_hooks_host_dir: Some("/host/github-hooks".into()), ..Default::default() };
@@ -379,17 +376,21 @@ mod tests {
     }
 
     #[test]
-    fn an_account_with_a_login_is_given_a_copy_of_it_and_never_its_own_file() {
+    fn a_bound_account_mounts_its_own_container_login_and_never_the_hosts_file() {
+        let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let account = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
         let env = |dir: &std::path::Path| HashMap::from([("CLAUDE_CONFIG_DIR".to_string(), dir.to_string_lossy().into_owned())]);
-        let without = ContainerMountSpec::for_agent(&env(account.path()), "");
-        assert_eq!(without.claude_config_host_dir, None);
-        assert_eq!(without.staged_login_config_dir.is_some(), cfg!(target_os = "macos"), "only macOS keeps a login outside a file");
+        // The same whether or not the host account holds a file: the host's login plays no part.
+        let without = ContainerMountSpec::for_agent(&env(account.path()), "", "").claude_config_host_dir.expect("a bound account has a container login");
         std::fs::write(account.path().join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
-        let with = ContainerMountSpec::for_agent(&env(account.path()), "");
-        assert_eq!(with.claude_config_host_dir, None, "the container's own copy is made at its start, so the spec names no file");
-        assert_eq!(with.staged_login_config_dir.as_deref(), Some(account.path().to_str().unwrap()), "the account whose login is copied");
-        assert_eq!(ContainerMountSpec::for_agent(&HashMap::new(), "").staged_login_config_dir, None, "no bound account, nothing to stage");
+        let with = ContainerMountSpec::for_agent(&env(account.path()), "", "").claude_config_host_dir.expect("a bound account has a container login");
+        assert_eq!(with, without);
+        assert!(!std::path::Path::new(&with).starts_with(account.path()), "never the account's own folder");
+        assert!(std::path::Path::new(&with).starts_with(super::super::own_login::logins_home().unwrap().join(super::super::own_login::LOGIN_ROOT)));
+        // Another account, another login; no bound account, none.
+        assert_ne!(ContainerMountSpec::for_agent(&env(other.path()), "", "").claude_config_host_dir, Some(with));
+        assert_eq!(ContainerMountSpec::for_agent(&HashMap::new(), "", "").claude_config_host_dir, None);
     }
 
     #[test]
@@ -400,21 +401,20 @@ mod tests {
         std::fs::write(default_dir.path().join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
         let work = tempfile::tempdir().unwrap();
         let mut env = HashMap::from([("CLAUDE_CONFIG_DIR".to_string(), default_dir.path().to_string_lossy().into_owned())]);
-        let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
-        assert!(plan.staged_login_config_dir.is_some(), "a plan account's login is copied for the container");
+        let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
+        assert!(plan.claude_config_host_dir.is_some(), "a plan account has a login of its own in the container");
         let key_token = token::renew_for_account("km-slug", "km-def", KEY_ROUTE_ID, "km-acct", None);
         env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), key_token);
         env.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}{KEY_ROUTE_ID}"));
-        let key = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
+        let key = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
         assert_eq!(key.claude_config_host_dir, None, "no credentials file is given to a key agent's container");
-        assert_eq!(key.staged_login_config_dir, None, "and no login is copied for it");
         assert_eq!(key.memory_host_dir, plan.memory_host_dir, "its Personal Memory folder is shared as before");
         assert!(key.memory_host_dir.is_some());
         // A model route does not make an agent a key agent.
         let mut model = env.clone();
         model.insert("ANTHROPIC_AUTH_TOKEN".to_string(), token::token_for("km-model-slug", "km-model-def", "openrouter"));
         model.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}openrouter"));
-        assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap()).staged_login_config_dir.is_some());
+        assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap(), "").claude_config_host_dir.is_some());
         token::revoke("km-model-def", "openrouter");
         token::revoke("km-def", KEY_ROUTE_ID);
     }
@@ -433,10 +433,10 @@ mod tests {
         let (a, b) = (root.path().join("claude-endpoint").join("lolly-0a1b2c3d"), root.path().join("claude-endpoint").join("lolly-ffeeddcc"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::write(a.join(CLAUDE_CREDENTIALS_FILE), "{}").unwrap();
-        let plan = ContainerMountSpec::for_agent(&env_for(a.to_str().unwrap()), work.path().to_str().unwrap());
-        assert_eq!((plan.claude_config_host_dir.as_deref(), plan.staged_login_config_dir.as_deref()), (None, None), "the person's login is not copied or mounted");
+        let plan = ContainerMountSpec::for_agent(&env_for(a.to_str().unwrap()), work.path().to_str().unwrap(), "");
+        assert_eq!(plan.claude_config_host_dir, None, "the person's login is not mounted");
         assert_eq!(plan.claude_volume_key.as_deref(), Some("0a1b2c3d"));
-        let other = ContainerMountSpec::for_agent(&env_for(b.to_str().unwrap()), work.path().to_str().unwrap());
+        let other = ContainerMountSpec::for_agent(&env_for(b.to_str().unwrap()), work.path().to_str().unwrap(), "");
         let volume = |spec: &ContainerMountSpec| agent_home_mounts("agentmux-x", spec).into_iter().find(|m| m.target.as_deref() == Some(CONTAINER_CLAUDE_DIR)).and_then(|m| m.source);
         assert_eq!(volume(&plan).as_deref(), Some("agentmux-claude-agentmux-x-0a1b2c3d"));
         assert_ne!(volume(&plan), volume(&other), "another server, another volume: its conversations are not resumed there");
@@ -444,7 +444,7 @@ mod tests {
         // An agent that is not on its own server keeps the container's volume.
         let mut plain = env_for(a.to_str().unwrap());
         plain.insert("ANTHROPIC_BASE_URL".to_string(), format!("http://127.0.0.1:1{PATH_PREFIX}openrouter"));
-        assert_eq!(ContainerMountSpec::for_agent(&plain, work.path().to_str().unwrap()).claude_volume_key, None);
+        assert_eq!(ContainerMountSpec::for_agent(&plain, work.path().to_str().unwrap(), "").claude_volume_key, None);
         assert_eq!(volume(&ContainerMountSpec::default()).as_deref(), Some("agentmux-claude-agentmux-x"));
     }
 
@@ -484,9 +484,8 @@ mod tests {
             if let Some(t) = token {
                 env.insert("ANTHROPIC_AUTH_TOKEN".to_string(), t);
             }
-            let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap());
+            let plan = ContainerMountSpec::for_agent(&env, work.path().to_str().unwrap(), "");
             assert_eq!(plan.claude_config_host_dir, None, "the person's own sign-in is never mounted for a key agent");
-            assert_eq!(plan.staged_login_config_dir, None);
         }
     }
 
@@ -549,9 +548,9 @@ mod tests {
         let fake = tempfile::tempdir().unwrap();
         let prior = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", fake.path());
-        let isolated = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria");
+        let isolated = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria", "");
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
-        let normal = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria");
+        let normal = ContainerMountSpec::for_agent(&HashMap::new(), "~/.agentmux/agents/aria", "");
         if let Some(p) = prior {
             std::env::set_var("AGENTMUX_HOME_OVERRIDE", p);
         }
@@ -562,7 +561,7 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_claude_config_dir_gets_no_memory_mount() {
-        let spec = ContainerMountSpec::for_agent(&HashMap::new(), "/some/work");
+        let spec = ContainerMountSpec::for_agent(&HashMap::new(), "/some/work", "");
         assert_eq!(spec.memory_host_dir, None);
         assert_eq!(spec.workspace_host_dir.as_deref(), Some("/some/work"));
     }

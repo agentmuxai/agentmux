@@ -66,7 +66,7 @@
         },
         {
           "choices": [],
-          "description": "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.",
+          "description": "true, or a list of commands the agent may run, one per entry: a line joined with && or a pipe is checked part by part. Any value here makes the node write outside AgentMux for the Rule of Two.",
           "fixed": false,
           "name": "allow_commands",
           "required": false,
@@ -181,7 +181,7 @@
         },
         {
           "choices": [],
-          "description": "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused.",
+          "description": "A task number (12 or #12) or work_id of a task this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused.",
           "fixed": false,
           "name": "note_task",
           "required": false,
@@ -225,6 +225,7 @@
     },
     {
       "defaults": {
+        "after": "",
         "agent": "",
         "holder": "",
         "job": "",
@@ -328,11 +329,19 @@
         },
         {
           "choices": [],
-          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
+          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
           "fixed": false,
           "name": "idle_days",
           "required": false,
           "title": "Idle days"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.",
+          "fixed": false,
+          "name": "after",
+          "required": false,
+          "title": "After"
         },
         {
           "choices": [],
@@ -497,7 +506,7 @@
         },
         {
           "choices": [],
-          "description": "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.",
+          "description": "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.",
           "fixed": false,
           "name": "retry",
           "required": false,
@@ -720,7 +729,7 @@
             "container",
             "host"
           ],
-          "description": "container (the default). host needs a named allowance this build does not give yet.",
+          "description": "container (the default). host runs on this computer: the command by its full path, a cwd, nothing filled in, and the person lets it run first.",
           "fixed": false,
           "name": "where",
           "required": false,

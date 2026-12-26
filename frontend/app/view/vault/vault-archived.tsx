@@ -74,6 +74,7 @@ function ArchivedRow(props: { entry: ArchivedEntry }): JSX.Element {
                 }
             >
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.entries.deleteTitle", { label: e().label })}
                     confirmLabel={t("vault.entries.delete")}
                     cancelLabel={t("vault.archived.keep")}

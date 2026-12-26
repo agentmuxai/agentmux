@@ -631,64 +631,6 @@ impl AgentMuxHandler {
         //   so emit_event_to_window doesn't race the listener install.
         if label == "main" {
             crate::commands::startup_pools::defer_startup_pools(&self.state);
-
-            // SPEC_PILLAR1_STEP4 Phase 2 fix — "main" registering here is
-            // our proof CEF's UI-thread message loop is actually pumping
-            // posted tasks (see `ui_thread_gate`'s doc comment for why this
-            // matters: `post_task(ThreadId::UI, ...)` silently drops tasks
-            // posted before this point). Flip `ready` and take `stashed`
-            // under the SAME lock acquisition the launcher-ipc reader task
-            // uses to check-then-stash — this is what closes the TOCTOU
-            // reagent's review caught in the first version of this fix.
-            //
-            // SPEC_PILLAR1_STEP4 Phase 3 — this is also the decision point
-            // for fast-vs-slow path: if no fast-path snapshot has arrived by
-            // the time "main" registers (no launcher connected, or the
-            // launcher's own snapshot response hasn't landed yet), the slow
-            // path should run — but not from here. `reproject_from_srv`
-            // needs "main"'s own confirmed srv `window_id`, which isn't
-            // known yet at this point (native browser creation happens well
-            // before the frontend loads and calls `register_backend_window`
-            // — see `pending_slow_path`'s doc comment for why an earlier
-            // version's `windowids[0]` positional guess was wrong). So this
-            // only sets `pending_slow_path`; `register_backend_window`
-            // (`commands/window/meta.rs`) is what actually triggers it, once
-            // it has that id in hand.
-            //
-            // A stash existing is NOT the same as the fast path having
-            // anything useful: `Event::Snapshot` always stashes SOMETHING
-            // when it arrives before `ready` (even an empty list, or a list
-            // containing only a stale `"main"` entry — the launcher-ipc arm
-            // doesn't pre-filter). `has_extra` is what actually distinguishes
-            // "fast path found real data" from "otherwise" per the spec's
-            // §2.1 step 3-4 — checked live: a fresh launcher (full
-            // process-tree kill) sends a real, non-stale `Event::Snapshot`
-            // with `window_count=0`, which a naive `stashed.is_some()` check
-            // wrongly treated as "fast path succeeded," permanently
-            // suppressing the slow path.
-            let (action, stashed, stashed_backend_window_ids) = {
-                let mut gate = self.state.ui_thread_gate.lock();
-                let stashed = gate.stashed.take();
-                let stashed_backend_window_ids = gate.stashed_backend_window_ids.take();
-                let has_extra = stashed
-                    .as_ref()
-                    .is_some_and(|windows| windows.iter().any(|w| w.label != "main"));
-                (gate.on_main_ready(has_extra), stashed, stashed_backend_window_ids)
-            };
-            if action == crate::state::MainReadyAction::ReplayFastPath {
-                let windows = stashed.unwrap_or_default();
-                let backend_window_ids = stashed_backend_window_ids.unwrap_or_default();
-                tracing::info!(
-                    target: "reproject",
-                    window_count = windows.len(),
-                    "[reproject] replaying stashed snapshot now that \"main\" has registered"
-                );
-                crate::commands::window::reproject_from_snapshot_and_stage_closures(
-                    &self.state,
-                    &windows,
-                    &backend_window_ids,
-                );
-            }
         } else if label.starts_with("window-pool-") {
             crate::commands::window_pool::register_pool_window(&self.state, &label);
         } else if label.starts_with("floating-pool-") {
@@ -798,6 +740,7 @@ impl AgentMuxHandler {
         target_url: Option<&CefString>,
         target_disposition: WindowOpenDisposition,
         user_gesture: bool,
+        window: super::popup_size::NewWindow<'_>,
     ) -> bool {
         let url = target_url.map(|s| s.to_string()).unwrap_or_default();
         if url.is_empty() {
@@ -882,11 +825,7 @@ impl AgentMuxHandler {
                 match decided {
                     Route::NativeWindow => {
                         if sign_in {
-                            tracing::info!(
-                                target: "oauth-popup",
-                                url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
-                                "[oauth-popup] step 1/4: on_before_popup — trusted-IdP OAuth URL, allowing native CEF child popup (returning false)",
-                            );
+                            window.place_sign_in(browser.as_deref(), opener.as_deref().unwrap_or(""), &url);
                         }
                         // Count the popup about to be created and remember who
                         // opened it; the matching on_after_created on this
@@ -1120,6 +1059,7 @@ impl AgentMuxHandler {
             .as_ref()
             .map(|r| CefString::from(&r.url()).to_string())
             .unwrap_or_default();
+        let method = request.as_ref().map(|r| CefString::from(&r.method()).to_string()).unwrap_or_default();
         if crate::commands::platform::is_disallowed_pane_nav_scheme(&url) {
             tracing::warn!(
                 url = %address_for_log(&self.log_pane_of(browser.as_deref()), &url),
@@ -1187,17 +1127,14 @@ impl AgentMuxHandler {
                         true,
                     );
                     if is_redirect != 0 {
-                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(
-                            &self.state,
-                            &block_id,
-                            url,
-                        );
+                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(&self.state, &block_id, url);
                     } else {
                         crate::browser_pane::callbacks::arm_pane_load_watchdog(
                             &self.state,
                             &block_id,
                             b.clone(),
                             url,
+                            &method,
                         );
                     }
                 }
@@ -1687,14 +1624,14 @@ impl AgentMuxHandler {
         // alive), so Task Manager keeps them grouped until they exit.
         if let Some(window_id) = backend_window_id {
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
+            let stays = self.state.stays_running_after_close();
             // Safe to report here (reagent P1 on PR #1965): we already
             // resolved the window_id, so there's no pending retry left
             // to race against.
             let unregister_lbl = label.clone();
             dlog(&format!("spawning backend_close_window thread for window_id={}", window_id));
             std::thread::spawn(move || {
-                backend_close_window(&web_endpoint, &auth_key, &window_id);
+                backend_close_window(&web_endpoint, &window_id, stays);
                 if let Some(lbl) = unregister_lbl {
                     crate::launcher_ipc::report_backend_window_id_unregistered(lbl);
                 }
@@ -1717,7 +1654,6 @@ impl AgentMuxHandler {
             // docs/specs/SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY_2026_07_04.md.
             let state = self.state.clone();
             let web_endpoint = self.state.backend_endpoints.lock().web_endpoint.clone();
-            let auth_key = self.state.auth_key.lock().clone();
             std::thread::spawn(move || {
                 let sleep_fn = |d: std::time::Duration| std::thread::sleep(d);
                 match retry_backend_window_id_lookup(
@@ -1731,7 +1667,7 @@ impl AgentMuxHandler {
                             "backend_window_id({:?}) resolved on retry — spawning backend_close_window",
                             lbl
                         ));
-                        backend_close_window(&web_endpoint, &auth_key, &window_id);
+                        backend_close_window(&web_endpoint, &window_id, state.stays_running_after_close());
                         // Report the unregister only now (reagent P1 on
                         // PR #1965) — the retry just succeeded using
                         // this mapping, so it's safe to tell the

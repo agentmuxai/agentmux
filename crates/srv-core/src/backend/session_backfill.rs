@@ -133,9 +133,9 @@ pub fn session_is_reachable(config_dir: &str, working_dir: &str, sid: &str) -> b
         .unwrap_or(false)
 }
 
-/// Populate `session_id` for registry records that lack one, from the agent's
-/// largest provider session. Idempotent (skips records that already carry a
-/// non-empty id). Returns the number populated. Best-effort per record — a
+/// Populate `session_id` for registry records that never had one, from the agent's
+/// largest provider session. Idempotent (skips records that already carry an
+/// id, or "" for one cleared on purpose: its old session stays ended). Returns the number populated. Best-effort per record — a
 /// record with no `source_agents_base` or no transcript is skipped, never fatal.
 pub fn backfill_session_ids(reg: &Registry, shared_dir: &Path) -> usize {
     let records = match reg.list_active() {
@@ -148,8 +148,8 @@ pub fn backfill_session_ids(reg: &Registry, shared_dir: &Path) -> usize {
         .join("projects");
     let mut count = 0;
     for mut rec in records {
-        if rec.data.session_id.as_deref().map_or(false, |s| !s.is_empty()) {
-            continue; // already wired
+        if rec.data.session_id.is_some() {
+            continue; // already wired, or cleared on purpose
         }
         let Some(base) = rec.data.source_agents_base.as_deref() else {
             continue;
@@ -277,11 +277,10 @@ mod tests {
     /// `expand_home_dir_safe`) — a literal, un-expanded `~/...` must not be
     /// searched as-is, or recovery silently fails for every config dir that
     /// uses `~`-shorthand. Writes into a uniquely-named folder under the
-    /// REAL home directory (there's no way to test `~` resolution without
-    /// one) and removes it afterward regardless of outcome.
+    /// home these tests have and removes it afterward regardless of outcome.
     #[test]
     fn find_largest_session_for_working_dir_expands_a_tilde_config_dir() {
-        let home = dirs::home_dir().expect("test requires a resolvable home dir");
+        let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
         let rel = format!(".agentmux-test-tilde-expansion-{}", std::process::id());
         let config_dir_abs = home.join(&rel);
         let working_dir = r"C:\Users\test\.agentmux\agents\tilde-test";
@@ -313,7 +312,7 @@ mod tests {
     /// this, recovery silently fails for nearly every default agent.
     #[test]
     fn find_largest_session_for_working_dir_expands_a_tilde_working_dir() {
-        let home = dirs::home_dir().expect("test requires a resolvable home dir");
+        let home = agentmux_common::home::dir().expect("test requires a resolvable home dir");
         let config_rel = format!(".agentmux-test-tilde-workdir-config-{}", std::process::id());
         let config_dir_abs = home.join(&config_rel);
         // Mirrors agent_open.rs's actual default cwd format exactly.
@@ -394,6 +393,23 @@ mod tests {
 
         // Idempotent: a second pass fills nothing.
         assert_eq!(backfill_session_ids(&reg, shared), 0);
+    }
+
+    #[test]
+    fn backfill_leaves_a_session_cleared_on_purpose() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path();
+        let base = r"C:\agents";
+        let slug = project_dir_name(&format!("{base}/ended-0612a"));
+        let dir = shared.join("providers").join("claude").join("projects").join(&slug);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ENDED.jsonl"), vec![b'x'; 500_000]).unwrap();
+
+        let reg = Registry::open(shared.join("registry")).unwrap();
+        reg.upsert(&rec("ended", Some(base), "ended-0612a", Some(""))).unwrap();
+
+        assert_eq!(backfill_session_ids(&reg, shared), 0);
+        assert_eq!(reg.get("ended").unwrap().unwrap().data.session_id.as_deref(), Some(""));
     }
 
     #[test]

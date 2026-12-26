@@ -174,6 +174,19 @@ fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed:
     marked
 }
 
+/// What a turn refused at its gate answers, shown in the pane too. A delivery that may not wait for another spawn's
+/// sign-in renewal is not shown there: its caller holds the message.
+fn refused_turn(deps: &AgentTurnDeps, block_id: &str, gate: &TurnGate) -> String {
+    if let TurnGate::Identity(e @ crate::identity::resolver::SpawnGateError::SignInRenewing) = gate {
+        return e.to_string();
+    }
+    steps::surface_refusal(deps, block_id, &gate.to_string());
+    match gate {
+        TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
+        TurnGate::Identity(e) => e.turn_error(),
+    }
+}
+
 /// [`run_agent_turn`] for a message the pane held while turn `joins_turn`
 /// ran: if that turn is still settling (or only just ended), the message
 /// joins it rather than starting a new one (turn-model spec §4.3, J3).
@@ -205,16 +218,7 @@ pub async fn run_agent_turn_joining(
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
-    let env_vars = match env_result {
-        Ok(env) => env,
-        Err(gate) => {
-            steps::surface_refusal(deps, &block_id, &gate.to_string());
-            return Err(match &gate {
-                TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
-                TurnGate::Identity(e) => format!("identity spawn gate: {e}"),
-            });
-        }
-    };
+    let env_vars = env_result.map_err(|gate| refused_turn(deps, &block_id, &gate))?;
     // Identity M2: the UID this turn's spawn env carries (M1a), kept for the
     // Register-tail below so registration is keyed by identity without a
     // second store read (spec §4.4.1 row 2). `None` when the block has no
@@ -238,7 +242,7 @@ pub async fn run_agent_turn_joining(
     crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
     let message = marked_and_noted(&from, message, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
-    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
+    let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend, unshown: false };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
 
     if let Some(app_server_ctrl) =
@@ -813,13 +817,13 @@ mod tests {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("agentMode", mode), ("cmd:cwd", &ws_str)]));
             assert_eq!(workdir(&e), ws, "{mode}");
-            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str), "{mode}");
+            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""), "{mode}");
         }
         // No agentMode is a host agent, srv's default.
         let mut e = stale();
         super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", &ws_str)]));
         assert_eq!(workdir(&e), ws);
-        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str));
+        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""));
 
         // Exported as the absolute path the process starts in: a relative
         // cwd resolves against srv's own cwd, `~` against the home dir.
@@ -828,10 +832,10 @@ mod tests {
         assert_eq!(workdir(&e), std::env::current_dir().unwrap().join("projects/foo"));
         assert_eq!(
             config(&e),
-            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy()),
+            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy(), ""),
             "a relative cwd gives the same config path on both sides"
         );
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", "~/.agentmux/agents/x-0930a")]));
             assert_eq!(workdir(&e), home.join(".agentmux/agents/x-0930a"));

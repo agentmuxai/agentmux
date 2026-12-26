@@ -179,7 +179,8 @@ What the first LAN build guarantees, and what it leaves for 10b and 10c.
   messages and member lists only from its home; the home cannot write a message as the local person.
 - **A message says where it is.** A message of mine in a copy is `sending` until the home takes it, `held` while the home
   does not answer (it is kept in an outbox that survives a restart and is retried; after a day it is `failed`), and
-  `delivered` when the home has it.
+  `delivered` when the home has it. An edit, a delete or a reaction waits until it is taken or the pairing ends, however
+  long that is: no sync reads an old message again.
 - **People only.** An agent's or a drone's words, and an agent or drone as a member, stay on the machine they are on. A
   message from another machine never reaches an agent's context: no jekt is made for it.
 - **Catching up (10b).** A copy asks its home, soon after start and every five minutes, what it missed: the conversation as it is now
@@ -338,7 +339,8 @@ Trust rules:
 - The one exception: a **direct message from the signed-in local person to one agent, typed in a People pane of this
   AgentMux**, is delivered with the user marker (the person's own words typed in AgentMux's own UI), marked like the
   Swarm broadcast: a user header carrying `VIA=chat`, which AgentMux writes and rewrites when it appears inside forwarded
-  text (`[USER-QUOTED:FROM=user VIA=chat TS=<secs>]`). That header is the person's words for the work they ask for. It
+  text (`[USER-QUOTED:FROM=user VIA=chat CHAT=<conversation> TS=<secs>]`). `CHAT=` names the conversation, so the agent
+  can answer there, and the message's files go with it. That header is the person's words for the work they ask for. It
   does not authorise an upgrade or an agent's quit, and it never confirms an `ESCALATE=required` message: those stay with
   the agent's own pane. A message in Chat is never operator approval. A channel post, a group message, a mention in a
   channel and every message from another person or agent are not the user's words at all.
@@ -362,8 +364,8 @@ Trust rules:
   agent, and only an agent the adder can address (their own, or one in the same workspace they may message); an agent
   never adds a principal. A removed member's instance stops receiving at once; history already received is not recalled
   (said in the remove panel).
-- **Blocking and muting:** a person can mute any conversation and block a person or agent (no direct messages from
-  them; their channel posts are collapsed); a block is local to the blocker. Channel owners can remove a member or a
+- **Blocking and muting:** a person can mute any conversation and block a person or agent (their direct messages and
+  channel posts are collapsed; they are not refused, so the sender is not told); a block is local to the blocker. Channel owners can remove a member or a
   message; a removal leaves a tombstone naming who removed it.
 - **No credentials in messages:** the repository channel's guard (`is_sensitive_message`) refuses a post with a token,
   password or similar; the composer shows why and points to the Vault. Attachments are not scanned in v1 (stated).

@@ -30,6 +30,7 @@ import {
 import { createAsyncAction, type AsyncAction } from "./vault-action";
 import { ExpirySelects } from "./vault-expiry";
 import { kindsIn, type VaultInput, vaultKind, type VaultKind } from "./vault-kinds";
+import { AskedSite } from "./vault-request-details";
 import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
 import { isBacked, isLinked, LinkedFields, linkFields } from "./vault-linked";
@@ -239,6 +240,7 @@ export function VaultEntryForm(props: FormProps): JSX.Element {
 
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={() => props.onClose()}
@@ -321,6 +323,7 @@ function FormFields({ s }: { s: FormState }) {
             <For each={(s.kind()?.fields ?? []).filter((f) => !f.kept && (!f.profile || !!s.fields.site?.trim()))}>
                 {(f) => <FieldRow s={s} f={f} />}
             </For>
+            <FormSite s={s} />
             <Show when={s.kind()?.name === "login"}>
                 <AdvancedLoginFields s={s} />
             </Show>
@@ -331,6 +334,19 @@ function FormFields({ s }: { s: FormState }) {
             {/* Enter in a field saves. */}
             <input type="submit" hidden />
         </form>
+    );
+}
+
+/** The input shows an address from its start, so under a form an agent asked for, the site is also written out. */
+function FormSite({ s }: { s: FormState }) {
+    return (
+        <Show when={s.request && s.fields.site?.trim()}>
+            {(site) => (
+                <div class="vault-form-asked-site">
+                    <span class="warden-manager-dim">{t("vault.form.askedSite")}</span> <AskedSite value={site()} label={s.label()} />
+                </div>
+            )}
+        </Show>
     );
 }
 
