@@ -7,7 +7,7 @@
 //! Until now that was a WARN line per failed append: on one machine a single
 //! agent's zone logged 218,133 of them over thirteen days while nothing told the
 //! user and every line kept being sent to the damaged pages
-//! (docs/analysis/RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md §6). Now
+//! (RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 §6). Now
 //! the first corrupt error on a zone, from an append, a tail read or an index
 //! rebuild:
 //!

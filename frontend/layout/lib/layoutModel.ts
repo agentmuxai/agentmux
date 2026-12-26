@@ -783,7 +783,7 @@ export class LayoutModel {
      * `onContainerResize` runs. `getBoundingRect` returns it instead of calling
      * `getBoundingClientRect()`, which after another window tab's layout writes
      * in the same callback batch forced a full-document layout per tab per
-     * frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §3.2).
+     * frame (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §3.2).
      */
     private observedContainerSize: Dimensions | undefined = undefined;
 

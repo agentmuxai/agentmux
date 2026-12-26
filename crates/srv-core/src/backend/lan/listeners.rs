@@ -14,8 +14,8 @@
 //! That conditional is now gone. Startup binds [`STARTUP_BIND_ADDR`]
 //! (loopback) unconditionally and this module owns every LAN-facing socket, so
 //! the setting takes effect live in both directions. See
-//! `docs/reports/REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06.md` and
-//! `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md`.
+//! `REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06` and
+//! `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06`.
 //!
 //! The fix does **not** require rebinding an active axum server (the reason
 //! the in-code comment gave for deferring). A *specific* non-loopback address
@@ -797,17 +797,16 @@ mod tests {
         assert!(
             conflicts,
             "expected the wildcard bind to conflict with loopback on Linux; \
-             if it no longer does, the platform note in \
-             REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md \
-             is stale"
+             if it no longer does, update the platform note above this test and \
+             check the listeners that rely on it"
         );
         #[cfg(any(windows, target_os = "macos"))]
         assert!(
             !conflicts,
             "this platform was measured as ALLOWING the wildcard bind \
              alongside loopback (Windows 2026-09-06, macOS 2026-09-09 — \
-             issue #3137); if it now conflicts, the platform note in the same \
-             report is stale"
+             issue #3137); if it now conflicts, update the platform note above \
+             this test and check the listeners that rely on it"
         );
     }
 

@@ -203,7 +203,7 @@ The history path (`parseHistoryLines`) makes no calls, so history is safe as it 
 
 ## 8. F. Platforms and how it is proven
 
-- **All three platforms** run the same Rust srv and the same frontend. Per-platform checks are visual (the banner, the strip, the chip and the Settings row in each theme, at the chrome zoom minimum and maximum) and LAN reachability (the firewall setup of `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md`; the viewer port is already part of it for phones).
+- **All three platforms** run the same Rust srv and the same frontend. Per-platform checks are visual (the banner, the strip, the chip and the Settings row in each theme, at the chrome zoom minimum and maximum) and LAN reachability (the firewall setup of `SPEC_LAN_FIREWALL_SETUP_2026_10_01`; the viewer port is already part of it for phones).
 - **Automated, in CI:** two srv instances in one test process on loopback with the real listener and certificate pinning: pairing and a wrong code, watching without Can drive (a signed send refused), Can drive on and off, a revoked device, a changed host certificate, a changed device key, a replayed feed open, the feed's resume and 1 MiB drop, the filter's canary test, the remote-flag call list, and the Audit rows on both sides.
 - **By hand, two real computers** (the operator's and one testbed): pair, watch an agent work, turn on driving, send, answer a question, stop; revoke mid-stream; take the host offline. A scripted or real-mouse run follows the host rules: a testbed's custodian is told first; the operator's own computer needs the operator's yes first.
 - **Look checks** on macOS and Linux for the banner, the strip, the chip and the Settings row.

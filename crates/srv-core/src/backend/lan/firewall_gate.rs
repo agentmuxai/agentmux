@@ -3,7 +3,7 @@
 
 //! The listener gate: which adapter addresses the OS firewall covers, shared
 //! between the firewall watcher (writer) and the LAN listener supervisor
-//! (reader). SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2.
+//! (reader). SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2.
 //!
 //! The rule logic, the verdict and the watcher stay in `firewall`; this module
 //! holds the one piece the listeners read, so a verdict is decided in exactly
@@ -180,7 +180,7 @@ pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: 
 /// ports the LAN uses is covered. That is not proof for every port (a hand-made rule for only some of them passes,
 /// and Windows could still ask for the others); AgentMux's own rules name them all. Without any, the first socket bound at a new program path opens "Windows Security
 /// Alert", which adds Block rules for the path until someone answers it. A headless server has nobody to, and a
-/// Block then beats every Allow (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2).
+/// Block then beats every Allow (SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2).
 fn binds_without_a_prompt(snapshot: &Snapshot, exe: &str, needs: &[Need], adapter: &Adapter, ip: Ipv4Addr) -> bool {
     let Some(category) = adapter.category else {
         return false;
