@@ -106,11 +106,19 @@ fn look_at_keyring() {
 }
 
 fn look_at_keyring_with(reload: impl FnOnce()) {
-    if crate::identity::linux_keyring::seen_locked() && crate::identity::linux_keyring::refuse_while_locked().is_ok() {
-        keyring_unlocked_with(reload);
-        return;
+    use crate::identity::linux_keyring::{refuse_while_locked, seen_locked};
+    if seen_locked() {
+        let _ = refuse_while_locked();
     }
-    set_keyring_locked(crate::identity::linux_keyring::seen_locked());
+    // Decided by what was noted here before, not by what the last read found: any other read may have been the first
+    // to see the unlock.
+    let was_locked = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).keyring_locked();
+    let locked = seen_locked();
+    if was_locked && !locked {
+        keyring_unlocked_with(reload);
+    } else {
+        set_keyring_locked(locked);
+    }
 }
 
 fn set_keyring_locked(locked: bool) {

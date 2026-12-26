@@ -127,6 +127,11 @@ impl Machine {
         &self.status
     }
 
+    /// The keyring was found locked and no unlock has been noted since. The status shows it only with a sign-in known.
+    pub fn keyring_locked(&self) -> bool {
+        self.keyring_locked
+    }
+
     /// When the current pause began, if one is open.
     #[cfg(test)]
     pub fn paused_since_ms(&self) -> Option<i64> {
