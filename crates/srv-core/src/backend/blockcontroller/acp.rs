@@ -317,7 +317,7 @@ fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
-    let Some(vertex) = inner.agy_vertex.as_ref() else {
+    let Some(project) = inner.vertex_project.as_deref() else {
         return Ok(None);
     };
     let reading = crate::backend::context_reading::get(block_id);
@@ -330,7 +330,7 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
     let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
     crate::backend::agy_vertex::spend::reserve_prompt(
-        vertex.billing_project(),
+        project,
         model,
         prompt_tokens,
         context_tokens,
@@ -773,7 +773,7 @@ impl AcpController {
                         // reject it and the message would be lost.
                         // An agent on Vertex whose billing guardrails are not confirmed would be refused when the queue
                         // flushes, after the sender was told "delivered": it is told now.
-                        if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
+                        if let Some(error) = inner.vertex_project.as_deref().and_then(crate::backend::agy_vertex::spend::confirmation_error) {
                             return Err(error);
                         }
                         kept(may_wait)?;
