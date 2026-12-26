@@ -8,6 +8,7 @@
 
 import { createSignal, Show, type JSX } from "solid-js";
 
+import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -33,9 +34,7 @@ export function MuxBusKeyringUnlock(props: { withLine?: boolean }): JSX.Element 
                 </div>
             </Show>
             <div class="identity-key-actions">
-                <button type="button" class="identity-btn identity-btn-secondary" onClick={unlock}>
-                    {t("muxbusDelivery.unlock")}
-                </button>
+                <Button onClick={unlock}>{t("muxbusDelivery.unlock")}</Button>
             </div>
             <Show when={error()}>
                 <div class="settings-config-error" role="alert">
