@@ -17,7 +17,7 @@ the wrong status — the doc describes shipped behaviour.)*
 Option B (locks, §6) shipped in #2180, then was retired the same day after the layout
 doctor caught cascade arithmetic producing negative sizes live — Option B's locks
 faithfully preserved the garbage. External research
-([`docs/research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`](../research/RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md)) confirmed no mature
+(`RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md`) confirmed no mature
 system stores minimize as in-tree size state; the implemented design is the research's
 recommendation §7.3 (i3 pattern: display-mode flag + render-derived geometry).
 **Trigger:** User report: a minimized pane can still be resized by dragging the adjacent
@@ -252,7 +252,7 @@ Merged history this consolidates:
 - PR #2036 — dead-space point fix (delete-saga frontend notification).
 - PR #2039 — `prune_dangling_block_refs` write-path invariant ("WRR-style").
 - PR #2176 — dissolved-column direction-flip guard in `balanceNode`/`balance_node`.
-- [`docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`](../investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md).
+- `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`.
 
 ## 8. Final design (implemented 2026-07-16): minimize is a display mode
 

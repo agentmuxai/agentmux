@@ -1,7 +1,7 @@
 # Ultra-Long Sessions — Verification Report & Retrospective
 
 **Date:** 2026-04-12
-**Plan:** [`docs/plans/ultra-long-sessions.md`](../plans/ultra-long-sessions.md)
+**Plan:** `ultra-long-sessions.md`
 **Status:** retro — COMPLETE — all four phases shipped to `main`
 **Version at completion:** 0.33.100
 **PRs:** #336, #338, #340, #341, #342

@@ -15,7 +15,7 @@
  * events), and letting either one through mid-drag mounts/unmounts a
  * Portal-rendered overlay under the cursor, which intermittently breaks
  * the browser's native selection-extend hit-testing — see
- * docs/plans/PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.md.
+ * PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.
  *
  * Listens on `window` with `capture: true` so it observes the button
  * state regardless of which element the event actually lands on or

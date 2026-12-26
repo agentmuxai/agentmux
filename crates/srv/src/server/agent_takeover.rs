@@ -113,7 +113,7 @@ pub(super) async fn take_over(state: &AppState, caller: Option<&super::caller::C
     // ...and take the relay lease now. A holder older than #3899 answers the
     // release but keeps renewing the lease for as long as it runs, so the new
     // pane would be fenced seconds after starting (narko 2026-09-27; see
-    // docs/investigations/INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27.md).
+    // INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27).
     // Unknown (no MuxBus session, an unreachable relay) fails open as before.
     match crate::muxbus::cloud_subscriber::take_over_lease_now(&state.id_store, &state.http_client, &name).await {
         crate::muxbus::wan_lease::Outcome::HeldElsewhere(where_) => {
