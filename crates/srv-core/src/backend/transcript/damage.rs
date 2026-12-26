@@ -135,17 +135,27 @@ pub fn note_check(problem: &str) {
     DAMAGED.mark(CHECK_ZONE);
     let news = check_news(&mut CHECK_ASKED.lock().unwrap_or_else(|e| e.into_inner()), || request_repair(CHECK_ZONE, "quick_check"));
     if let Some(asked) = news {
-        tracing::error!(problem = %problem, repair_asked = asked, "shared transcript store: its check found damage");
+        tracing::error!(problem = %problem, repair = ?asked, "shared transcript store: its check found damage");
         tell_person(CHECK_ZONE, "quick_check", asked);
     }
 }
 
-/// Whether the regular check has asked for a repair in this process; none before it found damage.
-static CHECK_ASKED: Mutex<Option<bool>> = Mutex::new(None);
+/// Whether a repair is asked for, or why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Yes,
+    /// The last repair failed and was given up lately.
+    GivenUp,
+    /// The request couldn't be saved: the next find of the damage asks again.
+    Unsaved,
+}
 
-/// What `ask` said (whether a repair is asked for), when that is news to `last`. Once one is asked for, nothing is asked again.
-fn check_news(last: &mut Option<bool>, ask: impl FnOnce() -> bool) -> Option<bool> {
-    if *last == Some(true) {
+/// What the regular check's last asking for a repair came to in this process; none before it found damage.
+static CHECK_ASKED: Mutex<Option<Asked>> = Mutex::new(None);
+
+/// What `ask` said, when that is news to `last`. Once a repair is asked for, nothing is asked again.
+fn check_news(last: &mut Option<Asked>, ask: impl FnOnce() -> Asked) -> Option<Asked> {
+    if *last == Some(Asked::Yes) {
         return None;
     }
     let asked = ask();
@@ -412,38 +422,60 @@ fn publish_to(broker: &crate::backend::mps::Broker, incident: &agentmux_common::
 }
 
 /// Ask for the shared store to be rebuilt at the next start that finds no other srv running
-/// (`filestore::repair`). Not from a unit test: it would write beside the real store. False when it is not asked for, because
-/// the last repair was given up lately.
-fn request_repair(zone: &str, op: &str) -> bool {
+/// (`filestore::repair`). Not from a unit test: it would write beside the real store.
+fn request_repair(zone: &str, op: &str) -> Asked {
     #[cfg(not(any(test, feature = "test-support")))]
     if let Some(dir) = crate::registry::resolve_shared_transcripts_dir() {
-        use crate::backend::storage::filestore::repair;
-        let (db, now_ms) = (dir.join("filestore.db"), agentmux_common::time::now_ms_u64());
-        let asked = match zone {
-            CHECK_ZONE => repair::request_by_check(&db, now_ms),
-            FRAMES_ZONE => repair::request(&db, op, None, now_ms).map(|()| true),
-            _ => repair::request(&db, op, Some(zone), now_ms).map(|()| true),
-        };
-        match asked {
-            Ok(true) => {}
-            Ok(false) => {
-                tracing::warn!("shared transcript store: the last repair failed; the regular check asks for another a week after it");
-                return false;
-            }
-            Err(e) => tracing::warn!(error = %e, "shared transcript store: couldn't ask for a repair"),
-        }
+        return ask_in(&dir, zone, op, agentmux_common::time::now_ms_u64());
     }
     #[cfg(any(test, feature = "test-support"))]
     let _ = (zone, op);
-    true
+    Asked::Yes
 }
 
-/// Tells the person of the damage; `asked` is whether a repair is asked for.
-fn tell_person(zone: &str, op: &str, asked: bool) {
-    let mut incident = incident_for(zone, op);
-    if !asked {
-        no_repair_soon(&mut incident);
+/// [`request_repair`] of the store in `dir`.
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+fn ask_in(dir: &Path, zone: &str, op: &str, now_ms: u64) -> Asked {
+    use crate::backend::storage::filestore::repair;
+    let db = dir.join("filestore.db");
+    let asked = match zone {
+        CHECK_ZONE => repair::request_by_check(&db, now_ms),
+        FRAMES_ZONE => repair::request(&db, op, None, now_ms).map(|()| true),
+        _ => repair::request(&db, op, Some(zone), now_ms).map(|()| true),
+    };
+    match asked {
+        Ok(true) => Asked::Yes,
+        Ok(false) => {
+            tracing::warn!("shared transcript store: the last repair failed; the regular check asks for another a week after it");
+            Asked::GivenUp
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "shared transcript store: couldn't ask for a repair");
+            Asked::Unsaved
+        }
     }
+}
+
+/// What the person is told in place of the coming repair, when it couldn't be asked for.
+fn repair_unsaved(incident: &mut agentmux_common::incidents::Incident) {
+    incident.did.retain(|line| line != REPAIR);
+    incident.did.push("AgentMux couldn't save the request for a repair, so restarting doesn't repair it yet. It asks again when it next finds the damage. Do not delete or move anything in shared/agents/transcripts.".to_string());
+}
+
+/// The notice of damage to `zone`, saying what came of asking for a repair.
+fn incident_when(zone: &str, op: &str, asked: Asked) -> agentmux_common::incidents::Incident {
+    let mut incident = incident_for(zone, op);
+    match asked {
+        Asked::Yes => {}
+        Asked::GivenUp => no_repair_soon(&mut incident),
+        Asked::Unsaved => repair_unsaved(&mut incident),
+    }
+    incident
+}
+
+/// Tells the person of the damage; `asked` is what came of asking for a repair.
+fn tell_person(zone: &str, op: &str, asked: Asked) {
+    let incident = incident_when(zone, op, asked);
     let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) else {
         tracing::warn!(zone = %zone, "shared transcript store: no data folder to record the damage in");
         return;
@@ -658,17 +690,29 @@ mod tests {
     #[test]
     fn each_check_asks_again_for_a_repair_until_one_is_asked_for() {
         let (mut last, mut asks) = (None, 0);
-        let mut check = |answer: bool| {
+        let mut check = |answer: Asked| {
             check_news(&mut last, || {
                 asks += 1;
                 answer
             })
         };
-        assert_eq!(check(false), Some(false), "the first check that finds damage tells");
-        assert_eq!(check(false), None, "asked again, and nothing new to say");
-        assert_eq!(check(true), Some(true), "the week is over: told again");
-        assert_eq!(check(true), None);
+        assert_eq!(check(Asked::GivenUp), Some(Asked::GivenUp), "the first check that finds damage tells");
+        assert_eq!(check(Asked::GivenUp), None, "asked again, and nothing new to say");
+        assert_eq!(check(Asked::Yes), Some(Asked::Yes), "the week is over: told again");
+        assert_eq!(check(Asked::Yes), None);
         assert_eq!(asks, 3, "a repair that is asked for is not asked for again");
+    }
+
+    #[test]
+    fn a_repair_that_cannot_be_asked_for_is_not_promised_and_is_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let zone = "agent:unsaved-1:current";
+        let asked = ask_in(&dir.path().join("no-such-folder"), zone, "append", 1);
+        let mut last = None;
+        assert_eq!(check_news(&mut last, || asked), Some(asked), "the person is still told of the damage");
+        assert_eq!(check_news(&mut last, || ask_in(dir.path(), zone, "append", 2)), Some(Asked::Yes), "and it is asked for again");
+        let did = incident_when(zone, "append", asked).did.join(" ");
+        assert!(did.contains("couldn't save the request") && !did.contains("quit every AgentMux window"), "no repair is promised: {did}");
     }
 
     #[test]
