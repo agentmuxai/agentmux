@@ -233,9 +233,7 @@ pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_backgro
     let report = end_run(state, block_id, graceful, stop_background).await?;
     // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
     use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
-    set_desired(&state.mstore, block_id, DESIRED_STOPPED);
-    // The write alone reaches the store, not a pane, which showed no "Stopped" panel.
-    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    set_desired(state, block_id, DESIRED_STOPPED);
     Ok(report)
 }
 
@@ -251,8 +249,7 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
             tracker.note_agentmux_stop(false);
         }
     })?;
-    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state.mstore, block_id, why);
-    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(state, block_id, why);
     Ok(report)
 }
 

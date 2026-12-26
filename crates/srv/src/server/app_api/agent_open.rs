@@ -517,7 +517,7 @@ pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab
     let block_id = steps::create_agent_block(state, tab_id, meta_val, false).await?;
     steps::start_then_show(state, tab_id, &block_id, true, &cmd, || {
         steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
-        super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+        super::agent_attach::set_desired(state, &block_id, super::agent_attach::DESIRED_STOPPED);
         Ok(())
     })
     .await?;

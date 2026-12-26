@@ -319,7 +319,7 @@ pub(crate) async fn stop_kept_agent(state: &AppState, agent: &create::CreatedAge
             Ok(_) => {}
             Err(e) if e.starts_with("NOT_RUNNING") => {
                 crate::server::app_api::agent_attach::set_desired(
-                    &state.mstore,
+                    state,
                     &found.block.oid,
                     crate::server::app_api::agent_attach::DESIRED_STOPPED,
                 );

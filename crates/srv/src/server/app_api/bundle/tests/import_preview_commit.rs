@@ -622,12 +622,37 @@ async fn read_abf_file_path_rejects_a_file_over_the_size_cap_via_sparse_file() {
     let path = std::env::temp_dir().join(format!("abf-test-oversized-{}.bin", std::process::id()));
     {
         let file = std::fs::File::create(&path).unwrap();
-        file.set_len(MAX_ABF_FILE_SIZE_BYTES + 1).unwrap();
+        file.set_len(MAX_ABF_FILE_WITH_HISTORY_BYTES + 1).unwrap();
     }
     let result = read_abf_file_path(path.to_str().unwrap());
     std::fs::remove_file(&path).ok();
     let err = result.unwrap_err();
     assert!(err.contains("exceeds the limit"), "expected a size-limit error, got: {err}");
+}
+
+/// An agent exported with a long history is a file over the size an import reads whole: it is read without the
+/// conversations (#51445).
+#[tokio::test]
+async fn read_abf_file_path_reads_a_file_that_is_large_only_for_its_conversations() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agent.abf");
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut out = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    out.start_file("agent/bundle.json", stored).unwrap();
+    out.write_all(b"{}").unwrap();
+    out.start_file("agent/history/long.jsonl", stored).unwrap();
+    let block = vec![b'x'; 1024 * 1024];
+    for _ in 0..=MAX_ABF_FILE_SIZE_BYTES / block.len() as u64 {
+        out.write_all(&block).unwrap();
+    }
+    out.finish().unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() > MAX_ABF_FILE_SIZE_BYTES);
+
+    let raw = read_abf_file_path(path.to_str().unwrap()).unwrap();
+    let (files, warnings) = bi::unzip_bundle_import(&raw).unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["bundle.json"]);
+    assert!(warnings[0].starts_with("history: 1 conversation(s)"), "{warnings:?}");
 }
 
 #[cfg(unix)]

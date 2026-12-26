@@ -170,6 +170,17 @@ describe("AgentStatusChip", () => {
         expect(chip.querySelector(".swarm-status-dot")).toBeNull();
     });
 
+    it("says an agent somebody stopped is stopped, not idle, and still says what it does while a turn runs", () => {
+        const [status, setStatus] = createSignal<AgentDisplayStatus>("idle");
+        const { container } = render(() => <AgentStatusChip status={status()} stopped />);
+        const chip = () => container.querySelector(".swarm-status-chip")!;
+        expect(chip().textContent).toBe("stopped");
+        expect(chip().classList.contains("swarm-status-chip--stopped")).toBe(true);
+        setStatus("working");
+        expect(chip().querySelector(".swarm-status-label")!.textContent).toBe("working");
+        expect(chip().classList.contains("swarm-status-chip--working")).toBe(true);
+    });
+
     it("follows the status as it changes (props read reactively, not destructured once)", () => {
         const [status, setStatus] = createSignal<AgentDisplayStatus>("working");
         const { container } = render(() => <AgentStatusChip status={status()} />);
