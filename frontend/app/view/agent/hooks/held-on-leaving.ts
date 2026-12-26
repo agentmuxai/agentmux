@@ -278,16 +278,18 @@ async function box(
         const agentId = historyAgentId({ agentId: item.agent ?? agentNow });
         if (agentId) await flushAgentDraft(agentId);
         const saved = await saveUnsent({ agentId, messages: [message] });
+        // Kept with the draft too: a window that stays has them taken out of it again.
+        const draftOf = saved.kept_files && agentId ? agentId : undefined;
         // No agent to keep it for, or srv would not take it: the pane's own box, so it is not lost.
         if (saved.returned_typed === 0) {
             restoreToComposer(blockId, item.text);
             // The words are in the pane's box already: only the files are left to put back if the window stays.
-            if (attachments?.length) boxed.push({ text: "", attachments });
+            if (attachments?.length) boxed.push({ text: "", attachments, draftOf });
         } else {
             // A block that shows again reads its own draft before the agent's, so half-typed text would hide it.
             const local = rebuilt ? getComposerDraft(blockId) : undefined;
             if (local) setComposerDraft(blockId, joinDraft(local, item.text));
-            boxed.push(message);
+            boxed.push({ ...message, draftOf });
         }
     }
     return boxed;
