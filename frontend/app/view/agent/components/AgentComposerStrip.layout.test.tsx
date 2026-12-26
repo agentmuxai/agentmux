@@ -15,11 +15,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
-import { SETTLE_MS } from "./composer-lines-view";
+import { createShownLines, SETTLE_MS } from "./composer-lines-view";
 
 vi.mock("../runtime-apply", () => ({ applyRuntimeChange: vi.fn().mockResolvedValue(undefined) }));
 
@@ -374,6 +374,36 @@ describe("AgentComposerStrip — what stays put", () => {
         opener.setAttribute("aria-expanded", "false");
         await vi.advanceTimersByTimeAsync(0);
         expect(layout(container).length).toBe(2);
+        vi.useRealTimers();
+    });
+
+    it("takes a turn's end that came while it was held, once it is let go", () => {
+        vi.useFakeTimers();
+        const [widths, setWidths] = createSignal<Record<string, number>>({ ctx: 100, hostShell: 100 });
+        const [busy, setBusy] = createSignal(true);
+        const [pointed, setPointed] = createSignal(false);
+        const { lines, dispose } = createRoot((dispose) => ({
+            lines: createShownLines({
+                keys: () => ["ctx", "hostShell"],
+                widths,
+                stripWidth: () => 150,
+                metrics: () => ({ gap: 8, key: "" }),
+                busy,
+                pointed,
+                strip: () => undefined,
+            }),
+            dispose,
+        }));
+        expect(lines().length).toBe(2);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        setPointed(true);
+        // One line would hold them now, with less to spare than a mid-turn rearrangement asks for.
+        setWidths({ ctx: 40, hostShell: 100 });
+        setBusy(false);
+        expect(lines().length).toBe(2);
+        setPointed(false);
+        expect(lines().length).toBe(1);
+        dispose();
         vi.useRealTimers();
     });
 

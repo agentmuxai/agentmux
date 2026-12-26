@@ -135,6 +135,7 @@ export function createShownLines(input: ShownLinesInput): Accessor<StripLine[]> 
     let width = 0;
     let settleUntil = 0;
     let wasBusy = false;
+    let turnEnded = false; // a turn ended, and the lines were held since
     let timer: ReturnType<typeof setTimeout> | undefined;
     const [asked, ask] = createSignal(undefined, { equals: false });
     onCleanup(() => clearTimeout(timer));
@@ -146,7 +147,8 @@ export function createShownLines(input: ShownLinesInput): Accessor<StripLine[]> 
         const widths = input.widths();
         const measuredWidth = input.stripWidth();
         const busy = input.busy();
-        const turnEnded = wasBusy && !busy;
+        // Kept while the row is held, so letting go still finds it; a new turn drops it.
+        turnEnded = !busy && (turnEnded || wasBusy);
         wasBusy = busy;
         const pointed = input.pointed();
         clearTimeout(timer);
@@ -165,8 +167,10 @@ export function createShownLines(input: ShownLinesInput): Accessor<StripLine[]> 
         const settling = now < settleUntil;
         // Not stretched by the passes inside it, or numbers that tick faster than this would never settle.
         if (state?.conditions !== conditions) settleUntil = now + SETTLE_MS;
-        const out = nextLines(state, { items, available: width, gap, conditions, now, settling, turnEnded, held: pointed || menuOpen(input.strip()) });
+        const held = pointed || menuOpen(input.strip());
+        const out = nextLines(state, { items, available: width, gap, conditions, now, settling, turnEnded, held });
         state = out.state;
+        if (!held) turnEnded = false;
         if (out.recheckIn !== undefined) timer = setTimeout(() => ask(undefined), out.recheckIn);
         return withHidden(state.lines, hidden);
     });

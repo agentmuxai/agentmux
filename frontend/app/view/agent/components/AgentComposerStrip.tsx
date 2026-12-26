@@ -735,9 +735,7 @@ const stripGap = (refs: StripRefs): number =>
 // some unrelated prop happened to retrigger a remeasurement. The
 // Codex P1 shed-slot fix (which excludes zero-width slots from
 // pairing) never even ran for a slot that measurement never told it
-// was zero — the exact same "stale measurement crosses a structural
-// transition" failure mode already fixed for `statsWidth` above, one
-// more measurement path where it had gone unnoticed.
+// was zero.
 function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, refs: StripRefs): Accessor<Record<string, number>> {
     const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({}, { equals: sameWidths });
     // What a slot says can change with nothing the slots are built from changing (the model button's warning
