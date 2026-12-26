@@ -161,13 +161,8 @@ pub(super) async fn claim_and_deliver(
     // A name the subscription holds through the pane's agent is delivered to the pane.
     let target = super::live_names::delivery_target(handler, agent_id).await;
     let limited = hooks.agent_unavailable(mstore, handler, &target);
-    if limited && leave_unsigned_at_relay(agent_id, &mut body) {
-        delivery_status::fetched(agent_id, 0, &body.expired);
-        return AgentSyncOutcome::Ok;
-    }
-
-    // Given back before to wait for a start, and still waiting: left where it is.
-    if waiting::leave_waiting(hooks, mstore, handler, agent_id, &mut body) {
+    // Not claimed: what can't be held while the agent can't work, and what was given back to wait for a start and still waits.
+    if (limited && leave_unsigned_at_relay(agent_id, &mut body)) || waiting::leave_waiting(hooks, mstore, handler, agent_id, &mut body) {
         delivery_status::fetched(agent_id, 0, &body.expired);
         return AgentSyncOutcome::Ok;
     }
@@ -221,16 +216,8 @@ pub(super) async fn claim_and_deliver(
         // waits to be started.
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
         if hooks.give_back_for_unavailable(mstore, handler, &req) {
-            // Waiting for a start is not being unable to work: there is nothing to tell the agent later.
-            if !limited && hooks.waits_for_a_start(mstore, handler, &req) {
-                waiting::remember(agent_id, &inj.id, &req);
-            } else {
-                delivery_status::left_at_relay(agent_id);
-            }
-            steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::GivenBack);
-            note_flow(&req, MessageFlowOutcome::Queued);
-            hooks.settle_files(&req, false);
-            release(base, http, &agent_token, agent_id, &inj.id, &delivered_at).await;
+            let waits = !limited && hooks.waits_for_a_start(mstore, handler, &req);
+            give_back(hooks, base, http, &agent_token, agent_id, inj, &delivered_at, &req, waits).await;
             continue;
         }
         // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
@@ -250,6 +237,31 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claimed message that is not to be injected now goes back to the relay. One that only `waits` for its agent to be
+/// started is remembered so; any other was left because the agent could not work, which it is told once it can.
+#[allow(clippy::too_many_arguments)]
+async fn give_back(
+    hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
+    base: &str,
+    http: &reqwest::Client,
+    agent_token: &str,
+    agent_id: &str,
+    inj: &PendingInj,
+    delivered_at: &str,
+    req: &InjectionRequest,
+    waits: bool,
+) {
+    if waits {
+        waiting::remember(agent_id, &inj.id, req);
+    } else {
+        delivery_status::left_at_relay(agent_id);
+    }
+    steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::GivenBack);
+    note_flow(req, MessageFlowOutcome::Queued);
+    hooks.settle_files(req, false);
+    release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
 }
 
 /// A claimed message was kept here for its agent to receive later: logged, noted, and counted as taken. Its sender hears `accepted`
