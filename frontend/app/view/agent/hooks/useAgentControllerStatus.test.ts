@@ -11,7 +11,7 @@
  * `useGlobalLogin()`, never set `loginWaiting` while its async credential-seed
  * work was in flight, leaving that guard no signal to check. That function was
  * removed outright 2026-08-31 (per-channel auth enforcement — see
- * docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md), so the
+ * ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31), so the
  * remaining flows here are `relogin()` and `loginViaTerminal()`.
  */
 
@@ -193,7 +193,7 @@ describe("useAgentControllerStatus — binding an account answers the transcript
 //
 // `useGlobalLogin()` itself is gone: it seeded this agent from the operator's
 // personal ~/.claude, defeating per-channel isolation (see
-// docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3). These
+// ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3). These
 // tests could not be retargeted verbatim — the third one's whole premise was
 // TWO independent in-flight guards (seedInFlight vs. reloginInFlight), and only
 // reloginInFlight now remains.

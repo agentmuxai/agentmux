@@ -837,7 +837,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
     });
 });
 
-// docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md: the mount-time
+// ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30: the mount-time
 // install check used to re-run for every still-pending agent each time one
 // answer came back, ~700 calls for ~37 agents on every new window tab.
 describe("AgentPicker — every harness in one standard list", () => {

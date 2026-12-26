@@ -31,7 +31,7 @@
  *    `preventDefault` on mousedown blocks the HTML5 dragstart
  *    pragmatic-dnd would otherwise have used, suppressing a "double
  *    tear-off" regression. See
- *    `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`
+ *    `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`
  *    for why we use this approach rather than OS HTCAPTION.
  *
  * The frontend code path is otherwise identical to the docked case:
@@ -1320,7 +1320,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
     // Without it, dragging a floater's header would tear the block off
     // into ANOTHER floating window — the "double tear-off" bug.
     //
-    // See docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md.
+    // See ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.
     onMount(() => {
         // JS-driven floater drag (get/set_window_position polling) instead of the
         // host-side native move loop, on the platforms where the native loop

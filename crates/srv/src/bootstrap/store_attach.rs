@@ -269,7 +269,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
     // best-effort: if the shared root can't be resolved, or the store can't be
     // opened, we log and fall back to the per-channel `filestore` (global
     // transcripts disabled) — never fatal, unlike the per-channel store above.
-    // See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+    // See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
     match registry::resolve_shared_transcripts_dir() {
         Some(dir) => {
             if let Err(e) = std::fs::create_dir_all(&dir) {

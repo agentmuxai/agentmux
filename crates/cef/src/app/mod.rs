@@ -1117,7 +1117,7 @@ wrap_app! {
                 // CEF4Delphi sets it by default for the same reason
                 // (sister binding hitting the same surface).
                 //
-                // Tracking: docs/research/
+                // Tracking:
                 //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
@@ -1267,7 +1267,7 @@ wrap_browser_process_handler! {
                 } else {
                     // Dev mode only: Vite HMR server. Honor AGENTMUX_VITE_PORT
                     // (per-clone port from Taskfile.yml dev:serve); see
-                    // docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md.
+                    // ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.
                     let port: u16 = std::env::var("AGENTMUX_VITE_PORT")
                         .ok()
                         .and_then(|s| s.parse().ok())

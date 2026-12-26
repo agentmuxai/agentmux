@@ -55,7 +55,7 @@
  *      isolation by construction (a fresh channel silently inherited the
  *      operator's personal credential and reported a "login" that never
  *      happened in that channel) — see
- *      `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
+ *      `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` #3.
  *      Tier numbering is left as 1/3 rather than renumbering, so existing
  *      references to "tier 3" in specs, tests, and review threads stay valid.
  *   3. `openTerminal` — last resort, a real per-account dir minted up
@@ -340,7 +340,7 @@ async function linkWithoutSignIn(p: RunProviderLoginParams): Promise<ProviderLog
  *  was previously non-Claude only, because Claude's terminal login was pointed
  *  at the user's global `~/.claude` and detected via a copy-back
  *  (`pollForGlobalLoginSeed`); that path was a per-channel-isolation bypass and
- *  is gone. See docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md.
+ *  is gone. See ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.
  *
  *  Checks BEFORE the first sleep: the credential can already be present the
  *  moment the terminal closes (or the user may have completed the login while
@@ -703,7 +703,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
     // It defeated per-channel isolation by construction — a fresh channel
     // silently acquired the operator's personal credential and reported a
     // successful "login" that never happened in that channel. See
-    // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
+    // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` #3.
     // Tier 1 (in-app) → tier 3 (terminal) is now the whole ladder, and tier 3
     // treats Claude exactly like every other oauth provider.
     p.log("auth", "opening the Sign in pane for a fresh login…");
@@ -718,7 +718,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         // login landed in the user's global `~/.claude`, then
         // `seed_provider_auth_from_global` copied it inward. That copy-back was
         // one of the per-channel-isolation bypasses (
-        // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3)
+        // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` #3)
         // and is gone. The only stated reason for the special case was that
         // "only Claude has a seed-from-global capability to fall back on" — a
         // convenience, not a constraint: the `claude` CLI honours

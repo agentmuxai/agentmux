@@ -143,7 +143,7 @@ const finite = (v: unknown): number | undefined => (typeof v === "number" && Num
  * image's dimensions). A document's base64 is dropped: a PDF can be many
  * megabytes, and nothing in the pane renders it. Null when the blocks hold
  * neither an image nor a document.
- * docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §6.
+ * ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §6.
  */
 function mediaResultOf(content: unknown, structured: unknown): Record<string, unknown> | null {
     if (!Array.isArray(content)) return null;

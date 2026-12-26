@@ -57,7 +57,7 @@ interface MainAxisAllocation {
  * and rendered a single 1-header-high strip of chips, leaving 2
  * header-heights of dead space below it — visible as an empty band between
  * the chip strip and the pane underneath, and reproduced end-to-end in
- * `docs/analysis/ANALYSIS_PANE_MINIMIZE_ROW_BRANCH_DISTORTIONS_2026_08_30.md`
+ * `ANALYSIS_PANE_MINIMIZE_ROW_BRANCH_DISTORTIONS_2026_08_30`
  * §2. The mirrored case UNDER-allocated for the same reason: a
  * fully-minimized Row branch inside a Row parent got one chip's width for
  * N side-by-side chips.

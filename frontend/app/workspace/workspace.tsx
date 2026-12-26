@@ -180,7 +180,7 @@ function WorkspaceElem(): JSX.Element {
     // Displayed tab id — mirrors `tabId()`, but its OWN update is wrapped in
     // `document.startViewTransition()` so the swap uses Chromium's real
     // cached-snapshot cross-fade (ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_
-    // 2026_09_15.md) instead of a hard cut. `tabId()` itself is untouched —
+    // 2026_09_15) instead of a hard cut. `tabId()` itself is untouched —
     // it stays the backend-authoritative signal `gateHides` and everything
     // else already depends on. Only the content-visibility/pointer-events
     // bindings below read this derived signal; it's a presentation-only
@@ -515,7 +515,7 @@ function WorkspaceElem(): JSX.Element {
                                         // reactivating a tab meant the browser laying out and
                                         // painting it from zero, same as first insertion.
                                         display: "flex",
-                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md:
+                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15:
                                         // an inactive tab's whole content div is
                                         // content-visibility:hidden rather than display:none —
                                         // SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md measured
