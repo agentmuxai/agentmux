@@ -118,29 +118,38 @@ async function shiftArrow(p: DrivenPage, side: "Left" | "Right"): Promise<void> 
     await new Promise((res) => setTimeout(res, 60));
 }
 
+/** Where a slow drag starts (from the field's left edge), which side it leaves by, and whether all is selected first. */
+interface Slow {
+    from: (width: number) => number;
+    out: "left" | "right";
+    selected?: boolean;
+}
+
 /**
- * A drag out to the left a pixel at a time, as a real mouse moves (the big jumps above pass the drag's slop on the
- * first move, before the engine has selected anything), then Shift+Right.
+ * A drag out of the field a pixel at a time, as a real mouse moves (the big jumps above pass the drag's slop on the
+ * first move, before the engine has selected anything), then Shift with the arrow of the other side.
  */
-async function slowDrag(p: DrivenPage): Promise<Sel[]> {
+const slowDrag = (how: Slow) => async (p: DrivenPage): Promise<Sel[]> => {
     for (let i = 0; i < 50 && !(await p.eval<boolean>(`!!document.getElementById("f")`)); i++) await new Promise((res) => setTimeout(res, 100));
     const r = await p.eval<{ left: number; right: number; top: number }>(
         `(() => { const b = document.getElementById("f").getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top }; })()`
     );
     const sel = () => p.eval<Sel>(`(() => { const f = document.getElementById("f"); return [f.selectionStart, f.selectionEnd, f.selectionDirection]; })()`);
-    const x = r.left + (r.right - r.left) * 0.4;
+    const x = r.left + how.from(r.right - r.left);
     const y = r.top + 9;
+    if (how.selected) await p.eval(`(() => { const f = document.getElementById("f"); f.focus(); f.select(); })()`);
     await p.mouse("mouseMoved", x, y);
     await p.mouse("mousePressed", x, y);
     let at = x;
-    while (at > r.left - 20) await p.mouse("mouseMoved", --at, y);
+    const [end, step] = how.out === "left" ? [r.left - 20, -1] : [r.right + 20, 1];
+    while (step * (end - at) > 0) await p.mouse("mouseMoved", (at += step), y);
     await new Promise((res) => setTimeout(res, 60));
     await p.mouse("mouseReleased", at, y);
     await new Promise((res) => setTimeout(res, 100));
     const released = await sel();
-    await shiftArrow(p, "Right");
+    await shiftArrow(p, how.out === "left" ? "Right" : "Left");
     return [released, await sel()];
-}
+};
 
 const SIZE = { width: 1000, height: 600 };
 const run = async (c: Case, moved: "transform" | "margin"): Promise<Run> => driveInBrowser(BROWSER!, fixture(c, moved), SIZE, drag);
@@ -166,12 +175,23 @@ describe.skipIf(!BROWSER)("a selection drag out of a text field", () => {
             expect(moved.slotEvents).toBe(0);
         }, 120_000);
     }
+    const textarea: Case = { kind: "textarea", x: 400, zoom: 1 };
+    const both = async (how: Slow): Promise<[Sel[], Sel[]]> => [
+        await driveInBrowser(BROWSER!, fixture(textarea, "transform"), SIZE, slowDrag(how)),
+        await driveInBrowser(BROWSER!, fixture(textarea, "margin"), SIZE, slowDrag(how)),
+    ];
+
     it("keeps the character next to the press, in a slow drag out of a textarea in a pane moved by a transform", async () => {
-        const c: Case = { kind: "textarea", x: 400, zoom: 1 };
-        const [moved, control] = [
-            await driveInBrowser(BROWSER!, fixture(c, "transform"), SIZE, slowDrag),
-            await driveInBrowser(BROWSER!, fixture(c, "margin"), SIZE, slowDrag),
-        ];
+        const [moved, control] = await both({ from: (width) => width * 0.4, out: "left" });
         expect(moved).toEqual(control);
     }, 120_000);
+
+    // Only macOS starts a new selection from a press inside one: elsewhere the press picks the selected text up to move it.
+    it.skipIf(process.platform !== "darwin")("selects from the press, when a quick drag starts inside a selection", async () => {
+        // In the middle of it, and on its first character.
+        for (const how of [{ from: (width: number) => width * 0.4, out: "left" }, { from: () => 2, out: "right" }] as const) {
+            const [moved, control] = await both({ ...how, selected: true });
+            expect(moved).toEqual(control);
+        }
+    }, 240_000);
 });

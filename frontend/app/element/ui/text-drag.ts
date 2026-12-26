@@ -75,6 +75,8 @@ interface Drag {
     anchor: number | null;
     /** Where the pointer is now. */
     at: { x: number; y: number };
+    /** Shift was held at the press: it extends the selection that was there. */
+    shift: boolean;
     /** The press was a double or triple click: the engine selects by word or line and keeps doing so. */
     multi: boolean;
     /** Where the selection was when the focus left, to put back. */
@@ -107,13 +109,16 @@ function selectionToward(doc: Document, field: Field, anchor: number, x: number,
  * The end of the selection that stays put while the pointer drags the other. Read at the first move, before the
  * engine has moved anything: later, a selection with no direction no longer says which end the press was.
  */
-function anchorOf(doc: Document, field: Field, pressX: number, pressY: number): number {
-    const start = field.selectionStart ?? 0;
-    const end = field.selectionEnd ?? 0;
-    if (field.selectionDirection === "backward") return end;
-    if (field.selectionDirection === "forward" || start === end) return start;
+function anchorOf(doc: Document, d: Drag): number {
+    const press = caretInField(doc, d.field, d.x, d.y);
+    // A plain press starts the selection where it lands, whatever was selected: on macOS a press inside a selection
+    // leaves it in place until the pointer moves.
+    if (!d.shift && press !== null) return press;
+    const start = d.field.selectionStart ?? 0;
+    const end = d.field.selectionEnd ?? 0;
+    if (d.field.selectionDirection === "backward") return end;
+    if (d.field.selectionDirection === "forward" || start === end) return start;
     // A Shift+press that extended a selection with no direction: the end farther from the press stays.
-    const press = caretInField(doc, field, pressX, pressY);
     return press !== null && press - start < end - press ? end : start;
 }
 
@@ -186,7 +191,7 @@ export function installTextDragGuard(win: Window = window): () => void {
         if (p.button !== 0 || (p.pointerType && p.pointerType !== "mouse" && p.pointerType !== "pen")) return;
         const field = textFieldOf(p.target);
         if (!field) return;
-        drag = { field, x: p.clientX, y: p.clientY, marked: false, pointerId: p.pointerId, box: null, anchor: null, at: { x: p.clientX, y: p.clientY }, multi: false, lost: null };
+        drag = { field, x: p.clientX, y: p.clientY, marked: false, pointerId: p.pointerId, box: null, anchor: null, at: { x: p.clientX, y: p.clientY }, shift: p.shiftKey, multi: false, lost: null };
     };
 
     // A double or triple click selects by word or line: the engine keeps that granularity, so leave it be.
@@ -233,7 +238,7 @@ export function installTextDragGuard(win: Window = window): () => void {
             return;
         }
         drag.at = { x: p.clientX, y: p.clientY };
-        drag.anchor ??= anchorOf(doc, drag.field, drag.x, drag.y);
+        drag.anchor ??= anchorOf(doc, drag);
         if (!drag.marked && Math.hypot(p.clientX - drag.x, p.clientY - drag.y) >= DRAG_SLOP_PX) markDrag(doc, drag);
         follow();
     };
