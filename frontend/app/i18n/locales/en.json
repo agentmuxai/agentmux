@@ -7702,6 +7702,7 @@
     "memoryHistory.loading": "Loading history…",
     "memoryHistory.empty": "No recorded versions yet.",
     "memoryHistory.hint": "Select two versions to compare, or revert directly to one.",
+    "memoryHistory.hintReadOnly": "Select two versions to compare.",
     "memoryHistory.current": "current",
     "memoryHistory.revertTo": "Revert to this",
     "memoryHistory.restoreQuestion": "Restore this content as a new version?",

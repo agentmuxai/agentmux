@@ -88,7 +88,7 @@ export function MemoryHistory<V extends MemoryVersionMeta>(props: MemoryHistoryP
                 >
                     <HistorySize versions={model.versionsAtom()} />
                     <div class="native-memory-history-hint">
-                        {t("memoryHistory.hint")}
+                        {t(props.readOnly ? "memoryHistory.hintReadOnly" : "memoryHistory.hint")}
                     </div>
                     <ul class="native-memory-history-list">
                         <For each={model.versionsAtom()}>
