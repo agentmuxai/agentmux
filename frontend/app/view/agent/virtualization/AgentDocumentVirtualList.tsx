@@ -1000,6 +1000,8 @@ function createHandleScrollNow(props: AgentDocumentVirtualListProps, s: ListStat
         if (!s.follow) return;
         const wasFollowing = s.follow.following();
         if (!wasFollowing) s.oneWayFlow.noteDetachedScroll(geo);
+        // The reader moves on while an older page is being read: the place it was asked for from is not theirs any more.
+        if (hadUserInput && s.loadingOlderInFlight) props.viewState.clearHeadAnchor();
         s.follow.scrolled(geo, hadUserInput);
         if (!s.follow.following()) s.oneWayFlow.noteDetachedScroll(geo);
         // Re-baseline the rows. Not after a re-attach: its pin did it.
