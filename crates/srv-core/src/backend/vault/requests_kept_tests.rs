@@ -23,7 +23,9 @@ fn req(id: &str, label: &str) -> VaultRequest {
 }
 
 fn store() -> Arc<Store> {
-    Arc::new(Store::open_in_memory().unwrap())
+    let s = Store::open_in_memory().unwrap();
+    s.apply_identity_schema_for_tests().unwrap();
+    Arc::new(s)
 }
 
 /// What a start of AgentMux makes of what `store` holds.

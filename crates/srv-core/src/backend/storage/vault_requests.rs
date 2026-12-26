@@ -136,9 +136,15 @@ mod tests {
         }
     }
 
+    fn store() -> Store {
+        let s = Store::open_in_memory().unwrap();
+        s.apply_identity_schema_for_tests().unwrap();
+        s
+    }
+
     #[test]
     fn a_channel_reads_its_own_requests_back_whole_and_oldest_first() {
-        let store = Store::open_in_memory().unwrap();
+        let store = store();
         for r in [row("b", "stable", 20), row("a", "stable", 10), row("c", "dev", 5)] {
             store.vault_request_add(&r).unwrap();
         }
@@ -149,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_request_ends_once_and_goes_when_its_agent_knows() {
-        let store = Store::open_in_memory().unwrap();
+        let store = store();
         store.vault_request_add(&row("a", "stable", 10)).unwrap();
         assert!(store.vault_request_end("a", "created", "login-example", 30).unwrap());
         assert!(!store.vault_request_end("a", "dismissed", "", 40).unwrap(), "a second answer changes nothing");
