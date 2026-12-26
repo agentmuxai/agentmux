@@ -102,6 +102,7 @@ One rule, asked by every path (live, relayed, send-ahead and replay), whatever t
 
 - **An agent somebody stopped** is started by `Agents start`, the person's own message, or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
 - **Any other agent with no process** (it crashed, or was never started) is not started by a message that asks nothing (`reply: none`, not urgent). Work and urgent messages start it, and what was waiting goes with them, oldest first.
+- **A job's run** (a scheduled prompt is one) that messages an agent somebody stopped is a missed run, `target_stopped`: nothing is kept, so the runs do not pile up and arrive together. An agent that only has no process is started by it, as by work.
 - **Waiting rows** are not let go by their 24-hour mark or a due digest. An agent that was just started and waits for its first message gets them.
 
 The agent stays registered for delivery meanwhile: the registration is its address, and a never-run agent is registered so that work can start it.

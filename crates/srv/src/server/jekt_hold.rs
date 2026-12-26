@@ -189,6 +189,11 @@ pub(super) async fn hold_before_delivery(
     req: &InjectionRequest,
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
+    if super::jekt_start::misses_a_stopped_agent(state, req) {
+        // Worded as for an agent that is not there, which the job records as `target_stopped`.
+        let why = format!("agent not found: {} is stopped on purpose, and a job's run does not start it", req.target_agent);
+        return Some(serde_json::json!({ "success": false, "request_id": req.request_id.clone().unwrap_or_default(), "error": why }));
+    }
     if let Some(unavailable) = local_target_unavailable(state, &req.target_agent).await {
         return Some(hold_for_unavailable(state, auth_via, req, &unavailable, replay).await);
     }

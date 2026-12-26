@@ -153,6 +153,14 @@ fn wanted_stopped(state: &AppState, uid: &str) -> bool {
         .is_some_and(|b| stopped_on_purpose(&b.block))
 }
 
+/// Whether `req` is a message of a job's run (a scheduled prompt is one) to an agent somebody stopped. That is a missed run: it
+/// starts nothing and nothing keeps it, or every run's copy would arrive together when the agent is started. BLOCKING.
+pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone")
+        && req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty())
+        && super::reactive::defined_here(&state.mstore, &req.target_agent).is_some_and(|(uid, _)| wanted_stopped(state, &uid))
+}
+
 /// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
 fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) -> bool {
     crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
@@ -167,7 +175,11 @@ fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) ->
 /// - any other agent with no process (it crashed, or was never started) is not started by a message that asks nothing.
 ///
 /// The agent stays registered meanwhile: the registration is its address, and a never-run agent is registered so that
-/// work can start it, so registration can't answer this. A Job's fire is the person's own schedule and is not held. BLOCKING.
+/// work can start it, so registration can't answer this.
+///
+/// Only source `cron`, the scheduler's own send before delivery is installed, is exempt. A scheduled prompt is a one-step drone
+/// (source `drone`, with a job run) and is not: it starts an agent with no process, as work does, and one to a stopped agent is
+/// not even kept ([`misses_a_stopped_agent`]). BLOCKING.
 pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id: &str, target_uid: &str) -> bool {
     if req.source_agent.as_deref() == Some("cron") {
         return false;
