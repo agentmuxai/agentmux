@@ -56,4 +56,4 @@
           "Cancel install"
   call ListIdentityAccounts [{}]
 after unmount: 2 body children
-  call pushNotification [{"icon":"fa-check","title":"Codex is installed","message":"Click its card under New Agent to create the agent.","type":"info"}]
+  call pushNotification [{"icon":"fa-check","title":"Codex is installed","message":"Click its tile under New Agent to create the agent.","type":"info"}]
