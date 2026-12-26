@@ -586,7 +586,7 @@ jobs:
       # what catches platform-conditional code failing to BUILD — cfg'd
       # branches, platform APIs, path types) but no longer executes the suite.
       # Windows test EXECUTION is what made this job 14-15 min, and the
-      # nightly already runs `cargo test --workspace` on windows-latest.
+      # nightly already runs the suite on windows-latest.
       #
       # The trade, stated so it can be re-evaluated: a Windows-only RUNTIME
       # regression now lands on main and surfaces at 07:07 UTC instead of
@@ -659,7 +659,7 @@ jobs:
         timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
         shell: bash
         run: bash scripts/ci-nextest-run.sh
-      # The srv binary's tests again, in ONE process on one thread: how the nightly runs them (`cargo test --workspace --
+      # The srv binary's tests again, in ONE process on one thread: how the nightly's Linux leg runs them (`cargo test --workspace --
       # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
       # process-wide value with another passed every PR and failed four nights running (2026-11-21 to 11-24); here it
       # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
@@ -888,8 +888,8 @@ jobs:
       # The server's two big compiles one after the other, then the rest. The runner has 16 GB and no swap, and one rustc of
       # the server (its unit test binary, the binary itself) grows to ~8 GB or more; two at once, which `CARGO_BUILD_JOBS: 3`
       # allows, ran it out of memory on small pull requests (`rustc-LLVM ERROR: out of memory`, 2026-12-05, four of them,
-      # after the cap above was already in). The nightly builds them in this order for the same reason. The same package list
-      # as the archive below, so cargo resolves the same features and the archive reuses these builds.
+      # after the cap above was already in). The same package list as the archive below, so cargo resolves the same
+      # features and the archive reuses these builds.
       - name: Build the server's test binaries one at a time
         shell: bash
         run: |
