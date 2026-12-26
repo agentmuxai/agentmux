@@ -37,6 +37,15 @@ function pane(): AgentPaneModel {
 
 /** Send "see this" (or `text`), then let the wait for srv's own row pass. `busy`: a turn is running, so it is held. */
 async function send(model: AgentPaneModel, { busy = false, text = "see this", system = false, resend = false } = {}): Promise<void> {
+    await withCommands(model, async (commands) => {
+        // As the composer does: `TurnStart` clears the row before srv is asked.
+        await commands.sendWithState(text, [], system, resend);
+        if (busy) await commands.flushHeldMessages();
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+}
+
+async function withCommands(model: AgentPaneModel, use: (commands: ReturnType<typeof useAgentCommands>) => Promise<void>): Promise<void> {
     await createRoot(async (dispose) => {
         const commands = useAgentCommands({
             blockId: BLOCK_ID,
@@ -59,12 +68,9 @@ async function send(model: AgentPaneModel, { busy = false, text = "see this", sy
             isBackendTurnConfirmedIdle: () => true,
             backToPicker: async () => {},
         });
-        // As the composer does: `TurnStart` clears the row before srv is asked.
-        await commands.sendWithState(text, [], system, resend);
-        if (busy) await commands.flushHeldMessages();
+        await use(commands);
         dispose();
     });
-    await vi.advanceTimersByTimeAsync(2_000);
 }
 
 const shown = () => paneSnapshot(BLOCK_ID)?.failure?.data;
@@ -262,6 +268,28 @@ describe("a refused message", () => {
     });
 
     // A held message goes out with no `TurnStart`, so nothing else would take an older not-sent row down.
+    /** `second` goes right after "see this" is refused, before the wait for srv's own row is over. */
+    async function sendAtOnce(second: string): Promise<void> {
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
+        await withCommands(pane(), async (commands) => {
+            await commands.sendWithState("see this", [], false, false);
+            await commands.sendWithState(second, [], false, false);
+            await vi.advanceTimersByTimeAsync(2_000);
+        });
+    }
+
+    it("raises no row for a message that got through when sent again at once", async () => {
+        await sendAtOnce("see this");
+        expect(shown()).toBeUndefined();
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+    });
+
+    it("still says the first was not sent when a different message gets through at once", async () => {
+        await sendAtOnce("and this");
+        expect(shown()?.title).toBe("Not sent. The agent isn't running in this pane. Restart the agent, then send again.");
+        expect(getComposerDraft(BLOCK_ID)).toBe("see this");
+    });
+
     it("loses the row when a held message gets through", async () => {
         const model = pane();
         model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
