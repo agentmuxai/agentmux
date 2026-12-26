@@ -101,6 +101,7 @@ pub(crate) fn start(state: &AppState) {
         let _ = wan.lan_legacy_snapshot(&classify::pinned_installs(state, &wan), now);
     }
     crate::server::lan_pairing::presence::start(state);
+    crate::server::lan_viewer_offer::start(state);
     let state = state.clone();
     crate::backend::lan::envelope_send::set_outbound_check(Arc::new(move |install_id, surface| {
         let state = state.clone();

@@ -118,6 +118,20 @@ pub fn record(actor: &ViewerActor, act: &str, agent: &str, proof: Proof, detail:
     );
 }
 
+/// A computer of mine that this one watches offered a new certificate, and it was taken from its signed offer.
+pub fn certificate_changed(host: &str) {
+    crate::backend::reactive::get_global_handler().log_fleet_action_audit(
+        Some(&format!("{} (computer)", clean(host))),
+        "",
+        "",
+        "viewer.certificate",
+        true,
+        None,
+        "",
+        Some("its viewer certificate changed; taken from an offer signed by its install key"),
+    );
+}
+
 /// A device answered the code this computer shows with a wrong one. Nothing about it is proven: its name and kind
 /// are its own words.
 pub fn wrong_pairing_code(name: &str, kind: DeviceKind) {

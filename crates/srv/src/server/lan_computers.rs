@@ -39,6 +39,11 @@ fn is_mine(wan: &WanIdentityStore, install_id: &str, now: i64) -> bool {
         || matches!(wan.lan_pairing_get(install_id), Ok(Some(p)) if p.relation == Relation::Own)
 }
 
+/// Whether `install_id` is one of my own computers now, from what is already known.
+pub(crate) fn is_mine_now(state: &AppState, install_id: &str) -> bool {
+    identity(state).is_some_and(|wan| is_mine(&wan, install_id, agentmux_common::time::now_secs()))
+}
+
 /// What `install_id` may do now, from what is already known: for a check that cannot wait (a feed's next event).
 /// Nothing is ticked in the answer when the computer may do nothing.
 pub(crate) fn allowed_now(state: &AppState, install_id: &str) -> ComputerGrant {
