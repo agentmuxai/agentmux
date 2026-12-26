@@ -187,6 +187,15 @@ describe("MoveInView dry run", () => {
         expect(container.querySelector(".move-in-table-wrap")).not.toBeNull();
     });
 
+    it("gives only the start day for sessions whose reader records no end", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, tools: [{ ...INVENTORY.tools[0], endedMs: null }] } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const cells = [...container.querySelectorAll(".move-in-table td")].map((td) => td.textContent);
+        expect(cells).toContain("2025-12-06");
+    });
+
     it("shows a run from before when the pane opens after one", async () => {
         status = { ok: true, inventory: INVENTORY };
         const { getByText } = render(() => <MoveInView ctx={ctx()} />);
