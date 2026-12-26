@@ -17,10 +17,12 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
+import { createBlockSplitHorizontally } from "@/app/store/block-layout-actions";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 import { openDestination } from "@/app/deeplinks/open";
+import { getLayoutModelForStaticTab } from "@/layout/index";
 import { infoOf } from "../kanban/kanban-boards";
 import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanFactoryGraph } from "../kanban/kanban-types";
@@ -364,6 +366,13 @@ function openDrone(droneId: string): void {
     void openDestination({ view: "drone", place: "graph", values: { drone: droneId } }, { source: { kind: "person", via: "click" } });
 }
 
+/** A new agent pane beside this one, on its picker. An enlarged pane is put back first, or it would cover the new one. */
+async function openAgentBeside(blockId: string): Promise<void> {
+    await createBlockSplitHorizontally({ meta: { view: "agent" } }, blockId, "after");
+    const layout = getLayoutModelForStaticTab();
+    if (layout.magnifiedNodeId) await layout.magnifyNodeToggle(layout.magnifiedNodeId);
+}
+
 /** The graph memos the pane renders from: the model, its chain and lone Needs node, and the selected node/gate. */
 function useFactorySelection(
     boards: () => KanbanBoardInfo[],
@@ -563,7 +572,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                         onRun={run.onRun()}
                         onBack={back}
                         onBoardRefused={boardRefused}
-                        runSlot={<FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={say} />}
+                        runSlot={<FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={say} onCreateAgent={() => openAgentBeside(ctx.blockId)} />}
                     />
                 )}
             </Show>
