@@ -64,11 +64,11 @@ impl Offers {
         }
     }
 
-    /// Takes out of `profile`'s panes what waits there about `username` on `origin`: something newer is known.
-    pub(super) fn drop_waiting(&mut self, profile: &str, origin: &str, username: &str) -> Vec<(String, Held)> {
+    /// Takes out of `profile`'s panes what waits there and is `older` than what is known now.
+    pub(super) fn drop_waiting(&mut self, profile: &str, older: impl Fn(&Held) -> bool) -> Vec<(String, Held)> {
         let mut gone = Vec::new();
         for (pane, waiting) in &mut self.waiting {
-            let (out, stay) = std::mem::take(waiting).into_iter().partition(|h: &Held| h.profile == profile && h.of(origin, username));
+            let (out, stay) = std::mem::take(waiting).into_iter().partition(|h: &Held| h.profile == profile && older(h));
             *waiting = stay;
             gone.extend(<Vec<Held>>::into_iter(out).map(|h| (pane.clone(), h)));
         }
@@ -98,11 +98,12 @@ pub(super) fn put_up(state: &AppState, block_id: &str, mut held: Held, after_ano
     held.at = Instant::now();
     held.shown_at = None;
     let (id, turn) = (held.id.clone(), held.turn);
-    let (up, lasts) = {
+    let (up, lasts, older) = {
         let mut guard = OFFERS.lock();
         let o = &mut *guard;
+        let mut older = Vec::new();
         if let Some(waiting) = o.waiting.get_mut(block_id) {
-            waiting.retain(|h| !h.of(&held.origin, &held.username));
+            (older, *waiting) = std::mem::take(waiting).into_iter().partition(|h| h.of(&held.origin, &held.username));
         }
         let free = match o.held.get(block_id) {
             // The newer one takes its place, whatever else waits.
@@ -112,32 +113,20 @@ pub(super) fn put_up(state: &AppState, block_id: &str, mut held: Held, after_ano
         if after_another || !free {
             let lasts = held.wait();
             o.waiting.entry(block_id.to_string()).or_default().push(held);
-            (false, lasts)
+            (false, lasts, older)
         } else {
             held.shown_at = Some(held.at);
             let lasts = held.hold();
             o.held.insert(block_id.to_string(), held);
-            (true, lasts)
+            (true, lasts, older)
         }
     };
+    older.iter().filter(|h| h.saved.is_some()).for_each(|h| not_shown(state, h));
     expire_later(state.clone(), block_id.to_string(), id, turn, lasts);
     if up {
         refresh(state, block_id);
     } else {
         look(state, block_id);
-    }
-}
-
-/// Holds the sign-in `held` for pane `block_id`, which `waits` for its turn or not, in place of an earlier one the page
-/// never moved on from.
-pub(super) fn hold_sign_in(o: &mut Offers, block_id: &str, held: Held, waits: bool) {
-    if let Some(waiting) = o.waiting.get_mut(block_id) {
-        waiting.retain(|h| !h.is_sign_in() || h.moved_on);
-    }
-    if waits {
-        o.waiting.entry(block_id.to_string()).or_default().push(held);
-    } else {
-        o.held.insert(block_id.to_string(), held);
     }
 }
 
@@ -156,7 +145,7 @@ pub(super) fn look(state: &AppState, block_id: &str) {
                     o.looking.remove(&block_id);
                     o.waiting.remove(&block_id).unwrap_or_default()
                 };
-                return gone.iter().for_each(|h| not_asked(&state, h));
+                return gone.iter().for_each(|h| not_shown(&state, h));
             }
             {
                 let mut o = OFFERS.lock();
@@ -216,10 +205,14 @@ fn still_open(state: &AppState, h: &Held) -> bool {
     decide(state, &space, &h.username, &h.password).is_some() || signins::saved_as(&state.identity_store, &space, &h.username, &h.password).is_err()
 }
 
-/// Activity says that a password change was let go unasked. Anything else that waited goes as an offer does.
-pub(super) fn not_asked(state: &AppState, h: &Held) {
-    if h.is_change() {
-        crate::server::browser_change::not_asked(state, &(h.profile.clone(), h.origin.clone(), h.username.to_string()));
+/// `h` waited and goes without having come up: Activity says so of a password change, asked about or saved. Anything else
+/// goes as an offer does.
+pub(super) fn not_shown(state: &AppState, h: &Held) {
+    use crate::server::browser_change::{not_asked, saved_unseen};
+    if let Some(saved) = &h.saved {
+        saved_unseen(state, &saved.id, &h.origin);
+    } else if h.is_change() {
+        not_asked(state, &(h.profile.clone(), h.origin.clone(), h.username.to_string()));
     }
 }
 

@@ -229,8 +229,13 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         Some(i) if username.is_empty() && i.origin == origin && i.at.elapsed() < HOLD => i.username,
         _ => username,
     };
-    // What waits about this account is older than this sign-in.
-    let out_of_date = offers.drop_waiting(&profile, origin, &joined);
+    // What waits about this account is older than this sign-in. One that names no account says nothing of a named one.
+    let older = |h: &Held| h.origin == origin && (*h.username == *joined || h.username.is_empty());
+    let out_of_date = offers.drop_waiting(&profile, older);
+    // A sign-in waiting here whose page never moved on didn't go through, or can't be told to have.
+    if let Some(waiting) = offers.waiting.get_mut(block_id) {
+        waiting.retain(|h| !h.is_sign_in() || h.moved_on);
+    }
     let waits = offers.sign_in_waits(block_id, origin, &joined);
     // A newer sign-in in the pane replaces what it held, offered or not: an
     // earlier wrong password's "Update" must not outlive the right one. A question
@@ -240,8 +245,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     // The same user signing in again with another password right after one was kept: the kept one was probably the wrong
     // password (the person's Undo is gone with the strip), so what that save did is put back before this one is looked at.
     let mut retry = false;
-    let earlier = replaced.iter().chain(out_of_date.iter().filter(|(pane, _)| pane == block_id).map(|(_, h)| h));
-    if let Some(saved) = earlier.filter(|h| h.origin == origin && *h.username == *joined).find_map(|h| h.saved.as_ref()) {
+    if let Some(saved) = replaced.as_ref().filter(|h| h.origin == origin && *h.username == *joined).and_then(|h| h.saved.as_ref()) {
         if signins::saved_as(&state.identity_store, &space, &joined, &password) == Ok(Some(false)) {
             match undo(state, block_id, saved) {
                 Ok(()) => retry = true,
@@ -259,7 +263,11 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
             // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
             // leaves the field up, a tab closes): the password isn't kept past that.
             expire_later(state.clone(), block_id.to_string(), held.id.clone(), held.turn, HOLD);
-            turns::hold_sign_in(offers, block_id, held, waits);
+            if waits {
+                offers.waiting.entry(block_id.to_string()).or_default().push(held);
+            } else {
+                offers.held.insert(block_id.to_string(), held);
+            }
         }
         // A question about a password change stays unless this sign-in has one of its own to ask.
         None => offers.held.extend(replaced.filter(|h| h.unconfirmed || h.ask).map(|h| (block_id.to_string(), h))),
@@ -269,7 +277,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         turns::look(state, block_id);
     }
     // One with this very password is this sign-in's own to offer.
-    out_of_date.iter().filter(|(_, h)| *h.password != *password).for_each(|(_, h)| turns::not_asked(state, h));
+    out_of_date.iter().filter(|(_, h)| *h.password != *password).for_each(|(_, h)| turns::not_shown(state, h));
     super::browser_change::drop_held(state, &profile, origin, &joined, &password);
     // The pair a showing bar offered is gone: so is the bar.
     turns::refresh(state, block_id);
@@ -369,9 +377,11 @@ pub(crate) fn ask_sign_up(state: &AppState, block_id: &str, origin: &str, userna
     ask_unconfirmed(state, block_id, origin, username, password, Some(made), false);
 }
 
-/// Takes down the question about a password change that the site turns out not to have taken. Whether one was up.
-pub(crate) fn drop_change_question(state: &AppState, block_id: &str) -> bool {
-    let was_up = OFFERS.lock().take(block_id, |h| h.ask).is_some();
+/// Takes down the question about the change to `password` of `username` on `origin`, which the site turns out not to have
+/// taken. Whether it was up or waiting.
+pub(crate) fn drop_change_question(state: &AppState, block_id: &str, origin: &str, username: &str, password: &str) -> bool {
+    let this = |h: &Held| h.ask && h.origin == origin && *h.username == *username && *h.password == *password;
+    let was_up = OFFERS.lock().take(block_id, this).is_some();
     turns::refresh(state, block_id);
     was_up
 }
@@ -389,8 +399,12 @@ pub(crate) fn took_change_asked(state: &AppState, profile: &str, origin: &str, u
 }
 
 /// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
-/// of that account is the one to ask about.
+/// of that account is the one to ask about. What else waits about the account is older than the change and goes too:
+/// sign-ins, and the strip of an earlier change that was saved.
 pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str) {
+    let older = |h: &Held| (h.is_sign_in() || h.saved.is_some()) && h.of(origin, username);
+    let waited = OFFERS.lock().drop_waiting(profile, older);
+    waited.iter().for_each(|(_, h)| turns::not_shown(state, h));
     let panes: Vec<String> = {
         let mut offers = OFFERS.lock();
         let of_account = |h: &Held| h.is_change() && h.profile == profile && h.of(origin, username);
@@ -401,6 +415,11 @@ pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &st
         panes
     };
     panes.iter().for_each(|pane| turns::refresh(state, pane));
+}
+
+/// The same for the sign-ins only: a change of that account that may have happened is held back.
+pub(crate) fn drop_waiting_sign_ins(profile: &str, origin: &str, username: &str) {
+    OFFERS.lock().drop_waiting(profile, |h| h.is_sign_in() && h.of(origin, username));
 }
 
 /// Takes down a question about a sign-up: another password is being made or sent for it.
@@ -578,7 +597,7 @@ fn expire_later(state: AppState, block_id: String, id: String, turn: u32, after:
         tokio::time::sleep(after).await;
         let gone = OFFERS.lock().take(&block_id, |h| h.id == id && h.turn == turn);
         if let Some(held) = gone.filter(|h| h.shown_at.is_none()) {
-            turns::not_asked(&state, &held);
+            turns::not_shown(&state, &held);
         }
         turns::refresh(&state, &block_id);
     });

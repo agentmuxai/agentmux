@@ -105,6 +105,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// What the Activity line is called when a held change is let go.
 const NOT_ASKED: &str = "a password change was not asked about";
+/// What it is called when the strip of a saved change is let go before it came up.
+const NOT_SHOWN: &str = "a changed password was saved, and its notice was not shown";
 /// The Activity action when nobody is asked to keep a password an agent typed.
 const UNTOLD: &str = "couldn't tell whether the site took a new password";
 /// What the Activity line is called when the person was asked, and when the password was typed.
@@ -392,7 +394,7 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
         Of::Made(change) => changes::take_back(&state.identity_store, change, &w.password),
         Of::Person { saved: Some(saved), .. } => signins::undo_if_unchanged(&state.identity_store, saved),
         // A question still up said the site took it: what can be asked now is which password works.
-        Of::Person { saved: None, .. } => Ok(super::browser_signin_offer::drop_change_question(state, block_id)),
+        Of::Person { username, saved: None, .. } => Ok(super::browser_signin_offer::drop_change_question(state, block_id, &w.origin, username, &w.password)),
     };
     match taken_back {
         Ok(true) => {
@@ -493,6 +495,7 @@ fn pane_is_there(state: &AppState, block_id: &str) -> bool {
 fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let account = (profile, w.origin.clone(), username.to_string());
+    super::browser_signin_offer::drop_waiting_sign_ins(&account.0, &account.1, &account.2);
     let (at, since) = (w.at, Instant::now());
     {
         let mut later = LATER.lock();
@@ -539,7 +542,7 @@ fn same_as((p, o, u): &Account, profile: &str, origin: &str, username: &str) -> 
 pub(crate) fn drop_held(state: &AppState, profile: &str, origin: &str, username: &str, password: &str) {
     let gone: Vec<(Account, (String, Waiting))> = {
         let mut later = LATER.lock();
-        let accounts: Vec<Account> = later.keys().filter(|held| same_as(held, profile, origin, username)).cloned().collect();
+        let accounts: Vec<Account> = later.keys().filter(|(p, o, u)| p == profile && o == origin && (u == username || u.is_empty())).cloned().collect();
         accounts.iter().filter_map(|account| later.remove_entry(account)).collect()
     };
     for (account, _) in gone.iter().filter(|(_, (_, w))| *w.password != password) {
@@ -556,6 +559,15 @@ pub(crate) fn not_asked(state: &AppState, (profile, origin, username): &Account)
     };
     let actor = crate::backend::vault::PERSON;
     let l = Line { entry_id: &row.id, label: &row.label, actor, action: NOT_ASKED, target: origin, outcome: "not kept", reason: "" };
+    crate::backend::vault::record_line(&state.identity_store, l);
+    super::vault_handlers::publish(state);
+}
+
+/// Activity says the change saved in `entry` was never shown to the person.
+pub(crate) fn saved_unseen(state: &AppState, entry: &str, origin: &str) {
+    let Some(row) = state.identity_store.vault_get(entry).ok().flatten() else { return };
+    let actor = crate::backend::vault::PERSON;
+    let l = Line { entry_id: &row.id, label: &row.label, actor, action: NOT_SHOWN, target: origin, outcome: "kept", reason: "" };
     crate::backend::vault::record_line(&state.identity_store, l);
     super::vault_handlers::publish(state);
 }

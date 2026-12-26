@@ -28,6 +28,8 @@ export function BrowserSigninOffer(props: {
     const [error, setError] = createSignal<string | null>(null);
     let upSince = 0;
     createRenderEffect(on([() => offer()?.id, () => props.covered()], () => (upSince = performance.now())));
+    // Why an answer failed is about the question it was for.
+    createRenderEffect(on(() => offer()?.id, () => setError(null)));
     const answer = (id: string, answer: "save" | "never" | "not_now" | "undo") => {
         if (performance.now() - upSince < SETTLE_MS) return;
         setError(null);
