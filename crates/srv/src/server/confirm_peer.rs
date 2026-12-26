@@ -10,7 +10,11 @@
 //! - on Linux any other is the person's when its parents or its control group show it (`person_run`: a terminal, the
 //!   desktop, ssh), then an agent's when it carries an agent's environment, then the person's when a client of theirs is
 //!   attached to the tmux it runs in (or to the one that client runs in, and so on), and unknown otherwise;
-//! - on macOS and Windows any other is the person's when it is in no agent's process tree.
+//! - on macOS any other is the person's when its parents show it (`person_run_macos`: Apple's Terminal, ssh), then an
+//!   agent's when it is in an agent's process tree, and unknown otherwise;
+//! - on Linux and macOS an ssh session is not taken while this computer has an ssh connection to itself open
+//!   (`ssh_from_here`);
+//! - on Windows any other is the person's when it is in no agent's process tree.
 //!
 //! One whose process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy
 //! or a tunnel (it carries forwarding headers) are unknown. What is not the person's is refused, and the refusal says what
@@ -19,6 +23,10 @@
 #[cfg(target_os = "linux")]
 #[path = "person_run.rs"]
 mod person_run;
+
+#[cfg(any(target_os = "macos", test))]
+#[path = "person_run_macos.rs"]
+mod person_run_macos;
 
 use super::local_session::{ConfirmHow, Proof};
 use super::AppState;
@@ -44,18 +52,45 @@ macro_rules! persons_terminal {
 }
 pub(crate) use persons_terminal;
 
+/// What each refusal adds on macOS: where a run is shown to be the person's.
+#[cfg(target_os = "macos")]
+macro_rules! on_this_mac {
+    () => {
+        ". On a Mac that is Terminal, an ssh session or an AgentMux terminal pane, not tmux, screen or an editor's terminal"
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! on_this_mac {
+    () => {
+        ""
+    };
+}
+pub(super) use on_this_mac;
+
 /// What is told when the confirm's sender could not be found, or came through a proxy: it was not taken, and the person's own
 /// terminal on this machine, or their own browser on the printed address and code, still works.
 pub(crate) const UNKNOWN_TEXT: &str = concat!(
     "this confirm could not be tied to the person's own terminal on this machine, so it was not taken: the person runs `agentmux-srv open` here in ",
     persons_terminal!(),
-    ", or opens the printed address and code in their own browser"
+    ", or opens the printed address and code in their own browser",
+    on_this_mac!()
 );
+
+/// What is told when an ssh session was not taken because of an ssh connection from this computer to itself.
+macro_rules! ssh_from_here {
+    () => {
+        "an ssh connection from this computer to itself is open, or that could not be checked, so this ssh session was not taken as the person's: "
+    };
+}
+pub(crate) const SSH_FROM_HERE_TEXT: &str = concat!(ssh_from_here!(), "close that connection, or use an AgentMux terminal pane");
+/// For a sign-in's confirm, which the browser answers too: before the first sign-in there may be no pane to use.
+pub(crate) const SSH_FROM_HERE_CONFIRM_TEXT: &str = concat!(ssh_from_here!(), "the person closes that connection, uses an AgentMux terminal pane, or opens the printed address and code in their own browser");
 
 /// The text of a confirm that was not taken.
 pub(crate) fn refusal_text(how: &ConfirmHow) -> &'static str {
     match how {
         ConfirmHow::Refused(_) => REFUSED_TEXT,
+        ConfirmHow::SshFromHere => SSH_FROM_HERE_CONFIRM_TEXT,
         _ => UNKNOWN_TEXT,
     }
 }
@@ -93,10 +128,21 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     }
     // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
     #[cfg(target_os = "linux")]
-    if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, |client| whose(state, registry, client)) {
-        return ConfirmHow::Outside(Proof::Tmux);
+    {
+        let from_here = std::cell::Cell::new(false);
+        let client_of = |client: &[u32]| {
+            let how = whose(state, registry, client);
+            from_here.set(from_here.get() || how == Some(ConfirmHow::SshFromHere));
+            how
+        };
+        if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, client_of) {
+            return ConfirmHow::Outside(Proof::Tmux);
+        }
+        if from_here.get() {
+            return ConfirmHow::SshFromHere;
+        }
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
         return ConfirmHow::Unknown;
     }
     ConfirmHow::Outside(Proof::NoAgentsTree)
@@ -139,8 +185,10 @@ fn attached_by_the_person(
 /// Whose process the first of `chain` is, by the chain itself: what [`shown`] says, then an agent's when it is in the agent's
 /// tree or carries its environment.
 fn whose(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Option<ConfirmHow> {
-    if let Some(how) = shown(state, registry, chain) {
-        return Some(how);
+    // What an ssh connection from here takes away is still an agent's when the chain says so.
+    let by_parents = shown(state, registry, chain);
+    if by_parents.as_ref().is_some_and(|how| *how != ConfirmHow::SshFromHere) {
+        return by_parents;
     }
     if let Some(block) = registry.agent_block_holding(chain) {
         return Some(refused(state, block));
@@ -149,7 +197,7 @@ fn whose(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Op
     if let Some(block) = registry.agent_block_in_environment(chain) {
         return Some(refused(state, block));
     }
-    None
+    by_parents
 }
 
 /// Whose process the first of `chain` is, where something shows it.
@@ -169,9 +217,24 @@ fn shown(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Op
     }
     #[cfg(target_os = "linux")]
     if let Some(proof) = person_run::shown(chain) {
-        return Some(ConfirmHow::Outside(proof));
+        let through_ssh = person_run::through_ssh(chain);
+        return Some(unless_from_here(proof, through_ssh, agentmux_srv_core::backend::ssh_from_here::open));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(proof) = person_run_macos::shown(chain) {
+        return Some(unless_from_here(proof, false, agentmux_srv_core::backend::ssh_from_here::open));
     }
     None
+}
+
+/// What `proof` comes to. One of an ssh session, or for a run below an ssh server, is not taken while `from_here` says that
+/// this computer has an ssh connection to itself.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn unless_from_here(proof: Proof, through_ssh: bool, from_here: impl FnOnce() -> bool) -> ConfirmHow {
+    if (proof == Proof::Ssh || through_ssh) && from_here() {
+        return ConfirmHow::SshFromHere;
+    }
+    ConfirmHow::Outside(proof)
 }
 
 fn refused(state: &AppState, block: String) -> ConfirmHow {

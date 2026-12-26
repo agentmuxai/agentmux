@@ -109,7 +109,7 @@ Secrets the corrected `release.yml` requires (agentmuxai/agentmux):
 - `LANDING_DEPLOY_TOKEN` — PAT (repo scope) to fire `repository_dispatch` at agentmux-landing
 - `WINGET_TOKEN` — fork/PR token for the winget-pkgs manifest PR
 - `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, `MSSTORE_CLIENT_SECRET`, `MSSTORE_SELLER_ID` — MS Store (job is `continue-on-error: true`, so absence only skips Store submission)
-- `A5AF_PACKAGES_TOKEN`, Apple signing secrets, `CEF_RUNTIME_TOKEN` — already present (build jobs)
+- The packages token, Apple signing secrets, `CEF_RUNTIME_TOKEN` — already present (build jobs)
 - **No `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`** — removed by R1.
 
 ---
@@ -131,7 +131,7 @@ used rather than introducing a new one; the details live in that repo.
 
 Secrets the corrected `landing-deploy.yml` requires (agentmuxai/agentmux-landing):
 - The deploy's AWS credential — see Open Question OQ-A
-- `A5AF_PACKAGES_TOKEN` — for `@a5af` GitHub Packages during `npm ci`
+- A packages token — for GitHub Packages during `npm ci`
 - `GITHUB_TOKEN` (auto) — `fetch-release.mjs` uses `gh` to read the public release
 
 ---

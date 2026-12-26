@@ -90,10 +90,11 @@ impl From<Outcome> for UpdateAnswer {
 const NOT_FOUND_TEXT: &str = concat!(
     "this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in ",
     super::confirm_peer::persons_terminal!(),
-    ", or presses Upgrade in the page"
+    ", or presses Upgrade in the page",
+    super::confirm_peer::on_this_mac!()
 );
 
-/// Added on Linux for an upgrade by a run that nothing shows to be the person's, as a scheduled job's is.
+/// Added on Linux and macOS for an upgrade by a run that nothing shows to be the person's, as a scheduled job's is.
 const SCHEDULED_TEXT: &str = "A scheduled job cannot start an upgrade, and need not: with automatic updates on (update:auto, update:autodownload and update:autoapply, all on by default) a server installed with the install command installs a new release by itself";
 
 pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -124,7 +125,11 @@ pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<Co
 fn cancel(how: &ConfirmHow) -> UpdateAnswer {
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), "update: a cancel that is not the person's own run was not taken");
-        return UpdateAnswer::NotPerson { message: "only the person's own run can cancel an upgrade".into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => "only the person's own run can cancel an upgrade",
+        };
+        return UpdateAnswer::NotPerson { message: message.into() };
     }
     match crate::backend::update::restart::cancel() {
         Ok(_) => UpdateAnswer::Cancelled,
@@ -177,9 +182,10 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
             Some(agent) => file_for_agent(state, agent, version).await,
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a run that could not be tied to the person's terminal started nothing");
-            let scheduled = cfg!(target_os = "linux") && *how == ConfirmHow::Unknown;
+            let scheduled = cfg!(any(target_os = "linux", target_os = "macos")) && *how == ConfirmHow::Unknown;
             UpdateAnswer::NotPerson { message: if scheduled { format!("{NOT_FOUND_TEXT}. {SCHEDULED_TEXT}") } else { NOT_FOUND_TEXT.into() } }
         }
     }
@@ -207,6 +213,7 @@ async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer
             },
             None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
         },
+        ConfirmHow::SshFromHere => UpdateAnswer::NotPerson { message: super::confirm_peer::SSH_FROM_HERE_TEXT.into() },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a rollback that could not be tied to the person's terminal started nothing");
             UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }
