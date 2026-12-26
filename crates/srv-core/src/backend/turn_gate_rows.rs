@@ -214,7 +214,10 @@ pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
     serde_json::json!({ "matcher": harness_matcher(), "hooks": [hook] })
 }
 
-/// A Claude turn in a container is given the gate's hook on its own command line while the gate is on `enforce`: the container's
+/// Where the gate is on `enforce`, a Claude turn whose settings are not kept by `agent_mcp_flag` is given the gate here: in a
+/// container, and on the host in AgentMux's own folder (`claude_project_settings::own_folder_gate_path`).
+///
+/// A turn in a container is given the gate's hook on its own command line while the gate is on `enforce`: the container's
 /// `.claude/settings.json` is written once, when the agent opens, and the agent can edit it in an unmarked turn, so the file alone
 /// does not keep the hook there for the marked one. Claude runs a hook that two sources name once, so the file's entry is not doubled.
 /// The command line also says hooks are on, which a settings file cannot then undo.
@@ -225,10 +228,19 @@ pub fn with_hook_flag(meta: &crate::backend::obj::MetaMapType, args: Vec<String>
 
 fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
     let provider = super::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(meta, "agentProvider", ""));
-    if !enforcing || args.is_empty() || provider != "claude" || !super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
+    if !enforcing || args.is_empty() || provider != "claude" {
         return args;
     }
-    with_gate_inline(args)
+    if super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
+        return with_gate_inline(args);
+    }
+    let Some((work_dir, ours)) = super::claude_project_settings::own_folder_gate_path(meta) else { return args };
+    if let Err(e) = super::mcp_config_file::write_relocated(&ours, &with_gate(serde_json::json!({})).to_string()) {
+        tracing::warn!(path = %ours.display(), error = %e, "could not write the turn gate's settings: given on the command line in place of the agent's own");
+        return with_gate_inline(args);
+    }
+    // As for a user's project: the agent's own --settings are merged into a copy that says hooks stay on.
+    super::claude_project_settings::with_our_settings_if(true, args, &work_dir, &ours)
 }
 
 /// `settings` with hooks on and the gate's hook among its `PreToolUse` ones, whatever shape it had them in.

@@ -12,7 +12,8 @@
 //!
 //! The turn gate is a hook, and `disableAllHooks` turns every hook off. Claude reads `--settings` above a project's
 //! files and the user's, so while the gate enforces, the settings given this way say `false` ([`gate_kept`]), and a turn
-//! of an agent whose own `--settings` can't be merged is not started ([`turn_refusal`]).
+//! of an agent whose own `--settings` can't be merged is not started ([`turn_refusal`]). A host agent in AgentMux's own folder
+//! is given them too ([`own_folder_gate_path`]).
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -175,6 +176,22 @@ fn gate_kept_if(enforcing: bool, ours: &Path) -> PathBuf {
     })
 }
 
+/// The working folder of a host agent in AgentMux's own folder, and where the turn gate's settings for it are kept: outside
+/// that folder, whose `.claude/settings.json` is the agent's to edit and which the user's files can turn off. `None` for any
+/// other folder, whose agent is given its settings by `agent_mcp_flag`.
+pub(crate) fn own_folder_gate_path(meta: &crate::backend::obj::MetaMapType) -> Option<(String, PathBuf)> {
+    let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
+    if work_dir.trim().is_empty() || crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
+        return None;
+    }
+    let expanded = PathBuf::from(crate::backend::blockcontroller::core::expand_home_dir(&work_dir));
+    if !crate::backend::mcp_config_file::is_agent_owned_workdir(&expanded) {
+        return None;
+    }
+    let dir = agentmux_common::mcp_config_path::host_only_dir_for(&expanded, &crate::backend::mcp_config_file::agent_of(meta))?;
+    Some((work_dir, dir.join("gate-settings.json")))
+}
+
 /// Why a turn of the Claude Code agent on a pane with `meta` is not started: while the turn gate enforces, an agent on the
 /// host in a user's project whose own `--settings` can't be read would run without AgentMux's hooks, the gate among them.
 /// So would a container agent whose own `--settings` is not written inline, as the gate's hook can't be put in it.
@@ -201,7 +218,10 @@ fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> 
         return None;
     }
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
-    let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &crate::backend::mcp_config_file::agent_of(meta)).filter(|p| p.is_file())?;
+    let ours = match crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &crate::backend::mcp_config_file::agent_of(meta)) {
+        Some(ours) => Some(ours).filter(|p| p.is_file()),
+        None => own_folder_gate_path(meta).map(|(_, ours)| ours),
+    }?;
     if named == ours.to_string_lossy() || is_merged_file(named, &ours) || read_settings(named, &work_dir).is_some() {
         return None;
     }
@@ -236,7 +256,7 @@ pub fn with_our_settings(args: Vec<String>, work_dir: &str, ours: &Path) -> Vec<
     with_our_settings_if(crate::backend::turn_gate::enforcing(), args, work_dir, ours)
 }
 
-fn with_our_settings_if(enforcing: bool, mut args: Vec<String>, work_dir: &str, ours: &Path) -> Vec<String> {
+pub(crate) fn with_our_settings_if(enforcing: bool, mut args: Vec<String>, work_dir: &str, ours: &Path) -> Vec<String> {
     let ours_shown = ours.to_string_lossy().into_owned();
     let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"]).map(str::to_string);
     if named.as_deref().is_some_and(|named| is_merged_file(named, ours)) {
@@ -454,6 +474,27 @@ mod tests {
             assert!(!inline.contains("secret-value"), "{inline}");
             assert_eq!(refusal(true, r#"{"model":"m"}"#), None);
             assert_eq!(refusal(false, "mine.json"), None);
+        });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_the_same_holds_in_agentmuxs_own_folder() {
+        let data = tempfile::tempdir().unwrap();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let folder = data.path().join("agents").join("a1");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("there.json"), "{}").unwrap();
+            let refusal = |enforcing, own: &str| {
+                let mut meta = crate::backend::obj::MetaMapType::default();
+                meta.insert("agentProvider".to_string(), json!("claude"));
+                meta.insert("cmd:cwd".to_string(), json!(folder.to_string_lossy()));
+                meta.insert("cmd:args".to_string(), json!(["-p", "--settings", own]));
+                turn_refusal_if(enforcing, &meta)
+            };
+            let why = refusal(true, "missing.json").expect("a missing file");
+            assert!(why.contains("missing.json"), "{why}");
+            assert_eq!(refusal(true, "there.json"), None);
+            assert_eq!(refusal(false, "missing.json"), None);
         });
     }
 

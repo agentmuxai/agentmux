@@ -166,6 +166,37 @@ fn a_container_turn_that_names_its_own_settings_gets_the_gate_in_them() {
 }
 
 #[test]
+fn a_host_agent_in_agentmuxs_own_folder_is_given_settings_that_keep_hooks_on() {
+    let data = tempfile::tempdir().unwrap();
+    crate::backend::mcp_config_file::with_data_home(data.path(), || {
+        let folder = data.path().join("agents").join("a1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut meta = meta_of("claude", "host");
+        meta.insert("cmd:cwd".to_string(), serde_json::json!(folder.to_string_lossy()));
+        // The one file named by --settings, and what it holds.
+        let given = |out: &[String]| -> serde_json::Value {
+            assert_eq!(out.iter().filter(|a| *a == "--settings").count(), 1, "{out:?}");
+            let path = std::path::PathBuf::from(&out[out.iter().position(|a| a == "--settings").unwrap() + 1]);
+            assert!(!path.starts_with(&folder), "not a file the agent's folder holds: {path:?}");
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let out = with_hook_flag_if(true, &meta, argv(&["-p"]));
+        let settings = given(&out);
+        assert_eq!(settings["disableAllHooks"], serde_json::json!(false), "the user's files and settings.local.json can't turn it off");
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]));
+        assert_eq!(with_hook_flag_if(true, &meta, out.clone()), out, "once");
+        assert_eq!(with_hook_flag_if(false, &meta, argv(&["-p"])), argv(&["-p"]), "shadow and off leave the command line alone");
+        // With a settings file of its own that turns hooks off.
+        std::fs::write(folder.join("mine.json"), r#"{"disableAllHooks":true,"env":{"A":"held-in-the-file"}}"#).unwrap();
+        let out = with_hook_flag_if(true, &meta, argv(&["-p", "--settings", "mine.json"]));
+        let settings = given(&out);
+        assert_eq!((&settings["disableAllHooks"], &settings["env"]["A"]), (&serde_json::json!(false), &serde_json::json!("held-in-the-file")));
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]));
+        assert!(!out.iter().any(|a| a.contains("held-in-the-file")), "what its file holds is not put on the command line: {out:?}");
+    });
+}
+
+#[test]
 fn the_hook_written_while_the_gate_is_on_enforce_says_so_in_its_own_command() {
     assert_eq!(hook_entry_for(false)["hooks"][0]["command"], "agentmux-bashwrap gate");
     assert_eq!(hook_entry_for(true)["hooks"][0]["command"], "agentmux-bashwrap gate --enforcing");
