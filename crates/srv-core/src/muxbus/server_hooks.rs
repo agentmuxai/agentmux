@@ -31,6 +31,9 @@ pub trait ServerHooks: Send + Sync {
     /// ends in an error. `true` when the caller gives the claim back to the relay instead.
     fn give_back_for_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
 
+    /// Nothing is wrong with the agent here that `req` is for: it waits to be started, and `req` is no reason to start it.
+    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool;
+
     /// The agent here that `target` names can't work now (out of quota, signed out).
     fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool;
 
@@ -105,6 +108,9 @@ impl ServerHooks for NotReady {
     fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
         false
     }
+    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, _: &InjectionRequest) -> bool {
+        false
+    }
     fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, _: &str) -> bool {
         false
     }
@@ -152,6 +158,9 @@ impl ServerHooks for PlainSteps {
     }
     fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
         TEST_LIMITED.lock().unwrap().contains(&req.target_agent) || TEST_WAITING.lock().unwrap().contains(&req.target_agent)
+    }
+    fn waits_for_a_start(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
     fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, target: &str) -> bool {
         TEST_LIMITED.lock().unwrap().iter().any(|a| a == target)

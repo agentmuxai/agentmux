@@ -193,11 +193,13 @@ fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) ->
 /// The agent stays registered meanwhile: the registration is its address, and a never-run agent is registered so that
 /// work can start it, so registration can't answer this.
 ///
-/// Only source `cron`, the scheduler's own send before delivery is installed, is exempt. A scheduled prompt is a one-step drone
+/// Exempt are source `cron`, the scheduler's own send before delivery is installed, and the person's Chat post. A scheduled prompt is a one-step drone
 /// (source `drone`, with a job run) and is not. A job's message is what its run is for, not a note: it starts an agent with no
 /// process whether or not it wants a reply, and one to a stopped agent is not even kept ([`misses_a_stopped_agent`]). BLOCKING.
 pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id: &str, target_uid: &str) -> bool {
-    if req.source_agent.as_deref() == Some("cron") {
+    // `chat` is set only by srv's chat bridge, never read from a request body, and the bridge wakes an agent only for a post of
+    // the person's: it is the person's own message.
+    if req.source_agent.as_deref() == Some("cron") || req.chat.is_some() {
         return false;
     }
     if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b)) {

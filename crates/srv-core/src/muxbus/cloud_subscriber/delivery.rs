@@ -15,6 +15,9 @@ pub mod steps;
 #[path = "reagent_age.rs"]
 pub mod reagent_age;
 
+#[path = "delivery_waiting.rs"]
+mod waiting;
+
 /// One agent's answer to a pending pull, single or batched.
 #[derive(Deserialize)]
 pub(super) struct PendingResp {
@@ -163,6 +166,11 @@ pub(super) async fn claim_and_deliver(
         return AgentSyncOutcome::Ok;
     }
 
+    // Given back before to wait for a start, and still waiting: left where it is.
+    if waiting::leave_waiting(hooks, mstore, handler, agent_id, &mut body) {
+        delivery_status::fetched(agent_id, 0, &body.expired);
+        return AgentSyncOutcome::Ok;
+    }
     // Claim BEFORE delivering, not after: this is what prevents
     // double-delivery when the same agent_id is concurrently registered by
     // another AgentMux channel on this host (an intentionally-supported
@@ -209,10 +217,16 @@ pub(super) async fn claim_and_deliver(
             delivered_count += 1;
             continue;
         }
-        // Not held, and its agent can't work now: injected it would start a turn that ends in an error (HTTP 429).
+        // Not held, and its agent can't work now (injected it would start a turn that ends in an error, HTTP 429) or only
+        // waits to be started.
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
         if hooks.give_back_for_unavailable(mstore, handler, &req) {
-            delivery_status::left_at_relay(agent_id);
+            // Waiting for a start is not being unable to work: there is nothing to tell the agent later.
+            if !limited && hooks.waits_for_a_start(mstore, handler, &req) {
+                waiting::remember(agent_id, &inj.id, &req);
+            } else {
+                delivery_status::left_at_relay(agent_id);
+            }
             steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::GivenBack);
             note_flow(&req, MessageFlowOutcome::Queued);
             hooks.settle_files(&req, false);

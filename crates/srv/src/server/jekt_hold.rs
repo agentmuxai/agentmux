@@ -759,7 +759,7 @@ pub(crate) fn give_back_for_unavailable(
 }
 
 /// Whether the agent here that `req` is for is registered with no process, and `req` is no reason to start it.
-fn waits_here(
+pub(super) fn waits_here(
     mstore: &crate::backend::storage::store::Store,
     handler: &crate::backend::reactive::handler::ReactiveHandler,
     req: &InjectionRequest,
