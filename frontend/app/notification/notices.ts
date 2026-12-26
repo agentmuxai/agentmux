@@ -24,7 +24,7 @@ import { makeWindowFocusSignal } from "@/app/window/window-focus";
 import { getApi } from "@/util/app-api";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { noticesPaused } from "./attention-toast";
-import { CLOUD_SIGN_IN_NOTICE, runChecks, snoozeArgs, visibleNotices, type Finding, type Notice, type SnoozeChoice } from "./notice-checks";
+import { CLOUD_SIGN_IN_LAST_DAY_NOTICE, CLOUD_SIGN_IN_NOTICE, runChecks, snoozeArgs, visibleNotices, type Finding, type Notice, type SnoozeChoice } from "./notice-checks";
 import { setHistoryRecording, startNotificationHistory } from "./notification-history";
 import { setNotificationAction } from "./usenotification";
 
@@ -177,7 +177,7 @@ function installNotices(): void {
         onMuxEvent(WpsEvent.NotificationsChanged, () => void notices.reread());
         // A new sign-in takes its notice away at once, not at the next hourly run.
         onMuxbusStatusEvent(() => {
-            if (open().some((n) => n.key === CLOUD_SIGN_IN_NOTICE)) void notices.refresh(false);
+            if (open().some((n) => n.key === CLOUD_SIGN_IN_NOTICE || n.key === CLOUD_SIGN_IN_LAST_DAY_NOTICE)) void notices.refresh(false);
         });
     });
 }

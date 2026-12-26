@@ -19,8 +19,9 @@
  * See docs/specs/archive/SPEC_TRUST_CENTER_2026_06_15.md and muxbus/pkce.rs.
  */
 
-import { createRoot, createSignal, getOwner, onCleanup, Show, type Accessor, type JSX } from "solid-js";
-import { pushNotification } from "@/app/store/flash-notifications";
+import { createEffect, createRoot, createSignal, getOwner, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
+import { setNotificationAction } from "@/app/notification/usenotification";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ProviderLogo } from "@/element/ProviderLogo";
@@ -465,10 +466,46 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
 
 AgentMuxConnectPanel.displayName = "AgentMuxConnectPanel";
 
-/** The sign-in, started from outside a panel (a notice's button): the same flow, with a failure said as a notification. */
+const ADDRESS_TOAST = "cloud-sign-in-address";
+const OPEN_ADDRESS = "cloud-sign-in:open";
+const COPY_ADDRESS = "cloud-sign-in:copy";
+
+/**
+ * A sign-in that runs through the page's address (a Linux desktop, a browser on a Headless server) has no panel here to
+ * show it: a toast does, with why the page did not open. The address is in its buttons only, not in the history.
+ */
+function showTheAddress(url: string, why: string | null): void {
+    setNotificationAction(OPEN_ADDRESS, () => {
+        // A button takes its toast away: put it back if the page did not open.
+        void openWhereThePersonIs(url, () => {}).then((opened) => {
+            if (!opened) showTheAddress(url, why);
+        });
+    });
+    setNotificationAction(COPY_ADDRESS, () => void getApi().writeClipboardText(url));
+    pushNotification({
+        id: ADDRESS_TOAST,
+        icon: "arrow-up-right-from-square",
+        title: t("notices.cloudSignIn.address"),
+        message: why ?? t("signin.openPage"),
+        timestamp: new Date().toISOString(),
+        persistent: true,
+        actions: [
+            { label: t("notices.toast.open"), actionKey: OPEN_ADDRESS },
+            { label: t("signin.copyLink"), actionKey: COPY_ADDRESS, color: "grey" },
+        ],
+    });
+}
+
+/** The sign-in, started from outside a panel (a notice's button): the same flow, with its address and a failure said as notifications. */
 export async function signInToAgentMuxCloud(): Promise<void> {
     await createRoot(async (dispose) => {
         const muxbus = useMuxBusStatus();
+        createEffect(
+            on([muxbus.signInUrl, muxbus.error], ([url, why]) => {
+                if (url) showTheAddress(url, why);
+                else removeNotificationById(ADDRESS_TOAST);
+            })
+        );
         try {
             await muxbus.connect();
             const why = muxbus.error();

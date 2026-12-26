@@ -179,6 +179,15 @@ describe("the Cloud sign-in that is about to end", () => {
         expect(cloudSignInFinding({ connected: true }, now)).toBeNull();
     });
 
+    it("is not held back on the last day by a snooze of the earlier notice, and can't be snoozed then", () => {
+        const ahead = cloudSignInFinding(status(day + 1000), now)!;
+        const last = cloudSignInFinding(status(day), now)!;
+        const snoozed = [{ key: ahead.key, dismissed: [], told: ahead.subjects, snooze_until_ms: now + day, snooze_version: "" }];
+        expect(visibleNotices([ahead], snoozed, now, "1")).toEqual([]);
+        expect(visibleNotices([last], snoozed, now, "1")).toHaveLength(1);
+        expect(last.snooze).toEqual([]);
+    });
+
     it("raises it three days ahead, and as a new one on the last day", () => {
         const ahead = cloudSignInFinding(status(3 * day), now)!;
         const last = cloudSignInFinding(status(day), now)!;

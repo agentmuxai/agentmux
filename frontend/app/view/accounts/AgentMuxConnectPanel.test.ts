@@ -309,3 +309,34 @@ describe("useMuxBusStatus follows the session across windows", () => {
         expect(rpc.MuxBusStatusCommand).not.toHaveBeenCalled();
     });
 });
+
+// A sign-in started from a notice has no panel to show the sign-in page's address in.
+describe("signInToAgentMuxCloud through the address", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("offers the address while it waits, with why the page did not open, and takes it away at the end", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        (await import("@/util/platformutil")).setPlatform("linux");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/authorize" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "pending" });
+        host.openExternalChecked.mockRejectedValue(new Error("no launcher"));
+        const toast = () => notifications().find((n) => n.id === "cloud-sign-in-address");
+
+        const done = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+        expect(toast()!.message).toContain("no launcher");
+        expect(toast()!.persistent).toBe(true);
+        expect(toast()!.actions?.map((a) => a.actionKey)).toEqual(["cloud-sign-in:open", "cloud-sign-in:copy"]);
+
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, loginState: "idle" });
+        await done;
+        expect(toast()).toBeUndefined();
+    }, 15_000);
+});

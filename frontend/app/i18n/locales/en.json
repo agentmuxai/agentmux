@@ -6683,6 +6683,7 @@
     "notices.cloudSignIn.title.other": "Sign in to AgentMux Cloud again before {{date}}",
     "notices.cloudSignIn.message": "Your sign-in ends then, and this computer stops getting cloud messages and review notices. Signing in now starts a new one and drops nothing.",
     "notices.cloudSignIn.failed": "AgentMux Cloud sign-in did not finish",
+    "notices.cloudSignIn.address": "Finish signing in to AgentMux Cloud",
     "notices.museSandbox.title.one": "Muse Code: its sandbox setup is still to do",
     "notices.museSandbox.title.other": "Muse Code: its sandbox setup is still to do",
     "notices.museSandbox.message": "Muse Code can't run commands on this computer until it is done. It takes one Windows administrator prompt, once. Open Connectors, then choose Set up Muse's sandbox in the Muse Code row.",

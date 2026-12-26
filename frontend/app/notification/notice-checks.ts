@@ -170,12 +170,15 @@ async function museSandboxCheck(): Promise<Finding | null> {
 // ---- The AgentMux Cloud sign-in is about to end ----------------------------------------------------------------------
 
 export const CLOUD_SIGN_IN_NOTICE = "cloud-sign-in-ending";
+/** The last day's warning has a key of its own, so a snooze of the earlier notice does not hold it back. */
+export const CLOUD_SIGN_IN_LAST_DAY_NOTICE = "cloud-sign-in-last-day";
 /** How long before the sign-in ends the notice appears. */
 const CLOUD_SIGN_IN_AHEAD_MS = 3 * DAY_MS;
 
 /**
- * The notice for a Cloud sign-in that ends within three days. Its subject changes on the last day, so a person who
- * dismissed the first one is told once more. One that already ended has its own "sign in" state elsewhere.
+ * The notice for a Cloud sign-in that ends within three days. On the last day it is another notice, so a person who
+ * snoozed or dismissed the first one is told once more, and it can't be snoozed past the end. One that already ended has
+ * its own "sign in" state elsewhere.
  */
 export function cloudSignInFinding(
     status: { connected: boolean; needsReauth?: boolean; signInEndsAt?: number } | null | undefined,
@@ -188,14 +191,14 @@ export function cloudSignInFinding(
     const lastDay = left <= DAY_MS;
     const date = new Date(ends).toLocaleString(undefined, { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     return {
-        key: CLOUD_SIGN_IN_NOTICE,
+        key: lastDay ? CLOUD_SIGN_IN_LAST_DAY_NOTICE : CLOUD_SIGN_IN_NOTICE,
         subjects: [`${lastDay ? "last-day" : "ending"}:${status.signInEndsAt}`],
         severity: lastDay ? "warning" : "info",
         titleKey: "notices.cloudSignIn.title",
         messageKey: "notices.cloudSignIn.message",
         params: { date },
         action: { kind: "cloud-sign-in" },
-        snooze: ["1d"],
+        snooze: lastDay ? [] : ["1d"],
     };
 }
 
