@@ -1229,6 +1229,131 @@ async fn a_later_sign_in_makes_a_held_change_of_its_account_out_of_date() {
     }
 }
 
+fn sends_in(s: &Setup, pane: &str, site: &str, username: &str, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, pane, site, text(username), text(password), false);
+}
+
+fn takes_in(s: &Setup, pane: &str, site: &str, username: &str, password: &str) {
+    sends_in(s, pane, site, username, password);
+    super::super::browser_change::posted(pane);
+    super::super::browser_change::landed(&s.state, pane, false, true);
+}
+
+fn space_of(site: &str) -> crate::backend::vault::signins::Space {
+    crate::backend::vault::signins::Space { profile: "personal".into(), origin: site.into(), realm: String::new(), proxy: false }
+}
+
+#[tokio::test]
+async fn a_sign_in_its_page_never_left_goes_with_the_next_one_in_the_tab() {
+    use super::super::browser_signin_offer::{self as offers, Answer};
+    use crate::backend::vault::signins;
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the new one");
+    let elsewhere = site();
+    signins::save(&s.state.identity_store, &space_of(&elsewhere), "carol", "carol's").unwrap();
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    offers::offer(&s.state, &s.block, &elsewhere, text("bob"), Some(text("not his password")));
+    signs_in(&s, &s.block, &elsewhere, "carol", "carol's");
+    answer_in(&s, &s.block, &strip_of(&s), Answer::NotNow);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
+    assert_eq!(signins::saved_as(&s.state.identity_store, &space_of(&elsewhere), "bob", "").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_change_makes_a_waiting_sign_in_of_its_account_out_of_date_in_any_tab() {
+    use super::super::browser_signin_offer::Answer;
+    use crate::backend::vault::changes;
+    // A change the person typed, and one made for an agent.
+    for made in [false, true] {
+        let s = setup(None).await;
+        let alex = change_form(&s, "alex@example.com", "the one that works");
+        change_form(&s, "sam@example.com", "another");
+        unclear_change_in(&s, &s.block, "sam@example.com", "sam's new one");
+        let first = strip_of(&s);
+        signs_in(&s, &s.block, &s.site, "alex@example.com", "an earlier one");
+        if made {
+            let row = s.state.identity_store.vault_get(&alex).unwrap().unwrap();
+            let change = changes::start(&s.state.identity_store, &row, "the newest", &s.auth.agent_id).unwrap();
+            changes::typed(&s.state.identity_store, &change).unwrap();
+        }
+        takes_in(&s, &another_pane(&s), &s.site, "alex@example.com", "the newest");
+        assert_eq!(password_of(&s, &alex), "the newest", "made {made}");
+        answer_in(&s, &s.block, &first, Answer::NotNow);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(password_of(&s, &alex), "the newest", "made {made}");
+        assert!(strip_of(&s).is_null(), "made {made}: {}", strip_of(&s));
+    }
+}
+
+#[tokio::test]
+async fn a_form_that_returns_takes_down_only_the_question_of_its_own_change() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    takes_unnamed(&s, "the one the site took");
+    let first = strip_of(&s);
+    let elsewhere = site();
+    let bob = crate::backend::vault::signins::save(&s.state.identity_store, &space_of(&elsewhere), "bob", "bob's").unwrap();
+    sends_in(&s, &s.block, &elsewhere, "", "bob's new one");
+    super::super::browser_change::form_gone(&s.state, &s.block);
+    form_returns(&s);
+    assert_eq!(strip_of(&s), first);
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["unconfirmed"].as_bool()), (Some("bo***"), Some(true)), "{second}");
+    assert_eq!(password_of(&s, &bob), "bob's");
+}
+
+#[tokio::test]
+async fn a_change_saved_with_a_strip_that_never_came_up_is_said_in_activity() {
+    const SAID: &str = "a changed password was saved, and its notice was not shown";
+    // Its tab closes, a newer change of the account comes, or a newer sign-in does.
+    for then in ["closes", "changes", "signs in"] {
+        let s = setup(None).await;
+        change_form(&s, "alex@example.com", "the one that works");
+        let sam = change_form(&s, "sam@example.com", "another");
+        unclear_change_in(&s, &s.block, "alex@example.com", "the first new one");
+        takes_in(&s, &s.block, &s.site, "sam@example.com", "sam's second");
+        assert_eq!(password_of(&s, &sam), "sam's second");
+        assert!(!activity(&s).contains(SAID), "{then}");
+        match then {
+            "closes" => {
+                s.state.mstore.delete::<Block>(&s.block).unwrap();
+            }
+            "changes" => takes_in(&s, &another_pane(&s), &s.site, "sam@example.com", "sam's third"),
+            _ => signs_in(&s, &s.block, &s.site, "sam@example.com", "sam's third"),
+        }
+        for _ in 0..100 {
+            if activity(&s).contains(SAID) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(activity(&s).contains(SAID), "{then}: {}", activity(&s));
+        assert!(!activity(&s).contains("sam's second"), "{then}");
+        // Undoing nothing the person was not shown.
+        assert_ne!(password_of(&s, &sam), "another", "{then}");
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_that_names_no_account_leaves_what_waits_about_a_named_one() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    sends_in(&s, &s.block, &site(), "sam@example.com", "sam's");
+    super::super::browser_change::landed(&s.state, &s.block, true, true);
+    let first = strip_of(&s);
+    unclear_change_in(&s, &s.block, "alex@example.com", "the new one");
+    signs_in(&s, &s.block, &s.site, "", "a password alone");
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["unconfirmed"].as_bool()), (Some("al***"), Some(true)), "{second}");
+}
+
 #[tokio::test]
 async fn an_unclear_change_never_asked_about_is_said_in_activity() {
     let s = setup(None).await;

@@ -61,3 +61,13 @@ it("starts that moment again for the next question, and when a banner over it go
     press();
     expect(answered()).toEqual(["first", "second"]);
 });
+
+it("shows why an answer failed under its own question only", async () => {
+    sent.mockRejectedValueOnce(new Error("the Vault is locked"));
+    vi.advanceTimersByTime(SETTLE_MS);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("the Vault is locked");
+    setMeta(strip("second"));
+    expect(host.querySelector("[role=alert]")).toBeNull();
+});
