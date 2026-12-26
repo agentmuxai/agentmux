@@ -26,8 +26,8 @@ fn vaults(state: &AppState) -> Value {
     op(state, "cloud_status", "").unwrap().0["vaults"].clone()
 }
 
-#[test]
-fn with_the_switch_off_nothing_is_asked_for() {
+#[tokio::test]
+async fn with_the_switch_off_nothing_is_asked_for() {
     let state = with_vault(false);
     for name in ["cloud_once", "cloud_keep"] {
         assert!(op(&state, name, VAULT).unwrap_err().contains(client::SETTING_KEY));
@@ -36,8 +36,8 @@ fn with_the_switch_off_nothing_is_asked_for() {
     assert_eq!(op(&state, "cloud_status", "").unwrap().0["available"], false);
 }
 
-#[test]
-fn what_is_asked_of_a_vault_shows_until_it_is_stopped() {
+#[tokio::test]
+async fn what_is_asked_of_a_vault_shows_until_it_is_stopped() {
     let state = with_vault(true);
     assert!(op(&state, "cloud_once", "vault-none").unwrap_err().contains("no such Vault"));
     op(&state, "cloud_keep", VAULT).unwrap();
