@@ -36,6 +36,8 @@ export interface LoginAttempt {
     /** Retry the failed turn on success (true), or send the startup
      *  sequence instead (false: no turn ever ran). */
     retryAfterLogin: boolean;
+    /** The pane said signed out when the sign-in was asked for: a failed one puts that back, and only then. */
+    startedSignedOut: boolean;
     /** Still counted in `recoveryFlows`. Released early on success so the
      *  retried send doesn't see `loginWaiting()` still true. */
     holdsRecoverySlot: boolean;
