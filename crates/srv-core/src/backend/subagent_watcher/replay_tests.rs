@@ -319,3 +319,15 @@ fn maop_probe_a_helper_running_again_stays_running_when_the_parents_turn_ends() 
     watcher.reconcile_stale_subagents(&block_id, SESSION);
     assert_eq!(status(&watcher, &id), SubAgentStatus::Active);
 }
+
+#[test]
+fn a_finished_sidecar_answers_without_the_parents_transcript() {
+    let session = Session::new();
+    session.helper_in(&session.subagents_dir(), "sidecar-done", AFTER, true);
+    let mut evidence = super::ReplayEvidence::of("no-such-block");
+
+    let proof = evidence.proof_for(&session.subagents_dir().join("agent-sidecar-done.jsonl"), None);
+
+    assert!(proof.returned);
+    assert!(evidence.parents.is_empty(), "the parent was read");
+}

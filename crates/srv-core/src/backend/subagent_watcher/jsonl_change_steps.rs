@@ -319,6 +319,7 @@ fn initial_spawned_at(new_events: &[SubagentEvent]) -> u64 {
 /// The state a subagent is first recorded with: running, until a replay's evidence says otherwise.
 fn new_state(change: &Change, jsonl_path: &Path, initial_spawned_at: u64) -> SubagentState {
     SubagentState {
+        heard: Default::default(),
         info: SubAgent {
             agent_id: change.agent_id.clone(),
             slug: String::new(),
@@ -386,8 +387,9 @@ fn observe(state: &mut SubagentState, change: &Change, new_offset: u64, meta: Op
     // `Abandoned`. A genuinely running subagent would read as abandoned
     // until a `result` line happened to arrive.
     //
-    // `Abandoned` is always an inference; watching the file change is a
-    // direct observation, so the observation wins. This can't strand a
+    // `Abandoned` is otherwise an inference; watching the file change is a
+    // direct observation, so the observation wins. Not over a stop the CLI
+    // itself reported: the line it wrote last is often read after that. This can't strand a
     // wrong answer in the other direction either: if the subagent has
     // in fact finished, its own `result` event sets `Completed` (`take_events`);
     // if the parent turn really is idle, the next reconcile pass
@@ -395,7 +397,7 @@ fn observe(state: &mut SubagentState, change: &Change, new_offset: u64, meta: Op
     //
     // Not after the parent's process has ended: no pass follows that one, and the
     // subagent ended with the process.
-    if change.live && !change.parent_ended && state.info.status == SubAgentStatus::Abandoned {
+    if change.live && !change.parent_ended && !state.heard.stopped && state.info.status == SubAgentStatus::Abandoned {
         state.info.status = SubAgentStatus::Active;
     }
 

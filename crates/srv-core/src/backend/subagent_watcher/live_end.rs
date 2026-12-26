@@ -114,6 +114,12 @@ pub(super) struct Member {
 }
 
 impl SubagentWatcher {
+    /// When this member was heard starting again, if it was.
+    pub(super) fn restarted_at(&self, session_id: &str, agent_id: &str) -> Option<u64> {
+        let sessions = self.sessions.lock().unwrap();
+        sessions.get(session_id)?.subagents.get(agent_id)?.heard.restarted_at
+    }
+
     /// The block's members some change could move: an end for a running one, a start for an ended one.
     /// A check in memory, before any file is read.
     fn movable(&self, parent_block_id: &str, changes: &[HelperChange]) -> Vec<Member> {
@@ -197,10 +203,12 @@ impl SubagentWatcher {
             if *to == SubAgentStatus::Active {
                 if state.info.status != SubAgentStatus::Active {
                     state.info.status = SubAgentStatus::Active;
+                    state.heard = HeardLive { restarted_at: Some(agentmux_common::time::now_ms_u64()), stopped: false };
                     restarted.push(spawned_again(&state.info));
                 }
                 continue;
             }
+            state.heard.stopped |= *to == SubAgentStatus::Abandoned;
             match settle(state, to.clone()) {
                 Some(SubAgentStatus::Completed) => reconciled.completed.push((
                     agent_id.clone(),

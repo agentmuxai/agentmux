@@ -671,6 +671,8 @@ impl Turn {
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return };
         let kind = frame.get("type").and_then(|v| v.as_str());
         let subtype = frame.get("subtype").and_then(|v| v.as_str());
+        // Its helpers' starts and ends, from whichever line says so, as for an agent on the host.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id, &frame);
         let flipped = match (kind, subtype) {
             // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
             // `finish`, which classifies it: ending the pass here would record the turn as completed first.
@@ -688,7 +690,6 @@ impl Turn {
             }
             (Some("system"), Some("task_notification")) => {
                 self.health_monitor.note_cli_task_notification(frame.get("summary").and_then(|v| v.as_str()));
-                crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id, &frame);
                 false
             }
             (Some("system"), Some("init")) if read.pass_over && self.health_monitor.mark_turn_active_from_cli() => {

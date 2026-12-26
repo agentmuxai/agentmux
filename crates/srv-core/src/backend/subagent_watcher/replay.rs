@@ -51,12 +51,18 @@ impl ReplayEvidence {
         }
     }
 
-    pub(super) fn proof_for(&mut self, jsonl_path: &Path) -> Proof {
+    /// `restarted_at`: when this one was heard starting again. Its sidecar's mark and any earlier result are then
+    /// the earlier run's.
+    pub(super) fn proof_for(&mut self, jsonl_path: &Path, restarted_at: Option<u64>) -> Proof {
         let (tool_use_id, finished) = completion::id_and_finished_for(jsonl_path);
         let mut proof = Proof {
-            returned: finished,
+            returned: finished && restarted_at.is_none(),
             background: false,
         };
+        // The sidecar has answered: the parent's transcript, often tens of MB, is not read for it.
+        if proof.returned {
+            return proof;
+        }
         if let (Some(id), Some(parent)) =
             (tool_use_id, completion::parent_transcript_for(jsonl_path))
         {
@@ -64,8 +70,13 @@ impl ReplayEvidence {
                 .parents
                 .entry(parent.clone())
                 .or_insert_with(|| completion::parent_tool_results_at(&parent));
-            proof.returned |= results.returned.contains_key(&id);
-            proof.background = results.background.contains(&id);
+            if restarted_at.is_some_and(|since| !results.ended_since(&id, since)) {
+                // Still on its new run, which the CLI runs in the background.
+                proof.background = true;
+            } else {
+                proof.returned |= results.returned.contains_key(&id);
+                proof.background = results.background.contains(&id);
+            }
         }
         proof
     }
@@ -94,8 +105,9 @@ impl ReplayEvidence {
 pub(super) fn settle(state: &mut SubagentState, judged: SubAgentStatus) -> Option<SubAgentStatus> {
     let from_running =
         state.info.status == SubAgentStatus::Active && judged != SubAgentStatus::Active;
-    let from_cut_off =
-        state.info.status == SubAgentStatus::Abandoned && judged == SubAgentStatus::Completed;
+    let from_cut_off = state.info.status == SubAgentStatus::Abandoned
+        && judged == SubAgentStatus::Completed
+        && !state.heard.stopped;
     if !(from_running || from_cut_off) {
         return None;
     }

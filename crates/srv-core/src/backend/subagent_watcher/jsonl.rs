@@ -62,7 +62,7 @@ impl SubagentWatcher {
         };
         // Read before the lock, like the lines above.
         let replay = replay.map(|evidence| {
-            let proof = evidence.proof_for(jsonl_path);
+            let proof = evidence.proof_for(jsonl_path, self.restarted_at(&change.session_id, &change.agent_id));
             (evidence, proof)
         });
         // Mutex released here — broadcast outside the lock

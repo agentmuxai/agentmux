@@ -146,6 +146,22 @@ pub(super) struct ParentResults {
     /// Calls launched in the background that have not ended. Their `tool_result`
     /// is written at once and says only that they were launched.
     pub(super) background: HashSet<String>,
+    /// When the last end of each call was recorded (Unix ms), where its line says: what tells the end of a helper
+    /// that was started again from the earlier run's.
+    pub(super) ended_at: HashMap<String, u64>,
+}
+
+impl ParentResults {
+    /// Whether an end of `id` is recorded at or after `since`.
+    pub(super) fn ended_since(&self, id: &str, since: u64) -> bool {
+        self.ended_at.get(id).is_some_and(|at| *at >= since)
+    }
+}
+
+/// A transcript line's own time, in Unix ms.
+fn line_time(line: &serde_json::Value) -> Option<u64> {
+    let at = line.get("timestamp")?.as_str()?;
+    u64::try_from(chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp_millis()).ok()
 }
 
 /// Read every result and every background end notice a parent transcript records.
@@ -166,7 +182,7 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
             continue;
         };
         if let Some(notice) = task_notice(&value) {
-            out.end_background(notice);
+            out.end_background(notice, line_time(&value));
             continue;
         }
         let Some(content) = value
@@ -195,6 +211,9 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
                 out.background.insert(id.to_string());
             } else {
                 out.returned.insert(id.to_string(), is_error);
+                if let Some(at) = line_time(&value) {
+                    out.ended_at.insert(id.to_string(), at);
+                }
             }
         }
     }
@@ -224,9 +243,12 @@ fn tag<'a>(notice: &'a str, name: &str) -> Option<&'a str> {
 }
 
 impl ParentResults {
-    fn end_background(&mut self, notice: &str) {
+    fn end_background(&mut self, notice: &str, at: Option<u64>) {
         let Some(id) = tag(notice, "tool-use-id") else { return };
         self.background.remove(id);
+        if let Some(at) = at {
+            self.ended_at.insert(id.to_string(), at);
+        }
         // Stopped or killed is cut off, not returned.
         if let Some(status @ ("completed" | "failed")) = tag(notice, "status") {
             self.returned.insert(id.to_string(), status == "failed");
