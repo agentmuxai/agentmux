@@ -73,7 +73,11 @@ pub(crate) fn check(store: &Store, sink: &dyn NoteSink, waits: &mut Waits, now: 
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
     let mut failed: HashSet<(String, String, String)> = HashSet::new();
     for board in &boards {
-        let Ok(watches) = store.factory_watches(&board.id) else { continue };
+        // A read that fails says nothing about the board, so what its watchers were told is kept.
+        let Ok(watches) = store.factory_watches(&board.id) else {
+            keep_told(waits, &board.id, &mut failed);
+            continue;
+        };
         let of = |event: &str| -> Vec<FactoryWatch> { watches.iter().filter(|w| w.on.iter().any(|o| o == event)).cloned().collect() };
         let waiting = of(EVENT);
         if !waiting.is_empty() {
@@ -81,7 +85,8 @@ pub(crate) fn check(store: &Store, sink: &dyn NoteSink, waits: &mut Waits, now: 
         }
         let failing = of(FAILED);
         if !failing.is_empty() {
-            check_failed(store, sink, board, &failing, waits, &mut failed, now);
+            let tasks = store.work_board_list_in(Some(&board.id), now - FINISHED_WINDOW_MS, BOARD_LIMIT, now).ok();
+            check_failed(store, sink, board, tasks, &failing, waits, &mut failed, now);
         }
     }
     // A task that stopped waiting or failing, and a board no longer watched, start over next time.
@@ -89,9 +94,16 @@ pub(crate) fn check(store: &Store, sink: &dyn NoteSink, waits: &mut Waits, now: 
     waits.told_failed.retain(|key| failed.contains(key));
 }
 
-/// Name to each watcher the board's failed tasks it has not been told of, in one note.
-fn check_failed(store: &Store, sink: &dyn NoteSink, board: &Board, watches: &[FactoryWatch], waits: &mut Waits, failed: &mut HashSet<(String, String, String)>, now: i64) {
-    let Ok(tasks) = store.work_board_list_in(Some(&board.id), now - FINISHED_WINDOW_MS, BOARD_LIMIT, now) else { return };
+/// Carry over what was told about `board`'s failed tasks, for a pass that could not read them.
+fn keep_told(waits: &Waits, board: &str, failed: &mut HashSet<(String, String, String)>) {
+    failed.extend(waits.told_failed.iter().filter(|(told, _, _)| told == board).cloned());
+}
+
+/// Name to each watcher the board's failed tasks it has not been told of, in one note. `tasks` is `None` when the
+/// board's tasks could not be read.
+#[allow(clippy::too_many_arguments)]
+fn check_failed(store: &Store, sink: &dyn NoteSink, board: &Board, tasks: Option<Vec<BoardTask>>, watches: &[FactoryWatch], waits: &mut Waits, failed: &mut HashSet<(String, String, String)>, now: i64) {
+    let Some(tasks) = tasks else { return keep_told(waits, &board.id, failed) };
     let broken: Vec<&BoardTask> = tasks.iter().filter(|t| t.item.state == work_state::FAILED).collect();
     for watch in watches {
         let mut new: Vec<&BoardTask> = Vec::new();
