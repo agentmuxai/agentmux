@@ -24,7 +24,7 @@ mod tests {
     #[test]
     fn a_host_name_becomes_a_hostname_docker_accepts() {
         assert_eq!(container_hostname(Some("chamber")).as_deref(), Some("chamber"));
-        assert_eq!(container_hostname(Some("Atrium.local")).as_deref(), Some("Atrium"), "the first label");
+        assert_eq!(container_hostname(Some("Host42.local")).as_deref(), Some("Host42"), "the first label");
         assert_eq!(container_hostname(Some("  Yas's MacBook_Pro ")).as_deref(), Some("YassMacBookPro"), "odd characters dropped");
         assert_eq!(container_hostname(Some(&"a".repeat(80))).map(|n| n.len()), Some(63));
         assert_eq!(container_hostname(Some("-x-")).as_deref(), Some("x"));

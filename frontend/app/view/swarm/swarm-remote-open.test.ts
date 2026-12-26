@@ -7,7 +7,7 @@ import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import { remoteSections, type RemoteRow, type SwarmOtherInstances } from "./swarm-remote";
 import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, type RemoteOpenDeps } from "./swarm-remote-open";
 
-const ATRIUM: RemoteComputerInfo = { id: "c-atrium", hostname: "Atrium", address: "10.0.0.2:7000", paired_ms: 1 };
+const ATRIUM: RemoteComputerInfo = { id: "c-atrium", hostname: "Atrium", address: "192.0.2.2:7000", paired_ms: 1 };
 
 function row(over: { tier?: "host" | "lan" | "cloud"; stale?: boolean; paired?: string; provider?: string } = {}): RemoteRow {
     return {

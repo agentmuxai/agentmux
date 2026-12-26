@@ -385,7 +385,7 @@ mod tests {
     fn parses_the_host_colon_addr_payload_shape() {
         assert_eq!(ipv4_in("Atrium.local.:198.51.100.7"), vec![ip("198.51.100.7")]);
         // A host label with digits must not be mistaken for an address.
-        assert!(ipv4_in("Atrium.local.").is_empty());
+        assert!(ipv4_in("host42.local.").is_empty());
         assert!(ipv4_in("").is_empty());
     }
 

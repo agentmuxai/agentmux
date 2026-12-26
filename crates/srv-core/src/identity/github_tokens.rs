@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn the_host_is_the_machines_short_lower_case_name() {
         assert_eq!(short_host("NICHE").as_deref(), Some("niche"));
-        assert_eq!(short_host(" Atrium.lan. ").as_deref(), Some("atrium"));
+        assert_eq!(short_host(" Host42.lan. ").as_deref(), Some("host42"));
         assert_eq!(short_host("").as_deref(), None);
         assert_eq!(short_host(".local").as_deref(), None);
     }

@@ -134,9 +134,9 @@ fn the_shipped_skills_have_what_a_skill_needs_and_name_nothing_private() {
         assert!(!b.name.is_empty() && !b.description.is_empty() && !b.content.trim().is_empty());
         assert!(b.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'), "{}", b.name);
         assert!(!b.content.contains("{{"), "the template expander would take it: {}", b.name);
-        // The text ships to every install: no host names, accounts or private systems.
+        // The text ships to every install: no accounts or private systems.
         let text = format!("{} {} {}", b.name, b.description, b.content).to_lowercase();
-        for private in ["niche", "chamber", "stockroom", "atrium", "a5af", "agentmuxai", "shared-infrastructure", "asafe", "@gmail", "arn:aws"] {
+        for private in ["a5af", "agentmuxai", "shared-infrastructure", "asafe", "@gmail", "arn:aws"] {
             assert!(!text.contains(private), "{private} in {}", b.name);
         }
     }

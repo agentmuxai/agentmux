@@ -346,7 +346,7 @@ describe("InstancePanel window slots", () => {
 
     const twoOpen = () => {
         windowWorkspaces.current = { win1: "ws-1", win2: "ws-2", win3: "ws-3" };
-        windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Chamber" };
+        windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Charlie" };
         setEntries([
             { label: "main", windowId: "win1" },
             { label: "window-2", windowId: "win2" },
@@ -369,8 +369,8 @@ describe("InstancePanel window slots", () => {
         await flush();
         const after = names();
         expect(after).toHaveLength(3);
-        expect(before).toEqual(["Alpha", "Bravo", "Chamber"]);
-        expect(after).toEqual(["Alpha", "Wizzy · 3 agents running", "Chamber"]);
+        expect(before).toEqual(["Alpha", "Bravo", "Charlie"]);
+        expect(after).toEqual(["Alpha", "Wizzy · 3 agents running", "Charlie"]);
     });
 
     it("and goes back to the same slot when it reopens", async () => {
@@ -408,7 +408,7 @@ describe("InstancePanel window slots", () => {
         ]);
         renderPanel();
         await flush();
-        expect(names()).toEqual(["Alpha", "Wizzy", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Wizzy", "Charlie"]);
     });
 
     it("a window that is discarded leaves, and the rows after it move up", async () => {
@@ -439,7 +439,7 @@ describe("InstancePanel window slots", () => {
             { label: "window-3", windowId: "win3" },
         ]);
         await flush();
-        expect(names()).toEqual(["Alpha", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Charlie"]);
     });
 
     it("the trash of a row whose window id has not arrived (no opacity slider yet) still removes it: by its label, never ignored", async () => {
@@ -461,7 +461,7 @@ describe("InstancePanel window slots", () => {
         fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
         // the host still lists window-2 (it is being torn down), as it does for seconds, with its id already gone
-        expect(names()).toEqual(["Alpha", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Charlie"]);
         expect(heading().textContent).toContain("2 windows");
     });
 
@@ -475,11 +475,11 @@ describe("InstancePanel window slots", () => {
         });
         fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
-        expect(names()).toEqual(["Alpha", "Bravo", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Bravo", "Charlie"]);
         // removed for real this time: the host drops it, then a new window takes the label
         fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
-        expect(names()).toEqual(["Alpha", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Charlie"]);
         setEntries([
             { label: "main", windowId: "win1" },
             { label: "window-3", windowId: "win3" },
@@ -534,7 +534,7 @@ describe("InstancePanel follows the order srv keeps", () => {
 
     it("tells srv which windows are shown, and a window it has no slot for goes at the end", async () => {
         windowWorkspaces.current = { win1: "ws-1", win2: "ws-2", win3: "ws-3" };
-        windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Chamber" };
+        windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Charlie" };
         srvSlots.current = ["ws-1", "ws-2"];
         setEntries([
             { label: "main", windowId: "win1" },
@@ -553,7 +553,7 @@ describe("InstancePanel follows the order srv keeps", () => {
         await flush();
         expect(srvSlots.current).toEqual(["ws-1", "ws-2", "ws-3"]);
         expect(names()).toHaveLength(3);
-        expect(names()).toEqual(["Alpha", "Bravo", "Chamber"]);
+        expect(names()).toEqual(["Alpha", "Bravo", "Charlie"]);
     });
 
     it("two panels draw the same order after a close, a reopen, a new window and a reload of one of them", async () => {
@@ -563,20 +563,20 @@ describe("InstancePanel follows the order srv keeps", () => {
             const namesIn = (root: HTMLElement) =>
                 Array.from(root.querySelectorAll(".instance-panel-window-row .instance-panel-window-name")).map((n) => n.textContent);
             windowWorkspaces.current = { win1: "ws-1", win2: "ws-2", win3: "ws-3", win4: "ws-4" };
-            windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Chamber", win4: "Delta" };
+            windowNames.current = { win1: "Alpha", win2: "Bravo", win3: "Charlie", win4: "Delta" };
             const open = (...ids: number[]) => setEntries(ids.map((n) => ({ label: n === 1 ? "main" : `window-${n}`, windowId: `win${n}` })));
             open(1, 2, 3);
             const one = renderPanel();
             const two = renderPanel();
             await tick();
-            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Chamber"]);
+            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Charlie"]);
             expect(namesIn(two.container)).toEqual(namesIn(one.container));
 
             // the middle window closes
             open(1, 3);
             closedList.current = [closedWindow("ws-2", "Bravo", 0)];
             await tick(700);
-            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Chamber"]);
+            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Charlie"]);
             expect(namesIn(two.container)).toEqual(namesIn(one.container));
 
             // one panel is reloaded (a window that loaded later): it must draw the same order
@@ -591,7 +591,7 @@ describe("InstancePanel follows the order srv keeps", () => {
             await tick(700);
             open(1, 3, 2, 4);
             await tick(700);
-            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Chamber", "Delta"]);
+            expect(namesIn(one.container)).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
             expect(namesIn(reloaded.container)).toEqual(namesIn(one.container));
         } finally {
             vi.useRealTimers();

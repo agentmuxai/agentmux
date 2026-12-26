@@ -41,7 +41,7 @@ describe("HiddenAgents", () => {
     beforeEach(() => {
         listAgents.mockReset();
         agentHidden.mockReset();
-        listAgents.mockResolvedValue([agent("a1", "Alpha"), agent("a2", "Bravo"), agent("a3", "Chamber")]);
+        listAgents.mockResolvedValue([agent("a1", "Alpha"), agent("a2", "Bravo"), agent("a3", "Charlie")]);
     });
     afterEach(() => cleanup());
 
@@ -52,7 +52,7 @@ describe("HiddenAgents", () => {
         expect(within(row).getByRole("button", { name: "Remove Bravo from the hidden list" })).toBeInTheDocument();
         expect(screen.queryByRole("listitem", { name: /Alpha/ })).not.toBeInTheDocument();
         const options = Array.from(screen.getByRole("combobox").querySelectorAll("option")).map((o) => o.textContent);
-        expect(options).toEqual(["Choose an agent…", "Alpha", "Chamber"]);
+        expect(options).toEqual(["Choose an agent…", "Alpha", "Charlie"]);
         expect(listAgents).toHaveBeenCalledWith({}, { is_seeded: 0 });
     });
 
@@ -72,8 +72,8 @@ describe("HiddenAgents", () => {
         expect(add).toBeEnabled();
         fireEvent.click(add);
         await waitFor(() => expect(agentHidden).toHaveBeenCalledWith({}, { agent_id: "a3", hidden: true }));
-        const row = (await screen.findByText("Chamber", { selector: ".setting-hidden-agent-name" })).closest("li")!;
-        expect(within(row).getByRole("button", { name: /Remove Chamber/ })).toBeInTheDocument();
+        const row = (await screen.findByText("Charlie", { selector: ".setting-hidden-agent-name" })).closest("li")!;
+        expect(within(row).getByRole("button", { name: /Remove Charlie/ })).toBeInTheDocument();
         expect(screen.queryByText(/No agent is hidden/)).not.toBeInTheDocument();
         // It leaves the picker, so it can't be added twice.
         const options = Array.from(screen.getByRole("combobox").querySelectorAll("option")).map((o) => o.textContent);

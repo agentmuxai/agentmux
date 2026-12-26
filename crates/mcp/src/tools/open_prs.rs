@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn the_title_prefix_names_the_agent() {
         assert_eq!(title_author("AgentY@niche: fix(x): y"), Some(("AgentY".into(), "niche".into())));
-        assert_eq!(title_author("Manoz@Atrium: chore: z"), Some(("Manoz".into(), "Atrium".into())));
+        assert_eq!(title_author("Manoz@Host42: chore: z"), Some(("Manoz".into(), "Host42".into())));
         assert_eq!(title_author("chore(deps): bump serde"), None);
         assert_eq!(title_author("Bump a@b from 1 to 2"), None);
         assert_eq!(title_author("a b@c: x"), None);

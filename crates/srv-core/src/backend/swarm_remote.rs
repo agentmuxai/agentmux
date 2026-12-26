@@ -833,16 +833,16 @@ mod tests {
     #[test]
     fn lan_peers_group_into_hosts_with_a_channel_each() {
         let peers = [
-            peer("Atrium", "stable", "10.0.0.26", 29700, &["Manoz"], 5),
+            peer("Atrium", "stable", "192.0.2.26", 29700, &["Manoz"], 5),
             peer(
                 "stockroom",
                 "stable",
-                "10.0.0.195",
+                "192.0.2.195",
                 29700,
                 &["Opaz", "korp"],
                 5,
             ),
-            peer("stockroom", "dev", "10.0.0.195", 29702, &["Loap"], 5),
+            peer("stockroom", "dev", "192.0.2.195", 29702, &["Loap"], 5),
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         let shape: Vec<(&str, &str, usize)> = hosts
@@ -868,8 +868,8 @@ mod tests {
     #[test]
     fn two_machines_with_the_same_hostname_stay_apart() {
         let peers = [
-            peer("ubuntu", "stable", "10.0.0.40", 29700, &["A"], 5),
-            peer("ubuntu", "stable", "10.0.0.41", 29700, &["B"], 5),
+            peer("ubuntu", "stable", "192.0.2.40", 29700, &["A"], 5),
+            peer("ubuntu", "stable", "192.0.2.41", 29700, &["B"], 5),
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         assert_eq!(hosts.len(), 2, "neither hides the other");
@@ -877,7 +877,7 @@ mod tests {
         assert_eq!(names, ["ubuntu (1)", "ubuntu (2)"]);
         // And still no address anywhere in the answer (Codex P2 on #4241).
         let json = serde_json::to_string(&hosts).unwrap();
-        assert!(!json.contains("10.0.0.4"), "{json}");
+        assert!(!json.contains("192.0.2.4"), "{json}");
         assert_ne!(hosts[0].host_id, hosts[1].host_id);
         let agents: Vec<&str> = hosts
             .iter()
@@ -891,15 +891,15 @@ mod tests {
     #[test]
     fn a_lan_instance_is_the_paired_computer_at_its_address_with_its_name_and_channel() {
         let peers = [
-            peer("ubuntu", "stable", "10.0.0.40", 29700, &["A"], 5),
-            peer("ubuntu", "stable", "10.0.0.41", 29700, &["B"], 5),
-            peer("ubuntu", "dev", "10.0.0.41", 29702, &["B2"], 5),
-            peer("chamber", "stable", "10.0.0.50", 29700, &["C"], 5),
+            peer("ubuntu", "stable", "192.0.2.40", 29700, &["A"], 5),
+            peer("ubuntu", "stable", "192.0.2.41", 29700, &["B"], 5),
+            peer("ubuntu", "dev", "192.0.2.41", 29702, &["B2"], 5),
+            peer("chamber", "stable", "192.0.2.50", 29700, &["C"], 5),
         ];
         let paired = [
-            PairedComputer { id: "c-41".into(), host: "10.0.0.41".into(), hostname: "Ubuntu".into(), channel: "dev".into() },
+            PairedComputer { id: "c-41".into(), host: "192.0.2.41".into(), hostname: "Ubuntu".into(), channel: "dev".into() },
             // Same address as chamber but another name: not that host.
-            PairedComputer { id: "c-wrong".into(), host: "10.0.0.50".into(), hostname: "other".into(), channel: String::new() },
+            PairedComputer { id: "c-wrong".into(), host: "192.0.2.50".into(), hostname: "other".into(), channel: String::new() },
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &paired, NOW);
         let found: Vec<(&str, &str, Option<&str>)> = hosts
@@ -911,17 +911,17 @@ mod tests {
             [("chamber", "stable", None), ("ubuntu (1)", "stable", None), ("ubuntu (2)", "dev", Some("c-41")), ("ubuntu (2)", "stable", None)]
         );
         let json = serde_json::to_string(&hosts).unwrap();
-        assert!(!json.contains("10.0.0.4") && !json.contains("10.0.0.5"), "{json}");
+        assert!(!json.contains("192.0.2.4") && !json.contains("192.0.2.5"), "{json}");
     }
 
     /// A pairing from before its channel was kept is the host's one instance, when it has only one.
     #[test]
     fn a_pairing_without_a_channel_is_the_only_instance_of_its_host_and_no_other() {
-        let paired = [PairedComputer { id: "old".into(), host: "10.0.0.60".into(), hostname: "solo".into(), channel: String::new() }];
-        let one = lan_hosts(&[peer("solo", "stable", "10.0.0.60", 29700, &["A"], 5)], &HashSet::new(), &paired, NOW);
+        let paired = [PairedComputer { id: "old".into(), host: "192.0.2.60".into(), hostname: "solo".into(), channel: String::new() }];
+        let one = lan_hosts(&[peer("solo", "stable", "192.0.2.60", 29700, &["A"], 5)], &HashSet::new(), &paired, NOW);
         assert_eq!(one[0].channels[0].paired_computer.as_deref(), Some("old"));
         let two = lan_hosts(
-            &[peer("solo", "stable", "10.0.0.60", 29700, &["A"], 5), peer("solo", "dev", "10.0.0.60", 29702, &["B"], 5)],
+            &[peer("solo", "stable", "192.0.2.60", 29700, &["A"], 5), peer("solo", "dev", "192.0.2.60", 29702, &["B"], 5)],
             &HashSet::new(),
             &paired,
             NOW,
@@ -931,16 +931,16 @@ mod tests {
 
     #[test]
     fn a_lan_peer_at_one_of_our_own_addresses_is_left_to_the_registry() {
-        let own: HashSet<IpAddr> = ["10.0.0.230".parse().unwrap()].into_iter().collect();
-        let peers = [peer("niche", "dev", "10.0.0.230", 29702, &["Loap"], 5)];
+        let own: HashSet<IpAddr> = ["192.0.2.230".parse().unwrap()].into_iter().collect();
+        let peers = [peer("niche", "dev", "192.0.2.230", 29702, &["Loap"], 5)];
         assert!(lan_hosts(&peers, &own, &[], NOW).is_empty());
     }
 
     #[test]
     fn a_peer_without_a_channel_is_labelled_by_its_port() {
         let peers = [
-            peer("old", "", "10.0.0.9", 29700, &["A"], 5),
-            peer("old", "", "10.0.0.9", 29701, &["B"], 5),
+            peer("old", "", "192.0.2.9", 29700, &["A"], 5),
+            peer("old", "", "192.0.2.9", 29701, &["B"], 5),
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         let chans: Vec<&str> = hosts[0]
@@ -956,7 +956,7 @@ mod tests {
         let quiet = [peer(
             "Atrium",
             "stable",
-            "10.0.0.26",
+            "192.0.2.26",
             29700,
             &["Manoz"],
             90,
@@ -965,7 +965,7 @@ mod tests {
         let fresh = [peer(
             "Atrium",
             "stable",
-            "10.0.0.26",
+            "192.0.2.26",
             29700,
             &["Manoz"],
             5,
@@ -983,7 +983,7 @@ mod tests {
         );
         let json = serde_json::to_string(&snap).unwrap();
         assert!(
-            !json.contains("lan-secret") && !json.contains("10.0.0.26"),
+            !json.contains("lan-secret") && !json.contains("192.0.2.26"),
             "{json}"
         );
     }
@@ -992,7 +992,7 @@ mod tests {
     /// so a peer that answers the agent-name poll is live, whatever `last_seen` says.
     #[test]
     fn a_peer_that_answers_polls_is_not_stale() {
-        let mut p = peer("Atrium", "stable", "10.0.0.26", 29700, &["Manoz"], 1800);
+        let mut p = peer("Atrium", "stable", "192.0.2.26", 29700, &["Manoz"], 1800);
         assert!(lan_hosts(std::slice::from_ref(&p), &HashSet::new(), &[], NOW)[0].channels[0].stale);
         p.last_polled_ok = NOW / 1000 - 10;
         assert!(!lan_hosts(&[p], &HashSet::new(), &[], NOW)[0].channels[0].stale);
@@ -1001,7 +1001,7 @@ mod tests {
     #[test]
     fn a_host_with_no_name_is_not_labelled_by_its_address() {
         let hosts = lan_hosts(
-            &[peer("", "stable", "10.0.0.77", 29700, &["A"], 5)],
+            &[peer("", "stable", "192.0.2.77", 29700, &["A"], 5)],
             &HashSet::new(),
             &[],
             NOW,
@@ -1014,8 +1014,8 @@ mod tests {
     #[test]
     fn two_instances_on_one_channel_both_stay() {
         let peers = [
-            peer("niche2", "stable", "10.0.0.50", 29700, &["A"], 5),
-            peer("niche2", "stable", "10.0.0.50", 29702, &["B"], 5),
+            peer("niche2", "stable", "192.0.2.50", 29700, &["A"], 5),
+            peer("niche2", "stable", "192.0.2.50", 29702, &["B"], 5),
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         assert_eq!(hosts.len(), 1);
@@ -1029,8 +1029,8 @@ mod tests {
 
     #[test]
     fn the_same_instance_seen_twice_is_listed_once() {
-        let older = peer("Atrium", "stable", "10.0.0.26", 29700, &["Old"], 50);
-        let newer = peer("Atrium", "stable", "10.0.0.26", 29700, &["New"], 5);
+        let older = peer("Atrium", "stable", "192.0.2.26", 29700, &["Old"], 50);
+        let newer = peer("Atrium", "stable", "192.0.2.26", 29700, &["New"], 5);
         let hosts = lan_hosts(&[older, newer], &HashSet::new(), &[], NOW);
         assert_eq!(hosts[0].channels.len(), 1);
         assert_eq!(hosts[0].channels[0].channel, "stable");
@@ -1052,9 +1052,9 @@ mod tests {
 
     #[test]
     fn a_lan_peer_carries_the_platform_it_advertised_and_none_when_it_did_not() {
-        let mut mac = peer("Atrium", "stable", "10.0.0.26", 29700, &["Manoz"], 5);
+        let mut mac = peer("Atrium", "stable", "192.0.2.26", 29700, &["Manoz"], 5);
         mac.os = "macos".to_string();
-        let old = peer("stockroom", "stable", "10.0.0.27", 29700, &["Opaz"], 5);
+        let old = peer("stockroom", "stable", "192.0.2.27", 29700, &["Opaz"], 5);
         let hosts = lan_hosts(&[mac, old], &HashSet::new(), &[], NOW);
         let os_of = |name: &str| {
             hosts
@@ -1072,9 +1072,9 @@ mod tests {
     #[test]
     fn two_instances_on_one_host_keep_their_own_platform() {
         // A Windows machine that also runs an instance inside WSL.
-        let mut win = peer("niche2", "stable", "10.0.0.30", 29700, &["A"], 5);
+        let mut win = peer("niche2", "stable", "192.0.2.30", 29700, &["A"], 5);
         win.os = "windows".to_string();
-        let mut wsl = peer("niche2", "stable", "10.0.0.30", 29702, &["B"], 5);
+        let mut wsl = peer("niche2", "stable", "192.0.2.30", 29702, &["B"], 5);
         wsl.os = "linux".to_string();
         let hosts = lan_hosts(&[win, wsl], &HashSet::new(), &[], NOW);
         let mut oses: Vec<String> = hosts[0].channels.iter().map(|c| c.os.clone()).collect();
@@ -1121,7 +1121,7 @@ mod tests {
         let mut p = peer(
             "Atrium",
             "stable",
-            "10.0.0.26",
+            "192.0.2.26",
             29700,
             &["Manoz", "Opaz"],
             5,
@@ -1148,7 +1148,7 @@ mod tests {
     /// nothing when it said nothing.
     #[test]
     fn remote_agents_carry_where_their_instance_says_they_run() {
-        let mut p = peer("Atrium", "stable", "10.0.0.26", 29700, &["Manoz", "Opaz"], 5);
+        let mut p = peer("Atrium", "stable", "192.0.2.26", 29700, &["Manoz", "Opaz"], 5);
         p.agent_kinds.insert("opaz".into(), RuntimeKind::Container);
         let hosts = lan_hosts(&[p], &HashSet::new(), &[], NOW);
         let got: Vec<Option<RuntimeKind>> = hosts[0].channels[0].agents.iter().map(|a| a.runtime).collect();
@@ -1168,7 +1168,7 @@ mod tests {
 
     #[test]
     fn a_lan_peers_agents_carry_the_seat_it_reported() {
-        let mut p = peer("Atrium", "stable", "10.0.0.26", 29700, &["Manoz", "Opaz"], 5);
+        let mut p = peer("Atrium", "stable", "192.0.2.26", 29700, &["Manoz", "Opaz"], 5);
         let seat = crate::backend::rpc_types::SeatSummary {
             role: "specialist".into(),
             qualifier: None,
@@ -1195,7 +1195,7 @@ mod tests {
             at("Korp", "dev", "http://127.0.0.1:29702", 0),
             at("Loap", "dev", "http://127.0.0.1:29702", 0),
             at("Old", "gone", "http://127.0.0.1:29703", STALE_AFTER_MS + 1),
-            at("Far", "lan", "http://10.0.0.9:29700", 0),
+            at("Far", "lan", "http://192.0.2.9:29700", 0),
             at("Me", "renamed", "http://127.0.0.1:29700", 0),
             at("Self", "stable", "http://127.0.0.1:29701", 0),
             at("Nochan", "", "http://127.0.0.1:29704", 0),

@@ -47,7 +47,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             ring.from -= page.length;
             return held(ring.from, 0);
         },
-        computers: async () => ({ computers: [{ id: "c1", hostname: "Atrium", address: "10.0.0.2:1", paired_ms: 1 }] }),
+        computers: async () => ({ computers: [{ id: "c1", hostname: "Atrium", address: "192.0.2.2:1", paired_ms: 1 }] }),
         send: async () => ({ status: "delivered" }),
         adoptProvider: async (blockId, provider) => {
             calls.push(`adopt ${blockId} ${provider}`);

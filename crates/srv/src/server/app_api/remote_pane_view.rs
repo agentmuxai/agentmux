@@ -143,7 +143,7 @@ mod tests {
         Peer {
             id: id.into(),
             hostname: hostname.into(),
-            host: "10.0.0.2".into(),
+            host: "192.0.2.2".into(),
             port: 1,
             fingerprint: String::new(),
             device_id: String::new(),

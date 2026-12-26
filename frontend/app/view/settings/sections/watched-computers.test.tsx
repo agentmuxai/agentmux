@@ -14,8 +14,8 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-const ATRIUM: RemoteComputerInfo = { id: "c1", hostname: "Atrium", address: "10.0.0.2:5000", paired_ms: Date.now() - 5 * 60_000 };
-const STOCKROOM: RemoteComputerInfo = { id: "c2", hostname: "stockroom", address: "10.0.0.3:5000", paired_ms: Date.now() - 3 * 3600_000 };
+const ATRIUM: RemoteComputerInfo = { id: "c1", hostname: "Atrium", address: "192.0.2.2:5000", paired_ms: Date.now() - 5 * 60_000 };
+const STOCKROOM: RemoteComputerInfo = { id: "c2", hostname: "stockroom", address: "192.0.2.3:5000", paired_ms: Date.now() - 3 * 3600_000 };
 
 function mount(computers: RemoteComputerInfo[], opts: { forgetError?: string } = {}) {
     const forgotten: string[] = [];
@@ -36,7 +36,7 @@ describe("WatchedComputersList", () => {
     it("lists each computer with its address and when it paired", async () => {
         const { container } = mount([ATRIUM, STOCKROOM]);
         await screen.findByText("Atrium");
-        expect(container.textContent).toContain("10.0.0.2:5000");
+        expect(container.textContent).toContain("192.0.2.2:5000");
         expect(container.textContent).toContain("5 min ago");
         expect(container.textContent).toContain("3 h ago");
     });
@@ -93,6 +93,6 @@ describe("WatchedComputersList", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Forget Atrium" }));
         const alert = await screen.findByRole("alert");
         expect(alert.textContent).toBe("Atrium could not be forgotten: srv is not answering");
-        expect(container.textContent).toContain("10.0.0.2:5000");
+        expect(container.textContent).toContain("192.0.2.2:5000");
     });
 });

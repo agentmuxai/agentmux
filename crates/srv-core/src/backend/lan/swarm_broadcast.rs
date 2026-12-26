@@ -180,12 +180,12 @@ mod tests {
 
     #[test]
     fn the_sender_id_is_a_valid_agent_id_and_stable() {
-        let id = instance_sender_id("Atrium (office)!", "local-main-b28b7a-1713be7f");
+        let id = instance_sender_id("Host42 (office)!", "local-main-b28b7a-1713be7f");
         assert!(crate::backend::reactive::sanitize::validate_agent_id(&id), "{id}");
-        assert!(id.starts_with("swarm-atriumoffice-"), "{id}");
-        assert_eq!(id, instance_sender_id("Atrium (office)!", "local-main-b28b7a-1713be7f"));
+        assert!(id.starts_with("swarm-host42office-"), "{id}");
+        assert_eq!(id, instance_sender_id("Host42 (office)!", "local-main-b28b7a-1713be7f"));
         // Another channel, or another machine of the same name, is another sender.
-        assert_ne!(id, instance_sender_id("Atrium (office)!", "stable"));
+        assert_ne!(id, instance_sender_id("Host42 (office)!", "stable"));
         let long = instance_sender_id(&"x".repeat(200), "stable");
         assert!(long.len() <= 64 && crate::backend::reactive::sanitize::validate_agent_id(&long), "{long}");
         assert!(instance_sender_id("", "stable").starts_with("swarm-host-"));
