@@ -428,8 +428,8 @@ fn reconcile_dir(
 /// has the version written there, and the agent holds the folder alone. One that is gone, or holds none of its files,
 /// says nothing about deletions. Out of time, the pass writes nothing either, and the next one asks again.
 ///
-/// What the agent wrote there comes first: a note renamed, or merged into another file, is one deletion and one write. While
-/// the folder holds something the record can't take, its deletions wait too, so what the note said is never in neither.
+/// What the agent wrote there comes first: a note renamed, or merged into another file, is one deletion and one write, and
+/// what the note said must not end up in neither.
 fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
     let heads = record::heads(fs, uid)?;
     for (other_id, projected) in heads.projected.iter().filter(|(id, _)| id.as_str() != dir_id) {
@@ -450,8 +450,7 @@ fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline:
             continue;
         }
         report.captured += record_pending(fs, uid, other, other_id, Duration::ZERO, "in the folder used before")?;
-        if !record_has_all_of(fs, uid, other, other_id)? {
-            tracing::info!(uid, dir = %other.display(), "memory reconcile: the folder used before holds files the record could not take; its deletions wait");
+        if !keep_uncaptured(fs, uid, other, other_id, report)? {
             continue;
         }
         for (name, version) in deleted {
@@ -477,15 +476,41 @@ fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline:
     Ok(())
 }
 
-/// Whether the record has every memory file of `dir` as it is there now: its head, or what was last written there.
-fn record_has_all_of(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str) -> Result<bool, StoreError> {
+/// Keep, as a conflict copy in the record, each file of `dir` whose text the record has nowhere: one changed there and
+/// elsewhere since. It follows the agent and is indexed like any other conflict copy; nothing is written to `dir`. A file
+/// that can't be read, or is over the size cap, follows the agent from no folder: it stays where it is. False when one
+/// couldn't be recorded now.
+fn keep_uncaptured(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, report: &mut Report) -> Result<bool, StoreError> {
     let heads = record::heads(fs, uid)?;
-    let disk = read_disk(dir)?.unwrap_or_default();
-    Ok(disk.iter().all(|(name, on_disk)| {
-        let OnDisk::Body(body) = on_disk else { return false };
-        let sha = record::sha256_hex(body);
-        held_here(&heads, dir_id, name) == Some(sha.as_str()) || heads.files.get(name).is_some_and(|h| h.sha256.as_deref() == Some(sha.as_str()))
-    }))
+    let mut known: std::collections::HashSet<String> = record::version_shas(fs, uid)?.into_values().flatten().collect();
+    for (name, on_disk) in read_disk(dir)?.unwrap_or_default() {
+        let OnDisk::Body(body) = on_disk else { continue };
+        let sha = record::sha256_hex(&body);
+        if known.contains(&sha) || held_here(&heads, dir_id, &name) == Some(sha.as_str()) {
+            continue;
+        }
+        let outcome = record::append_version(
+            fs,
+            uid,
+            NewVersion {
+                file: &conflict_file_name(&name, &sha),
+                body: Some(&body),
+                expected_parent: None,
+                merged_parent: None,
+                conflicts_with: None,
+                source: "agentmux",
+                source_detail: "conflict copy",
+                project_to: None,
+            },
+        )?;
+        match outcome {
+            AppendOutcome::Appended(_) => report.conflicts += 1,
+            AppendOutcome::Unchanged(_) => {}
+            _ => return Ok(false),
+        }
+        known.insert(sha);
+    }
+    Ok(true)
 }
 
 /// The first time the record meets this agent's own exclusive directory:
@@ -888,7 +913,7 @@ fn pending_captures(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle:
         // torn body would become the head, and the next spawn elsewhere
         // would project it. The next event or sweep takes it once settled.
         let modified = std::fs::metadata(dir.join(&name)).and_then(|m| m.modified());
-        if modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
+        if !settle.is_zero() && modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
             continue;
         }
         let sha = record::sha256_hex(&body);

@@ -1210,6 +1210,41 @@ mod global_memory_ui_tests {
         assert_eq!((row.name.as_str(), row.instructions.as_str()), ("Alpha", "the rules"));
     }
 
+    async fn assert_not_found_by_id(engine: &Arc<WshRpcEngine>, rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>, id: &str) {
+        for command in [COMMAND_GET_MEMORY, crate::backend::rpc_types::COMMAND_BUNDLE_GET, crate::backend::rpc_types::COMMAND_BUNDLE_EXPORT] {
+            let gone = call(engine, rx, command, json!({ "id": id })).await;
+            assert!(gone.error.contains(id) && !format!("{gone:?}").contains("the rules"), "{command}: {gone:?}");
+        }
+    }
+
+    // The person's second machine, told of the delete by the first: the entry is as gone as where it was deleted.
+    #[tokio::test]
+    async fn an_entry_deleted_on_another_machine_is_gone_here_for_every_reader() {
+        use crate::backend::memory::fleet::{apply_remove, Actor, FleetRemoval};
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        crate::server::app_api::bundle::register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        let mut def = crate::backend::storage::agents::test_agent_def("a1", "Ada", "claude", "agent", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state.mstore.agent_bundles_set("a1", std::slice::from_ref(&id)).unwrap();
+        let picked = || crate::backend::storage::agent_picked_bundles(&state.mstore, &state.id_store, "a1").len();
+        assert_eq!(picked(), 1);
+
+        let removal = FleetRemoval { id: id.clone(), removed_at: agentmux_common::time::now_ms() + 10, edited_by: "armory-ui".into(), deleted: true };
+        apply_remove(&state.id_store, &removal, Actor { label: "ada@first", uid: "" }).unwrap();
+
+        assert!(list_memories(&state).unwrap().iter().all(|b| b.id != id));
+        assert_not_found_by_id(&engine, &mut rx, &id).await;
+        assert_eq!(picked(), 0);
+        let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
+        let refused = call(&engine, &mut rx, COMMAND_UPSERT_MEMORY, edit).await.error;
+        assert!(refused.starts_with("This entry was deleted"), "{refused}");
+        assert_eq!(global_memory_removed(&state).unwrap().entries.remove(0).name, "Alpha", "and it can be restored here");
+    }
+
     // Both saves that take an id: a window that still shows the entry must not bring it back by saving over it.
     #[tokio::test]
     async fn saving_over_a_deleted_entry_is_refused_and_a_restore_makes_it_editable_again() {
@@ -1222,11 +1257,7 @@ mod global_memory_ui_tests {
         ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
         let kept = state.id_store.bundle_get(&id).unwrap().unwrap();
         let versions = state.id_store.bundle_version_list(&id).unwrap().len();
-        let by_id = json!({ "id": id });
-        for command in [COMMAND_GET_MEMORY, crate::backend::rpc_types::COMMAND_BUNDLE_GET, crate::backend::rpc_types::COMMAND_BUNDLE_EXPORT] {
-            let gone = call(&engine, &mut rx, command, by_id.clone()).await;
-            assert!(gone.error.contains(&id) && !format!("{gone:?}").contains("the rules"), "{command}: {gone:?}");
-        }
+        assert_not_found_by_id(&engine, &mut rx, &id).await;
 
         let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
         let mut based = edit.clone();

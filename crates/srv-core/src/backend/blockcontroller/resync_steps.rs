@@ -155,7 +155,7 @@ impl ResyncCtx<'_> {
         if self.leave_stopped {
             return Ok(());
         }
-        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
+        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.id_store, &self.identity_store);
         ctrl.start(self.block.meta.clone(), self.rt_opts.clone(), self.force)
     }
 
@@ -167,7 +167,7 @@ impl ResyncCtx<'_> {
         if let Some(why) = start_refusal(controller_type, &self.block.meta) {
             return Err(why);
         }
-        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.identity_store);
+        refresh_agent_skill_files(&self.block.meta, &self.mstore, &self.id_store, &self.identity_store);
         // A durable controller that just set `plain` asked for a plain shell next time; take it
         // once so the restart cannot route back to the same failing probe.
         let plain_next = durable_mode::take_plain_next(&self.block.oid);

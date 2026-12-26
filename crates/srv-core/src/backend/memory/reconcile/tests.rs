@@ -854,20 +854,53 @@ fn a_note_renamed_or_merged_before_the_switch_takes_its_text_along() {
     assert_eq!((there("old.md"), f.head_body("old.md")), (None, None), "and the old name is gone");
 }
 
+/// A file changed in the old folder and elsewhere is kept beside the other version, and holds no deletion back.
 #[test]
-fn deletions_wait_while_the_old_folder_holds_something_the_record_cannot_take() {
+fn a_file_changed_on_both_sides_is_kept_as_a_copy_and_the_deletion_still_runs() {
     let f = fixture();
     f.put("MEMORY.md", "idx");
     f.put("old.md", "the text");
     f.put("other.md", "v1");
+    f.put("still.md", "s1");
     f.run();
-    f.change_elsewhere("other.md", Some("v2"));
+    for (name, body) in [("MEMORY.md", "idx elsewhere"), ("other.md", "v2"), ("still.md", "s2")] {
+        f.change_elsewhere(name, Some(body));
+    }
     std::fs::remove_file(f.dir().join("old.md")).unwrap();
     f.put("other.md", "v1 and the text");
+    f.put("MEMORY.md", "idx changed here");
     let (_config, cfg, dir) = other_account();
     f.run_in(&cfg);
-    assert_eq!(std::fs::read_to_string(dir.join("old.md")).ok().as_deref(), Some("the text"), "its text is nowhere else in the record");
-    assert_eq!(f.head_body("other.md").as_deref(), Some("v2"));
+    let bodies = |dir: &Path| -> BTreeMap<String, String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect()
+    };
+    let there = bodies(&dir);
+    assert_eq!((there.get("old.md"), f.head_body("old.md")), (None, None), "deleted: {there:?}");
+    assert_eq!((there["other.md"].as_str(), there["still.md"].as_str()), ("v2", "s2"));
+    let mut copies: Vec<&str> = there.iter().filter(|(n, _)| n.contains(CONFLICT_MARK)).map(|(_, b)| b.as_str()).collect();
+    copies.sort();
+    assert_eq!(copies, ["idx changed here", "v1 and the text"], "each text changed here, and only those");
+    assert!(there["MEMORY.md"].starts_with("idx elsewhere") && there["MEMORY.md"].matches(CONFLICT_MARK).count() == 2, "{there:?}");
+    f.run_in(&cfg);
+    assert_eq!(bodies(&dir), there, "the next start changes nothing");
+}
+
+/// The record takes no file over the cap from any folder: it is left where it is, and holds no deletion back.
+#[test]
+fn a_file_over_the_size_cap_in_the_old_folder_holds_no_deletion_back() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.run();
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    let big = f.dir().join("big.md");
+    std::fs::File::create(&big).unwrap().set_len(record::MAX_BODY_BYTES as u64 + 1).unwrap();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert!(!dir.join("old.md").exists() && f.head_body("old.md").is_none());
+    assert!(big.exists() && !dir.join("big.md").exists());
+    let shas = record::version_shas(&f.fs, UID).unwrap();
+    assert!(shas.values().flatten().any(|s| *s == record::sha256_hex(b"the text")), "its text stays in the history");
 }
 
 #[test]

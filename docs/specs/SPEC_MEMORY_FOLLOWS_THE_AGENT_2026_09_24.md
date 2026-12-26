@@ -568,9 +568,9 @@ start under another account would write the deleted file back. A folder
 that is missing, holds none of its projected files, or isn't held by this
 agent alone (§2.1.2) records nothing, and neither does a file whose head
 has moved on since. The folder's new and changed files are recorded
-before its deletions, so a note that was renamed or merged keeps its text.
-While it holds a file the record can't take (unreadable, or changed there
-and elsewhere), its deletions wait for a later start.
+before its deletions, so a note that was renamed or merged keeps its text;
+one changed there and elsewhere is recorded as a conflict copy. A file that
+can't be read or is over the size cap stays in that folder, as always.
 
 #### 2.1.4 Adopting memory from earlier accounts
 

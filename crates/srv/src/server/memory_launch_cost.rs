@@ -166,7 +166,7 @@ pub(crate) fn launch_cost(
                 parts.push(part(kind, None, name, text, VIA));
             }
         }
-        let skills = mstore.effective_skills(identity_store, &agent.id);
+        let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
         let index = crate::backend::agent_config::skills_index_text(&skills, provider_id);
         if !index.is_empty() {
             parts.push(part("skills_index", None, "Skills index", &index, VIA));
@@ -211,7 +211,7 @@ pub(crate) fn launch_cost(
 /// The startup file a launch would write for `agent`.
 fn file_text(mstore: &Store, id_store: &Store, identity_store: &Store, agent: &AgentDefinition, provider_id: &str) -> String {
     let content_map = startup_content_map(mstore, id_store, agent);
-    let skills = mstore.effective_skills(identity_store, &agent.id);
+    let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
     let work_dir = work_dir(agent);
     let filename = crate::backend::providers::get_provider(provider_id).and_then(|p| p.startup_instructions_filename);
     crate::backend::agent_config::build_config_files(&content_map, &skills, &agent.name, &agent.id, &agent.slug, &work_dir, provider_id)

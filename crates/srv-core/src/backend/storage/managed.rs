@@ -490,6 +490,9 @@ impl Store {
     }
 
     fn bundle_exists(&self, bundle_id: &str) -> Result<bool, StoreError> {
+        if self.bundle_is_deleted(bundle_id)? {
+            return Ok(false);
+        }
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM db_bundles WHERE id = ?1)",
@@ -736,13 +739,20 @@ impl Store {
     /// bundle's old inline JSON columns were (GH issue #2024 item 3). Silent
     /// on lookup failure. Skills only now: a bundle carries no MCP servers
     /// (`SPEC_BUNDLE_CONTENTS_MEMORY_NOT_MCP_2026_10_07.md` §3.1).
+    ///
+    /// A deleted bundle gives nothing, as its text doesn't (`agent_picked_bundles`): the list and the refs of a channel
+    /// other than the one that deleted it still name it. `bundle_store` is where the bundles themselves are.
     pub(super) fn managed_union_bundle_refs<R: ManagedResource>(
         &self,
         catalog: &Store,
+        bundle_store: &Store,
         agent_id: &str,
         visible: &mut Vec<R>,
     ) {
         for bundle_id in self.agent_bundle_ids(agent_id).unwrap_or_default() {
+            if bundle_store.bundle_is_deleted(&bundle_id).unwrap_or(false) {
+                continue;
+            }
             // Only the rows the bundle holds a ref to: `managed_list` also
             // returns every global row, which the bundle never named.
             for (row, bound) in self

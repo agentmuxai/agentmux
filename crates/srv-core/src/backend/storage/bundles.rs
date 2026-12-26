@@ -140,9 +140,19 @@ fn write_user_row(conn: &rusqlite::Connection, memory: &Bundle) -> rusqlite::Res
     )
 }
 
+/// Who deletes an entry, and when.
+struct DeletedBy<'a> {
+    written_by: &'a str,
+    written_by_uid: &'a str,
+    /// The version's `source_detail`: holds [`DELETE_MARK`].
+    detail: &'a str,
+    /// When it was deleted on another machine; `None` for a delete made here, now.
+    at: Option<i64>,
+}
+
 /// Delete `id` as a Global Memory entry: a removal that carries what it held, so it can be restored, under a name that
 /// leaves its own free. `None` when it is not one; `Some(false)` when it is deleted already.
-fn delete_global_row(tx: &rusqlite::Transaction, id: &str, written_by: &str) -> Result<Option<bool>, StoreError> {
+fn delete_global_row(tx: &rusqlite::Transaction, id: &str, by: &DeletedBy<'_>) -> Result<Option<bool>, StoreError> {
     let row: Option<(i64, String, String, i64)> = tx
         .query_row("SELECT is_global, name, instructions, updated_at FROM db_bundles WHERE id = ?1", params![id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -158,14 +168,14 @@ fn delete_global_row(tx: &rusqlite::Transaction, id: &str, written_by: &str) -> 
     let Some((is_global, name, instructions, updated_at)) = row else { return Ok(None) };
     if is_global == 0 {
         match newest {
-            Some((source, detail)) if source == REMOVE_SOURCE && detail == DELETE_DETAIL => return Ok(Some(false)),
+            Some((source, detail)) if source == REMOVE_SOURCE && detail.contains(DELETE_MARK) => return Ok(Some(false)),
             Some((source, _)) if source == REMOVE_SOURCE => {}
             _ => return Ok(None),
         }
     }
-    bundle_version_insert_tx(tx, id, &name, &instructions, REMOVE_SOURCE, DELETE_DETAIL, written_by, "")?;
+    bundle_version_insert_tx(tx, id, &name, &instructions, REMOVE_SOURCE, by.detail, by.written_by, by.written_by_uid)?;
     // Later than the write it deletes, also when that came from a machine whose clock is ahead.
-    let removed_at = agentmux_common::time::now_ms().max(updated_at + 1);
+    let removed_at = by.at.map_or_else(|| agentmux_common::time::now_ms().max(updated_at + 1), |at| at.max(updated_at));
     let short: String = id.chars().take(8).collect();
     tx.execute(
         "UPDATE db_bundles SET is_global = 0, updated_at = ?2, name = ?3 WHERE id = ?1",
@@ -279,15 +289,16 @@ const RETIREMENT_TOMBSTONE_SOURCE: &str = "operator_config_seed_retired";
 /// removal and a revert can bring the entry back.
 pub const REMOVE_SOURCE: &str = "remove";
 
-/// The `source_detail` of a [`REMOVE_SOURCE`] version made by a delete: the entry is off every list but the removed
-/// ones, where an entry that only left Global Memory stays on as an ordinary bundle.
-const DELETE_DETAIL: &str = r#"{"deleted":true}"#;
+/// What the `source_detail` of a [`REMOVE_SOURCE`] version made by a delete holds: the entry is off every list but the
+/// removed ones, where an entry that only left Global Memory stays on as an ordinary bundle. The detail is JSON as
+/// `serde_json` writes it, so text somebody typed into another field has its quotes escaped and never reads as this.
+const DELETE_MARK: &str = r#""deleted":true"#;
 
 /// SQL: whether the row `b` of `db_bundles` is a deleted entry: not Global Memory, and its newest version is a delete.
-/// `?1` is [`REMOVE_SOURCE`] and `?2` [`DELETE_DETAIL`]. The one definition of "deleted" for every reader.
+/// `?1` is [`REMOVE_SOURCE`] and `?2` [`DELETE_MARK`]. The one definition of "deleted" for every reader.
 const IS_DELETED: &str = "(b.is_global = 0 AND EXISTS (
     SELECT 1 FROM db_bundle_versions v
-    WHERE v.source = ?1 AND v.source_detail = ?2
+    WHERE v.source = ?1 AND instr(v.source_detail, ?2) > 0
       AND v.rowid = (SELECT n.rowid FROM db_bundle_versions n WHERE n.bundle_id = b.id
                      ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)))";
 
@@ -396,7 +407,7 @@ impl Store {
              WHERE NOT {IS_DELETED}
              ORDER BY is_blank ASC, is_global DESC, updated_at DESC",
         ))?;
-        let iter = stmt.query_map(params![REMOVE_SOURCE, DELETE_DETAIL], map_memory_row)?;
+        let iter = stmt.query_map(params![REMOVE_SOURCE, DELETE_MARK], map_memory_row)?;
         let mut out = Vec::new();
         for r in iter {
             out.push(r?);
@@ -464,9 +475,17 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         Ok(conn.query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM db_bundles b WHERE b.id = ?3 AND {IS_DELETED})"),
-            params![REMOVE_SOURCE, DELETE_DETAIL, id],
+            params![REMOVE_SOURCE, DELETE_MARK, id],
             |r| r.get(0),
         )?)
+    }
+
+    /// The ids of the deleted entries.
+    pub fn bundle_deleted_ids(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!("SELECT b.id FROM db_bundles b WHERE {IS_DELETED}"))?;
+        let ids = stmt.query_map(params![REMOVE_SOURCE, DELETE_MARK], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
     }
 
     /// [`Self::bundle_get`] for whoever would use the entry: a deleted one is not there.
@@ -1122,6 +1141,25 @@ impl Store {
         r
     }
 
+    /// Delete a Global Memory entry, live or removed, because another machine did at `deleted_at`. `detail` says who, as
+    /// for any write from there. False when it is no such entry, or deleted already. The caller has checked that the
+    /// delete is newer than what is here, and that the entry is not a system one.
+    pub fn bundle_delete_from_fleet(&self, id: &str, written_by: &str, written_by_uid: &str, mut detail: serde_json::Value, deleted_at: i64) -> Result<bool, StoreError> {
+        detail["deleted"] = serde_json::Value::Bool(true);
+        let detail = detail.to_string();
+        let deleted = {
+            let mut conn = self.conn.lock().unwrap();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let deleted = delete_global_row(&tx, id, &DeletedBy { written_by, written_by_uid, detail: &detail, at: Some(deleted_at) })?;
+            tx.commit()?;
+            deleted == Some(true)
+        };
+        if deleted {
+            self.notify_global_memory(super::store::GlobalMemoryChange::Entry(id.to_string()));
+        }
+        Ok(deleted)
+    }
+
     /// Delete a Bundle. Refuses to delete the blank singleton, a
     /// seeded bundle, or (new) a system entry — use
     /// `bundle_delete_system` for the last case.
@@ -1150,7 +1188,8 @@ impl Store {
             ));
         }
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let deleted = match delete_global_row(&tx, id, written_by)? {
+        let by = DeletedBy { written_by, written_by_uid: "", detail: &format!("{{{DELETE_MARK}}}"), at: None };
+        let deleted = match delete_global_row(&tx, id, &by)? {
             Some(deleted) => deleted,
             None => tx.execute("DELETE FROM db_bundles WHERE id = ?1", params![id])? > 0,
         };

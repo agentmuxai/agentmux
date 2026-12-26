@@ -172,7 +172,7 @@ async fn an_edit_and_a_removal_here_reach_the_peer_on_the_next_pass_as_just_thos
     let before = fake.asked().len();
 
     write(&mine, "a", "one, edited", 5_000);
-    apply_remove(&mine, &FleetRemoval { id: "b".into(), removed_at: 6_000, edited_by: String::new() }, WRITER).unwrap();
+    apply_remove(&mine, &FleetRemoval { id: "b".into(), removed_at: 6_000, edited_by: String::new(), deleted: false }, WRITER).unwrap();
     sync_peers(mine.clone(), &[peer("charlie")], &mut seen, &call, now + Duration::from_secs(15)).await;
 
     assert_eq!(&fake.asked()[before..], ["memory.global.list", "memory.global.remove", "memory.global.put"], "newest first");
