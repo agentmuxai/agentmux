@@ -445,9 +445,9 @@ mod tests {
         other_channel.port = 29702;
         let mut other_port = peer("198.51.100.25", 1, 1);
         other_port.port = 29701;
-        let mut other_key = peer("198.51.100.26", 1, 1);
+        let mut other_key = peer("198.51.100.23", 1, 1);
         other_key.auth_key = "another-key".into();
-        let mut other_host = peer("198.51.100.27", 1, 1);
+        let mut other_host = peer("198.51.100.24", 1, 1);
         other_host.hostname = "stockroom".into();
         let listed = one_per_instance(vec![peer(V4, 1, 1), other_channel, other_port, other_key, other_host]);
         assert_eq!(listed.len(), 5);

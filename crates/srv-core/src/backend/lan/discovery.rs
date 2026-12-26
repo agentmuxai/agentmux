@@ -2471,7 +2471,7 @@ mod handle_event_tests {
         let remote_peer = test_service_info_with_label(
             &self_label,
             60237,
-            "192.168.1.68",
+            "10.0.0.64",
             &[("instance_id", "v0.55.37"), ("hostname", "greenroom")],
         );
         assert_eq!(
@@ -2859,7 +2859,7 @@ mod peer_fanout_tests;
 ///
 /// The scenario these encode was measured on 2026-09-06, not imagined: four
 /// `LAN peer discovered` events, all `peer_id=""`, all on this instance's own
-/// port 55019, at 192.168.1.230 / 172.23.176.1 / fe80::5c1e:c2bb:b5bc:9655 —
+/// port 55019, at 198.51.100.210 / 203.0.113.1 / fe80::5c1e:c2bb:b5bc:9655 —
 /// every one an address of this host. The pre-existing fullname-based self-skip
 /// did not catch them.
 #[cfg(test)]
@@ -2869,7 +2869,7 @@ mod self_resolution_tests {
     use std::net::IpAddr;
 
     fn own() -> HashSet<IpAddr> {
-        ["192.168.1.230", "172.23.176.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
+        ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
             .iter()
             .map(|s| s.parse().unwrap())
             .collect()
@@ -2882,7 +2882,7 @@ mod self_resolution_tests {
     /// The exact observed case, one per address the log showed.
     #[test]
     fn our_own_addresses_on_our_own_port_are_self() {
-        for addr in ["192.168.1.230", "172.23.176.1", "fe80::5c1e:c2bb:b5bc:9655"] {
+        for addr in ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655"] {
             assert!(
                 is_self_resolution(55019, &[ip(addr)], 55019, &own()),
                 "{addr}:55019 is this host on this instance's port — must be skipped"
@@ -2896,7 +2896,7 @@ mod self_resolution_tests {
     /// phantom this guard exists to remove.
     #[test]
     fn a_remote_peer_on_a_coincidentally_equal_port_is_not_self() {
-        assert!(!is_self_resolution(55019, &[ip("192.168.1.77")], 55019, &own()));
+        assert!(!is_self_resolution(55019, &[ip("198.51.100.77")], 55019, &own()));
     }
 
     /// Another AgentMux instance on THIS host does share our addresses — it is
@@ -2904,7 +2904,7 @@ mod self_resolution_tests {
     #[test]
     fn a_sibling_instance_on_this_host_is_not_self() {
         assert!(
-            !is_self_resolution(51095, &[ip("192.168.1.230")], 55019, &own()),
+            !is_self_resolution(51095, &[ip("198.51.100.210")], 55019, &own()),
             "same host, different port — a real sibling instance, not us"
         );
     }
@@ -2917,7 +2917,7 @@ mod self_resolution_tests {
     fn one_matching_address_is_enough_even_beside_an_unknown_one() {
         assert!(is_self_resolution(
             55019,
-            &[ip("10.99.99.99"), ip("172.23.176.1")],
+            &[ip("192.0.2.99"), ip("203.0.113.1")],
             55019,
             &own()
         ));
@@ -2928,7 +2928,7 @@ mod self_resolution_tests {
     /// an empty set must never make everything look like self.
     #[test]
     fn an_empty_own_set_never_claims_self() {
-        assert!(!is_self_resolution(55019, &[ip("192.168.1.230")], 55019, &HashSet::new()));
+        assert!(!is_self_resolution(55019, &[ip("198.51.100.210")], 55019, &HashSet::new()));
     }
 
     #[test]

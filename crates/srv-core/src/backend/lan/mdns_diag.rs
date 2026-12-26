@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn the_atrium_case_reads_as_one_line_naming_the_holders() {
         let probes = vec![(
-            ip("192.168.1.26"),
+            ip("198.51.100.23"),
             Err(BindFailure { step: "bind", os_error: Some(10048), message: "Only one usage of each socket address".into() }),
         )];
         let holders = Ok(vec![
@@ -306,7 +306,7 @@ mod tests {
             holder(2964, "svchost.exe", "0.0.0.0"),
         ]);
         let text = format_diagnosis(&probes, &holders, 10708);
-        assert!(text.contains("192.168.1.26: FAILED at bind (os error 10048"), "{text}");
+        assert!(text.contains("198.51.100.23: FAILED at bind (os error 10048"), "{text}");
         assert!(text.contains("chrome.exe (pid 23800) on ::"), "{text}");
         assert!(text.contains("svchost.exe (pid 2964) on 0.0.0.0"), "{text}");
         assert!(!text.contains("this process"), "{text}");
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_working_set_up_says_so_because_it_rules_out_the_bind() {
-        let text = format_diagnosis(&[(ip("192.168.1.26"), Ok(()))], &Ok(vec![holder(10708, "agentmux-srv.exe", "0.0.0.0")]), 10708);
+        let text = format_diagnosis(&[(ip("198.51.100.23"), Ok(()))], &Ok(vec![holder(10708, "agentmux-srv.exe", "0.0.0.0")]), 10708);
         assert!(text.contains("set-up works (so this was not a bind failure)"), "{text}");
         assert!(text.contains("agentmux-srv.exe (pid 10708, this process) on 0.0.0.0"), "{text}");
     }

@@ -22,7 +22,7 @@ fn install(seed: u8, host: &str, channel: &str, v: u32, age_ms: u64) -> CloudIns
 fn peer(host: &str, channel: &str) -> LanInstance {
     serde_json::from_value(serde_json::json!({
         "instance_id": "atrium-29700", "hostname": host, "version": "0", "channel": channel,
-        "address": "192.0.2.26", "port": 29700, "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500,
+        "address": "192.0.2.23", "port": 29700, "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500,
     }))
     .unwrap()
 }

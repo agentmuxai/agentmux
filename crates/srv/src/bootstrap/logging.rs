@@ -217,11 +217,11 @@ mod tests {
         let out = Capture::default();
         let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::INFO).finish();
         tracing::subscriber::with_default(subscriber, || {
-            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 192.168.1.26: socket bind to 0.0.0.0:5353 failed. Skipped.");
+            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 198.51.100.23: socket bind to 0.0.0.0:5353 failed. Skipped.");
             log::debug!(target: "mdns_sd::service_daemon", "send outgoing query: 1 questions");
         });
         let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        assert!(text.contains("bind a socket to 192.168.1.26"), "the error must be logged: {text:?}");
+        assert!(text.contains("bind a socket to 198.51.100.23"), "the error must be logged: {text:?}");
         assert!(text.contains("mdns_sd"), "and attributed to its crate: {text:?}");
         assert!(!text.contains("send outgoing query"), "debug stays out (the bridge caps at info): {text:?}");
     }

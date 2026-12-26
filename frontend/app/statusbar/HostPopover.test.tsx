@@ -88,7 +88,7 @@ const DATA_DIR = "C:\\Users\\me\\.agentmux\\channels\\stable\\data";
 const hostInfo = {
     hostname: "niche",
     os: "Windows x86_64",
-    localIp: "192.168.1.20",
+    localIp: "198.51.100.20",
     version: "0.57.5",
     dataDir: DATA_DIR,
     pid: 4242,
@@ -533,7 +533,7 @@ describe("HostPopoverPanel — undiscoverable warning", () => {
         renderPanel(muxbus, {
             lanDiscoveryEnabled: () => true,
             lanCount: () => 3,
-            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["192.168.1.26"], rebuilds: 2 }),
+            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["198.51.100.23"], rebuilds: 2 }),
         });
         const row = screen.getByTestId("lan-undiscoverable");
         expect(row).toHaveTextContent("Other machines can't see this one");
@@ -552,7 +552,7 @@ describe("HostPopoverPanel — undiscoverable warning", () => {
 
         renderPanel(muxbus, {
             lanDiscoveryEnabled: () => false,
-            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["192.168.1.26"], rebuilds: 1 }),
+            lanDiscoverability: () => ({ state: "undiscoverable", missing: ["198.51.100.23"], rebuilds: 1 }),
         });
         expect(screen.queryByTestId("lan-undiscoverable")).not.toBeInTheDocument();
         cleanup();

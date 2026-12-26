@@ -46,7 +46,7 @@ describe("computerChoices", () => {
     });
 
     it("tells two installs of one version on one computer apart, by the channel", () => {
-        const address = "192.0.2.195";
+        const address = "192.0.2.180";
         const c = computerChoices([peer("willow", { install_id: "live", address }), peer("willow", { install_id: "test", address, port: 29703, channel: "dev-default-a1b2" })], "dogwood");
         expect(c.map((x) => [x.host, x.label])).toEqual([
             ["willow/stable", "willow"],
@@ -60,11 +60,11 @@ describe("computerChoices", () => {
     });
 
     it("tells two that only the port tells apart by the port, and shows it", () => {
-        const two = { address: "192.0.2.195", install: "standalone" };
+        const two = { address: "192.0.2.180", install: "standalone" };
         const c = computerChoices([peer("willow", { ...two, install_id: "a" }), peer("willow", { ...two, install_id: "b", port: 29702 })], "dogwood");
         expect(c.map((x) => [x.host, x.label])).toEqual([
-            ["willow/stable/standalone:29700", "willow (standalone, 192.0.2.195:29700)"],
-            ["willow/stable/standalone:29702", "willow (standalone, 192.0.2.195:29702)"],
+            ["willow/stable/standalone:29700", "willow (standalone, 192.0.2.180:29700)"],
+            ["willow/stable/standalone:29702", "willow (standalone, 192.0.2.180:29702)"],
         ]);
     });
 

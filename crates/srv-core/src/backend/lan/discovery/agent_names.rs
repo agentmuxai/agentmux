@@ -745,7 +745,7 @@ mod tests {
             os: String::new(),
             install: String::new(),
             build: String::new(),
-            address: "192.0.2.26".into(),
+            address: "192.0.2.23".into(),
             port: 29700,
             auth_key: "k".into(),
             agents: vec!["Manoz".into()],

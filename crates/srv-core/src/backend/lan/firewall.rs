@@ -899,7 +899,7 @@ mod tests {
         Adapter {
             id: format!("{{{name}}}"),
             name: name.to_string(),
-            ipv4: vec!["192.168.1.26".parse().unwrap()],
+            ipv4: vec!["198.51.100.23".parse().unwrap()],
             category: cat,
         }
     }
@@ -930,7 +930,7 @@ mod tests {
         assert!(Remote::parse("*").reaches_lan_peers());
         assert!(Remote::parse("LocalSubnet").reaches_lan_peers());
         assert!(Remote::parse("localsubnet").reaches_lan_peers());
-        assert!(!Remote::parse("192.168.1.5").reaches_lan_peers());
+        assert!(!Remote::parse("198.51.100.5").reaches_lan_peers());
         assert!(!Remote::parse("Internet").reaches_lan_peers());
         assert!(!Remote::parse("LocalSubnet,10.0.0.1").reaches_lan_peers());
     }
@@ -1358,34 +1358,34 @@ mod tests {
         assert_eq!(LocalScope::parse("*"), LocalScope::Any);
         assert_eq!(LocalScope::parse("LocalSubnet"), LocalScope::Any);
         let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
-        let one = LocalScope::parse("192.168.1.26");
-        assert!(one.applies_to(&[ip("192.168.1.26")]) && !one.applies_to(&[ip("192.168.1.27")]));
-        let net = LocalScope::parse("192.168.1.0/24, 10.0.0.5");
-        assert!(net.applies_to(&[ip("192.168.1.200")]) && net.applies_to(&[ip("10.0.0.5")]));
+        let one = LocalScope::parse("198.51.100.23");
+        assert!(one.applies_to(&[ip("198.51.100.23")]) && !one.applies_to(&[ip("198.51.100.24")]));
+        let net = LocalScope::parse("198.51.100.0/24, 10.0.0.5");
+        assert!(net.applies_to(&[ip("198.51.100.200")]) && net.applies_to(&[ip("10.0.0.5")]));
         assert!(!net.applies_to(&[ip("192.168.2.1")]));
         let masked = LocalScope::parse("172.17.16.0/255.255.255.0");
         assert!(masked.applies_to(&[ip("172.17.16.1")]) && !masked.applies_to(&[ip("172.17.17.1")]));
-        let range = LocalScope::parse("192.168.1.10-192.168.1.20");
-        assert!(range.applies_to(&[ip("192.168.1.15")]) && !range.applies_to(&[ip("192.168.1.21")]));
+        let range = LocalScope::parse("198.51.100.10-198.51.100.20");
+        assert!(range.applies_to(&[ip("198.51.100.15")]) && !range.applies_to(&[ip("198.51.100.21")]));
         // Keywords and junk match nothing; an IPv6-only list matches no IPv4 adapter.
         for bad in ["DHCP", "Defaultgateway", "192.168.1", "1.2.3.4/33", "9-1", "10.0.0.1-bad"] {
             assert_eq!(LocalScope::parse(bad), LocalScope::Unparseable, "{bad}");
         }
-        assert!(!LocalScope::parse("fe80::1").applies_to(&[ip("192.168.1.26")]));
+        assert!(!LocalScope::parse("fe80::1").applies_to(&[ip("198.51.100.23")]));
         // The adapter's own addresses decide, any one is enough.
-        assert!(one.applies_to(&[ip("10.9.9.9"), ip("192.168.1.26")]));
+        assert!(one.applies_to(&[ip("203.0.113.9"), ip("198.51.100.23")]));
         assert!(!one.applies_to(&[]));
     }
 
     #[test]
     fn an_address_scoped_allow_covers_only_the_adapter_that_owns_the_address() {
         let scoped = |name: &str| FwRule {
-            local_addresses: LocalScope::parse("192.168.1.26"),
+            local_addresses: LocalScope::parse("198.51.100.23"),
             program: Some(EXE.to_string()),
             ..rule(name)
         };
         let rules = vec![scoped("a")];
-        let owner = adapter("Ethernet", Some(Category::Private)); // 192.168.1.26
+        let owner = adapter("Ethernet", Some(Category::Private)); // 198.51.100.23
         let other = Adapter { ipv4: vec!["10.0.0.5".parse().unwrap()], ..adapter("Wi-Fi", Some(Category::Private)) };
         assert_eq!(adapter_state(&rules, EXE, &needs(), &owner), AdapterState::Covered);
         assert_eq!(adapter_state(&rules, EXE, &needs(), &other), AdapterState::NeedsSetup);
@@ -1396,7 +1396,7 @@ mod tests {
         let allow = program_rule(EXE, Proto::Any, ALL, true);
         let block = FwRule { local_addresses: LocalScope::parse("10.0.0.5"), ..program_rule(EXE, Proto::Any, ALL, false) };
         let rules = vec![allow, block];
-        let ethernet = adapter("Ethernet", Some(Category::Private)); // 192.168.1.26
+        let ethernet = adapter("Ethernet", Some(Category::Private)); // 198.51.100.23
         let wifi = Adapter { ipv4: vec!["10.0.0.5".parse().unwrap()], ..adapter("Wi-Fi", Some(Category::Private)) };
         assert_eq!(adapter_state(&rules, EXE, &needs(), &ethernet), AdapterState::Covered);
         assert_eq!(adapter_state(&rules, EXE, &needs(), &wifi), AdapterState::Blocked);
