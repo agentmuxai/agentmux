@@ -65,7 +65,7 @@ pub(crate) enum AccountAnswer {
     NotPerson { message: String },
 }
 
-const NOT_PERSON_TEXT: &str = "this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in their own terminal, or signs in from the page";
+const NOT_PERSON_TEXT: &str = concat!("this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in their own terminal, or signs in from the page", super::confirm_peer::on_this_mac!());
 
 pub(super) async fn handle_account(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, ROUTE, &body).await {
@@ -89,7 +89,11 @@ async fn answer(state: &AppState, how: &ConfirmHow, req: &AccountBody) -> Accoun
     }
     if !how.is_taken() {
         tracing::warn!(how = %how.label(), action = %req.action, "account: a run that is not the person's own changed nothing");
-        return AccountAnswer::NotPerson { message: NOT_PERSON_TEXT.into() };
+        let message = match how {
+            ConfirmHow::SshFromHere => super::confirm_peer::SSH_FROM_HERE_TEXT,
+            _ => NOT_PERSON_TEXT,
+        };
+        return AccountAnswer::NotPerson { message: message.into() };
     }
     match req.action.as_str() {
         "begin" => begin(state, req.provider.clone()).await,
