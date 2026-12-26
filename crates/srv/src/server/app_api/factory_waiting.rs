@@ -124,8 +124,9 @@ fn check_failed(store: &Store, sink: &dyn NoteSink, board: &Board, tasks: Option
             new.len(),
             quote_in_system_note(&board.slug),
         );
-        // A key per note, so one about a later failure is not held back as a repeat of this one.
-        let key = format!("failed:{}", first.item.id);
+        // A key per note, never used again: `told_failed` already says each failure once, and a task that is retried and
+        // fails again within the hour is a new one, which the hourly hold on a repeated key would drop.
+        let key = format!("failed:{}:{now}", first.item.id);
         let telling = Telling { board_id: &board.id, kind: FAILED, key: &key, problem: true, text: &text, actor: "" };
         tell_one(store, sink, Some(board), watch, &telling, now);
     }

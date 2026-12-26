@@ -153,6 +153,24 @@ fn a_failed_task_is_told_to_its_watcher_once() {
     assert!(sent.len() == 1 && sent[0].contains("1 task(s)"), "only the new one: {sent:?}");
 }
 
+#[test]
+fn a_task_retried_and_failed_again_within_the_hour_is_told_again() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    watch(&s, ("uid-retry-watcher", "retry-watcher"), &json!({ "on": ["task_failed"] }), NOW).unwrap();
+    let (sink, mut waits) = (Recorder::default(), Waits::default());
+    fail(&s, "t1");
+    check(&s, &sink, &mut waits, NOW + MIN);
+    assert_eq!(sink.take().len(), 1);
+
+    s.work_retry("t1", NOW + 2 * MIN).unwrap().expect("retried");
+    check(&s, &sink, &mut waits, NOW + 2 * MIN);
+    assert!(sink.take().is_empty(), "open again: nothing to say");
+    fail(&s, "t1");
+    check(&s, &sink, &mut waits, NOW + 3 * MIN);
+    assert_eq!(sink.take().len(), 1);
+}
+
 /// A pass that can't read a board's tasks keeps what its watchers were told, so the next one does not tell it all again.
 #[test]
 fn a_failed_read_does_not_make_a_failed_task_be_told_again() {
