@@ -2098,6 +2098,31 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
     assert!(retried.ends_with("two"), "and the message follows it: {retried}");
 }
 
+#[tokio::test]
+async fn maop_probe_starting_over_leaves_a_command_first() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0)]);
+    // A stored Claude pane: its messages are written to its transcript, which the record is built from.
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentOutputFormat".to_string(), serde_json::json!("claude-stream-json"));
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), meta, ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let files = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, Some(Arc::new(Broker::new())), None, Some(store), Some(files), None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("/compact keep the plan")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    let retried = &uploaded(&fake)[2];
+    assert!(retried.starts_with("/compact"), "the command is first: {retried}");
+}
+
 /// A container whose first start fails and whose later ones work.
 fn startup_failing_once(ctrl: &SubprocessController) {
     let tries = Arc::new(AtomicUsize::new(0));

@@ -32,3 +32,10 @@ fn what_another_agent_a_schedule_or_agentmux_sent_is_never_taken() {
         assert_eq!(typed_words(&origin.as_model_text("do this"), &[]), None, "{kind:?}");
     }
 }
+
+#[test]
+fn maop_probe_a_waiting_command_of_the_persons_is_taken_too() {
+    use crate::backend::message_origin::{HarnessCommands, MessageOrigin};
+    let sent = MessageOrigin::user().as_harness_text("/compact keep the auth decisions", HarnessCommands::Claude).into_owned();
+    assert_eq!(typed_words(&sent, &[]).as_deref(), Some("/compact keep the auth decisions"));
+}
