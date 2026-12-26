@@ -16,6 +16,7 @@ import {
     refitFloater,
     type FloaterWindowSize,
 } from "./floater-ring-fit";
+import { HOLD_ATTR } from "./floater-edge-hold";
 
 const read = (root: HTMLElement, name: string): number => parseFloat(root.style.getPropertyValue(name));
 
@@ -95,6 +96,30 @@ describe("installFloaterRingFit", () => {
         stop();
         refitFloater();
         expect(windowSize).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks and writes nothing while an edge drag holds the page, and fits at the release", async () => {
+        const el = root();
+        let answer: () => void = () => {};
+        const windowSize = vi.fn(
+            () =>
+                new Promise<FloaterWindowSize>((done) => {
+                    answer = () => done({ width: 600, height: 400 });
+                })
+        );
+        const stop = installFloaterRingFit(windowSize);
+        // The drag starts before the host answers.
+        el.setAttribute(HOLD_ATTR, "");
+        answer();
+        await new Promise((done) => setTimeout(done, 0));
+        window.dispatchEvent(new Event("resize"));
+        expect(windowSize).toHaveBeenCalledTimes(1);
+        expect(el.hasAttribute(FIT_ATTR)).toBe(false);
+        el.removeAttribute(HOLD_ATTR);
+        refitFloater();
+        answer();
+        await vi.waitFor(() => expect(el.hasAttribute(FIT_ATTR)).toBe(true));
+        stop();
     });
 
     it("leaves the page alone when the host can't say", async () => {
