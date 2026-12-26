@@ -142,6 +142,14 @@ async function showShownOrOpen(agentId: string, name: string, clickBlockId: stri
 /** The newest attention click; a delayed earlier click sees it changed and stops before acting. */
 let attentionGeneration = 0;
 
+/** A click that has to look something up before it can show anything starts here. The answer says whether it may still act: no
+ *  newer attention click was made since, and the person selected nothing else. */
+export function attentionClick(): () => boolean {
+    const generation = ++attentionGeneration;
+    const moved = selectionEpoch();
+    return () => generation === attentionGeneration && selectionEpoch() === moved;
+}
+
 /** Take the person to `item`; resolves once the pane is shown or the agent is opened. */
 export async function goToAttention(item: Goer): Promise<void> {
     const generation = ++attentionGeneration;

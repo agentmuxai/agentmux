@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { KIND_PLACES } from "./summary-kinds";
 
 const goTo = vi.hoisted(() => vi.fn());
-vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo }));
+const isNewest = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, attentionClick: () => isNewest }));
 const openPane = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: openPane }));
 // A bare view is opened through the resolver (deeplinks/open-view.ts).
@@ -64,6 +65,16 @@ describe("goToSummaryRow", () => {
             openVaultAt.mockClear();
             revealBlock.mockResolvedValue({ ok: false, reason: "superseded" });
             await goToSummaryRow(click);
+            expect(openVaultAt).not.toHaveBeenCalled();
+        });
+
+        it.each([true, false])("leaves a person who went elsewhere during the lookup there (in a window: %s)", async (shown) => {
+            isInAWindow.mockImplementation(async () => {
+                isNewest.mockReturnValueOnce(false);
+                return shown;
+            });
+            await goToSummaryRow(click);
+            expect(revealBlock).not.toHaveBeenCalled();
             expect(openVaultAt).not.toHaveBeenCalled();
         });
     });

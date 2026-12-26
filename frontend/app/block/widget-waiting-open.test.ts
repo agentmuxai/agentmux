@@ -24,7 +24,7 @@ vi.mock("@/app/store/app-update", () => ({ openVersionPanel: () => places("versi
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: new Proxy({}, { get: (_t, name) => async (...a: unknown[]) => acts(String(name), ...a) }) }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ openAgentInActiveTab: async (a: unknown) => acts("start agent", a), sharedAgentRuntime: () => ({ rows: () => [] }) }));
-vi.mock("@/app/notification/attention-go", () => ({ goToAttention: async (i: unknown) => acts("goToAttention", i) }));
+vi.mock("@/app/notification/attention-go", () => ({ goToAttention: async (i: unknown) => acts("goToAttention", i), attentionClick: () => () => true }));
 
 import type { AttentionItem } from "@/app/notification/attention-list";
 import { summarize, type SummaryInput } from "@/app/statusbar/summary";

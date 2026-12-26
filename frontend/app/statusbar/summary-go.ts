@@ -8,7 +8,7 @@
  * kind is answered (`KIND_PLACES`).
  */
 
-import { goToAttention } from "@/app/notification/attention-go";
+import { attentionClick, goToAttention } from "@/app/notification/attention-go";
 import { openVersionPanel } from "@/app/store/app-update";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { isFailure } from "@/app/selection/selection-machine";
@@ -43,7 +43,11 @@ export async function goToAnswerPlace(kind: string, key: string): Promise<void> 
  *  Vault's Requests list. A parked agent's pane is on no screen, and the agent is not opened for this. A widget's click
  *  comes here too, so it only ever shows a place. */
 export async function goToVaultRequest(id: string, pane?: string): Promise<void> {
-    if (pane && (await isInAWindow(pane))) {
+    const isNewest = attentionClick();
+    const inAWindow = !!pane && (await isInAWindow(pane));
+    // The person went somewhere else while that was looked up, so they are left there.
+    if (!isNewest()) return;
+    if (pane && inAWindow) {
         const shown = await revealBlock(pane, { source: "attention", quiet: true });
         // Superseded: the person went somewhere else meanwhile, so they are left there.
         if (!isFailure(shown) || shown.reason === "superseded") return;
