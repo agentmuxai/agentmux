@@ -1090,6 +1090,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
     let (request_id, stays, answer) = match asked {
         // The person already answered this agent's ask for this entry.
         requests::Asked::Answered { request_id, answer } => return answered(&request_id, Ok(answer)),
+        requests::Asked::OnItsWay { request_id } => return pending(&request_id, ON_ITS_WAY),
         requests::Asked::Waiting { request_id, new, stays, answer } => {
             if new {
                 let store = state.identity_store.clone();
@@ -1111,12 +1112,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
     let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
     match tokio::time::timeout(wait, answer).await {
         Ok(a) => answered(&request_id, a.map_err(|_| ())),
-        Err(_) => Json(json!({
-            "status": "pending",
-            "request_id": request_id,
-            "message": if stays { STAYS } else { STAYS_AN_HOUR },
-        }))
-        .into_response(),
+        Err(_) => pending(&request_id, if stays { STAYS } else { STAYS_AN_HOUR }),
     }
 }
 
@@ -1135,6 +1131,14 @@ async fn file_request(req: requests::VaultRequest, uid: Option<String>, verified
 /// What an agent is told when its wait ends before the person answers.
 const STAYS: &str = "the person hasn't answered yet. The request stays in the Vault until they do, for 7 days, also when AgentMux restarts, and you get a message when it is answered: go on with other work or end your turn, and don't poll. Asking again with the same kind and label waits for it again and opens no second form";
 const STAYS_AN_HOUR: &str = "the person hasn't answered yet; the request stays open in the Vault for an hour. Ask again with the same kind and label to wait again or get the answer: it opens no second form. A saved entry also shows up in list";
+
+/// What it is told when the person's answer is in a message that is being handed to it.
+const ON_ITS_WAY: &str = "this request has ended, and a message that says how is on its way to you: go on with other work or end your turn, and don't ask again before you have it";
+
+/// The agent has no answer yet, and `message` says when it gets one.
+fn pending(request_id: &str, message: &str) -> Response {
+    Json(json!({ "status": "pending", "request_id": request_id, "message": message })).into_response()
+}
 
 /// The answer to a request, with its id.
 fn answered(request_id: &str, answer: Result<requests::Answer, ()>) -> Response {

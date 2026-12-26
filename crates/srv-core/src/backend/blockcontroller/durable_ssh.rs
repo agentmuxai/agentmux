@@ -21,9 +21,10 @@
 //! - Reconnect never gives up while the pane is open (§7.4): backoff 1, 2, 5,
 //!   10, then every 30 s. A ping every 15 s, and an `ssh` silent for 35 s is
 //!   killed and replaced rather than left to its own timeout (§7.5).
-//! - Closing the pane ends the session; quitting AgentMux detaches it (it
-//!   keeps running on the host for the next start to reattach); a forced
-//!   restart or a connection change detaches too.
+//! - Closing the pane ends the session; quitting AgentMux, switching workspace
+//!   or closing a window that is kept detaches it (it keeps running on the
+//!   host for the pane to reattach); a forced restart or a connection change
+//!   detaches too.
 //! - `ssh` has no terminal here, so its prompts (a password, a passphrase, a
 //!   new host key) go to the user through the askpass bridge
 //!   (`remote::askpass`). A login it still cannot make stops the pane with
@@ -55,6 +56,17 @@ use super::durable_mode::{mode, tmux_fallback_on, wants, Backend, Mode};
 pub const META_KEY_DURABLE: &str = "term:durable";
 /// Block meta: the session this pane attaches to (the helper's, or the tmux session's, §4.3).
 pub const META_KEY_SESSION_ID: &str = "remote:session_id";
+/// Block meta: the connection on which this pane's session is open somewhere else ([`let_go_note`]). It is not the pane's to
+/// end then, also when its window was closed and kept and nothing runs in the pane any more. Read it with [`let_its_session_go`].
+pub const META_KEY_LET_GO: &str = "remote:let_go";
+
+/// Whether the pane let its session go on the connection it has now. A pane moved to another host has nothing to wait for there.
+pub fn let_its_session_go(meta: &MetaMapType) -> bool {
+    let on = obj::meta_get_string(meta, META_KEY_LET_GO, "");
+    let conn = obj::meta_get_string(meta, super::META_KEY_CONNECTION, "");
+    !on.is_empty() && crate::backend::remote::conn::same_connection(&on, &conn)
+}
+
 /// Block meta: which backend holds this pane's session (§4.5): `helper`, `tmux` or `plain`.
 pub const META_KEY_BACKEND: &str = "remote:backend";
 /// `term` file meta: the next offset of the remote session's output.
@@ -67,6 +79,11 @@ static APP_EXITING: AtomicBool = AtomicBool::new(false);
 /// AgentMux is quitting (`sagas::agent_teardown::app_exit`).
 pub fn note_app_exiting() {
     APP_EXITING.store(true, Ordering::SeqCst);
+}
+
+/// Whether AgentMux is quitting: nothing ends a session then.
+pub fn app_exiting() -> bool {
+    APP_EXITING.load(Ordering::SeqCst)
 }
 
 /// The pane's size from its runtime options, as `(cols, rows)`; 80 x 24 when
@@ -208,6 +225,13 @@ pub(super) struct Done {
 }
 const PING_EVERY: Duration = Duration::from_secs(15);
 const STALLED_AFTER: Duration = Duration::from_secs(35);
+/// How long the host may take to notice that a client closed here is gone.
+pub(super) const OWN_CLIENT_GONE: Duration = Duration::from_secs(1);
+
+/// What a pane says when its session was opened somewhere else, or detached by hand.
+pub(super) fn let_go_note(conn: &str) -> String {
+    format!("This session was opened somewhere else, or detached, so this pane let it go. It still runs on {conn}. Press Enter to open it here again.")
+}
 
 /// How the pane leaves its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,24 +346,7 @@ impl DurableSshController {
 
     fn write_block_meta(&self, key: &str, value: serde_json::Value) {
         let Some(store) = &self.mstore else { return };
-        let oref = format!("block:{}", self.block_id);
-        let mut m = MetaMapType::new();
-        m.insert(key.to_string(), value);
-        if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &m).is_err() {
-            return;
-        }
-        if let (Some(bus), Ok(block)) = (
-            &self.event_bus,
-            store.must_get::<obj::Block>(&self.block_id),
-        ) {
-            let update = obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "block".into(),
-                oid: self.block_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&block)),
-            };
-            bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::MuxObjUpdated>(&update, oref.clone()));
-        }
+        note_meta(store, self.event_bus.as_deref(), &self.block_id, &MetaMapType::from([(key.to_string(), value)]));
     }
 
     fn leave(&self, how: Leave) {
@@ -347,6 +354,33 @@ impl DurableSshController {
         if let Some(tx) = &inner.leave_tx {
             let _ = tx.send(how);
         }
+    }
+
+    /// Leave the session as `how` says, and wait for the `ssh` to deliver that before the deadline.
+    fn shutdown_as(&self, how: Leave, deadline: std::time::Instant) -> ShutdownFuture {
+        self.leave(how);
+        let done_rx = self.inner.lock().unwrap().done_rx.clone();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.status = STATUS_DONE.to_string();
+            inner.version += 1;
+            inner.input_tx = None;
+        }
+        Box::pin(async move {
+            let Some(mut rx) = done_rx else {
+                return StopOutcome::NotRunning;
+            };
+            let wait = deadline.saturating_duration_since(std::time::Instant::now());
+            let _ = tokio::time::timeout(wait, async {
+                while !*rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await;
+            StopOutcome::Stopped
+        })
     }
 }
 
@@ -374,13 +408,14 @@ impl Controller for DurableSshController {
         &self,
         block_meta: MetaMapType,
         rt_opts: Option<serde_json::Value>,
-        _force: bool,
+        force: bool,
     ) -> Result<(), String> {
+        let waits = !force && let_its_session_go(&block_meta);
         let conn = obj::meta_get_string(&block_meta, super::META_KEY_CONNECTION, "");
         let mut host = HostSsh::for_connection(&conn)?;
         {
             let inner = self.inner.lock().unwrap();
-            if inner.status == STATUS_RUNNING {
+            if inner.status == STATUS_RUNNING || (waits && inner.status == STATUS_DONE) {
                 return Ok(());
             }
         }
@@ -433,6 +468,7 @@ impl Controller for DurableSshController {
             tmux_path,
             mstore: self.mstore.clone(),
             event_bus: self.event_bus.clone(),
+            waits,
         };
         let plain = run.plain.clone();
         let fallback = self.fallback.clone();
@@ -440,7 +476,7 @@ impl Controller for DurableSshController {
         let shown = this.clone();
         tokio::spawn(async move {
             let ended = run
-                .run(
+                .begin(
                     input_rx,
                     leave_rx,
                     Box::new(move |done| show_done(shown.as_ref(), done)),
@@ -514,37 +550,20 @@ impl Controller for DurableSshController {
         Ok(())
     }
 
-    /// Pane close ends the session; AgentMux quitting detaches it. Waits for
-    /// the `ssh` to deliver that before the deadline.
+    /// Pane close ends the session; AgentMux quitting detaches it.
     fn shutdown(&self, deadline: std::time::Instant) -> ShutdownFuture {
         let how = if APP_EXITING.load(Ordering::SeqCst) {
             Leave::Detach
         } else {
             Leave::End
         };
-        self.leave(how);
-        let done_rx = self.inner.lock().unwrap().done_rx.clone();
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.status = STATUS_DONE.to_string();
-            inner.version += 1;
-            inner.input_tx = None;
-        }
-        Box::pin(async move {
-            let Some(mut rx) = done_rx else {
-                return StopOutcome::NotRunning;
-            };
-            let wait = deadline.saturating_duration_since(std::time::Instant::now());
-            let _ = tokio::time::timeout(wait, async {
-                while !*rx.borrow() {
-                    if rx.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await;
-            StopOutcome::Stopped
-        })
+        self.shutdown_as(how, deadline)
+    }
+
+    /// The pane's window closes and is kept: a quit (its windows close before srv is told to exit), a
+    /// workspace switch, a closed window that stays listed. The pane reattaches when it is back.
+    fn shutdown_keeping(&self, deadline: std::time::Instant) -> ShutdownFuture {
+        self.shutdown_as(Leave::Detach, deadline)
     }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
@@ -668,6 +687,8 @@ struct Run {
     /// For recording `remote:backend` in the block's meta (§4.5).
     mstore: Option<Arc<Store>>,
     event_bus: Option<Arc<EventBus>>,
+    /// The pane let its session go and nobody has pressed to open it here again: its window or AgentMux itself only came back.
+    waits: bool,
 }
 
 /// How one `ssh` ended.
@@ -676,6 +697,8 @@ enum Ended {
     Exited(i32),
     /// The pane left (detach or end) because it was stopped or closed.
     Left,
+    /// Another client attached to the session, on this computer or another.
+    TakenOver,
     /// The pane's own input ended the session (a signal).
     EndedHere,
     /// The link dropped or stalled: `ssh`'s exit code, and whether it reached
@@ -688,6 +711,19 @@ enum Ended {
 }
 
 impl Run {
+    /// [`Self::run`], unless the session is open somewhere else: taking it from there is the person's to decide.
+    async fn begin(
+        mut self,
+        input_rx: mpsc::UnboundedReceiver<Frame>,
+        mut leave_rx: watch::Receiver<Leave>,
+        stopped: Box<dyn FnOnce(Done) + Send>,
+    ) -> Option<Done> {
+        if self.waits {
+            return self.let_go(&mut leave_rx, stopped).await;
+        }
+        self.run(input_rx, leave_rx, stopped).await
+    }
+
     /// Connect, and reconnect for as long as the pane wants the session.
     /// `Some` when the session (or the attempt to reach it) is over and the
     /// pane should show it done; `None` when the pane left. A refused login
@@ -738,8 +774,8 @@ impl Run {
                     return over(code);
                 }
                 Ended::Left => return None,
-                // The pane itself ended the session (a signal): it is over,
-                // and the pane offers a restart.
+                Ended::TakenOver => return self.let_go(&mut leave_rx, stopped).await,
+                // The pane itself ended the session (a signal): it is over, and the pane offers a restart.
                 Ended::EndedHere => {
                     self.write_offset(0);
                     return over(-1);
@@ -796,8 +832,8 @@ impl Run {
                             .find(|l| login_refused(l))
                             .unwrap_or("")
                             .trim();
-                        let line = format!("Could not log in to {} ({why}). Press to try again.", self.conn);
-                        return self.wait_for_user(&line, &mut leave_rx, stopped).await;
+                        let line = format!("Could not log in to {} ({why}). Press Enter to try again.", self.conn);
+                        return self.wait_for_user(&line, &mut leave_rx, stopped, true).await;
                     }
                     // The user disconnected this host (Remotes, or the pane's
                     // connection menu): logging back in on our own would undo
@@ -805,7 +841,7 @@ impl Run {
                     // stays on the host for the pane's restart to reattach to.
                     if crate::backend::remote::link::held(&self.conn) {
                         let line = crate::backend::remote::link::disconnected_note(&self.conn);
-                        return self.wait_for_user(&line, &mut leave_rx, stopped).await;
+                        return self.wait_for_user(&line, &mut leave_rx, stopped, true).await;
                     }
                     // A first terminal, durable only by default, on a host
                     // it never reached and the helper never ran on (a
@@ -944,16 +980,33 @@ impl Run {
         self.plain.store(true, Ordering::SeqCst);
         None
     }
+
+    /// Another client has the session: attaching again would throw it out, and it would come back, each second. The person
+    /// decides, and closing this pane doesn't end what is open there.
+    async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Box<dyn FnOnce(Done) + Send>) -> Option<Done> {
+        let line = let_go_note(&self.conn);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, Some(&self.conn));
+        self.wait_for_user(&line, leave_rx, stopped, false).await
+    }
+
+    /// The helper answered: it holds this pane's session, and the pane has it.
+    fn note_attached(&self) {
+        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, None);
+    }
+
     /// Say `line`, show the pane done without ending the session (a restart
     /// reattaches to it), and stay until the pane leaves: closing it still
     /// ends the session (one `end`, best effort, any prompt to the user), as
-    /// for any durable pane. A restart replaces this run: its leave sender
+    /// for any durable pane, unless the session isn't this pane's any more
+    /// (`ends`). A restart replaces this run: its leave sender
     /// goes, and this returns.
     async fn wait_for_user(
         &mut self,
         line: &str,
         leave_rx: &mut watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
+        ends: bool,
     ) -> Option<Done> {
         self.note(line).await;
         stopped(Done {
@@ -969,7 +1022,9 @@ impl Run {
                 Leave::Stay => {}
                 Leave::Detach => return None,
                 Leave::End => {
-                    self.end_remote().await;
+                    if ends {
+                        self.end_remote().await;
+                    }
                     return None;
                 }
             }
@@ -1043,14 +1098,13 @@ impl Run {
                     };
                     last_heard = tokio::time::Instant::now();
                     let Ok(frames) = decoder.push(&buf[..n]) else { break None };
-                    let mut exited: Option<i32> = None;
-                    let mut store_failed = false;
+                    let (mut over, mut store_failed) = (None::<Ended>, false);
                     for frame in frames {
                         match frame {
                             Frame::Hello { created, .. } => {
                                 attached = true;
                                 // The helper answered: a live login (§4.5 records it).
-                                note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
+                                self.note_attached();
                                 link::pane_started(&self.conn, true);
                                 // New panes on this host are durable by default.
                                 crate::backend::remote::helper_hosts::remember(&self.conn);
@@ -1092,16 +1146,17 @@ impl Run {
                                 expected = expected.max(to);
                                 self.write_offset(expected);
                             }
-                            Frame::Exited { code } => exited = Some(code),
+                            Frame::Exited { code } => over = Some(Ended::Exited(code)),
+                            Frame::TakenOver => over = Some(Ended::TakenOver),
                             Frame::Error(msg) => self.note(&format!("The session on {}: {msg}", self.conn)).await,
                             _ => {}
                         }
-                        if let Some(code) = exited {
+                        if let Some(over) = over.take() {
                             if attached {
                                 link::pane_ended(&self.conn, None);
                             }
                             let _ = child.kill().await;
-                            return Ended::Exited(code);
+                            return over;
                         }
                     }
                     if store_failed {
@@ -1119,7 +1174,8 @@ impl Run {
                         self.size = (cols, rows);
                     }
                     let end = frame == Frame::End;
-                    if stdin.write_all(&frame.encode()).await.is_err() {
+                    // An End waits for the session's answer, as the pane's close does (below).
+                    if (attached || !end) && stdin.write_all(&frame.encode()).await.is_err() {
                         break None;
                     }
                     if end {
@@ -1150,20 +1206,18 @@ impl Run {
             link::pane_ended(&self.conn, None);
         }
         if let Some(how) = ended {
-            // The pane left: say how, give ssh a moment to carry it, then go.
-            let frame = if how == Leave::End {
-                Frame::End
-            } else {
-                Frame::Detach
-            };
-            let _ = stdin.write_all(&frame.encode()).await;
-            let _ = stdin.shutdown().await;
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            // The pane left: say how, give ssh a moment to carry it, then go. An ssh that has not reached the session yet gets
+            // neither: reaching it in that moment would take it from whoever has it open, and then end it.
+            if attached {
+                let frame = if how == Leave::End { Frame::End } else { Frame::Detach };
+                let _ = stdin.write_all(&frame.encode()).await;
+                let _ = stdin.shutdown().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+            }
             let _ = child.kill().await;
             // Closed while this ssh was still trying to reach the session
-            // (the host down, a reconnect under way): the End never got
-            // there, and the session would run on with nothing able to
-            // reach it. End it the way a pane closed while disconnected does.
+            // (the host down, a reconnect under way): end it the way a pane
+            // closed while disconnected does.
             if how == Leave::End && !attached {
                 self.end_remote().await;
             }
@@ -1199,16 +1253,23 @@ impl Run {
     }
 
     /// End the session on the host with one short `ssh` (`agentmux-remote
-    /// end`): a pane closed while disconnected must not leave its shell
-    /// running there with nothing able to reach it. Best effort, bounded.
+    /// end-detached`): a pane closed while disconnected must not leave its shell
+    /// running there with nothing able to reach it, unless somebody opened it
+    /// somewhere else meanwhile. The client the host still sees may be this
+    /// pane's own, closed just now, so it is asked once more. Best effort, bounded.
     async fn end_remote(&self) {
-        let remote = format!("{} end --session {}", helper_path(), self.session);
-        let mut cmd = self.ssh_command(&remote);
-        cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if let Ok(mut child) = cmd.spawn() {
-            let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
+        let remote = format!("{} end-detached --session {}", helper_path(), self.session);
+        for last in [false, true] {
+            let mut cmd = self.ssh_command(&remote);
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            let Ok(child) = cmd.spawn() else { return };
+            let said = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await;
+            if last || !matches!(said, Ok(Ok(out)) if out.stdout.trim_ascii() == b"attached") {
+                return;
+            }
+            tokio::time::sleep(OWN_CLIENT_GONE).await;
         }
     }
 
@@ -1391,19 +1452,33 @@ pub(super) fn note_backend(
     block_id: &str,
     backend: Backend,
 ) {
-    let (Some(store), Some(bus)) = (mstore, event_bus) else {
-        return;
-    };
-    let oref = format!("block:{block_id}");
+    let Some(store) = mstore else { return };
     let mut meta = MetaMapType::new();
     meta.insert(
         META_KEY_BACKEND.to_string(),
         serde_json::json!(backend.as_str()),
     );
-    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &meta).is_err() {
+    note_meta(store, event_bus.as_deref(), block_id, &meta);
+}
+
+/// Record that the pane let its session on `conn` go to someone else (`remote:let_go`), or, once it has attached (`None`),
+/// holds it again.
+pub(super) fn note_let_go(mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, block_id: &str, conn: Option<&str>) {
+    let Some(store) = mstore else { return };
+    let marked = store.get::<obj::Block>(block_id).ok().flatten().and_then(|b| b.meta.get(META_KEY_LET_GO).cloned());
+    let value = conn.map_or(serde_json::Value::Null, |conn| serde_json::json!(conn));
+    if marked.unwrap_or_default() != value {
+        note_meta(store, event_bus.as_deref(), block_id, &MetaMapType::from([(META_KEY_LET_GO.to_string(), value)]));
+    }
+}
+
+/// Write `meta` into the pane's block and tell the windows.
+fn note_meta(store: &Store, bus: Option<&EventBus>, block_id: &str, meta: &MetaMapType) {
+    let oref = format!("block:{block_id}");
+    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, meta).is_err() {
         return;
     }
-    if let Ok(block) = store.must_get::<obj::Block>(block_id) {
+    if let (Some(bus), Ok(block)) = (bus, store.must_get::<obj::Block>(block_id)) {
         let update = obj::MuxObjUpdate {
             updatetype: "update".into(),
             otype: "block".into(),
@@ -1420,4 +1495,4 @@ pub(super) fn note_backend(
 
 #[cfg(test)]
 #[path = "durable_ssh_tests.rs"]
-mod tests;
+pub(super) mod tests;

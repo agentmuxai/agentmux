@@ -45,7 +45,7 @@ setTemplateMenu {"x":10,"y":20,"selected":"","agent":{"id":"c1","name":"","slug"
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."
@@ -199,7 +199,7 @@ setTemplateMenu {"x":1,"y":2,"selected":"","agent":{"id":"c1","name":"","slug":"
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."
@@ -352,7 +352,7 @@ setTemplateMenu null
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."

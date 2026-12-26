@@ -273,6 +273,23 @@ describe("GlobalBundleManager — where an entry goes", () => {
     });
 });
 
+describe("GlobalBundleManager — a removed memory can come back", () => {
+    test("the question says where it can be restored, for an entry of the person's own", async () => {
+        listMemoriesMock.mockResolvedValue([bundle("sys-1", "Policy", "p", { is_system: true }), bundle("a", "Alpha", "x")]);
+        render(() => <GlobalBundleManager />);
+        await openTile("Alpha");
+        fireEvent.click(await screen.findByText("Remove"));
+        expect(await screen.findByText(/restore it later under Removed/)).toBeInTheDocument();
+
+        cleanup();
+        render(() => <GlobalBundleManager />);
+        await openTile("Policy");
+        fireEvent.click(await screen.findByText("Remove"));
+        expect(await screen.findByText(/Remove "Policy" from Global Memory/)).toBeInTheDocument();
+        expect(screen.queryByText(/under Removed/)).toBeNull();
+    });
+});
+
 // Sharing with limited providers: the switch in an entry's full view writes the app setting, and an entry
 // marked there wears a badge on its tile.
 describe("GlobalBundleManager — share with limited providers", () => {

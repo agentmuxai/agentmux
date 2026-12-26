@@ -61,7 +61,7 @@ createPickerLaunch blk-1
             "."
           <ul>
             <li>
-              "Each card is a"
+              "Each tile below is a"
               <strong>
                 "harness"
               ": the machine that does the work (Claude Code, Codex and others)."

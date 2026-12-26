@@ -104,6 +104,8 @@ vi.mock("../spend-stopped", async (importOriginal) => {
 import { useAgentUnavailable } from "./useAgentUnavailable";
 import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
 import { refusedMessageFailure } from "../failure/refused-message";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
+import { registerComposerRestore } from "../composer-restore";
 
 const NOW = 1_700_000_000_000;
 
@@ -813,5 +815,44 @@ describe("useAgentUnavailable", () => {
         expect(use).toBeDefined();
         use!.onClick(new MouseEvent("click"));
         expect(onBindAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a held message back to the box when the Signed out panel is dismissed", async () => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        rememberRefusedSend("b1", { text: "are you there", attachments: [] });
+        const c = mount();
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("signed_out");
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(box).toEqual(["are you there"]);
+        expect(refusedSendOf("b1")).toBeUndefined();
+        unregister();
+        forgetRefusedSend("b1");
+    });
+
+    // The panel does not stand in for this row: it shows again once the panel is gone, and can still send.
+    it.each([
+        ["open_in_other_pane", { code: "open_in_other_pane", title: "Open in another pane", detail: "", retryable: false }],
+        ["a message that was not sent", refusedMessageFailure("no controller for block b1")],
+    ])("leaves the message kept when the row under a dismissed panel stays: %s", async (_row, data) => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        rememberRefusedSend("b1", { text: "are you there", attachments: [] });
+        const c = mount();
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("api_offline");
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(box).toEqual([]);
+        expect(refusedSendOf("b1")?.text).toBe("are you there");
+        unregister();
+        forgetRefusedSend("b1");
     });
 });

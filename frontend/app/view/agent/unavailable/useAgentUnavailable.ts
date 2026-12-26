@@ -19,6 +19,7 @@ import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { turnFailure } from "../failure/refused-message";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -651,8 +652,19 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
+    const absorbedRow = () => {
+        const failure = opts.paneModel.state.failure;
+        return !!failure?.data && isAbsorbedFailure(failure.data.code);
+    };
+
     const acts: UnavailableActs = {
-        dismissedWrite: (d) => writeDismissal(opts, d),
+        // The panel stands in for the failure row, so with it gone nothing offers a refused message: it goes back
+        // to the composer, as the row's own Dismiss does. A row the panel does not stand in for shows again and can
+        // still send it, so the message stays kept.
+        dismissedWrite: (d) => {
+            writeDismissal(opts, d);
+            if (!opts.paneModel.state.failure || absorbedRow()) void restoreRefusedSend(opts.blockId);
+        },
         startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
         copyDetails: (d) => {
             clearTimeout(copyTimer);
@@ -684,12 +696,5 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
     });
 
-    return {
-        view,
-        rawKind,
-        absorbedRow: () => {
-            const failure = opts.paneModel.state.failure;
-            return !!failure?.data && isAbsorbedFailure(failure.data.code);
-        },
-    };
+    return { view, rawKind, absorbedRow };
 }
