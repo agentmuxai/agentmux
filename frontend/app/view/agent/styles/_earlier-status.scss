@@ -8,11 +8,11 @@
 .agent-earlier-status {
     position: absolute;
     top: 8px;
-    left: 50%;
-    transform: translateX(-50%);
+    // At the right, clear of the scrollbar: the message the view stands on is at the top, and its words start at the left.
+    right: calc(var(--agent-document-scrollbar-width, 14px) + var(--space-2));
     z-index: var(--z-over-content);
     box-sizing: border-box;
-    max-width: calc(100% - 2 * var(--space-3));
+    max-width: calc(100% - var(--agent-document-scrollbar-width, 14px) - 2 * var(--space-2));
     padding: 3px 10px;
     border: 1px solid var(--border-color);
 
@@ -31,7 +31,11 @@
 // The one about a failed read sits with the New activity pill, right above the strip that has the jump button.
 .agent-transcript-actions > .agent-earlier-status {
     position: static;
-    transform: none;
     max-width: 100%;
     pointer-events: none;
+}
+
+// The spinner's glyph is a quarter em wider than the arrow's: it takes the arrow's room, so the strip doesn't move.
+.agent-jump-last-message > .fa-spinner {
+    margin-inline: -0.125em;
 }

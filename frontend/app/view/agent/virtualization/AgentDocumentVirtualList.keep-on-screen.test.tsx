@@ -77,10 +77,13 @@ const emptyDocumentState = (): DocumentState => ({
 
 const md = (i: number): DocumentNode => ({ type: "markdown", id: `md${i}`, content: `text ${i}`, timestamp: i });
 
-function setup(count: number) {
+/** A row of a transcript: its id says its line. */
+const line = (i: number): DocumentNode => ({ type: "markdown", id: `md_g1_L${i}_0`, content: `text ${i}`, timestamp: i });
+
+function setup(count: number, make: (i: number) => DocumentNode = md) {
     const [view, setView] = createSignal<LayoutView | undefined>(undefined);
     registerPane(BID, { layout: setView, zoom: () => {} });
-    const [nodes, setNodes] = createSignal<DocumentNode[]>(Array.from({ length: count }, (_, i) => md(i)));
+    const [nodes, setNodes] = createSignal<DocumentNode[]>(Array.from({ length: count }, (_, i) => make(i)));
     const viewState = createAgentViewState(nodes);
     const [docState] = createSignal(emptyDocumentState());
     const utils = render(() => (
@@ -98,7 +101,7 @@ function setup(count: number) {
     const bufferRows = (): HTMLElement[] =>
         [...utils.container.querySelectorAll(".agent-document-streaming-buffer [data-node-id]")] as HTMLElement[];
     const scroller = () => utils.container.querySelector(".agent-document") as HTMLElement;
-    return { view, setNodes, scroller };
+    return { view, nodes, setNodes, scroller, viewState };
 }
 
 // docs/specs/SPEC_AGENT_PANE_NO_CATCH_UP_MOTION_2026_10_15.md §4.1: rows removed
@@ -146,5 +149,27 @@ describe("AgentDocumentVirtualList: rows on screen stay put when rows above are 
         const window = view()!.window;
         setNodes((prev) => [...prev, md(1000), md(1001)]);
         expect(view()!.window.startIndex).toBe(window.startIndex);
+    });
+
+    // The reader can be in the turn's tail, which the layout slice has no rows for, and can have jumped there after the
+    // page was asked for: the row they are at when it comes in is the one that stays.
+    it("keeps the row being read when a page of older rows comes in above it, in the tail too", () => {
+        const { nodes, setNodes, scroller, viewState } = setup(8, (i) => line(1000 + i));
+        const ROW = 100;
+        let drawn = nodes(); // what the page has laid out: the old rows until the change is through
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+            const at = drawn.findIndex((n) => n.id === (this as HTMLElement).dataset?.nodeId);
+            const top = at < 0 ? 0 : at * ROW - scroller().scrollTop;
+            return { top, bottom: top + (at < 0 ? 300 : ROW), height: ROW } as DOMRect;
+        });
+        viewState.disengageStickToBottom();
+        scroller().scrollTop = 250; // half past the third row
+        dispatch(BID, { type: "Scrolled", scrollTop: 250, viewportPx: 300 });
+        setNodes((prev) => [...Array.from({ length: 5 }, (_, i) => line(i)), ...prev]);
+        drawn = nodes();
+        for (let n = 0; n < 6 && frames.length > 0; n++) frames.splice(0).forEach((cb) => cb(0));
+        expect(scroller().scrollTop).toBe(250 + 5 * ROW);
     });
 });

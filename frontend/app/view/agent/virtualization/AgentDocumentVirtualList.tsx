@@ -85,6 +85,7 @@ import {
     TURN_TAIL_MAX_NODES,
     turnScopedFrontier,
 } from "../../../agent-model/streaming-buffer";
+import { transcriptLineOf } from "../../../agent-model/jump-to-message";
 import { t } from "@/app/i18n/i18n";
 
 /** The three numbers the scroll logic works from, in unzoomed CSS px. */
@@ -620,6 +621,10 @@ function pushLayoutInputs(
     }
 }
 
+/** The topmost row as drawn now, for a reader who has left the bottom. */
+const drawnRow = (props: AgentDocumentVirtualListProps, s: ListState): DomAnchor | null =>
+    untrack(props.viewState.stickToBottom) ? null : captureDomAnchor(s.scrollRef, untrack(() => props.zoomFactor?.()) ?? 1);
+
 // Feed the layout slice from the VIRTUALIZED partition only (the streaming buffer is normal flow,
 // out of scope): NodesChanged, per-node EstimateSet (both states, INV-3) and ExpansionResolved, so
 // positions and effectiveHeight are authoritative. No-op without blockId.
@@ -639,7 +644,7 @@ function useLayoutSliceFeed(props: AgentDocumentVirtualListProps, s: ListState):
         on(
             viewKey,
             () => {
-                viewDom = untrack(props.viewState.stickToBottom) ? null : captureDomAnchor(s.scrollRef, untrack(() => props.zoomFactor?.()) ?? 1);
+                viewDom = drawnRow(props, s);
                 queueMicrotask(() => (viewDom = null));
             },
             { defer: true }
@@ -686,6 +691,37 @@ function useLayoutSliceFeed(props: AgentDocumentVirtualListProps, s: ListState):
     createEffect(() => {
         const inBuffer = new Set(s.partition().streamingNodes.map((n) => n.id));
         for (const id of s.tailHeights.keys()) if (!inBuffer.has(id)) s.tailHeights.delete(id);
+    });
+}
+
+/**
+ * A page of older rows comes in above the reader: the row they are at now stays where it is. Now, not when the page was
+ * asked for: they can have jumped since. It is read from the page before the rows change, as the row can be in the
+ * turn's tail, which the layout slice does not hold. Set up after the slice's feed, so the slice has the new rows.
+ */
+function useOlderPageHold(props: AgentDocumentVirtualListProps, s: ListState): void {
+    if (!props.blockId) return;
+    const blockId = props.blockId;
+    const oldestLine = createMemo(() => props.viewState.nodes().find((n) => transcriptLineOf(n.id) !== null)?.id ?? null);
+    const [hold, setHold] = createSignal<DomAnchor | null>(null);
+    createComputed<string | null>((before) => {
+        const now = oldestLine();
+        if (before && now !== before && untrack(() => props.viewState.indexOf(before)) > 0) setHold(drawnRow(props, s));
+        return now;
+    }, null);
+    createEffect(() => {
+        const dom = hold();
+        if (!dom) return;
+        restoreOnScreen({
+            blockId,
+            rows: [],
+            dom,
+            latest: () => untrack(() => props.layoutView?.()),
+            scroller: s.scrollRef,
+            nodes: untrack(props.viewState.nodes),
+            zoom: () => props.zoomFactor?.() ?? 1,
+            following: props.viewState.stickToBottom,
+        });
     });
 }
 
@@ -1375,6 +1411,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     s.partition = createPartition(props, s);
     s.virtualized = createMemo(() => s.partition().virtualizedNodes);
     useLayoutSliceFeed(props, s);
+    useOlderPageHold(props, s);
     useViewportFeed(props, s);
     // Positions, windowing and measurement come from the agent-pane-layout slice (rendered by
     // VirtualizedHead from layoutView and the measure RO). Heights are keyed by (nodeId, state), so
