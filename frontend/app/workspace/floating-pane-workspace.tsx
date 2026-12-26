@@ -55,6 +55,7 @@ import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-r
 import { dockFloaterPanes } from "./floater-drop";
 import { floaterPaneBlockId, floaterPanes, floaterViews } from "./floater-panes";
 import { createFloaterEdgeHold } from "./floater-edge-hold";
+import { installFloaterRingFit } from "./floater-ring-fit";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
 import { createRedockArming, type RedockArming } from "./redock-arming";
@@ -1344,6 +1345,10 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
         // every platform (incl. Windows). By onMount, setPlatform() has run.
         const jsDrivenDrag = isMacOS() || isLinux();
         installFloaterWindowDrag({ label: windowLabel(), windowLabel, tabId, ws, jsDrivenDrag });
+        if (isWindows()) {
+            const label = windowLabel();
+            onCleanup(installFloaterRingFit(() => getApi().windows.getRect(label)));
+        }
     });
 
     return (
