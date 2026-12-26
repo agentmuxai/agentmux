@@ -27,6 +27,7 @@
 //! can is a later phase.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -144,7 +145,7 @@ pub struct ExpectState {
 
 /// Looks at the watched job of every expect job that is due and starts a run for each gap. Returns how many runs it
 /// started or queued. `check` answers the App query's `jobs`.
-pub async fn expect_due(scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut ExpectState, now: i64) -> usize {
+pub async fn expect_due(scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut ExpectState, now: i64) -> usize {
     let watching: Vec<(&CronJob, Plan)> = all.iter().filter_map(|j| plan_of(j).map(|p| (j, p))).collect();
     state.next_due_ms.retain(|id, _| watching.iter().any(|(j, _)| &j.id == id));
     let mut started = 0;

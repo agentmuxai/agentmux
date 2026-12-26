@@ -139,6 +139,8 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const gr = grp.getBoundingClientRect();
   const stateChip = q('.swarm-unavailable-chip') || q('.swarm-status-chip');
   const sr = stateChip ? stateChip.getBoundingClientRect() : null;
+  const sup = q('.swarm-supervisor-chip');
+  const supR = sup.getBoundingClientRect();
   const chipLabel = stateChip ? stateChip.querySelector('.swarm-unavailable-label') || stateChip.querySelector('.swarm-status-label') : null;
   const xOverlap = sr ? Math.min(nr.right, sr.right) - Math.max(nr.left, sr.left) : 0;
   const yOverlap = sr ? Math.min(nr.bottom, sr.bottom) - Math.max(nr.top, sr.top) : 0;
@@ -178,7 +180,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     })(),
     seatVisible: fits(badge, q('.swarm-seat-slot')) && badge.scrollWidth <= badge.clientWidth + 0.5,
     // The Supervisor button, whole enough to press and inside the row.
-    supervisor: (() => { const c = q('.swarm-supervisor-chip').getBoundingClientRect(); return c.width >= 14 && c.height > 0 && c.left >= rr.left - 0.5 && c.right <= rr.right + 0.5; })(),
+    supervisor: supR.width >= 14 && supR.left >= rr.left - 0.5 && supR.right <= rr.right + 0.5 && supR.bottom <= rr.bottom + 0.5 && sup.scrollWidth <= sup.clientWidth + 1,
     mode: (() => { const m = q('.swarm-supervisor-mode'); return !!m && getComputedStyle(m).display !== 'none'; })(),
     // What says the initiatives are there, and in what colour: the words, or the number in their place.
     aims: (() => { const el = [q('.swarm-supervisor-aims'), q('.swarm-supervisor-aims-count')].find((x) => x && getComputedStyle(x).display !== 'none'); return el ? { text: el.textContent, color: getComputedStyle(el).color } : null; })(),
@@ -282,6 +284,14 @@ describe.skipIf(!BROWSER)("Swarm row chips", () => {
         for (const w of WIDTHS) {
             for (const key of [`plain-${w}`, `parked-${w}`]) {
                 expect(measured[key].row.scrollWidth, key).toBeLessThanOrEqual(measured[key].row.clientWidth + 1);
+            }
+        }
+    });
+
+    it("shows the Supervisor chip whole at every width, with and without the No pane mark", () => {
+        for (const w of WIDTHS) {
+            for (const key of [`plain-${w}`, `parked-${w}`]) {
+                expect(measured[key].supervisor, `Supervisor chip missing or cut at ${key}`).toBe(true);
             }
         }
     });

@@ -79,7 +79,7 @@ impl CronScheduler {
     /// collapsed skip row, with `why` they were missed. A one-time job has no later slot to make up for a missed one: it runs
     /// late, if it was due within the last day. Past its age limit a job runs nothing: its newest missed slot is counted with
     /// the others. True when a fire was delivered.
-    pub(super) async fn catch_up(&self, job: &CronJob, missed: Missed, why: &'static str) -> bool {
+    pub(super) async fn catch_up(self: &Arc<Self>, job: &CronJob, missed: Missed, why: &'static str) -> bool {
         let once_late = job.trigger_kind == trigger_kind::ONCE && now_ms() - missed.newest_ms <= ONCE_LATE_LIMIT_MS;
         let expired = is_expired_by_age(job.created_at, job.max_age_secs, now_ms().div_euclid(1000));
         let latest = (job.catch_up == jobs::CATCH_UP_LATEST || once_late) && !expired;
@@ -90,7 +90,7 @@ impl CronScheduler {
         };
         self.record_missed(job, skipped, why).await;
         // FIRE_ONCE_NOW, before the next sleep, so the catch-up counts toward max_fires only when it was delivered.
-        latest && self.fire(job, Slot::CatchUp(missed.newest_ms)).await.outcome.is_some_and(|o| o.delivered())
+        latest && self.fire_whole(job, Slot::CatchUp(missed.newest_ms)).await.outcome.is_some_and(|o| o.delivered())
     }
 
     async fn record_missed(&self, job: &CronJob, slots: Option<(i64, i64)>, why: &'static str) {
@@ -102,7 +102,7 @@ impl CronScheduler {
 
     /// The wait for `slot_ms` ended at `now`: fire it, or what the computer slept through as the job's policy says.
     /// Returns the last slot dealt with, and whether a fire was delivered.
-    pub(super) async fn fire_after_wait(&self, job: &CronJob, schedule: &JobSchedule, slot_ms: i64, jitter: i64, now: i64) -> (i64, bool) {
+    pub(super) async fn fire_after_wait(self: &Arc<Self>, job: &CronJob, schedule: &JobSchedule, slot_ms: i64, jitter: i64, now: i64) -> (i64, bool) {
         let expired_at = |ms: i64| is_expired_by_age(job.created_at, job.max_age_secs, ms.div_euclid(1000));
         let due = match woke(schedule, slot_ms, jitter, now) {
             // The scheduler disables an expired job when it looks for the next slot.
@@ -118,7 +118,7 @@ impl CronScheduler {
             }
             until(due + jitter, now_ms).await;
         }
-        (due, self.fire(job, Slot::Scheduled(due)).await.outcome.is_some_and(|o| o.delivered()))
+        (due, self.fire_whole(job, Slot::Scheduled(due)).await.outcome.is_some_and(|o| o.delivered()))
     }
 }
 

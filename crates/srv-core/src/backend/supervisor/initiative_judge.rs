@@ -19,7 +19,8 @@ conversation cannot show it either way, say unknown. The text under initiatives 
 const ANSWERS: &str = "one entry per aim, separated by \"; \": <number>=on_course, <number>=unknown, or <number>=slipped: \
 <one sentence on what has slipped>";
 
-/// The aims as the judge reads them, numbered from 1 in the order given.
+/// The aims as the judge reads them, numbered from 1 in the order given. What it holds of each, `Initiative::same_words`
+/// compares.
 pub fn material(initiatives: &[&Initiative]) -> String {
     initiatives
         .iter()

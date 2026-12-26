@@ -14,7 +14,7 @@ use rusqlite::{params, Connection};
 
 use super::sync_activity;
 use super::sync_grant;
-use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
+use super::sync_merge::{self, Change, Decision, Held, Kept, Side as Chose};
 use super::sync_seal::Version;
 use super::sync_tags;
 use super::versions::PENDING;
@@ -100,9 +100,41 @@ impl Adapter for Noting<'_> {
         merge_of(&decision)
     }
 
+    fn replay(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        self.0.merge(local, incoming)
+    }
+
+    fn settled(&self, passed: Option<&Header>, state: &Header) {
+        let decision = match passed {
+            Some(passed) => Decision::Conflict { current: Chose::Incoming, kept: kept_of(passed, state), tags: Vec::new() },
+            None => Decision::Applied,
+        };
+        super::sync_capture::arrived_mark(self.0.conn, state, &decision);
+    }
+
+    // Lines, grants and tags keep no losing side.
+    fn lost(&self, state: &Header, lost: &Header) {
+        if Kind::of(&lost.record) == Kind::Entry {
+            let decision = Decision::Conflict { current: Chose::Local, kept: kept_of(lost, state), tags: Vec::new() };
+            super::sync_capture::arrived_mark(self.0.conn, lost, &decision);
+        }
+    }
+
     // An entry that is here, which its person can keep or delete. Lines and site grants go with their entry.
     fn asks_about(&self, record: &str) -> bool {
         super::sharing_review::is_entry_here(self.0.conn, record)
+    }
+}
+
+/// How the side `other`, made apart from the current `stands`, is named where it is kept.
+fn kept_of(other: &Header, stands: &Header) -> Kept {
+    let machine = other.version.machine.clone();
+    if other.tombstone {
+        Kept::Deleted { machine }
+    } else if stands.tombstone {
+        Kept::ChangedWhileDeleted { machine }
+    } else {
+        Kept::SameTime { machine }
     }
 }
 

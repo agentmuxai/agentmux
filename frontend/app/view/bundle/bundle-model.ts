@@ -25,6 +25,7 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { sha256Hex } from "@/util/sha256";
@@ -220,7 +221,8 @@ export class BundleViewModel {
 
         // Kick off initial load. Errors land in errorAtom for UI surfacing.
         void this.refresh();
-        this.unsubChanged = onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh());
+        const stops = [onMuxEvent(WpsEvent.MemoriesChanged, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     /** Re-fetch the full list. Called on mount and after each mutation.

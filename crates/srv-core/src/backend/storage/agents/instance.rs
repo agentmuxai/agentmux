@@ -867,7 +867,8 @@ impl Store {
             return Ok(false);
         }
         if let Some(fresh) = self.instance_get(id)? {
-            self.mirror_launch(&fresh, false);
+            self.registry_note_launch(&fresh, false);
+            self.registry_def_fill_folder(&fresh.id, &fresh.working_directory);
         }
         Ok(true)
     }
@@ -929,7 +930,7 @@ impl Store {
         }
         let fresh = self.instance_get(id)?;
         if let Some(f) = &fresh {
-            self.registry_upsert_if_named(f, upd.session_id.is_some());
+            self.registry_note_launch(f, upd.session_id.is_some());
             // Only propagate when THIS call actually targeted session_id —
             // `Some("")` (a deliberate clear) and `Some(real_sid)` both mean
             // this call wrote it; `None` means the row's existing value is

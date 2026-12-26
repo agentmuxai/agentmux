@@ -1253,3 +1253,53 @@ async fn schedule_create_validates_an_agents_drone_job_up_front() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"].as_str().unwrap().contains("isn't yours"), "{v}");
 }
+
+/// Over a real connection: the caller of Run now hangs up while the message is being delivered. The run ends as any other
+/// and doesn't hold the job's place, so its next slot isn't skipped as an overlap.
+#[tokio::test(flavor = "multi_thread")]
+async fn run_now_ends_its_run_when_the_caller_hangs_up() {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger);
+    let (go, wait) = tokio::sync::watch::channel(false);
+    let (reached, mut at_delivery) = tokio::sync::mpsc::unbounded_channel();
+    state.cron_scheduler.install_delivery(Arc::new(move |_, _| {
+        let (mut wait, reached) = (wait.clone(), reached.clone());
+        Box::pin(async move {
+            let _ = reached.send(());
+            let _ = wait.wait_for(|go| *go).await;
+            json!({ "success": true, "block_id": "b-target" })
+        })
+    }));
+    let job = crate::backend::cron::test_job("j-hang-up", "p", "AgentY", "uid-y", "");
+    state.mstore.cron_create(&job).unwrap();
+
+    // The handler as the route calls it, without the route's sign-in.
+    let asked = (state.clone(), job.clone());
+    let app = axum::Router::new().route(
+        "/run",
+        axum::routing::post(move || {
+            let (state, job) = asked.clone();
+            async move { crate::server::cron::run_job_now(&state, &job, "operator").await }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut caller = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut caller, b"POST /run HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it is delivered").unwrap();
+    drop(caller);
+    // Long enough for the server to see the closed connection.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    go.send(true).unwrap();
+    for _ in 0..100 {
+        if state.identity_store.job_runs_for_job(&job.id, 1, None).unwrap()[0].state != "scheduled" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the run still holds the job's place: {:?}", state.identity_store.job_runs_for_job(&job.id, 1, None).unwrap());
+}

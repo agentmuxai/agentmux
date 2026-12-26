@@ -8,6 +8,7 @@
  * is called and no agent is started. Offers waiting for a receiver are not here yet: they come with pollination.
  */
 import { createSignal } from "solid-js";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -87,4 +88,5 @@ export function startDreamsPulse(): void {
     void load();
     onMuxEvent(WpsEvent.DreamsChanged, () => void load());
     onMuxEvent(WpsEvent.AgentsChanged, () => void load());
+    onReconnectRefresh(() => void load());
 }

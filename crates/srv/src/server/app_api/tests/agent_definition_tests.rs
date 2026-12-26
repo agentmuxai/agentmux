@@ -119,6 +119,11 @@ async fn bundles_are_read_set_in_order_and_an_unknown_or_blank_one_is_refused() 
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = bundles_call(&state, Some(&me), json!({ "agent": target.slug, "bundle_ids": ["blank"] })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rules = serde_json::from_value(json!({ "id": "g1", "name": "Rules", "is_global": true })).unwrap();
+    state.id_store.bundle_upsert_with_version(&rules, "armory-ui", "", "human", "{}").unwrap();
+    assert!(state.id_store.bundle_delete("g1").unwrap());
+    let (status, body) = bundles_call(&state, Some(&me), json!({ "agent": target.slug, "bundle_ids": ["g1"] })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a deleted entry is not one to pick: {body}");
     assert_eq!(state.mstore.agent_bundle_ids(&target.id).unwrap(), ["b2", "b1"], "a refused list leaves the stored one");
 }
 

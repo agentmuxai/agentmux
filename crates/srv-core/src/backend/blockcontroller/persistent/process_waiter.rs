@@ -588,6 +588,19 @@ impl ProcessWaiter {
         }
     }
 
+    /// A stop ended the process and nothing replaces it: say that no turn runs any more. The status heartbeat only covers a
+    /// stop inside a turn; output of a background subagent can have put a pane back to working after its turn ended.
+    /// Not once another controller has the block: the status is that one's by then.
+    fn publish_stopped(&self) {
+        let replaced = super::super::get_controller(&self.block_id).is_some_and(|current| {
+            let current = current.as_any().downcast_ref::<PersistentSubprocessController>();
+            !current.is_some_and(|c| Arc::ptr_eq(&c.inner, &self.inner))
+        });
+        if !replaced {
+            self.publish_done(-1);
+        }
+    }
+
     /// Finish a committed config restart whose old process is gone.
     fn respawn_if_due(&self, respawn_after_restart: bool) {
         if respawn_after_restart {
@@ -701,6 +714,9 @@ impl ProcessWaiter {
             // `on_exited`.
             self.health.set_exited(-1);
             self.end_background_subagents();
+            if !record.respawn_after_restart {
+                self.publish_stopped();
+            }
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.

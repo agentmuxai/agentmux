@@ -28,6 +28,8 @@ pub fn install_state_hooks(state: &AppState) {
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
     start_sensitive_requests(state);
+    // The requests for a Vault entry the last run left open are shown again, and their agents hear of the answers they missed.
+    crate::backend::vault::request_notes::start(state.identity_store.clone(), state.mstore.clone(), state.broker.clone());
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.

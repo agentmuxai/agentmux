@@ -93,6 +93,8 @@ describe("a card with a countdown", () => {
         vi.setSystemTime(NOW + 12_400);
         vi.advanceTimersByTime(250);
         expect(screen.getByRole("timer").textContent).toContain("Starts in 0:18");
+        // On Stop too, which a pane with room for nothing else still shows; not in the button's name.
+        expect(screen.getByRole("button", { name: "Stop it" }).textContent).toBe("Stop it 0:18");
     });
 
     it.each([
@@ -166,6 +168,8 @@ describe("a card with a countdown", () => {
         decide.mockRejectedValue(new Error("FORBIDDEN: not the window"));
         fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
         expect(await screen.findByText("FORBIDDEN: not the window")).toBeTruthy();
+        // Not in the text, which scrolls and may show one line only.
+        expect(screen.getByRole("alert").closest(".agent-notice-body")).toBeNull();
         expect(close).not.toHaveBeenCalled();
     });
 

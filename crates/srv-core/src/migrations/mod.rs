@@ -123,6 +123,7 @@ mod phase5_tests;
 
 pub(crate) use schema_probe::table_exists;
 
+pub use carry_missed::retry_at_start as retry_carry_missed;
 pub use gate::data_needs_preparing;
 pub use gate::refuse_if_real_home_would_move;
 pub use runner::count_pending_migrations;

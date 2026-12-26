@@ -213,6 +213,9 @@ fn register_bundle_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 // Guard existing global bundles: an agent must not be able to demote or
                 // corrupt a shared global bundle it doesn't own by supplying its id.
                 if !memory.id.is_empty() {
+                    if let Some(deleted) = deleted_since(&id_store, &memory.id).map_err(|e| format!("bundle.upsert: {e}"))? {
+                        return Err(deleted);
+                    }
                     if let Some(existing) = id_store.bundle_get(&memory.id)
                         .map_err(|e| format!("bundle.upsert: {e}"))?
                     {
@@ -251,7 +254,7 @@ fn register_bundle_delete(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let mstore = state.mstore.clone();
         let broker = state.broker.clone();
         // `{ id }`, the same request `deletememory` takes.
-        move |req: CommandDeleteBundleData, _ctx: RpcContext| {
+        move |req: CommandDeleteBundleData, ctx: RpcContext| {
             let id_store = id_store.clone();
             let mstore = mstore.clone();
             let broker = broker.clone();
@@ -260,7 +263,7 @@ fn register_bundle_delete(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     return Err("FORBIDDEN: cannot delete a seeded bundle".to_string());
                 }
 
-                match id_store.bundle_delete(&req.id) {
+                match id_store.bundle_delete_by(&req.id, crate::server::agent_handlers::bundle::writer_of(&ctx, "human").0) {
                     Ok(deleted) => {
                         if deleted {
                             purge_bundle_component_refs(&mstore, &req.id);
@@ -559,7 +562,7 @@ pub(crate) async fn bundle_get_impl(
     name: &str,
 ) -> Result<Bundle, ApiError> {
     let memory = if !id.is_empty() {
-        state.id_store.bundle_get(id).map_err(|e| format!("bundle.get: {e}"))?
+        state.id_store.bundle_get_undeleted(id).map_err(|e| format!("bundle.get: {e}"))?
             .ok_or_else(|| ApiError::not_found(format!("bundle.get: not found id={id}")))?
     } else if !name.is_empty() {
         let all = state.id_store.bundle_list().map_err(|e| format!("bundle.get: {e}"))?;
@@ -643,7 +646,7 @@ fn bundle_self_get_by_memory_id(
     memory_id: Option<String>,
 ) -> Result<Bundle, ApiError> {
     let memory = if let Some(mid) = memory_id {
-        state.id_store.bundle_get(&mid).map_err(|e| format!("bundle.self.get: {e}"))?
+        state.id_store.bundle_get_undeleted(&mid).map_err(|e| format!("bundle.self.get: {e}"))?
             .ok_or_else(|| ApiError::not_found(format!("bundle.self.get: memory_id {mid} not found")))?
     } else {
         // No bundle bound: return the blank singleton (two-step — list to find
@@ -746,8 +749,9 @@ impl<'a> SelfOwner<'a> {
     pub(super) fn dir_for_write(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, ApiError> {
         let id = self.owner_id(mstore).map_err(|e| e.under("memory"))?;
         match mstore.agent_def_get(&id).map_err(|e| format!("memory: store: {e}"))? {
-            Some(agent) => Ok(crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
-                .map_err(|e| format!("memory: {e}"))?),
+            // The agent's state, not a fault of the server: it says what makes the folder known.
+            Some(agent) => crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
+                .map_err(|e| ApiError::conflict(format!("memory: {e}"))),
             // No local row (a slug caller naming a registry-only agent): its
             // own spawn record still proves its directory.
             None => crate::server::native_memory_handlers::memory_dir_from_spawn(&id).ok_or_else(|| {

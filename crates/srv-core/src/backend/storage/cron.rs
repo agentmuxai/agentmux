@@ -57,6 +57,10 @@ pub struct CronJob {
     /// Empty for a manual pause, a resumed job and a job that was never paused.
     #[serde(default)]
     pub paused_reason: String,
+    /// When the job was last switched back on (unix seconds), written by the store as it is. The slots before it passed
+    /// while the job was paused, so they were not missed. `None`: never paused, or not since this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_at: Option<i64>,
     pub last_fired: Option<i64>,
     pub fire_count: i64,
     /// `None` = unlimited.
@@ -174,7 +178,7 @@ fn default_catch_up() -> String {
 /// `db_cron_jobs.catch_up` defaults to `latest` so every job from before it
 /// keeps the startup catch-up. `db_cron_jobs` is no longer written; older
 /// builds still use it.
-pub(super) const JOB_TABLES: [&str; 8] = [
+pub(super) const JOB_TABLES: [&str; 9] = [
     "ALTER TABLE db_cron_jobs ADD COLUMN catch_up TEXT NOT NULL DEFAULT 'latest'",
     // The miss record (`CronJob::missed_count`).
     "ALTER TABLE db_cron_jobs ADD COLUMN missed_count INTEGER NOT NULL DEFAULT 0",
@@ -187,6 +191,8 @@ pub(super) const JOB_TABLES: [&str; 8] = [
     "ALTER TABLE db_jobs ADD COLUMN last_written_by TEXT NOT NULL DEFAULT ''",
     // Why an owner's retirement or deletion paused the job (`CronJob::paused_reason`).
     "ALTER TABLE db_jobs ADD COLUMN paused_reason TEXT NOT NULL DEFAULT ''",
+    // When a paused job was resumed (`CronJob::enabled_at`).
+    "ALTER TABLE db_jobs ADD COLUMN enabled_at INTEGER",
 ];
 
 /// `db_jobs` and its index. Columns added later go after it in
@@ -232,7 +238,7 @@ const JOBS_SCHEMA: &str = "
 const COLS: &str = "id, name, expression, prompt, target, created_by, enabled, last_fired, fire_count, max_fires, \
      created_at, max_age_secs, target_uid, created_by_uid, catch_up, missed_count, last_missed_at, last_miss_reason, \
      owner, trigger_kind, tz, every_secs, once_at_ms, action_kind, action, policy, template, params, outputs, secrets, trigger_event, \
-     last_written_by, paused_reason";
+     last_written_by, paused_reason, enabled_at";
 
 fn json_text<T: Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".to_string())
@@ -244,7 +250,7 @@ impl Store {
         conn.execute(
             &format!(
                 "INSERT INTO db_jobs ({COLS}) VALUES \
-                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33)"
+                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34)"
             ),
             params![
                 job.id,
@@ -280,6 +286,7 @@ impl Store {
                 json_text(&job.trigger_event),
                 job.last_written_by,
                 job.paused_reason,
+                job.enabled_at,
             ],
         )?;
         Ok(())
@@ -293,7 +300,8 @@ impl Store {
             "UPDATE db_jobs SET name = ?2, expression = ?3, prompt = ?4, target = ?5, target_uid = ?6, enabled = ?7,
                 catch_up = ?8, owner = ?9, trigger_kind = ?10, tz = ?11, every_secs = ?12, once_at_ms = ?13,
                 action_kind = ?14, action = ?15, policy = ?16, template = ?17, params = ?18, outputs = ?19, secrets = ?20, trigger_event = ?21,
-                last_written_by = ?22, paused_reason = ?23, max_fires = ?24, max_age_secs = ?25
+                last_written_by = ?22, paused_reason = ?23, max_fires = ?24, max_age_secs = ?25,
+                enabled_at = CASE WHEN ?7 = 1 AND enabled = 0 THEN ?26 ELSE enabled_at END
              WHERE id = ?1",
             params![
                 job.id,
@@ -321,6 +329,7 @@ impl Store {
                 job.paused_reason,
                 job.max_fires,
                 job.max_age_secs,
+                agentmux_common::time::now_ms() / 1000,
             ],
         )?;
         Ok(n > 0)
@@ -353,8 +362,10 @@ impl Store {
     pub fn cron_set_enabled(&self, id: &str, enabled: bool) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let rows = conn.execute(
-            "UPDATE db_jobs SET enabled = ?1, paused_reason = '' WHERE id = ?2",
-            params![enabled as i64, id],
+            "UPDATE db_jobs SET enabled = ?1, paused_reason = '',
+                enabled_at = CASE WHEN ?1 = 1 AND enabled = 0 THEN ?3 ELSE enabled_at END
+             WHERE id = ?2",
+            params![enabled as i64, id, agentmux_common::time::now_ms() / 1000],
         )?;
         Ok(rows > 0)
     }
@@ -448,5 +459,6 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CronJob> {
         secrets:       json_col(row, 29)?,
         trigger_event: json_col(row, 30)?,
         last_written_by: row.get(31)?,
+        enabled_at:    row.get(33)?,
     })
 }
