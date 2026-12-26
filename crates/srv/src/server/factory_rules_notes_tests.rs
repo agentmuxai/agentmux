@@ -168,6 +168,19 @@ async fn an_agent_with_no_startup_file_gets_its_rules_with_its_first_message_onc
     assert_eq!(b.message(2, true), "next");
 }
 
+#[tokio::test]
+async fn a_side_file_left_in_the_folder_counts_only_for_claude() {
+    for (provider, expected) in [("claude", 0), ("codex", 1)] {
+        let b = Bench::on(provider);
+        b.seat("worker");
+        let side = b.dir.path().join(crate::backend::agent_config::AGENTMUX_MEMORY_FILENAME);
+        std::fs::create_dir_all(side.parent().unwrap()).unwrap();
+        std::fs::write(side, format!("# Memory\n\n{}\n", b.now())).unwrap();
+        let first = b.message(1, true);
+        assert_eq!(notes_in(&first), expected, "{provider}: {first}");
+    }
+}
+
 #[test]
 fn files_are_written_again_after_any_change_but_the_first_look() {
     let now = |block: &str| BTreeMap::from([("a".to_string(), block.to_string())]);

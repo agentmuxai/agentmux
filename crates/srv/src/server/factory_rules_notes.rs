@@ -107,8 +107,10 @@ fn in_startup_file(state: &AppState, block_id: &str, block: &Block, agent: &str)
             let provider = state.id_store.resolve_effective_provider_id(&def);
             crate::backend::providers::get_provider(&provider)?.startup_instructions_filename
         });
-        let memory = crate::backend::agent_config::AGENTMUX_MEMORY_FILENAME;
-        own.into_iter().chain([memory]).map(|name| Path::new(&dir).join(name)).collect()
+        // AgentMux's side file stands in for a `CLAUDE.md` that is the project's own, and only that harness reads it:
+        // one a Claude agent left in the folder says nothing of what another was given.
+        let side = (own == Some("CLAUDE.md")).then_some(crate::backend::agent_config::AGENTMUX_MEMORY_FILENAME);
+        own.into_iter().chain(side).map(|name| Path::new(&dir).join(name)).collect()
     };
     files
         .iter()
