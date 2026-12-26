@@ -4,7 +4,7 @@
 use super::*;
 use crate::backend::storage::bundle_scope::{SCOPE_FLEET, SCOPE_MACHINE};
 
-const REMOTE: Actor<'static> = Actor { label: "loap@charlie", uid: "uid-loap" };
+const REMOTE: Actor<'static> = Actor { label: "loap@chamber", uid: "uid-loap" };
 
 fn store() -> Store {
     let store = Store::open_in_memory().unwrap();
@@ -48,7 +48,7 @@ fn a_new_entry_is_created_with_its_origin_time_and_attributed_to_the_remote_agen
     assert_eq!((b.instructions.as_str(), b.updated_at), ("shared rule", 5_000));
 
     let v = store.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!((v.source.as_str(), v.written_by.as_str(), v.written_by_uid.as_str()), (FLEET_SOURCE, "loap@charlie", "uid-loap"));
+    assert_eq!((v.source.as_str(), v.written_by.as_str(), v.written_by_uid.as_str()), (FLEET_SOURCE, "loap@chamber", "uid-loap"));
 
     let order: Vec<String> = store.bundle_list_global().unwrap().into_iter().map(|b| b.id).collect();
     assert_eq!(order.last().map(String::as_str), Some("f1"), "a new entry goes last: {order:?}");
@@ -160,7 +160,7 @@ fn a_newer_write_replaces_an_entry_that_was_machine_only_by_default_and_it_then_
     let old = crate::backend::storage::bundle_versions::content_hash("Rules hand-copied", "local wording");
     assert!(versions.iter().any(|v| v.content_hash == old), "the old text stays in the history, though it had no version of its own");
     let latest = store.bundle_version_latest("hand-copied").unwrap().unwrap();
-    assert_eq!((latest.source.as_str(), latest.written_by.as_str()), (FLEET_SOURCE, "loap@charlie"));
+    assert_eq!((latest.source.as_str(), latest.written_by.as_str()), (FLEET_SOURCE, "loap@chamber"));
     let detail: serde_json::Value = serde_json::from_str(&latest.source_detail).unwrap();
     assert_eq!(detail["lifted_machine_default"], true);
 
@@ -256,7 +256,7 @@ fn a_removal_is_recorded_as_a_removal_by_the_remote_agent() {
     put(&store, &entry("f1", "text", 1_000));
     apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 2_000, edited_by: String::new() }, REMOTE).unwrap();
     let v = store.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!((v.source.as_str(), v.written_by.as_str()), (REMOVE_SOURCE, "loap@charlie"));
+    assert_eq!((v.source.as_str(), v.written_by.as_str()), (REMOVE_SOURCE, "loap@chamber"));
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn entry_for_push_returns_a_fleet_entry_and_nothing_for_the_rest() {
     store.bundle_scope_set("m1", SCOPE_MACHINE).unwrap();
     store.bundle_upsert(&bundle("p1", "preset", false)).unwrap();
 
-    let expected = FleetEntry { edited_by: "loap@charlie".into(), ..entry("f1", "text", 1_000) };
+    let expected = FleetEntry { edited_by: "loap@chamber".into(), ..entry("f1", "text", 1_000) };
     assert_eq!(entry_for_push(&store, "f1").unwrap(), Some(expected), "the writer it arrived from travels with it");
     assert_eq!(entry_for_push(&store, "m1").unwrap(), None);
     assert_eq!(entry_for_push(&store, "p1").unwrap(), None);
@@ -384,12 +384,12 @@ fn who_edited_it_travels_into_the_peer_history_and_is_not_part_of_the_content() 
     let sent = entry_for_push(&a, "f1").unwrap().unwrap();
     assert_eq!(sent.edited_by, "armory-ui");
 
-    apply_put(&b, &sent, Actor { label: "steward@narko", uid: "" }).unwrap();
+    apply_put(&b, &sent, Actor { label: "steward@niche", uid: "" }).unwrap();
     let v = b.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!(v.written_by, "steward@narko", "attributed to the agent that sent it, never to the operator");
+    assert_eq!(v.written_by, "steward@niche", "attributed to the agent that sent it, never to the operator");
     let detail: serde_json::Value = serde_json::from_str(&v.source_detail).unwrap();
     assert_eq!(detail["edited_by"], "armory-ui");
-    assert_eq!(detail["fleet_from"], "steward@narko");
+    assert_eq!(detail["fleet_from"], "steward@niche");
 
     let other = FleetEntry { edited_by: "someone else".into(), ..sent.clone() };
     assert_eq!(sent.hash(), other.hash());

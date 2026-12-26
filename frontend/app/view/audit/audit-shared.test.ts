@@ -236,11 +236,11 @@ describe("sections", () => {
     });
 
     it("are labelled host, channel and version as far as the entries say", () => {
-        const [full, bare] = sectionsOf([from("a", "stable", { host: "narko", version: "0.60.19" }), from("b", "dev")], undefined);
-        expect(full.label).toBe("narko · stable · 0.60.19");
+        const [full, bare] = sectionsOf([from("a", "stable", { host: "niche", version: "0.60.19" }), from("b", "dev")], undefined);
+        expect(full.label).toBe("niche · stable · 0.60.19");
         expect(bare.label).toBe("dev");
         expect(sectionsOf([from("c")], undefined)[0].label).toBe("this channel");
         // A channel with no name is left out of the label, not named "this channel" between a host and a version.
-        expect(sectionsOf([from("d", "", { host: "starpower", version: "0.60.19" })], undefined)[0].label).toBe("starpower · 0.60.19");
+        expect(sectionsOf([from("d", "", { host: "stockroom", version: "0.60.19" })], undefined)[0].label).toBe("stockroom · 0.60.19");
     });
 });

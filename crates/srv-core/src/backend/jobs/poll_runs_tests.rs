@@ -231,8 +231,8 @@ fn each_query_names_its_items_and_a_problem_is_new_when_the_agent_goes_down_anot
     assert_eq!(ids, ["agent2:stopped", "agent3:error"], "one per id; an item with no id is not one");
     let runs = json!({ "runs": [{ "id": "r1" }, { "id": "r2" }] });
     assert_eq!(poll::items_of_for_test("jobs", &runs).len(), 2);
-    let peers = json!({ "peers": [{ "host": "narko" }] });
-    assert_eq!(poll::items_of_for_test("lan_peers", &peers)[0].0, "narko");
+    let peers = json!({ "peers": [{ "host": "niche" }] });
+    assert_eq!(poll::items_of_for_test("lan_peers", &peers)[0].0, "niche");
     assert!(poll::items_of_for_test("tasks", &json!({ "count": 0 })).is_empty());
 }
 

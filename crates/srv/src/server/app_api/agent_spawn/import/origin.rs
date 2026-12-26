@@ -134,38 +134,38 @@ mod tests {
 
     #[test]
     fn a_key_a_pin_here_holds_is_a_verified_computer_named_by_the_pin() {
-        let pins = [known(1, "narko", Pin::Lan), known(2, "starpower", Pin::Wan)];
-        assert_eq!(classify(&valid(1), &pins, &|_| false), Origin::Pinned { computer: "narko".into(), how: Pin::Lan });
-        assert_eq!(classify(&valid(2), &pins, &|_| false), Origin::Pinned { computer: "starpower".into(), how: Pin::Wan });
+        let pins = [known(1, "niche", Pin::Lan), known(2, "stockroom", Pin::Wan)];
+        assert_eq!(classify(&valid(1), &pins, &|_| false), Origin::Pinned { computer: "niche".into(), how: Pin::Lan });
+        assert_eq!(classify(&valid(2), &pins, &|_| false), Origin::Pinned { computer: "stockroom".into(), how: Pin::Wan });
     }
 
     #[test]
     fn a_valid_signature_under_a_key_no_pin_holds_is_never_verified_whatever_the_archive_says_of_itself() {
-        let pins = [known(1, "narko", Pin::Lan)];
+        let pins = [known(1, "niche", Pin::Lan)];
         let origin = classify(&valid(9), &pins, &|_| false);
         assert_eq!(origin, Origin::Unpinned);
         assert!(!origin.verified());
-        let line = origin.line("narko");
+        let line = origin.line("niche");
         assert!(line.starts_with("from an unknown computer"), "{line}");
         assert!(!line.contains("verified"), "an unpinned signature is not worded as verified: {line}");
         // The name it gives itself is quoted as its claim, not stated as the origin.
-        assert!(line.contains("\"narko\"") && line.contains("only its own claim"), "{line}");
+        assert!(line.contains("\"niche\"") && line.contains("only its own claim"), "{line}");
     }
 
     #[test]
     fn a_pin_of_a_revoked_install_does_not_make_an_archive_verified() {
-        let pins = [known(1, "narko", Pin::Lan)];
+        let pins = [known(1, "niche", Pin::Lan)];
         let id = wan_instance_id(&key(1));
         assert_eq!(classify(&valid(1), &pins, &|i| i == id), Origin::Unpinned);
     }
 
     #[test]
     fn unsigned_and_invalid_archives_are_not_verified_and_say_so() {
-        let pins = [known(1, "narko", Pin::Lan)];
+        let pins = [known(1, "niche", Pin::Lan)];
         for (sig, word) in [(SignatureState::Unsigned, "not signed"), (SignatureState::Invalid, "does not verify")] {
             let origin = classify(&sig, &pins, &|_| false);
             assert!(!origin.verified());
-            let line = origin.line("narko");
+            let line = origin.line("niche");
             assert!(line.contains(word), "{line}");
             assert!(!line.contains("verified:"), "{line}");
         }
@@ -173,10 +173,10 @@ mod tests {
 
     #[test]
     fn only_a_pinned_origin_has_the_word_verified_in_its_line() {
-        let line = Origin::Pinned { computer: "narko".into(), how: Pin::ThisComputer }.line("anything");
-        assert!(line.contains("verified") && line.contains("narko"), "{line}");
+        let line = Origin::Pinned { computer: "niche".into(), how: Pin::ThisComputer }.line("anything");
+        assert!(line.contains("verified") && line.contains("niche"), "{line}");
         for o in [Origin::Unpinned, Origin::Unsigned, Origin::Invalid] {
-            assert!(!o.line("narko").contains("verified:"), "{o:?}");
+            assert!(!o.line("niche").contains("verified:"), "{o:?}");
         }
     }
 }

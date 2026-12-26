@@ -219,8 +219,8 @@ async fn a_model_picked_for_an_agent_on_its_own_server_is_shown_and_the_launchs_
 fn without_their_facts_the_agents_are_still_listed_by_name_and_state() {
     let rows = vec![row("u1", "Alpha", "b1", "working", "native"), row("u2", "Beta", "b2", "idle", "container"), row("u3", "Gamma", "b3", "idle", "native")];
     let p = params(&[("limit", "2")]);
-    let out = degraded_status("charlie", &rows, &p);
-    assert_eq!(out["host"], "charlie");
+    let out = degraded_status("chamber", &rows, &p);
+    assert_eq!(out["host"], "chamber");
     assert_eq!(out["total"], 3);
     assert_eq!(out["lines"], json!(["Alpha | working | facts unavailable", "Beta | idle | facts unavailable"]));
     assert_eq!(out["counts"]["by_state"], json!({ "idle": 1, "working": 1 }));

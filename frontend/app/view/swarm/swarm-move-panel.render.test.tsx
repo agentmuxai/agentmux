@@ -15,7 +15,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: { AgentMoveToComputerCommand: (...a: unknown[]) => h.move(...a), AgentMoveStatusCommand: (...a: unknown[]) => h.status(...a) },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "narko" }));
+vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "niche" }));
 const [peers, setPeers] = createSignal<LanInstance[]>([]);
 const META_OF: Record<string, Record<string, string>> = {
     b1: { agentId: "a1" },
@@ -67,7 +67,7 @@ describe("SwarmMovePanel", () => {
     beforeEach(() => {
         h.move.mockReset();
         h.status.mockReset().mockResolvedValue({ answer: {} });
-        setPeers([peer("narko"), peer("charlie"), peer("starpower")]);
+        setPeers([peer("niche"), peer("chamber"), peer("stockroom")]);
     });
     afterEach(async () => {
         vi.useRealTimers();
@@ -79,7 +79,7 @@ describe("SwarmMovePanel", () => {
     it("counts the agents in its title and offers the other computers, asking for none until one is chosen", () => {
         mount(three());
         expect(screen.getByTestId("swarm-move-panel").textContent).toContain("Move 3 agents to another computer");
-        expect(screen.getAllByTestId("swarm-move-computer").map((b) => b.textContent)).toEqual(["charlie", "starpower"]);
+        expect(screen.getAllByTestId("swarm-move-computer").map((b) => b.textContent)).toEqual(["chamber", "stockroom"]);
         expect(ask().disabled).toBe(true);
     });
 
@@ -93,13 +93,13 @@ describe("SwarmMovePanel", () => {
         h.move.mockResolvedValue({ answer: { status: "moved", note: "" } });
         mount(three());
         fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
-        expect(ask().textContent).toBe("Ask charlie");
+        expect(ask().textContent).toBe("Ask chamber");
         fireEvent.click(ask());
         await waitFor(() => expect(screen.getByTestId("swarm-move-rows").querySelectorAll("[data-state=moved]")).toHaveLength(3));
         expect(h.move.mock.calls.map((c) => c[1])).toEqual([
-            { agent: "a1", host: "charlie" },
-            { agent: "a2", host: "charlie" },
-            { agent: "a3", host: "charlie" },
+            { agent: "a1", host: "chamber" },
+            { agent: "a2", host: "chamber" },
+            { agent: "a3", host: "chamber" },
         ]);
         expect(h.move.mock.calls[0][2]).toEqual({ timeout: 5400000 });
     });
@@ -119,7 +119,7 @@ describe("SwarmMovePanel", () => {
         const panel = mount(three());
         fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
         fireEvent.click(ask());
-        await waitFor(() => expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at charlie"));
+        await waitFor(() => expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at chamber"));
         panel.unmount();
         expect(screen.queryByTestId("swarm-move-panel")).toBeNull();
         expect(screen.getByTestId("swarm-move-rows").querySelector("[data-state=asking]")).not.toBeNull();
@@ -140,10 +140,10 @@ describe("SwarmMovePanel", () => {
         fireEvent.click(ask());
         await vi.advanceTimersByTimeAsync(5_000);
         expect(h.status).toHaveBeenLastCalledWith({}, { agent: "a1" });
-        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Sending to charlie: 40% done. One stays stopped");
+        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Sending to chamber: 40% done. One stays stopped");
         finish[0]({ answer: { note: "" } });
         await vi.advanceTimersByTimeAsync(0);
-        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at charlie");
+        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at chamber");
         h.move.mockResolvedValue({ answer: { note: "" } });
         finish[1]({ answer: { note: "" } });
         await vi.advanceTimersByTimeAsync(0);
@@ -152,19 +152,19 @@ describe("SwarmMovePanel", () => {
     });
 
     it("stops at a refusal and lists the agents it did not start", async () => {
-        h.move.mockResolvedValueOnce({ answer: { note: "" } }).mockRejectedValueOnce(new Error("charlie refused")).mockResolvedValue({ answer: {} });
+        h.move.mockResolvedValueOnce({ answer: { note: "" } }).mockRejectedValueOnce(new Error("chamber refused")).mockResolvedValue({ answer: {} });
         mount(three());
         fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
         fireEvent.click(ask());
         await waitFor(() => expect(screen.getByTestId("swarm-move-rows").querySelector("[data-state=not-started]")).not.toBeNull());
         const states = [...screen.getByTestId("swarm-move-rows").querySelectorAll("[data-state]")].map((r) => r.getAttribute("data-state"));
         expect(states).toEqual(["moved", "failed", "not-started"]);
-        expect(screen.getByTestId("swarm-move-rows").textContent).toContain("charlie refused");
+        expect(screen.getByTestId("swarm-move-rows").textContent).toContain("chamber refused");
         expect(h.move).toHaveBeenCalledTimes(2);
     });
 
     it("says there is nowhere to move them while this is the only computer, and closes", () => {
-        setPeers([peer("narko")]);
+        setPeers([peer("niche")]);
         const onClose = vi.fn();
         mount(three(), onClose);
         expect(screen.getByTestId("swarm-move-none").textContent).toContain("No other computer");

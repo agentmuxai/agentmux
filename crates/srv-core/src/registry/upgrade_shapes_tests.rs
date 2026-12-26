@@ -205,7 +205,7 @@ pub(crate) fn definition_fixture(scenario: &str, release: &str) -> (String, Valu
         // Forked, then moved or imported from another computer.
         "moved" => {
             data["parent_id"] = json!("def-host");
-            data["branch_label"] = json!("imported-from-starpower");
+            data["branch_label"] = json!("imported-from-stockroom");
             data["is_seeded"] = json!(0);
         }
         "removed-harness" => {
@@ -224,7 +224,7 @@ pub(crate) fn definition_fixture(scenario: &str, release: &str) -> (String, Valu
         data["seat"] = json!({ "role": "worker", "qualifier": "spawned", "lead": "agenty", "area": "compat", "lane": "beta", "prior_role": "specialist", "set_at_ms": 1_757_000_000_000_i64 });
     }
     if at("0.60.50") && scenario == "moved" {
-        data["handover"] = json!({ "state": "moved", "to": "Starpower", "at_ms": 1_758_000_000_000_i64, "manifest_hash": "abc123" });
+        data["handover"] = json!({ "state": "moved", "to": "Stockroom", "at_ms": 1_758_000_000_000_i64, "manifest_hash": "abc123" });
     }
     (id, json!({ "schema_version": 1, "data": data }))
 }

@@ -132,26 +132,26 @@ mod tests {
     #[test]
     fn a_listed_name_is_found_by_any_case_with_its_host() {
         let mut seen = Seen::default();
-        assert!(seen.remember(&names(&["Maricon", " "]), "charlie", 10));
-        assert_eq!(seen.lookup("MARICON", 11), Some(SeenAgent { hostname: "charlie".into(), seen_secs: 10 }));
+        assert!(seen.remember(&names(&["Maricon", " "]), "chamber", 10));
+        assert_eq!(seen.lookup("MARICON", 11), Some(SeenAgent { hostname: "chamber".into(), seen_secs: 10 }));
         assert_eq!(seen.agents.len(), 1, "a blank name is not kept");
     }
 
     #[test]
     fn only_a_new_name_a_new_host_or_an_old_record_asks_for_a_write() {
         let mut seen = Seen::default();
-        assert!(seen.remember(&names(&["Opaz"]), "charlie", 10), "new");
-        assert!(!seen.remember(&names(&["Opaz"]), "charlie", 20), "same name, same host: no write");
+        assert!(seen.remember(&names(&["Opaz"]), "chamber", 10), "new");
+        assert!(!seen.remember(&names(&["Opaz"]), "chamber", 20), "same name, same host: no write");
         assert_eq!(seen.agents["opaz"].seen_secs, 10, "and the stored time stays");
-        assert!(seen.remember(&names(&["opaz"]), "starpower", 30), "moved host");
-        assert_eq!(seen.lookup("Opaz", 31).map(|s| s.hostname), Some("starpower".to_string()));
-        assert!(seen.remember(&names(&["Opaz"]), "starpower", 30 + REFRESH_AFTER_SECS), "a day old");
+        assert!(seen.remember(&names(&["opaz"]), "stockroom", 30), "moved host");
+        assert_eq!(seen.lookup("Opaz", 31).map(|s| s.hostname), Some("stockroom".to_string()));
+        assert!(seen.remember(&names(&["Opaz"]), "stockroom", 30 + REFRESH_AFTER_SECS), "a day old");
     }
 
     #[test]
     fn a_name_not_listed_for_thirty_days_is_forgotten() {
         let mut seen = Seen::default();
-        seen.remember(&names(&["Gone"]), "charlie", 10);
+        seen.remember(&names(&["Gone"]), "chamber", 10);
         assert!(seen.lookup("gone", 10 + FORGET_AFTER_SECS - 1).is_some());
         assert!(seen.lookup("gone", 10 + FORGET_AFTER_SECS).is_none());
     }
@@ -172,9 +172,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("lan-seen-agents.json");
         let mut seen = Seen::default();
-        seen.remember(&names(&["Parlo"]), "charlie", 5);
+        seen.remember(&names(&["Parlo"]), "chamber", 5);
         write(&path, &seen.agents);
-        assert_eq!(read(&path).get("parlo"), Some(&SeenAgent { hostname: "charlie".into(), seen_secs: 5 }));
+        assert_eq!(read(&path).get("parlo"), Some(&SeenAgent { hostname: "chamber".into(), seen_secs: 5 }));
         std::fs::write(&path, b"not json").unwrap();
         assert!(read(&path).is_empty());
         assert!(read(&dir.join("missing.json")).is_empty());

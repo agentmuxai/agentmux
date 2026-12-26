@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn siblings_stop_at_the_byte_budget() {
-        let mut response = probe_response_json("v0.59.7", "narko", "0.59.7", 29704, "k");
+        let mut response = probe_response_json("v0.59.7", "niche", "0.59.7", 29704, "k");
         let many: Vec<_> = (0..MAX_SIBLINGS)
             .map(|i| sibling_json(&record(&format!("local-main-channel-{i:02}"), 1, NOW)))
             .collect();
@@ -490,7 +490,7 @@ mod tests {
         assert!(size <= MAX_REPLY_BYTES, "reply is {size} bytes");
         assert!(kept > 0 && kept < MAX_SIBLINGS, "kept {kept}");
 
-        let mut response = probe_response_json("v0.59.7", "narko", "0.59.7", 29704, "k");
+        let mut response = probe_response_json("v0.59.7", "niche", "0.59.7", 29704, "k");
         attach_siblings(&mut response, &[], MAX_REPLY_BYTES);
         assert_eq!(response["siblings"], json!([]));
     }
@@ -506,7 +506,7 @@ mod tests {
             event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
             service_fullname: String::new(),
             auth_key: "own-lan-key".to_string(),
-            hostname: "narko".to_string(),
+            hostname: "niche".to_string(),
             version: "0.59.7".to_string(),
             port: 29704,
             udp_cancel: Mutex::new(None),
