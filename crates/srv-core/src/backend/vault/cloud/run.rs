@@ -80,6 +80,28 @@ pub enum Outcome {
     NotAMember,
 }
 
+impl Outcome {
+    /// The word the pane knows this ending by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Outcome::Saved { .. } => "saved",
+            Outcome::Waiting => "waiting",
+            Outcome::Refused(_) => "refused",
+            Outcome::TooLarge(_) => "too_large",
+            Outcome::TooLong => "too_long",
+            Outcome::OtherSignIn => "other_sign_in",
+            Outcome::OtherAccount => "other_account",
+            Outcome::Unmarked => "unmarked",
+            Outcome::Unopened => "unopened",
+            Outcome::Newer => "newer",
+            Outcome::NotChecked => "not_checked",
+            Outcome::MergeFirst => "merge_first",
+            Outcome::Held => "held",
+            Outcome::NotAMember => "not_a_member",
+        }
+    }
+}
+
 /// Why a run stopped short.
 enum Stop {
     Told(Outcome),

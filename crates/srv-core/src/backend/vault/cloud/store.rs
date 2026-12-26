@@ -337,6 +337,12 @@ pub fn not_taken(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Re
     }
 }
 
+/// Whether anything about a copy of `vault_id` is kept here.
+pub fn known(conn: &Connection, vault_id: &str) -> Result<bool, String> {
+    let made: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_vault_cloud')", [], |r| r.get(0)).map_err(db)?;
+    Ok(made && row(conn, vault_id).map_err(db)?.is_some())
+}
+
 /// "Forget it here": the keys, the member list, the pending push and the keychain entry go together. The Vault and what
 /// is in it stay.
 pub fn forget(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Result<(), String> {
