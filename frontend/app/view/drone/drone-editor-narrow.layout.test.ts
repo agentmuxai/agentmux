@@ -45,22 +45,25 @@ const actions = ["Drones", "New", "Templates", "Save", "Run"]
     .map((label) => `<button type="button" class="ui-button drone-btn">${label}</button>`)
     .join("");
 
+const tile = ([name, glyph, kind]: string[]) =>
+    `<div class="drone-trigger-tile"><button type="button" class="ui-button drone-trigger-tile-main"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-text"><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></span></button><div class="drone-trigger-tile-actions"><button type="button" class="ui-button">Run now</button><button type="button" class="ui-button">Pause</button><button type="button" class="ui-button">Edit</button><button type="button" class="ui-button">Delete</button></div></div>`;
+
 const tiles = [
     ["Nightly digest", "◆", "file change"],
     ["Retry failed runs", "◆", "schedule"],
     ["Page the on-call", "◆", "webhook"],
     ["Archive old runs", "◆", "app event"],
 ]
-    .map(
-        ([name, glyph, kind]) =>
-            `<div class="drone-trigger-tile"><button type="button" class="ui-button drone-trigger-tile-main"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-text"><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></span></button><div class="drone-trigger-tile-actions"><button type="button" class="ui-button">Run now</button><button type="button" class="ui-button">Pause</button><button type="button" class="ui-button">Edit</button><button type="button" class="ui-button">Delete</button></div></div>`
-    )
+    .map(tile)
     .join("");
 
-function editor(id: string, width: number, height: number, zoom: number): string {
+// One saved trigger beside "By hand": the rest of the row is free for it.
+const oneTrigger = tile(["One step then done", "◆", "On a schedule"]);
+
+function editor(id: string, width: number, height: number, zoom: number, starts: string = tiles): string {
     return `<div class="case" id="${id}" style="width:${width}px;height:${height}px"><div class="drone-pane"><div class="ui-tabbed-pane-panel drone-tab-panel" style="flex:1 1 auto;min-height:0"><div class="drone-section-pane"><div class="drone-drones-pane" data-editor>
 <header class="drone-bar" style="zoom:${zoom}"><input class="drone-bar-name" value="Nightly digest"><div class="drone-bar-types">${chips}</div><div class="drone-bar-actions">${actions}</div></header>
-<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">When to run</h3><div class="drone-trigger-tiles"><button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">◆</i><span class="drone-trigger-tile-name">By hand</span><span class="drone-trigger-tile-kind">Run</span></button>${tiles}</div><div class="drone-trigger-add"><button type="button" class="ui-button">Add trigger</button></div><div class="drone-trigger-agents"><span class="drone-trigger-name">Agents</span><select><option>Choose an agent</option></select><button type="button" class="ui-button drone-btn">Run</button></div></section><div class="drone-stage-body"><div class="drone-canvas-frame"><div class="drone-controls" style="zoom:${Math.min(zoom, 1.5)}"><div class="drone-layout-controls"><button type="button" class="ui-button drone-layout-btn">Auto</button><button type="button" class="ui-button drone-layout-btn">Manual</button><button type="button" class="ui-button drone-layout-btn">Tidy up</button></div><button type="button" class="ui-button ui-icon-button drone-ctrl">+</button><button type="button" class="ui-button ui-icon-button drone-ctrl">−</button><button type="button" class="ui-button ui-icon-button drone-ctrl">⤢</button></div><div class="drone-canvas"></div></div></div></div>
+<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">When to run</h3><div class="drone-trigger-tiles"><button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">◆</i><span class="drone-trigger-tile-name">By hand</span><span class="drone-trigger-tile-kind">Run</span></button>${starts}</div><div class="drone-trigger-add"><button type="button" class="ui-button">Add trigger</button></div><div class="drone-trigger-agents"><span class="drone-trigger-name">Agents</span><select><option>Choose an agent</option></select><button type="button" class="ui-button drone-btn">Run</button></div></section><div class="drone-stage-body"><div class="drone-canvas-frame"><div class="drone-controls" style="zoom:${Math.min(zoom, 1.5)}"><div class="drone-layout-controls"><button type="button" class="ui-button drone-layout-btn">Auto</button><button type="button" class="ui-button drone-layout-btn">Manual</button><button type="button" class="ui-button drone-layout-btn">Tidy up</button></div><button type="button" class="ui-button ui-icon-button drone-ctrl">+</button><button type="button" class="ui-button ui-icon-button drone-ctrl">−</button><button type="button" class="ui-button ui-icon-button drone-ctrl">⤢</button></div><div class="drone-canvas"></div></div></div></div>
 </div></div></div></div></div>`;
 }
 
@@ -75,6 +78,8 @@ const CASES = [
     { id: "n260-200", width: 260, height: 640, zoom: 2, fit: false },
     { id: "short-200", width: 260, height: 400, zoom: 2, fit: false },
 ];
+
+const ONE_TRIGGER_WIDTHS = [960, 520, 370];
 
 const MEASURE = `
 const reveal = (el) => {
@@ -131,7 +136,9 @@ for (const pane of document.querySelectorAll(".case")) {
   const editorLastSeen = seen(last);
   revealIn(editor, canvas);
   const editorCanvasSeen = seen(canvas);
+  const cut = [...trigger.querySelectorAll(".drone-trigger-tile-name, .drone-trigger-tile-kind")].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent);
   result[pane.id] = {
+    cut,
     editorOverflow: getComputedStyle(editor).overflowY,
     stageOverflow: getComputedStyle(stage).overflowY,
     editorClientH: editor.clientHeight,
@@ -176,12 +183,16 @@ interface Measured {
     stripBottom: number;
     canvasTop: number;
     pastPane: number;
+    cut: string[];
 }
 
 let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
-    const html = CASES.map((c) => editor(c.id, c.width, c.height, c.zoom)).join("");
+    const html = [
+        ...CASES.map((c) => editor(c.id, c.width, c.height, c.zoom)),
+        ...ONE_TRIGGER_WIDTHS.map((width) => editor(`one-${width}`, width, 720, 1, oneTrigger)),
+    ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -201,6 +212,14 @@ describe.skipIf(!BROWSER)("Drone editor in a narrow pane", () => {
             expect(m.triggerSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.triggerSeen.fullH - 2);
             expect(m.canvasSeen.height, JSON.stringify(m)).toBeGreaterThanOrEqual(m.canvasSeen.fullH - 2);
             expect(m.canvasH, JSON.stringify(m)).toBeGreaterThan(100);
+            expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
+        });
+    }
+
+    for (const width of ONE_TRIGGER_WIDTHS) {
+        it(`shows a lone trigger's name and kind whole when the row has room (${width}px)`, () => {
+            const m = measured[`one-${width}`];
+            expect(m.cut, JSON.stringify(m)).toEqual([]);
             expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
         });
     }
