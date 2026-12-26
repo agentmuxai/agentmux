@@ -42,6 +42,7 @@ import {
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
+import { refusedMessageFailure } from "../failure/refused-message";
 import { rowCanSendKept } from "../failure/failure-accessory";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -1106,6 +1107,7 @@ async function postToBackend(
     const system = s.systemMessages.has(messageId);
     const resend = s.resendMessages.delete(messageId);
     const sentTo = opts.block()?.meta?.["agentId"];
+    const sentAt = Date.now();
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -1128,8 +1130,9 @@ async function postToBackend(
         const left = opts.block()?.meta?.["agentId"] !== sentTo;
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        const why = String(err?.message ?? err);
         // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
-        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackUnlessRowSends(opts);
+        if (!left && !isOpenInOtherPaneError(why)) afterRefusal(opts, why, sentAt, !stillShown && !system);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
@@ -1156,12 +1159,18 @@ async function postToBackend(
 /** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
 const REFUSAL_ROW_WAIT_MS = 1_000;
 
-/** A refused message with no failure row, or one whose row cannot send it (no container runtime), would never be offered
- *  again: it goes back to the composer with its attachments. Otherwise it stays kept, and Dismiss gives it back. */
-function giveBackUnlessRowSends(opts: UseAgentCommandsOptions): void {
+/** When srv raised no row for this refusal, the pane says why itself. A refused message with no row to send it, or one
+ *  whose row cannot (no container runtime), would never be offered again: with `giveBack` it goes back to the composer
+ *  with its attachments. Otherwise it stays kept, and Dismiss gives it back. */
+function afterRefusal(opts: UseAgentCommandsOptions, why: string, sentAt: number, giveBack: boolean): void {
     setTimeout(() => {
         const failure = paneSnapshot(opts.blockId)?.failure;
-        if (!failure || !rowCanSendKept(failure.data.code)) void restoreRefusedSend(opts.blockId);
+        const explained = !!failure && failure.at >= sentAt;
+        if (!explained) {
+            // `endsTurn: false`: the refused send's own turn is over already, and one running now is not its to end.
+            raiseFailure(opts.model, { source: "command", failure: refusedMessageFailure(why), at: Date.now(), endsTurn: false });
+        }
+        if (giveBack && (!explained || !rowCanSendKept(failure.data.code))) void restoreRefusedSend(opts.blockId);
     }, REFUSAL_ROW_WAIT_MS);
 }
 

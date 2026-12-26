@@ -69,6 +69,7 @@ import { watchNoAnswerRow } from "../failure/no-answer-row";
 import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
 
 /** How long an armed Take over waits for its confirming click. */
 export const TAKEOVER_CONFIRM_MS = 5000;
@@ -805,6 +806,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
         // Same single-source forwarding as loginAgain above.
         loginViaTerminal: () => opts.onLoginViaTerminal(pf.turnAttempted ?? true),
         openAccounts: opts.onOpenAccounts,
+        openSettings: () => void openSettingsAt("advanced"),
         bindAccount: opts.onBindAccount ?? (() => {}),
         newSession: opts.onNewSession,
         toggleDetails: () => s.setExpanded((v) => !v),

@@ -25,7 +25,7 @@ const mkView = (overrides: Partial<FailureViewState> = {}): FailureViewState => 
 const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, number> } => {
     const _calls = {
         retry: 0, loginAgain: 0, loginViaTerminal: 0, openAccounts: 0, bindAccount: 0, newSession: 0, toggleDetails: 0,
-        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0,
+        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0, openSettings: 0,
     };
     return {
         _calls,
@@ -33,6 +33,7 @@ const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, nu
         loginAgain: vi.fn(() => void _calls.loginAgain++),
         loginViaTerminal: vi.fn(() => void _calls.loginViaTerminal++),
         openAccounts: vi.fn(() => void _calls.openAccounts++),
+        openSettings: vi.fn(() => void _calls.openSettings++),
         bindAccount: vi.fn(() => void _calls.bindAccount++),
         newSession: vi.fn(() => void _calls.newSession++),
         toggleDetails: vi.fn(() => void _calls.toggleDetails++),

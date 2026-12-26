@@ -1,0 +1,81 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Why a message was not sent, for the failure row. srv raises its own row for the refusals its spawn
+ * gate makes (sign-in, usage limit, model route, an agent running elsewhere). Every other refusal only
+ * comes back as the send's error, so the pane puts this row up itself, in plain words. An error it does
+ * not know stays behind the row's Details.
+ */
+
+import type { AgentFailure } from "@/types/rpc/AgentFailure";
+import { t } from "@/app/i18n/i18n";
+
+/** A failure row for a message that was not sent: its title is the whole reason. */
+export type RefusedMessageFailure = AgentFailure & {
+    refused: {
+        /** The fix is in Settings › Advanced (Google Cloud billing), so the row offers to open it. */
+        settings: boolean;
+    };
+};
+
+export function isRefusedMessage(f: AgentFailure): f is RefusedMessageFailure {
+    return "refused" in f;
+}
+
+interface Explained {
+    reason: string;
+    settings?: boolean;
+    detail?: string;
+}
+
+/** srv's own sentences that are already meant for the person (agy_vertex, acp_vertex, acp, the sign-in gate). */
+const PLAIN = [
+    /This agent is set to use Google Cloud [\s\S]*/,
+    /This agent's Vertex service account [\s\S]*/,
+    /The agent couldn't open a session [\s\S]*/,
+    /the agent can't take a message right now[\s\S]*/,
+    /sign-in is being renewed [\s\S]*/,
+];
+
+/** What srv refused, told apart by its text; the billing texts are `ReserveError` and `spend.rs`'s own. */
+const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
+    [
+        /billing guardrails require owner confirmation[\s\S]*\(the project is ([^)]+)\)/,
+        (m) => ({ reason: t("failureRow.refused.billingUnconfirmed", { project: m[1] }), settings: true }),
+    ],
+    [
+        /would exceed the (\$[\d.]+) monthly cap \(used (\$[\d.]+)/,
+        (m) => ({ reason: t("failureRow.refused.billingCap", { cap: m[1], used: m[2] }), settings: true }),
+    ],
+    [/Vertex spend estimate is unavailable for model ([^:]+):/, (m) => ({ reason: t("failureRow.refused.billingModel", { model: m[1] }) })],
+    [/Vertex spend ledger storage is unavailable/, () => ({ reason: t("failureRow.refused.billingRecord") })],
+    [/no controller for block|block \S+ not found|agentinput: load block/, () => ({ reason: t("failureRow.refused.notRunning") })],
+    [/session is not open yet/, () => ({ reason: t("failureRow.refused.starting") })],
+    [/a turn is running/, () => ({ reason: t("failureRow.refused.busy") })],
+    [/EC-TIME/, () => ({ reason: t("failureRow.refused.noAnswer") })],
+];
+
+function explain(error: string): Explained {
+    for (const [pattern, say] of KNOWN) {
+        const found = error.match(pattern);
+        if (found) return say(found);
+    }
+    for (const pattern of PLAIN) {
+        const found = error.match(pattern);
+        if (found) return { reason: found[0].charAt(0).toUpperCase() + found[0].slice(1) };
+    }
+    return { reason: t("failureRow.refused.unknown"), detail: error };
+}
+
+/** The row for a send that came back with `error`. */
+export function refusedMessageFailure(error: string): RefusedMessageFailure {
+    const { reason, settings = false, detail = "" } = explain(error);
+    return {
+        code: "unknown_non_zero",
+        title: t("failureRow.refused.title", { reason }),
+        detail,
+        retryable: false,
+        refused: { settings },
+    };
+}

@@ -20,6 +20,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { FailureVerdict } from "./failure-verdict";
 import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 import { t } from "@/app/i18n/i18n";
+import { isRefusedMessage, type RefusedMessageFailure } from "./refused-message";
 
 /** Handlers the pane wires to the recovery actions. */
 export interface FailureActions {
@@ -31,6 +32,8 @@ export interface FailureActions {
     loginViaTerminal: () => void;
     /** Open Connectors → Accounts. */
     openAccounts: () => void;
+    /** Open Settings › Advanced, where Google Cloud billing is confirmed. */
+    openSettings: () => void;
     /**
      * Bind an already-authenticated account (of this agent's provider) to
      * this agent, replacing the round-trip through Connectors. Receives the
@@ -239,8 +242,27 @@ export function rowCanSendKept(code: AgentFailure["code"]): boolean {
     return code !== "spawn_failure" && code !== "context_exceeded" && code !== "agent_deleted";
 }
 
+/** A message that was not sent: the reason, the way to its fix, and Dismiss. It has no Retry: the message is in the box. */
+function refusedRow(f: RefusedMessageFailure, view: FailureViewState, on: FailureActions): FailureRow {
+    const actions: PaneRowAction[] = [];
+    if (f.refused.settings) {
+        actions.push({ icon: "gear", label: t("failureRow.openSettings"), title: t("failureRow.openSettingsTitle"), primary: true, onClick: on.openSettings });
+    }
+    if (f.detail) {
+        actions.push({
+            glyph: view.expanded ? "▾" : "▸",
+            label: view.expanded ? t("errorBanner.hideDetails") : t("installProgress.details"),
+            title: t("failureRow.detailsTitle"),
+            onClick: on.toggleDetails,
+        });
+    }
+    actions.push({ close: true, title: t("notice.dismiss"), onClick: on.dismiss });
+    return { sigil: "⚠", title: f.title, meta: "", accent: "error", actions, expanded: view.expanded, detail: f.detail };
+}
+
 /** Project a failure + view state + handlers into a PaneRow descriptor. */
 export function failureToRow(f: AgentFailure, view: FailureViewState, on: FailureActions): FailureRow {
+    if (isRefusedMessage(f)) return refusedRow(f, view, on);
     if (view.verdict === "lapsed") return lapsedRow(f, view, on);
     const turnAttempted = signInTried(f, view);
 
@@ -311,9 +333,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             actions.push(usageLimitAction(f, retry, openAccounts));
             break;
         case "spawn_failure":
-            // Clear `icon` — this isn't an account action, so it must NOT
-            // inherit openAccounts's plug icon (icon takes precedence over
-            // glyph in PaneRow's render).
+            // No `icon`: this isn't an account action, and PaneRow draws an icon in place of the glyph.
             actions.push({ ...openAccounts, icon: undefined, glyph: "🧩", label: t("failureRow.providerSetup"), title: t("failureRow.providerSetupTitle"), primary: true });
             break;
         case "rate_limited":
