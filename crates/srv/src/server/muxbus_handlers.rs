@@ -401,8 +401,12 @@ async fn finish_login(
     let email = result.credentials.user_email.clone();
     let save_store = mstore.clone();
     let save = begin_sign_in_save();
+    // A sign-out from here on wins over this save, however late the keychain takes it.
+    let mark = save_store.muxbus_sign_out_mark();
     let mut task = tokio::task::spawn_blocking(move || {
-        let saved = save_store.muxbus_save(&result.credentials);
+        let saved = save_store.muxbus_save_unless_signed_out(&result.credentials, mark).and_then(|kept| {
+            kept.then_some(()).ok_or_else(|| crate::backend::storage::error::StoreError::Other("you signed out while the sign-in was being stored".to_string()))
+        });
         // The sign-in is cloud state: this channel belongs to the gateway it was made on.
         if saved.is_ok() {
             crate::muxbus::gateway::bind_if_unbound();

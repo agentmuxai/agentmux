@@ -101,6 +101,8 @@ pub struct Store {
     /// Service can hold this lock for hours, which must not stop every MuxBus
     /// reader.
     pub(super) muxbus_save_lock: Mutex<()>,
+    /// How many times the person has signed out of MuxBus since start: a sign-in saved across one is not kept.
+    pub(super) muxbus_sign_outs: std::sync::atomic::AtomicU64,
     /// Told about every change to a Global Memory entry or its order, after
     /// it commits — the Global Memory record's write-through
     /// (`backend::memory::global_record`,
@@ -167,6 +169,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -269,6 +272,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -325,6 +329,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -359,6 +364,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -440,6 +446,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
