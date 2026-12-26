@@ -62,6 +62,8 @@ pub struct Paths {
     pub pre: PathBuf,
     /// The last repair's result.
     pub last: PathBuf,
+    /// The result a try's record took the place of, until its swap is done.
+    pub before: PathBuf,
     /// Shared with the reclaim: held exclusively while rebuilding, shared while an srv opens the store.
     pub gate: PathBuf,
 }
@@ -74,6 +76,7 @@ impl Paths {
             new: sidecar(db, ".repair-new"),
             pre: sidecar(db, ".pre-repair"),
             last: sidecar(db, ".repair-last"),
+            before: sidecar(db, ".repair-before"),
             gate: sidecar(db, ".gate"),
         }
     }
@@ -150,6 +153,50 @@ pub struct Last {
     /// Set when the request was dropped after failing [`MAX_FAILURES`] times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Records of earlier rebuilds that this one took the place of, oldest first, at most [`EARLIER_KEPT`]. Each version
+    /// keeps its own notices, and one that has not run since a rebuild still has to be told what it lost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Last>,
+}
+
+const EARLIER_KEPT: usize = 4;
+
+/// The zones `record` has not had put back yet. A record that takes its place takes them over.
+fn owed_zones(record: Option<&Last>) -> Vec<String> {
+    record.filter(|l| l.restore_pending).map(|l| l.damaged_zones.clone()).unwrap_or_default()
+}
+
+/// What the record that takes `previous`'s place keeps of the rebuilds before it. A rebuild's record written at or after
+/// `asked_at`, when the request now running was made, is of a try of it that did not finish and tells of nothing, unless
+/// conversations are still to be put back for it: then its swap was done.
+fn rebuilds_before(previous: Option<Last>, asked_at: u64) -> Vec<Last> {
+    let Some(mut previous) = previous else { return Vec::new() };
+    let mut kept = std::mem::take(&mut previous.earlier);
+    if previous.before_bytes > 0 && previous.error.is_none() && (previous.restore_pending || previous.at_ms < asked_at) {
+        kept.push(previous);
+    }
+    kept.drain(..kept.len().saturating_sub(EARLIER_KEPT));
+    kept
+}
+
+/// The record of a repair that was given up: it rebuilt nothing, and still owes what the record before it did.
+fn given_up(previous: Option<Last>, asked_at: u64, error: String, now_ms: u64) -> Last {
+    let owed = owed_zones(previous.as_ref());
+    Last { at_ms: now_ms, error: Some(error), restore_pending: !owed.is_empty(), damaged_zones: owed, earlier: rebuilds_before(previous, asked_at), ..Default::default() }
+}
+
+/// A rebuild writes its record before the swap, so a try that was stopped before the new store was in place leaves one that
+/// says it happened. That record is taken back, and the one it replaced takes its place again.
+fn take_back_record(paths: &Paths) {
+    let tried = read_json::<Marker>(&paths.marker).map(|m| m.last_try_ms);
+    let unswapped = |l: &Last| l.before_bytes > 0 && l.after_bytes == 0 && l.error.is_none() && Some(l.at_ms) == tried;
+    if !read_json::<Last>(&paths.last).is_some_and(|l| unswapped(&l)) {
+        return;
+    }
+    let written = if paths.before.exists() { std::fs::rename(&paths.before, &paths.last) } else { std::fs::remove_file(&paths.last) };
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "history repair: couldn't take back the record of a rebuild that did not happen");
+    }
 }
 
 /// Ask for a repair at the next start. Asking again keeps the first request and adds the zone.
@@ -181,7 +228,7 @@ pub fn request_by_check(db: &Path, now_ms: u64) -> std::io::Result<bool> {
 /// process's last check (`sound`) found a problem or has not ended yet (`None`). What else holds a conversation is not removed
 /// meanwhile. In a process whose checks never run that is never, which is the safe side.
 pub fn unfinished(db: &Path, sound: Option<bool>) -> bool {
-    needs_start(db) || sound != Some(true)
+    needs_start(db) || sound != Some(true) || read_json::<Last>(&Paths::for_db(db).last).is_some_and(|l| l.restore_pending)
 }
 
 /// Whether a repair was asked for.
@@ -204,10 +251,10 @@ pub fn status(db: &Path) -> (Option<Marker>, Option<Last>) {
 }
 
 /// Whether [`run_at_start`] has work: a repair was asked for, or an earlier one still has
-/// conversations to put back.
+/// conversations to put back. What a given-up repair owes waits for one that works.
 pub fn needs_start(db: &Path) -> bool {
     let paths = Paths::for_db(db);
-    paths.marker.exists() || read_json::<Last>(&paths.last).is_some_and(|l| l.restore_pending)
+    paths.marker.exists() || read_json::<Last>(&paths.last).is_some_and(|l| l.restore_pending && l.error.is_none())
 }
 
 /// Put back the conversations an earlier repair left pending, if any, in the store at `paths.db`
@@ -284,6 +331,7 @@ pub fn recover(paths: &Paths) {
     if !paths.db.exists() && paths.pre.exists() {
         // Interrupted between the two renames of the swap: the original goes back.
         remove_with_sidecars(&paths.new);
+        take_back_record(paths);
         if rename_with_sidecars(&paths.pre, &paths.db).is_ok() {
             tracing::warn!(db = %paths.db.display(), "history repair: an interrupted swap was rolled back");
         }
@@ -313,6 +361,7 @@ pub fn recover(paths: &Paths) {
             }
         } else {
             remove_with_sidecars(&paths.db);
+            take_back_record(paths);
             if rename_with_sidecars(&paths.pre, &paths.db).is_ok() {
                 tracing::warn!("history repair: the rebuilt store didn't open; the original is back");
             }
@@ -321,6 +370,7 @@ pub fn recover(paths: &Paths) {
     }
     if paths.new.exists() {
         remove_with_sidecars(&paths.new);
+        take_back_record(paths);
         tracing::info!("history repair: deleted an interrupted rebuild");
     }
 }
@@ -367,7 +417,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
     marker.last_try_ms = now_ms;
     write_json(&paths.marker, &marker).ok();
     let started = Instant::now();
-    match rebuild_and_swap(&paths, &others, now_ms) {
+    match rebuild_and_swap(&paths, &others, marker.requested_at_ms, now_ms) {
         Ok(Some(mut last)) => {
             last.took_ms = started.elapsed().as_millis() as u64;
             write_json(&paths.last, &last).ok();
@@ -405,12 +455,13 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
         Err(Step::Wait(why)) => wait(&mut marker, why),
         Err(Step::Fail(e)) => {
             remove_with_sidecars(&paths.new);
+            take_back_record(&paths);
             marker.failures += 1;
             marker.last_error = Some(e.clone());
             marker.waiting_for = None;
             tracing::warn!(error = %e, failures = marker.failures, "history repair: failed; the original store is unchanged");
             if marker.failures >= MAX_FAILURES {
-                write_json(&paths.last, &Last { at_ms: now_ms, error: Some(e.clone()), ..Default::default() }).ok();
+                write_json(&paths.last, &given_up(read_json(&paths.last), marker.requested_at_ms, e.clone(), now_ms)).ok();
                 cancel(db).ok();
             } else {
                 write_json(&paths.marker, &marker).ok();
@@ -425,7 +476,17 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
 /// here. The record of a repair that ended is not this start's.
 fn record_sound(paths: &Paths, zones: &[String], now_ms: u64) {
     let cut_off = |l: &Last| l.error.is_none() && (l.restore_pending || (l.before_bytes > 0 && l.after_bytes == 0));
-    let mut last = read_json::<Last>(&paths.last).filter(cut_off).unwrap_or_default();
+    let mut last = match read_json::<Last>(&paths.last) {
+        Some(l) if cut_off(&l) => l,
+        // A fresh record takes the ended one's place; what its rebuild lost is carried beside it, and what it owes in it.
+        ended => {
+            let owed = owed_zones(ended.as_ref());
+            if zones.is_empty() && owed.is_empty() {
+                return;
+            }
+            Last { at_ms: now_ms, restore_pending: !owed.is_empty(), damaged_zones: owed, earlier: rebuilds_before(ended, u64::MAX), ..Default::default() }
+        }
+    };
     if last.before_bytes > 0 {
         last.after_bytes = std::fs::metadata(&paths.db).map_or(0, |m| m.len());
     }
@@ -449,7 +510,7 @@ fn fail<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> Step + '_ {
 }
 
 /// `Ok(None)`: the store passes its check. `Ok(Some(last))`: rebuilt, swapped in and opened.
-fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms: u64) -> Result<Option<Last>, Step> {
+fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_at: u64, now_ms: u64) -> Result<Option<Last>, Step> {
     let before_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     {
         let src = open_read_only(&paths.db).map_err(fail("opening the store"))?;
@@ -477,8 +538,10 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
     // The loss count alone is not proof: a row the primary-key index does not list is never counted. The
     // original is redundant only when no row was lost and every table counts the same in both stores.
     let original_verified = copied.lost_count == 0 && same_row_counts(&paths.db, &paths.new);
-    let mut zones: Vec<String> = copied.zones.iter().cloned().collect();
-    zones.sort();
+    let previous = read_json::<Last>(&paths.last);
+    let mut zones = copied.zones.clone();
+    zones.extend(owed_zones(previous.as_ref()));
+    let zones: Vec<String> = zones.into_iter().collect();
     let mut last = Last {
         at_ms: now_ms,
         kept_as: kept.to_string_lossy().into_owned(),
@@ -492,7 +555,13 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         restore_pending: !zones.is_empty(),
         damaged_zones: zones,
         error: None,
+        earlier: rebuilds_before(previous, asked_at),
     };
+    // The record this one replaces, for a swap that does not happen ([`take_back_record`]).
+    std::fs::remove_file(&paths.before).ok();
+    if paths.last.exists() {
+        std::fs::copy(&paths.last, &paths.before).map_err(fail("keeping the last record"))?;
+    }
     // Before the swap, so that a start after a crash right past it still knows what to put back.
     write_json(&paths.last, &last).map_err(fail("recording what to put back"))?;
     rename_with_sidecars(&paths.db, &paths.pre).map_err(fail("moving the original aside"))?;
@@ -513,6 +582,7 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         Settled::Stuck => last.kept_as = paths.pre.to_string_lossy().into_owned(),
     }
     last.after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
+    std::fs::remove_file(&paths.before).ok();
     Ok(Some(last))
 }
 

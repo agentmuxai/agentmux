@@ -149,7 +149,8 @@ fn a_zone_whose_frame_does_not_decode_is_put_back_though_the_store_passes_its_ch
     assert!(!repair::requested(&path) && !repair::needs_start(&path));
 }
 
-/// The record of a start that rebuilt nothing says nothing of an earlier repair, but finishes that of one that was cut off.
+/// The record of a start that rebuilt nothing says nothing of an earlier repair as its own, but finishes that of one that
+/// was cut off, and carries a finished rebuild's record beside it.
 #[test]
 fn a_sound_store_takes_over_only_the_record_of_a_repair_that_was_cut_off() {
     let dir = tempfile::tempdir().unwrap();
@@ -161,7 +162,7 @@ fn a_sound_store_takes_over_only_the_record_of_a_repair_that_was_cut_off() {
         assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
         repair::status(&path).1.unwrap()
     };
-    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], ..Default::default() });
+    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], earlier: vec![earlier.clone()], ..Default::default() });
     let after_bytes = std::fs::metadata(&path).unwrap().len();
     let before_its_restore = repair::Last { restore_pending: true, ..earlier.clone() };
     let both = vec![ZONES[1].to_string(), ZONES[0].to_string()];
@@ -445,4 +446,138 @@ fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
     assert!(!repair::unfinished(&path, Some(true)), "given up, and a check that passed since then settles it");
     last(&repair::Last::default());
     assert!(!repair::unfinished(&path, Some(true)), "repaired");
+}
+
+#[test]
+fn a_rebuild_carries_the_record_of_the_one_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let before = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, rows_lost: 5, ..Default::default() };
+    std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(&before).unwrap()).unwrap();
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
+    assert_eq!(repair::status(&path).1.unwrap().earlier, vec![before]);
+}
+
+#[test]
+fn a_swap_that_fails_leaves_no_record_of_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    let before = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, after_bytes: 8, rows_lost: 5, ..Default::default() };
+    std::fs::write(&paths.last, serde_json::to_vec(&before).unwrap()).unwrap();
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    // The rebuilt file is gone when it is to be moved in (`others` is asked again right before), so the original goes back.
+    let asked = std::cell::Cell::new(0);
+    let others = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            std::fs::remove_file(&paths.new).unwrap();
+        }
+        None
+    };
+    assert!(matches!(repair::run_at_start(&path, others, no_restore, 3), Outcome::Failed(_)));
+    assert!(!checks_out(&path), "the original is where it was");
+    assert_eq!(repair::status(&path).1, Some(before), "the record says only what happened");
+}
+
+#[test]
+fn a_try_stopped_before_its_swap_leaves_no_record_of_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_rebuilt(&paths);
+    std::fs::write(&paths.new, b"a rebuilt store that was not moved in").unwrap();
+    let marker = repair::Marker { requested_at_ms: 2, last_try_ms: 3, ..Default::default() };
+    std::fs::write(&paths.marker, serde_json::to_vec(&marker).unwrap()).unwrap();
+    let written = repair::Last { at_ms: 3, before_bytes: 9, ..Default::default() };
+    std::fs::write(&paths.last, serde_json::to_vec(&written).unwrap()).unwrap();
+    repair::recover(&paths);
+    assert_eq!(repair::status(&paths.db).1, None);
+}
+
+/// A record that says conversations of `ZONES[1]` are still to be put back.
+fn owing(paths: &Paths, record: repair::Last) -> repair::Last {
+    let record = repair::Last { at_ms: 1, damaged_zones: vec![ZONES[1].to_string()], restore_pending: true, ..record };
+    std::fs::write(&paths.last, serde_json::to_vec(&record).unwrap()).unwrap();
+    record
+}
+
+/// A start whose rebuilt file is gone when it is to be moved in (`others` is asked again right before).
+fn run_with_a_failing_swap(path: &Path, now_ms: u64) -> Outcome {
+    let asked = std::cell::Cell::new(0);
+    let others = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            std::fs::remove_file(Paths::for_db(path).new).unwrap();
+        }
+        None
+    };
+    repair::run_at_start(path, others, no_restore, now_ms)
+}
+
+/// A start that succeeds in whatever it was asked for, and the zones it put back.
+fn run_and_note_what_is_put_back(path: &Path, now_ms: u64) -> (Outcome, Vec<String>) {
+    let restored = std::cell::RefCell::new(Vec::new());
+    let outcome = repair::run_at_start(path, alone, |_, zones| restored.borrow_mut().extend_from_slice(zones), now_ms);
+    (outcome, restored.into_inner())
+}
+
+#[test]
+fn a_second_rebuild_still_puts_back_what_the_first_one_owes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    owing(&Paths::for_db(&path), repair::Last { before_bytes: 9, after_bytes: 8, rows_lost: 5, ..Default::default() });
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    let (outcome, restored) = run_and_note_what_is_put_back(&path, 3);
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    assert_eq!(restored, vec![ZONES[0].to_string(), ZONES[1].to_string()], "what this rebuild lost and what the first still owes");
+    let last = repair::status(&path).1.unwrap();
+    assert!(!last.restore_pending);
+    assert_eq!(last.earlier.iter().map(|l| l.rows_lost).collect::<Vec<_>>(), vec![5], "what the first rebuild lost is still told");
+}
+
+#[test]
+fn a_repair_that_is_given_up_still_owes_what_the_one_before_it_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    owing(&Paths::for_db(&path), repair::Last { before_bytes: 9, after_bytes: 8, rows_lost: 5, ..Default::default() });
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    assert!(matches!(run_with_a_failing_swap(&path, 3), Outcome::Failed(_)));
+    let later = 3 + 60 * 60 * 1000;
+    assert!(matches!(run_with_a_failing_swap(&path, later), Outcome::Failed(_)));
+    let last = repair::status(&path).1.unwrap();
+    assert!(last.error.is_some() && !repair::requested(&path), "given up: {last:?}");
+    assert_eq!((last.restore_pending, last.damaged_zones), (true, vec![ZONES[1].to_string()]), "still owed");
+    assert!(repair::unfinished(&path, Some(true)), "other copies are kept meanwhile");
+    assert!(!repair::needs_start(&path), "nothing to do until a repair is asked for again");
+    repair::request(&path, "test", None, later + 1).unwrap();
+    let (_, restored) = run_and_note_what_is_put_back(&path, later + 2);
+    assert!(restored.contains(&ZONES[1].to_string()), "the repair that works puts it back: {restored:?}");
+}
+
+#[test]
+fn a_store_that_passes_its_check_takes_what_a_given_up_repair_owes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    owing(&Paths::for_db(&path), repair::Last { error: Some("no space".into()), ..Default::default() });
+    repair::request(&path, "test", None, 2).unwrap();
+    let (_, restored) = run_and_note_what_is_put_back(&path, 3);
+    assert_eq!(restored, vec![ZONES[1].to_string()]);
+    let last = repair::status(&path).1.unwrap();
+    assert!(!last.restore_pending && last.error.is_none(), "{last:?}");
+}
+
+#[test]
+fn a_swap_that_fails_keeps_what_was_owed_with_no_rebuild_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let before = owing(&Paths::for_db(&path), repair::Last::default());
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    assert!(matches!(run_with_a_failing_swap(&path, 3), Outcome::Failed(_)));
+    assert_eq!(repair::status(&path).1, Some(before));
 }
