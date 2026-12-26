@@ -1459,3 +1459,37 @@ fn a_recheck_that_changes_what_stands_brings_the_newest_version_once_and_no_earl
     assert_eq!(recheck_and_take(&b, NOW + 600), 1);
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0003"));
 }
+
+#[test]
+fn a_change_that_was_void_when_it_arrived_and_loses_once_it_counts_is_kept_beside_the_entry_once() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 100);
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 200);
+    a.capture(VAULT, NOW + 100);
+    b.capture(VAULT, NOW + 200);
+    let mine = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    let mut ended = first.clone();
+    ended.insert(b.id.clone(), mine[&b.id]);
+    ends(&b, Some(&ended));
+    let taken = ship(&a, &mut b, &p, NOW + 300);
+    assert_eq!(taken[0].outcome, Outcome::Void, "b has never taken a's change");
+
+    ends(&b, None);
+    assert_eq!(recheck_and_take(&b, NOW + 400), 1);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"), "what stands is b's later change");
+    let kept = |b: &Machine| -> Vec<Option<String>> {
+        let row = b.store.vault_get(&on_b).unwrap().unwrap();
+        let versions = b.store.vault_versions(&on_b, row.created_at).unwrap();
+        versions.into_iter().filter(|v| v.state.starts_with(KEPT_PREFIX)).map(|v| seal::open(&key(), &on_b, &v.sealed).unwrap().get("value").map(str::to_string)).collect()
+    };
+    assert_eq!(kept(&b), [Some("sk_test_invented_from_a".to_string())]);
+
+    // Nothing more, however often its standing moves again.
+    assert_eq!(recheck_and_take(&b, NOW + 500), 0);
+    ends(&b, Some(&ended));
+    assert_eq!(recheck_and_take(&b, NOW + 600), 0);
+    ends(&b, None);
+    assert_eq!(recheck_and_take(&b, NOW + 700), 0);
+    assert_eq!(kept(&b), [Some("sk_test_invented_from_a".to_string())]);
+}
