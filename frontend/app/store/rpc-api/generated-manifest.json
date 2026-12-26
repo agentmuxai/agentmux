@@ -731,6 +731,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
