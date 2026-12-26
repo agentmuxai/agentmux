@@ -1215,3 +1215,29 @@ fn the_agent_token_header_is_trimmed_secret_and_only_there_when_the_token_is_usa
         assert!(agent_token_headers(unusable.clone()).is_empty(), "{unusable:?}");
     }
 }
+
+/// A held answer names the sender's own deadline when srv says it ends before the 24 hours a held message is kept.
+#[test]
+fn a_held_answer_names_the_senders_deadline() {
+    use serde_json::json;
+    let held = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "held_for_s": 60, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [
+        json!({}),
+        json!({ "starting": true }),
+        json!({ "starts_in_s": 41 }),
+        json!({ "start_blocked": "capacity: no room" }),
+        json!({ "held_reason": "usage_limit" }),
+        json!({ "held_reason": "idle" }),
+        json!({ "held_reason": "quota" }),
+        json!({ "held_reason": "needs_login" }),
+        json!({ "held_reason": "peer_offline" }),
+        json!({ "success": true, "held": false, "held_copy_host": "Area54" }),
+    ] {
+        let t = held(more.clone());
+        assert!(t.contains("up to 60 seconds") && !t.contains("24 hours"), "{more}: {t}");
+    }
+}

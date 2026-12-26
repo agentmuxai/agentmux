@@ -408,4 +408,35 @@ mod tests {
             assert!(req.v2.is_none());
         }
     }
+
+    /// A held answer says how long the message is really kept: the sender's `expires_in` when it ends before the hold does.
+    #[tokio::test]
+    async fn a_held_answer_says_the_senders_deadline_when_it_is_sooner() {
+        use tower::ServiceExt;
+        let state = crate::server::tests::test_state();
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-away", "away-agent", "claude", "agent", 1, "");
+        def.slug = "away-agent".into();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let send = |expires_in: u64| {
+            let app = crate::server::build_router(state.clone());
+            async move {
+                let body = serde_json::json!({ "target_agent": "away-agent", "message": "hi", "reply": "none", "terms": { "expires_in": expires_in } });
+                let request = axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/agentmux/reactive/inject")
+                    .header("X-AuthKey", "test-secret-key")
+                    .header("Content-Type", "application/json")
+                    .body(axum::body::Body::from(body.to_string()))
+                    .unwrap();
+                let bytes = axum::body::to_bytes(app.oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+            }
+        };
+        let short = send(60).await;
+        assert_eq!((&short["held"], &short["held_for_s"]), (&serde_json::json!(true), &serde_json::json!(60)), "{short}");
+        let why = short["error"].as_str().unwrap();
+        assert!(why.contains("up to 60 seconds") && !why.contains("24 h"), "{why}");
+        let long = send(172_800).await;
+        assert!(long["held_for_s"].is_null() && long["error"].as_str().unwrap().contains("up to 24 h"), "{long}");
+    }
 }
