@@ -25,6 +25,7 @@ import { fireEvent as firePaneEvent } from "@/app/store/agent-pane-state-store";
 import { MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { windowId } from "@/app/store/window-identity";
@@ -331,6 +332,41 @@ function noteElsewhere(a: UserAttention, thisWindow: string): void {
     }
 }
 
+/** The waits srv announced that this window holds: srv's key for each → its pane ("" for one with no pane) and kind. */
+function announced(): Map<string, { blockId: string; kind: string }> {
+    const out = new Map<string, { blockId: string; kind: string }>();
+    for (const [key, w] of elsewhere) out.set(key, { blockId: w.blockId, kind: w.kind });
+    for (const [pane, sources] of waiting) {
+        for (const [source, entry] of sources) {
+            const prefix = [AGENT_SOURCE, "srv:"].find((p) => source.startsWith(p));
+            if (!prefix) continue;
+            out.set(source.slice(prefix.length), { blockId: pane.startsWith(APP_KEY_PREFIX) ? "" : pane, kind: entry.kind ?? "" });
+        }
+    }
+    return out;
+}
+
+/** Read what srv holds open: each wait it names is applied, and one held here from before that it no longer names has ended. */
+function readAttention(): void {
+    const before = announced();
+    void RpcApi.NotifyAttentionCommand(TabRpcClient)
+        .then((r) => {
+            const open = r.attention ?? [];
+            for (const a of open) before.delete(a.key);
+            for (const [key, { blockId, kind }] of before) {
+                if (elsewhere.delete(key)) {
+                    bump();
+                    continue;
+                }
+                applyUserAttention({ key, kind, block_id: blockId, active: false, text: "", window_ids: [], since_ms: 0 }, windowId());
+            }
+            for (const a of open) applyUserAttention(a, windowId());
+        })
+        .catch(() => {
+            /* older srv without notify.attention */
+        });
+}
+
 let installed = false;
 
 /** Follow srv's announcements. Call once per window. */
@@ -340,14 +376,10 @@ export function installWaitingForYou(): void {
     // The asks that end are kept for two minutes for the status bar's list. Loaded when used: it reads this registry's ends.
     void import("./ended-asks").then((m) => m.installEndedAsks()).catch(() => {});
     onMuxEvent(WpsEvent.UserAttention, (data) => applyUserAttention(data, windowId()));
-    // What was already open when this window started.
-    void RpcApi.NotifyAttentionCommand(TabRpcClient)
-        .then((r) => {
-            for (const a of r.attention ?? []) applyUserAttention(a, windowId());
-        })
-        .catch(() => {
-            /* older srv without notify.attention */
-        });
+    // What was already open when this window started, and again after a lost connection: what began or ended
+    // meanwhile was announced to nobody.
+    readAttention();
+    onReconnectRefresh(readAttention);
     // The toast that names who waits and links to it, over the same list.
     void import("./attention-toast").then((m) => m.installAttentionToast());
 }

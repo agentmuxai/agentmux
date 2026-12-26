@@ -651,7 +651,7 @@ pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderC
     let filestore = state.filestore.clone();
     let app_state = state;
     // Recorded before the block is read: an unforced start leaves an agent recorded as stopped alone.
-    super::agent_attach::set_desired(&mstore, block_id, super::agent_attach::DESIRED_RUNNING);
+    super::agent_attach::set_desired(state, block_id, super::agent_attach::DESIRED_RUNNING);
     let block_for_resync = mstore.must_get::<Block>(block_id)
         .map_err(|e| format!("agent.open: reload block: {e}"))?;
     if provider.controller_type != providers::ControllerType::Terminal { blockcontroller::resync_controller(

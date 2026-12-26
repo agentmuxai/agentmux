@@ -31,6 +31,13 @@ use crate::backend::storage::store::Store;
 /// Block meta the agent pane sets while a question waits for the user.
 pub const META_AWAITING_USER: &str = "term:awaiting_user";
 
+pub use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED};
+
+/// Whether the agent in `block` was stopped and nothing has started it since.
+pub fn wanted_stopped(block: &Block) -> bool {
+    crate::backend::obj::meta_get_string(&block.meta, META_DESIRED, "") == DESIRED_STOPPED
+}
+
 /// The account a pane's run launched on, written at spawn
 /// (`build_persistent_spawn_env`), so a failure that run records counts
 /// against that account even after the agent is linked to another

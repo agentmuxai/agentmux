@@ -18,7 +18,7 @@ import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunnin
  * **working**, the agent is mid-turn, whether generating, running tools, or
  * stopping, in red (user, 2026-09-27); **question**, mid-turn and waiting on
  * the user's answer, in the theme's primary colour; and **idle**, everything
- * else, in green. The finer-grained AgentDisplayStatus is still computed and
+ * else, in green (muted, and called "stopped", for an agent somebody stopped). The finer-grained AgentDisplayStatus is still computed and
  * still drives other logic (e.g. which subagent rows can be retired); only
  * what the chip shows collapses.
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §3.
@@ -40,8 +40,9 @@ export function chipStatus(status: AgentDisplayStatus, awaitingUser = false, bro
     return isActiveStatus(ranked) ? "working" : "idle";
 }
 
-/** The word the chip shows for its state. */
-function chipWord(chip: ChipStatus): string {
+/** The word the chip shows for its state. An agent at rest that was stopped says so: nothing of it runs. */
+function chipWord(chip: ChipStatus, stopped: boolean): string {
+    if (chip === "idle" && stopped) return t("swarm.chip.stopped");
     if (chip === "working") return t("swarm.chip.working");
     if (chip === "question") return t("swarm.chip.question");
     return t("swarm.chip.idle");
@@ -70,6 +71,8 @@ export function AgentStatusChip(props: {
     status: AgentDisplayStatus;
     awaitingUser?: boolean;
     browserRequest?: boolean;
+    /** Somebody stopped this agent (`agent:desired`), so at rest it is "stopped", not "idle". */
+    stopped?: boolean;
     blockId?: string;
     /** The row's own long-running calls, already read for its header and buckets. Passed by a Swarm
      *  row so the chip does not classify the pane's whole transcript a second time each tick; a
@@ -93,7 +96,7 @@ export function AgentStatusChip(props: {
         { equals: (a, b) => a?.bucket === b?.bucket && a?.since === b?.since }
     );
     return (
-        <span class={`swarm-status-chip swarm-status-chip--${chip()}`}>
+        <span class={`swarm-status-chip swarm-status-chip--${chip() === "idle" && props.stopped ? "stopped" : chip()}`}>
             {/* The two animated states carry the ASCII spinner (the composer's
                 mark, one shared timer); a working agent whose current tool call has run long shows that
                 kind of work instead (ActivityAnimation); the resting state keeps a still dot. */}
@@ -102,7 +105,7 @@ export function AgentStatusChip(props: {
                     {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
                 </Show>
             </Show>
-            <span class="swarm-status-label">{chipWord(chip())}</span>
+            <span class="swarm-status-label">{chipWord(chip(), props.stopped === true)}</span>
             <Show when={countdown()}>
                 {(cd) => (
                     <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>

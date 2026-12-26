@@ -273,7 +273,7 @@ async fn every_start_of_a_stopped_agent_tells_open_windows_it_is_wanted_running(
     set_always_available(&state, true);
     let (block, tabs) = parked_agent(&state, "ag-tell").await;
     let mut rx = state.event_bus.register_ws("attach-tells", "");
-    let stop = || agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    let stop = || agent_attach::set_desired(&state, &block, agent_attach::DESIRED_STOPPED);
     let running = Some("running".to_string());
 
     stop();
@@ -347,7 +347,7 @@ async fn an_open_that_is_refused_says_why_wherever_the_agents_pane_is() {
 async fn a_refused_start_of_a_stopped_agent_leaves_open_windows_saying_stopped() {
     let state = crate::server::tests::test_state();
     let (block, tabs) = parked_agent(&state, "ag-still").await;
-    agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    agent_attach::set_desired(&state, &block, agent_attach::DESIRED_STOPPED);
     seal_env_shut(&state, &block);
     let mut rx = state.event_bus.register_ws("attach-refused", "");
 
