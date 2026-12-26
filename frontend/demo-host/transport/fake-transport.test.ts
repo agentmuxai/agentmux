@@ -122,8 +122,8 @@ describe("the seeded answers", () => {
             (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; state: string; target_agent: string; card: { rank: number } }> }).tasks.find((t) => t.id === id)!;
         answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend", rank: 7 }, store);
         expect(card("demo-task-1")).toMatchObject({ state: "open", target_agent: "web-frontend", card: { rank: 7 } });
-        answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "readme-writer" }, store);
-        expect(card("demo-task-1")).toMatchObject({ state: "claimed", target_agent: "readme-writer" });
+        answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "delivery-lead" }, store);
+        expect(card("demo-task-1")).toMatchObject({ state: "claimed", target_agent: "delivery-lead" });
         expect(answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "nobody" }, store).notice).toMatch(/Changes are off/);
         const moved = answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-2", agent: "web-frontend" }, store);
         expect(moved.answer).toBe("copy");
@@ -132,7 +132,10 @@ describe("the seeded answers", () => {
         };
         expect(afterMove.tasks.find((t) => t.id === "demo-task-2")?.state).toBe("claimed");
         const typed = answerRpc("agentinput", "seed", { blockid: "demo-agent-endpoint-tests", message: "secret typed text" }, store);
-        expect(typed.notice).toBe("This is a demo — nothing you type leaves the page.");
+        expect(typed.notice).toBeUndefined();
+        // A pane with no agent of the demo's still says where the words went: nowhere.
+        const elsewhere = answerRpc("agentinput", "seed", { blockid: "block-kanban", message: "secret typed text" }, store);
+        expect(elsewhere.notice).toBe("This is a demo — nothing you type leaves the page.");
         expect(JSON.stringify(store.story)).not.toContain("secret typed text");
     });
 
@@ -211,8 +214,8 @@ describe("the seeded answers", () => {
         const seat = (slug: string) => (store.get(`block:demo-agent-${slug}`)?.meta as Record<string, unknown>)["agent:seat"] as { role: string; lead: { id: string } | null };
         expect([seat("foreman").role, seat("foreman").lead]).toEqual(["foreman", null]);
         expect([seat("delivery-lead").role, seat("delivery-lead").lead?.id]).toEqual(["leader", "foreman"]);
-        const crew = ["web-frontend", "totals-service", "endpoint-tests", "readme-writer"];
-        expect(crew.map((slug) => seat(slug).role)).toEqual(["worker", "worker", "platform_tester", "specialist"]);
+        const crew = ["web-frontend", "totals-service", "endpoint-tests"];
+        expect(crew.map((slug) => seat(slug).role)).toEqual(["worker", "worker", "platform_tester"]);
         expect(crew.map((slug) => seat(slug).lead?.id)).toEqual(crew.map(() => "delivery-lead"));
         const said = (slug: string) => (answerRpc("blockfile:read_range", "seed", { block_id: `demo-agent-${slug}`, offset: 0, limit: 50 }, store).data as { lines: string[] }).lines.join("\n");
         expect(said("delivery-lead")).toContain("FROM=foreman TO=delivery-lead");
@@ -244,7 +247,7 @@ describe("the seeded answers", () => {
             tasks: Array<{ title: string; card: { pr_url: string; question: string } }>;
             agents: Array<{ name: string }>;
         };
-        expect(board.agents.map((a) => a.name)).toEqual(["foreman", "web-frontend", "totals-service", "endpoint-tests", "readme-writer", "delivery-lead"]);
+        expect(board.agents.map((a) => a.name)).toEqual(["foreman", "totals-service", "web-frontend", "endpoint-tests", "delivery-lead"]);
         expect(board.tasks.some((t) => t.title.includes("Cart total in the header"))).toBe(true);
         expect(board.tasks.filter((t) => t.card.pr_url)).toHaveLength(3);
         for (const task of board.tasks.filter((t) => t.card.pr_url)) {
@@ -262,21 +265,21 @@ describe("the seeded answers", () => {
     it("seeds Fleet, Kanban, one agent's transcript, and a read-only editor file", () => {
         const tracked = answerRpc("agent.tracked-blocks", "seed");
         expect(tracked.answer).toBe("seed");
-        expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(6);
+        expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(9);
 
         const board = answerRpc("kanban.list", "seed").data as {
             tasks: Array<{ state: string; question?: string; card: { question: string } }>;
             agents: unknown[];
         };
         expect(board.tasks).toHaveLength(8);
-        expect(board.agents).toHaveLength(6);
+        expect(board.agents).toHaveLength(5);
         expect(board.tasks.filter((t) => t.state === "blocked" && t.card.question)).toHaveLength(1);
 
         const store = createStore("seed");
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
         // Every agent already has a pane tab, so a new agent pane is a second view of a teammate, never an empty picker.
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "web-frontend" } });
+        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "totals-service" } });
         const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-endpoint-tests"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
@@ -294,9 +297,11 @@ describe("the seeded answers", () => {
         expect(file.answer).toBe("seed");
         expect((file.data as { read_only: boolean }).read_only).toBe(false);
 
-        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-endpoint-tests"] }, store, "seed");
-        expect(status.answer).toBe("seed");
-        expect((status.body.data as { turn_active: boolean }).turn_active).toBe(true);
+        // Only the Codex agent is in a turn when the page opens.
+        const status = (block: string) => answerService({ service: "block", method: "GetControllerStatus", args: [block] }, store, "seed");
+        expect(status("demo-agent-totals-service").answer).toBe("seed");
+        expect((status("demo-agent-totals-service").body.data as { turn_active: boolean }).turn_active).toBe(true);
+        expect((status("demo-agent-endpoint-tests").body.data as { turn_active: boolean }).turn_active).toBe(false);
     });
 });
 
@@ -400,11 +405,12 @@ describe("what the open panes are told", () => {
         expect(tester().join("\n")).toContain("npm test -- cart");
     });
 
-    it("lists every agent as running, the foreman waiting until it is answered", () => {
+    it("lists every agent, the foreman waiting until it is answered and only the Codex one busy", () => {
         const store = createStore("seed");
         const rows = () => answerRpc("agentruntime.list", "seed", {}, store).data as Array<{ name: string; state: string; block_id: string }>;
         const state = (name: string) => rows().find((r) => r.name === name)?.state;
-        expect(rows()).toHaveLength(6);
+        expect(rows()).toHaveLength(9);
+        expect(rows().filter((r) => r.state === "working").map((r) => r.name)).toEqual(["totals-service"]);
         expect([state("foreman"), state("endpoint-tests")]).toEqual(["waiting_on_user", "idle"]);
         const { later } = answer(store, "Stripe");
         expect([state("foreman"), state("endpoint-tests")]).toEqual(["working", "working"]);
@@ -440,13 +446,15 @@ describe("what the open panes are told", () => {
         try {
             installDemoTransport("seed");
             const socket = new WebSocket("ws://demo.example/ws");
-            const frames: Array<{ data: { command?: string; resid?: string; data?: { event?: string } } }> = [];
+            const frames: Array<{ data: { command?: string; resid?: string; data?: { event?: string; scopes?: string[] } } }> = [];
             socket.onmessage = (event) => frames.push(JSON.parse(String(event.data)));
             await vi.advanceTimersByTimeAsync(0);
             expect(frames[0].data.data?.event).toBe("srvinfo");
             socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
             await vi.advanceTimersByTimeAsync(1000);
-            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-foreman", "agentruntime:changed:demo-uid-endpoint-tests"]);
+            // The Codex agent is working meanwhile, in its own pane.
+            const answered = frames.filter((f) => !f.data.data?.scopes?.includes("block:demo-agent-totals-service"));
+            expect(answered.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-foreman", "agentruntime:changed:demo-uid-endpoint-tests"]);
         } finally {
             vi.useRealTimers();
         }
@@ -463,10 +471,11 @@ describe("window tabs", () => {
         const first = workspace(store).activetabid as string;
         const made = call(store, "workspace", "CreateTab", "demo-ws", "", false, false);
         const id = made.data as string;
-        expect(workspace(store).tabids).toEqual([first, id]);
+        const seeded = ["demo-tab", "demo-tab-product", "demo-tab-platform"];
+        expect(workspace(store).tabids).toEqual([...seeded, id]);
         expect(workspace(store).activetabid).toBe(first);
         const tab = store.get(`tab:${id}`) as Record<string, any>;
-        expect(tab.name).toBe("Tab 2");
+        expect(tab.name).toBe("Tab 4");
         expect(store.get(`layout:${tab.layoutstate}`)).toBeDefined();
         expect((made.updates as { otype: string }[]).map((u) => u.otype)).toEqual(["layout", "tab", "workspace"]);
 
@@ -477,13 +486,15 @@ describe("window tabs", () => {
         call(store, "object", "DeleteBlock", pane.data);
         expect((store.get(`tab:${id}`) as Record<string, any>).blockids).toEqual([]);
 
-        expect(call(store, "workspace", "CloseTab", "demo-ws", id).data).toEqual({ newactivetabid: first });
-        expect(workspace(store).tabids).toEqual([first]);
+        expect(call(store, "workspace", "CloseTab", "demo-ws", id).data).toEqual({ newactivetabid: "demo-tab-platform" });
+        expect(workspace(store).tabids).toEqual(seeded);
     });
 
     it("keeps the only tab, and reorders and renames tabs", () => {
         const store = createStore("seed");
         const first = workspace(store).activetabid as string;
+        call(store, "workspace", "CloseTab", "demo-ws", "demo-tab-product");
+        call(store, "workspace", "CloseTab", "demo-ws", "demo-tab-platform");
         expect(call(store, "workspace", "CloseTab", "demo-ws", first).error).toBeTruthy();
         const id = call(store, "workspace", "CreateTab", "demo-ws", "", true, false).data as string;
         call(store, "workspace", "ReorderTab", "demo-ws", id, 0);

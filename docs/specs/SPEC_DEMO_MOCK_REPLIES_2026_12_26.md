@@ -1,6 +1,8 @@
 # Spec: the web demo answers you
 
-Date: 2026-12-26. Status: draft, waiting for approval. Covers `frontend/demo-host/` (the demo at agentmux.ai/demo/).
+**Status:** living — how the web demo answers; it reaches agentmux.ai with the next release and a website pin update.
+
+Date: 2026-12-26. Covers `frontend/demo-host/` (the demo at agentmux.ai/demo/).
 
 ## 1. What changes for a visitor
 
@@ -11,7 +13,7 @@ After this:
 1. **Agents start idle, except one.** The second tab (Codex) is busy, shown by the progress bar on its tab. The first tab is the one in front, with the payment question.
 2. **Type to any agent and it answers**, by doing a run of pretend work in front of you: prose, shell commands with output, file reads, searches, edits with diffs, tests.
 3. **Every answer is different.** The mix of operations, their order, the files, the numbers and the words change each time.
-4. **The voice is open about it:** "this is a demo, but here is me doing some mock operations".
+4. **The voice is open about it:** it says it is a demo and that the work is pretend.
 
 Nothing is run, nothing is sent anywhere, and no model is called. The "DEMO DATA" banner stays.
 
@@ -114,30 +116,39 @@ The visitor's text is never pasted into a command or an output. A few keywords o
 | File | Change |
 |---|---|
 | `transport/grammar.ts` (new) | expander, seeded random, shuffle bag |
-| `transport/mock-work.ts` (new) | scenarios, beats, and `reply(seed, message)` returning transcript lines with delays |
-| `transport/answer.ts` | `agentinput` starts a turn instead of only showing the notice; Stop ends it |
-| `transport/seed.ts` | the five agents and their models; all idle but the second; idle transcripts read as finished turns |
-| `tour.ts`, tests | updated to match |
+| `transport/scenarios.ts` (new) | the 24 pretend jobs |
+| `transport/mock-work.ts` (new) | builds one answer: transcript lines and the wait before each |
+| `transport/turns.ts` (new) | one transcript per agent; accepts, queues, stops and ends turns |
+| `transport/answer.ts` | a message starts a turn; Stop, taking a message back, closing the question and shutdown |
+| `transport/seed.ts` | the three window tabs and their agents; only one busy at load; filed cards |
+| `transport/fake-transport.ts` | lets a turn write to the open socket, and starts the busy agent's job |
 
 The app's own panes are not changed: the demo writes the same transcript lines a real agent does.
 
-## 6. Done when
+## 6. Turns that cross
+
+| Case | What happens |
+|---|---|
+| A second message while an agent works | it waits, shown as queued, and runs next; it can be taken back until then |
+| Stop or Esc | the turn ends where it is; a waiting message runs |
+| Shutdown or stop of the process | the turn ends and nothing waiting is run |
+| A message to the foreman while its question is open | it waits until the question is answered and the work is done, or closed |
+| The question is answered while the tester is mid-answer | that answer ends first |
+| A message sent again, an empty one, or one of AgentMux's own | no second turn |
+| A second view of an agent's pane | shows the same conversation |
+| The board | an answer may file a follow-up card, four at most |
+
+## 7. Done when
 
 - At load only the second tab is busy; no other agent is until the visitor gives it something to do.
 - Typing to each of the nine agents gets an answer that ends and leaves it idle.
 - A test runs 1,000 seeds: every answer is well formed, follows the mix rules and has no unfilled blank.
 - The demo makes no network request while answering, and the existing bundle checks pass.
 
-## 7. Getting it online
+## 8. Getting it online
 
-The demo file is built by an AgentMux release, so this reaches agentmux.ai with the next release after it merges, then a pin update in the website. It can be refined before that on a local demo server.
+The demo file is built by an AgentMux release, so this reaches agentmux.ai with the next release after it merges, then a pin update in the website.
 
-## 8. Choices to confirm
+## 9. Choices made
 
-| | Question | Recommendation |
-|---|---|---|
-| Q1 | Keep the foreman's payment question waiting at the start? | Yes. It is the one thing that asks the visitor to act. |
-| Q2 | Should some answers end by asking the visitor a question? | Yes, about one in eight. |
-| Q3 | Show the "it's a demo" joke in every answer? | In the opener or the closer, never both. |
-| Q4 | Let agents also do a little work by themselves while idle? | No. Idle until asked. |
-| Q5 | Does the busy Codex agent ever finish? | Yes, after about a minute, with its tab bar clearing, so it is not a spinner forever. |
+The payment question waits at the start. About one answer in eight ends with a question back. The demo joke is told once per answer. Idle agents do nothing until asked. The busy agent finishes after about a minute.

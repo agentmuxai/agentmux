@@ -45,6 +45,12 @@ export type DemoStoryState = {
     started?: Record<string, string>;
     /** The agents the visitor shut down, by slug. */
     stopped?: string[];
+    /** The agents whose turn is running now, by slug. */
+    busy?: string[];
+    /** Follow-ups the agents' turns filed on the board, by title. */
+    filed?: string[];
+    /** The visitor closed the payment question without answering it. */
+    dismissed?: boolean;
 };
 
 function row(otype: string, oid: string, extra: Obj): Obj {
@@ -288,7 +294,7 @@ function isoAt(now: number, minutesAgo: number): string {
 }
 
 /** A message from one agent of the crew to another, as the pane shows it. */
-function fromAgent(from: string, to: string, body: string, timestamp: string): Obj {
+export function fromAgent(from: string, to: string, body: string, timestamp: string): Obj {
     const marker = `[JEKT:FROM=${from} TO=${to} TIER=coord DELIVERY=host TRUST=host-verified MSGID=demo-${from}-${to} PRIORITY=normal]`;
     return { type: "user", message: { role: "user", content: `${marker}\n${body}\n[/JEKT]` }, timestamp };
 }
@@ -405,7 +411,7 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
     "totals-service": {
         from: "delivery-lead",
         told: "Add GET /cart/total with tax.",
-        says: "The endpoint's pull request is up for review.",
+        says: "On it.",
     },
     "product-lead": {
         from: "foreman",
@@ -427,11 +433,6 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
         told: "Cut the test run time.",
         says: "The test run is down from 9 minutes to 4: the cart tests now run in parallel.",
     },
-    "readme-writer": {
-        from: "delivery-lead",
-        told: "Add GET /cart/total to the README.",
-        says: "I'll finish the README once the endpoint merges.",
-    },
 };
 
 /** The transcript of a pane other than the foreman's. */
@@ -447,8 +448,15 @@ export function seedNeutralAgentLines(now = Date.now(), blockId = "", story?: De
 /** The foreman waits on the person and the tester on that answer; both work after it and rest when it is done. */
 function storyState(agent: (typeof AGENTS)[number], story?: DemoStoryState): string {
     if (agent.slug !== "foreman" && agent.slug !== "endpoint-tests") return agent.state;
-    if (!story?.paymentProvider) return agent.slug === "foreman" ? "waiting_on_user" : "idle";
+    if (!story?.paymentProvider) return agent.slug === "foreman" && !story?.dismissed ? "waiting_on_user" : "idle";
     return (story.phase ?? 0) >= STORY_DONE ? "idle" : "working";
+}
+
+/** What an agent is doing now. One seeded as working is so only while its turn runs. */
+function liveState(agent: (typeof AGENTS)[number], story?: DemoStoryState): string {
+    if (story?.stopped?.includes(agent.slug)) return "stopped";
+    if (story?.busy?.includes(agent.slug)) return "working";
+    return story?.busy && agent.state === "working" ? "idle" : storyState(agent, story);
 }
 
 /** Every agent's live row: what the status bar counts and what "Open agent" looks the pane up in. */
@@ -456,7 +464,7 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
     return AGENTS.map((agent) => {
         return {
             agent_id: `demo-uid-${agent.slug}`,
-            state: story?.stopped?.includes(agent.slug) ? "stopped" : storyState(agent, story),
+            state: liveState(agent, story),
             block_id: agent.blockId,
             desired: "running",
             name: agent.name,
@@ -734,6 +742,11 @@ function seedTaskListDone(now: number, agentOf: (slug: string) => Obj): Obj[] {
     ];
 }
 
+/** The follow-ups the agents' turns filed, waiting for anyone. */
+function filedTasks(now: number, agentOf: (slug: string) => Obj, story?: DemoStoryState): Obj[] {
+    return (story?.filed ?? []).map((title, at) => kanbanTask(now, agentOf, `demo-task-filed-${at + 1}`, 9 + at, `Build: ${title}`, "build", "open", null, null));
+}
+
 function applyStoryToTasks(tasks: Obj[], agentOf: (slug: string) => Obj, story?: DemoStoryState): void {
     if (story?.movedCard) {
         const moved = tasks.find((t) => t.id === "demo-task-2");
@@ -847,13 +860,14 @@ export function seedTaskDetail(id: string, now = Date.now(), story?: DemoStorySt
 }
 
 export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
-    const agents = agentsOf("web").map((a) => kanbanAgent(a.slug, a.state));
+    const agents = agentsOf("web").map((a) => kanbanAgent(a.slug, liveState(a, story) === "working" ? "working" : "idle"));
     const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
     const tasks = [
         ...seedTaskListEarly(now, agentOf),
         ...seedTaskListWaiting(now, agentOf),
         ...seedTaskListReview(now, agentOf),
         ...seedTaskListDone(now, agentOf),
+        ...filedTasks(now, agentOf, story),
     ];
     applyStoryToTasks(tasks, agentOf, story);
     const boardInfo = {

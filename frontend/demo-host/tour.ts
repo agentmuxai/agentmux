@@ -3,6 +3,7 @@
 
 import { commandRegistry } from "@/app/store/command-registry";
 import type { DemoLog } from "./transport/log";
+import { DEMO } from "./transport/seed";
 
 const STEPS: { phase: string; label: string; command?: string }[] = [
     { phase: "agent", label: "Agent", command: "open:agent" },
@@ -87,6 +88,12 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
     const interactions = { questionOptions: [] as string[], answered: false, cardMoved: false, error: null as string | null };
     try {
         if (log.marker() === "booted") {
+            // Each window tab once, the story's last: a tab never opened keeps its panes waiting to draw.
+            log.setPhase("tabs");
+            for (const tab of [DEMO.productTab, DEMO.platformTab, DEMO.tab]) {
+                views.push({ phase: "tabs", label: tab, opened: clickTab(tab), calls: 0 });
+                await quiet(log, 800, 4000);
+            }
             for (const step of STEPS) {
                 log.setPhase(step.phase);
                 const before = log.calls.length;
@@ -147,6 +154,12 @@ function runCommand(id: string): boolean {
     const known = commandRegistry.get(id) != null;
     window.dispatchEvent(new CustomEvent("agentmux-run-command", { detail: { id } }));
     return known;
+}
+
+function clickTab(id: string): boolean {
+    const tab = document.querySelector<HTMLElement>(`.tab[data-tab-id="${id}"]`);
+    tab?.click();
+    return tab !== null;
 }
 
 function clickWidget(label: string): boolean {

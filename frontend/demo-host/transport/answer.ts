@@ -25,6 +25,8 @@ import {
 } from "./seed";
 import { attachShell, runsShell, terminalEvent, type ShellState, typeInto } from "./shell";
 import { addToTab, answerTabs, tabFor } from "./tabs";
+import { createDealer, type Dealer } from "./mock-work";
+import * as turns from "./turns";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
 
@@ -47,6 +49,12 @@ export function createStore(mode: "empty" | "seed"): {
     saved: Record<string, string>;
     shells: Record<string, ShellState>;
     story: DemoStoryState;
+    list: () => Obj[];
+    /** Each agent's transcript and turn, by slug, and the way their events reach the page. */
+    logs: Record<string, string[]>;
+    turns: Record<string, turns.TurnState>;
+    dealer: Dealer;
+    io: turns.TurnIo;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
@@ -67,7 +75,21 @@ export function createStore(mode: "empty" | "seed"): {
         /** Files saved in the editor, by path, and each terminal pane's pretend shell: both live in the page. */
         saved: {} as Record<string, string>,
         shells: {} as Record<string, ShellState>,
-        story: { paymentProvider: null, movedCard: false, phase: 0, moves: {}, started: {} },
+        story: {
+            paymentProvider: null,
+            movedCard: false,
+            phase: 0,
+            moves: {},
+            started: {},
+            busy: AGENTS.filter((agent) => agent.state === "working").map((agent) => agent.slug),
+            filed: [],
+        },
+        list: () => [...copy.values()],
+        logs: {},
+        turns: {},
+        dealer: createDealer(Date.now()),
+        // The socket sets `emit`; until it does there is nobody to tell.
+        io: { emit: () => {}, after: (ms, run) => void setTimeout(run, ms) },
     };
 }
 
@@ -86,7 +108,7 @@ export function answerService(call: ServiceCall, store: DemoStore, mode: "empty"
     if (service === "window" && method === "GetWindow") return answerRow(store, `window:${String(args[0] ?? DEMO.window)}`);
     if (service === "window" && method === "CreateWindow") return answerRow(store, `window:${DEMO.window}`);
     if (service === "workspace" && method === "GetWorkspace") return answerRow(store, `workspace:${String(args[0] ?? DEMO.workspace)}`);
-    if (service === "block" && method === "GetControllerStatus") return answerController(String(args[0] ?? ""), mode);
+    if (service === "block" && method === "GetControllerStatus") return answerController(String(args[0] ?? ""), mode, store);
     if (method === "GetObjects" || method === "GetAllConnStatus") return { body: { data: [] }, answer: "empty" };
     if (commandLooksLikeRead(method)) return { body: { data: emptyRead(method) }, answer: "empty" };
     return { body: { data: null }, answer: "empty" };
@@ -132,12 +154,13 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
     };
 }
 
-function answerController(blockId: string, mode: "empty" | "seed"): ServiceAnswer {
+function answerController(blockId: string, mode: "empty" | "seed", store: DemoStore): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
     const agent = AGENTS.find((row) => row.blockId === blockId);
     if (!agent) return { body: { data: null }, answer: "empty" };
+    const turnActive = Boolean(store.story.busy?.includes(agent.slug));
     return {
-        body: { data: { is_agent_pane: true, turn_active: agent.state === "working", shellprocstatus: "running" } },
+        body: { data: { is_agent_pane: true, turn_active: turnActive, shellprocstatus: "running" } },
         answer: "seed",
         target: `block:${blockId}`,
     };
@@ -251,8 +274,12 @@ export function answerRpc(
         return { data: null, answer: "copy" };
     }
     if (command === "agentinput" && data && typeof data === "object") {
-        return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
+        const took = store ? turns.input(store, data as turns.Input) : { handled: false };
+        if (!took.handled) return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
+        return { data: null, answer: "copy", ...(took.notice ? { notice: took.notice } : {}) };
     }
+    const turn = store && data && typeof data === "object" ? answerTurn(command, data as Obj, store) : null;
+    if (turn) return turn;
     if (command === "agentanswer" && store && data && typeof data === "object") {
         const answers = (data as { answers?: Record<string, unknown> }).answers ?? {};
         const selected = Object.values(answers)[0];
@@ -286,6 +313,45 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+/** Stop, taking a waiting message back, and closing the question without an answer. */
+function answerTurn(command: string, data: Obj, store: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    const block = String(data.blockid ?? "");
+    if (command === "controllerinput" && data.signame === "SIGINT") {
+        turns.interrupt(store, block);
+        return { data: null, answer: "copy" };
+    }
+    if (command === "agentstop") {
+        turns.halt(store, block);
+        return { data: null, answer: "copy" };
+    }
+    if (command === "agentwithdraw") {
+        return { data: { withdrawn: turns.withdraw(store, block, String(data.message_id ?? "")) }, answer: "copy" };
+    }
+    if (command === "agentcancel") {
+        dismissQuestion(store);
+        return { data: null, answer: "copy" };
+    }
+    // The pane's own shutdown is answered by agents.ts; its turn ends first.
+    if (command === "agentshutdown") turns.halt(store, block);
+    return null;
+}
+
+function dismissQuestion(store: DemoStore): void {
+    if (store.story.paymentProvider !== null || store.story.dismissed) return;
+    store.story.dismissed = true;
+    const foreman = AGENTS.find((a) => a.blockId === DEMO.agentBlock)!;
+    const lines = [
+        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "error", duration: 0.1, result: "Cancelled" },
+        { type: "text", content: "No answer, so I'll leave the payment stub for now." },
+        { type: "result", subtype: "success" },
+    ];
+    const events = [...turns.append(store, foreman, lines.map((line) => JSON.stringify(line))), boardChanged(), ...runtimeChanged(store.story)];
+    store.io.after(0, () => {
+        for (const event of events) store.io.emit(event);
+        turns.drain(store, foreman);
+    });
 }
 
 type KanbanAct = { action?: string; id?: string; agent?: string; text?: string; rank?: number };
@@ -350,31 +416,21 @@ function runtimeChanged(story: DemoStoryState): Obj[] {
 }
 
 /**
- * The transcript append an open agent pane needs to show the lines added since `from`: the pane reads its
- * history once, so without a live event the agent's reply would only show after a reload.
+ * The lines the story has added to a pane's agent since phase `from`: written to its transcript, and sent to the open
+ * pane, which reads its history only once.
  */
-function appended(story: DemoStoryState, from: number, block: string): Obj {
+function appended(store: DemoStore, from: number, block: string): Obj[] {
+    const story = store.story;
+    const agent = turns.agentFor(store, block)!;
     const now = Date.now();
     const read = (at: DemoStoryState) => (block === DEMO.agentBlock ? seedAgentLines(now, at) : seedNeutralAgentLines(now, block, at));
     const before = read({ ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
-    const lines = read(story);
-    const text = lines.slice(before).map((line) => `${line}\n`).join("");
-    return {
-        event: "blockfile",
-        scopes: [`block:${block}`],
-        data: {
-            zoneid: block,
-            filename: "output",
-            fileop: "append",
-            data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
-            pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
-        },
-    };
+    return turns.append(store, agent, read(story).slice(before));
 }
 
 /** The panes the story writes in after the answer: the foreman's, and the tester's who does the work. */
-function told(story: DemoStoryState, from: number): Obj[] {
-    return [DEMO.agentBlock, "demo-agent-endpoint-tests"].map((block) => appended(story, from, block));
+function told(store: DemoStore, from: number): Obj[] {
+    return [DEMO.agentBlock, "demo-agent-endpoint-tests"].flatMap((block) => appended(store, from, block));
 }
 
 /** When each later step of the story happens after the answer, in milliseconds. */
@@ -383,20 +439,33 @@ const STORY_STEPS = [2500, 5500, 8000];
 /** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
 function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; delay?: number; later?: LaterEvents[] } {
     const first = store.story.paymentProvider === null;
+    if (!first) {
+        store.story.paymentProvider = provider;
+        return {};
+    }
+    // Their transcripts are read before the answer lands, and a turn the tester is in ends before the story writes.
+    for (const block of [DEMO.agentBlock, "demo-agent-endpoint-tests"]) turns.transcript(store, turns.agentFor(store, block)!);
+    turns.cut(store, turns.agentFor(store, "demo-agent-endpoint-tests")!);
     store.story.paymentProvider = provider;
-    if (!first) return {};
+    store.story.dismissed = false;
     store.story.phase = 1;
     const later = STORY_STEPS.map((after, i) => ({
         after,
         make: () => {
             const from = store.story.phase ?? 1;
             store.story.phase = i + 2;
-            const events = told(store.story, from);
-            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), ...runtimeChanged(store.story));
+            const events = told(store, from);
+            if (store.story.phase >= STORY_DONE) {
+                events.push(boardChanged(), ...runtimeChanged(store.story));
+                // Whatever waited behind the story runs once these events are out.
+                store.io.after(0, () => {
+                    for (const block of [DEMO.agentBlock, "demo-agent-endpoint-tests"]) turns.drain(store, turns.agentFor(store, block)!);
+                });
+            }
             return events;
         },
     }));
-    const events = [...told(store.story, 0), boardChanged(), ...runtimeChanged(store.story)];
+    const events = [...told(store, 0), boardChanged(), ...runtimeChanged(store.story)];
     return { events, delay: REPLY_DELAY_MS, later };
 }
 
@@ -639,8 +708,12 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     }
     if (command === "blockfile:line_count" || command === "blockfile:read_range") {
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
-        const lines =
-            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now(), blockId, store?.story);
+        const agent = store ? turns.agentFor(store, blockId) : undefined;
+        const lines = agent
+            ? turns.transcript(store!, agent)
+            : blockId === DEMO.agentBlock
+              ? seedAgentLines(Date.now(), store?.story)
+              : seedNeutralAgentLines(Date.now(), blockId, store?.story);
         if (command === "blockfile:line_count") {
             return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
         }
