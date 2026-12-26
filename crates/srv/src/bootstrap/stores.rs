@@ -164,11 +164,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     let (work_store, cron_store, jobs_are_the_hosts) = open_work_store(&identity_store, shared_store.clone(), &db_dir);
     backend::work_store_handle::attach(work_store.clone());
     // Uses of learned skills are counted beside the skills themselves.
-    backend::learned_skills::usage::attach_stores(backend::learned_skills::usage::Stores {
-        agents: mstore.clone(),
-        catalog: identity_store.clone(),
-        bundles: id_store.clone(),
-    });
+    backend::learned_skills::usage::attach_stores(&mstore, &identity_store, &id_store);
     // Which folders a container agent can write is read from the panes here: named before anything asks.
     backend::fs_ops::container_folders::install(&mstore);
     // #3603: memory resolution finds the account an agent is linked to (the

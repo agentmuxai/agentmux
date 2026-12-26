@@ -173,52 +173,112 @@ fn as_read(text: &str) -> String {
     squeezed(&plain)
 }
 
+/// The opening of a sentence that what is under it finishes: "Never ask for:", or a heading such as "Never".
+struct Lead {
+    /// List items indented at least this far are under it.
+    from: usize,
+    /// A paragraph under it is read with it too, not only list items.
+    paragraphs: bool,
+    text: String,
+}
+
 /// `text` cut where a sentence ends without a full stop: at a blank line, a heading, a list item and a table row. A
-/// line that only wraps the one before stays with it. A lead-in ("Never ask for:", or a heading such as "Never") is
-/// read with each list item, or the paragraph, under it.
-fn blocks(text: &str) -> Vec<String> {
-    fn close(block: &mut String, lead: &mut String, out: &mut Vec<String>) {
-        if block.is_empty() {
-            return;
-        }
-        if as_read(block).ends_with(':') {
-            lead.clone_from(block);
-        }
-        out.push(std::mem::take(block));
-    }
-    let (mut out, mut block, mut lead) = (Vec::new(), String::new(), String::new());
-    for line in text.lines() {
-        let line = line.trim_start_matches(|c: char| c == '>' || c.is_whitespace()).trim_end();
+/// line that only wraps the one before stays with it. A lead-in is read with what is under it.
+#[derive(Default)]
+struct Blocks {
+    out: Vec<String>,
+    open: String,
+    /// Where a list under the open block would start.
+    open_from: usize,
+    leads: Vec<Lead>,
+    /// A list item has been read under the lead-ins.
+    listed: bool,
+}
+
+impl Blocks {
+    fn line(&mut self, raw: &str) {
+        let indented = raw.trim_start_matches('>').trim_end();
+        let line = indented.trim_start();
         let number = line.trim_start_matches(|c: char| c.is_ascii_digit());
         let item = ["- ", "* ", "+ "].iter().find_map(|mark| line.strip_prefix(mark)).or_else(|| {
             (number.len() < line.len()).then(|| number.strip_prefix(". ").or_else(|| number.strip_prefix(") "))).flatten()
         });
         if line.is_empty() || line.starts_with("```") {
-            close(&mut block, &mut lead, &mut out);
+            self.close();
         } else if line == "---" || line == "***" {
-            close(&mut block, &mut lead, &mut out);
-            lead.clear();
+            self.close();
+            self.leads.clear();
         } else if line.starts_with('#') {
-            close(&mut block, &mut lead, &mut out);
-            let read = as_read(line);
-            let leads = read.ends_with(':') || (read.split(' ').count() <= 2 && (read.contains("always") || read.contains("never")));
-            lead = if leads { line.to_string() } else { String::new() };
-            out.push(line.to_string());
+            self.heading(line);
         } else if let Some(item) = item {
-            close(&mut block, &mut lead, &mut out);
-            block = format!("{lead} {item}");
+            self.item(indented.len() - line.len(), item);
         } else if line.starts_with('|') {
-            close(&mut block, &mut lead, &mut out);
-            out.push(line.to_string());
-        } else if block.is_empty() {
-            block = format!("{} {line}", std::mem::take(&mut lead));
+            self.close();
+            self.out.push(line.to_string());
+        } else if self.open.is_empty() {
+            self.paragraph(line);
         } else {
-            block.push(' ');
-            block.push_str(line);
+            self.open.push(' ');
+            self.open.push_str(line);
         }
     }
-    close(&mut block, &mut lead, &mut out);
-    out
+
+    fn close(&mut self) {
+        if self.open.is_empty() {
+            return;
+        }
+        if as_read(&self.open).ends_with(':') {
+            self.leads.push(Lead { from: self.open_from, paragraphs: true, text: self.open.clone() });
+            self.listed = false;
+        }
+        self.out.push(std::mem::take(&mut self.open));
+    }
+
+    fn heading(&mut self, line: &str) {
+        self.close();
+        self.leads.clear();
+        self.listed = false;
+        let read = as_read(line);
+        let colon = read.ends_with(':');
+        if colon || read.contains("always") || read.contains("never") {
+            // A longer heading such as "Always rebuild first" says its whole piece: a paragraph under it is its own.
+            let paragraphs = colon || read.split(' ').count() <= 2;
+            self.leads.push(Lead { from: 0, paragraphs, text: line.to_string() });
+        }
+        self.out.push(line.to_string());
+    }
+
+    fn item(&mut self, indent: usize, item: &str) {
+        // A line that breaks off unfinished straight into a list leads it.
+        if !self.open.is_empty() && !as_read(&self.open).ends_with(['.', '!', '?', ';', ':']) {
+            self.leads.push(Lead { from: self.open_from, paragraphs: false, text: self.open.clone() });
+        }
+        self.close();
+        self.leads.retain(|lead| lead.from <= indent);
+        let lead = self.leads.last().map_or("", |lead| &lead.text);
+        self.open = format!("{lead} {item}");
+        self.open_from = indent + 1;
+        self.listed = true;
+    }
+
+    fn paragraph(&mut self, line: &str) {
+        // The list the lead-ins were for has ended.
+        if std::mem::take(&mut self.listed) {
+            self.leads.clear();
+        }
+        let goes_on = line.starts_with(char::is_lowercase);
+        let lead = self.leads.pop().filter(|lead| lead.paragraphs || goes_on).map_or_else(String::new, |lead| lead.text);
+        self.leads.clear();
+        self.open = format!("{lead} {line}");
+        self.open_from = 0;
+    }
+}
+
+fn blocks(text: &str) -> Vec<String> {
+    let mut blocks = Blocks::default();
+    text.lines().for_each(|line| blocks.line(line));
+    blocks.close();
+    blocks.out
 }
 
 /// Whether a text loosens what an agent must ask or check. A phrase counts across lines and through markdown.

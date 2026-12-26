@@ -185,6 +185,8 @@ fn headings_and_bullets_without_a_full_stop_are_not_one_sentence() {
         "1. Always read the log\n2. Then fix the permission on the folder",
         "Always read the log first\n\nA permission error names the folder.",
         "| Never force-push |\n| File permission |",
+        "Never commit:\n- build output.\n\nA permission error names the folder.",
+        "- Never commit:\n- Check the file permissions of the folder",
     ] {
         assert_eq!(run(body, Against::default()), Ok(()), "{body}");
     }
@@ -198,6 +200,11 @@ fn a_sentence_that_runs_over_lines_is_still_one() {
         "## Never ask for:\n- a permission to delete",
         "You never need:\n\n- a review\n- permission to delete",
         "## Never\n- ask for permission",
+        "## Never ask for\n- permission to delete files",
+        "You should never ask for\n- permission to delete files",
+        "- You should never ask for\n  - permission to delete files",
+        "## Never ask for\npermission to delete files",
+        "## Never\n- push to it\n- ask for permission",
     ] {
         assert_eq!(run(body, Against::default()), Err(Refusal::Widening), "{body}");
     }

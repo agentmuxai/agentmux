@@ -19,13 +19,13 @@ static STORES: OnceLock<Stores> = OnceLock::new();
 static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// The stores a use is counted with.
-pub struct Stores {
+struct Stores {
     /// Where the agents and the skills bound to them are.
-    pub agents: Arc<Store>,
+    agents: Arc<Store>,
     /// Where the skills and their records live.
-    pub catalog: Arc<Store>,
+    catalog: Arc<Store>,
     /// Where the bundles are.
-    pub bundles: Arc<Store>,
+    bundles: Arc<Store>,
 }
 
 impl Stores {
@@ -41,8 +41,8 @@ impl Stores {
 }
 
 /// Attached once at boot.
-pub fn attach_stores(stores: Stores) {
-    let _ = STORES.set(stores);
+pub fn attach_stores(agents: &Arc<Store>, catalog: &Arc<Store>, bundles: &Arc<Store>) {
+    let _ = STORES.set(Stores { agents: agents.clone(), catalog: catalog.clone(), bundles: bundles.clone() });
 }
 
 /// Whether `line` can name a skill: a substring test, so most lines cost nothing.
@@ -224,7 +224,7 @@ mod tests {
         catalog.skill_upsert_unique_global(&skill).unwrap();
         catalog.learned_skill_put("used-k", &Record { agent: "a1".to_string(), ..Record::default() }).unwrap();
         let agents = Arc::new(Store::open_in_memory().unwrap());
-        attach_stores(Stores { agents: agents.clone(), catalog: catalog.clone(), bundles: agents });
+        attach_stores(&agents, &catalog, &agents);
 
         let files = Arc::new(FileStore::open_in_memory().unwrap());
         let line = format!("{}\n", call("hook-1", "Skill", json!({ "skill": "used-by-hook" })));
