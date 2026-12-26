@@ -31,6 +31,7 @@ pub mod facts;
 mod key_lookup;
 pub mod lan_instances;
 pub mod one_per_instance;
+mod self_check;
 mod probe_version;
 pub mod reach;
 mod recent_peers;
@@ -40,6 +41,7 @@ pub mod uid_refetch;
 pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
 pub use one_per_instance::{one_per_instance, peer_base_url};
+use self_check::is_self_resolution;
 pub(crate) use udp_peers::DESKTOP_DISCOVERY_PORT;
 
 const SERVICE_TYPE: &str = "_agentmux._tcp.local.";
@@ -346,29 +348,6 @@ fn query_peers_concurrently<'a>(
         });
     }
     futures
-}
-
-/// Pure predicate behind `LanDiscovery::resolves_to_this_instance`, split out
-/// so it can be tested without standing up an mDNS `ServiceDaemon`.
-///
-/// `any` rather than `all` on the address match: a resolution for our own
-/// service can legitimately carry an address that interface enumeration missed
-/// (they race), and requiring every address to be ours would let that one
-/// stray entry resurrect the phantom. `any` cannot produce a false positive —
-/// combined with the port equality, a genuine remote peer would have to be
-/// listening on our port *at one of our own interface addresses*, which it
-/// cannot be. Another AgentMux instance on this same host does share our
-/// addresses, but never our port.
-fn is_self_resolution(
-    resolved_port: u16,
-    resolved_addrs: &[IpAddr],
-    own_port: u16,
-    own_addrs: &std::collections::HashSet<IpAddr>,
-) -> bool {
-    if resolved_port != own_port || own_addrs.is_empty() {
-        return false;
-    }
-    resolved_addrs.iter().any(|a| own_addrs.contains(a))
 }
 
 pub struct LanDiscovery {
@@ -1057,8 +1036,8 @@ impl LanDiscovery {
     ///
     /// Both conditions are required. The port alone is far too weak (two hosts
     /// can land on the same ephemeral port), and an address alone is too weak
-    /// while several AgentMux instances share a machine — but no remote peer
-    /// can be listening on OUR port at an address that is OURS.
+    /// while several AgentMux instances share a machine, or computers share an
+    /// address. And a service under another computer's name is never us (`self_check`).
     fn resolves_to_this_instance(&self, info: &ServiceInfo) -> bool {
         // Port first, and BEFORE touching the address set. A resolution on a
         // different port cannot be us, and that is the overwhelmingly common
@@ -1066,7 +1045,7 @@ impl LanDiscovery {
         // lookup. Passing the set as an argument would defeat this — arguments
         // are evaluated eagerly, so the cheap check inside `is_self_resolution`
         // would come too late [reagent #3025 P2].
-        if info.get_port() != self.port {
+        if info.get_port() != self.port || self_check::names_another_computer(info.get_fullname(), &self.service_fullname) {
             return false;
         }
         let addrs: Vec<IpAddr> = info.get_addresses().iter().copied().collect();
@@ -1205,7 +1184,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = one_per_instance::keep_better_address(&entry.address, address.clone());
+                entry.address = reach::next_address(&fullname_for_log, &entry.address, address.clone());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
@@ -2490,6 +2469,18 @@ mod handle_event_tests {
     }
 
     #[test]
+    fn a_peer_on_our_port_at_an_address_we_also_have_is_discovered() {
+        // Computers can have an address in common, and announce it with their
+        // others: the name it registered under says it is another one.
+        let discovery = test_discovery("this-mac", 29703);
+        let peer = test_service_info_at("other-mac", 29703, &own_addr(), &[("instance_id", "peer"), ("hostname", "other-mac")]);
+
+        discovery.handle_event(ServiceEvent::ServiceResolved(peer));
+
+        assert_eq!(discovery.get_instances().len(), 1, "another computer on the same port is not this one");
+    }
+
+    #[test]
     fn instance_label_is_free_of_dots_and_unique_per_instance() {
         // Dots made the label malformed (mdns-sd split it and appended its
         // conflict suffix mid-string, observed as
@@ -2853,89 +2844,6 @@ mod lookup_rate_limiter_tests;
 #[cfg(test)]
 #[path = "discovery_peer_fanout_tests.rs"]
 mod peer_fanout_tests;
-
-/// `is_self_resolution` — the guard that stops this instance inserting itself
-/// as a LAN peer.
-///
-/// The scenario these encode was measured on 2026-09-06, not imagined: four
-/// `LAN peer discovered` events, all `peer_id=""`, all on this instance's own
-/// port 55019, at 198.51.100.210 / 203.0.113.1 / fe80::5c1e:c2bb:b5bc:9655 —
-/// every one an address of this host. The pre-existing fullname-based self-skip
-/// did not catch them.
-#[cfg(test)]
-mod self_resolution_tests {
-    use super::is_self_resolution;
-    use std::collections::HashSet;
-    use std::net::IpAddr;
-
-    fn own() -> HashSet<IpAddr> {
-        ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
-            .iter()
-            .map(|s| s.parse().unwrap())
-            .collect()
-    }
-
-    fn ip(s: &str) -> IpAddr {
-        s.parse().unwrap()
-    }
-
-    /// The exact observed case, one per address the log showed.
-    #[test]
-    fn our_own_addresses_on_our_own_port_are_self() {
-        for addr in ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655"] {
-            assert!(
-                is_self_resolution(55019, &[ip(addr)], 55019, &own()),
-                "{addr}:55019 is this host on this instance's port — must be skipped"
-            );
-        }
-    }
-
-    /// A real peer: different machine, so its addresses are not ours. Sharing
-    /// our ephemeral port by coincidence must NOT be enough to discard it —
-    /// that would silently drop a genuine peer, which is far worse than the
-    /// phantom this guard exists to remove.
-    #[test]
-    fn a_remote_peer_on_a_coincidentally_equal_port_is_not_self() {
-        assert!(!is_self_resolution(55019, &[ip("198.51.100.77")], 55019, &own()));
-    }
-
-    /// Another AgentMux instance on THIS host does share our addresses — it is
-    /// the port that distinguishes it. Two instances never hold the same port.
-    #[test]
-    fn a_sibling_instance_on_this_host_is_not_self() {
-        assert!(
-            !is_self_resolution(51095, &[ip("198.51.100.210")], 55019, &own()),
-            "same host, different port — a real sibling instance, not us"
-        );
-    }
-
-    /// `any`, not `all`: interface enumeration and mDNS resolution race, so a
-    /// resolution of our own service can carry one address we didn't enumerate.
-    /// Requiring every address to match would let that stray entry resurrect
-    /// the phantom.
-    #[test]
-    fn one_matching_address_is_enough_even_beside_an_unknown_one() {
-        assert!(is_self_resolution(
-            55019,
-            &[ip("192.0.2.99"), ip("203.0.113.1")],
-            55019,
-            &own()
-        ));
-    }
-
-    /// Enumeration failing means "we cannot prove any address is ours". Degrade
-    /// to the old behaviour (a phantom peer) rather than to something worse —
-    /// an empty set must never make everything look like self.
-    #[test]
-    fn an_empty_own_set_never_claims_self() {
-        assert!(!is_self_resolution(55019, &[ip("198.51.100.210")], 55019, &HashSet::new()));
-    }
-
-    #[test]
-    fn a_resolution_with_no_addresses_is_not_self() {
-        assert!(!is_self_resolution(55019, &[], 55019, &own()));
-    }
-}
 
 /// `agent_names_refresh_loop`'s peer-response handling — real HTTP round
 /// trips against a raw fake server, same style as

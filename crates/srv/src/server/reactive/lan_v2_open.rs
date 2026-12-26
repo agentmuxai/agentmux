@@ -146,6 +146,10 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
             if delivery.reply == "none" {
                 req.reply = Some("none".to_string());
             }
+            // The envelope's signed expiry is a deadline here as the relay's is: a message held for later is dropped, not delivered after it.
+            if let Some(at) = delivery.expires.map(|secs| secs.saturating_mul(1000)) {
+                req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |sent| sent.min(at)));
+            }
             req.v2 = Some(delivery);
             super::lan_v2_copy::answer_copy(req) // a copy of a message already taken is answered, not delivered again
         }
