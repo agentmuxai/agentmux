@@ -4461,6 +4461,7 @@
     "filesModel.copiedItems.other": "Copied {{count}} items: paste to copy them",
     "filesModel.nothingToPaste": "Nothing to paste",
     "filesModel.hostChanged": "The pane changed host before the move began, so nothing was moved.",
+    "filesModel.attributesNotKept": "Tags and other extended attributes aren't kept over SSH.",
     "filesModel.cantUndoMove": "Can't undo that move: the items aren't where it left them.",
     "filesModel.tooManyOpen": "Only {{max}} folders can stay open in place: close one first.",
     "vaultKinds.owner": "Whose",

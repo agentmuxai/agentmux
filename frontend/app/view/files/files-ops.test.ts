@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
     reconnect: [] as (() => void)[],
     running: vi.fn(async (_c: unknown, _req: { op_ids: string[] }) => ({ running: [] as string[] })),
     next: 0,
+    emit: (_data: unknown) => {},
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -18,7 +19,12 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (_event: unknown, fn: (data: unknown) => void) => {
+        h.emit = fn;
+        return () => {};
+    },
+}));
 vi.mock("@/app/store/domain-store", () => ({
     onReconnectRefresh: (fn: () => void) => {
         h.reconnect.push(fn);
@@ -122,5 +128,38 @@ describe("a file job's status line", () => {
         } finally {
             bindAppLocaleSetting(() => undefined);
         }
+    });
+});
+
+describe("what a finished job over SSH says is not kept", () => {
+    const note = "Tags and other extended attributes aren't kept over SSH.";
+    /** Starts a job between `where`, has srv end it as `end`, and answers what the status line says. */
+    const said = async (kind: "copy" | "move", where: { sourceConnection?: string; connection?: string }, end: Partial<OpView> = {}) => {
+        const ops = new FilesOps("block-3");
+        const finished: OpView[] = [];
+        ops.onFinished = (op) => finished.push(op);
+        const op_id = await ops.start(kind, ["/a/notes.md"], "/b", where);
+        h.emit({ op_id, kind, state: "done", done_items: 1, total_items: 1, done_bytes: 1, total_bytes: 1, ...end });
+        ops.dispose();
+        return opFinishedText(finished[0]).text;
+    };
+
+    it("says so for a copy or a move between two machines, and a copy on one host", async () => {
+        expect(await said("copy", { connection: "me@box" })).toBe(`Copied notes.md. ${note}`);
+        expect(await said("move", { sourceConnection: "me@box" })).toBe(`Moved notes.md. ${note}`);
+        expect(await said("copy", { sourceConnection: "me@box", connection: "me@box" })).toBe(`Copied notes.md. ${note}`);
+        expect(await said("move", { sourceConnection: "me@box", connection: "me@other" })).toBe(`Moved notes.md. ${note}`);
+    });
+
+    it("says nothing for a job on this computer, or a move on one host, which is a rename there", async () => {
+        expect(await said("copy", {})).toBe("Copied notes.md");
+        expect(await said("move", { sourceConnection: "me@box", connection: "me@box" })).toBe("Moved notes.md");
+    });
+
+    it("says it with the failures when something did land, and not when nothing did", async () => {
+        const failures = [{ path: "/a/x", ok: false, error: "no" }];
+        expect(await said("copy", { connection: "me@box" }, { done_items: 2, total_items: 2, failures })).toBe(`Copied 1 of 2; x: no. ${note}`);
+        expect(await said("copy", { connection: "me@box" }, { failures })).toBe("Copied 0 of 1; x: no");
+        expect(await said("copy", { connection: "me@box" }, { state: "failed", error: "gone" })).toBe("Couldn't copy: gone");
     });
 });
