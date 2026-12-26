@@ -36,10 +36,12 @@ pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
 fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
     let (asked, last) = repair::status(db);
     // The record is written before the rebuilt store is moved in. While the repair is still asked for, that may have failed.
-    if asked.is_some() {
+    // While conversations are still to be put back, it is the start that does it which tells.
+    let owes = last.as_ref().is_some_and(|l| l.error.is_none() && l.restore_pending);
+    if asked.is_some() || owes {
         return Vec::new();
     }
-    let repaired = last.filter(|l| l.error.is_none() && !l.restore_pending);
+    let repaired = last.filter(|l| l.error.is_none());
     let sound = matches!(ran, Some(Outcome::NotNeeded)).then(|| Last { at_ms: now_ms, ..Default::default() });
     repaired.into_iter().chain(sound).collect()
 }

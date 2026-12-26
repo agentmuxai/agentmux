@@ -396,16 +396,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
         Ok(None) => {
             cancel(db).ok();
             tracing::info!("history repair: the store passed its check; nothing to rebuild");
-            // Zones that found damage the check can't see (a frame that doesn't decode) are put back like
-            // the zones of a rebuild; so is an earlier repair cut off after its swap.
-            if !marker.zones.is_empty() {
-                // The record of a repair that ended is not this start's.
-                let mut last = read_json::<Last>(&paths.last).filter(|l| l.restore_pending && l.error.is_none()).unwrap_or_default();
-                last.at_ms = now_ms;
-                last.damaged_zones.extend(marker.zones.iter().filter(|z| !last.damaged_zones.contains(z)).cloned().collect::<Vec<_>>());
-                last.restore_pending = true;
-                write_json(&paths.last, &last).ok();
-            }
+            record_sound(&paths, &marker.zones, now_ms);
             if let Some(last) = finish_restore(&paths, &restore) {
                 return Outcome::Done(Box::new(last));
             }
@@ -426,6 +417,25 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
             }
             Outcome::Failed(e)
         }
+    }
+}
+
+/// The record of a start whose store passed its check. Zones that found damage the check can't see (a frame that doesn't
+/// decode) are put back like the zones of a rebuild; so is an earlier repair cut off after its swap, whose record is finished
+/// here. The record of a repair that ended is not this start's.
+fn record_sound(paths: &Paths, zones: &[String], now_ms: u64) {
+    let cut_off = |l: &Last| l.error.is_none() && (l.restore_pending || (l.before_bytes > 0 && l.after_bytes == 0));
+    let mut last = read_json::<Last>(&paths.last).filter(cut_off).unwrap_or_default();
+    if last.before_bytes > 0 {
+        last.after_bytes = std::fs::metadata(&paths.db).map_or(0, |m| m.len());
+    }
+    if !zones.is_empty() {
+        last.at_ms = now_ms;
+        last.damaged_zones.extend(zones.iter().filter(|z| !last.damaged_zones.contains(z)).cloned().collect::<Vec<_>>());
+        last.restore_pending = true;
+    }
+    if last != Last::default() {
+        write_json(&paths.last, &last).ok();
     }
 }
 

@@ -55,6 +55,7 @@ fn only_a_repair_that_worked_and_is_finished_settles_a_notice() {
     assert!(settling(None).is_empty(), "it was given up");
     record(&Last { restore_pending: true, ..rebuilt(3) });
     assert!(settling(None).is_empty(), "conversations are still to be put back");
+    assert!(settling(Some(&Outcome::NotNeeded)).is_empty(), "the store is sound, but did not open to put them back");
     // Another version ran the repair: this start has nothing to do, and still knows of it.
     record(&rebuilt(3));
     assert_eq!(settling(None), vec![3]);
@@ -84,5 +85,8 @@ fn a_long_list_of_agents_is_cut_short() {
     assert_eq!(two, "At least 2 pieces of saved data on the damaged pages, from the saved history of agent aa and the saved history of agent bb.");
     let five = lost(&Last { rows_lost: 9, damaged_zones: zones(&["aa", "bb", "cc", "dd", "ee"]), ..rebuilt(1) });
     assert!(five.ends_with("the saved history of agent cc and 2 more."), "{five}");
+    let whose = |zone: &str| lost(&Last { rows_lost: 2, damaged_zones: vec![zone.into()], ..rebuilt(1) });
+    assert!(whose("agent-uid:aa:bundle").ends_with("from other saved data."), "a bundle's id is no history");
+    assert!(whose("agent-uid:aa:provider").ends_with("from the saved history of agent aa."));
     assert_eq!(lost(&Last { rows_lost: 1, ..rebuilt(1) }), "At least 1 piece of saved data on the damaged pages.");
 }

@@ -876,6 +876,10 @@ pub struct IncidentEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub evidence: Option<String>,
+    /// When it was closed, for one that srv closed itself: the window takes its notice away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub acknowledged_at_ms: Option<u64>,
 }
 
 impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
@@ -889,6 +893,7 @@ impl From<&agentmux_common::incidents::Incident> for IncidentEvent {
             did: i.did.clone(),
             lost: i.lost.clone(),
             evidence: i.evidence.clone(),
+            acknowledged_at_ms: i.acknowledged_at_ms,
         }
     }
 }
