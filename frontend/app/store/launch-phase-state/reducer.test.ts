@@ -117,6 +117,17 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         expect(types(events)).toContain("mount-ended");
     });
 
+    it("a fatal launch ends its spinner and says why, so the pane is not left on a Working row", () => {
+        const { state } = run([
+            { type: "MountStarted" },
+            { type: "MountPhaseReported", phase: { kind: "failed", reason: "Docker is not running." } },
+            { type: "MountFinished", result: "fatal", authConfirmed: false },
+            { type: "MountEnded" },
+        ]);
+        expect(state).toMatchObject({ mountRunning: false, agentReady: true, phase: null });
+        expect(state.authNotice).toBe("The agent could not start. Docker is not running.");
+    });
+
     it("MountFinished without a running flow is dropped", () => {
         const s = initialState();
         expect(update(s, { type: "MountFinished", result: "success", authConfirmed: true }, NOW).state).toBe(s);

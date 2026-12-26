@@ -47,6 +47,9 @@ pub enum AwayRefused {
     Off,
     /// The pairing is not one this computer's own "Pair a browser" made, or the person disconnected it.
     NotLive,
+    /// The pairing is this computer's own and live, but the person has not confirmed that the check codes match (or confirmed another
+    /// browser key): the browser is not let in until they do.
+    Unconfirmed,
     /// The grant has run out.
     Expired,
     /// This grant already opened or renewed a view.

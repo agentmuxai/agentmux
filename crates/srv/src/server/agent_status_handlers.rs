@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::backend::storage::store::Store;
 use crate::backend::work_facts::live_phrase;
 
 use super::caller::Caller;
@@ -158,16 +159,10 @@ pub(super) fn task_ended(state: &AppState, agent_id: &str, uid: &str, task_id: &
             let _writing = LINE_WRITES.lock().await;
             let mstore = state.mstore.clone();
             let (id, ended) = (block_id.clone(), task_id.clone());
-            let from_task = tokio::task::spawn_blocking(move || {
-                mstore
-                    .get::<crate::backend::obj::Block>(&id)
-                    .ok()
-                    .flatten()
-                    .and_then(|b| live_phrase::declared_of(&b.meta))
-                    .is_some_and(|d| d.src == live_phrase::SRC_TASK && d.at_ms <= ended_at && d.task.as_deref() == Some(ended.as_str()))
-            })
-            .await
-            .unwrap_or(false);
+            let from_task =
+                tokio::task::spawn_blocking(move || claim_wrote_line(&mstore, &id, std::slice::from_ref(&ended), ended_at))
+                    .await
+                    .unwrap_or(false);
             if from_task {
                 if let Err(e) = write_block_meta(&state, &block_id, live_phrase::clear_meta()).await {
                     tracing::warn!(block_id = %block_id, error = %e, "task end: could not clear the status line");
@@ -175,4 +170,42 @@ pub(super) fn task_ended(state: &AppState, agent_id: &str, uid: &str, task_id: &
             }
         }
     });
+}
+
+/// Whether the pane's line was written by the claim of one of `task_ids`, no later than `ended_at`. Store read.
+fn claim_wrote_line(mstore: &Store, block_id: &str, task_ids: &[String], ended_at: u64) -> bool {
+    mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .and_then(|b| live_phrase::declared_of(&b.meta))
+        .is_some_and(|d| d.src == live_phrase::SRC_TASK && d.at_ms <= ended_at && d.task.as_ref().is_some_and(|t| task_ids.contains(t)))
+}
+
+/// A stop or quit gave up these claims of the agent in `block_id`'s pane: the line a claim wrote there goes, as at a
+/// task's end. By pane, not by agent: the stop may have taken the registration down.
+///
+/// Written to the store and sent to the windows here, not through the object service as [`write_block_meta`] does:
+/// that service closes windows, which tears agents down, which comes here.
+pub(crate) async fn claims_given_up(state: &AppState, block_id: &str, task_ids: &[String]) {
+    if task_ids.is_empty() {
+        return;
+    }
+    let _writing = LINE_WRITES.lock().await;
+    let now = agentmux_common::time::now_ms().max(0) as u64;
+    let (state, id, ids) = (state.clone(), block_id.to_string(), task_ids.to_vec());
+    let written = tokio::task::spawn_blocking(move || {
+        if !claim_wrote_line(&state.mstore, &id, &ids, now) {
+            return;
+        }
+        let meta: crate::backend::obj::MetaMapType = serde_json::from_value(live_phrase::clear_meta()).unwrap_or_default();
+        match crate::server::service::update_object_meta(&state.mstore, &format!("block:{id}"), &meta) {
+            Ok(_) => crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &id),
+            Err(e) => tracing::warn!(block_id = %id, error = %e, "claims given up: could not clear the status line"),
+        }
+    })
+    .await;
+    if let Err(e) = written {
+        tracing::warn!(block_id, error = %e, "claims given up: the status line was not looked at");
+    }
 }

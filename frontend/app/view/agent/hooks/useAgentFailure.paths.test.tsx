@@ -623,7 +623,7 @@ describe("the countdown", () => {
 
     it("leaves no countdown running once the ladder is spent", async () => {
         await inRoot(async () => {
-            const { ui } = mk();
+            const { ui, onRetry } = mk();
             await flush();
             for (const ms of [5000, 15000, 30000, 60000, 120000]) {
                 fire(transient());
@@ -632,6 +632,11 @@ describe("the countdown", () => {
             fire(transient());
             expect(ui.verdict()).toBe("lapsed");
             expect(recycleBlockers()).toEqual([]);
+            // The one timer left redraws the note's age.
+            expect(vi.getTimerCount()).toBe(1);
+            vi.advanceTimersByTime(600_000);
+            expect(onRetry).toHaveBeenCalledTimes(5);
+            click(ui, "Dismiss");
             expect(vi.getTimerCount()).toBe(0);
         });
     });

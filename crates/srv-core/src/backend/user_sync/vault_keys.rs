@@ -76,7 +76,7 @@ impl KeyStore for VaultKeys<'_> {
         }
         let Some(vault_key) = &self.vault_key else { return false };
         let Ok(sealed) = seal::seal_bytes(vault_key, &context(collection, epoch), key.as_slice()) else { return false };
-        self.conn.execute("INSERT OR IGNORE INTO db_sync_keys (collection, epoch, key) VALUES (?1, ?2, ?3)", params![collection, epoch, sealed]).is_ok()
+        super::keys::keep(self.conn, collection, epoch, &sealed)
     }
 
     fn epochs(&self, collection: &str) -> Vec<u32> {
@@ -85,6 +85,14 @@ impl KeyStore for VaultKeys<'_> {
 
     fn forget(&self, collection: &str, epoch: u32) {
         SqlKeys(self.conn).forget(collection, epoch);
+    }
+
+    fn entry(&self, collection: &str, epoch: u32) -> String {
+        SqlKeys(self.conn).entry(collection, epoch)
+    }
+
+    fn named(&self, collection: &str, epoch: u32) -> bool {
+        SqlKeys(self.conn).named(collection, epoch)
     }
 }
 

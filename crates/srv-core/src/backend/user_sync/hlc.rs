@@ -54,6 +54,11 @@ impl Clock {
         Clock { machine: machine.to_string(), last_wall: 0, last_counter: 0 }
     }
 
+    /// The machine this clock belongs to.
+    pub fn machine(&self) -> &str {
+        &self.machine
+    }
+
     /// The version of a change made here at `now_ms`; always after every version this clock has made or seen.
     pub fn tick(&mut self, now_ms: i64) -> Version {
         if now_ms > self.last_wall {
@@ -78,6 +83,15 @@ impl Clock {
         }
         self.raise(seen);
         Ok(())
+    }
+
+    /// Forgets a time after `now_ms`, taken from records that no longer count: the next version is made from the time now,
+    /// raised to what the log still counts.
+    pub fn settle(&mut self, now_ms: i64) {
+        if self.last_wall > now_ms {
+            self.last_wall = 0;
+            self.last_counter = 0;
+        }
     }
 
     /// Moves the clock to at least `held`, a version already stored here (no skew check: it was accepted when it
