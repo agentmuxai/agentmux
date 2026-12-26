@@ -389,6 +389,10 @@ mod tests {
         t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
         assert_eq!(column_of(&t, Some("working")), "progress");
         assert_eq!(factory_stage_of(&t), "progress");
+        // Nor is that repository's release a release of the task's work.
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: "v1".into(), released_at: None });
+        assert_eq!(factory_stage_of(&t), "progress");
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
         t.card.pr_url = "https://github.com/acme/app/pull/8".into();
         assert_eq!(column_of(&t, Some("working")), "merged");
         assert_eq!(factory_stage_of(&t), "merged");

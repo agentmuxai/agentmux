@@ -330,7 +330,10 @@ fn note_closed(conn: &rusqlite::Connection, tasks: &[super::work_board::BoardTas
 /// when the task is reopened or moved after it (the tally at release is the card's figure, and the spend that comes
 /// later is [`AFTER_RELEASE`]; a reopened task is the person's decision, not a new tally).
 fn is_released(t: &super::work_board::BoardTask) -> bool {
-    t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty())
+    // While a task is worked on, another repository's release is not a release of its work.
+    let elsewhere = t.item.state == super::work_queue::work_state::CLAIMED
+        && super::work_prs::linked_elsewhere(&t.card.repo, &t.card.pr_url);
+    !elsewhere && t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty())
 }
 
 /// The stage a task is in now, as the board's `columnOf` puts it, for a task whose holder is working (so never

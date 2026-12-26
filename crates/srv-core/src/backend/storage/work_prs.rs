@@ -50,14 +50,24 @@ fn row_to_pr(r: &rusqlite::Row) -> rusqlite::Result<WorkPr> {
 /// any pull request as its own. The board's `columnOf` does the same.
 pub fn pr_stage(t: &BoardTask) -> Option<&'static str> {
     if t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some()) {
-        let own = github_repo(&t.card.repo);
-        let linked = parse_pr_ref(&t.card.pr_url, &t.card.repo);
-        return match (own, linked) {
-            (Some(own), Some((repo, _))) if own != repo => None,
-            _ => Some("merged"),
-        };
+        return (!linked_elsewhere(&t.card.repo, &t.card.pr_url)).then_some("merged");
     }
     (!t.card.pr_url.is_empty()).then_some("review")
+}
+
+/// Whether a card's pull request link names another repository than the task's. A card that names no repository
+/// takes any pull request as its own.
+pub fn linked_elsewhere(card_repo: &str, pr_url: &str) -> bool {
+    match (github_repo(card_repo), parse_pr_ref(pr_url, card_repo)) {
+        (Some(own), Some((repo, _))) => own != repo,
+        _ => false,
+    }
+}
+
+/// Whether a card's link gives way to a pull request of `repo`: it names another repository than the task's, and
+/// `repo` is the task's own.
+pub fn gives_way(card_repo: &str, pr_url: &str, repo: &str) -> bool {
+    linked_elsewhere(card_repo, pr_url) && github_repo(card_repo).is_some_and(|own| own.eq_ignore_ascii_case(repo))
 }
 
 /// Fill each task's `card.pr` and `card.doc`.
