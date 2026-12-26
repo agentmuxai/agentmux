@@ -9,8 +9,10 @@
 
 import { beforeEach, describe, expect, test } from "vitest";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
+import { unproven } from "./components/jekt-trust-wording";
 import { retryMessage } from "./offline/failed-turn";
 import { ClaudeCodeStreamParser } from "./stream-parser";
+import { isForcedRow } from "./virtualization/verbosity";
 import type { DocumentNode, JektMessageNode, SystemNoteNode, UserMessageEvent, UserMessageNode } from "../../agent-model/types";
 
 const JEKT = [
@@ -33,6 +35,42 @@ const run = (event: Partial<UserMessageEvent> & { message: string }): Promise<Do
     parser.parseEvent({ type: "user_message", ...event });
 const typed = (origin: MessageOrigin, message: string, notes?: string[]) => run({ message, origin, ...(notes ? { notes } : {}) });
 const humanNodes = (nodes: DocumentNode[]) => nodes.filter((n) => n.type === "user_message") as UserMessageNode[];
+
+describe("a jekt in a record with no verified origin", () => {
+    const marker = (words: string) => JEKT.replace("TRUST=host-verified", words);
+    const read = async (message: string, untyped = true) => (await run({ message, ...(untyped ? { untyped: true as const } : {}) }))[0] as JektMessageNode;
+
+    test("names no verified sender, whether or not its translator says the record is untyped", async () => {
+        for (const untyped of [true, false]) {
+            expect(await read(JEKT, untyped)).toMatchObject({ type: "jekt_message", from: "agent1", trust: "not-checked" });
+        }
+    });
+
+    test("keeps none of the marker's other marks of a proven sender", async () => {
+        for (const sig of ["verified", "expired"]) {
+            const node = await read(marker(`TRUST=wan-verified SIG=${sig} ESCALATE=none`));
+            expect([node.trust, node.sig, node.escalate]).toEqual(["not-checked", undefined, undefined]);
+        }
+    });
+
+    test("keeps what claims nothing or warns", async () => {
+        const node = await read(marker("TRUST=unverified SIG=invalid ESCALATE=required"));
+        expect([node.trust, node.sig, node.escalate]).toEqual(["unverified", "invalid", "required"]);
+        expect((await read(marker("TRUST=network-claimed"))).trust).toBe("network-claimed");
+    });
+
+    test("is not a warning and is not forced into view, unless it is sensitive", async () => {
+        const node = await read(JEKT);
+        expect(unproven(node.trust)).toBe(false);
+        expect(isForcedRow(node)).toBe(false);
+        expect(isForcedRow(await read(JEKT.replace("TIER=coord", "TIER=sensitive")))).toBe(true);
+    });
+
+    test("is unchanged when srv signed the record", async () => {
+        const [node] = await typed({ kind: "agent", from: "agent1", trust: "host-verified" }, JEKT);
+        expect(node).toMatchObject({ type: "jekt_message", trust: "host-verified" });
+    });
+});
 
 describe("a record whose origin srv signed", () => {
     test("the human's words are the human's turn", async () => {

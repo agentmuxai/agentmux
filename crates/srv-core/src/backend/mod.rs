@@ -88,6 +88,8 @@ pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod factory;
+pub mod factory_reminders;
+pub mod factory_rules;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;
@@ -123,6 +125,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
