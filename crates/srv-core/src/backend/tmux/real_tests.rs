@@ -576,7 +576,9 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
     let server = TmuxServer::start();
     let socket = test_socket(&server);
     std::fs::create_dir_all(
-        std::path::Path::new(&socket_path(&server)).parent().expect("a socket directory"),
+        std::path::Path::new(&socket_path(&server))
+            .parent()
+            .expect("a socket directory"),
     )
     .expect("the socket directory");
     let probe = test_probe().await;
@@ -585,8 +587,14 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
     // The pane's client, with a program that shows whatever is typed to it.
     let mut words = socket.options();
     words.extend(attach_argv(&name, PANE_TERM, probe.version()));
-    let new_session = words.iter().position(|w| w == "new-session").expect("new-session");
-    let next = words[new_session..].iter().position(|w| w == ";").expect("more commands");
+    let new_session = words
+        .iter()
+        .position(|w| w == "new-session")
+        .expect("new-session");
+    let next = words[new_session..]
+        .iter()
+        .position(|w| w == ";")
+        .expect("more commands");
     words.insert(new_session + next, "cat".to_string());
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -601,7 +609,10 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
     command.env("TERM", PANE_TERM);
     command.env("SHELL", "/bin/sh");
     command.env_remove("TMUX");
-    let mut child = pair.slave.spawn_command(command).expect("the tmux client starts");
+    let mut child = pair
+        .slave
+        .spawn_command(command)
+        .expect("the tmux client starts");
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().expect("the client's output");
     let mut writer = pair.master.take_writer().expect("the client's input");
@@ -635,7 +646,10 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
     let mut pane = String::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !pane.contains("done") {
-        assert!(tokio::time::Instant::now() < deadline, "the marker never showed: {pane:?}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the marker never showed: {pane:?}"
+        );
         while rx.try_recv().is_ok() {}
         if let Ok(out) = probe
             .run(&socket, &["capture-pane", "-p", "-t", name.as_str()])
@@ -646,5 +660,8 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let _ = child.kill();
-    assert!(!pane.contains("1;0c"), "the second answer was typed: {pane:?}");
+    assert!(
+        !pane.contains("1;0c"),
+        "the second answer was typed: {pane:?}"
+    );
 }

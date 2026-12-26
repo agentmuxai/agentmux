@@ -39,6 +39,16 @@ pub const SESSION_NAME_MAX: usize = 64;
 /// make that command fail and could take the client down with it.
 pub const PREFIX2_MIN: (u32, u32) = (3, 1);
 
+/// What Windows' console answers when tmux asks what the terminal is (`ESC [ c`). Windows' ssh can
+/// hand the console tmux's opening output twice, so one question gets this answer twice. tmux takes
+/// the first; a second one would be typed into the pane's program. Naming the sequence a user key,
+/// with nothing bound to it, makes tmux drop it instead.
+pub const CONSOLE_DA_ANSWER: &str = "\x1b[?1;0c";
+
+/// The oldest tmux given that user key. `user-keys` is older, but a server that cannot set it would
+/// fail the whole attach command, so older servers are left as they were.
+pub const USER_KEYS_MIN: (u32, u32) = (3, 0);
+
 /// A session name tmux will be given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionName(String);
@@ -101,6 +111,14 @@ pub fn attach_argv(name: &SessionName, term: &str, version: Version) -> Vec<Stri
             option.0.to_string(),
             option.1.to_string(),
         ]);
+    }
+    if version.at_least(USER_KEYS_MIN.0, USER_KEYS_MIN.1) {
+        commands.push(
+            ["set-option", "-s", "user-keys[0]", CONSOLE_DA_ANSWER]
+                .iter()
+                .map(|w| w.to_string())
+                .collect(),
+        );
     }
     // The history limit is a session option tmux copies to each window as it is created, so it is
     // set as the global default before the first one exists.
