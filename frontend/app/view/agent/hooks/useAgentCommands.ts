@@ -1124,7 +1124,9 @@ async function postToBackend(
         });
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
-        // This message got through, so one still kept from an earlier refusal is another: it goes back to the composer.
+        // A copy of this message refused while both were on their way has now gone. One still kept after that is
+        // another: it goes back to the composer.
+        takeKeptIfSending(opts.blockId, message, attachments ?? []);
         void restoreRefusedSend(opts.blockId);
         if (!system) s.refusalRows.accepted(message, attachments, sentAt);
     } catch (err: any) {

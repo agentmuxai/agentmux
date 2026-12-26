@@ -607,6 +607,33 @@ describe("a turn that failed on the network", () => {
         },
     );
 
+    // The pane reads idle before it reports the turn's end, so the row is back for that moment.
+    it("a later message that gets through ends the failed turn's Retry that was waiting on a not-sent row", async () => {
+        const p = makePane({ api: "online", startsTurn: true });
+        p.outcomes.push("unknown");
+        p.failLive();
+        await flush();
+        p.setApi("offline");
+        p.typeAndSend();
+        p.notSent();
+        await flush();
+        p.setWorking(false);
+        await flush();
+        // Sent again, and this one goes: TurnStart takes the not-sent row down.
+        p.typeAndSend();
+        p.setStarted({ at: 6_000, content: "and this", hidden: false });
+        p.setWorking(true);
+        await flush();
+        p.setWorking(false);
+        await flush();
+        p.ui.turnCompleted();
+        await flush();
+        expect(p.failure()).toBeNull();
+        expect(p.ui.retry()).toBe(false);
+        expect(p.sent).toHaveLength(1);
+        p.dispose();
+    });
+
     it("the retried turn completing settles an unanswered retry as sent", async () => {
         const p = makePane({ api: "online", startsTurn: true });
         p.outcomes.push("unknown");

@@ -267,7 +267,6 @@ describe("a refused message", () => {
         expect(refusedSendOf(BLOCK_ID)?.text).toBe("see this");
     });
 
-    // A held message goes out with no `TurnStart`, so nothing else would take an older not-sent row down.
     /** `second` goes right after "see this" is refused, before the wait for srv's own row is over. */
     async function sendAtOnce(second: string): Promise<void> {
         hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
@@ -290,6 +289,37 @@ describe("a refused message", () => {
         expect(getComposerDraft(BLOCK_ID)).toBe("see this");
     });
 
+    // The second send's `TurnStart` finds no row: the first's cleared it, and its refusal has not been said yet.
+    it("brings the earlier row back when the same message is refused twice at once", async () => {
+        const model = pane();
+        raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(5_000);
+        hub.agentInput.mockRejectedValue(new Error("The agent couldn't open a session (see the error above). Fix that, then restart the agent."));
+        await withCommands(model, async (commands) => {
+            await commands.sendWithState("see this", [], false, false);
+            await commands.sendWithState("see this", [], false, false);
+            await vi.advanceTimersByTimeAsync(2_000);
+        });
+        expect(shown()).toBe(LIMIT);
+    });
+
+    it("puts nothing back when the second of two identical held messages gets through", async () => {
+        const model = pane();
+        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
+        await withCommands(model, async (commands) => {
+            await commands.sendWithState("see this", [], false, false);
+            await commands.sendWithState("see this", [], false, false);
+            await commands.flushHeldMessages();
+            await vi.advanceTimersByTimeAsync(2_000);
+        });
+        expect(hub.agentInput).toHaveBeenCalledTimes(2);
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+        expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
+        expect(shown()).toBeUndefined();
+    });
+
+    // A held message goes out with no `TurnStart`, so nothing else would take an older not-sent row down.
     it("loses the row when a held message gets through", async () => {
         const model = pane();
         model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");

@@ -652,12 +652,18 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
+    const absorbedRow = () => {
+        const failure = opts.paneModel.state.failure;
+        return !!failure?.data && isAbsorbedFailure(failure.data.code);
+    };
+
     const acts: UnavailableActs = {
         // The panel stands in for the failure row, so with it gone nothing offers a refused message: it goes back
-        // to the composer, as the row's own Dismiss does.
+        // to the composer, as the row's own Dismiss does. A row the panel does not stand in for shows again and can
+        // still send it, so the message stays kept.
         dismissedWrite: (d) => {
             writeDismissal(opts, d);
-            void restoreRefusedSend(opts.blockId);
+            if (!opts.paneModel.state.failure || absorbedRow()) void restoreRefusedSend(opts.blockId);
         },
         startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
         copyDetails: (d) => {
@@ -690,12 +696,5 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
     });
 
-    return {
-        view,
-        rawKind,
-        absorbedRow: () => {
-            const failure = opts.paneModel.state.failure;
-            return !!failure?.data && isAbsorbedFailure(failure.data.code);
-        },
-    };
+    return { view, rawKind, absorbedRow };
 }

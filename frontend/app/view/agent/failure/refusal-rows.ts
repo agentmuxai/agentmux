@@ -61,17 +61,27 @@ function say(pane: Pane, { why, sentAt, before, stillShown }: Refusal): void {
 
 export function createRefusalRows(pane: Pane): RefusalRows {
     /** Refusals not said yet. */
-    const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+    const waiting = new Map<string, { timer: ReturnType<typeof setTimeout>; before: PaneFailure | null }>();
+    const unwait = (key: string) => {
+        clearTimeout(waiting.get(key)?.timer);
+        waiting.delete(key);
+    };
     return {
         refused(refusal) {
             const key = sameSend(refusal.text, refusal.attachments);
-            clearTimeout(waiting.get(key));
-            waiting.set(key, setTimeout(() => say(pane, refusal), REFUSAL_ROW_WAIT_MS));
+            // Refused again before the first was said: the first send had already cleared the row that was up.
+            const before = refusal.before ?? waiting.get(key)?.before ?? null;
+            unwait(key);
+            const timer = setTimeout(() => {
+                waiting.delete(key);
+                say(pane, { ...refusal, before });
+            }, REFUSAL_ROW_WAIT_MS);
+            waiting.set(key, { timer, before });
         },
         accepted(text, attachments, sentAt) {
             // The same message got through before its refusal was said: there is nothing left to say. Another one's
             // refusal still is: that message has not gone.
-            clearTimeout(waiting.get(sameSend(text, attachments)));
+            unwait(sameSend(text, attachments));
             // A row already up for an earlier message is over: `TurnStart` takes it down for an idle send, and a held
             // message goes out without one.
             const row = paneSnapshot(pane.blockId)?.failure;

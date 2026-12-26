@@ -833,4 +833,26 @@ describe("useAgentUnavailable", () => {
         unregister();
         forgetRefusedSend("b1");
     });
+
+    // The panel does not stand in for this row: it shows again once the panel is gone, and can still send.
+    it.each([
+        ["open_in_other_pane", { code: "open_in_other_pane", title: "Open in another pane", detail: "", retryable: false }],
+        ["a message that was not sent", refusedMessageFailure("no controller for block b1")],
+    ])("leaves the message kept when the row under a dismissed panel stays: %s", async (_row, data) => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        rememberRefusedSend("b1", { text: "are you there", attachments: [] });
+        const c = mount();
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("api_offline");
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(box).toEqual([]);
+        expect(refusedSendOf("b1")?.text).toBe("are you there");
+        unregister();
+        forgetRefusedSend("b1");
+    });
 });

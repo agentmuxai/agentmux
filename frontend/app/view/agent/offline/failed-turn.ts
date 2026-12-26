@@ -281,6 +281,8 @@ interface RecoveryState {
     putBackDue: Accessor<FailedTurn | null>;
     /** A row that is no turn's failure is up (a message not sent): it outranks a restored one. */
     otherRowUp: Accessor<boolean>;
+    /** The failed turn (its failure's time) whose put-back has had to wait behind such a row. */
+    heldBehindAt: number | null;
     setPutBackDue: Setter<FailedTurn | null>;
 }
 
@@ -389,7 +391,12 @@ function putBack(r: RecoveryState, t: FailedTurn): void {
 function watchPutBack(r: RecoveryState): void {
     createEffect(() => {
         const t = r.putBackDue();
-        if (!t || r.otherRowUp() || r.deps.working()) return;
+        if (!t) return;
+        if (r.otherRowUp()) {
+            r.heldBehindAt = t.failure.at;
+            return;
+        }
+        if (r.deps.working()) return;
         untrack(() => {
             r.setPutBackDue(null);
             const cur = r.turn();
@@ -578,6 +585,18 @@ function typed(r: RecoveryState): void {
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
 
+/** A turn started after the failed one went through while its Retry waited behind a not-sent row: that Retry, still
+ *  waiting or already back, is over. The pane reads idle before it reports the turn's end, so it may be back by now. */
+function passedBy(r: RecoveryState, s: TurnStarted): void {
+    const t = untrack(r.turn);
+    if (!t || t.failure.at !== r.heldBehindAt || s.hidden || s.at <= t.failure.at) return;
+    const up = untrack(r.deps.failure)?.at === t.failure.at;
+    if (!up && !isTurn(untrack(r.putBackDue), t.failure.at)) return;
+    r.setPutBackDue(null);
+    r.setTurn(null);
+    if (up) r.deps.clearFailure();
+}
+
 function turnCompleted(r: RecoveryState): void {
     const m = untrack(r.deps.storage.mark);
     const s = untrack(r.deps.started);
@@ -587,6 +606,7 @@ function turnCompleted(r: RecoveryState): void {
         const t = untrack(r.turn);
         if (t && untrack(() => snapshotOf(r, t)).message?.text === m.text) untrack(() => went(r, t, m, null, m.auto));
     }
+    if (s) passedBy(r, s);
     // A turn that completed is done with its retry.
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
@@ -620,6 +640,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         putBackDue,
         setPutBackDue,
         otherRowUp: () => !!deps.failure() && !turnFailure(deps.failure()),
+        heldBehindAt: null,
     };
     onCleanup(() => {
         r.disposed = true;
