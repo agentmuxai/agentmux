@@ -137,6 +137,23 @@ async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stan
 }
 
 #[tokio::test]
+async fn an_agent_handed_over_to_a_computer_with_no_record_of_the_move_is_brought_back_only_on_force() {
+    let (state, _keep) = seated_state();
+    let w = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Sent", w.path());
+    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
+
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("there is no record here"), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&me.id).unwrap(), Some(mark), "a refused call clears nothing");
+
+    let (code, body) = bring_back(&state, &me, json!({ "force": true })).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
+
+#[tokio::test]
 async fn an_agent_that_moved_is_brought_back_only_on_force() {
     let (state, _keep) = seated_state();
     let w = tempfile::tempdir().unwrap();
