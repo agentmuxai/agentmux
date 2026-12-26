@@ -39,7 +39,7 @@ fn in_login_session(cgroup: &str) -> bool {
 enum AtLogout {
     /// It is in the user's service manager, which ends.
     EndsWithManager,
-    /// The same, and one started from here would not be in it.
+    /// The same, and one started from here would go on.
     EndsUnlessRestarted,
     /// It is in a login session, which this machine ends whole.
     EndsWithSession,
@@ -47,11 +47,12 @@ enum AtLogout {
     GoesOn,
 }
 
-/// `restart_leaves`: a restart from here would start the server outside the manager.
-fn at_logout(cgroup: &str, uid: u32, restart_leaves: bool, sessions_end_whole: bool) -> AtLogout {
+/// `restart_leaves`: a restart from here would start the server outside the manager, in the login it is typed in.
+/// `sessions_end_whole`: the machine ends that login whole, so only lingering keeps the server.
+fn at_logout(cgroup: &str, uid: u32, restart_leaves: bool, sessions_end_whole: impl FnOnce() -> bool) -> AtLogout {
     if in_user_manager(cgroup, uid) {
-        if restart_leaves { AtLogout::EndsUnlessRestarted } else { AtLogout::EndsWithManager }
-    } else if sessions_end_whole && in_login_session(cgroup) {
+        if restart_leaves && !sessions_end_whole() { AtLogout::EndsUnlessRestarted } else { AtLogout::EndsWithManager }
+    } else if in_login_session(cgroup) && sessions_end_whole() {
         AtLogout::EndsWithSession
     } else {
         AtLogout::GoesOn
@@ -86,8 +87,7 @@ fn now(pid: u32, service: bool) -> Option<AtLogout> {
     let cgroup = cgroup_of(&pid.to_string())?;
     let uid = own_uid();
     let restart_leaves = !service && cgroup_of("self").is_some_and(|own| !in_user_manager(&own, uid));
-    let sessions_end = in_login_session(&cgroup) && sessions_end_whole();
-    Some(at_logout(&cgroup, uid, restart_leaves, sessions_end))
+    Some(at_logout(&cgroup, uid, restart_leaves, sessions_end_whole))
 }
 
 /// The cgroup v2 path of a process, by its id or `self`.
@@ -168,16 +168,17 @@ mod tests {
 
     #[test]
     fn a_server_in_the_manager_ends_with_the_logout() {
-        assert_eq!(at_logout(SCOPE, 1000, false, false), AtLogout::EndsWithManager);
-        assert_eq!(at_logout(SERVICE, 1000, false, true), AtLogout::EndsWithManager);
-        assert_eq!(at_logout(SCOPE, 1000, true, false), AtLogout::EndsUnlessRestarted, "left there by an update from an earlier version");
+        assert_eq!(at_logout(SCOPE, 1000, false, || false), AtLogout::EndsWithManager);
+        assert_eq!(at_logout(SERVICE, 1000, false, || true), AtLogout::EndsWithManager);
+        assert_eq!(at_logout(SCOPE, 1000, true, || false), AtLogout::EndsUnlessRestarted, "left there by an update from an earlier version");
+        assert_eq!(at_logout(SCOPE, 1000, true, || true), AtLogout::EndsWithManager, "a restart would leave it in a login that ends whole");
     }
 
     #[test]
     fn a_server_in_a_session_ends_only_where_sessions_end_whole() {
-        assert_eq!(at_logout(SSH, 1000, true, false), AtLogout::GoesOn);
-        assert_eq!(at_logout(SSH, 1000, true, true), AtLogout::EndsWithSession);
-        assert_eq!(at_logout(SYSTEM, 1000, true, true), AtLogout::GoesOn, "a system service is in no session");
+        assert_eq!(at_logout(SSH, 1000, true, || false), AtLogout::GoesOn);
+        assert_eq!(at_logout(SSH, 1000, true, || true), AtLogout::EndsWithSession);
+        assert_eq!(at_logout(SYSTEM, 1000, true, || true), AtLogout::GoesOn, "a system service is in no session");
     }
 
     #[test]
