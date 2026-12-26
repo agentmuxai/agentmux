@@ -13,7 +13,7 @@
 //! use are not. The MCP `Message` tool's send POSTs to `/agentmux/reactive/inject`
 //! and bails on `success != true`, so the tier chain silently stopped at three
 //! while the tool's own description promised "local → LAN → cloud". See
-//! `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §5.
+//! `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §5.
 //!
 //! This module makes tier 4 real and owned by the same handler as the other
 //! three, so every caller inherits it instead of re-implementing it.

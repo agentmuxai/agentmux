@@ -964,7 +964,7 @@ export class TermWrap {
      * instead of the dead canvas. The page's limit of 16 contexts evicts the
      * oldest when terminals open quickly past it, and xterm waits 3 s for a
      * restore before this terminal falls back to the DOM renderer
-     * (RCA_TERMINAL_WEBGL_CONTEXT_CAP_RELOAD_LOOP_2026_10_13.md); those panes
+     * (RCA_TERMINAL_WEBGL_CONTEXT_CAP_RELOAD_LOOP_2026_10_13); those panes
      * showed white meanwhile.
      */
     private hideCanvasWhileContextLost(canvas: HTMLCanvasElement) {

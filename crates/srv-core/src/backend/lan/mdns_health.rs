@@ -9,7 +9,7 @@
 //! interface** (mdns-sd's service daemon, "bind a socket to {}: {}. Skipped."). The
 //! daemon still starts and `LAN discovery started (mDNS)` is still logged, so a
 //! host can hear its peers (over IPv6) and never be heard. That is exactly what
-//! happened on Area54 on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 8.1).
+//! happened on Area54 on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01 8.1).
 //!
 //! The daemon already says which interfaces it announced on: its monitor
 //! channel emits `DaemonEvent::Announce(fullname, addresses)` only for

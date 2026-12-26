@@ -168,7 +168,7 @@ function WorkspaceElem(): JSX.Element {
     const tabId = atoms.activeTabId;
     const ws = atoms.workspace;
     // Keep inactive tabs laid out, the way pane tabs keep hidden members
-    // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1):
+    // (ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §6.1):
     // `opacity: 0` instead of `content-visibility: hidden`, so a
     // returning tab has no layout to catch up on. The default; set
     // `window:keepinactivetabslaidout` to `false` for the old behavior.
@@ -216,7 +216,7 @@ function WorkspaceElem(): JSX.Element {
     // A warm destination (already shown, kept laid out) is shown from the
     // switch intent, before the SetActiveTab round trip, so it swaps in the
     // same frame as the optimistic pill — as a pane tab does
-    // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2).
+    // (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2).
     // Anything else waits for the committed `tabId()`, as before.
     const targetTabId = (): string =>
         resolveDisplayedTabId({
@@ -395,7 +395,7 @@ function WorkspaceElem(): JSX.Element {
     // Hidden tabs kept laid out skip layout while the window is being resized,
     // so each frame of a resize lays out only the displayed tab, then catch up
     // one per idle period once it settles instead of all in one long frame
-    // (window-resize.ts; ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md).
+    // (window-resize.ts; ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06).
     installWindowResizeTracking();
     const [relayoutPending, setRelayoutPending] = createSignal<ReadonlySet<string>>(new Set());
     let cancelRelayoutDrain: (() => void) | null = null;

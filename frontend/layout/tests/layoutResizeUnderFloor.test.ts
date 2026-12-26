@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// A border beside a group that is already under its floor must still move (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+// A border beside a group that is already under its floor must still move (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07).
 // A pane opened beside another with no fraction takes its target's weight, as srv's split does (intent.rs).
 
 import { assert, test } from "vitest";

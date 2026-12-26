@@ -124,7 +124,7 @@ describe("resolveLanIndicator", () => {
         });
     });
 
-    // SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. On 2026-09-30 narko had LAN on,
+    // SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.3. On 2026-09-30 narko had LAN on,
     // listeners up, mDNS registered and nothing logged, because Windows had no
     // inbound rule for it: it saw no peer and said nothing.
     describe("firewall", () => {

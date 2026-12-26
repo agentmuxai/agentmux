@@ -521,7 +521,7 @@ pub use crate::muxbus_reconnect::{
 /// reading a *different* env var and failing differently: where this returns
 /// `Err`, that one fell back to `PathBuf::from("/")`, so a host with no
 /// resolvable home directory wrote to `/.agentmux` instead of refusing.
-/// A10 of docs/analysis/TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18.md.
+/// A10 of TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18.
 ///
 /// Two env vars are honoured, in this order, because both already exist in
 /// the wild and silently dropping either would move where a live install

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A pane dragged out by its header tears off with ALL of its tabs
-// (docs/analysis/RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+// (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

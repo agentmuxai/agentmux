@@ -14,8 +14,8 @@
 //! That conditional is now gone. Startup binds [`STARTUP_BIND_ADDR`]
 //! (loopback) unconditionally and this module owns every LAN-facing socket, so
 //! the setting takes effect live in both directions. See
-//! `docs/reports/REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06.md` and
-//! `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md`.
+//! `REPORT_LAN_TOGGLE_WITHOUT_RESTART_2026_09_06` and
+//! `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06`.
 //!
 //! The fix does **not** require rebinding an active axum server (the reason
 //! the in-code comment gave for deferring). A *specific* non-loopback address

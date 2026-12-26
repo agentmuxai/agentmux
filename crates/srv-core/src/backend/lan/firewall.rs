@@ -3,7 +3,7 @@
 
 //! Would the OS firewall let LAN peers reach us? Pure rule logic, no OS calls.
 //!
-//! SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2 and 4.3. On 2026-09-30 narko had LAN
+//! SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2 and 4.3. On 2026-09-30 narko had LAN
 //! enabled, started its listeners, registered its mDNS service, logged no
 //! warning, and never saw a peer, because Windows Defender Firewall had no
 //! inbound allow rule for the active Private profile (and 606 stale per-path

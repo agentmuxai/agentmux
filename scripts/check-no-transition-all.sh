@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-no-transition-all.sh — CI grep gate: no `transition: all` in the frontend.
 #
-# docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §3
+# ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §3
 #
 # THE RULE: never transition `all`. Window tabs and pane tabs hide inactive
 # content with `visibility: hidden`, which every descendant inherits, and

@@ -115,7 +115,7 @@ pub(super) fn slowest_phase(begin: std::time::Duration, body: std::time::Duratio
 /// SQLite (3.45.0), whose WAL-reset bug can corrupt a database several processes
 /// write. Such a build runs on without the global store, as it does when that
 /// store can't be opened (`bootstrap/stores.rs`).
-/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md section 6.
+/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 section 6.
 pub const GLOBAL_TRANSCRIPT_STORE_VERSION: i64 = 2;
 
 /// `user_version` of a GLOBAL transcript store that may hold compressed frames
