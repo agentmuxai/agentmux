@@ -156,7 +156,7 @@ mod learned_tests {
         c.skill_set_reach("fix-ci", true, false, 5).unwrap();
         c.learned_skill_put("fix-ci", &learned("a1", Scope::Workspace)).unwrap();
         m.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider, created_at) VALUES ('a1', 'a1', 'claude', 1)", []).unwrap();
-        let given = || m.effective_skills(&c, "a1").len();
+        let given = || m.effective_skills(&c, &c, "a1").len();
         assert_eq!(given(), 1);
         assert!(c.learned_skill_set_archived("fix-ci", true, 7).unwrap());
         assert_eq!(given(), 0);

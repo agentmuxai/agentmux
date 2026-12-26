@@ -25,7 +25,7 @@ fn setup() -> Store {
 }
 
 fn names(store: &Store) -> Vec<String> {
-    store.effective_skills(store, "agent-1").into_iter().map(|s| s.name).collect()
+    store.effective_skills(store, store, "agent-1").into_iter().map(|s| s.name).collect()
 }
 
 #[test]
@@ -75,9 +75,9 @@ fn written_files_the_index_and_the_count_agree() {
     let store = setup();
     store.skill_bind(&store, "agent-1", "g-bound").unwrap();
 
-    let effective = store.effective_skills(&store, "agent-1");
+    let effective = store.effective_skills(&store, &store, "agent-1");
     let counted = store
-        .skill_list_global_for_agent(&store, "agent-1")
+        .skill_list_global_for_agent(&store, &store, "agent-1")
         .unwrap()
         .into_iter()
         .filter(|item| item.bound_to_agent)
@@ -115,7 +115,7 @@ fn unbinding_removes_the_skill_from_what_is_written() {
 
     let files = build_config_files(
         &HashMap::new(),
-        &store.effective_skills(&store, "agent-1"),
+        &store.effective_skills(&store, &store, "agent-1"),
         "Aria",
         "agent-1",
         "aria",

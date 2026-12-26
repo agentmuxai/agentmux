@@ -131,7 +131,7 @@ mod reach_tests {
     }
 
     fn names(m: &Store, c: &Store, agent: &str) -> Vec<String> {
-        let mut v: Vec<String> = m.effective_skills(c, agent).into_iter().map(|s| s.name).collect();
+        let mut v: Vec<String> = m.effective_skills(c, c, agent).into_iter().map(|s| s.name).collect();
         v.sort();
         v
     }
@@ -180,7 +180,7 @@ mod reach_tests {
         c.skill_set_reach("s1", true, true, 50).unwrap();
         let item = m.skill_list_global(&c).unwrap().into_iter().next().unwrap();
         assert!(item.all_agents && item.new_agents);
-        let for_agent = m.skill_list_global_for_agent(&c, "a1").unwrap().into_iter().next().unwrap();
+        let for_agent = m.skill_list_global_for_agent(&c, &c, "a1").unwrap().into_iter().next().unwrap();
         assert!(for_agent.reached && !for_agent.bound_to_agent);
     }
 

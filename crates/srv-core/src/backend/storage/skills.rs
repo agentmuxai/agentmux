@@ -374,7 +374,7 @@ impl Store {
     /// agent connection could (reagent P0 on PR #2322 — the launch UI is not
     /// an authenticated agent connection, so it was never able to reach the
     /// standalone Skill primitive via the RPC layer at all).
-    pub fn effective_skills(&self, catalog: &Store, agent_id: &str) -> Vec<AgentSkill> {
+    pub fn effective_skills(&self, catalog: &Store, bundle_store: &Store, agent_id: &str) -> Vec<AgentSkill> {
         let legacy_skills = self.agent_skill_list(agent_id).unwrap_or_default();
         let (reach, optout) = (catalog.skill_reach_map().unwrap_or_default(), catalog.skill_optout_set_all().unwrap_or_default());
         let agent_created_at = self.agent_def_get(agent_id).ok().flatten().map_or(0, |d| d.created_at);
@@ -409,7 +409,7 @@ impl Store {
         // `bundle_skill_list` below. Happens AFTER the has_own decision —
         // bundle-referenced skills still appear in the final list, they
         // just never trigger the "discard legacy" path on their own.
-        self.managed_union_bundle_refs(catalog, agent_id, &mut visible_skills);
+        self.managed_union_bundle_refs(catalog, bundle_store, agent_id, &mut visible_skills);
         // An archived learned skill leaves every index, whoever is bound to it.
         let archived = catalog.learned_skill_archived_ids().unwrap_or_default();
         visible_skills.retain(|skill| !archived.contains(&skill.id));
@@ -454,8 +454,8 @@ impl Store {
     /// they're already fully visible via `skill_list_global` (Memory →
     /// Skills) — so exposing them alongside a caller-chosen agent's bind
     /// status is safe. reagentx P0 on PR #2329.
-    pub fn skill_list_global_for_agent(&self, catalog: &Store, agent_id: &str) -> Result<Vec<SkillListItem>, StoreError> {
-        let (reach, optout, via) = (catalog.skill_reach_map()?, catalog.skill_optout_set_all()?, self.skill_ids_via_bundles(catalog, agent_id));
+    pub fn skill_list_global_for_agent(&self, catalog: &Store, bundle_store: &Store, agent_id: &str) -> Result<Vec<SkillListItem>, StoreError> {
+        let (reach, optout, via) = (catalog.skill_reach_map()?, catalog.skill_optout_set_all()?, self.skill_ids_via_bundles(catalog, bundle_store, agent_id));
         let agent_created_at = self.agent_def_get(agent_id).ok().flatten().map_or(0, |d| d.created_at);
         Ok(self
             .managed_list_global_for_agent::<Skill>(catalog, agent_id)?
@@ -821,7 +821,7 @@ mod effective_skills_tests {
         store.skill_bind(&store, "agent-1", "global-1").unwrap();
         // A bound global is not an own skill -- has_own_skill_refs must stay false.
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let names: Vec<&str> = effective.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names.len(), 2, "expected legacy + global, got: {names:?}");
         assert!(names.contains(&"Legacy Skill"));
@@ -862,7 +862,7 @@ mod effective_skills_tests {
         };
         store.skill_upsert_unique(&store, "agent-1", &own_skill, true).unwrap();
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let names: Vec<&str> = effective.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names.len(), 2, "expected own + global, legacy discarded, got: {names:?}");
         assert!(names.contains(&"Own Skill"));
@@ -892,7 +892,7 @@ mod effective_skills_tests {
         };
         store.skill_upsert_unique(&store, "agent-1", &own_skill, true).unwrap();
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         assert_eq!(effective.len(), 1);
         assert_eq!(effective[0].skill_type, "agent-skill");
     }
@@ -959,12 +959,50 @@ mod effective_skills_tests {
         store.skill_upsert_unique(&store, "some-other-context", &bundle_skill, false).unwrap();
         store.bundle_skill_bind(&store, &store, "bundle-1", "bundle-skill-1").unwrap();
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let names: Vec<&str> = effective.iter().map(|s| s.name.as_str()).collect();
         assert!(
             names.contains(&"Bundle Skill"),
             "a skill referenced only by the agent's bound bundle must still be effective: {names:?}"
         );
+    }
+
+    /// The channel that deletes an entry drops its picks and refs; another channel still has both.
+    #[test]
+    fn a_deleted_bundles_skills_reach_no_agent_in_any_channel_until_it_is_restored() {
+        let (channel, bundles) = (make_store(), make_store());
+        insert_test_bundle(&channel, "g1");
+        insert_agent_with_bundle(&channel, "agent-1", "g1");
+        insert_test_bundle(&bundles, "g1");
+        let live = crate::backend::storage::bundles::Bundle { is_global: true, ..bundles.bundle_get("g1").unwrap().unwrap() };
+        bundles.bundle_upsert_with_version(&live, "armory-ui", "", "human", "{}").unwrap();
+        let skill = Skill {
+            id: "s1".to_string(),
+            name: "Going".to_string(),
+            trigger: String::new(),
+            skill_type: "prompt".to_string(),
+            description: String::new(),
+            content: "content".to_string(),
+            is_global: false,
+            created_at: 1,
+            updated_at: 1,
+        };
+        channel.skill_upsert_unique(&channel, "some-other-context", &skill, false).unwrap();
+        channel.bundle_skill_bind(&channel, &bundles, "g1", "s1").unwrap();
+        let reaches = || {
+            let effective = channel.effective_skills(&channel, &bundles, "agent-1").iter().any(|s| s.name == "Going");
+            assert_eq!(channel.skill_ids_via_bundles(&channel, &bundles, "agent-1").contains("s1"), effective);
+            effective
+        };
+        assert!(reaches());
+
+        assert!(bundles.bundle_delete("g1").unwrap());
+        assert!(!reaches(), "nothing of a deleted entry");
+        let refused = channel.bundle_skill_bind(&channel, &bundles, "g1", "s1").unwrap_err().to_string();
+        assert!(refused.contains("bundle g1 not found"), "{refused}");
+
+        bundles.bundle_upsert_with_version(&live, "armory-ui", "", "revert", "{}").unwrap();
+        assert!(reaches(), "restored, they are back");
     }
 
     /// End-to-end proof of the reagentx P1 fix, mirrored from
@@ -990,7 +1028,7 @@ mod effective_skills_tests {
         };
         store.bundle_skill_upsert_unique(&store, &store, "bundle-1", &bundle_skill, true).unwrap();
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let names: Vec<&str> = effective.iter().map(|s| s.name.as_str()).collect();
         assert!(
             names.contains(&"Bundle-Owned Skill"),
@@ -1040,7 +1078,7 @@ mod effective_skills_tests {
         store.bundle_skill_bind(&store, &store, "bundle-1", "bundle-private-1").unwrap();
         // agent-1 itself has NO own db_skills ref — only its bundle does.
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let names: Vec<&str> = effective.iter().map(|s| s.name.as_str()).collect();
         assert!(
             names.contains(&"Legacy Skill"),
@@ -1061,7 +1099,7 @@ mod effective_skills_tests {
         store.skill_bind(&store, "agent-1", "global-1").unwrap();
         store.bundle_skill_bind(&store, &store, "bundle-1", "global-1").unwrap();
 
-        let effective = store.effective_skills(&store, "agent-1");
+        let effective = store.effective_skills(&store, &store, "agent-1");
         let matches: Vec<_> = effective.iter().filter(|s| s.name == "Global Skill").collect();
         assert_eq!(matches.len(), 1, "a global skill visible via both the agent and its bundle must not be duplicated: {effective:?}");
     }

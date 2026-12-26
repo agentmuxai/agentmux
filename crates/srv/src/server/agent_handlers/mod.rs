@@ -143,6 +143,8 @@ pub(crate) fn purge_identity_store_rows(
     if let Err(e) = crate::backend::vault::agent_grants::forget_agent(identity_store, agent_id) {
         tracing::warn!(agent_id, caller, error = %e, "standing grants of a deleted agent left in place");
     }
+    // What it asked the person to put in the Vault: nobody is left to use it, or to hear the answer.
+    crate::backend::vault::request_notes::agent_deleted(agent_id);
     match identity_store.agent_dependents_purge(agent_id) {
         Ok(0) => {}
         Ok(removed) => tracing::debug!(
