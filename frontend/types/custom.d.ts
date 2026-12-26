@@ -180,6 +180,10 @@ declare global {
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
         /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
         decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
+        /** Answer a pack's question: install exactly the version (`hash`) and signer the person was shown, or cancel. */
+        decidePack(id: string, question: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** Remove an installed pack, keeping or deleting what its panes saved. */
+        removePack(id: string, deleteData: boolean): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -236,8 +240,8 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
-        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
-         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+        /** The DeepSeek key from a page with no host: sent as `vault.deepseek_key` over the page's own connection, which
+         *  srv takes only from the person's window. It creates that one entry (the DeepSeek API key's, and no
          *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
          *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
         vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
@@ -531,8 +535,11 @@ declare global {
 
     /** A window opened at a user's click, to be pointed at a URL later (`AppApi.reserveExternalWindow`). */
     type ExternalWindow = {
-        /** Shows `url` (http or https) in the window, cut off from this page first. */
-        navigate(url: string): void;
+        /**
+         * Shows `url` (http or https) in the window, cut off from this page first. A promise when the host can't tell
+         * yet whether the window opened: it rejects if it did not.
+         */
+        navigate(url: string): void | Promise<void>;
         /** Closes it, when the URL never came. */
         close(): void;
     };
@@ -725,11 +732,19 @@ declare global {
          *  or null if the user cancelled. See
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */
         showOpenFileDialog(): Promise<string | null>;
+        /** Native "choose a folder" dialog: the folder's path, or null when cancelled. */
+        showOpenFolderDialog(title?: string): Promise<string | null>;
         /** Native "open file" dialog filtered to `.abf` (Armory Bundle
          *  Format) files. Resolves to the chosen absolute path, or null if
          *  the user cancelled. See
          *  docs/specs/SPEC_ABF_IMPORT_UI_PHASE3_2026_08_02.md §4 Step 1. */
         showOpenBundleDialog(): Promise<string | null>;
+        /** Native "save file" dialog for a file the page holds, with
+         *  `defaultName` suggested. AgentMux's own windows have no download
+         *  handler, so saving asks here and srv writes the file. Resolves to
+         *  the chosen absolute path, or null if cancelled. Writes nothing
+         *  itself. */
+        showSaveFileDialog(defaultName: string): Promise<string | null>;
         /** Native "save file" dialog for an exported workspace
          *  (`*.agentmux-workspace.json`), opening in
          *  `~/.agentmux/shared/workspaces/` with `<defaultName>` suggested.
@@ -742,6 +757,10 @@ declare global {
          *  `~/.agentmux/shared/workspaces/`. Resolves to the chosen absolute
          *  path, or null if cancelled. Reads nothing itself. */
         showImportWorkspaceDialog(): Promise<string | null>;
+        /** Asks where to save `data` with the native "save file" dialog, `name` suggested, and writes it there once.
+         *  Resolves to true once the file is written and to false when the person cancels; rejects when it can't be
+         *  written. Never says where. Only on a host with `nativeDialogs`. */
+        saveFile?(name: string, data: Uint8Array): Promise<boolean>;
         captureScreenshot(rect: { x: number; y: number; width: number; height: number }): Promise<string>;
         openAgent: (agentId: string) => Promise<void>;
         setProviderAuth: (provider: string, token: string) => Promise<void>;
@@ -848,6 +867,8 @@ declare global {
         closeWindowByLabel: (label: string) => Promise<void>;
         /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
         hideFloater: (label: string) => Promise<void>;
+        /** Show a floating window hidden by `hideFloater` again: the close it was hidden for did not happen. */
+        showFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -963,6 +984,23 @@ declare global {
         keepOpen?: boolean;
         /** The row's `checked` and `enabled` as they are now, read each time the row draws, so an open menu follows a change a pick made. Kit menu only. */
         live?: () => { checked?: boolean; enabled?: boolean };
+        /** Buttons side by side in one row (the pane menu's four splits), in place of the row's own pick; `label` names the
+         *  group. The kit menu draws them as one row; the other menu lists them as plain rows. */
+        actions?: ContextMenuAction[];
+    };
+
+    /** One button of a row of actions (`ContextMenuItem.actions`). */
+    type ContextMenuAction = {
+        /** Its name: the tooltip, what a screen reader says, and the row's label where it is listed on its own. */
+        label: string;
+        /** Draws the button's picture. Kit menu only. */
+        art?: () => import("solid-js").JSX.Element;
+        /** A Font Awesome name, for where it is listed on its own. */
+        icon?: string;
+        /** Its shortcut, already formatted. */
+        shortcut?: string;
+        click?: () => void;
+        enabled?: boolean;
     };
 
     type KeyPressDecl = {
@@ -1303,6 +1341,8 @@ declare global {
         paneBackend?: "views" | "hwnd";
         /** Windows and Linux: a Views pane under a menu is cut around it and stays live, where it used to hide whole. */
         paneClip?: boolean;
+        /** AgentMux stays up after its last window closes: the host's answer, not the setting's. */
+        keepsRunning?: boolean;
         arch?: string;
     }
 

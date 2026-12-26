@@ -22,6 +22,21 @@ function fileOf(ref: string): string {
     return /^[0-9a-f]{64}$/.test(hash) ? `${hash}.png` : "";
 }
 
+/** What srv records as the reason is written for the agent that asked, and may be cut off: these are its causes, by a
+ *  piece of each that is early enough to survive the cut, each with the words for the person. */
+const CAUSES: [string, string][] = [
+    ["couldn't check this page", "vault.history.noShotUnchecked"],
+    ["couldn't black out", "vault.history.noShotMask"],
+    ["took longer than", "vault.history.noShotSlow"],
+    ["returned no image", "vault.history.noShotEmpty"],
+    ["not on screen", "vault.history.noShotHidden"],
+];
+
+/** The message key that says why a step has no picture; an unknown cause says only that it couldn't be taken. */
+export function noShotKey(why: string): string {
+    return CAUSES.find(([piece]) => why.includes(piece))?.[1] ?? "vault.history.noShotOther";
+}
+
 export function splitRefs(refs: string[]): RowRefs {
     const out: RowRefs = { file: "", noShot: "", others: [] };
     for (const ref of refs) {

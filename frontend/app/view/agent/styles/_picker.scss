@@ -30,6 +30,11 @@
         --agent-session-tile-min: 480px;
     }
 
+    // Nothing in the picker makes the column scroll sideways in a very narrow pane or at high zoom.
+    .agent-picker > * {
+        min-width: 0;
+    }
+
     // Filter bar (SPEC_AGENT_PICKER_FILTER_SEARCH_2026_08_17.md) — sits
     // above MyAgentsList, narrowing it by name. Static (not sticky/
     // overlaid, unlike .agent-search-bar in _search.scss which is an
@@ -38,16 +43,20 @@
     .agent-picker-filter-bar {
         flex-shrink: 0;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--space-1);
         width: 100%;
         padding: var(--space-1) var(--space-2);
         background: color-mix(in srgb, var(--accent-color) 6%, var(--main-bg-color));
         border: 1px solid var(--border-color);
+        container-type: inline-size;
     }
 
     // The kit's FilterInput box, on the bar's tint.
     .agent-picker-filter {
+        // A basis of its own text width would wrap the sort control in a pane with room for both.
+        flex-basis: 0;
         background: var(--main-bg-color);
     }
 
@@ -63,6 +72,16 @@
         gap: var(--space-1);
         padding-left: var(--space-2);
         border-left: 1px solid var(--border-color);
+
+        // Too narrow for both: the sort control takes a row of its own, so the search box is never squeezed away.
+        @container (max-width: 320px) {
+            flex-basis: 100%;
+            flex-wrap: wrap;
+            min-width: 0;
+            margin-left: 0;
+            padding-left: 0;
+            border-left: none;
+        }
     }
 
     .agent-picker-sort-label {
@@ -89,6 +108,11 @@
         &:focus {
             border-color: var(--accent-color);
         }
+
+        @container (max-width: 320px) {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
     }
 
     // Two-tier picker (Phase 1 — SPEC_AGENT_PICKER_TWO_TIER_2026_05_24.md):
@@ -98,6 +122,8 @@
     // like peers, not a heading + a free-floating grid.
     .agent-picker-templates-header {
         width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: var(--text-sm);
         font-weight: 600;
         color: color-mix(in srgb, var(--main-text-color) 70%, transparent);
@@ -109,18 +135,24 @@
     // these two paragraphs keep the quiet one-line style.
     .agent-picker-templates-hint {
         width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is, like the intro's (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
     }
 
     // The intro under the New Agent header (#2594): the same quiet size as the
-    // old one-line hint, in short paragraphs and lists. Words wrap at spaces.
+    // old one-line hint, in short paragraphs and lists. Words wrap at spaces, and
+    // a word wider than the narrow pane breaks instead of widening the picker.
     .agent-picker-templates-intro {
         width: 100%;
         min-width: 0;
+        overflow-wrap: anywhere;
         font-size: var(--text-xs);
-        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        // A theme colour as it is: faded text was under 4.5:1 in a light theme (picker-intro-contrast.test.ts).
+        color: var(--secondary-text-color);
         margin: 0;
 
         // The first list and the paragraph after it sit in different elements,
@@ -286,6 +318,31 @@
         align-items: center;
         gap: var(--space-2);
         margin: var(--space-2) 0;
+        min-width: 0;
+
+        .ui-filter-chips {
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        // A very narrow pane can be narrower than a chip's one-line label ("Installed 0"); the chip shrinks to the
+        // row and wraps its words and count inside it instead of squeezing the picker wider. A label word never
+        // breaks inside the word (no overflow-wrap: anywhere); the count may take the next line.
+        .ui-filter-chip {
+            flex-wrap: wrap;
+            min-width: 0;
+            max-width: 100%;
+            padding-inline: var(--space-1);
+            white-space: normal;
+            overflow-wrap: normal;
+            word-break: normal;
+        }
+
+        @container agent-pane (max-width: 249px) {
+            .ui-filter-chip {
+                font-size: var(--text-sm);
+            }
+        }
     }
 
     .agent-card-filters-status,
@@ -368,11 +425,20 @@
             max-width: 100%;
             min-width: 0;
 
-            // .ui-tag's max-width: 100% shrinks a nowrap chip under its word.
-            // At 200% in a 200px pane "Local" ends a couple of pixels past the
-            // chip box, still inside the card. Grow the box to the word.
+            // Let a long chip wrap inside the card rather than forcing its min-content width past the edge
+            // (a long Omarchy chip such as "Signed in · Max" at 200% zoom); short chips still fit on one line.
+            // Tighter chip padding and gap at this width leave room for words such as "Omarchy" to stay whole.
             .ui-tag {
-                min-width: min-content;
+                min-width: 0;
+                max-width: 100%;
+                padding: 0 var(--space-1);
+                gap: var(--space-0-5);
+                white-space: normal;
+                overflow-wrap: break-word;
+
+                > i {
+                    flex-shrink: 0;
+                }
             }
         }
 
@@ -422,19 +488,32 @@
                 overflow-wrap: normal;
                 hyphens: none;
                 text-align: right;
+
+                // Block layout drops the tag's flex gap, which left the icon against the words.
+                > i {
+                    margin-right: var(--space-1);
+                }
             }
 
             // A card with no chips has nothing under the caption to hold the ribbon down.
             // A reserved line is too short once the label wraps to three or four lines at
             // 200%, and the ribbon then covers the title. The ribbon's own height is the room.
             &:not(.agent-card--has-tags) {
-                padding-bottom: var(--space-4);
+                padding-bottom: 0;
+
+                // The distance from the caption is kept on the words, so the ribbon itself can fall to the bottom.
+                .agent-card-info {
+                    margin-bottom: var(--space-2);
+                }
 
                 .ui-tag--ribbon {
                     position: static;
                     align-self: flex-end;
                     max-width: 100%;
-                    margin-top: var(--space-2);
+                    // A card stretched by a taller neighbour: the ribbon is in its corner, flush with the edges
+                    // like the ribbons beside it.
+                    margin-top: auto;
+                    margin-right: calc(-1 * var(--space-3));
                 }
             }
 
@@ -455,12 +534,6 @@
                 white-space: normal;
                 overflow-wrap: normal;
                 text-align: center;
-            }
-
-            // A wrapped ribbon is a line taller: reserve that line too, so it never covers
-            // the caption on a card with no chips.
-            &:not(.agent-card--has-tags) {
-                padding-bottom: calc(var(--agent-card-ribbon-room) + var(--space-3));
             }
         }
 

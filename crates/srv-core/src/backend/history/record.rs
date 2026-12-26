@@ -43,9 +43,49 @@ pub(crate) struct RecordSession {
     /// `(zone, start, end)` byte ranges of the zone's `output`, in record
     /// order. Empty for a session only the segment log knows.
     pub ranges: Vec<(String, i64, i64)>,
+    /// Its lines in each zone that has any, in record order.
+    pub parts: Vec<ZonePart>,
     /// Receive times of its first and last lines (unix ms); 0 = unknown.
     pub first_ms: i64,
     pub last_ms: i64,
+    /// `(zone, file)` of what only the provider's own file held, imported when the session ended
+    /// (`transcript::provider_end`) and the file removed.
+    pub imported: Option<(String, String)>,
+}
+
+/// What one zone holds of a session: a session carries on after "New
+/// conversation" when the provider keeps its id, so it can have several.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ZonePart {
+    pub zone: String,
+    /// Where its last lines in the zone end.
+    pub end: i64,
+    /// Receive times of its first and last lines in the zone (unix ms); 0 = unknown.
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
+
+impl RecordSession {
+    /// Adds a run of its lines in `zone`, received from `first` to `last`.
+    fn add_run(&mut self, zone: &str, run: &Run, (first, last): (i64, i64)) {
+        self.ranges.push((zone.to_string(), run.start, run.end));
+        widen(&mut self.first_ms, &mut self.last_ms, first, last);
+        match self.parts.last_mut().filter(|p| p.zone == zone) {
+            Some(part) => {
+                part.end = run.end;
+                widen(&mut part.first_ms, &mut part.last_ms, first, last);
+            }
+            None => self.parts.push(ZonePart { zone: zone.to_string(), end: run.end, first_ms: first, last_ms: last }),
+        }
+    }
+}
+
+/// Widens `first_ms..=last_ms` to take in `first..=last`; 0 is unknown.
+fn widen(first_ms: &mut i64, last_ms: &mut i64, first: i64, last: i64) {
+    if first != 0 && (*first_ms == 0 || first < *first_ms) {
+        *first_ms = first;
+    }
+    *last_ms = (*last_ms).max(last);
 }
 
 /// Consecutive lines of one session.
@@ -54,6 +94,24 @@ struct Run {
     session_id: String,
     start: i64,
     end: i64,
+}
+
+/// A message read from a session, with where its line sits in the record.
+#[derive(Debug, Clone)]
+pub(crate) struct LocatedMessage {
+    pub message: HistoryMessage,
+    /// The zone the line is in.
+    pub zone: String,
+    /// Byte offset just past the line, so a range ending here includes it.
+    pub end: u64,
+}
+
+/// Where a session's last message is in the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MessageRange {
+    pub zone: String,
+    /// Byte offset just past the last message's line.
+    pub end: u64,
 }
 
 /// How far a zone has been read, and what was found.
@@ -155,22 +213,19 @@ impl AgentRecords {
             }
             let stamps = zone_stamps(store, zone, &runs);
             for (i, run) in runs.iter().enumerate() {
-                let (first, last) = stamps.get(i).copied().unwrap_or((0, 0));
                 let session = by_id.entry(run.session_id.clone()).or_insert_with(|| {
                     order.push(run.session_id.clone());
                     RecordSession {
                         session_id: run.session_id.clone(),
                         cwd: scan.cwd.get(&run.session_id).cloned(),
                         ranges: Vec::new(),
+                        parts: Vec::new(),
                         first_ms: 0,
                         last_ms: 0,
+                        imported: None,
                     }
                 });
-                session.ranges.push((zone.clone(), run.start, run.end));
-                if first != 0 && (session.first_ms == 0 || first < session.first_ms) {
-                    session.first_ms = first;
-                }
-                session.last_ms = session.last_ms.max(last);
+                session.add_run(zone, run, stamps.get(i).copied().unwrap_or((0, 0)));
                 if session.cwd.is_none() {
                     session.cwd = scan.cwd.get(&run.session_id).cloned();
                 }
@@ -179,22 +234,37 @@ impl AgentRecords {
 
         // The segment log (#3676) names every session a spawn ran since it
         // shipped, even one whose output never reached the record.
+        let mut whole = std::collections::HashSet::new();
         for segment in crate::backend::continuity_segments::segments(store, uid) {
             let Some(sid) = segment.start.provider_session_id else { continue };
+            if crate::backend::provider_sessions::imports_whole(&segment.start.provider) {
+                whole.insert(sid.clone());
+            }
             by_id.entry(sid.clone()).or_insert_with(|| {
                 order.push(sid.clone());
                 RecordSession {
                     session_id: sid,
                     cwd: Some(segment.start.cwd).filter(|c| !c.is_empty()),
                     ranges: Vec::new(),
+                    parts: Vec::new(),
                     first_ms: segment.start.started_at_ms,
                     last_ms: segment.ended_at_ms.unwrap_or(segment.start.started_at_ms),
+                    imported: None,
                 }
             });
         }
 
         let position: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         let mut sessions: Vec<RecordSession> = by_id.into_values().collect();
+        if let Some(provider) = crate::backend::provider_sessions::provider_zone(uid) {
+            for session in sessions.iter_mut().filter(|s| !whole.contains(&s.session_id)) {
+                let sid = &session.session_id;
+                let file = crate::backend::transcript::provider_end::import_name(sid, &format!("{sid}.jsonl"));
+                if matches!(store.stat(&provider, &file), Ok(Some(_))) {
+                    session.imported = Some((provider.clone(), file));
+                }
+            }
+        }
         sessions.sort_by(|a, b| {
             b.last_ms
                 .cmp(&a.last_ms)
@@ -203,9 +273,65 @@ impl AgentRecords {
         (sessions, problems)
     }
 
+    /// The harnesses (provider ids) the segment log names for `uid` within a time window, each once.
+    pub(crate) fn harnesses_of(&self, uid: &str, since_ms: Option<i64>, until_ms: Option<i64>) -> std::collections::BTreeSet<String> {
+        let Some(store) = self.store() else {
+            return Default::default();
+        };
+        crate::backend::continuity_segments::segments(&store, uid)
+            .into_iter()
+            // One with no end recorded may have run on.
+            .filter(|s| since_ms.is_none_or(|since| s.ended_at_ms.is_none_or(|ended| ended >= since)))
+            .filter(|s| until_ms.is_none_or(|until| s.start.started_at_ms <= until))
+            .map(|s| s.start.provider)
+            .collect()
+    }
+
     /// A session's messages, from the record, with the receive time of each
     /// line; and how many of its records couldn't be read.
     pub(crate) fn read(&self, session: &RecordSession) -> Result<(Vec<HistoryMessage>, u32), HistoryError> {
+        self.read_located(session).map(|(messages, skipped)| {
+            (messages.into_iter().map(|m| m.message).collect(), skipped)
+        })
+    }
+
+    /// Where message positions `first_pos..=last_pos` of the session `session_id` end in the record:
+    /// the zone holding the last message and the byte just past its line, which is what the Agent
+    /// History view opens up to. The positions are indexes in the same message list [`Self::read`]
+    /// returns, so a tool result or an unreadable record line never shifts them.
+    /// `None` for an unknown session, a reversed range, or either position past the session's
+    /// last message.
+    pub(crate) fn locate_messages(
+        &self,
+        uid: &str,
+        session_id: &str,
+        first_pos: u32,
+        last_pos: u32,
+    ) -> Result<Option<MessageRange>, HistoryError> {
+        if last_pos < first_pos {
+            return Ok(None);
+        }
+        let (sessions, _) = self.sessions_of(uid);
+        let Some(session) = sessions.iter().find(|s| s.session_id == session_id) else {
+            return Ok(None);
+        };
+        // The same list, in the same order, that gave the entry its positions.
+        let (messages, _) = self.read_located(session)?;
+        let (Some(_), Some(last)) = (messages.get(first_pos as usize), messages.get(last_pos as usize)) else {
+            return Ok(None);
+        };
+        if last.zone.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(MessageRange {
+            zone: last.zone.clone(),
+            end: last.end,
+        }))
+    }
+
+    /// Every message of a session in record order, with its line's byte range.
+    /// Message positions are indexes in this list, the same ones `read` returns.
+    fn read_located(&self, session: &RecordSession) -> Result<(Vec<LocatedMessage>, u32), HistoryError> {
         let Some(store) = self.store() else {
             return Err(HistoryError::Other("AgentMux's transcript store isn't available".into()));
         };
@@ -214,7 +340,7 @@ impl AgentRecords {
         let mut skipped = 0u32;
         for (zone, start, end) in &session.ranges {
             let mut offsets: Vec<u64> = Vec::new();
-            let mut zone_messages: Vec<HistoryMessage> = Vec::new();
+            let mut zone_messages: Vec<LocatedMessage> = Vec::new();
             let owner = crate::backend::transcript::origin_sig::owner_of_zone(zone);
             for_each_line(store, zone, *start, *end, |line, offset| {
                 if line.iter().all(u8::is_ascii_whitespace) || is_stream_event(line) {
@@ -233,19 +359,48 @@ impl AgentRecords {
                 if let Some(mut message) = super::claude_adapter::message_from_entry(&entry, 0) {
                     message.origin = verified_origin(&entry);
                     offsets.push(offset as u64);
-                    zone_messages.push(message);
+                    zone_messages.push(LocatedMessage {
+                        message,
+                        zone: zone.clone(),
+                        end: (offset + line.len() as i64 + 1).max(0) as u64,
+                    });
                 }
             })
             .map_err(|e| HistoryError::Other(format!("agent record {zone}: {e}")))?;
             if let Some(stamps) = line_stamps(store, zone, &offsets) {
-                for (message, ms) in zone_messages.iter_mut().zip(stamps) {
-                    message.timestamp = ms;
+                for (located, ms) in zone_messages.iter_mut().zip(stamps) {
+                    located.message.timestamp = ms;
                 }
             }
             messages.extend(zone_messages);
         }
+        if let Some((zone, file)) = &session.imported {
+            skipped += add_imported(store, zone, file, &mut messages)?;
+        }
         Ok((messages, skipped))
     }
+}
+
+/// Adds what the record lacks of a session (a turn cut off by a crash or a full disk), from what was imported when
+/// it ended: each message goes before the first later one. It has no line of its own in the record, so it takes the
+/// place of the message before it. Returns how many imported lines couldn't be read.
+fn add_imported(store: &FileStore, zone: &str, file: &str, messages: &mut Vec<LocatedMessage>) -> Result<u32, HistoryError> {
+    let bytes = store.read_file(zone, file).map_err(|e| HistoryError::Other(format!("agent record {zone}: {e}")))?;
+    let mut skipped = 0;
+    for line in bytes.unwrap_or_default().split(|b| *b == b'\n').filter(|l| !l.iter().all(u8::is_ascii_whitespace)) {
+        let Ok(entry) = serde_json::from_slice::<serde_json::Value>(&crate::backend::transcript::withhold::lines(line)) else {
+            skipped += 1;
+            continue;
+        };
+        let written = entry.get("timestamp").and_then(|v| v.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        let at = written.map_or(0, |t| t.timestamp_millis());
+        let Some(message) = super::claude_adapter::message_from_entry(&entry, at) else { continue };
+        let later = messages.iter().position(|m| at != 0 && m.message.timestamp > at);
+        let before = later.unwrap_or(messages.len());
+        let (zone, end) = messages[..before].last().map(|m| (m.zone.clone(), m.end)).unwrap_or_default();
+        messages.insert(before, LocatedMessage { message, zone, end });
+    }
+    Ok(skipped)
 }
 
 /// The origin kind of a record that [`vet_line`](crate::backend::transcript::origin_sig::vet_line) let
@@ -528,6 +683,53 @@ mod tests {
         assert!(!after.contains(value) && after.contains(crate::backend::transcript::withhold::MARK), "{after}");
     }
 
+    /// Ending a session imports what only its provider file held, then removes the file: History must still show it.
+    #[test]
+    fn a_session_s_messages_include_what_only_its_import_holds() {
+        let fs = store();
+        append(&fs, &zone(), &[init("s1", "/work/a"), assistant("s1", "in the record")]);
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/s1/s1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let only = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"cut off by a crash"}]}}"#;
+        fs.append_data(&provider, "import/s1/s1.jsonl", format!("{only}\n").as_bytes()).unwrap();
+        let records = AgentRecords::new(Some(fs));
+        let (sessions, _) = records.sessions_of(UID);
+        let texts: Vec<String> = records.read(&sessions[0]).unwrap().0.into_iter().map(|m| m.content).collect();
+        assert_eq!(texts, vec!["in the record", "cut off by a crash"]);
+    }
+
+    /// A Codex rollout is imported whole, and none of its lines is a message History reads: nothing to load for it.
+    #[test]
+    fn a_session_imported_as_a_whole_file_is_not_read_as_messages() {
+        let fs = store();
+        let start = crate::backend::continuity_segments::Start {
+            segment_id: String::new(),
+            agent_uid: UID.into(),
+            definition_id: Some(UID.into()),
+            provider: "codex".into(),
+            config_dir: None,
+            provider_session_id: Some("thread-1".into()),
+            cwd: "/work/a".into(),
+            channel: "test".into(),
+            agentmux_version: "0.0.0".into(),
+            block_id: "b".into(),
+            zone: None,
+            byte_start: None,
+            started_at_ms: 1_000,
+            continuity_rung: crate::backend::continuity_segments::Rung::Fresh,
+            predecessor_segment_id: None,
+            lease_epoch: None,
+            identity_key: None,
+            forked_from: None,
+        };
+        crate::backend::continuity_segments::record_start(&fs, start).unwrap();
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/thread-1/thread-1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let (sessions, _) = AgentRecords::new(Some(fs)).sessions_of(UID);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].imported, None);
+    }
+
     /// Sessions come from the `session_id` each line carries; the message a
     /// person typed (no id) belongs to the session that answered it.
     #[test]
@@ -655,6 +857,108 @@ mod tests {
         let (messages, skipped) = records.read(&sessions[0]).unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(skipped, 1);
+    }
+
+    /// The scan reads whole conversations, slowly on a loaded machine: none of it may wait for the store's writer,
+    /// which every agent's appends share.
+    #[test]
+    fn the_record_is_read_while_the_writer_holds_its_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+        let first = init("s1", "/w");
+        append(&fs, &zone(), &[first.clone()]);
+        stamp(&fs, &zone(), 0, 1_000);
+        append(&fs, &zone(), &[assistant("s1", "answer")]);
+        stamp(&fs, &zone(), first.len() as u64 + 1, 5_000);
+
+        let held = fs.lock_conn();
+        let reader = {
+            let fs = fs.clone();
+            std::thread::spawn(move || {
+                let records = AgentRecords::new(Some(fs.clone()));
+                let (sessions, problems) = records.sessions_of(UID);
+                let (messages, _) = records.read(&sessions[0]).unwrap();
+                let zones = fs.zone_ids_with_prefix("agent:").unwrap();
+                (problems, sessions[0].last_ms, messages.len(), zones)
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !reader.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reader.is_finished(), "the history scan waited for the writer's connection");
+        drop(held);
+        let (problems, last_ms, messages, zones) = reader.join().unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((last_ms, messages), (5_000, 1));
+        assert_eq!(zones, vec![zone()]);
+    }
+
+    #[test]
+    fn a_range_of_message_positions_locates_the_byte_past_its_last_line() {
+        let fs = store();
+        let line = |text: &str, kind: &str| {
+            format!(r#"{{"type":"user","message":{{"role":"user","content":"{text}"}},"amx":{{"v":1,"origin":{{"kind":"{kind}"}}}}}}"#)
+        };
+        let signed = |text: &str| {
+            String::from_utf8(crate::backend::transcript::origin_sig::sign_line(UID, line(text, "user").as_bytes(), 1)).unwrap()
+        };
+        let tool_only = format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"tool_use","name":"Bash","input":{{"command":"ls"}}}}]}},"session_id":"s1"}}"#);
+        let tool_result = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"output"}]}}"#.to_string();
+        let lines = vec![
+            init("s1", "/w"),
+            signed("person"),
+            assistant("s1", "answer"),
+            tool_only,
+            typed("unsigned"),
+            tool_result,
+            assistant("s1", "last answer"),
+        ];
+        append(&fs, &zone(), &lines);
+        let records = AgentRecords::new(Some(fs));
+        let starts: Vec<u64> = {
+            let mut at = 0u64;
+            lines
+                .iter()
+                .map(|l| {
+                    let here = at;
+                    at += l.len() as u64 + 1;
+                    here
+                })
+                .collect()
+        };
+
+        let whole = records.locate_messages(UID, "s1", 0, 4).unwrap().unwrap();
+        assert_eq!((whole.zone.as_str(), whole.end), (zone().as_str(), starts[6] + lines[6].len() as u64 + 1));
+        let at_the_tool_call = records.locate_messages(UID, "s1", 2, 2).unwrap().unwrap();
+        assert_eq!(at_the_tool_call.end, starts[3] + lines[3].len() as u64 + 1);
+        assert_eq!(records.locate_messages(UID, "s1", 5, 5).unwrap().is_none(), true, "past the last message");
+        assert!(records.locate_messages(UID, "s1", 4, 3).unwrap().is_none(), "a reversed range");
+        assert!(records.locate_messages(UID, "nope", 0, 0).unwrap().is_none(), "an unknown session");
+    }
+
+    #[test]
+    fn a_range_names_the_zone_its_last_message_is_in_when_a_session_spans_an_archive() {
+        let fs = store();
+        let archive = format!("agent:{UID}:archive:1790000000000");
+        append(&fs, &archive, &[init("s1", "/w"), assistant("s1", "archived answer")]);
+        append(&fs, &zone(), &[assistant("s1", "current answer")]);
+        let records = AgentRecords::new(Some(fs.clone()));
+        let (sessions, _) = records.sessions_of(UID);
+        let session = sessions.iter().find(|s| s.session_id == "s1").unwrap();
+        assert_eq!(session.ranges.len(), 2);
+
+        let both = records.locate_messages(UID, "s1", 0, 1).unwrap().unwrap();
+        assert_eq!(
+            both,
+            MessageRange { zone: zone(), end: fs.stat(&zone(), OUTPUT_FILE).unwrap().unwrap().size as u64 },
+            "the last message is in the current conversation"
+        );
+        let archived = records.locate_messages(UID, "s1", 0, 0).unwrap().unwrap();
+        assert_eq!(
+            archived,
+            MessageRange { zone: archive.clone(), end: fs.stat(&archive, OUTPUT_FILE).unwrap().unwrap().size as u64 }
+        );
     }
 
     #[test]

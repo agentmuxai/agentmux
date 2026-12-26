@@ -20,6 +20,41 @@ import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/section
 import "./widget-install-card.scss";
 import { t } from "@/app/i18n/i18n";
 
+/** Both versions of an update; one number with "new files" when only the files changed. */
+function versionsOf(r: WidgetInstallRequest): string {
+    return r.installed_version === r.version
+        ? t("widgetInstall.sameVersion", { version: r.version })
+        : t("widgetInstall.versions", { from: r.installed_version ?? "", to: r.version });
+}
+
+/**
+ * The prompt's sentence: who wants to install or update what, or where a request no agent made comes from.
+ * A request that would replace an approved version says so and names both, however it came.
+ */
+export function installTitle(r: WidgetInstallRequest): string {
+    const { agent, name } = r;
+    if (r.source) {
+        const title = r.source === "catalog" ? t("widgetInstall.titleCatalog", { name }) : t("widgetInstall.titleWaiting", { name });
+        return r.installed_version ? t("widgetInstall.withVersions", { title, versions: versionsOf(r) }) : title;
+    }
+    return r.installed_version
+        ? t("widgetInstall.titleUpdate", { agent, name, versions: versionsOf(r) })
+        : t("widgetInstall.title", { agent, name });
+}
+
+export function approveLabel(r: WidgetInstallRequest): string {
+    return r.installed_version ? installLabel(r, t("settingsWidgetApproval.update")) : installLabel(r);
+}
+
+export function denyLabel(r: WidgetInstallRequest): string {
+    return r.installed_version ? t("widgetInstall.denyUpdate") : t("widgetInstall.deny");
+}
+
+/** What the title doesn't say: whoever offered an update before a restart, an agent included, isn't known any more. */
+export function InstallNote(props: { request: WidgetInstallRequest }): JSX.Element {
+    return props.request.source === "waiting" ? <p>{t("widgetInstall.waitingNote")}</p> : null;
+}
+
 export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide: (approve: boolean) => Promise<void> } & PaneRequestProps): JSX.Element {
     const r = props.request;
     // A widget signed by a different key than the publisher's usual one widens what the person trusts: a Confirm; otherwise an Allow.
@@ -34,12 +69,13 @@ export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide
         }
     };
     return (
-        <section class="widget-install-card" data-prompt-class={cls} aria-label={t("widgetInstall.title", { agent: r.agent, name: r.name })}>
+        <section class="widget-install-card" data-prompt-class={cls} aria-label={installTitle(r)}>
             <PromptHeader class={cls} />
             <h3 class="widget-install-card-title">
-                {t("widgetInstall.title", { agent: r.agent, name: r.name })}
+                {installTitle(r)}
             </h3>
             <div class="widget-install-card-body">
+                <InstallNote request={r} />
                 <WidgetApprovalDetails pkg={r} />
                 {error() && (
                     <div class="settings-config-error" role="alert">
@@ -48,9 +84,9 @@ export function WidgetInstallCard(props: { request: WidgetInstallRequest; decide
                 )}
             </div>
             <div class="widget-install-card-actions">
-                <Button onClick={() => answer(false)}>{t("widgetInstall.deny")}</Button>
+                <Button onClick={() => answer(false)}>{denyLabel(r)}</Button>
                 <Button tone={promptTone(cls)} onClick={() => answer(true)}>
-                    {installLabel(r)}
+                    {approveLabel(r)}
                 </Button>
             </div>
         </section>

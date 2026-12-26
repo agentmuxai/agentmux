@@ -26,7 +26,7 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string }"
         },
         {
             "command": "away.confirm",
@@ -47,6 +47,44 @@
         {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
+        },
+        {
+            "command": "contacts.accept",
+            "method": "ContactsAcceptCommand"
+        },
+        {
+            "command": "contacts.block",
+            "method": "ContactsBlockCommand"
+        },
+        {
+            "command": "contacts.ignore",
+            "method": "ContactsIgnoreCommand"
+        },
+        {
+            "command": "contacts.revoke",
+            "method": "ContactsRevokeCommand"
+        },
+        {
+            "command": "contacts.unblock",
+            "method": "ContactsUnblockCommand"
+        },
+        {
+            "command": "contacts.view",
+            "method": "ContactsViewCommand",
+            "send": "data ?? {}"
+        },
+        {
+            "command": "packs.list",
+            "method": "PacksListCommand",
+            "send": "{}"
+        },
+        {
+            "command": "packs.rollback",
+            "method": "PacksRollbackCommand"
+        },
+        {
+            "command": "packs.stage",
+            "method": "PacksStageCommand"
         },
         {
             "command": "session:activity_summary",
@@ -189,6 +227,10 @@
         {
             "command": "sensitive.decide",
             "method": "SensitiveDecideCommand"
+        },
+        {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
         },
         {
             "command": "agent.notice.decide",
@@ -363,6 +405,10 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.save-as",
+            "method": "AttachmentsSaveAsCommand"
         },
         {
             "command": "attachments.sent-files",
@@ -749,6 +795,10 @@
             "method": "FsOpResolveCommand"
         },
         {
+            "command": "fs.op.running",
+            "method": "FsOpRunningCommand"
+        },
+        {
             "command": "fs.op.start",
             "method": "FsOpStartCommand"
         },
@@ -1085,7 +1135,7 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; index_only?: boolean }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
@@ -2042,6 +2092,10 @@
             "method": "HistoryAgentSessionsCommand"
         },
         {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
+        },
+        {
             "command": "audit.query",
             "method": "AuditQueryCommand"
         },
@@ -2515,6 +2569,12 @@
         {
             "command": "notifications.notice_set",
             "method": "NotificationsNoticeSetCommand"
+        },
+        {
+            "command": "vault.deepseek_key",
+            "method": "VaultDeepSeekKeyCommand",
+            "dataType": "{ op: \"save\" | \"decline\" | \"request\"; key?: string; request_id?: string }",
+            "returns": "import(\"@/app/view/vault/vault-store\").DeepSeekKeyAnswer"
         }
     ]
 }

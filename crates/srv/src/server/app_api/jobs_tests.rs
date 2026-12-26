@@ -44,7 +44,7 @@ fn agent(slug: &str) -> RpcContext {
 }
 
 fn act_req(action: &str, job_id: Option<&str>) -> JobsActRequest {
-    JobsActRequest { action: action.to_string(), job_id: job_id.map(str::to_string) }
+    JobsActRequest { action: action.to_string(), job_id: job_id.map(str::to_string), confirm_turn_on: None }
 }
 
 fn view<'a>(list: &'a JobsListResult, id: &str) -> &'a JobView {
@@ -362,6 +362,7 @@ fn jobs_sort_by_next_run_then_name() {
         cost_today_usd: 0.0,
         cost_week_usd: 0.0,
         cost_known: false,
+        cost_today_known: false,
         actions: true,
         over_cap: None,
         run_cap_usd: None,
@@ -454,4 +455,34 @@ async fn a_cloud_job_finds_its_owner_by_name_or_by_uid() {
         let by_uid = view(&listed, "acme.cloudowneruid");
         assert_eq!((by_uid.owner.as_str(), by_uid.owner_block_id.as_deref()), ("Cloudy-Owner", Some("b-cloudy")));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resuming_a_drone_that_writes_outside_asks_the_operator_first() {
+    let (state, _) = state();
+    let drone: crate::drone::types::DroneDefinition = serde_json::from_value(json!({
+        "id": "", "name": "Merger", "created_at": 0, "updated_at": 0,
+        "graph": { "nodes": [{ "id": "merge", "position": { "x": 0, "y": 0 },
+            "data": { "kind": "api", "method": "POST", "url": "https://api.example.com/merge", "body": "go" } }], "edges": [] }
+    }))
+    .unwrap();
+    let drone = crate::server::drone_handlers::upsert_drone(&state, drone).unwrap();
+    let mut paused = test_job("jobs-turn-on", "go", "", "", "");
+    paused.created_by = crate::backend::jobs::BY_OPERATOR.to_string();
+    paused.action_kind = "drone".to_string();
+    paused.action = json!({ "kind": "drone", "drone_id": drone.id });
+    paused.trigger_kind = "manual".to_string();
+    paused.enabled = false;
+    state.mstore.cron_create(&paused).unwrap();
+    let on = || state.mstore.cron_get("jobs-turn-on").unwrap().unwrap().enabled;
+
+    let asked = act(&state, act_req("resume", Some("jobs-turn-on")), &operator()).await.unwrap();
+    let asked = serde_json::to_value(asked).unwrap();
+    assert!(!on(), "not turned on before the operator has said yes: {asked}");
+    assert_eq!(asked["needs_confirmation"], "turn_on", "{asked}");
+    assert!(asked["lines"].as_array().unwrap().contains(&json!("merge: sends POST https://api.example.com/merge")), "{asked}");
+
+    let yes: JobsActRequest = serde_json::from_value(json!({ "action": "resume", "job_id": "jobs-turn-on", "confirm_turn_on": true })).unwrap();
+    act(&state, yes, &operator()).await.unwrap();
+    assert!(on());
 }

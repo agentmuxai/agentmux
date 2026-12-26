@@ -492,7 +492,10 @@ pub(super) async fn handle_reactive_inject(
         "reactive inject request received"
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
-    Json(detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await)
+    let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
+    let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
+    super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
+    Json(answer)
 }
 
 /// Deliver an inject — verify, try this instance, then forward
@@ -556,7 +559,12 @@ pub(crate) async fn deliver(
         return not_running_here(&resp.request_id, &req.target_agent);
     }
 
-    if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
+    if is_not_found && req.chat.is_some() {
+        // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
+        if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {
+            return flow_notes::noted(state, &req, held);
+        }
+    } else if is_not_found {
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }
@@ -652,6 +660,8 @@ async fn admit(
     }
 
     if let Some(expired) = Box::pin(lan_order::take_turn(req, &mut replay)).await { return Err(*expired); } super::jekt_files::prepare(req).await;
+    // Another person's message may have waited since the gate passed it.
+    if let Err(refused) = super::lan_gate::jekt::still_stands(state, req) { super::jekt_files::settle(req, false); return Err(refused); }
     Ok(replay)
 }
 

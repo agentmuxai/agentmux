@@ -73,7 +73,13 @@ pub fn move_to(mstore: &Store, def_id: &str, harness: &str, target: Target<'_>, 
         }
     };
     let moved = Moved { from, to };
+    // A choice, even of the place the agent is already on.
+    super::pending_route::forget(mstore, def_id);
     if !moved.changed() {
+        // A saved choice that can't be read is no place to come `from`, yet it refuses the start: the own sign-in takes it off.
+        if moved.to.is_none() && launch::saved_choice(mstore, def_id).is_err() {
+            mstore.agent_content_delete(def_id, launch::CONTENT_TYPE).map_err(|e| e.to_string())?;
+        }
         return Ok(moved);
     }
     remember_previous(mstore, def_id, moved.from.as_ref())?;
@@ -118,18 +124,29 @@ pub(super) fn restore(mstore: &Store, def_id: &str, to: &Previous) -> Result<(),
     Ok(())
 }
 
+/// Adds `left` to the routes being left: an earlier one may still be running the turn.
 fn mark_leaving(mstore: &Store, def_id: &str, left: &Choice) -> Result<(), String> {
-    let content = serde_json::to_string(left).map_err(|e| e.to_string())?;
+    let mut all = launch::leaving(mstore, def_id);
+    all.retain(|c| c.route != left.route);
+    all.push(left.clone());
+    let content = serde_json::to_string(&all).map_err(|e| e.to_string())?;
     mstore
         .agent_content_set(&AgentContent { agent_id: def_id.to_string(), content_type: launch::LEAVING_TYPE.to_string(), content, updated_at: agentmux_common::time::now_ms() })
         .map_err(|e| e.to_string())
 }
 
-/// Ends the access of a route the agent has left: the harness has been relaunched without it, or nothing is left to
+/// Ends the access of every route the agent has left: the harness has been relaunched without it, or nothing is left to
 /// relaunch. Until then the gateway keeps answering its token, so a turn in flight is not cut off.
 pub fn finish_leaving(mstore: &Store, def_id: &str) {
-    let Some(left) = launch::leaving(mstore, def_id) else { return };
-    token::revoke(def_id, &left.route);
+    let left = launch::leaving(mstore, def_id);
+    if left.is_empty() {
+        return;
+    }
+    // A route the agent has since returned to keeps its access.
+    let chosen = launch::choice_of(mstore, def_id).map(|c| c.route);
+    for l in left.iter().filter(|l| Some(&l.route) != chosen.as_ref()) {
+        token::revoke(def_id, &l.route);
+    }
     if let Err(e) = mstore.agent_content_delete(def_id, launch::LEAVING_TYPE) {
         tracing::warn!(def_id, error = %e, "model route: the left route's mark was not cleared");
     }
@@ -210,6 +227,28 @@ mod tests {
     }
 
     #[test]
+    fn choosing_the_own_sign_in_takes_off_a_saved_route_that_cannot_be_read() {
+        let s = store();
+        s.agent_content_set(&AgentContent { agent_id: "a1".into(), content_type: launch::CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 }).unwrap();
+        assert!(launch::saved_choice(&s, "a1").is_err());
+        move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
+        assert_eq!(launch::saved_choice(&s, "a1"), Ok(None));
+    }
+
+    /// Choosing the harness's own sign-in is a choice too, even for an agent already on it: a route it was waiting to take
+    /// after a move is not put over it when the key is added later.
+    #[test]
+    fn choosing_the_own_sign_in_drops_a_route_the_agent_was_waiting_for() {
+        use super::super::pending_route::{self, Pending, Settled};
+        let s = store();
+        let waiting = Pending { harness: "claude".into(), route: "openrouter".into(), model: PRO.into(), key_label: "OpenRouter API key".into() };
+        pending_route::set_pending(&s, "a1", &waiting).unwrap();
+        move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
+        assert_eq!(pending_route::settle(&s, "a1", |_| true), Settled::Nothing);
+        assert!(launch::choice_of(&s, "a1").is_none());
+    }
+
+    #[test]
     fn a_move_keeps_where_the_agent_was_and_a_move_back_returns_to_it() {
         let s = store();
         let on = |model| Target::Route { route: "openrouter", model };
@@ -222,11 +261,26 @@ mod tests {
         assert_eq!(launch::choice_of(&s, "a1").unwrap().model, PRO);
         let left = move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
         assert_eq!(left.to, None);
-        assert_eq!(launch::leaving(&s, "a1").map(|c| (c.route, c.model)), Some(("openrouter".into(), PRO.into())), "a turn in flight keeps its token and model until the relaunch");
+        let left_now: Vec<_> = launch::leaving(&s, "a1").into_iter().map(|c| (c.route, c.model)).collect();
+        assert_eq!(left_now, [("openrouter".to_string(), PRO.to_string())], "a turn in flight keeps its token and model until the relaunch");
         finish_leaving(&s, "a1");
-        assert!(launch::leaving(&s, "a1").is_none());
+        assert!(launch::leaving(&s, "a1").is_empty());
         assert!(launch::choice_of(&s, "a1").is_none());
         assert_eq!(previous_of(&s, "a1").unwrap().model, PRO);
+    }
+
+    #[test]
+    fn a_second_change_within_a_turn_keeps_the_first_route_until_the_relaunch() {
+        let s = store();
+        let openrouter = catalog::route("openrouter").unwrap();
+        move_to(&s, "a1", "claude", Target::Route { route: "openrouter", model: FLASH }, |_| true).unwrap();
+        move_to(&s, "a1", "claude", Target::Route { route: super::super::bedrock::ROUTE_ID, model: "" }, |_| true).unwrap();
+        move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
+
+        assert_eq!(launch::model_on_route(&s, "a1", openrouter).map(|m| m.id), Some(FLASH), "the turn still runs on it");
+        finish_leaving(&s, "a1");
+        assert!(launch::model_on_route(&s, "a1", openrouter).is_none());
+        assert!(launch::leaving(&s, "a1").is_empty());
     }
 
     #[test]
@@ -264,9 +318,9 @@ mod tests {
         move_to(&s, "a1", "claude", Target::Route { route: "openrouter", model: FLASH }, |_| true).unwrap();
         move_to(&s, "a1", "claude", Target::OwnLogin, |_| true).unwrap();
         finish_leaving_after_relaunch(&s, "a1", idle, |b| b == busy);
-        assert!(launch::leaving(&s, "a1").is_some(), "the idle pane's relaunch leaves the busy pane its token");
+        assert!(!launch::leaving(&s, "a1").is_empty(), "the idle pane's relaunch leaves the busy pane its token");
         finish_leaving_after_relaunch(&s, "a1", busy, |b| b == busy);
-        assert!(launch::leaving(&s, "a1").is_none(), "the busy pane's own relaunch ends it");
+        assert!(launch::leaving(&s, "a1").is_empty(), "the busy pane's own relaunch ends it");
     }
 
     #[test]

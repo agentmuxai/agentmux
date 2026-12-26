@@ -6,6 +6,7 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+pub mod agent_conversations;
 mod agent_copy_links;
 pub mod agent_credentials;
 pub mod agent_groups;
@@ -24,6 +25,9 @@ pub mod stored_keys_withheld;
 pub mod signing_key_seal;
 pub mod sealed_signins;
 pub mod db_copy;
+pub mod drone_retention;
+#[cfg(test)]
+mod drone_retention_tests;
 pub mod drone_store;
 pub mod drone_types;
 pub mod wan_identity;
@@ -55,6 +59,7 @@ pub mod background_container_calls;
 pub mod background_tasks;
 pub mod content;
 pub mod connector_tokens;
+pub mod contact_lobby;
 pub mod bulletins;
 pub mod chat;
 pub mod chat_block;
@@ -66,9 +71,13 @@ mod chat_tests;
 mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
+pub mod approvals;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;
+pub mod person_text;
+#[cfg(test)]
+mod person_text_tests;
 #[cfg(test)]
 mod private_meta_tests;
 #[cfg(test)]
@@ -134,6 +143,7 @@ pub mod away_offers;
 pub mod agent_input_history;
 pub mod widget_storage;
 pub mod work_board;
+pub mod work_board_counts;
 pub mod work_board_stages;
 pub mod work_boards;
 pub mod work_claims;
@@ -141,6 +151,8 @@ pub mod github_unlinked;
 pub mod google_grants;
 pub mod people;
 pub mod work_deps;
+pub mod work_done;
+pub mod work_done_rules;
 pub mod work_factory;
 pub mod work_factory_gates;
 pub mod work_factory_stages;

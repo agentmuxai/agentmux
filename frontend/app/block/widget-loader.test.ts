@@ -56,6 +56,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
         files_url: "/agentmux/widget-files/x/h1/k/",
         implied: false,
         folder: `C:/Users/me/.agentmux/widgets/${id}`,
+        pack: null,
         ...over,
     };
 }

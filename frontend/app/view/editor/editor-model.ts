@@ -73,7 +73,9 @@ import { openRemoteFile } from "./open-from-remote";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
-import { saveScratchAs, saveTab, type SaveHost } from "./editor-save";
+import { recheckWatchedFiles, type ReconnectHost } from "./editor-reconnect";
+import { onReconnectRefresh } from "@/app/store/domain-store";
+import { saveScratchAs, saveTab, saveUnsavedTabs, type SaveHost } from "./editor-save";
 import { editorText, sha256Hex } from "./editor-hash";
 import { t } from "@/app/i18n/i18n";
 
@@ -259,6 +261,7 @@ export class EditorViewModel {
     // the same path from this same pane is idempotent.
     private _watchedPathByTab = new Map<string, string>();
     private _unsubFileChanged: () => void = () => {};
+    private _unsubReconnect = onReconnectRefresh(() => void recheckWatchedFiles(this._reconnectHost()));
     /** A rename by any pane or window: this pane's tabs on that file follow. */
     private _unsubRenamed = onMuxEvent(WpsEvent.FileRenamed, (data) => followRename(this, data));
     private _disposePendingOpenFilesEffect: () => void = () => {};
@@ -282,6 +285,14 @@ export class EditorViewModel {
         reload: async (t) => void ((await this._loadFileIntoTab(t.id, t.filePath, { replaceUnsaved: true })) && dispatch(this.blockId, { type: "ClearDirty", tabId: t.id, source: "system" })),
         // saveFile writes the tab in front: only when it is still this one.
         overwrite: async (t) => void (this.activeTabAtom()?.id === t.id && (await this.saveFile({ overwrite: true }))),
+        markUnsaved: (id) => dispatch(this.blockId, { type: "MarkDirty", tabId: id, source: "system" }),
+        markSavedIfUnchanged: async (id) => {
+            const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === id);
+            const text = this._contentByTab.get(id);
+            if (!tab || text === undefined) return;
+            // Typed in while the file was away: that text is still unsaved.
+            if ((await sha256Hex(text)) === tab.contentHash && this._contentByTab.get(id) === text) dispatch(this.blockId, { type: "ClearDirty", tabId: id, source: "system" });
+        },
     });
 
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
@@ -333,7 +344,7 @@ export class EditorViewModel {
         // Live-reload: one subscription per pane, scoped to this block.
         // Fires when a path open in one of this pane's tabs changes on disk.
         this._unsubFileChanged = onMuxEvent(WpsEvent.EditorFileChanged, (data) => {
-                if (data.path) void this._handleExternalFileChanged(data.path);
+                if (data.path) void this._handleExternalFileChanged(data.path, data.removed);
             }, makeORef("block", blockId));
 
         // Pane-reuse (SPEC_EDITOR_MCP_OPEN_BLANK_PREVIEW_AND_PANE_REUSE_2026_08_03.md
@@ -870,19 +881,33 @@ export class EditorViewModel {
 
     /** Handler for `editor:file_changed` MPS events. Reloads every open tab
      *  in this pane pointing at the changed path — but only if it's clean.
-     *  A dirty tab is never auto-clobbered: it asks Reload or Keep mine. */
-    private async _handleExternalFileChanged(rawPath: string): Promise<void> {
+     *  A dirty tab is never auto-clobbered: it asks Reload or Keep mine. A
+     *  removed file marks its tabs deleted; there is nothing to reload. */
+    private async _handleExternalFileChanged(rawPath: string, removed?: boolean): Promise<void> {
         const canonical = canonicalizePath(rawPath);
         const tabs = snapshot(this.blockId)?.tabs ?? [];
         for (const tab of tabs) {
             if (canonicalizePath(tab.filePath) !== canonical) continue;
-            if (tab.dirty) {
+            if (removed) {
+                this.diskConflicts.noteGone(tab);
+                continue;
+            }
+            await this.diskConflicts.fileReturned(tab.id);
+            if (snapshot(this.blockId)?.tabs.find((t) => t.id === tab.id)?.dirty) {
                 void this.diskConflicts.noteChange(tab);
                 continue;
             }
             if (this._loadingPaths.has(canonical)) continue; // a load is already in flight for this path
             await this._loadFileIntoTab(tab.id, tab.filePath, { skipIfHashMatches: tab.contentHash, keepEdits: true });
         }
+    }
+
+    private _reconnectHost(): ReconnectHost {
+        return {
+            blockId: this.blockId,
+            watched: () => [...this._watchedPathByTab.values()],
+            changed: (path, gone) => this._handleExternalFileChanged(path, gone),
+        };
     }
 
     /** Sync the backend watch registration for `tabId` to `canonicalPath`.
@@ -999,6 +1024,11 @@ export class EditorViewModel {
         return saveTab(this._saveHost(), opts);
     }
 
+    /** "Save and continue": see `saveUnsavedTabs`. */
+    saveUnsaved(): Promise<string | null> {
+        return saveUnsavedTabs(this._saveHost(), (tabId) => this.switchTab(tabId));
+    }
+
     private _saveHost(): SaveHost {
         return {
             blockId: this.blockId,
@@ -1111,11 +1141,11 @@ export class EditorViewModel {
         dispatch(this.blockId, { type: "MarkDirty", tabId, source: "system" });
     }
 
-    /** Promote the active scratch tab to a real path (Save As). Answers why it
-     *  failed, or null; `report: false` when the caller shows that itself (the
-     *  tab's name box) rather than the pane's error line. */
-    saveFileAs(destPath: string, report = true): Promise<string | null> {
-        return saveScratchAs(this._saveHost(), destPath, report);
+    /** Promote the Untitled tab `tabId` (default: the one in front) to a real path
+     *  (Save As). Answers why it failed, or null; `report: false` when the caller
+     *  shows that itself (the tab's name box) rather than the pane's error line. */
+    saveFileAs(destPath: string, report = true, tabId?: string): Promise<string | null> {
+        return saveScratchAs(this._saveHost(), destPath, report, tabId);
     }
 
     // ── File tree mutations ─────────────────────────────────────────────
@@ -1420,6 +1450,7 @@ export class EditorViewModel {
         this._disposeUnsaved();
         this._unsavedText.dispose();
         this._unsubFileChanged();
+        this._unsubReconnect();
         this._unsubRenamed();
         this._disposePendingOpenFilesEffect();
         for (const tabId of [...this._watchedPathByTab.keys()]) this._unwatchTab(tabId);

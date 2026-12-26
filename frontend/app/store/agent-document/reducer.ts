@@ -19,6 +19,7 @@ import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
+import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
 import {
     AgentDocumentCommand,
@@ -181,7 +182,21 @@ function cancelRunningTool(pass: ScrubPass, i: number, n: ToolNode): void {
     });
 }
 
-/** An AskUserQuestion with content after it was answered: resolve it and clear `question`. */
+/** Rows that reach the pane while the agent waits on a question: messages to it, and AgentMux's and the CLI's notes. */
+const NOT_THE_AGENT_GOING_ON: ReadonlySet<DocumentNode["type"]> = new Set<DocumentNode["type"]>([
+    "user_message", "agent_message", "jekt_message", "system_note", "cli_notice", "context_delivery",
+    "memory_reinjection", "resume_preflight", "ambient_narration", "day_divider", "history_link",
+]);
+
+/** Whether the agent itself went on after `nodes[i]`, which a question it asked only allows once it is answered. */
+function agentWentOn(nodes: DocumentNode[], i: number): boolean {
+    for (let j = i + 1; j < nodes.length; j++) {
+        if (!NOT_THE_AGENT_GOING_ON.has(nodes[j].type)) return true;
+    }
+    return false;
+}
+
+/** An AskUserQuestion the agent went on from was answered: resolve it and clear `question`. */
 function resolveAnsweredQuestion(pass: ScrubPass, i: number, n: ToolNode): void {
     replaceScrubbed(pass, i, {
         ...n,
@@ -213,13 +228,12 @@ function stopRunningShell(pass: ScrubPass, i: number, n: ShellNode): void {
  *   - Tool nodes with `status === "running"` → set
  *     `status: "canceled"`.
  *   - Tool nodes with `status === "awaiting_answer"` (AskUserQuestion)
- *     that have content AFTER them → the conversation continued past the
- *     question, so it was answered → set `status: "success"` and clear
+ *     that the agent went on from → it was answered → set `status: "success"`
+ *     and clear
  *     `question`, so the question panel does NOT re-surface on reload (the
- *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). A
- *     TAIL awaiting_answer is left alone (same last-node heuristic as
- *     thinking): a one-shot agent that just asked has the question as the
- *     tail when SessionEnd fires, and it's still answerable.
+ *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). One
+ *     with only messages and notes after it is left alone: it's still
+ *     answerable.
  *
  * `pending_approval` tools are left alone: they represent a user
  * decision still in flight, not an interrupted stream. The user
@@ -260,14 +274,12 @@ function scrubOrphanedInProgress(nodes: DocumentNode[], at: number, opts?: Scrub
             cancelRunningTool(pass, i, n);
             continue;
         }
-        // AskUserQuestion that has content AFTER it was answered (the
-        // conversation continued past the question) → resolve to success and
-        // clear `question` so the panel doesn't re-surface on reload. A TAIL
-        // awaiting_answer (i === lastIdx) is deliberately left alone: it may
-        // still be answerable — a one-shot agent that just asked (SessionEnd
-        // fires while the question is the tail) or a resumable reopened
-        // session. Using the same last-node heuristic as the thinking scrub.
-        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && i !== lastIdx) {
+        // AskUserQuestion the agent went on from (or in an older page, with
+        // the conversation after it) was answered → resolve to success and
+        // clear `question` so the panel doesn't re-surface on reload. One with
+        // only messages and notes after it is left alone: it may still be
+        // answerable — the agent is waiting, or a one-shot agent just asked.
+        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && (hasContentAfter || agentWentOn(nodes, i))) {
             resolveAnsweredQuestion(pass, i, n);
             continue;
         }
@@ -362,17 +374,18 @@ function onSessionEnd(
 }
 
 function onHistoryLoaded(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryLoaded">,
     nowMs: number,
 ): ReducerResult {
     if (command.nodes.length === 0) {
-        return { state, events: [] };
+        return { state: before, events: [] };
     }
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
     let duplicates = 0;
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) {
             duplicates++;
             continue;
@@ -419,7 +432,7 @@ function onHistoryLoaded(
     // canceled. Tools are still scrubbed by status field.
     // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
     const scrubResult = scrubOrphanedInProgress(fresh, nowMs, {
-        hasContentAfter: state.nodes.length > 0,
+        hasContentAfter: before.nodes.length > 0,
     });
     const scrubbed = scrubResult ? scrubResult.nodes : fresh;
     // Planned against the whole document, as a pass would: a background
@@ -459,10 +472,11 @@ function onHistoryLoaded(
 }
 
 function onHistoryRestored(
-    state: AgentDocumentState,
+    before: AgentDocumentState,
     command: Cmd<"HistoryRestored">,
     nowMs: number,
 ): ReducerResult {
+    const { state, older } = rejoinSplitToolCalls(before, command.nodes);
     // Prepend snapshot nodes (older) onto whatever live-stream
     // nodes have already landed during the async snapshot read
     // window. Dedup by id so any overlap (snapshot saved 30s
@@ -476,7 +490,7 @@ function onHistoryRestored(
     // Spec docs/specs/SPEC_AGENT_PANE_STATE_PERSISTENCE_2026_05_15.md §4.5.
     const nextIdSet = new Set(state.nodeIdSet);
     const fresh: DocumentNode[] = [];
-    for (const n of command.nodes) {
+    for (const n of older) {
         if (nextIdSet.has(n.id)) continue;
         nextIdSet.add(n.id);
         fresh.push(n);
@@ -772,7 +786,8 @@ function onStreamTruncate(
     opts?: ReducerOptions,
 ): ReducerResult {
     const graceMs = opts?.truncateGraceMs ?? TRUNCATE_GRACE_MS;
-    if (shouldSuppressTruncate(state, nowMs, graceMs)) {
+    // Another transcript is not the reconnect race the grace window guards against.
+    if (command.reason !== "new_transcript" && shouldSuppressTruncate(state, nowMs, graceMs)) {
         return {
             state,
             events: [
@@ -1057,6 +1072,7 @@ const HANDLERS: Handlers = {
     SessionStart: onSessionStart,
     SessionEnd: onSessionEnd,
     HistoryLoaded: onHistoryLoaded,
+    ToolCallsFound: (state, command) => ({ state: nameFoundCalls(state, command.calls), events: [] }),
     HistoryRestored: onHistoryRestored,
     StreamFlush: onStreamFlush,
     ToolChunkAppend: onToolChunkAppend,
@@ -1190,6 +1206,10 @@ function isDuplicate(
     );
 }
 
+function hasNoParams(node: ToolNode): boolean {
+    return Object.keys(node.params ?? {}).length === 0;
+}
+
 /**
  * When a tool's `tool_result` arrives via StreamFlush, the replacement
  * node is built from scratch by the parser and doesn't carry the
@@ -1209,6 +1229,12 @@ function isDuplicate(
 function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;
+    }
+    // A result whose call this parser never saw (the pane mounted again while the tool ran) says nothing about the
+    // call: the row keeps what it already knows of it.
+    if (hasNoParams(replacement) && !hasNoParams(existing)) {
+        const { tool, toolName, params, summary, timestamp } = existing;
+        replacement = { ...replacement, tool, toolName, params, summary, timestamp };
     }
     // A resolved AskUserQuestion's `answerText`/`timeoutNote`/`questionText`
     // are set only by useAgentQuestions.ts's optimistic handleAnswer/
@@ -1236,6 +1262,7 @@ function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): Do
     // answer case there is no guarantee the cancelled echo's raw status
     // happens to already equal "denied".
     const existingTool = existing as ToolNode;
+    replacement = withItsCall(existingTool, replacement);
     if (existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
         return {
             ...(replacement as ToolNode),

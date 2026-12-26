@@ -19,7 +19,12 @@
 //! pipe refuses the request, or the host does not exit in time, the launcher
 //! stops the app itself: the supervisor ends its loop, srv closes the agents
 //! and exits through its own stop path, and the job takes the host with it.
+//! A quit asked before the supervisor is that far is kept until it is, and then carried out the same way.
+//!
+//! On macOS the quit can start in the host (the app menu, ⌘Q, the Dock, logout).
+//! It sends `QuitApp` up the same pipe and is answered as the tray is.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -34,6 +39,8 @@ struct Installed {
     pipe: Arc<HostPipe>,
     state: Arc<Mutex<State>>,
     runtime: tokio::runtime::Handle,
+    data_dir: PathBuf,
+    dir_hash: String,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
@@ -58,8 +65,38 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// Called by the supervisor once it has the host pipe and the launcher state,
 /// from inside its runtime.
-pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>) {
-    let _ = INSTALLED.set(Installed { pipe, state, runtime: tokio::runtime::Handle::current() });
+pub fn install(pipe: Arc<HostPipe>, state: Arc<Mutex<State>>, data_dir: &Path, dir_hash: &str) {
+    let (data_dir, dir_hash) = (data_dir.to_path_buf(), dir_hash.to_string());
+    let _ = INSTALLED.set(Installed {
+        pipe,
+        state,
+        runtime: tokio::runtime::Handle::current(),
+        data_dir,
+        dir_hash,
+    });
+    // A quit asked while AgentMux was still starting had nothing to carry it out. No window program has been started
+    // yet, so there is none to ask: the launcher stops what it did start.
+    if quit_requested() {
+        crate::log("quit: asked while AgentMux was starting");
+        FORCE.notify_one();
+    }
+}
+
+/// Whether `cmd`, from a client registered as `from`, is the host saying a quit was asked for.
+pub fn host_asks_to_quit(from: Option<ClientKind>, cmd: &Command) -> bool {
+    from == Some(ClientKind::Host) && matches!(cmd, Command::QuitApp)
+}
+
+/// Carries out a quit the host asked for. The flag is set here, on the thread that read the request, so the host's
+/// exit cannot be judged before it; the rest runs on a thread of its own, as the tray's does.
+pub fn quit_asked_by_host() {
+    crate::log("quit: asked from the window");
+    QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    let Some(ctx) = INSTALLED.get() else { return };
+    let (dir, hash) = (ctx.data_dir.clone(), ctx.dir_hash.clone());
+    let _ = std::thread::Builder::new()
+        .name("agentmux-quit".into())
+        .spawn(move || quit_host(&dir, &hash));
 }
 
 /// Whether a quit has been asked for. A host that exits after one has quit as asked.
@@ -67,10 +104,10 @@ pub fn quit_requested() -> bool {
     QUIT_REQUESTED.load(Ordering::SeqCst)
 }
 
-/// Completes when a quit could not be left to the host. The supervisor ends its loop on it.
+/// Completes when a quit cannot be left to the host. The supervisor ends its loop on it.
 pub async fn forced() {
     FORCE.notified().await;
-    crate::log("quit: the host did not carry it out; stopping the app from the launcher");
+    crate::log("quit: stopping the app from the launcher");
 }
 
 /// Whether the host's exit with code 0 was a finish. It is not when nobody asked for a quit and the
@@ -81,7 +118,7 @@ pub async fn forced() {
 /// that is minimized listed, which made every close of the app look like a vanish and brought it back.
 pub async fn finished(state: &Mutex<State>) -> bool {
     let finished = settled(
-        || async { any_shown(state.lock().await.windows.values().map(|w| w.iconic)) },
+        || async { still_open(&*state.lock().await) },
         quit_requested,
         REPORT_POLL,
         REPORT_SETTLE,
@@ -91,6 +128,12 @@ pub async fn finished(state: &Mutex<State>) -> bool {
         crate::log("CEF host exited with code 0 though nobody asked it to quit and its windows were still open — relaunching");
     }
     finished
+}
+
+/// Whether the launcher has reason to think the app should still be running: a window the person can see that keeps it
+/// open (a floating pane does not), and the host has not said that its last window was closed.
+fn still_open(state: &State) -> bool {
+    !state.host_closed_last_window && any_shown(state.app_windows().map(|w| w.iconic))
 }
 
 /// Whether any listed window (given as its minimized flag) is one the person can see.
@@ -232,18 +275,31 @@ fn drive(
     }
 }
 
+/// Tells the host a Quit was held with nobody asked, so its windows can say why. Only over this launcher's own pipe.
+/// Blocking, like [`quit_host`].
+pub fn say_quit_held() {
+    let Some(ctx) = INSTALLED.get() else { return };
+    if let Err(e) = ctx
+        .runtime
+        .block_on(ctx.pipe.try_send_command_no_buffer(&Command::QuitHeld))
+    {
+        crate::log(&format!("quit: couldn't tell the host it was held: {e:?}"));
+    }
+}
+
 /// Quits the app. Blocking: runs on the tray's thread or a blocking task, never on the async
 /// runtime. A quit the host does not carry out is carried out by the launcher.
 pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
     QUIT_REQUESTED.store(true, Ordering::SeqCst);
+    // Still starting: `install` carries this out. `QUITTING` is left free, so that a later Quit still counts.
+    let Some(ctx) = INSTALLED.get() else {
+        crate::log("quit: asked before AgentMux has started");
+        return;
+    };
     if !begin(&QUITTING) {
         crate::log("quit: already quitting; this request joins it");
         return;
     }
-    let Some(ctx) = INSTALLED.get() else {
-        crate::tray::forward_tray_cmd(data_dir, dir_hash, "quit_app");
-        return;
-    };
     let own = env!("CARGO_PKG_VERSION");
     let observe = || {
         let version = ctx.runtime.block_on(async { running_host_version(&*ctx.state.lock().await) });
@@ -275,6 +331,35 @@ pub fn quit_host(data_dir: &std::path::Path, dir_hash: &str) {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    /// The tray's Quit is there before the app is up. It is carried out once it is, without first looking for a window
+    /// program that has not been started. Runs again in a process of its own: what it sets is the whole launcher's.
+    #[test]
+    fn a_quit_asked_while_starting_is_carried_out_once_the_app_is_up() {
+        const ALONE: &str = "AGENTMUX_TEST_EARLY_QUIT";
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(ALONE).is_none() {
+            let test = concat!(module_path!(), "::a_quit_asked_while_starting_is_carried_out_once_the_app_is_up");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.split_once("::").unwrap().1, "--exact", "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        quit_host(dir.path(), "test");
+        assert!(quit_requested());
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let (events, _) = tokio::sync::broadcast::channel(8);
+            let state = Arc::new(Mutex::new(State::default()));
+            install(Arc::new(HostPipe::new(events, Arc::clone(&state))), state, dir.path(), "test");
+            let stopped = tokio::time::timeout(Duration::from_secs(2), forced()).await;
+            assert!(stopped.is_ok(), "the quit was lost");
+        });
+    }
 
     #[test]
     fn the_host_is_told_apart_by_version() {
@@ -395,6 +480,51 @@ mod tests {
         assert!(settled(|| async { true }, || true, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(settled(|| async { false }, || false, Duration::from_secs(5), Duration::from_secs(5)).await);
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    fn listed(state: &mut State, label: &str, kind: agentmux_common::ipc::WindowKind) {
+        state.windows.insert(
+            label.into(),
+            crate::state::WindowMirror {
+                label: label.into(),
+                kind,
+                parent_label: None,
+                opened_at: String::new(),
+                opened_at_ms: 0,
+                hwnd: None,
+                visible: true,
+                iconic: false,
+                last_rect: None,
+                last_foreground_at_ms: None,
+                foregrounded_since_open: true,
+                hidden_since_open_emitted: false,
+                hidden_since_open_deferred: false,
+                off_monitor_drift_emitted: false,
+                corrective_window_move_emitted: false,
+            },
+        );
+    }
+
+    /// Main window closed with a pane open: a finished host, so no restart. A host that dies with both open: not
+    /// finished, so it is restarted (and the pane is still listed, to come back).
+    #[test]
+    fn only_a_window_that_keeps_the_app_open_makes_an_exit_a_vanish() {
+        use agentmux_common::ipc::WindowKind;
+        let mut state = State::default();
+        listed(&mut state, "floating-1", WindowKind::FloatingPane);
+        assert!(!still_open(&state), "a floating pane alone");
+        listed(&mut state, "main", WindowKind::FullInstance);
+        assert!(still_open(&state), "a crash with the main window and a pane open");
+        state.host_closed_last_window = true;
+        assert!(!still_open(&state), "the host said it closed its last window");
+    }
+
+    #[test]
+    fn only_the_host_asks_for_a_quit_and_only_with_quit_app() {
+        assert!(host_asks_to_quit(Some(ClientKind::Host), &Command::QuitApp));
+        assert!(!host_asks_to_quit(Some(ClientKind::Srv), &Command::QuitApp));
+        assert!(!host_asks_to_quit(None, &Command::QuitApp), "not before it has registered");
+        assert!(!host_asks_to_quit(Some(ClientKind::Host), &Command::Goodbye));
     }
 
     #[test]

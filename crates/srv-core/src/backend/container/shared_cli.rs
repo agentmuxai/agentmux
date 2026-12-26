@@ -126,9 +126,14 @@ impl SharedCli {
     }
 
     /// `agentmux-shared-cli-<provider>-<version>-<arch>`: a new pin or another architecture is another volume, and the old
-    /// one is left for the sweep.
+    /// one is left for the sweep. A Python environment's name carries its lock's digest too: a new lock of the same pin is
+    /// installed beside the old one, never over a volume a running container has mounted.
     pub fn volume_name(&self) -> String {
-        format!("{VOLUME_PREFIX}-{}-{}-{}", safe(&self.provider_id), safe(&self.version), self.arch.word())
+        let name = format!("{VOLUME_PREFIX}-{}-{}-{}", safe(&self.provider_id), safe(&self.version), self.arch.word());
+        match &self.route {
+            Route::Cli(_) => name,
+            Route::Python(spec) => format!("{name}-{}", cli_uv::lock_digest(spec)),
+        }
     }
 
     /// The file whose presence says the install is complete (written last).
@@ -201,6 +206,8 @@ const PYTHON_SCRIPT: &str = r#"set -eu
 DIR="$1"; MARKER="$2"; BIN="$3"; LIMIT="$4"; PYTHON="$5"
 UP="$DIR/.upload"
 trap 'rm -rf "$UP" "$DIR/.uv-cache"' EXIT
+# What an interrupted run left, if its volume could not be thrown away.
+rm -rf "$DIR/venv" "$DIR/python" "$DIR/.uv-cache"
 export UV_CACHE_DIR="$DIR/.uv-cache" UV_PYTHON_INSTALL_DIR="$DIR/python" UV_NO_MODIFY_PATH=1 UV_PYTHON_DOWNLOADS=automatic UV_NO_PROGRESS=1 NO_COLOR=1
 "$UP/uv" --version >/dev/null
 echo "creating a private Python $PYTHON environment"

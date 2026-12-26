@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use futures_util::StreamExt as _;
 
-use crate::backend::blockcontroller::{core, publish_controller_status, session_stats, shell, STATUS_DONE, STATUS_RUNNING};
+use crate::backend::blockcontroller::{core, persistent, publish_controller_status, session_recovery, session_stats, shell, STATUS_DONE, STATUS_RUNNING};
 use crate::backend::container::{ContainerError, ContainerManager, ExecSession};
 
 use super::*;
@@ -38,11 +38,21 @@ pub(super) struct Turn {
     turn_id: String,
     turn_message: String,
     startup: Option<super::super::StartupStep>,
+    /// The request as accepted, kept to put back when the turn does not start (unsent.rs).
+    config: SubprocessSpawnConfig,
     user_record: super::super::UserRecordSink,
     self_ref_done: std::sync::Weak<SubprocessController>,
     session_id_field: String,
     /// The session this turn's argv resumes, for a CLI that resumes by flag.
     pub(super) resumed: Option<String>,
+}
+
+/// How the first step of a turn ended.
+enum Readiness {
+    Ready,
+    /// A stop ended the wait: the message goes with the turn it was stopped in.
+    Stopped,
+    Refused(super::super::StartupFailure),
 }
 
 /// What reading the exec's output left behind.
@@ -80,6 +90,8 @@ pub(super) struct Read {
     yielded: bool,
     /// ...and the exec had not exited after the TERM and the KILL.
     alive: bool,
+    /// The turn's end came with no word of the process: the output stream broke, or the daemon gave no exit code.
+    exit_unseen: bool,
 }
 
 /// Run one container turn to its end.
@@ -101,7 +113,14 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     // Set once the upload succeeds; the interrupt path uses it to remove
     // a prompt file whose wrapper was killed before it could.
     let mut prompt_path_for_kill = String::new();
-    let startup_failed = turn.ready_container(&mut kill_rx).await;
+    let startup_failed = match turn.ready_container(&mut kill_rx).await {
+        Readiness::Ready => false,
+        Readiness::Stopped => true,
+        Readiness::Refused(refused) => {
+            turn.keep_unsent(refused).await;
+            return;
+        }
+    };
     // Starting the container is what binds the listener on a first turn.
     crate::backend::container::listener::point_env_at_listener(&mut turn.container_env);
     // A key account's token is made fresh for this turn and tied to this container (or the turn says why it can't be).
@@ -149,12 +168,15 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     turn.finish(exec_id, read, oom_before).await;
 }
 
-/// Whether the CLI refused to resume: Claude Code's answer for a session it does not have, in its error result or on
-/// stderr. A successful answer that quotes the words is not one.
+/// Whether the CLI refused to resume: Claude Code's answer for a session it does not have, in its error result (its
+/// words, or the start-up failure reason) or on stderr. A successful answer that quotes the words is not one.
 fn no_such_conversation(read: &Read) -> bool {
     const SAID: &str = "No conversation found with session ID";
     let failed = read.last_result_frame.as_ref().filter(|f| f.get("is_error").and_then(|v| v.as_bool()) == Some(true));
-    let in_frame = failed.and_then(|f| f.get("errors")).is_some_and(|errors| errors.to_string().contains(SAID));
+    let in_frame = failed.is_some_and(|f| {
+        f.get("startup_failure_reason").and_then(|v| v.as_str()) == Some("resume_target_not_found")
+            || f.get("errors").is_some_and(|errors| errors.to_string().contains(SAID))
+    });
     in_frame || read.stderr_tail.iter().any(|line| line.contains(SAID))
 }
 
@@ -267,6 +289,7 @@ impl SubprocessController {
             turn_id,
             turn_message,
             startup,
+            config: config.clone(),
             user_record,
             self_ref_done,
             session_id_field: config.session_id_field.clone(),
@@ -277,7 +300,8 @@ impl SubprocessController {
 
 impl Turn {
     /// Let go of a session that cannot be resumed, tell the pane a new one starts, and set this turn up to run the
-    /// CLI without it. The message is already in the transcript, so it is not recorded again.
+    /// CLI without it, with AgentMux's record of the conversation in front of the message when there is one. The
+    /// message is already in the transcript, so it is not recorded again (and the record never is).
     fn start_over(&mut self, sid: &str) {
         tracing::warn!(block_id = %self.block_id, session_id = %sid, "container turn: no such conversation in this container, starting a new session");
         {
@@ -286,16 +310,29 @@ impl Turn {
             inner.retired_sessions.push(sid.to_string());
         }
         core::persist_session_id(&self.block_id, "", &self.mstore, &self.event_bus);
+        let packet = persistent::resume_retry::continuation_packet_for(self.mstore.as_deref(), self.filestore.as_deref(), None, &self.block_id);
+        let continued = packet.is_some();
+        if let Some(packet) = packet {
+            self.turn_message = crate::backend::continuity::prefix_user_message(&self.turn_message, &packet)
+                .unwrap_or_else(|| format!("{packet}\n\n{}", self.turn_message));
+        }
         if let Some(broker) = &self.broker {
             let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
             shell::handle_append_block_file(
                 broker,
                 &self.block_id,
                 SUBPROCESS_OUTPUT_SUBJECT,
-                crate::backend::blockcontroller::persistent::outcome_line::fresh_by_choice_line().as_bytes(),
+                persistent::outcome_line::fresh_after_missing_session_line(sid.to_string(), continued).as_bytes(),
                 self.filestore.as_ref(),
                 zone.as_deref(),
             );
+        }
+        if let Some(store) = &self.mstore {
+            if continued {
+                session_recovery::clear_resume_failed(store, &self.event_bus, &self.block_id);
+            } else {
+                session_recovery::mark_resume_failed(store, &self.event_bus, &self.block_id);
+            }
         }
         self.cmd = self.base_cmd_for_drain.clone();
         self.user_record.mstore = None;
@@ -338,8 +375,7 @@ impl Turn {
         // notification Router needs (same as host_spawn).
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
-        let unpriced = super::super::session::harness_price_unknown(&self.mstore, block_id);
-        health_monitor.note_turn_spawned(resumed.as_deref(), unpriced);
+        super::super::session::note_turn_start(&self.mstore, block_id, health_monitor, resumed.as_deref());
         // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
         super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {
@@ -352,8 +388,8 @@ impl Turn {
         kill_rx
     }
 
-    /// Get the container ready; `true` when the start-up step failed or a stop ended the wait.
-    async fn ready_container(&self, kill_rx: &mut tokio::sync::oneshot::Receiver<bool>) -> bool {
+    /// Get the container ready.
+    async fn ready_container(&self, kill_rx: &mut tokio::sync::oneshot::Receiver<bool>) -> Readiness {
         let block_id = &self.block_id;
         let startup = &self.startup;
         // Write the prompt into the container FIRST, then run the CLI with
@@ -368,17 +404,39 @@ impl Turn {
         //
         // A stop during that wait ends the turn here: dropping the step
         // cancels the download at the daemon, and the exec never starts.
-        let startup_failed = match startup {
-            Some(step) => tokio::select! {
-                done = step() => done.is_err(),
-                _ = &mut *kill_rx => {
-                    tracing::info!(block_id = %block_id, "container turn stopped while its container was starting");
-                    true
-                }
+        let Some(step) = startup else { return Readiness::Ready };
+        tokio::select! {
+            done = step() => match done {
+                Ok(()) => Readiness::Ready,
+                Err(refused) => Readiness::Refused(refused),
             },
-            None => false,
-        };
-        startup_failed
+            _ = &mut *kill_rx => {
+                tracing::info!(block_id = %block_id, "container turn stopped while its container was starting");
+                Readiness::Stopped
+            }
+        }
+    }
+
+    /// The container could not be readied: end the turn without draining, keep its message, and where only the
+    /// sign-in is missing mark the pane signed out (so later messages are held) and watch for the sign-in.
+    async fn keep_unsent(&self, refused: super::super::StartupFailure) {
+        // A controller that is gone has no queue to keep anything in.
+        let Some(ctrl) = self.self_ref_done.upgrade() else { return self.fail_exec(None).await };
+        ctrl.keep_unsent(self.config.clone());
+        if refused.signed_in.is_some() {
+            let failure = sign_in_failure(&refused.message);
+            core::persist_last_failure(&self.block_id, Some(&failure), &self.mstore, &self.event_bus);
+            if let Some(b) = &self.broker {
+                b.publish_event::<crate::backend::mps_events::AgentFailed>(&failure, vec![format!("block:{}", self.block_id)], 1);
+            }
+        } else {
+            self.note_in_pane("your message is kept and was not lost: it is sent first, as soon as any message starts this agent. There is no need to type it again.");
+        }
+        self.end_unstarted();
+        self.run_lock.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Some(signed_in) = refused.signed_in {
+            ctrl.wait_for_sign_in(signed_in);
+        }
     }
 
     /// Upload the prompt and start the exec. `Err(None)`: the start-up step failed and already told the pane.
@@ -461,6 +519,16 @@ impl Turn {
         // health monitor exited, release run_lock, AND drain any
         // queued message — otherwise the run_lock is freed but
         // pending_messages is never popped, stranding the queue.
+        self.end_unstarted();
+        self.release_and_drain();
+    }
+
+    /// A turn that never ran: done, with exit code 1.
+    fn end_unstarted(&self) {
+        let inner_arc = &self.inner_arc;
+        let broker = &self.broker;
+        let health_monitor = &self.health_monitor;
+        let block_id = &self.block_id;
         {
             let mut inner = inner_arc.lock().unwrap();
             inner.proc_exit_code = 1;
@@ -479,7 +547,6 @@ impl Turn {
             };
             publish_controller_status(b, &status);
         }
-        self.release_and_drain();
     }
 
     /// Read the exec's output until it ends, errors or is interrupted, publishing each line.
@@ -497,8 +564,8 @@ impl Turn {
         let filestore = &self.filestore;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
-        // Read stdout — accumulate bytes into lines.
-        let mut line_buf = String::new();
+        // Read stdout — accumulate bytes into lines. A line is decoded only when whole: a frame can end inside a letter.
+        let mut line_buf: Vec<u8> = Vec::new();
         let mut stats = session_stats::SessionStatsAccumulator::new(block_id.clone());
         let session_id_field = self.session_id_field.clone();
         let mut read = Read::default();
@@ -533,9 +600,10 @@ impl Turn {
                     match item {
                         None => {
                             // Stream ended — flush any remaining partial line.
-                            if !line_buf.trim().is_empty() {
-                                SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                self.note_pass_frame(&line_buf, &mut read);
+                            let line = String::from_utf8_lossy(&line_buf).into_owned();
+                            if !line.trim().is_empty() {
+                                SubprocessController::publish_line(&line, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                self.note_pass_frame(&line, &mut read);
                             }
                             tracing::info!(block_id = %block_id, "container exec output EOF");
                             break;
@@ -557,16 +625,19 @@ impl Turn {
                                 }
                                 _ => continue,
                             };
-                            let chunk = String::from_utf8_lossy(&bytes);
-                            for ch in chunk.chars() {
-                                if ch == '\n' {
-                                    if !line_buf.trim().is_empty() {
-                                        SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                self.note_pass_frame(&line_buf, &mut read);
+                            for &byte in bytes.iter() {
+                                if byte == b'\n' {
+                                    let mut line = String::from_utf8_lossy(&line_buf).into_owned();
+                                    if !line.trim().is_empty() {
+                                        if let Some(real) = super::super::session::route_result_line(mstore, block_id, line.trim()) {
+                                            line = real;
+                                        }
+                                        SubprocessController::publish_line(&line, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                        self.note_pass_frame(&line, &mut read);
                                     }
                                     line_buf.clear();
                                 } else {
-                                    line_buf.push(ch);
+                                    line_buf.push(byte);
                                 }
                             }
                         }
@@ -677,7 +748,14 @@ impl Turn {
         if read.yielded {
             read.alive = !self.wait_exec_ended(&exec_id).await;
         }
-        let exit_code = self.exit_code_of(&exec_id, &read).await;
+        let exit_code = self.exit_code_of(&exec_id, &mut read).await;
+        // Such a CLI may still be writing the session the next turn resumes: it is ended first, as for a waiting message.
+        if read.exit_unseen && self.exec_may_run(&exec_id).await {
+            if let Err(e) = self.signal_cli(false).await {
+                tracing::warn!(block_id = %self.block_id, error = %e, "signalling a CLI whose output was lost failed");
+            }
+            read.alive = !self.wait_exec_ended(&exec_id).await;
+        }
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
         self.mark_done(exit_code, &run_failure, read.failed_result.as_ref());
@@ -688,7 +766,15 @@ impl Turn {
         self.release_and_drain();
     }
 
-    /// Wait for the exec ended for a waiting message to exit, TERM first and then KILL, each for a bounded time. The queue
+    /// Whether the exec may still be running: only the daemon saying it is not, or does not exist, says it is not.
+    async fn exec_may_run(&self, exec_id: &str) -> bool {
+        match self.cm.exec_running(exec_id).await {
+            Ok(running) => running,
+            Err(e) => !exec_is_gone(&e),
+        }
+    }
+
+    /// Wait for the exec being ended to exit, TERM first and then KILL, each for a bounded time. The queue
     /// runs the next turn on the same session, so it must not start while this process can still write to it.
     async fn wait_exec_ended(&self, exec_id: &str) -> bool {
         let waits = self.inner_arc.lock().unwrap().pass.exit_waits;
@@ -714,14 +800,14 @@ impl Turn {
         false
     }
 
-    /// The exec ended for a waiting message did not exit on TERM or KILL. The run lock stays held, so a message sent now
+    /// The exec being ended did not exit on TERM or KILL. The run lock stays held, so a message sent now
     /// queues as it does behind any running turn, until the exec is gone: a second process on the session forks its history.
     /// Only the daemon saying the exec does not exist (404) or does not run ends the wait at once. An answer that fails for
     /// another reason (the daemon busy, restarting, or not reachable for a moment) says nothing about the exec, so it is asked
     /// again, with a longer pause each time up to a limit; the pane is told when that lasts, and after a long time of no answer
     /// at all the wait ends, since a daemon silent that long has lost the container with the exec.
     async fn wait_exec_gone(&self, exec_id: &str) {
-        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the session stays held until it does");
+        tracing::warn!(block_id = %self.block_id, "the ended exec did not exit: the session stays held until it does");
         let waits = self.inner_arc.lock().unwrap().pass.gone;
         let (mut pause, mut failing_since, mut told) = (waits.first, None::<tokio::time::Instant>, false);
         loop {
@@ -762,7 +848,7 @@ impl Turn {
     }
 
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
-    async fn exit_code_of(&self, exec_id: &str, read: &Read) -> i32 {
+    async fn exit_code_of(&self, exec_id: &str, read: &mut Read) -> i32 {
         let (killed, stream_errored) = (read.killed, read.stream_errored);
         let block_id = &self.block_id;
         let cm = &self.cm;
@@ -781,15 +867,18 @@ impl Turn {
             // host spawn_turn kill path) so health treats it as not-Idle.
             -1
         } else if stream_errored {
+            read.exit_unseen = true;
             1
         } else {
             match cm.inspect_exec(exec_id).await {
                 Ok(Some(code)) => code as i32,
                 Ok(None) => {
+                    read.exit_unseen = true;
                     tracing::warn!(block_id = %block_id, "inspect_exec returned no exit code; treating turn as failed");
                     1
                 }
                 Err(e) => {
+                    read.exit_unseen = true;
                     tracing::warn!(block_id = %block_id, error = %e, "inspect_exec failed; treating turn as failed");
                     1
                 }
@@ -834,6 +923,8 @@ impl Turn {
         let broker = &self.broker;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
+        // This turn's process echoes nothing more; the run lock still holds the next turn's words back.
+        crate::backend::transcript::origin_ledger::forget(block_id);
         // Mark done
         {
             let mut inner = inner_arc.lock().unwrap();
@@ -996,6 +1087,22 @@ impl QueueDrain {
     }
 }
 
+
+/// A missing sign-in as the pane's last failure.
+fn sign_in_failure(message: &str) -> crate::agents::failure::AgentFailure {
+    crate::agents::failure::AgentFailure {
+        code: crate::agents::failure::FailureClass::Auth,
+        title: "Not signed in".to_string(),
+        detail: message.to_string(),
+        exit_code: None,
+        signal: None,
+        stderr_tail: String::new(),
+        retryable: false,
+        resets_at_ms: None,
+        limit_window: None,
+        holder_block_id: None,
+    }
+}
 
 /// Whether the daemon's answer says the exec does not exist (it, or its container, is gone): the one answer that ends the wait.
 fn exec_is_gone(e: &ContainerError) -> bool {

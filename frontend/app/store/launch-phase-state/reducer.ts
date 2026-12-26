@@ -187,11 +187,17 @@ function onMountFinished(state: LaunchPhaseState, command: Cmd<"MountFinished">)
                 next = { ...state, canRetry: true, agentReady: true, authStatus: "unauthenticated" };
             }
             break;
+        // `agentReady` false reads as still launching ("Working…"), so every ending sets it. After a fatal one
+        // (no CLI, no container runtime) a message goes to the backend, which says what is wrong.
         case "error":
             next = { ...state, agentReady: true };
             break;
-        case "fatal":
+        case "fatal": {
+            // Nothing will run: end the spinner and keep the reason on screen (the phase goes with MountEnded).
+            const why = state.phase?.kind === "failed" ? ` ${state.phase.reason}` : " See the Log panel for why.";
+            next = { ...state, agentReady: true, authNotice: `The agent could not start.${why}` };
             break;
+        }
     }
     return { state: next, events: [{ type: "mount-finished", result: command.result }] };
 }
@@ -259,7 +265,7 @@ function onLoginSucceeded(state: LaunchPhaseState, command: Cmd<"LoginSucceeded"
 
 function onLoginFailed(state: LaunchPhaseState, command: Cmd<"LoginFailed">): ReducerResult {
     const login = state.login;
-    if (!login || login.id !== command.id) {
+    if (!login || login.id !== command.id || login.signedInElsewhere) {
         return same(state, { type: "login-command-dropped", id: command.id, command: command.type, reason: "stale" });
     }
     const view = failureView(login.via, command.failure);
@@ -295,7 +301,7 @@ function onLoginEnded(state: LaunchPhaseState, command: Cmd<"LoginEnded">): Redu
     // Only the pre-launch "Log in" (relogin, no turn to retry) cleared
     // canRetry on click, so only it puts the not-signed-in state back
     // when it fails. A send guard and the failure row depend on it.
-    const canRetryRestored = login.via === "relogin" && !login.succeeded && !login.retryAfterLogin;
+    const canRetryRestored = login.via === "relogin" && !login.succeeded && !login.retryAfterLogin && !login.signedInElsewhere;
     next = { ...next, login: null, phase: null, canRetry: canRetryRestored ? true : next.canRetry };
     return {
         state: next,
@@ -340,6 +346,17 @@ function onControllerHealthy(state: LaunchPhaseState, command: Cmd<"ControllerHe
     return { state: { ...state, canRetry: false, authNotice: null, authStatus }, events: [] };
 }
 
+function onSignedInElsewhere(state: LaunchPhaseState): ReducerResult {
+    const login = state.login;
+    if (!login || login.succeeded || login.signedInElsewhere) return same(state);
+    const ended = { ...login, signedInElsewhere: true };
+    const signedIn = { canRetry: false, authNotice: null, authUrl: null, authStatus: "authenticated" as const };
+    return {
+        state: { ...state, ...signedIn, login: ended, cancelled: true, phase: null },
+        events: [{ type: "login-cancelled" }],
+    };
+}
+
 function onDisposed(state: LaunchPhaseState): ReducerResult {
     return { state: { ...state, disposed: true, cancelled: true }, events: [] };
 }
@@ -362,6 +379,7 @@ const HANDLERS: Handlers = {
     AuthUrlSet: onAuthUrlSet,
     AuthNoticeSet: onAuthNoticeSet,
     ControllerHealthy: onControllerHealthy,
+    SignedInElsewhere: onSignedInElsewhere,
     Disposed: onDisposed,
 };
 

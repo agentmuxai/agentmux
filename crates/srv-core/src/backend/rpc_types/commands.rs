@@ -87,6 +87,18 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
+/// The Secure Lobby: requests from people not accepted, the contacts and the blocked (the window only).
+pub const COMMAND_CONTACTS_VIEW: &str = "contacts.view";
+/// Accept a waiting request (the window only).
+pub const COMMAND_CONTACTS_ACCEPT: &str = "contacts.accept";
+/// Set a waiting request aside (the window only).
+pub const COMMAND_CONTACTS_IGNORE: &str = "contacts.ignore";
+/// Drop everything from a sender from now on (the window only).
+pub const COMMAND_CONTACTS_BLOCK: &str = "contacts.block";
+/// Undo a block (the window only).
+pub const COMMAND_CONTACTS_UNBLOCK: &str = "contacts.unblock";
+/// Take a contact back (the window only).
+pub const COMMAND_CONTACTS_REVOKE: &str = "contacts.revoke";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
@@ -196,6 +208,8 @@ pub const COMMAND_EVENT_READ_HISTORY: &str = "eventreadhistory";
 
 // Config commands
 pub const COMMAND_SET_CONFIG: &str = "setconfig";
+/// The DeepSeek key from a page with no host (`server::vault_person_key`): the person's window only.
+pub const COMMAND_VAULT_DEEPSEEK_KEY: &str = "vault.deepseek_key";
 pub const COMMAND_GET_FULL_CONFIG: &str = "getfullconfig";
 
 // Remote commands
@@ -502,6 +516,8 @@ pub const COMMAND_ATTACHMENTS_CLEAN_UP_SENT_FILES: &str = "attachments.clean-up-
 /// Copy a stored attachment into a pane's working folder (container panes,
 /// SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §7).
 pub const COMMAND_ATTACHMENTS_COPY_TO_WORKDIR: &str = "attachments.copy-to-workdir";
+/// Write a stored attachment to the path the person chose ("Save file" in Chat).
+pub const COMMAND_ATTACHMENTS_SAVE_AS: &str = "attachments.save-as";
 /// List every block currently tracked (for the swarm aggregate view).
 /// Returns `AgentTrackedBlocksResult`.
 pub const COMMAND_AGENT_TRACKED_BLOCKS: &str = "agent.tracked-blocks";
@@ -742,6 +758,9 @@ pub const COMMAND_HISTORY_RECLAIM: &str = "history.reclaim";
 // agent's sessions from its record. The window's, not agent APIs.
 pub const COMMAND_HISTORY_AGENTS: &str = "history.agents";
 pub const COMMAND_HISTORY_AGENT_SESSIONS: &str = "history.agent_sessions";
+// Where an entry of Memory → History opens in the record: the zone and the
+// byte just past its last message. The window's, not an agent API.
+pub const COMMAND_HISTORY_ENTRY_LOCATION: &str = "history.entry_location";
 // The line the Agent History view loads up to for a time or a session's end.
 pub const COMMAND_HISTORY_LOCATE: &str = "history.locate";
 // The Audit view's merged list of jekts, actions, registrations and agent starts and ends (backend::audit_query). The window's, not an agent API.

@@ -130,7 +130,7 @@ pub(crate) fn resolve(specs: &[MountSpec]) -> Result<Vec<OneShotMount>, String> 
         return Ok(Vec::new());
     }
     let protected = ProtectedPaths::current();
-    let home = dirs::home_dir().map(|h| h.canonicalize().unwrap_or(h));
+    let home = agentmux_common::home::dir().map(|h| h.canonicalize().unwrap_or(h));
     specs.iter().map(|m| given(m, &protected, home.as_deref())).collect()
 }
 

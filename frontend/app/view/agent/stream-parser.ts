@@ -39,6 +39,7 @@ import { parseCliTurn } from "../../agent-model/cli-wrappers";
 import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
 import { agentRouteName } from "./agent-slug";
+import { notChecked } from "./components/jekt-trust-wording";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { t } from "@/app/i18n/i18n";
@@ -100,11 +101,11 @@ function parseBroadcastHeader(
 
 /**
  * The mark srv puts in front of what the person typed, for the model: `[USER:FROM=user TS=<secs>]` on its own line
- * (or `[USER:FROM=user VIA=chat TS=<secs>]` for their message from a Chat pane)
+ * (or `[USER:FROM=user VIA=chat CHAT=<conversation> TS=<secs>]` for their message from a Chat pane; older records have no `CHAT=`)
  * (`user_turn_message`, `crates/srv-core/src/backend/reactive/sanitize.rs`). The record stores the words without it;
  * this drops it from a record that kept it, so the pane shows what was typed. Only the exact shape counts.
  */
-const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat )?TS=\d+\]\r?\n/;
+const USER_MARK_RE = /^\[USER:FROM=user (?:VIA=chat (?:CHAT=[^\s=[\]]+ )?)?TS=\d+\]\r?\n/;
 
 function stripUserMark(message: string): string {
     return message.replace(USER_MARK_RE, "");
@@ -621,6 +622,8 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentTextNode = { ...this.currentTextNode, content: this.currentTextNode.content + event.content };
         }
+        // The open row holds the mark itself, so the copy a later record returns still has it.
+        if (this.fromContainer) (this.currentTextNode as WriterTag).fromContainer = true;
         return { ...this.currentTextNode };
     }
 
@@ -656,6 +659,7 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentThinkingNode = { ...this.currentThinkingNode, content: this.currentThinkingNode.content + event.content };
         }
+        if (this.fromContainer) (this.currentThinkingNode as WriterTag).fromContainer = true;
         return { ...this.currentThinkingNode };
     }
 
@@ -1047,7 +1051,7 @@ export class ClaudeCodeStreamParser {
     /** One user turn's message (a jekt block, a broadcast, the human's own words), with no notes in it. */
     private messageToNode(event: UserMessageEvent): DocumentNode {
         const jekt = this.tryParseJekt(event);
-        if (jekt) return jekt;
+        if (jekt) return notChecked(jekt); // no origin srv verified (that is `typedMessageToNodes`)
 
         // A Swarm broadcast: show the user's words with a "Broadcast" note, not the
         // header line srv put in front of them.

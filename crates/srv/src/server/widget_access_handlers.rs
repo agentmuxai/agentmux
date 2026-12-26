@@ -10,6 +10,10 @@
 
 use std::sync::Arc;
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -20,7 +24,8 @@ use crate::backend::widget::access::{self, AccessError, STORAGE_MAX_BYTES, STORA
 use crate::backend::widget::packages::{self, WidgetPackageInfo};
 use crate::backend::widget::net;
 
-use super::AppState;
+use super::app_api::jobs_widget;
+use super::{widget_agent_details, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -84,8 +89,48 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 }
 
+/// The most a call over HTTP carries. Past every limit of the calls themselves (a 10 MB request body is 13.4 MB as
+/// base64), so what is too big is refused by the call, in its own words.
+pub(super) const MAX_CALL_BODY: usize = 32 * 1024 * 1024;
+
+/// `POST /agentmux/widget/call`: `widgets.call` for a request too big for the window's socket, which carries at most
+/// 5 MB a message and the person's keystrokes besides. Same request, same checks; the session is what allows it.
+pub(super) async fn handle_widget_call(State(st): State<AppState>, Json(req): Json<WidgetCallReq>) -> Response {
+    match call(&st, &packages(), req).await {
+        Ok(result) => Json(WidgetCallResult { result }).into_response(),
+        Err(e) => refused(&e),
+    }
+}
+
+/// A refusal over HTTP: the status, and the error as the window's socket would carry it.
+pub(super) fn refused(e: &AccessError) -> Response {
+    let status = match e.code {
+        1001 => StatusCode::FORBIDDEN,
+        1002 => StatusCode::PAYLOAD_TOO_LARGE,
+        1003 => StatusCode::NOT_FOUND,
+        1004 => StatusCode::BAD_GATEWAY,
+        1005 => StatusCode::GONE,
+        1099 => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    (status, Json(json!({ "error": e.to_rpc(), "code": e.code, "message": e.message, "data": e.data }))).into_response()
+}
+
 fn param<'a>(params: &'a Value, name: &str) -> Option<&'a str> {
     params.get(name).and_then(Value::as_str)
+}
+
+/// `tasks.list`: the Kanban's unfinished tasks and those finished lately.
+async fn tasks(st: &AppState) -> Result<Value, AccessError> {
+    let store = st.work_store.clone();
+    let tasks = tokio::task::spawn_blocking(move || {
+        let now = agentmux_common::time::now_ms();
+        store.work_board_list(now - TASKS_FINISHED_WINDOW_MS, TASKS_LIMIT, now)
+    })
+    .await
+    .map_err(|e| AccessError::internal(e.to_string()))?
+    .map_err(|e| AccessError::internal(e.to_string()))?;
+    Ok(json!({ "tasks": tasks.iter().map(task_row).collect::<Vec<_>>() }))
 }
 
 async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq) -> Result<Value, AccessError> {
@@ -138,17 +183,18 @@ async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq)
             access::require(&pkg, "agents:read")?;
             Ok(json!({ "agents": agent_rows(st) }))
         }
+        "agents.details" => {
+            access::require(&pkg, widget_agent_details::DETAILS)?;
+            let show_accounts = access::require(&pkg, widget_agent_details::ACCOUNTS).is_ok();
+            widget_agent_details::details(st, show_accounts).await.map_err(AccessError::internal)
+        }
         "tasks.list" => {
             access::require(&pkg, "tasks:read")?;
-            let identity = st.work_store.clone();
-            let tasks = tokio::task::spawn_blocking(move || {
-                let now = agentmux_common::time::now_ms();
-                identity.work_board_list(now - TASKS_FINISHED_WINDOW_MS, TASKS_LIMIT, now)
-            })
-            .await
-            .map_err(|e| AccessError::internal(e.to_string()))?
-            .map_err(store_err)?;
-            Ok(json!({ "tasks": tasks.iter().map(task_row).collect::<Vec<_>>() }))
+            tasks(st).await
+        }
+        "drones.list" => {
+            access::require(&pkg, jobs_widget::DRONES)?;
+            jobs_widget::list_for_widget(st).await.map_err(AccessError::internal)
         }
         "agents.send" => {
             access::require(&pkg, "agents:send")?;
@@ -268,6 +314,7 @@ mod tests {
             files_url: None,
             implied: false,
             folder: String::new(),
+            pack: None,
         }
     }
 
@@ -365,8 +412,10 @@ mod tests {
             ("storage.delete", json!({ "key": "k" }), "storage"),
             ("storage.list", json!({}), "storage"),
             ("agents.list", json!({}), "agents:read"),
+            ("agents.details", json!({}), "agents:details"),
             ("agents.send", json!({ "agent": "a", "text": "t" }), "agents:send"),
             ("tasks.list", json!({}), "tasks:read"),
+            ("drones.list", json!({}), "drones:read"),
             ("net.fetch", json!({ "url": "https://api.github.com/user" }), "net:https://api.github.com"),
         ];
         for (method, params, permission) in cases {
@@ -374,6 +423,13 @@ mod tests {
             assert_eq!(e.code, 1001, "{method}");
             assert_eq!(e.data, Some(json!({ "permission": permission })), "{method}");
         }
+
+        // Neither the short list nor the accounts' names open the details.
+        let near = vec![pkg(&["agents:read", "agents:accounts"])];
+        let e = run(&st, &near, &token, "agents.details", json!({})).await.unwrap_err();
+        assert_eq!((e.code, e.data), (1001, Some(json!({ "permission": "agents:details" }))));
+        let granted = vec![pkg(&["agents:details"])];
+        assert!(run(&st, &granted, &token, "agents.details", json!({})).await.unwrap()["agents"].is_array());
 
         // Granted: storage works, within the package, and its panes hear of it.
         let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
@@ -401,3 +457,7 @@ mod tests {
         access::sessions().close(&token);
     }
 }
+
+#[cfg(test)]
+#[path = "widget_call_tests.rs"]
+pub(super) mod call_tests;

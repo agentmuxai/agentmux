@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
             toggleDevtools: vi.fn(),
             openExternal: vi.fn(),
             closeWindow: vi.fn(() => Promise.resolve()),
+            getAboutModalDetails: () => about.read(),
         }),
         setControlShiftDelayAtom: vi.fn(),
         setIsTermMultiInput: vi.fn(),
@@ -40,6 +41,8 @@ const h = vi.hoisted(() => {
         settingsAtom: () => settings.read(),
     };
     const settings = { read: (): Record<string, unknown> => ({}) };
+    // What the host said about itself at startup.
+    const about = { read: (): { keepsRunning?: boolean } => ({}) };
     const caps = { multiWindow: true };
     // This window's resolved theme and opacity, and the drag in progress
     // (window-appearance.ts / window-opacity-store.ts). A test can swap in
@@ -65,7 +68,7 @@ const h = vi.hoisted(() => {
     // Dev mode (store/dev-mode.ts); a test can swap in a reactive source.
     const dev = { read: (): boolean => false };
     const registry = { getBlockComponentModel: () => null, getFocusedBlockId: () => null, openOrFocusPaneByView: vi.fn() };
-    return { registry, dev, workspaces, actions, createTab, openNewWindow, openModal, CommandPaletteModal, store, settings, caps, win, menu: { items: [] as MenuItem[], live: (): MenuItem[] => [], close: vi.fn() } };
+    return { about, registry, dev, workspaces, actions, createTab, openNewWindow, openModal, CommandPaletteModal, store, settings, caps, win, menu: { items: [] as MenuItem[], live: (): MenuItem[] => [], close: vi.fn() } };
 });
 
 // keymodel.ts imports the store as "@/app/store/global", the menu as "@/store/global".
@@ -328,6 +331,35 @@ describe("on a host without multiWindow", () => {
     it("declines Ctrl+Shift+N without opening a window", () => {
         expect(pressKeys({ key: "N", code: "KeyN", ctrlKey: true, shiftKey: true })).toBe(false);
         expect(h.openNewWindow).not.toHaveBeenCalled();
+    });
+});
+
+// When AgentMux keeps running after its last window closes, the item that closes this window must not say "Exit".
+// Only the host knows whether it will: with no tray it quits, whatever the "Keep running" setting says.
+describe("the menu's last item", () => {
+    afterEach(() => {
+        h.settings.read = () => ({});
+        h.about.read = () => ({});
+        cleanup();
+    });
+    const last = () => h.menu.items[h.menu.items.length - 1];
+
+    it("is Exit", () => {
+        render(() => <LogoMenu />);
+        expect(last().label).toBe("Exit");
+    });
+
+    it("says Close Window when the host keeps running after its windows close", () => {
+        h.about.read = () => ({ keepsRunning: true });
+        render(() => <LogoMenu />);
+        expect(last().label).toBe("Close Window");
+    });
+
+    it("is Exit with the setting on when the host does not keep running (no tray, or not restarted yet)", () => {
+        h.settings.read = () => ({ "app:runinbackground": true });
+        h.about.read = () => ({ keepsRunning: false });
+        render(() => <LogoMenu />);
+        expect(last().label).toBe("Exit");
     });
 });
 

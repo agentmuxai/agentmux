@@ -123,7 +123,7 @@ export const MAKE_GUARD_MS = 600;
  * or made until "Create this factory" is pressed, and creating starts no agent (the Drone pane's "New from a template" works
  * this way).
  */
-export function FactoryTemplateLook(props: { template: FactoryTemplateOption; onMade: (slug: string, summary: string) => void; onBack: () => void }) {
+export function FactoryTemplateLook(props: { template: FactoryTemplateOption; onMade: (slug: string, summary: string) => unknown; onBack: () => void }) {
     const opened = Date.now();
     const [name, setName] = createSignal(props.template.name);
     const [busy, setBusy] = createSignal(false);

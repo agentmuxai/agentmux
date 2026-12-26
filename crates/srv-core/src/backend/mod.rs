@@ -3,6 +3,7 @@
 
 
 pub mod agent_admission;
+pub mod agent_folders;
 pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
@@ -23,6 +24,7 @@ pub mod account_usage;
 pub mod jekt_held_summary;
 pub mod agent_env;
 pub mod agy_signin;
+pub mod gemini_signin;
 pub mod agy_vertex;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
@@ -55,6 +57,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;
@@ -85,6 +88,8 @@ pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod factory;
+pub mod factory_reminders;
+pub mod factory_rules;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;
@@ -120,6 +125,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
@@ -289,6 +295,7 @@ pub mod wcore;
 pub mod mps;
 pub mod mem_census;
 pub mod mps_events;
+mod mps_failure;
 pub mod osc_extractor;
 pub mod tool_store;
 pub mod packaged_tools;
@@ -327,6 +334,8 @@ pub mod always_available;
 pub mod sensitive_ops;
 /// The requests for those operations and what became of them.
 pub mod sensitive_requests;
+/// What a restart does to those left open, and the note to the agents that asked.
+pub mod sensitive_restart;
 pub mod shutdown_events;
 pub mod sweep_stats;
 pub mod teardown_hooks;
@@ -358,6 +367,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;

@@ -212,13 +212,11 @@ fn register_content_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 
     // setagentcontent → upsert a content blob, broadcast agentcontent:changed
-    let mstore_sfc = state.mstore.clone();
-    let broker_sfc = state.broker.clone();
+    let state_sfc = state.clone();
     engine.register_typed(
         COMMAND_SET_AGENT_CONTENT,
         move |cmd: CommandSetAgentContentData, _ctx| {
-            let mstore = mstore_sfc.clone();
-            let broker = broker_sfc.clone();
+            let state = state_sfc.clone();
             async move {
                 crate::server::app_api::agent_spawn::client_may_write_content(&cmd.content_type)
                     .map_err(|e| format!("setagentcontent: {e}"))?;
@@ -229,8 +227,12 @@ fn register_content_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     content: cmd.content,
                     updated_at: now,
                 };
-                mstore.agent_content_set(&content).map_err(|e| format!("setagentcontent: {e}"))?;
-                broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
+                if content.content_type == crate::backend::agent_env::CONTENT_TYPE {
+                    crate::server::app_api::agent_env::save_by_client(&state, &content).map_err(|e| format!("setagentcontent: {e}"))?;
+                } else {
+                    state.mstore.agent_content_set(&content).map_err(|e| format!("setagentcontent: {e}"))?;
+                }
+                state.broker.publish_event::<crate::backend::mps_events::AgentContentChanged>(&(), vec![], 0);
                 Ok(content)
             }
         },
@@ -391,6 +393,7 @@ async fn create_agent(
         model_vendor_base_url: String::new(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     };
     if !from_window {
@@ -451,6 +454,7 @@ async fn update_agent(
     crate::backend::mcp_folder_rule::mark_when_moved_to_the_host(old, &agent);
     // The seat `listagents` would show.
     agent.seat = crate::backend::agent_seat::effective_seat(&mstore, &agent);
+    agent.steward = mstore.agent_steward_get(&agent.id).then_some(true);
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     Ok(agent)
 }
@@ -524,6 +528,7 @@ fn updated_definition(
             // Not this RPC's: a seat is set only by `agent.setSeat`, and
             // the mirror write keeps the stored one whatever this says.
             seat: old.seat.clone(),
+            steward: old.steward,
             // Not yet exposed by this RPC's own command schema
             // (CommandUpdateAgentData has no conversation_visibility
             // field) — preserve the existing value, same as
@@ -593,6 +598,7 @@ async fn import_agent_from_claw(
         model_vendor_base_url: String::new(),
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     };
     mstore.agent_def_insert(&mut agent).map_err(|e| format!("importagentfromclaw: {e}"))?;
@@ -706,6 +712,7 @@ fn agent_from_import(agent_import: &crate::backend::rpc_types::AgentDefinitionIm
                 model_vendor_base_url: String::new(),
                 memory_id: String::new(),
                 seat: None,
+                steward: None,
                 conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             }
 }
@@ -851,7 +858,10 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // A container agent's container and volumes (a developer agent's build output is gigabytes) go with it.
     // The container is named by the definition's id, a UUID that no later agent is given, so a new agent
     // created meanwhile cannot meet this cleanup; it runs detached so the delete does not wait out a stop.
-    if let Some(cm) = state.container_manager.get().await {
+    // One copied here from another channel has the original's id: they are the original's too, and stay.
+    if state.mstore.agent_def_was_imported(id) {
+        tracing::info!(agent = id, "deleted an agent imported from another channel: its container and volumes are left to the original");
+    } else if let Some(cm) = state.container_manager.get().await {
         let name = crate::backend::container::container_name_for_slug(id);
         tokio::spawn(async move { cm.remove_agent_storage(&name).await });
     }
@@ -865,6 +875,57 @@ mod tests {
     use crate::backend::rpc_types::RpcMessage;
     use crate::backend::storage::bundles::Bundle;
     use crate::server::tests::test_state;
+
+    /// A stand-in container daemon that keeps the first line of each request and has nothing there.
+    async fn recording_daemon() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let Ok(n) = sock.read(&mut buf).await else { return };
+                    let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                    kept.lock().unwrap().push(line);
+                    let body = r#"{"message":"not found"}"#;
+                    let head = "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\nconnection: close";
+                    let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+                    let _ = sock.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    /// An agent copied here from another channel keeps the original's id, and one machine has one set of containers and
+    /// volumes: deleting the copy must not remove them. An agent made here still takes its own with it.
+    #[tokio::test]
+    async fn deleting_an_imported_copy_leaves_the_originals_container_and_volumes() {
+        let (url, seen) = recording_daemon().await;
+        let mut state = test_state();
+        state.container_manager = std::sync::Arc::new(crate::backend::container::ContainerRuntimeHandle::for_test_daemon(&url));
+        state.mstore.agent_def_note_imported("copied-agent", "stable");
+
+        delete_agent_definition(&state, "copied-agent", "test").await.unwrap();
+        delete_agent_definition(&state, "own-agent", "test").await.unwrap();
+
+        // The removal runs on its own task: wait for the own agent's volumes to be asked for, then a moment more.
+        let asked_for = |id: &str| seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE") && l.contains("/volumes/") && l.contains(id));
+        for _ in 0..200 {
+            if asked_for("own-agent") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(asked_for("own-agent"), "an agent made here takes its volumes with it: {:?}", seen.lock().unwrap());
+        let copies: Vec<String> = seen.lock().unwrap().iter().filter(|l| l.contains("copied-agent")).cloned().collect();
+        assert!(copies.is_empty(), "nothing of the original's is touched: {copies:?}");
+    }
 
     fn seed_bundle(state: &AppState, id: &str, provider: &str) {
         let bundle = Bundle {

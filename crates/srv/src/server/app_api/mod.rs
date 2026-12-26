@@ -175,6 +175,7 @@ mod browser_grants;
 // pub(crate): `routes.rs`'s `GET /api/v1/agent/pins` handler (the `Agents pins` action) calls its `handle_pins_list`,
 // which reuses the `pins.list` RPC's own list.
 pub(crate) mod pins;
+mod contacts;
 pub(crate) mod workspace_import;
 pub(crate) use browser_profiles::ensure_agent_profile as browser_ensure_agent_profile;
 pub(crate) use browser_profiles::list as browser_profiles_list;
@@ -229,6 +230,7 @@ mod sent_files;
 mod shells;
 pub(crate) mod kanban;
 mod kanban_audit;
+mod kanban_decide;
 mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
@@ -242,6 +244,7 @@ pub(crate) mod factory_waiting;
 pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(in crate::server) mod jobs_widget;
 pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
@@ -268,6 +271,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::server::browser_signup::register(engine, state);
     crate::server::browser_signin::register(engine);
     pins::register(engine, state);
+    contacts::register(engine, state);
     workspace_import::register(engine, state);
     browser_grants::register(engine, state);
     layout::register(engine, state);
@@ -330,6 +334,9 @@ mod memory_error_kind_tests;
 #[cfg(test)]
 #[path = "tests/global_memory_error_kind_tests.rs"]
 mod global_memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_stamp_tests.rs"]
+mod global_memory_stamp_tests;
 #[cfg(test)]
 #[path = "tests/owner_error_kind_tests.rs"]
 mod owner_error_kind_tests;

@@ -28,6 +28,8 @@ export function createTurnConfirmation(opts: {
     reconcile: (active: boolean) => void;
     /** A turn just ended. Runs after the state has updated. */
     onTurnEnded: () => void;
+    /** A live reading says a turn is now active: the first such reading, or the first after an idle one. */
+    onTurnBegan?: () => void;
 }): TurnConfirmation {
     // Bumped exactly once per genuine, backend-confirmed turn completion —
     // the `turn_active: true -> false` edge, fed ONLY by live controllerstatus
@@ -64,6 +66,7 @@ export function createTurnConfirmation(opts: {
     // closes (reagent P1 on PR #2241).
     function trackTurnJustEnded(active: boolean): void {
         const turnJustEnded = didTurnJustEnd(wasTurnActive, active);
+        const turnBegan = active && wasTurnActive !== true;
         // Update BEFORE calling flushPendingControllerRefresh below, not
         // after: that call synchronously checks isBackendTurnConfirmedIdle()
         // (backed by this same wasTurnActive) at call time, before any
@@ -75,6 +78,7 @@ export function createTurnConfirmation(opts: {
         // still rescue it asynchronously, but only if it happened to fire
         // separately). Codex P1 on PR #2338 (twenty-first re-review).
         wasTurnActive = active;
+        if (turnBegan) opts.onTurnBegan?.();
         if (turnJustEnded) {
             setTurnJustEndedAtom((n) => n + 1);
             // Run any controller refresh /login deferred because this exact

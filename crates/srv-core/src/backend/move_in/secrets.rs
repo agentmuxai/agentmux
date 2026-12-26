@@ -141,7 +141,7 @@ fn is_sensitive_key(key: &str) -> bool {
 /// Whether the value under a sensitive-looking key is shaped like a credential, and not a number, a plain word, a type
 /// name or a reference to where the value lives (`max_tokens=4096`, `token: string`, `$API_TOKEN`). Such text is still
 /// withheld from the stored copy by [`scrub`]; it just does not ask the person for a Vault entry.
-fn looks_like_credential(value: &str) -> bool {
+fn looks_like_credential(value: &str, quoted: bool) -> bool {
     let value = value.trim();
     if value.chars().count() < 6 {
         return false;
@@ -149,13 +149,29 @@ fn looks_like_credential(value: &str) -> bool {
     if matches!(value.chars().next(), Some('$' | '<' | '{' | '%' | '[')) {
         return false;
     }
-    if ["process.env", "os.environ", "getenv"].iter().any(|r| value.contains(r)) || value.contains('(') {
+    if ["process.env", "os.environ", "getenv"].iter().any(|r| value.contains(r)) {
+        return false;
+    }
+    // In quotes the value is the text itself, and a bracket in it is one more character unless words stand
+    // around it. Bare, `name(` is a call.
+    if value.contains('(') && (if quoted { value.contains(char::is_whitespace) } else { is_call(value) }) {
         return false;
     }
     let has_digit = value.chars().any(|c| c.is_ascii_digit());
     let has_lower = value.chars().any(|c| c.is_ascii_lowercase());
     let upper_after_first = value.chars().skip(1).any(|c| c.is_ascii_uppercase());
     (has_digit && (has_lower || upper_after_first)) || (has_lower && upper_after_first)
+}
+
+/// Whether an unquoted value is a call: a name, or a path of names, right before a `(`.
+fn is_call(value: &str) -> bool {
+    value.split_once('(').is_some_and(|(name, _)| {
+        let name = name.trim_start_matches(['&', '*', '!']);
+        // A macro's `!` (`env!(`) is part of the name.
+        let name = name.strip_suffix('!').filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_')).unwrap_or(name);
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '?'))
+    })
 }
 
 fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
@@ -201,7 +217,7 @@ fn scan_key_value_pairs(text: &str, found: &mut Vec<FoundSecret>) {
             }
         }
         let val_end = if w < chars.len() { chars[w].0 } else { text.len() };
-        if val_start < w && looks_like_credential(&text[chars[val_start].0..val_end]) {
+        if val_start < w && looks_like_credential(&text[chars[val_start].0..val_end], val_quote.is_some()) {
             let value = &text[chars[val_start].0..val_end];
             let lower_key = key.to_ascii_lowercase();
             let kind = if lower_key.contains("password") || lower_key.contains("passwd") || lower_key.contains("pwd") {
@@ -403,6 +419,23 @@ mod tests {
         let (clean, _) = scrub("password=hunter2hunter2");
         assert!(!clean.contains("hunter2hunter2"));
         assert_eq!(scan("password=hunter2hunter2").len(), 1);
+    }
+
+    #[test]
+    fn a_credential_with_a_bracket_asks_and_a_call_does_not() {
+        for text in ["password=\"hunter2(backup)\"", "api_key: 'Zt9(q)Lm4x'", "password=Zt9!(qLm4x"] {
+            assert_eq!(scan(text).len(), 1, "{text:?}: {:?}", scan(text));
+        }
+        for text in [
+            "token=getToken(userId)",
+            "api_key: client.readKey2(",
+            "secret: Some(Secret)",
+            "password: String::from(\"abc1\")",
+            "token=env!(\"BUILD_TOKEN2\")",
+            "password: \"Your password (at least 8 characters)\"",
+        ] {
+            assert!(scan(text).is_empty(), "no request for {text:?}: {:?}", scan(text));
+        }
     }
 
     #[test]

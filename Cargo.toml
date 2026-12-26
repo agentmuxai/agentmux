@@ -7,7 +7,7 @@ members = ["crates/srv", "crates/srv-core", "crates/cef", "crates/launcher", "cr
 # RFC #857 Phase 1.
 [workspace.package]
 
-version = "0.60.95"
+version = "0.60.97"
 
 # Dev and test builds keep file and line tables, not full debug info: panic backtraces name the
 # same frames and the same file:line, and a build is about 14% faster with a ~7% lower peak (a
@@ -80,6 +80,15 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.blake2b_simd]
 opt-level = 3
+
+# The server's two big crates are compiled in many small units. A build that is not incremental (CI) gets 16 units by
+# default, and at 16 the server core's unit test binary needed 15.8 GB on a runner with 16 GB; at 256 it needed 14.7 GB
+# (measured 2026-12-25). Incremental builds use 256 already, so a developer's build is unchanged. Most of the memory is
+# used before code generation and grows with the crate, so the lasting fix is a smaller crate.
+[profile.dev.package.agentmux-srv-core]
+codegen-units = 256
+[profile.dev.package.agentmux-srv]
+codegen-units = 256
 
 [profile.release]
 strip = true

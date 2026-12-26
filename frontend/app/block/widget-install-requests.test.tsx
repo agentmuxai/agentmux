@@ -40,6 +40,8 @@ vi.mock("@/app/store/global", () => ({
 import { paneRequests } from "@/app/store/pane-requests";
 import { startWidgetInstallRequests } from "./widget-install-requests";
 
+const OFFERED_BEFORE = "It was offered before AgentMux restarted; who offered it isn't recorded.";
+
 const REQUEST = {
     id: "acme.clock",
     hash: "h1",
@@ -95,6 +97,61 @@ describe("agents' widget install requests", () => {
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     });
 
+    it("says where a request no agent made comes from, not a name that wants something", async () => {
+        for (const [source, said] of [
+            ["catalog", "Clock has an update from the widget catalog"],
+            ["waiting", "An update of Clock is waiting for your approval"],
+        ]) {
+            onEvent!({ requests: [{ ...REQUEST, id: `acme.${source}`, agent: "", source }] });
+            await Promise.resolve();
+            const card = cardOf()!;
+            expect(card.summary).toBe(said);
+            const Card = card.Component;
+            render(() => <Card {...card.props} close={vi.fn()} />);
+            expect(screen.getByLabelText(said)).toBeTruthy();
+            // An update still waiting after a restart was offered by someone, and the prompt no longer knows who.
+            expect(screen.queryByText(OFFERED_BEFORE) !== null).toBe(source === "waiting");
+            cleanup();
+        }
+    });
+
+    it("says an approved widget is being updated, naming both versions, however the request came", async () => {
+        const update = { ...REQUEST, version: "2.0.0", installed_version: "1.0.0" };
+        for (const [source, said] of [
+            ["", "QTest wants to update Clock (1.0.0 → 2.0.0)"],
+            ["catalog", "Clock has an update from the widget catalog (1.0.0 → 2.0.0)"],
+            ["waiting", "An update of Clock is waiting for your approval (1.0.0 → 2.0.0)"],
+        ]) {
+            onEvent!({ requests: [{ ...update, id: `acme.up-${source}`, agent: source ? "" : "QTest", source: source || undefined }] });
+            await Promise.resolve();
+            const card = cardOf()!;
+            expect(card.summary).toBe(source ? said : "QTest: update Clock");
+            const Card = card.Component;
+            render(() => <Card {...card.props} close={vi.fn()} />);
+            expect(screen.getByLabelText(said)).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Don't update" })).toBeTruthy();
+            cleanup();
+        }
+    });
+
+    it("says new files when an update keeps the version number", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "acme.same", installed_version: "1.0.0" }] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        expect(screen.getByLabelText("QTest wants to update Clock (1.0.0, new files)")).toBeTruthy();
+    });
+
+    it("says so in the window prompt too, when the waiting update names no pane", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "acme.window", agent: "", block_id: "", source: "waiting" }] });
+        await Promise.resolve();
+        const { comp: Prompt, props } = opened[opened.length - 1];
+        render(() => <Prompt {...props} close={vi.fn()} />);
+        expect(screen.getByText(OFFERED_BEFORE)).toBeTruthy();
+    });
+
     it("shows a failed answer and stays", async () => {
         onEvent!({ requests: [REQUEST] });
         await Promise.resolve();
@@ -106,6 +163,17 @@ describe("agents' widget install requests", () => {
         fireEvent.click(screen.getByRole("button", { name: "Don't install" }));
         expect(await screen.findByText("host said no")).toBeTruthy();
         expect(close).not.toHaveBeenCalled();
+    });
+
+    it("goes after a failed answer when srv no longer has the request", async () => {
+        onEvent!({ requests: [REQUEST] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        decideWidget.mockRejectedValue(new Error("no such request"));
+        fireEvent.click(screen.getByRole("button", { name: "Don't install" }));
+        await vi.waitFor(() => expect(cardOf()).toBeUndefined());
     });
 
     it("goes when srv's list no longer has it (answered in Settings or another window)", async () => {
