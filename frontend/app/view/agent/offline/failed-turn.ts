@@ -33,7 +33,7 @@
  * tests drive it with plain signals; `useOfflineInput.ts` wires the real ones.
  */
 
-import { type Accessor, createEffect, createSignal, onCleanup, type Setter, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup, type Setter, untrack } from "solid-js";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
@@ -194,6 +194,8 @@ interface FailedTurnDeps {
     working: Accessor<boolean>;
     /** A refused message's row is about to go up: a restored one must not take its place. */
     refusalUnsaid: Accessor<boolean>;
+    /** The person's last message that srv took ({@link lastAccepted}). */
+    accepted: Accessor<{ text: string; sentAt: number } | undefined>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
@@ -587,16 +589,31 @@ function typed(r: RecoveryState): void {
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
 
-/** A turn started after the failed one went through while its Retry waited behind a not-sent row: that Retry, still
- *  waiting or already back, is over. The pane reads idle before it reports the turn's end, so it may be back by now. */
-function passedBy(r: RecoveryState, s: TurnStarted): void {
+/** Something sent at `sentAt`, after the failed turn, went through while its Retry waited behind a not-sent row: that
+ *  Retry, still waiting or already back, is over. The pane reads idle before it reports a turn's end, so it may be
+ *  back by now. */
+function overtaken(r: RecoveryState, sentAt: number): void {
     const t = untrack(r.turn);
-    if (!t || t.failure.at !== r.heldBehindAt || s.hidden || s.at <= t.failure.at) return;
+    if (!t || t.failure.at !== r.heldBehindAt || sentAt <= t.failure.at) return;
     const up = untrack(r.deps.failure)?.at === t.failure.at;
     if (!up && !isTurn(untrack(r.putBackDue), t.failure.at)) return;
     r.setPutBackDue(null);
     r.setTurn(null);
     if (up) r.deps.clearFailure();
+}
+
+// A message of the person's that srv took ends it at once: they may stop its turn, and then no turn completes.
+function watchAccepted(r: RecoveryState): void {
+    const accepted = createMemo(() => r.deps.accepted());
+    createEffect(() => {
+        const a = accepted();
+        if (!a) return;
+        untrack(() => {
+            const t = r.turn();
+            // The same words may be the Retry's own send, which what its delivery answers settles.
+            if (t && snapshotOf(r, t).message?.text !== a.text) overtaken(r, a.sentAt);
+        });
+    });
 }
 
 function turnCompleted(r: RecoveryState): void {
@@ -608,7 +625,7 @@ function turnCompleted(r: RecoveryState): void {
         const t = untrack(r.turn);
         if (t && untrack(() => snapshotOf(r, t)).message?.text === m.text) untrack(() => went(r, t, m, null, m.auto));
     }
-    if (s) passedBy(r, s);
+    if (s && !s.hidden) overtaken(r, s.at);
     // A turn that completed is done with its retry.
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
@@ -652,6 +669,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     watchUnknownApi(r);
     watchFailure(r);
     watchPutBack(r);
+    watchAccepted(r);
     watchSettleDue(r);
     watchPriorAttempt(r);
     watchTranscript(r);

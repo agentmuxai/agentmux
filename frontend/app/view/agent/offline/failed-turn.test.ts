@@ -175,6 +175,8 @@ function makePane(
     const [mark, setMark] = opts.mark ?? createSignal<RetryMark | null>(null);
     /** The last turn this mount started. */
     const [started, setStarted] = createSignal<TurnStarted | null>(null);
+    /** The person's last message that srv took. */
+    const [accepted, setAccepted] = createSignal<{ text: string; sentAt: number } | undefined>(undefined);
     const sent: { text: string; attachments?: AttachmentRef[] }[] = [];
     /** What each delivery answers; a pending entry waits for `answer`. */
     const outcomes: (DeliveryOutcome | "pending")[] = [];
@@ -211,6 +213,7 @@ function makePane(
             working,
             held,
             refusalUnsaid: () => false,
+            accepted,
             document: doc,
             ownSend: opts.own ?? (() => sentBy(doc())),
             autoRetryOn,
@@ -248,6 +251,7 @@ function makePane(
         setDoc,
         dispose,
         setStarted,
+        setAccepted,
         /** A network failure of the turn this pane started with the last message. */
         failLive: (data: AgentFailure = network(), start: Partial<TurnStarted> = {}) => {
             const at = nextAt++;
@@ -632,6 +636,35 @@ describe("a turn that failed on the network", () => {
         expect(p.failure()).toBeNull();
         expect(p.ui.retry()).toBe(false);
         expect(p.sent).toHaveLength(1);
+        p.dispose();
+    });
+
+    // The person sends again, srv takes it, and they press Stop: no turn completes.
+    it.each([
+        ["another message ends the Retry that was waiting", "and this", false],
+        ["the same words taken again, as the retry's own are, leave it", null, true],
+    ])("%s on a not-sent row, though the later turn is stopped", async (_name, later, offered) => {
+        const p = makePane({ api: "online", startsTurn: true });
+        p.outcomes.push("unknown");
+        const at = p.failLive();
+        await flush();
+        p.setApi("offline");
+        p.typeAndSend();
+        p.notSent();
+        await flush();
+        p.setWorking(false);
+        await flush();
+        const text = later ?? p.sent[0].text;
+        p.typeAndSend();
+        p.setStarted({ at: 6_000, content: text, hidden: false });
+        p.setWorking(true);
+        p.setAccepted({ text, sentAt: 6_000 });
+        await flush();
+        // Stop.
+        p.setWorking(false);
+        await flush();
+        expect(p.failure()?.at).toBe(offered ? at : undefined);
+        expect(p.ui.retry()).toBe(offered);
         p.dispose();
     });
 

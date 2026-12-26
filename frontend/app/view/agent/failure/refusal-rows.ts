@@ -32,6 +32,19 @@ export interface Refusal {
     stillShown: boolean;
 }
 
+/** The person's last message that srv took, in each pane. */
+const [taken, setTaken] = createSignal<ReadonlyMap<string, AcceptedSend>>(new Map());
+
+export interface AcceptedSend {
+    text: string;
+    sentAt: number;
+}
+
+/** The last message of the person's that pane `blockId` sent and srv took (reactive). */
+export function lastAccepted(blockId: string): AcceptedSend | undefined {
+    return taken().get(blockId);
+}
+
 export interface RefusalRows {
     refused: (refusal: Refusal) => void;
     /** A message of the person's got through. */
@@ -101,6 +114,7 @@ export function createRefusalRows(pane: Pane): RefusalRows {
             publish();
         },
         accepted(text, attachments, sentAt) {
+            setTaken((prev) => new Map(prev).set(pane.blockId, { text, sentAt }));
             // The same message got through before its refusal was said: there is nothing left to say. Another one's
             // refusal still is: that message has not gone.
             unwait(sameSend(text, attachments));
