@@ -301,16 +301,17 @@ pub fn pinned_by(wire_text: &str) -> Option<Again> {
     Some(Again { attempt: 2, expires: env.get("expires").and_then(|v| v.as_i64()), reply_by: env.get("reply_by").and_then(|v| v.as_i64()), quote: env.get("quote").cloned(), seq: env.get("seq").and_then(|v| v.as_u64()), chain: env.get("chain").cloned(), action: env.get("action").and_then(|v| v.as_str()).map(str::to_string) })
 }
 
-/// How much less than the outbox's day still counts as that day: an id is made a moment before the envelope.
+/// How far from the outbox's day still counts as that day: an id is made a moment before the envelope.
 const OUTBOX_DAY_SLACK_SECS: i64 = 60;
 
 /// The deadline (seconds) the sender of the checked envelope in `wire_text` asked for. `None` when it asked for none: a sending machine puts
 /// the outbox's day (`jekt_outbox::LIFETIME_SECS`) on every such message, and that says how long it is sent again, not when it
-/// stops being worth reading. A deadline of a day or more is no different: a hold here ends first.
+/// stops being worth reading.
 ///
 /// The day counts from when the message was first made, so neither its time on the way nor a clock that differs matters. A message
-/// sent again has a new `created` and its first `expires`; then the id, which starts with the time it was made, says when that was. One whose id
-/// doesn't is taken to have asked for nothing: a message read late is better than one lost.
+/// sent again has a new `created` and its first `expires`; then the id, which starts with the time it was made, says when that was. It can be
+/// hours before the first envelope (a message kept for a peer that was off), so there a day or more may be the outbox's day, and is
+/// taken for it, as is an id that says no time: a message read late is better than one lost.
 pub fn asked_deadline(wire_text: &str) -> Option<i64> {
     let wire: serde_json::Value = serde_json::from_str(wire_text.strip_prefix(PREFIX)?).ok()?;
     let env = wire.get("envelope")?;
@@ -318,7 +319,8 @@ pub fn asked_deadline(wire_text: &str) -> Option<i64> {
     let sent_again = env.get("attempt").and_then(|a| a.as_u64()).is_some_and(|n| n > 1);
     let first_made = if sent_again { time_in_id(env.get("id")?.as_str()?).filter(|t| *t <= created)? } else { created };
     let outbox_day = i64::try_from(super::jekt_outbox::LIFETIME_SECS).unwrap_or(i64::MAX);
-    (expires.saturating_sub(first_made) < outbox_day - OUTBOX_DAY_SLACK_SECS).then_some(expires)
+    let over_a_day = expires.saturating_sub(first_made).saturating_sub(outbox_day);
+    (over_a_day < -OUTBOX_DAY_SLACK_SECS || (!sent_again && over_a_day > OUTBOX_DAY_SLACK_SECS)).then_some(expires)
 }
 
 /// The time (seconds) a message id starts with, when it does (`<ms>-<pid>-<n>`).
