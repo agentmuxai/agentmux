@@ -63,6 +63,9 @@ export function CloudGateway(): JSX.Element {
     );
     const problem = () => (choice() === "own" ? (draft().trim() === "" ? "Type the gateway's https address." : gatewayTextProblem(draft())) : null);
 
+    // Saving what is already shown would only rewrite the setting in another form (`staging` as its address).
+    const canSave = () => !problem() && draft().trim() !== ownAddress(saved()).trim();
+
     const save = (text: string) => {
         set("cloud:gateway", gatewaySettingValue(text));
         // The status line reads the setting back from srv a moment after the write lands.
@@ -90,7 +93,7 @@ export function CloudGateway(): JSX.Element {
             <Show when={choice() === "own"}>
                 <div class="setting-presence">
                     <TextInput
-                        class="setting-text"
+                        class="setting-text setting-text--address"
                         aria-label={t("settings.devices.cloudGateway.addressLabel")}
                         placeholder={t("settings.devices.cloudGateway.addressExample")}
                         spellcheck={false}
@@ -99,10 +102,10 @@ export function CloudGateway(): JSX.Element {
                         invalid={problem() !== null && draft().trim() !== ""}
                         onInput={(e) => setDraft(e.currentTarget.value)}
                         onKeyDown={(e) => {
-                            if (e.key === "Enter" && !problem()) save(draft());
+                            if (e.key === "Enter" && canSave()) save(draft());
                         }}
                     />
-                    <Button tone="accent" disabled={problem() !== null} onClick={() => save(draft())}>
+                    <Button tone="accent" disabled={!canSave()} onClick={() => save(draft())}>
                         {t("settings.devices.cloudGateway.save")}
                     </Button>
                 </div>

@@ -46,6 +46,8 @@ describe("CloudGateway", () => {
         render(() => <CloudGateway />);
         expect(screen.getByRole("radio", { name: "Your own" }).getAttribute("aria-checked")).toBe("true");
         expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://muxbus.staging.agentmux.ai");
+        expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.keyDown(screen.getByLabelText("Gateway address"), { key: "Enter" });
         expect(written).toEqual([]);
     });
 
