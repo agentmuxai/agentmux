@@ -3,7 +3,7 @@
 
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
-import { formatDurationShort, formatElapsedCompact, formatTimeLeft } from "@/util/format-time";
+import { formatElapsedCompact, formatTimeLeft } from "@/util/format-time";
 import { createDispatchDetail, type DispatchDetail } from "../../swarm/swarm-model";
 import { EXIT_FLASH_MS, KIND_SIGIL, type PinnedActivity } from "../../../agent-model/activity-types";
 import { usePulseWhen } from "@/app/motion/solid";
@@ -42,11 +42,6 @@ function createLanding() {
     };
 }
 
-/** A row's time: the prose form under an hour ("4m 12s"), hours and minutes from an hour up ("8h 51m"). */
-function rowDuration(ms: number): string {
-    return ms < 3_600_000 ? formatElapsedCompact(ms) : formatDurationShort(ms);
-}
-
 /** The figures the collapsed row shows, and the full command the expanded header shows. */
 function createFigures(props: ActivityRowProps, tick: () => number) {
     /**
@@ -74,10 +69,10 @@ function createFigures(props: ActivityRowProps, tick: () => number) {
         // how long ago anything last heard of it instead.
         if (a.status === "unknown" && a.endedAt != null) {
             tick();
-            return `seen ${rowDuration(Math.max(0, Date.now() - a.endedAt))} ago`;
+            return `seen ${formatElapsedCompact(Math.max(0, Date.now() - a.endedAt))} ago`;
         }
         const end = a.endedAt ?? (tick(), Date.now());
-        return rowDuration(end - a.startedAt);
+        return formatElapsedCompact(end - a.startedAt);
     });
 
     // Terminal statuses override the kind sigil with a result glyph.
