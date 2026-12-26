@@ -46,11 +46,16 @@ pub(super) fn has_a_process(block_id: &str) -> bool {
     get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| !p.needs_spawn()))
 }
 
-/// Whether the persistent harness of `block_id` is there with no process: after a stop or a crash, or before its first
-/// one. `false` for a harness that runs a process per turn, which has none between turns in the ordinary way.
+/// Whether the harness of `block_id` keeps a process and has none, so that a delivery would start one: a persistent, ACP or
+/// MSP agent after a stop or a crash, or before its first one (`agent_route::route_agent_message_from`). `false` for a
+/// harness that runs a process per turn, which has none between turns in the ordinary way, and for one a delivery never
+/// starts (App Server, a terminal).
 pub(super) fn awaits_a_process(block_id: &str) -> bool {
-    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController};
-    get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| p.needs_spawn()))
+    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController, session_agent::session_agent};
+    get_controller(block_id).is_some_and(|c| {
+        c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| p.needs_spawn())
+            || session_agent(c.as_ref()).is_some_and(|a| !a.is_running())
+    })
 }
 
 /// Whether the message hands the agent a task or unblocks one: it names a task that is for the agent and not taken yet,

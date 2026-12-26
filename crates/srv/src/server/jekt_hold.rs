@@ -206,6 +206,45 @@ pub(super) async fn hold_before_delivery(
     super::jekt_cold::hold_if_cold(state, auth_via, req, replay).await
 }
 
+/// What the files route (`jekt_files::receive`) does before a byte of a file is read, for an agent that can't work now
+/// (signed out, or out of quota until a known reset: SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §5) or that `req` is no reason
+/// to start. A verified peer's message waits for it, files and all: `Ok`, with why it can't work when it can't, and
+/// [`hold_received_files`] holds it once the files are in the store. Any other is answered now, as `reactive::deliver`
+/// answers one: `Err`.
+pub(super) async fn before_files_are_read(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    files_withheld: bool,
+    replay: &mut replay::Reservation,
+) -> Result<Option<crate::backend::agent_state::Unavailable>, serde_json::Value> {
+    let unavailable = local_target_unavailable(state, &req.target_agent).await;
+    if peer_files_wait(req, files_withheld) {
+        return Ok(unavailable);
+    }
+    let answer = match unavailable {
+        Some(unavailable) => Some(hold_for_unavailable(state, auth_via, req, &unavailable, replay).await),
+        None => hold_if_waiting_for_a_start(state, auth_via, req, replay).await,
+    };
+    answer.map_or(Ok(None), Err)
+}
+
+/// The files that arrived whole are in the store, which keeps them for a hold; the replay builds what the agent is given
+/// for them, and says so for any that didn't arrive. `Some` is the answer to a message that is not delivered now. Whether
+/// it waits for a start is asked here again: the agent may have stopped while the files arrived.
+pub(super) async fn hold_received_files(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    unavailable: Option<&crate::backend::agent_state::Unavailable>,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    match unavailable {
+        Some(unavailable) => Some(hold_for_unavailable(state, auth_via, req, unavailable, replay).await),
+        None => hold_if_waiting_for_a_start(state, auth_via, req, replay).await,
+    }
+}
+
 /// A message for a registered agent with no process that is no reason to start one (`jekt_start::waits_for_a_start`):
 /// held as for an agent that is not running, or refused where nothing can keep it. `None` delivers.
 pub(super) async fn hold_if_waiting_for_a_start(
