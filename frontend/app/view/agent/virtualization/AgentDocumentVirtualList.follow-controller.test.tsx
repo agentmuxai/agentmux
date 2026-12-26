@@ -396,6 +396,33 @@ describe("follow controller (one-way flow)", () => {
         expect(s.g.top).toBe(510);
     });
 
+    // The page asked for by Up, or read ahead of it, is to go unnoticed by a reader who has moved on; so is one that failed.
+    it.each([
+        ["comes in", true],
+        ["fails", false],
+    ])("leaves a reader who scrolled on while a page was read for Up where they are when it %s", async (_, comes) => {
+        let land = () => {};
+        const s = setup({ geo, hasOlder: true, loadOlder: () => new Promise<void>((r) => (land = r)), tailPolicy: "count" });
+        s.grow(0);
+        s.wheel(-300);
+        s.scrollTo(400);
+        expect(s.pageOlder()).toBe(true);
+        clock += 1_000;
+        s.wheel(150);
+        s.scrollTo(550);
+        if (comes) {
+            s.setNodes([md("old"), md("a")]);
+            s.g.set({ scrollHeight: 1500 });
+            place(s, "old", 200);
+            place(s, "a", 500);
+        }
+        land(); // a read that failed ends the same way, with nothing new
+        await Promise.resolve();
+        await Promise.resolve();
+        flushRaf();
+        expect(s.g.top).toBe(550);
+    });
+
     it("leaves a jump made as that page came in where it landed", async () => {
         const { s, land } = scrolledNearTopWhileLoading();
         await land();
