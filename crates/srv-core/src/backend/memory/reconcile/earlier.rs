@@ -10,7 +10,7 @@
 //!   notes stayed behind at its first switch. The agent's log of starts names such a folder; it is taken in once, as at a
 //!   first sighting.
 //!
-//! Only a folder the agent holds alone, and nothing is written to any of them. A note of a name the record already has
+//! Only a folder that is still the agent's alone ([`Used::is_own`]), and nothing is written to any of them. A note of a name the record already has
 //! never replaces that one: its text is kept beside it, as a conflict copy. A folder that can't be listed is passed over:
 //! it must not keep the agent's memory from the folder it starts in.
 
@@ -30,9 +30,49 @@ pub(super) fn record_earlier_folders(
 ) -> Result<usize, StoreError> {
     let recorded = |r: &Report| r.adopted + r.captured + r.conflicts;
     let before = recorded(report);
-    record_changes_elsewhere(fs, uid, dir_id, deadline, report)?;
-    adopt_unmet(fs, mstore, uid, dir_id, deadline, report)?;
+    let used = used_folders(fs, uid, deadline);
+    record_changes_elsewhere(fs, mstore, uid, dir_id, &used, deadline, report)?;
+    adopt_unmet(fs, mstore, uid, dir_id, &used, deadline, report)?;
     Ok(recorded(report) - before)
+}
+
+/// A memory folder the agent's log of starts names, and the working directory it was started in: what says whose the folder is.
+struct Used {
+    id: String,
+    dir: std::path::PathBuf,
+    cwd: String,
+}
+
+impl Used {
+    /// Whether the folder is `uid`'s alone by the rules a start's own folder is held to, as things stand now: a folder it had
+    /// to itself may since belong to a repository's worktrees or to another agent. Nothing is claimed.
+    fn is_own(&self, fs: &FileStore, mstore: &Store, uid: &str, deadline: Instant) -> Result<bool, StoreError> {
+        let root = crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(&self.cwd));
+        let account = self.dir.parent().and_then(Path::parent).and_then(Path::parent).unwrap_or(&self.dir);
+        Ok(!settings_override_memory_dir(account, &root) && claims::still_exclusive(fs, mstore, uid, &self.dir, &self.cwd, deadline)?)
+    }
+}
+
+/// The folders the agent was started with, the last one first, each once. Cut short at `deadline`.
+fn used_folders(fs: &FileStore, uid: &str, deadline: Instant) -> Vec<Used> {
+    let mut asked: HashSet<(String, String)> = HashSet::new();
+    let mut found: Vec<Used> = Vec::new();
+    for segment in crate::backend::continuity_segments::segments(fs, uid).into_iter().rev() {
+        let start = segment.start;
+        let config_dir = start.config_dir.unwrap_or_default();
+        if start.provider != "claude" || start.cwd.trim().is_empty() || !asked.insert((config_dir.clone(), start.cwd.clone())) {
+            continue;
+        }
+        if Instant::now() > deadline {
+            break;
+        }
+        let dir = crate::backend::memory::native_files::memory_dir_for_cwd(&config_dir, &start.cwd);
+        let id = claims::dir_id(&dir);
+        if !found.iter().any(|u| u.id == id) {
+            found.push(Used { id, dir, cwd: start.cwd });
+        }
+    }
+    found
 }
 
 /// Record what the agent wrote and deleted in its other folders since those were last in step with the record.
@@ -43,27 +83,44 @@ pub(super) fn record_earlier_folders(
 ///
 /// What the agent wrote there comes first: a note renamed, or merged into another file, is one deletion and one write, and
 /// what the note said must not end up in neither.
-fn record_changes_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
+///
+/// A folder the log of starts doesn't name can't be held to all the rules ([`Used::is_own`]): it is read only when something
+/// was deleted there, on the agent's claim alone.
+fn record_changes_elsewhere(
+    fs: &FileStore,
+    mstore: &Store,
+    uid: &str,
+    dir_id: &str,
+    used: &[Used],
+    deadline: Instant,
+    report: &mut Report,
+) -> Result<(), StoreError> {
     let heads = record::heads(fs, uid)?;
     let mut known = None;
     for (other_id, projected) in heads.projected.iter().filter(|(id, _)| id.as_str() != dir_id) {
         if Instant::now() > deadline {
             return Ok(());
         }
-        if let Err(e) = record_changes_in(fs, uid, &heads, other_id, projected, &mut known, report) {
+        let own = || match used.iter().find(|u| u.id == *other_id) {
+            Some(u) => u.is_own(fs, mstore, uid, deadline).map(Some),
+            None => Ok(None),
+        };
+        if let Err(e) = record_changes_in(fs, uid, &heads, other_id, projected, &own, &mut known, report) {
             tracing::warn!(uid, dir = %other_id, error = %e, "memory reconcile: a folder the agent used before was passed over");
         }
     }
     Ok(())
 }
 
-/// [`record_changes_elsewhere`], for one folder.
+/// [`record_changes_elsewhere`], for one folder. `own`: whether it is the agent's, `None` when its starts don't say.
+#[allow(clippy::too_many_arguments)]
 fn record_changes_in(
     fs: &FileStore,
     uid: &str,
     heads: &Heads,
     other_id: &str,
     projected: &BTreeMap<String, String>,
+    own: &dyn Fn() -> Result<Option<bool>, StoreError>,
     known: &mut Option<HashSet<String>>,
     report: &mut Report,
 ) -> Result<(), StoreError> {
@@ -80,7 +137,11 @@ fn record_changes_in(
     if deleted.is_empty() && !holds_unrecorded(fs, uid, heads, other, other_id, known)? {
         return Ok(());
     }
-    if !claims::held_exclusively(fs, uid, other)? {
+    let may_read = match own()? {
+        Some(own) => own,
+        None => !deleted.is_empty() && claims::held_exclusively(fs, uid, other)?,
+    };
+    if !may_read {
         return Ok(());
     }
     report.captured += record_pending(fs, uid, other, other_id, Duration::ZERO, "in the folder used before")?;
@@ -147,55 +208,44 @@ fn holds_unrecorded(
 
 /// Take in, once, each folder the agent's log of starts names that no pass has met: every file the record has no head for
 /// becomes one, and a text it has nowhere is kept beside the version it has. The folder last used comes first.
-fn adopt_unmet(fs: &FileStore, mstore: &Store, uid: &str, dir_id: &str, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
+fn adopt_unmet(
+    fs: &FileStore,
+    mstore: &Store,
+    uid: &str,
+    dir_id: &str,
+    used: &[Used],
+    deadline: Instant,
+    report: &mut Report,
+) -> Result<(), StoreError> {
     let met = record::heads(fs, uid)?.projected;
-    let mut asked: HashSet<(String, String)> = HashSet::new();
-    for segment in crate::backend::continuity_segments::segments(fs, uid).into_iter().rev() {
-        let start = segment.start;
-        let config_dir = start.config_dir.unwrap_or_default();
-        if start.provider != "claude" || start.cwd.trim().is_empty() || !asked.insert((config_dir.clone(), start.cwd.clone())) {
-            continue;
-        }
+    for folder in used.iter().filter(|u| u.id != dir_id && !met.contains_key(&u.id)) {
         if Instant::now() > deadline {
             return Ok(());
         }
-        let dir = crate::backend::memory::native_files::memory_dir_for_cwd(&config_dir, &start.cwd);
-        let id = claims::dir_id(&dir);
-        if id == dir_id || met.contains_key(&id) || !dir.is_dir() {
+        if !folder.dir.is_dir() {
             continue;
         }
-        if let Err(e) = adopt_one(fs, mstore, uid, &dir, &id, &start.cwd, deadline, report) {
-            tracing::warn!(uid, dir = %id, error = %e, "memory reconcile: a folder the agent used before was passed over");
+        if let Err(e) = adopt_one(fs, mstore, uid, folder, deadline, report) {
+            tracing::warn!(uid, dir = %folder.id, error = %e, "memory reconcile: a folder the agent used before was passed over");
         }
     }
     Ok(())
 }
 
-/// [`adopt_unmet`], for one folder. Cut short, it is not marked as met, and the next start goes on with it.
-#[allow(clippy::too_many_arguments)]
-fn adopt_one(
-    fs: &FileStore,
-    mstore: &Store,
-    uid: &str,
-    dir: &Path,
-    id: &str,
-    cwd: &str,
-    deadline: Instant,
-    report: &mut Report,
-) -> Result<(), StoreError> {
-    let root = crate::backend::claude_layout::memory_project_root(&crate::backend::base::expand_home_dir_safe(cwd));
-    let account = dir.parent().and_then(Path::parent).and_then(Path::parent).unwrap_or(dir);
-    if settings_override_memory_dir(account, &root) || !claims::still_exclusive(fs, mstore, uid, dir, cwd, deadline)? {
+/// [`adopt_unmet`], for one folder. Cut short, the next start goes on with the rest: as here when nothing was taken yet, else
+/// as a folder a pass has met ([`record_changes_elsewhere`]), by the same rules.
+fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
+    if !folder.is_own(fs, mstore, uid, deadline)? {
         return Ok(());
     }
-    let disk = read_disk(dir)?.unwrap_or_default();
+    let disk = read_disk(&folder.dir)?.unwrap_or_default();
     let mut all = Budget { deadline, files_left: None };
-    adopt_baseline(fs, uid, id, &disk, "first sighting, in a folder used before", &mut all, report)?;
-    if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, dir, id, report)? {
+    adopt_baseline(fs, uid, &folder.id, &disk, "first sighting, in a folder used before", &mut all, report)?;
+    if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, report)? {
         return Ok(());
     }
-    record::mark_met(fs, uid, id)?;
-    tracing::info!(uid, dir = %dir.display(), "memory reconcile: took in the notes of a folder the agent used before");
+    record::mark_met(fs, uid, &folder.id)?;
+    tracing::info!(uid, dir = %folder.id, "memory reconcile: took in the notes of a folder the agent used before");
     Ok(())
 }
 
