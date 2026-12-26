@@ -146,8 +146,8 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
             if delivery.reply == "none" {
                 req.reply = Some("none".to_string());
             }
-            // The envelope's signed expiry is a deadline here as the relay's is: a message held for later is dropped, not delivered after it.
-            if let Some(at) = delivery.expires.map(|secs| secs.saturating_mul(1000)) {
+            // A deadline its sender asked for holds here as the relay's does: a message held for later is dropped, not delivered after it.
+            if let Some(at) = req.arrived_as.as_deref().and_then(jekt_v2::asked_deadline).map(|secs| secs.saturating_mul(1000)) {
                 req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |sent| sent.min(at)));
             }
             req.v2 = Some(delivery);
