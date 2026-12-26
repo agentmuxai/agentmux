@@ -1184,3 +1184,30 @@ async fn a_cloud_agents_own_compact_waits_for_the_confirmation_too() {
     assert!(rx.try_recv().is_err(), "nothing billed went out");
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
 }
+
+/// What Settings writes when `project`'s owner confirms it, and a store for the spend record. Both are the process's, as
+/// the app's are, so the project is one no other test leaves unconfirmed.
+fn owner_confirms(project: &str) {
+    use crate::backend::agy_vertex::spend;
+    let mut config = crate::backend::wconfig::FullConfigType::default();
+    config.settings.extra.insert(spend::SETTING_OWNER_CONFIRMED.into(), json!(true));
+    config.settings.extra.insert(spend::SETTING_CONFIRMED_PROJECT.into(), json!([project]));
+    spend::install_config(std::sync::Arc::new(crate::backend::wconfig::ConfigState::with_config(config)));
+    spend::install_store(Some(std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap())));
+}
+
+#[tokio::test]
+async fn a_cloud_agent_on_a_confirmed_project_sends_and_the_turn_is_booked() {
+    owner_confirms("proj-confirmed");
+    let c = AcpController::new("tab".into(), "vertex-confirmed-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_project = Some("proj-confirmed".into());
+    }
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
+    assert_eq!(prompt_sent(&mut rx).1, "hello");
+    assert_eq!(c.inner.lock().unwrap().vertex_reservations.len(), 1, "booked under the project");
+}
