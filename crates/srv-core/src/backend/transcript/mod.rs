@@ -22,6 +22,7 @@ pub mod origin_resign;
 pub mod origin_sig;
 pub mod provider;
 pub mod provider_end;
+pub mod repaired;
 pub mod source;
 pub mod tail;
 pub mod turns;

@@ -65,7 +65,12 @@ pub(crate) enum AccountAnswer {
     NotPerson { message: String },
 }
 
-const NOT_PERSON_TEXT: &str = concat!("this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in their own terminal, or signs in from the page", super::confirm_peer::on_this_mac!());
+const NOT_PERSON_TEXT: &str = concat!(
+    "this could not be tied to the person's own terminal on this machine, so nothing was changed: the person runs `agentmux account` in ",
+    super::confirm_peer::persons_terminal!(),
+    ", or signs in from the page",
+    super::confirm_peer::on_this_mac!()
+);
 
 pub(super) async fn handle_account(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, ROUTE, &body).await {
