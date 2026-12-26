@@ -129,7 +129,7 @@ fn an_entry_deleted_on_one_machine_is_deleted_on_the_others_also_where_it_was_on
         assert!(b.bundle_list().unwrap().iter().all(|x| x.id != "g1"));
         let v = b.bundle_version_latest("g1").unwrap().unwrap();
         let held = crate::backend::storage::bundle_versions::content_hash("Rules g1", "a rule");
-        assert_eq!((v.content_hash, v.written_by.as_str()), (held, "loap@charlie"), "its own name and text, to restore");
+        assert_eq!((v.content_hash, v.written_by.as_str()), (held, "loap@chamber"), "its own name and text, to restore");
         assert!(v.source_detail.contains(r#""edited_by":"armory-ui""#), "who deleted it: {}", v.source_detail);
         assert_eq!((sync_over_the_wire(&a, &b), sync_over_the_wire(&b, &a)), (0, 0), "and it is sent once");
 
