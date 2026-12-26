@@ -7,7 +7,8 @@
 //! In order: the model the agent's route sends to; the model its last reply came from (`observed`: the API's
 //! own `model` field, so what really answered); what the CLI itself reported using (`effective`: its settings,
 //! which a container's turns can run past); what its process was started with, then what its pane remembers
-//! asking for (`requested`); and otherwise `unknown`, with why.
+//! asking for (`requested`, not while a switch waits: the pane then names the next process's model); and
+//! otherwise `unknown`, with why.
 
 use serde::Serialize;
 
@@ -133,13 +134,14 @@ pub(super) fn asked_of_own_server(
 /// The model and effort of an agent, and where they came from.
 pub fn resolve(i: &Inputs) -> ModelFacts {
     let live = i.event.filter(|e| e.running);
+    let switching = live.is_some_and(|e| e.restart_pending);
     let (id, source) = if let Some((_, _, model, _)) = i.route {
         (Some(model.to_string()), ModelSource::Route)
     } else if let Some(m) = i.observed {
         (Some(m.to_string()), ModelSource::Observed)
     } else if let Some(m) = live.and_then(|e| e.effective_model.clone()) {
         (Some(m), ModelSource::Effective)
-    } else if let Some(m) = live.and_then(|e| e.model.clone()).or_else(|| i.meta_model.map(str::to_string)) {
+    } else if let Some(m) = live.and_then(|e| e.model.clone()).or_else(|| i.meta_model.filter(|_| !switching).map(str::to_string)) {
         (Some(m), ModelSource::Requested)
     } else {
         (None, ModelSource::Unknown)
@@ -150,7 +152,12 @@ pub fn resolve(i: &Inputs) -> ModelFacts {
         _ => None,
     };
     let why = (source == ModelSource::Unknown).then(|| {
-        if i.running { "its harness reports no model and none was asked for" } else { "no process is running and no model is on record" }.to_string()
+        let why = match (switching, i.running) {
+            (true, _) => "what it runs now is not known, and a switch waits for the end of the turn",
+            (false, true) => "its harness reports no model and none was asked for",
+            (false, false) => "no process is running and no model is on record",
+        };
+        why.to_string()
     });
     let effort = live
         .and_then(|e| e.effective_effort.clone().or_else(|| e.effort.clone()))
@@ -249,6 +256,9 @@ mod tests {
         let meta = asked_of_own_server(&server, None, Some("opus"), Some("opus"), Some(&mut waiting));
         let m = resolve(&Inputs { event: Some(&waiting), meta_model: meta.as_deref(), running: true, ..Default::default() });
         assert_eq!(m.pending_label.as_deref(), Some("Opus"));
+        // What still runs is the launch's default, so the pick is not shown as running yet.
+        assert_eq!((m.id, m.source), (None, ModelSource::Unknown));
+        assert!(m.why.unwrap().contains("switch waits"));
     }
 
     #[test]
