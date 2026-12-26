@@ -133,6 +133,13 @@ function linksOtherRepo(card: KanbanTask["card"]): boolean {
     return !!linked && GITHUB_REPO.test(own) && linked !== own.toLowerCase();
 }
 
+/** The release that has the task's own work: none while a task that is not finished is linked to another
+ *  repository's pull request, whose release is not the task's. */
+export function releaseOf(t: KanbanTask): string {
+    const finished = t.state === "done" || t.state === "cancelled";
+    return !finished && linksOtherRepo(t.card) ? "" : (t.card.pr?.released_in ?? "");
+}
+
 /** Where a task's work in hand is: Merged once the pull request its link names merged, Review while it waits, else
  *  research or progress. A merged pull request of another repository is something the work needed, so it counts as
  *  neither. srv's `pr_stage` does the same. */

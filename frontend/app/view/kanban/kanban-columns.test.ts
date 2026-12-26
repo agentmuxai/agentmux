@@ -8,6 +8,7 @@ import {
     backlogGroups,
     checklistProgress,
     columnOf,
+    releaseOf,
     columnStats,
     columnTasks,
     isSpecd,
@@ -137,6 +138,15 @@ describe("which column a task is in", () => {
         expect(columnOf(linked("acme/engine#7", 5))).toBe("progress");
         expect(columnOf(linked("https://github.com/acme/app/pull/8", 5))).toBe("merged");
         expect(columnOf(linked("8", 5))).toBe("merged");
+    });
+
+    it("does not show another repository's release as the task's own until the task is finished", () => {
+        const card = { repo: "acme/app", pr_url: "acme/engine#7", pr: { merged_at: 5, released_in: "v1" } } as KanbanTask["card"];
+        for (const state of ["open", "held", "claimed", "blocked", "review"] as const) {
+            expect(releaseOf(task(1, state, { card })), state).toBe("");
+        }
+        expect(releaseOf(task(2, "done", { card }))).toBe("v1");
+        expect(releaseOf(task(3, "claimed", { card: { ...card, pr_url: "acme/app#8" } }))).toBe("v1");
     });
 
     it("takes any pull request as its own for a card whose repository is not a GitHub one", () => {
