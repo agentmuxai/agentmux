@@ -6,8 +6,9 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./AgentDocumentView", () => ({ AgentDocumentView: () => <div data-doc="1" /> }));
-vi.mock("./HistoryLoadingRow", () => ({ HistoryLoadingRow: () => null }));
+vi.mock("./HistoryLoadingRow", () => ({ historyStillLoading: () => false, HistoryLoadingRow: () => null }));
 
+import type { JumpPhase } from "../hooks/walk-back";
 import { AgentTranscriptRegion } from "./AgentPaneRegions";
 
 afterEach(cleanup);
@@ -19,6 +20,7 @@ const props = (over: Record<string, unknown> = {}) =>
         onOpenHistory: () => {},
         readiness: {},
         newActivityVisible: () => false,
+        jumpPhase: () => "idle",
         onJumpToNewActivity: () => {},
         ...over,
     }) as any;
@@ -55,5 +57,21 @@ describe("AgentTranscriptRegion's bottom actions", () => {
         const cluster = container.querySelector(".agent-transcript-actions")!;
         expect(cluster.querySelector("button.agent-jump-last-message")).toBeNull();
         expect(cluster.querySelector(".agent-new-activity-pill")).not.toBeNull();
+    });
+
+    it("says what Up is waiting for at the top, and a failed read right above the strip with the button", () => {
+        const [phase, setPhase] = createSignal<JumpPhase>("looking");
+        const { container } = render(() => <AgentTranscriptRegion {...props({ jumpPhase: phase })} />);
+        const said = () => container.querySelector(".agent-earlier-status");
+        expect(said()?.textContent).toBe("Loading earlier messages…");
+        expect(said()?.closest(".agent-transcript-actions")).toBeNull();
+        setPhase("failed");
+        expect(container.querySelectorAll(".agent-earlier-status")).toHaveLength(1);
+        expect(said()?.textContent).toContain("Couldn't load earlier messages");
+        expect(said()?.closest(".agent-transcript-actions")).not.toBeNull();
+        setPhase("end");
+        expect(said()?.textContent).toBe("No earlier message");
+        setPhase("idle");
+        expect(said()).toBeNull();
     });
 });

@@ -13,6 +13,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
+import type { ScrollCommand } from "../hooks/useScrollToNode";
 import { AgentDocumentVirtualList } from "./AgentDocumentVirtualList";
 import { createAgentViewState } from "./state";
 
@@ -137,7 +138,9 @@ afterEach(() => {
 const followLines = (): string[] =>
     info.mock.calls.filter((c) => c[0] === "[scroll-follow]").map((c) => c.slice(1).join(" "));
 
-function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder?: () => Promise<void> }) {
+function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder?: () => Promise<void>; tailPolicy?: "count" }) {
+    const [command, setCommand] = createSignal<ScrollCommand | null>(null);
+    let pageOlder: (() => boolean) | undefined;
     const [nodes, setNodes] = createSignal<DocumentNode[]>([md("a")]);
     const viewState = createAgentViewState(nodes);
     const [docState] = createSignal(emptyDocumentState());
@@ -154,6 +157,11 @@ function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder
             hasOlderHistory={() => (typeof opts.hasOlder === "function" ? opts.hasOlder() : (opts.hasOlder ?? false))}
             scrollToBottomRef={(fn) => {
                 jump = fn;
+            }}
+            scrollCommand={command}
+            tailPolicy={opts.tailPolicy}
+            pageOlderRef={(fn) => {
+                pageOlder = fn;
             }}
         />
     ));
@@ -174,6 +182,8 @@ function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder
         onLoadOlder,
         setNodes,
         jump: (r?: string) => jump!(r),
+        jumpToTopOf: (nodeId: string) => setCommand((c) => ({ nodeId, align: "top", seq: (c?.seq ?? 0) + 1 })),
+        pageOlder: () => pageOlder!(),
         /** Content grows: the browser lays it out and runs the ResizeObservers. */
         grow(px: number) {
             g.set({ scrollHeight: g.content + px });
@@ -351,6 +361,55 @@ describe("follow controller (one-way flow)", () => {
         clock += 1_000;
         s.wheel(-5);
         s.scrollTo(5); // the page is still loading: no second request
+        expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
+    });
+
+    /** Row `id` sits at `px` in the transcript. */
+    const place = (s: ReturnType<typeof setup>, id: string, px: number) =>
+        Object.defineProperty(s.scrollRef.querySelector(`[data-node-id="${id}"]`)!, "offsetTop", { configurable: true, get: () => px });
+    const scrolledNearTopWhileLoading = () => {
+        let land = () => {};
+        const s = setup({ geo, hasOlder: true, loadOlder: () => new Promise<void>((r) => (land = r)), tailPolicy: "count" });
+        s.grow(0);
+        s.wheel(-700);
+        s.scrollTo(10);
+        expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
+        return {
+            s,
+            /** The page comes in: 500 px of older rows above the one that was there. */
+            land: async () => {
+                s.setNodes([md("old"), md("a")]);
+                s.g.set({ scrollHeight: 1500 });
+                place(s, "old", 200);
+                place(s, "a", 500);
+                land();
+                await Promise.resolve();
+                await Promise.resolve();
+            },
+        };
+    };
+
+    it("puts the reader back on their row when the page a scroll asked for comes in", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        flushRaf();
+        expect(s.g.top).toBe(510);
+    });
+
+    it("leaves a jump made as that page came in where it landed", async () => {
+        const { s, land } = scrolledNearTopWhileLoading();
+        await land();
+        s.jumpToTopOf("old"); // Up was waiting for this page
+        expect(s.g.top).toBe(200);
+        flushRaf();
+        expect(s.g.top).toBe(200);
+    });
+
+    it("pages for its parent one page at a time, and says so when it is busy", () => {
+        const s = setup({ geo, hasOlder: true });
+        expect(s.pageOlder()).toBe(true);
+        expect(s.following()).toBe(true); // a pane at the bottom stays there
+        expect(s.pageOlder()).toBe(false);
         expect(s.onLoadOlder).toHaveBeenCalledTimes(1);
     });
 

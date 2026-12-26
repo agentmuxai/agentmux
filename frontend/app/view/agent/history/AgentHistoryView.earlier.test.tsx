@@ -13,13 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
 import { messageJumpControlsFor } from "../message-jump-bridge";
 import { AgentHistoryView } from "./AgentHistoryView";
+import { HISTORY_PAGE } from "./history-reader-state";
 import { makeHistoryAt } from "./history-start-at";
 
 const ARCHIVE = "agent:a1:archive:1000";
 const user = (message: string) => JSON.stringify({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
 
 const { disk, archiveRows } = vi.hoisted(() => ({
-    disk: { lines: [] as string[], archived: [] as string[] },
+    // `hold`: a read waits for `release`; `fail`: it is refused.
+    disk: { lines: [] as string[], archived: [] as string[], hold: false, fail: false, waiting: [] as (() => void)[] },
     archiveRows: { rows: [] as { archive_zoneid: string; archived_at_ms: number }[] },
 }));
 
@@ -34,6 +36,8 @@ vi.mock("@/app/store/rpc-api", () => ({
             gen: "g1",
         })),
         BlockfileReadRangeCommand: vi.fn(async (_c: unknown, req: { offset: number; limit: number; archive_zone?: string }) => {
+            if (disk.hold) await new Promise<void>((r) => disk.waiting.push(r));
+            if (disk.fail) throw new Error("srv is busy");
             const lines = req.archive_zone ? disk.archived : disk.lines;
             return { lines: lines.slice(req.offset, req.offset + req.limit), total: lines.length, stream: "g:agent:a1:current", gen: "g1" };
         }),
@@ -49,10 +53,12 @@ vi.mock("./HistoryNavigator", async (importOriginal) => ({
 }));
 
 let shown: DocumentNode[] = [];
+let shownList: { onLoadOlder?: () => Promise<void> } = {};
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[] }) => (
+    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void> }) => (
         <div>
             {(() => {
+                shownList = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
                 return shown.length;
             })()}
@@ -67,7 +73,14 @@ const settle = async () => {
     for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(20);
 };
 
+const release = async () => {
+    disk.hold = false;
+    disk.waiting.splice(0).forEach((go) => go());
+    await settle();
+};
+
 beforeEach(() => {
+    Object.assign(disk, { hold: false, fail: false, waiting: [] });
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
     disk.lines = [user("one"), user("two"), user("three")];
     disk.archived = [user("long ago")];
@@ -146,5 +159,84 @@ describe("opened by Up from the conversation", () => {
         await settle();
         view.getByText("Back to conversation").click();
         expect(back).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("Up in History while a page is being read", () => {
+    const status = () => document.querySelector(".agent-earlier-status")?.textContent ?? "";
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => JSON.stringify({ type: "text", content: `t${i}` }));
+    const mount = (startAt?: () => unknown) =>
+        render(() => <AgentHistoryView blockId="hist" agentId="a1" outputFormat={() => "claude-stream-json"} startAt={startAt} />);
+    beforeEach(() => {
+        archiveRows.rows = [];
+        disk.lines = [user("one"), user("two"), ...filler(HISTORY_PAGE - 1), user("three")];
+    });
+
+    it("waits for the page a scroll started, says so, and lands on the message before", async () => {
+        mount();
+        await settle();
+        expect(marked()).toBe("three");
+        disk.hold = true;
+        void shownList.onLoadOlder!(); // the reader scrolled near the top
+        controls().previous();
+        expect(status()).toBe("Loading earlier messages…");
+        controls().previous();
+        await settle();
+        await release();
+        expect(marked()).toBe("one");
+        expect(status()).toBe("");
+    });
+
+    it("says that a read failed, and the next press tries again", async () => {
+        mount();
+        await settle();
+        disk.fail = true;
+        controls().previous();
+        await settle();
+        expect(status()).toBe("Couldn't load earlier messages. Press again to retry.");
+        expect(marked()).toBe("three");
+        disk.fail = false;
+        controls().previous();
+        await settle();
+        expect(marked()).toBe("two");
+        expect(status()).toBe("");
+    });
+
+    it("opened by Up: a press before the first message is reached goes one further back", async () => {
+        disk.lines = [user("one"), user("two"), user("three")];
+        disk.hold = true;
+        const [startAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
+        mount(startAt);
+        await settle();
+        controls().previous();
+        expect(status()).toBe("Loading earlier messages…");
+        await release();
+        expect(marked()).toBe("one");
+    });
+
+    it("opened by Up on a page that could not be read: the next press lands where it was asked to", async () => {
+        disk.lines = [user("one"), user("two"), user("three")];
+        disk.fail = true;
+        const [startAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
+        mount(startAt);
+        await settle();
+        controls().previous();
+        await settle();
+        expect(status()).toBe("Couldn't load earlier messages. Press again to retry.");
+        disk.fail = false;
+        controls().previous();
+        await settle();
+        expect(marked()).toBe("two");
+    });
+
+    it("says there is no earlier message on a press at the start", async () => {
+        disk.lines = [user("one")];
+        mount();
+        await settle();
+        controls().previous();
+        await settle();
+        expect(status()).toBe("No earlier message");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(status()).toBe("");
     });
 });
