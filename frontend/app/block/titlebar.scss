@@ -18,7 +18,7 @@
     // theme, including a future light one, with zero titlebar-specific
     // per-theme work. Previously a hardcoded rgba(0,0,0,...) that would
     // render as an opaque black bar on a light pane body.
-    // (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07.md §2c)
+    // (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07 §2c)
     background-color: color-mix(in srgb, var(--block-bg-solid-color) 60%, transparent);
     border-bottom: 1px solid var(--border-color);
     font-size: var(--text-sm);

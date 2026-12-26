@@ -149,6 +149,23 @@ fn a_zone_whose_frame_does_not_decode_is_put_back_though_the_store_passes_its_ch
     assert!(!repair::requested(&path) && !repair::needs_start(&path));
 }
 
+/// The record of a start that rebuilt nothing says nothing of an earlier repair, but keeps the zones one that was cut off still owes.
+#[test]
+fn a_sound_store_takes_from_an_earlier_record_only_what_is_still_to_be_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let earlier = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, after_bytes: 8, rows_lost: 5, damaged_zones: vec![ZONES[1].to_string()], ..Default::default() };
+    let record_after = |earlier: &repair::Last| {
+        std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(earlier).unwrap()).unwrap();
+        repair::request(&path, "read", Some(ZONES[0]), 2).unwrap();
+        assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
+        repair::status(&path).1.unwrap()
+    };
+    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], ..Default::default() });
+    let cut_off = repair::Last { restore_pending: true, ..earlier };
+    assert_eq!(record_after(&cut_off), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[1].to_string(), ZONES[0].to_string()], restore_pending: false, ..cut_off.clone() });
+}
+
 #[test]
 fn nothing_is_rebuilt_while_another_srv_runs_and_the_request_waits() {
     let dir = tempfile::tempdir().unwrap();

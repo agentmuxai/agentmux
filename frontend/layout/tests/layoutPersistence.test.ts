@@ -317,7 +317,7 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
     });
 
     it("SplitHorizontal with nodesizefraction — sizes derive from the target's CURRENT size, not a default", async () => {
-        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md Root Cause 1:
+        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04 Root Cause 1:
         // a target that isn't at DefaultNodeSize (e.g. user-resized) must still land
         // at the ghost's exact ratio. Simulate a resized target (size 20, not 10).
         const model = createLayoutModel();

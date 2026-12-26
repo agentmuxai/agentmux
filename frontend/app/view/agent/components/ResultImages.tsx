@@ -9,7 +9,7 @@
  * Clicking an image with a known file opens it in the editor, the same as
  * an image in the agent's own message; one without (a screenshot) toggles
  * between fitted and full size.
- * docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §6.
+ * ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §6.
  */
 
 import { showMediaCopyMenu, sourceFromUrl } from "@/app/element/media-copy";

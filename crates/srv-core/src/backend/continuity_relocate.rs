@@ -225,10 +225,14 @@ fn remove_file(p: &Path) {
 /// any half-made one. Returns how many copies went. Other agents' copies
 /// and every ordinary session are left alone.
 pub(crate) fn sweep(config_dir: &str, cwd: &str, owner_uid: &str) -> usize {
-    let Some(dir) = session_file_path(config_dir, cwd, "x").and_then(|p| p.parent().map(Path::to_path_buf)) else {
+    if config_dir.is_empty() {
         return 0;
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return 0 };
+    }
+    crate::backend::session_backfill::project_dirs(config_dir, cwd).iter().map(|dir| sweep_dir(dir, owner_uid)).sum()
+}
+
+fn sweep_dir(dir: &Path, owner_uid: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     // `<sid>.jsonl.agentmux-tmp-<uid>.<token>`, or without the token from
     // before tokens.
     let tmp_tag = format!("{TMP_INFIX}{owner_uid}");

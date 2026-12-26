@@ -361,7 +361,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `blockinput` arm below, which has the same lock check via
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
-    // docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md.
+    // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {

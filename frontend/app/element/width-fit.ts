@@ -21,8 +21,7 @@
  * A latched element (the status bar) never goes back to fewer tiers because its content changed: a value whose text
  * is a character longer or shorter, right where the content just fits, would otherwise flip it between two tiers
  * for as long as the value keeps changing. It goes up when its content needs it, and comes down only when its width
- * changes (a resize, a chrome zoom step) or `fitToWidth` is called for it. The agent pane's composer strip has the
- * same rule (view/agent/components/composer-row-latch.ts).
+ * changes (a resize, a chrome zoom step) or `fitToWidth` is called for it.
  */
 
 import { createEffect, onCleanup, onMount } from "solid-js";

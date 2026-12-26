@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+use crate::backend::message_digest::REASON_DIGEST;
 use crate::backend::jekt_held_summary::{
     JektHeldAgent, JektHeldEvent, JektHeldSummaryResult, REASON_NEEDS_LOGIN, REASON_NOT_RUNNING, REASON_STARTING,
     REASON_USAGE_LIMIT,
@@ -25,7 +26,7 @@ use super::AppState;
 /// How often the hold table is looked at for a change in its counts. A read of a few grouped rows.
 const WATCH_EVERY: Duration = Duration::from_secs(5);
 
-/// Why a message is held now: the reason stored with it (idle, quota), else what the agent's own state says. An agent
+/// Why a message is held now: the reason stored with it (idle, quota, digest), else what the agent's own state says. An agent
 /// this machine has no definition of is a peer's, whose machine is not answering.
 fn reason_for(stored: &str, state: Option<AgentRuntimeState>) -> &'static str {
     if stored == REASON_IDLE {
@@ -33,6 +34,9 @@ fn reason_for(stored: &str, state: Option<AgentRuntimeState>) -> &'static str {
     }
     if stored == REASON_QUOTA {
         return REASON_QUOTA;
+    }
+    if stored == REASON_DIGEST {
+        return REASON_DIGEST;
     }
     match state {
         Some(AgentRuntimeState::Limited) => REASON_USAGE_LIMIT,

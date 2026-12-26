@@ -29,7 +29,7 @@
 | [`docs/retro/`](../retro) | 125 | Its own README documents 2 naming conventions; a 3rd (`RETRO_*_YYYY_MM_DD`) is in active use and undocumented |
 | [`docs/reports/`](../reports) | 27 | |
 | [`docs/archive/`](../archive) | 15 | A *third*, separate, undocumented archive location (distinct from `specs/archive/` and [`docs/specs/archive/`](archive)) |
-| [`docs/research/`](../research), [`docs/status/`](../status), `docs/retros/`, [`docs/plans/`](../plans), [`docs/investigations/`](../investigations) | 10, 7, 6, 6, 5 | |
+| `docs/research/`, [`docs/status/`](../status), `docs/retros/`, `docs/plans/`, `docs/investigations/` | 10, 7, 6, 6, 5 | |
 | [`docs/architecture/`](../architecture) | 4 | |
 | 9 more singleton/near-singleton dirs (`sessions/`, `providers/`, `incident/`, `handoff/`, `api/`, `cef-build/`, `cef-patches/`, `recovery/`, `brand-icons/`) | 1-3 each | |
 | Root `specs/` (separate top-level tree) | 135 (incl. `specs/archive/`: 33) | The directory [`docs/specs/README.md`](README.md) claims is where *approved* specs actually live |

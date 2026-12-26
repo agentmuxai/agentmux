@@ -391,9 +391,25 @@ impl MspController {
         Controller::start(self, block_meta, None, false)
     }
 
+    /// The env a start gives `muse serve`, on the linked account's folder when there is one. Records that folder, which
+    /// later messages compare against.
+    pub(super) fn start_env(&self, block_meta: &super::super::obj::MetaMapType) -> Result<std::collections::HashMap<String, String>, String> {
+        let mut env_vars = super::acp::session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
+        // A linked account that does not resolve stops the start here, before any folder is chosen for it.
+        super::acp::add_linked_account(&mut env_vars, block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
+        // before a new login or a switch, and a process starts on the folder it is given.
+        let launch_dir = self.auth_dir_now(block_meta);
+        if let (Some(dir), Some(var)) = (&launch_dir, auth_dir_var(block_meta)) {
+            env_vars.insert(var.to_string(), dir.clone());
+        }
+        self.inner.lock().unwrap().launch_auth_dir = launch_dir;
+        Ok(env_vars)
+    }
+
     /// Whether the running process was started on a sign-in folder other than the one the agent's login names now, with no
     /// turn running that a restart would cut off.
-    fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
+    pub(super) fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
         self.on_another_dir(self.auth_dir_now(block_meta))
     }
 
@@ -406,14 +422,14 @@ impl MspController {
     /// The sign-in folder a launch now would use: the agent's linked login when it has one (a login made, or a switch made,
     /// after the pane's `cmd:env` was written), else the folder the pane names.
     fn auth_dir_now(&self, block_meta: &super::super::obj::MetaMapType) -> Option<String> {
-        launch_dir_of(self.bound_auth_dir(), launch_auth_dir(block_meta))
+        launch_dir_of(self.bound_auth_dir(block_meta), launch_auth_dir(block_meta))
     }
 
-    /// The folder of the login the agent is linked to, read where a persistent agent's spawn reads it. `None` when it is not
-    /// linked to one of its own, or a store is missing.
-    fn bound_auth_dir(&self) -> Option<String> {
+    /// The folder of the login the agent is linked to, by the lookup its start injects from, so the two name the same
+    /// one. `None` when it is not linked to one of its own, or a store is missing.
+    fn bound_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> Option<String> {
         let (mstore, id_store, identity_store) = (self.mstore.as_ref()?, self.id_store.as_ref()?, self.identity_store.as_ref()?);
-        let dir = crate::identity::resolver::resolve_bound_oauth_config_dir(mstore, id_store, identity_store, &self.block_id)?;
+        let dir = crate::identity::resolver::linked_account_dir(mstore, id_store, identity_store, &self.block_id, block_meta)?;
         Some(dir.to_string_lossy().into_owned()).filter(|d| !d.is_empty())
     }
 
@@ -753,14 +769,7 @@ impl Controller for MspController {
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
-        let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
-        // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
-        // before a new login or a switch, and a process starts on the folder it is given.
-        let launch_dir = self.auth_dir_now(&block_meta);
-        if let (Some(dir), Some(var)) = (&launch_dir, auth_dir_var(&block_meta)) {
-            env_vars.insert(var.to_string(), dir.clone());
-        }
-        self.inner.lock().unwrap().launch_auth_dir = launch_dir;
+        let env_vars = self.start_env(&block_meta)?;
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.

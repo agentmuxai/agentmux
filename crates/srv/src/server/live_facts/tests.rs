@@ -192,6 +192,29 @@ async fn a_model_switch_asked_for_during_a_turn_is_pending_on_the_agents_model_u
     crate::backend::agent_runtime_latest::forget(&block_id);
 }
 
+/// On a server of its own whose environment names no model, the model in the pane is shown only when it was picked:
+/// a launch puts a default there that says nothing about what the server runs.
+#[tokio::test]
+async fn a_model_picked_for_an_agent_on_its_own_server_is_shown_and_the_launchs_default_is_not() {
+    let state = test_state();
+    let uid = format!("u-own-{}", uuid::Uuid::new_v4());
+    let mut def = crate::backend::storage::agents::test_agent_def(&uid, "Picker", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let block_id = format!("lf-own-{}", uuid::Uuid::new_v4());
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta = serde_json::from_value(json!({
+        "agent:runtime": { "model": "opus" },
+        "cmd:env": { "ANTHROPIC_BASE_URL": "http://localhost:11434" },
+    }))
+    .unwrap();
+    let agent = Agent { uid: &uid, name: "Picker", provider: "claude", block_id: Some(&block_id), state: "stopped", container: false };
+    let shown = || model_of(&Ctx::new(&state, 1_000, &Select::default(), false), &agent, Some(&block)).label;
+
+    assert_eq!(shown(), None, "nobody picked it");
+    assert!(state.mstore.agent_last_runtime_set(&uid, r#"{"model":"opus"}"#).unwrap());
+    assert_eq!(shown().as_deref(), Some("Opus"));
+}
+
 #[test]
 fn without_their_facts_the_agents_are_still_listed_by_name_and_state() {
     let rows = vec![row("u1", "Alpha", "b1", "working", "native"), row("u2", "Beta", "b2", "idle", "container"), row("u3", "Gamma", "b3", "idle", "native")];
