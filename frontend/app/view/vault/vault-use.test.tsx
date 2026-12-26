@@ -374,6 +374,7 @@ describe("the prompt for an agent's use of an entry", () => {
         const always = within(dialog).getByRole("button", { name: /^Always for / });
         expect(always.textContent!.length).toBeLessThan(140);
         expect(always.textContent).toContain("…");
+        expect(always.textContent!.endsWith(".shop.example.com"), "the domain is whole").toBe(true);
     });
 
     it("says a command's output will replace the entry's value, that the old one is kept, and offers no Always", async () => {

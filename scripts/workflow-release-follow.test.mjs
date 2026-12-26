@@ -4,7 +4,9 @@
 // The release's `follow` job (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5): once the release is public it asks
 // the website to deploy, the Homebrew tap to bump its cask and the documentation to deploy, each with a token from the actions broker
 // for that one repository.
-// This pins what the job may hold and do, and that a refusal is a warning and never a failed release.
+// This pins what the job may hold and do: a refusal never stops the release or the other sends, and a website that was not asked
+// turns the job red at its end.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,9 +89,9 @@ describe("release-core.yml: the follow job", () => {
         for (const s of others.filter((x) => x.includes("_grant\n"))) expect(s).not.toMatch(/\n {8}if:/);
     });
 
-    it("no step of it can fail the release: a refused grant or dispatch is a warning, and the last step never exits non-zero on a missing run", () => {
+    it("a refused grant or dispatch does not fail its step, and the run check never exits non-zero on a missing run", () => {
         for (const s of all.filter((x) => /actions-broker@main|\/dispatches/.test(x))) expect(s).toContain("continue-on-error: true");
-        const last = all[all.length - 1];
+        const last = all[all.length - 2];
         expect(last).toContain("See that each started its run");
         expect(last).toContain("set -uo pipefail");
         expect(last).not.toMatch(/exit [1-9]/);
@@ -101,7 +103,29 @@ describe("release-core.yml: the follow job", () => {
         expect(last).toContain("agentmuxai/agentmux-docs deploy.yml");
         // the website's run is not looked for (this token cannot list it); a dispatch that was not sent is still a warning
         expect(last).toContain("SITE_SENT: ${{ steps.site_send.outcome }}");
-        expect(last).toContain("::warning::Website: the dispatch was not sent");
+        expect(last).toContain('echo "- Website: not asked"');
+    });
+
+    it("ends red when the website was not asked, whatever the tap and the docs did, and in no other case", () => {
+        const end = all[all.length - 1];
+        expect(end).toContain("- name: The website was asked to deploy");
+        expect(end).toContain("if: ${{ !cancelled() }}");
+        expect(end).not.toMatch(/continue-on-error|TAP_|DOCS_|tap_|docs_/);
+        expect(end).toContain("SITE_SENT: ${{ steps.site_send.outcome }}");
+        const script = end
+            .slice(end.indexOf("run: |\n") + "run: |\n".length)
+            .split("\n")
+            .filter((line) => line.startsWith(" ".repeat(10)))
+            .map((line) => line.slice(10))
+            .join("\n");
+        const ran = (outcome) => spawnSync("bash", ["-e", "-c", script], { env: { ...process.env, SITE_SENT: outcome }, encoding: "utf8" });
+        expect(ran("success").status).toBe(0);
+        // a refused token leaves the send skipped; a refused or failed request leaves it failed
+        for (const outcome of ["skipped", "failure", ""]) {
+            const r = ran(outcome);
+            expect(r.status, outcome).toBe(1);
+            expect(r.stdout).toContain("::error::Website");
+        }
     });
 
     it("does not put a value it did not make into script text: the version and the targets reach the shell through env", () => {

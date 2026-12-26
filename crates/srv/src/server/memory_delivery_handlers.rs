@@ -457,7 +457,8 @@ fn compose_fallback_delivery(
     let files = uid.as_deref().map(|uid| latest_startup_files(uid, pane_agent(state, block_id))).unwrap_or_default();
     let (newer, carry) = global_against_startup_files(&files, &global);
     let personal = uid.as_deref().map(personal_entries).unwrap_or_default();
-    let fitted = fit::fit(newer.iter().cloned().chain(personal).collect(), fit::NO_CAP, 0, false, &modified_ms_of, now);
+    let rules = factory_entry(state, block_id).filter(|_| reason == delivery::FallbackReason::Compaction);
+    let fitted = fit::fit(newer.iter().cloned().chain(rules).chain(personal).collect(), fit::NO_CAP, 0, false, &modified_ms_of, now);
     let entries = fitted.kept.clone();
     let tool_only = block_is_container(state, block_id);
     let layout = delivery::Layout {
@@ -714,6 +715,7 @@ fn compose_delivery(
     let personal = agent_uid.map(personal_entries).unwrap_or_default();
     items.extend(carried_items(&global, &newer));
     let mut entries = newer;
+    entries.extend(factory_entry(state, block_id).filter(|_| reason == Reason::Compact));
     entries.extend(personal);
     let summary = (reason == Reason::Compact)
         .then(|| crate::backend::continuity_state::running_summary_section(&state.mstore, block_id))
@@ -740,6 +742,23 @@ fn compose_delivery(
         acked,
         created_ms: now,
         notice_sent: false,
+    })
+}
+
+/// The factory rules of the pane's agent, sent again after a compaction whether or not its startup file carries them.
+fn factory_entry(state: &AppState, block_id: &str) -> Option<Entry> {
+    let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    let agent = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    let recipient = crate::backend::global_recipient::Recipient::for_block(&state.mstore, &state.config_watcher.get_settings().extra, block_id);
+    let text = crate::backend::factory_rules::block_for(&state.mstore, &agent, !recipient.is_limited());
+    (!text.is_empty()).then(|| Entry {
+        label: "[AgentMux System] Factory rules".to_string(),
+        tier: Tier::Global,
+        text,
+        name: "Factory rules".to_string(),
+        system: true,
+        bundle_id: None,
+        path: None,
     })
 }
 
