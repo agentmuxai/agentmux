@@ -886,7 +886,7 @@ export class TermWrap {
             // FitAddon unconditionally subtracts a 14px scrollbar gutter from the available
             // width (`scrollback > 0 ? overviewRuler.width || 14 : 0`), leaving a permanent
             // dead lane to the right of the text
-            // (docs/analysis/ANALYSIS_TERM_SCROLLBAR_GAP_ROOTCAUSE_2026_06_10.md). xterm 6's
+            // (ANALYSIS_TERM_SCROLLBAR_GAP_ROOTCAUSE_2026_06_10). xterm 6's
             // scrollbar is a transform-driven OVERLAY (.xterm-scrollable-element > .scrollbar)
             // that floats over the content and reserves no layout, so that gutter is pure
             // waste. Recompute cols from the full container width to reclaim it. The overlay

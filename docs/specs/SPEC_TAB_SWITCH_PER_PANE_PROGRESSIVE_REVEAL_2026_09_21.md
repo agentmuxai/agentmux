@@ -10,7 +10,7 @@
 [`docs/specs/SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22.md`](SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22.md) (added the leaf-scoped gate this spec wires up),
 [`docs/specs/SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH_2026_08_25.md`](SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH_2026_08_25.md) §9 (made the whole-tab gate targeted),
 [`docs/specs/SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md`](SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md) (the reveal-cascade cost inventory this spec's Phase 2/3 items build on),
-[`docs/analysis/ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md`](../analysis/ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md) (the View Transition layer this spec sits underneath),
+`ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md` (the View Transition layer this spec sits underneath),
 [`docs/specs/TRACKING_TYPING_AND_TERMINAL_RESPONSIVENESS_2026_09_21.md`](TRACKING_TYPING_AND_TERMINAL_RESPONSIVENESS_2026_09_21.md) (umbrella — this is a new open item, not yet added there pending review)
 
 ---

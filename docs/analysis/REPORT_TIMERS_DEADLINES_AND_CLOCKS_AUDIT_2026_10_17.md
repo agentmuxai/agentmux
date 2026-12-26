@@ -54,7 +54,7 @@ The pieces don't add up to a system. The counts:
 ## 2. Why there isn't one already
 
 It was decided against, for good reasons at the time.
-- **The polling analysis rejected a central scheduler.** [`ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md`](ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md) found a 1 s tick re-invented 13 times. It weighed "a full centralized scheduler… owns all timers, supports pause/resume, priority, batching, and visibility-gating", called it overkill, and chose the shared `useTick`. That was right for **display** ticks, and it worked: about 30 labels now share it. It said nothing about **deadlines that take an action**, and the backend was judged not to need a framework.
+- **The polling analysis rejected a central scheduler.** `ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md` found a 1 s tick re-invented 13 times. It weighed "a full centralized scheduler… owns all timers, supports pause/resume, priority, batching, and visibility-gating", called it overkill, and chose the shared `useTick`. That was right for **display** ticks, and it worked: about 30 labels now share it. It said nothing about **deadlines that take an action**, and the backend was judged not to need a framework.
 - **Every later unification was local.**
   - The Swarm question work made "one timer, many readers" for the question only (`SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md`).
   - The sysinfo rewrite built a general lease scheduler, and only sysinfo uses it (`REPORT_SYSINFO_REWRITE_AND_MODERN_MONITOR_2026_10_13.md` §5.5).
@@ -321,13 +321,13 @@ Each step is a PR on its own, ordered by user impact.
 **Inventories:** every path in §3 and §4 was read at 8525dbdb0.
 
 **Docs this report builds on:**
-- [`ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md`](ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md)
+- `ANALYSIS_POLLING_LANDSCAPE_2026_06_23.md`
 - [`SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md`](../specs/SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md), the hover and keyboard pause specs
 - [`SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md`](../specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md)
 - [`SPEC_AGENT_PANE_TAB_KEEPALIVE_2026_09_18.md`](../specs/SPEC_AGENT_PANE_TAB_KEEPALIVE_2026_09_18.md), [`SPEC_PANE_TAB_CONTRACT_V1_2026_09_24.md`](../specs/SPEC_PANE_TAB_CONTRACT_V1_2026_09_24.md)
 - [`SPEC_SWARM_ROW_AUTO_LINGER_COUNTDOWN_2026_08_06.md`](../specs/SPEC_SWARM_ROW_AUTO_LINGER_COUNTDOWN_2026_08_06.md), [`SPEC_SHUTDOWN_COUNTDOWN_MODAL_2026_09_04.md`](../specs/SPEC_SHUTDOWN_COUNTDOWN_MODAL_2026_09_04.md), [`SPEC_AGENT_SELF_QUIT_2026_09_24.md`](../specs/SPEC_AGENT_SELF_QUIT_2026_09_24.md)
 - [`../reports/REPORT_SYSINFO_REWRITE_AND_MODERN_MONITOR_2026_10_13.md`](../reports/REPORT_SYSINFO_REWRITE_AND_MODERN_MONITOR_2026_10_13.md) §5.5 (the lease scheduler)
 - [`SPEC_AGENT_POLLING_AND_WAKEUP_HARDENING_2026_08_04.md`](../specs/SPEC_AGENT_POLLING_AND_WAKEUP_HARDENING_2026_08_04.md), [`SPEC_CRON_LOOP_ROBUSTNESS_2026_06_25.md`](../specs/SPEC_CRON_LOOP_ROBUSTNESS_2026_06_25.md)
-- [`ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md`](ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md)
+- `ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md`
 - [`../incident/INCIDENT_2026_09_07_BACKEND_UPTIME_TIMER_FROZEN.md`](../incident/INCIDENT_2026_09_07_BACKEND_UPTIME_TIMER_FROZEN.md), [`../retro/retro-stuck-background-dock-timer-2026-08-10.md`](../retro/retro-stuck-background-dock-timer-2026-08-10.md), [`../specs/uptime-clock-sync.md`](../specs/uptime-clock-sync.md)
 - `scripts/check-time-helpers.mjs` and [`SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md`](../specs/SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md) §6.1 (the epoch-time gate)

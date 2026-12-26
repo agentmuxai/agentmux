@@ -478,7 +478,7 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
     // removed above, just a different trigger, so removing only that
     // one would have left this per-channel-isolation bypass wide
     // open. See
-    // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+    // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
     // (#5).
     //
     // The real failure it was papering over (a global re-login
@@ -492,6 +492,7 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
         auth_method,
         raw_output,
         store_problem: None,
+        sign_in_stamp: None,
     })
 }
 
@@ -504,7 +505,14 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
         let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
             .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
         let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
-        return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
+        let sign_in_stamp = crate::backend::agy_signin::sign_in_stamp(std::path::Path::new(dir));
+        return CheckCliAuthResult {
+            authenticated: signed_in,
+            email,
+            auth_method: signed_in.then(|| "Google account".to_string()),
+            sign_in_stamp,
+            ..CheckCliAuthResult::signed_out("")
+        };
     }
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
@@ -541,7 +549,7 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // channel silently acquired the operator's personal
     // credential. That is the most direct of the four
     // per-channel-isolation bypasses catalogued in
-    // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+    // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
     // (#4), and the most likely answer to the reported "agents
     // operate with no account" (it also explains why the
     // symptom varied by machine — it depended on whether
@@ -968,7 +976,7 @@ async fn run_auth_check(
 // Deleted rather than left unused on purpose: a helper whose entire job is
 // copying the operator's personal credential into an isolated dir is exactly
 // the thing that gets quietly rewired back in later. There is now nothing to
-// call. See `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+// call. See `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
 // (#5) for the full reasoning.
 //
 // The real condition it recovered from (the "Pozl 401" — a global re-login

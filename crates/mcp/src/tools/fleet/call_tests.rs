@@ -91,7 +91,7 @@ async fn a_broadcast_reports_each_target_apart() {
 /// twice.
 #[tokio::test]
 async fn a_broadcast_lists_a_message_srv_kept_as_held_whatever_the_reason() {
-    for reason in ["usage_limit", "needs_login", "peer_offline", "idle"] {
+    for reason in ["usage_limit", "needs_login", "peer_offline", "idle", "quota", "digest"] {
         let srv = stub_srv("200 OK", json!({ "success": false, "held": true, "held_reason": reason, "error": "kept" }));
         let fx = Fixture::new(&srv);
         let said = call("FleetBroadcast", &json!({ "targets": ["karl"], "message": "hi" }), &fx.cx()).await.unwrap();
@@ -100,7 +100,7 @@ async fn a_broadcast_lists_a_message_srv_kept_as_held_whatever_the_reason() {
         assert_eq!(result["held"], json!([{ "id": "karl", "held": reason }]));
         let note = result["held_note"].as_str().unwrap();
         assert!(note.contains("do not send it again"), "{reason}: {note}");
-        assert_eq!(note.contains("urgent: true"), reason == "idle", "only an idle or quota hold is woken: {note}");
+        assert_eq!(note.contains("urgent: true"), matches!(reason, "idle" | "quota" | "digest"), "only an idle, quota or digest hold is woken: {note}");
     }
 }
 

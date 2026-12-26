@@ -752,7 +752,7 @@ fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
         let archiver = Arc::new(backend::session_archive::SessionArchiver::new(
             mstore.clone(),
             filestore.clone(),
-            7,                              // inactive days
+            backend::session_archive::INACTIVE_DAYS,
             archive_dir,
         ));
         tokio::spawn(run_archive_sweeps(move || {

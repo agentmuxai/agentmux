@@ -38,7 +38,7 @@ Three asks, in order of what this doc actually solves:
 3. **The actual data needs to be saved and organized.** Already substantially
    true (see §1) — the global per-agent transcript zone
    (`agent:<definitionId>:current`) built in
-   [`docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`](../analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md)
+   `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`
    steps 1–4 is exactly this. What's missing is (a) the resume-outcome record
    from Part A, and (b) the backfill/rehydrate step that doc's own §9 deferred
    (Part B, C below).
@@ -331,7 +331,7 @@ empty") has a concrete next step rather than staying an open question.
 
 ### 6.1 Why this is still open
 
-[`docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`](../analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md) §9
+`ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md` §9
 already shipped steps 1–4 (global transcript zone, hot-path mirror, read
 fallback, snapshot overlay) — the pane-display half of "retain whatever is
 there" is done. Its own §6 and §9 "step 5" flag what's still missing for the

@@ -151,7 +151,7 @@ async fn an_agents_process_on_a_terminal_it_made_itself_is_the_agents() {
 }
 
 /// Nothing shows who started it: it is not taken for the person, and there is no agent to name.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_process_with_nothing_that_shows_who_started_it_is_unknown() {
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
@@ -291,4 +291,29 @@ fn a_loop_of_tmux_servers_ends() {
     };
     assert_eq!(ask(None), (false, vec![1, 2]));
     assert_eq!(ask(Some(2)), (true, vec![1, 2]));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn an_ssh_session_is_unknown_while_an_ssh_connection_from_this_computer_is_open() {
+    use agentmux_srv_core::backend::ssh_from_here::{open_on, Connection, Machine};
+    let machine = |remote: &str| Machine {
+        connections: vec![Connection { local_port: 22, remote: remote.parse().ok(), remote_port: 50000 }],
+        ssh_ports: [22].into(),
+        ..Machine::default()
+    };
+    let proved = |read: Option<&Machine>| unless_from_here(Proof::Ssh, false, || open_on(read));
+    // Both ends here.
+    assert_eq!(proved(Some(&machine("127.0.0.1"))), ConfirmHow::SshFromHere);
+    // A client on another computer.
+    assert_eq!(proved(Some(&machine("203.0.113.7"))), ConfirmHow::Outside(Proof::Ssh));
+    // The table could not be read.
+    assert_eq!(proved(None), ConfirmHow::SshFromHere);
+    // A login below an ssh server is as much an ssh session; one that is not below one is not asked about.
+    assert_eq!(unless_from_here(Proof::Login, true, || true), ConfirmHow::SshFromHere);
+    assert_eq!(unless_from_here(Proof::Login, false, || true), ConfirmHow::Outside(Proof::Login));
+    assert!(!ConfirmHow::SshFromHere.is_taken());
+    // A sign-in's confirm can also be answered in the browser.
+    assert_eq!(refusal_text(&ConfirmHow::SshFromHere), SSH_FROM_HERE_CONFIRM_TEXT);
+    assert!(SSH_FROM_HERE_CONFIRM_TEXT.contains("printed address") && !SSH_FROM_HERE_TEXT.contains("printed address"));
 }

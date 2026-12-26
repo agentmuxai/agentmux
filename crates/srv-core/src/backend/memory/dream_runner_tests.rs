@@ -171,6 +171,24 @@ async fn a_failed_call_fails_the_dream_with_the_reason() {
     assert!(d.error.contains("timed out"));
 }
 
+/// The end is when the pass ends, not when it started: the panel keeps a finished pass for a day from its end.
+#[tokio::test]
+async fn an_end_is_stamped_with_the_time_the_pass_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        Err("timed out".to_string().into())
+    })
+    .await
+    .unwrap();
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.started_at_ms, Some(NOW));
+    assert!(d.ended_at_ms >= Some(NOW + 30), "{:?}", d.ended_at_ms);
+}
+
 #[tokio::test]
 async fn an_answer_that_is_not_the_schema_fails_but_the_spend_is_kept() {
     let dir = tempfile::tempdir().unwrap();

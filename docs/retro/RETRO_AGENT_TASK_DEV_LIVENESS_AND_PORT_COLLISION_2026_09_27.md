@@ -30,7 +30,7 @@ case:
    diagnosed and fixed with `subst`. That retro's fix is real, but nothing
    applies it automatically — every agent whose workspace path is long enough
    has to rediscover and manually re-apply it, every time.
-2. **The per-clone Vite port ([`docs/analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md`](../analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md)'s
+2. **The per-clone Vite port (`ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md`'s
    own suggested follow-up, since shipped as `AGENTMUX_VITE_PORT`) still
    collided in practice**, and its collision-recovery logic has two real gaps
    this session hit directly: a liveness check that can't see a half-dead
@@ -345,13 +345,13 @@ without incident, and is the safer known-working pattern today.
 
 - [`docs/retro/RETRO_CEF_C1083_PARALLEL_BUILD_RACE_2026_07_14.md`](RETRO_CEF_C1083_PARALLEL_BUILD_RACE_2026_07_14.md) — the
   `MAX_PATH` root cause and the `subst` fix this session re-applied.
-- [`docs/analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md`](../analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md) — the
+- `ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md` — the
   `clone_id` isolation work, and the Vite-port follow-up that shipped as
   `AGENTMUX_VITE_PORT`.
 - [`docs/specs/SPEC_MULTI_INSTANCE_ISOLATION_HARDENING_2026_06_03.md`](../specs/SPEC_MULTI_INSTANCE_ISOLATION_HARDENING_2026_06_03.md) — the
   I1–I6 invariant contract; scope note above explains why this retro doesn't
   claim a violation of it.
-- [`docs/analysis/ANALYSIS_MULTI_AGENT_SESSION_AND_WORKDIR_ISOLATION_2026-07-29.md`](../analysis/ANALYSIS_MULTI_AGENT_SESSION_AND_WORKDIR_ISOLATION_2026-07-29.md)
+- `ANALYSIS_MULTI_AGENT_SESSION_AND_WORKDIR_ISOLATION_2026-07-29.md`
   and [`docs/retro/RETRO_DEV_BUILD_SHARED_AGENT_SESSION_COLLISION_2026_07_29.md`](RETRO_DEV_BUILD_SHARED_AGENT_SESSION_COLLISION_2026_07_29.md)
   — a different, already-analysed multi-agent collision class (shared working
   directories, session/turn ownership); not what this session hit, but the
