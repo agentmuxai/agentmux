@@ -190,9 +190,9 @@ mod tests {
 
     #[test]
     fn a_secret_answers_while_its_ssh_runs_and_not_after() {
-        let secret = grant(g("area54"));
+        let secret = grant(g("atrium"));
         assert!(secret.starts_with("amxa_") && secret.len() > 60);
-        assert_eq!(lookup(&secret), Some(g("area54")));
+        assert_eq!(lookup(&secret), Some(g("atrium")));
         let other = grant(g("nas"));
         assert_ne!(secret, other, "one secret per run");
         revoke(&secret);
@@ -225,7 +225,7 @@ mod tests {
             classify("Allow use of key id_ed25519? [yes/no]", ""),
             PromptKind::YesNo
         );
-        assert_eq!(classify("asaf@area54's password: ", ""), PromptKind::Secret);
+        assert_eq!(classify("asaf@atrium's password: ", ""), PromptKind::Secret);
         assert_eq!(
             classify("Enter passphrase for key '/home/u/.ssh/id_ed25519': ", ""),
             PromptKind::Secret

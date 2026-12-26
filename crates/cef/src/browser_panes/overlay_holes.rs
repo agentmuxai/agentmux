@@ -64,6 +64,32 @@ pub(crate) fn holes_in_pane(pane: Rect, overlays: &[Rect], passive: &[bool]) -> 
         .collect()
 }
 
+/// The rects of the holes, cut so that no two overlap and together they cover the same. The macOS mask counts how often a
+/// point is covered (`ui_tasks/pane_hole_mask.rs`): twice is the page again, drawn over both overlays where they meet
+/// (the address bar's suggestions over a site's sign-in box).
+pub(crate) fn without_overlap(holes: &[Hole]) -> Vec<Rect> {
+    let mut apart: Vec<Rect> = Vec::new();
+    for hole in holes {
+        let mut rest = vec![hole.rect];
+        for &taken in &apart {
+            rest = rest.into_iter().flat_map(|r| minus(r, taken)).collect();
+        }
+        apart.extend(rest);
+    }
+    apart
+}
+
+/// What is left of `a` without `cut`: the strips over it, under it, and at its left and right.
+fn minus(a: Rect, cut: Rect) -> Vec<Rect> {
+    if !rects_intersect(a, cut) {
+        return vec![a];
+    }
+    let ((x, y, w, h), (cx, cy, cw, ch)) = (a, cut);
+    let (left, top, right, bottom) = (cx.max(x), cy.max(y), (cx + cw).min(x + w), (cy + ch).min(y + h));
+    let strips = [(x, y, w, top - y), (x, bottom, w, y + h - bottom), (x, top, left - x, bottom - top), (right, top, x + w - right, bottom - top)];
+    strips.into_iter().filter(|&(_, _, w, h)| w > 0 && h > 0).collect()
+}
+
 /// Whether the holes take the keyboard from the page: one that is not passive does (Escape closes a menu,
 /// typing goes into a popover's field), and only when the pane held it.
 pub(crate) fn takes_keys(holes: &[Hole]) -> bool {
@@ -128,6 +154,35 @@ mod tests {
         let o = [(120, 120, 30, 30), (200, 200, 30, 30)];
         assert!(holes_in_pane(PANE, &o, &[]).iter().all(|h| !h.passive));
         assert_eq!(holes_in_pane(PANE, &o, &[true]).iter().map(|h| h.passive).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    #[test]
+    fn overlays_that_overlap_cut_each_point_out_once() {
+        let cases: [&[Rect]; 6] = [
+            // The suggestions over a sign-in box that covers the whole page, in either order.
+            &[(100, 100, 400, 300), (110, 90, 300, 150)],
+            &[(110, 90, 300, 150), (100, 100, 400, 300)],
+            // A corner over a corner, one across another, the same one twice, and three at one place.
+            &[(120, 120, 60, 60), (150, 150, 60, 60)],
+            &[(120, 200, 200, 20), (200, 120, 20, 200)],
+            &[(120, 120, 30, 30), (120, 120, 30, 30)],
+            &[(120, 120, 60, 60), (150, 150, 60, 60), (140, 110, 30, 90)],
+        ];
+        let within = |(x, y, w, h): Rect, (px, py): (i32, i32)| px >= x && px < x + w && py >= y && py < y + h;
+        for overlays in cases {
+            let cut = without_overlap(&holes_in_pane(PANE, overlays, &[]));
+            for at in (100..500).step_by(5).flat_map(|x| (100..400).step_by(5).map(move |y| (x, y))) {
+                let covered = overlays.iter().any(|&o| within(o, at));
+                assert_eq!(cut.iter().filter(|&&r| within(r, at)).count(), usize::from(covered), "{overlays:?} at {at:?}: {cut:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn overlays_apart_from_each_other_are_cut_as_they_are() {
+        let o = [(120, 120, 30, 30), (150, 120, 30, 30), (200, 200, 30, 30)];
+        assert_eq!(without_overlap(&holes_in_pane(PANE, &o, &[])), o);
+        assert!(without_overlap(&[]).is_empty());
     }
 
     #[test]

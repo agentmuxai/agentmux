@@ -862,7 +862,7 @@ pub(super) fn tail(text: &str, lines: usize) -> String {
 }
 
 /// Whether the last non-empty line looks like the shell's prompt: cmd's
-/// `C:\path>`, PowerShell's `PS C:\path>`, or a Unix prompt ending in $ # % > ❯.
+/// `C:\path>`, PowerShell's `PS C:\path>`, a Unix prompt ending in $ # % > ❯, or oh-my-zsh's default one.
 pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
     let Some(last) = text.lines().rev().find(|l| !l.trim().is_empty()) else { return false };
     let last = last.trim_end();
@@ -872,7 +872,25 @@ pub(super) fn at_prompt(text: &str, family: ShellFamily) -> bool {
             (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && last.ends_with('>'))
                 || (last.starts_with("PS ") && last.ends_with('>'))
         }
-        ShellFamily::Posix | ShellFamily::Fish => ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)),
+        ShellFamily::Posix | ShellFamily::Fish => {
+            ["$", "#", "%", ">", "❯"].iter().any(|p| last.ends_with(p)) || at_arrow_prompt(last)
+        }
+    }
+}
+
+/// oh-my-zsh's default prompt ends in the folder's name: `➜  folder`, or `➜  folder git:(branch)` with `✗` when there
+/// are changes. Only that exact shape, because a command typed there and still running follows it on the same line.
+fn at_arrow_prompt(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('➜') else { return false };
+    let mut words = rest.split_whitespace();
+    if words.next().is_none() {
+        return false;
+    }
+    match words.next() {
+        None => true,
+        Some(git) => {
+            git.starts_with("git:(") && git.ends_with(')') && matches!(words.next(), None | Some("✗")) && words.next().is_none()
+        }
     }
 }
 

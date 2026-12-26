@@ -85,6 +85,10 @@ impl Handler {
             ..Default::default()
         };
 
+        // A message that arrived: a decision or a refusal carries no text or did not succeed.
+        if let Some(from) = source_agent.filter(|_| success && !message.is_empty()) {
+            self.heard.note(from, target_agent, entry.timestamp);
+        }
         super::audit_store::push(&mut self.audit_log, AUDIT_LOG_MAX, entry);
     }
 }

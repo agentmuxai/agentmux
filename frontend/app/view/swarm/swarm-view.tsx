@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { useFitToPane } from "@/app/backdrop/pane-fit";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { tip } from "@/app/element/tip";
 import { Button, CloseButton, IconButton } from "@/app/element/ui";
@@ -21,6 +22,7 @@ import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
+import { InitiativesPanel } from "./swarm-initiatives";
 import { modelFactsForRow } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
@@ -272,7 +274,12 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     const blockMeta = createMemo(() =>
         node().blockId ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", node().blockId))()?.meta : undefined
     );
-    const rowColors = createMemo(() => swarmRowColors(blockMeta(), isLightThemeActive()));
+    // Moved in lightness, only where needed, to read on the Swarm pane's own backdrop.
+    const fit = useFitToPane();
+    const rowColors = createMemo(() => {
+        const { active, hover } = swarmRowColors(blockMeta(), isLightThemeActive());
+        return { active: fit(active), hover: fit(hover) };
+    });
     // The long-running rows are computed here, not inside LongRunningBucket, so they feed `totalRows`
     // below. Left in the bucket, an agent whose only active work was a promoted Bash/sleep call had
     // `hasChildren() === false`: no expand chevron, collapsed by default, and the children container's
@@ -397,6 +404,7 @@ export function AgentRow({
     const s = createRowState(node, model);
     const { activation, rowColors } = s;
     const modelFacts = createMemo(() => modelFactsForRow(s.blockMeta()));
+    const [initiativesOpen, setInitiativesOpen] = createSignal(false);
 
     return (
         <div class="swarm-agent-group" data-swarm-key={rowKey}>
@@ -437,6 +445,7 @@ export function AgentRow({
                     rowNow={s.rowNow}
                     modelFacts={modelFacts}
                     selectBox={<AgentSelectCheckbox node={node} model={model} />}
+                    onInitiatives={() => setInitiativesOpen(true)}
                 />
                 <AgentCardLines
                     node={node}
@@ -453,6 +462,9 @@ export function AgentRow({
                         {why()}
                     </div>
                 )}
+            </Show>
+            <Show when={initiativesOpen() ? node().blockId : null} keyed>
+                {(blockId) => <InitiativesPanel blockId={blockId} meta={s.blockMeta()} onClose={() => setInitiativesOpen(false)} />}
             </Show>
             <RowChildren s={s} />
         </div>

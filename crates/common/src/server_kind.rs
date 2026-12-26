@@ -175,6 +175,11 @@ cap_enum!(
     PageAccess { HostProves => "host-proves", ConfirmedBrowserSession => "confirmed-browser-session", CloudGateway => "cloud-gateway" }
 );
 cap_enum!(
+    /// `disk.warn`: what a low space warning goes by: the space left, or how much of the volume is used (a
+    /// volume of a size the person chose, small enough that a fixed number of free gigabytes is most of it).
+    DiskWarn { FreeSpace => "free-space", ShareUsed => "share-used" }
+);
+cap_enum!(
     /// `update.who`: who updates it.
     UpdateWho { App => "app", Person => "person", Cloud => "cloud" }
 );
@@ -255,6 +260,7 @@ pub struct ServerCaps {
     pub lifecycle_stop: Lifecycle,
     pub time_zone: TimeZone,
     pub version_install_kind: InstallLabels,
+    pub disk_warn: DiskWarn,
 }
 
 impl ServerCaps {
@@ -288,6 +294,7 @@ impl ServerCaps {
             ("lifecycle.stop", self.lifecycle_stop.name()),
             ("time.zone", self.time_zone.name()),
             ("version.install_kind", self.version_install_kind.name()),
+            ("disk.warn", self.disk_warn.name()),
         ]
     }
 }
@@ -322,6 +329,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         lifecycle_stop: Lifecycle::PersonStops,
         time_zone: TimeZone::Computer,
         version_install_kind: InstallLabels::Desktop,
+        disk_warn: DiskWarn::FreeSpace,
     };
     match kind {
         ServerKind::Desktop => desktop,
@@ -369,6 +377,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             vault_requests: VaultRequests::KeyOnly,
             time_zone: TimeZone::Page,
             version_install_kind: InstallLabels::Workspace,
+            disk_warn: DiskWarn::ShareUsed,
             ..desktop
         },
     }
@@ -494,7 +503,7 @@ mod tests {
         for id in &in_spec {
             assert!(in_code.contains(id), "{id} is a row of the spec's table but not a capability in the code");
         }
-        assert_eq!(in_code.len(), 26);
+        assert_eq!(in_code.len(), 27);
         // Every kind answers every row with a name of its own, none empty.
         for k in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
             let rows = caps_for(k).rows();

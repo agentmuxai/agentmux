@@ -25,6 +25,7 @@ fn is_agent_block_of(mstore: &Store, block: &Block, agent_uid: &str) -> bool {
     !obj::is_history_reader(&block.meta)
         && (["agentId", "agent:id"].iter().any(|key| obj::meta_get_string(&block.meta, key, "") == agent_uid)
             || (obj::meta_get_string(&block.meta, "view", "") == "agent"
+                && !obj::is_empty_agent_pane(&block.meta)
                 && mstore.instance_get_by_block_id(&block.oid).ok().flatten().is_some_and(|i| i.id == agent_uid)))
 }
 

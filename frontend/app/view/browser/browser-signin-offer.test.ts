@@ -1,8 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { appLocale, bindAppLocaleSetting } from "@/app/i18n/i18n";
 import {
+    managePasswordsLabel,
+    signinListLabel,
+    strongPasswordLabel,
     readSavedSignins,
     readSigninOffer,
     readSigninPending,
@@ -12,6 +16,36 @@ import {
     readSigninList,
     listRowLabel,
 } from "./browser-signin-offer-model";
+
+describe("another language", () => {
+    it("has every one of these texts", async () => {
+        const origin = "https://shop.example.com";
+        const offers = [false, true].flatMap((update) =>
+            [{}, { saved: true }, { unconfirmed: true }].flatMap((over) => ["", "al***"].map((user) => ({ id: "o", origin, user, update, saved: false, ...over })))
+        );
+        const saved = [{ entry: "e", origin, user: "al***", unconfirmed: true }, { entry: "f", origin: "https://b.example", user: "" }];
+        const pending = ([["signin", ""], ["signin", "al***"], ["account", ""], ["change", "al***"]] as const).map(([kind, user]) => ({ id: "n", agent: "Agent1", origin, user, kind, deadlineMs: 10_000 }));
+        const all = () => [
+            ...offers.map(signinOfferQuestion),
+            ...saved.flatMap((s) => [savedSigninLabel(s, [s]), savedSigninLabel(s, saved)]),
+            ...pending.map((p) => signinPendingText(p, 0)),
+            listRowLabel({ user: "" }),
+            listRowLabel({ user: "al***", unconfirmed: true }),
+            strongPasswordLabel(),
+            signinListLabel(),
+            managePasswordsLabel(),
+        ];
+        const english = all();
+        bindAppLocaleSetting(() => "en-XA", () => true);
+        try {
+            await vi.waitFor(() => expect(appLocale()).toBe("en-XA"));
+            await vi.waitFor(() => expect(all().filter((text, i) => text === english[i])).toEqual([]));
+        } finally {
+            bindAppLocaleSetting(() => undefined);
+        }
+        expect(new Set(english).size, "no two of them read the same").toBe(english.length);
+    });
+});
 
 describe("the Save to Vault offer", () => {
     it("is read from browser:signin_offer, and nothing else is an offer", () => {

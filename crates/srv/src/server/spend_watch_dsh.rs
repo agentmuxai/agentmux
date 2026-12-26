@@ -7,129 +7,122 @@
 //! turn in flight interrupted and the leader told. What it cannot do is refuse the harness's next request, which the
 //! gateway does for a route agent: the stop card says so.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::Path;
 
 use crate::backend::{dsh_balance, dsh_spend};
 use crate::backend::model_gateway::cap::{self, Hit, Scope};
 use crate::backend::model_gateway::spend;
 use crate::backend::model_gateway::token::Grant;
 use crate::backend::obj;
+use crate::backend::token_ledger::FoundCall;
 use crate::server::spend_watch::{self, STOPPED_META_KEY, WARNING_META_KEY};
 use crate::server::AppState;
 
-/// Where an agent's harness keeps the logs of its sessions.
-#[derive(Debug, PartialEq)]
-enum Logs {
-    /// On this computer: the harness's home and the folder the agent runs in.
-    Host { home: String, folder: String },
-    /// In the volume of the named container.
-    Container(String),
+/// Where an agent's harness keeps the logs of its sessions: every place one of its blocks, an open pane or a parked one, names.
+#[derive(Debug, Default, PartialEq)]
+struct Logs {
+    /// On this computer: the harness's home and a folder the agent runs in.
+    host: Vec<(String, String)>,
+    /// In the volumes of the named containers.
+    containers: Vec<String>,
 }
 
-/// Where the agent's harness keeps its sessions, from one of its blocks: an open pane or a parked one.
-fn logs_of(state: &AppState, def_id: &str) -> Option<Logs> {
-    spend_watch::blocks_of(state, def_id).into_iter().find_map(|block_id| {
-        let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
+fn logs_of(state: &AppState, def_id: &str) -> Logs {
+    let mut logs = Logs::default();
+    for block_id in spend_watch::blocks_of(state, def_id) {
+        let Some(block) = state.mstore.get::<obj::Block>(&block_id).ok().flatten() else { continue };
         // A container agent's sessions are in its container's volume, not under the host's DSH_HOME its block's environment names.
         if let Some(container) = crate::backend::container::container_of_meta(&block.meta) {
-            return Some(Logs::Container(container));
+            if !logs.containers.contains(&container) {
+                logs.containers.push(container);
+            }
+            continue;
         }
-        let home = block.meta.get("cmd:env")?.get("DSH_HOME")?.as_str()?.to_string();
-        let folder = folder_of(&obj::meta_get_string(&block.meta, "cmd:cwd", ""))?;
-        (!home.is_empty()).then_some(Logs::Host { home, folder })
-    })
-}
-
-/// Where `def_id`'s day is read from: a harness home, the folder the agent's sessions ran in, and, when the home is a copy of
-/// a container's logs, the guard that removes the copy once it has been read.
-struct Readable {
-    home: PathBuf,
-    folder: String,
-    _copy: Option<Removed>,
-}
-
-/// A folder removed when this is dropped. A copy of a container's session logs holds the agent's conversation, so it does
-/// not stay on this computer: what was read of it is kept in memory by path, time and size.
-struct Removed(PathBuf);
-
-impl Drop for Removed {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The harness home and folder to read `def_id`'s day from: its own on this computer, or a copy of its container's logs.
-fn home_and_folder(state: &AppState, def_id: &str) -> Option<Readable> {
-    match logs_of(state, def_id)? {
-        Logs::Host { home, folder } => Some(Readable { home: PathBuf::from(home), folder, _copy: None }),
-        Logs::Container(container) => {
-            let home = copy_of(def_id, &container)?;
-            Some(Readable { _copy: Some(Removed(home.clone())), home, folder: crate::backend::container::CONTAINER_WORKSPACE_DIR.to_string() })
+        let Some(home) = block.meta.get("cmd:env").and_then(|env| env.get("DSH_HOME")).and_then(|home| home.as_str()).filter(|h| !h.is_empty()) else { continue };
+        let Some(folder) = folder_of(&obj::meta_get_string(&block.meta, "cmd:cwd", "")) else { continue };
+        if !logs.host.iter().any(|(h, f)| h == home && dsh_spend::same_folder(f, &folder)) {
+            logs.host.push((home.to_string(), folder));
         }
     }
+    logs
 }
 
-/// Where the copies of containers' logs are made.
-fn copies_dir() -> PathBuf {
-    #[cfg(test)]
-    return std::env::temp_dir().join(format!("am-dsh-log-copies-{}", std::process::id()));
-    #[cfg(not(test))]
-    crate::backend::base::get_mux_data_dir().join("cache").join("dsh-logs")
+/// The sessions recorded as the agent's: the one each of its blocks holds now, and every one its record kept.
+fn sessions_of(state: &AppState, def_id: &str) -> HashSet<String> {
+    let held = spend_watch::blocks_of(state, def_id).into_iter().filter_map(|block_id| {
+        let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
+        Some(obj::meta_get_string(&block.meta, "agent:sessionid", ""))
+    });
+    let mut ids: HashSet<String> = held.filter(|id| !id.is_empty()).collect();
+    if let Some(fs) = state.global_transcript_store.as_deref() {
+        ids.extend(crate::backend::continuity_segments::segments(fs, def_id).into_iter().filter_map(|s| s.start.provider_session_id));
+    }
+    ids
 }
 
-/// Removes the copies a server that was stopped mid-read may have left.
+/// Which logs of each host folder in `logs` are the agent's, against what every other agent on the harness holds.
+fn owners_of(state: &AppState, def_id: &str, logs: &Logs) -> Vec<dsh_spend::Sessions> {
+    if logs.host.is_empty() {
+        return Vec::new();
+    }
+    let own = sessions_of(state, def_id);
+    let (mut folders, mut others) = (Vec::new(), HashSet::new());
+    for other in state.mstore.agent_def_list().unwrap_or_default() {
+        if other.id != def_id && spend_watch::on_harness_log(&state.mstore, &other.id) {
+            folders.extend(logs_of(state, &other.id).host);
+            others.extend(sessions_of(state, &other.id));
+        }
+    }
+    logs.host
+        .iter()
+        .map(|(home, folder)| dsh_spend::Sessions {
+            own: own.clone(),
+            others: others.clone(),
+            shared_folder: folders.iter().any(|(h, f)| h == home && dsh_spend::same_folder(f, folder)),
+        })
+        .collect()
+}
+
+/// What the agent's sessions have logged today.
+struct Day {
+    read: spend::Spend,
+    /// The same, call by call, for the Kanban's per-task token tally.
+    found: Vec<FoundCall>,
+}
+
+/// Reads the agent's day from everywhere its blocks name. `tally`: the calls are wanted too. Blocking.
+fn read_day(def_id: &str, logs: &Logs, owners: &[dsh_spend::Sessions], now: i64, tally: bool) -> Day {
+    let mut day = Day { read: Default::default(), found: Vec::new() };
+    for ((home, folder), sessions) in logs.host.iter().zip(owners) {
+        dsh_spend::add(&mut day.read, &dsh_spend::today_of(Path::new(home), folder, now, sessions));
+        if tally {
+            day.found.extend(dsh_spend::found_today_of(Path::new(home), folder, now, sessions));
+        }
+    }
+    if !logs.containers.is_empty() {
+        for container in &logs.containers {
+            sync_container(def_id, container, now);
+        }
+        dsh_spend::add(&mut day.read, &dsh_spend::container::today(def_id, now));
+        if tally {
+            day.found.extend(dsh_spend::container::found_today(def_id, now));
+        }
+    }
+    day
+}
+
+/// Reads what `container` has logged since the last read. One that is not running keeps what was last known of it, and
+/// whether some of the day in it is not counted is kept with what was read. Blocking: the watcher is off the async workers.
+fn sync_container(def_id: &str, container: &str, now: i64) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.block_on(dsh_spend::container::sync(def_id, container, now));
+}
+
+/// Removes the copies of containers' logs an earlier version made on this computer, where one was stopped mid-read.
 pub(super) fn remove_copies() {
-    let _ = std::fs::remove_dir_all(copies_dir());
-}
-
-/// The container's session logs of the last day, copied under srv's data folder, where they are read like a host agent's.
-/// The same folder each time, so a log read before is read again only when it has changed. `None` when they can't be read
-/// now (the container is not running): the day already counted stands.
-fn copy_of(def_id: &str, container: &str) -> Option<PathBuf> {
-    if def_id.is_empty() || !def_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return None;
-    }
-    let archive = match container_logs(container) {
-        Ok(archive) => archive,
-        // Past the size that is read, the day stops rising and the cap no longer sees new calls: that is said aloud.
-        Err(why) if why.contains("more than can be read") => {
-            tracing::warn!(def_id, container, "spend watch: a container agent's session logs are too large to read, so its day is no longer counted");
-            return None;
-        }
-        Err(why) => {
-            tracing::debug!(def_id, container, %why, "spend watch: a container agent's session logs were not read");
-            return None;
-        }
-    };
-    let dir = copies_dir().join(def_id);
-    let _ = std::fs::remove_dir_all(&dir);
-    // `extract` refuses a link, a special file and a name outside `sessions/`: the files are the agent's own.
-    let written = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| crate::backend::container::session_files::extract(archive.as_slice(), "sessions", &dir));
-    if let Err(why) = written {
-        tracing::warn!(def_id, container, %why, "spend watch: a container agent's session logs were not copied");
-        let _ = std::fs::remove_dir_all(&dir);
-        return None;
-    }
-    Some(dir)
-}
-
-/// Stands in for the container runtime in a test: the archive each named container answers.
-#[cfg(test)]
-static TEST_CONTAINER_LOGS: std::sync::Mutex<Vec<(String, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
-
-/// Blocking: the watcher reads each agent's day off the async workers.
-fn container_logs(container: &str) -> Result<Vec<u8>, String> {
-    #[cfg(test)]
-    if let Some((_, archive)) = TEST_CONTAINER_LOGS.lock().unwrap().iter().find(|(name, _)| name == container) {
-        return Ok(archive.clone());
-    }
-    let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
-    runtime.block_on(async {
-        let manager = crate::backend::container::mounts::read_exec::installed_manager().await?;
-        manager.dsh_session_logs(container).await
-    })
+    #[cfg(not(test))]
+    let _ = std::fs::remove_dir_all(crate::backend::base::get_mux_data_dir().join("cache").join("dsh-logs"));
 }
 
 /// The folder the harness's session runs in, which its log names: the pane's working directory as the launch resolves it
@@ -141,12 +134,14 @@ pub(super) fn folder_of(cmd_cwd: &str) -> Option<String> {
 
 /// Brings the agent's day up to what its logs say, then acts on where that stands against its cap.
 pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefinition, now: i64) {
-    let Some(Readable { home, folder, _copy }) = home_and_folder(state, &def.id) else { return };
-    let read = dsh_spend::today(&home, &folder, now);
-    // The same logs, call by call, for the Kanban's per-task token tally. Nothing counts this harness's calls as they pass
-    // through the transcript, so this is where they enter it; a call read twice is counted once.
-    // Read only once the ledger's store is open, so that no call is handed out and lost.
-    let found = if crate::backend::work_store_handle::get().is_some() { dsh_spend::found_today(&home, &folder, now) } else { Vec::new() };
+    let logs = logs_of(state, &def.id);
+    if logs == Logs::default() {
+        return;
+    }
+    // Nothing counts this harness's calls as they pass through the transcript, so this is where they enter the token tally;
+    // a call read twice is counted once. Read only once the ledger's store is open, so that no call is handed out and lost.
+    let owners = owners_of(state, &def.id, &logs);
+    let Day { read, found } = read_day(&def.id, &logs, &owners, now, crate::backend::work_store_handle::get().is_some());
     if !found.is_empty() {
         crate::backend::token_ledger::note_found(&crate::backend::agent_session::agent_current_zone(&def.id), &found);
     }
@@ -223,28 +218,71 @@ mod tests {
         assert_eq!(folder_of(""), None);
     }
 
-    /// An agent started by a schedule or a message, or whose pane was closed, has a parked block and no pane: its spend is still read.
+    /// An agent started by a schedule or a message, or whose pane was closed, has a parked block and no pane: its spend is
+    /// still read. One with several is read from each place they name, once.
     #[tokio::test]
-    async fn a_parked_agents_sessions_are_found_so_its_day_is_counted() {
+    async fn every_block_of_an_agent_says_where_its_sessions_are() {
         let state = crate::server::tests::test_state();
-        let mut meta = obj::MetaMapType::new();
-        meta.insert("agentId".into(), serde_json::json!("dsh-parked"));
-        meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
-        meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": "/home/x/.dsh" }));
-        meta.insert("cmd:cwd".into(), serde_json::json!("/work/agent"));
-        let mut block = obj::Block { oid: "parked-dsh".into(), meta, ..Default::default() };
-        state.mstore.insert(&mut block).unwrap();
-        let Readable { home, folder, .. } = home_and_folder(&state, "dsh-parked").expect("a parked block is looked at too");
-        assert_eq!(home, Path::new("/home/x/.dsh"));
-        assert!(folder.ends_with("agent"), "{folder}");
-        assert_eq!(spend_watch::blocks_of(&state, "dsh-parked"), vec!["parked-dsh".to_string()]);
-        assert!(home_and_folder(&state, "someone-else").is_none());
+        for (oid, cwd) in [("parked-dsh-1", "/work/agent"), ("parked-dsh-2", "/work/agent/"), ("parked-dsh-3", "/work/other")] {
+            let mut meta = obj::MetaMapType::new();
+            meta.insert("agentId".into(), serde_json::json!("dsh-parked"));
+            meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+            meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": "/home/x/.dsh" }));
+            meta.insert("cmd:cwd".into(), serde_json::json!(cwd));
+            let mut block = obj::Block { oid: oid.into(), meta, ..Default::default() };
+            state.mstore.insert(&mut block).unwrap();
+        }
+        let logs = logs_of(&state, "dsh-parked");
+        assert_eq!(logs.host.len(), 2, "one folder written two ways is one: {logs:?}");
+        assert!(logs.host.iter().all(|(home, _)| home == "/home/x/.dsh"));
+        assert_eq!(logs_of(&state, "someone-else"), Logs::default());
     }
 
-    /// A container agent's sessions are in its container's volume: they are copied out and counted like a host agent's, so
-    /// its cap holds.
+    /// Two agents on the harness in one folder: each is charged for its own session, not for the other's.
     #[tokio::test]
-    async fn a_container_agents_day_is_read_from_its_containers_session_logs() {
+    async fn an_agent_is_not_charged_for_another_agents_session_in_its_folder() {
+        let state = crate::server::tests::test_state();
+        let home = tempfile::tempdir().unwrap();
+        let now = agentmux_common::time::now_ms();
+        for (id, slug, session) in [("dsh-pair-a", "pair-a", "sess-a"), ("dsh-pair-b", "pair-b", "sess-b")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(id, slug, "dsh", "host", 1, "");
+            def.slug = slug.into();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+            let mut meta = obj::MetaMapType::new();
+            meta.insert("agentId".into(), serde_json::json!(id));
+            meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+            meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": home.path().to_string_lossy() }));
+            meta.insert("cmd:cwd".into(), serde_json::json!("/work/pair"));
+            meta.insert("agent:sessionid".into(), serde_json::json!(session));
+            let mut block = obj::Block { oid: format!("{id}-block"), meta, ..Default::default() };
+            state.mstore.insert(&mut block).unwrap();
+        }
+        // Only A's session has called the model. The log names the folder as the pane's resolves.
+        let cwd = serde_json::Value::String(folder_of("/work/pair").unwrap());
+        let log = format!(
+            "{{\"type\":\"session\",\"cwd\":{cwd}}}\n{{\"type\":\"assistant/message\",\"time\":{now},\"data\":{{\"usage\":{{\"inputTokens\":1000,\"outputTokens\":10}},\"message\":{{\"source\":{{\"model\":\"deepseek-v4-flash\"}}}}}}}}\n"
+        );
+        let dir = home.path().join("sessions").join("--pair--").join("sess-a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.v4.jsonl.zstd"), zstd::encode_all(log.as_bytes(), 3).unwrap()).unwrap();
+
+        let defs = state.mstore.agent_def_list().unwrap();
+        tokio::task::spawn_blocking(move || {
+            for def in defs.iter().filter(|d| d.id.starts_with("dsh-pair-")) {
+                refresh(&state, def, now);
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(spend::today_on("pair-a", dsh_spend::ROUTE, now).tokens.input, 1000);
+        assert_eq!(spend::today_on("pair-b", dsh_spend::ROUTE, now).requests, 0);
+    }
+
+    /// A container agent's sessions are in its container's volume: what was read of them is counted like a host agent's,
+    /// so its cap holds, and stands while the container can't be read.
+    #[tokio::test]
+    async fn a_container_agents_day_is_what_was_read_from_its_containers() {
         let state = crate::server::tests::test_state();
         let mut def = crate::backend::storage::agents::test_agent_def("dsh-boxed", "Boxed", "dsh", "container", 1, "");
         def.slug = "boxed-dsh".into();
@@ -253,30 +291,21 @@ mod tests {
         meta.insert("agentId".into(), serde_json::json!("dsh-boxed"));
         meta.insert("agentMode".into(), serde_json::json!("container"));
         meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
-        meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": "/home/agent/.claude/dsh" }));
-        let container = crate::backend::container::container_of_meta(&meta).expect("a container pane");
+        assert!(crate::backend::container::container_of_meta(&meta).is_some(), "a container pane");
         let mut block = obj::Block { oid: "boxed-dsh-block".into(), meta, ..Default::default() };
         state.mstore.insert(&mut block).unwrap();
 
         let now = agentmux_common::time::now_ms();
         let log = format!(
-            "{{\"type\":\"session\",\"cwd\":\"/workspace\"}}\n{{\"type\":\"assistant/message\",\"time\":{now},\"data\":{{\"usage\":{{\"inputTokens\":1000000,\"outputTokens\":1000}},\"message\":{{\"source\":{{\"model\":\"deepseek-v4-flash\"}}}}}}}}\n"
+            "{{\"type\":\"session\",\"cwd\":\"/tmp\"}}\n{{\"type\":\"assistant/message\",\"time\":{now},\"data\":{{\"usage\":{{\"inputTokens\":1000000,\"outputTokens\":1000}},\"message\":{{\"source\":{{\"model\":\"deepseek-v4-flash\"}}}}}}}}\n"
         );
-        let packed = zstd::encode_all(log.as_bytes(), 0).unwrap();
-        let mut archive = tar::Builder::new(Vec::new());
-        let mut header = tar::Header::new_gnu();
-        header.set_size(packed.len() as u64);
-        header.set_mode(0o600);
-        header.set_mtime((now / 1000) as u64);
-        header.set_cksum();
-        archive.append_data(&mut header, "sessions/w/s1/session.v4.jsonl.zstd", packed.as_slice()).unwrap();
-        TEST_CONTAINER_LOGS.lock().unwrap().push((container, archive.into_inner().unwrap()));
+        dsh_spend::container::keep_for_test("dsh-boxed", "w/s1/session.v4.jsonl.zstd", &log, now);
 
-        refresh(&state, &def, now);
+        tokio::task::spawn_blocking(move || refresh(&state, &def, now)).await.unwrap();
 
         let day = spend::today_on("boxed-dsh", dsh_spend::ROUTE, now);
         assert_eq!((day.requests, day.tokens.input), (1, 1_000_000), "{day:?}");
         assert!(day.cost_usd > 0.0);
-        assert!(!copies_dir().join("dsh-boxed").exists(), "the copy holds the conversation, so it goes once read");
+        assert!(!dsh_spend::container::is_partial("dsh-boxed", now));
     }
 }

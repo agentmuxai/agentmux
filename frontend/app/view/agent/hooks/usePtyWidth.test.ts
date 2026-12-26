@@ -5,7 +5,7 @@
  * usePtyWidth — cols math + the initial-resize readiness gate.
  *
  * The gate is the heart of the PTY-resize race fix
- * (docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md): a resize must NOT
+ * (AGENT_PANE_PTY_RESIZE_RACE_2026_06_16): a resize must NOT
  * be sent before the controller can accept input, or it fails with "controller
  * is not running" (the "failed after 3 attempts" warning). So sends are
  * deferred until the controller is "running" (or already running on re-mount),

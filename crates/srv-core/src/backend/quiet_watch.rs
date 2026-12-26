@@ -111,14 +111,39 @@ struct Episode {
     told_at: Option<u64>,
 }
 
+/// How much later than its time a sweep must come to mean the computer slept.
+const SLEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long this computer slept between a sweep at `last_ms` and one at `now_ms`, when sweeps come `every` so often: 0
+/// for one that was on time, or for the first.
+pub fn time_asleep(last_ms: Option<u64>, now_ms: u64, every: std::time::Duration) -> u64 {
+    let gap = last_ms.map_or(0, |last| now_ms.saturating_sub(last));
+    let every = every.as_millis() as u64;
+    if gap > every + SLEPT_AFTER.as_millis() as u64 {
+        gap - every
+    } else {
+        0
+    }
+}
+
 /// The quiet episodes of the agents that owe work, by agent.
 #[derive(Debug, Default)]
 pub struct Watch {
     episodes: HashMap<String, Episode>,
     last_nudge: HashMap<String, u64>,
+    looked_at: Option<u64>,
 }
 
 impl Watch {
+    /// A sweep starts at `now_ms`. Time the computer slept is not the agents' silence, so every clock is moved past it.
+    pub fn look(&mut self, now_ms: u64) {
+        let asleep = time_asleep(self.looked_at.replace(now_ms), now_ms, SWEEP_EVERY);
+        for ep in self.episodes.values_mut() {
+            ep.activity_at += asleep;
+            ep.nudged_at = ep.nudged_at.map(|at| at + asleep);
+        }
+    }
+
     /// The next step for the agent `key` at `now_ms`, or `None`. Call it once a sweep for each agent that owes
     /// work and can be called quiet (see [`callable`]).
     pub fn step(&mut self, key: &str, reading: Reading, lim: &Limits, now_ms: u64) -> Option<Action> {
@@ -522,6 +547,7 @@ fn with_asked(mut held: Vec<OwedTask>, asked: Vec<OwedTask>) -> Vec<OwedTask> {
 
 /// One look at every agent that owes work.
 pub fn sweep(watch: &mut Watch, mstore: &Store, work: &Store, filestore: &FileStore, config: &ConfigState, now_ms: u64) {
+    watch.look(now_ms);
     let Some(lim) = limits_from(&config.get_settings().extra) else {
         watch.retain(&HashSet::new());
         QUIET.lock().clear();
@@ -600,8 +626,17 @@ fn turn_was_cancelled(block_id: &str) -> bool {
     crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_tracker()).and_then(|t| t.last_end()) == Some(TurnEnd::Cancelled)
 }
 
+/// When each agent was last nudged (unix ms), by definition id, for whoever else would send it a note.
+static NUDGED: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, u64>>> = std::sync::LazyLock::new(Default::default);
+
+/// When the sweep last nudged the agent `def_id`, if it has.
+pub fn nudged_ms(def_id: &str) -> Option<u64> {
+    NUDGED.lock().get(def_id).copied()
+}
+
 fn nudge(def_id: &str, block_id: &str, tasks: &[OwedTask], quiet_minutes: u64) {
     let Some(target) = notes::note_target(block_id) else { return };
+    NUDGED.lock().insert(def_id.to_string(), agentmux_common::time::now_ms_u64());
     let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&nudge_text(tasks, quiet_minutes)));
     match crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
         Ok(()) => tracing::info!(def_id, "quiet agent nudged"),

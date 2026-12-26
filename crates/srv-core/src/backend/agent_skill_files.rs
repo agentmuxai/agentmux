@@ -17,8 +17,11 @@ use crate::backend::agent_config::{
     build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
     MANAGED_SKILL_FILES_MANIFEST,
 };
+use crate::backend::git_exclude::{keep_out_of_git, keep_own_files_out_of_git};
 use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::storage::store::Store;
+
+const PROJECT_SETTINGS: &str = ".claude/settings.json";
 
 /// The skill files of one materialization in a working directory. A file that was there and is not AgentMux's is the
 /// project's own skill or command of that name: it is never written, nor recorded as AgentMux's, which would delete it
@@ -26,6 +29,8 @@ use crate::backend::storage::store::Store;
 pub struct SkillFiles {
     ours: BTreeSet<String>,
     theirs: BTreeSet<String>,
+    /// The folder's Claude settings, if written, are AgentMux's making: there were none, or they read as these will.
+    settings_ours: bool,
 }
 
 impl SkillFiles {
@@ -39,6 +44,10 @@ impl SkillFiles {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
         cleanup_stale_managed_skill_files(base_path, &wanted);
+        let settings_ours = files.get(PROJECT_SETTINGS).is_some_and(|content| {
+            std::fs::read_to_string(base_path.join(PROJECT_SETTINGS))
+                .map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |now| now == *content)
+        });
         // A skill's `SKILL.md` that reads exactly as it would be written is AgentMux's, from a launch whose manifest was
         // lost. Never a command file: it is the skill's raw text, so a person's own command that was copied into a skill
         // reads the same. Only a regular file is read: a link would be followed, and a pipe waited on.
@@ -61,7 +70,7 @@ impl SkillFiles {
         for path in &theirs {
             tracing::info!(work_dir = %base_path.display(), %path, "skill files: the project has its own file of that name; it is left as it is");
         }
-        Self { ours, theirs }
+        Self { ours, theirs, settings_ours }
     }
 
     /// Whether `path` may be written: every file but the project's own skills.
@@ -69,11 +78,18 @@ impl SkillFiles {
         !self.theirs.contains(path)
     }
 
-    /// Records what is AgentMux's, for the next launch. Call after writing. A file that could not be written is not there and
-    /// not recorded: one a person puts there later is theirs.
+    /// Records what is AgentMux's, for the next launch, and keeps it out of the folder's commits.
+    /// Call after writing. A file that could not be written is not there and not recorded: one a person puts there later is
+    /// theirs.
     pub fn record(&self, base_path: &Path) {
-        let there = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
+        let there: BTreeSet<String> = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
         write_managed_skill_file_manifest(base_path, &there);
+        let mut made: BTreeSet<&str> = there.iter().map(String::as_str).collect();
+        if self.settings_ours && base_path.join(PROJECT_SETTINGS).is_file() {
+            made.insert(PROJECT_SETTINGS);
+        }
+        keep_out_of_git(base_path, &made.into_iter().collect::<Vec<_>>());
+        keep_own_files_out_of_git(base_path);
     }
 }
 
@@ -81,7 +97,7 @@ impl SkillFiles {
 /// wrote earlier that it is no longer bound to. Best-effort: a block that is not an agent's, or whose
 /// working directory is gone, is left alone, and a failure is logged, never raised: an agent must start.
 /// Returns how many skill files it wrote.
-pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &Store) -> usize {
+pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, id_store: &Store, identity_store: &Store) -> usize {
     let uid = crate::backend::mcp_config_file::agent_of(meta);
     let raw_dir = meta_get_string(meta, "cmd:cwd", "");
     if uid.is_empty() || raw_dir.is_empty() {
@@ -98,7 +114,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
         return 0;
     };
     let slug = if agent.slug.is_empty() { agent.id.clone() } else { agent.slug.clone() };
-    let skills = mstore.effective_skills(identity_store, &agent.id);
+    let skills = mstore.effective_skills(identity_store, id_store, &agent.id);
     // The same Omarchy shared skills `agent.open` wrote, or the next start would remove them as no longer bound.
     let skills = crate::backend::omarchy::with_shared_skills(
         &crate::backend::omarchy::Roots::here(),

@@ -101,6 +101,11 @@ pub struct UseRequest {
     /// With `account`: the form changes the password of an account that already exists (a
     /// `current-password` field, §7.3), so the Vault keeps the old one and the question has no "Always".
     pub change: bool,
+    /// With `change`: the agent typed the new password itself and the site has taken it, so the question is whether to
+    /// save it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub agent_typed: bool,
     #[ts(type = "number")]
     pub requested_ms: u64,
     /// When silence decides: it goes ahead then if `goes_ahead`, else it is

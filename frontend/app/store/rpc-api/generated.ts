@@ -165,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAttachmentsSaveAsData } from "@/types/rpc/CommandAttachmentsSaveAsData";
 import type { CommandAwayConfirmData } from "@/types/rpc/CommandAwayConfirmData";
 import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
@@ -217,6 +218,10 @@ import type { CommandChatSearchData } from "@/types/rpc/CommandChatSearchData";
 import type { CommandChatSetPresenceData } from "@/types/rpc/CommandChatSetPresenceData";
 import type { CommandChatTypingData } from "@/types/rpc/CommandChatTypingData";
 import type { CommandCheckCliAuthData } from "@/types/rpc/CommandCheckCliAuthData";
+import type { CommandContactsAcceptData } from "@/types/rpc/CommandContactsAcceptData";
+import type { CommandContactsKeyData } from "@/types/rpc/CommandContactsKeyData";
+import type { CommandContactsRequestData } from "@/types/rpc/CommandContactsRequestData";
+import type { CommandContactsViewData } from "@/types/rpc/CommandContactsViewData";
 import type { CommandContainerCachesData } from "@/types/rpc/CommandContainerCachesData";
 import type { CommandContainerImageCheckData } from "@/types/rpc/CommandContainerImageCheckData";
 import type { CommandCopyForkHistoryData } from "@/types/rpc/CommandCopyForkHistoryData";
@@ -231,6 +236,9 @@ import type { CommandDeleteBundleData } from "@/types/rpc/CommandDeleteBundleDat
 import type { CommandDeleteIdentityAccountData } from "@/types/rpc/CommandDeleteIdentityAccountData";
 import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBlockData";
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
+import type { CommandDreamAllData } from "@/types/rpc/CommandDreamAllData";
+import type { CommandDreamAllPlanData } from "@/types/rpc/CommandDreamAllPlanData";
+import type { CommandDreamAllStopData } from "@/types/rpc/CommandDreamAllStopData";
 import type { CommandDreamApplyData } from "@/types/rpc/CommandDreamApplyData";
 import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
 import type { CommandDreamGroupsData } from "@/types/rpc/CommandDreamGroupsData";
@@ -353,6 +361,7 @@ import type { CommandRestoreOtherBuildLayoutData } from "@/types/rpc/CommandRest
 import type { CommandRunCliLoginData } from "@/types/rpc/CommandRunCliLoginData";
 import type { CommandSearchAgentHistoryData } from "@/types/rpc/CommandSearchAgentHistoryData";
 import type { CommandSensitiveDecideData } from "@/types/rpc/CommandSensitiveDecideData";
+import type { CommandSensitiveSeenData } from "@/types/rpc/CommandSensitiveSeenData";
 import type { CommandSentFilesCleanUpData } from "@/types/rpc/CommandSentFilesCleanUpData";
 import type { CommandServicesAskAnswerData } from "@/types/rpc/CommandServicesAskAnswerData";
 import type { CommandSessionArchiveData } from "@/types/rpc/CommandSessionArchiveData";
@@ -377,6 +386,8 @@ import type { CommandSkillCatalogUpsertData } from "@/types/rpc/CommandSkillCata
 import type { CommandSkillCatalogUpsertForBundleData } from "@/types/rpc/CommandSkillCatalogUpsertForBundleData";
 import type { CommandSkillUpsertData } from "@/types/rpc/CommandSkillUpsertData";
 import type { CommandSubprocessSpawnData } from "@/types/rpc/CommandSubprocessSpawnData";
+import type { CommandSupervisorInitiativesData } from "@/types/rpc/CommandSupervisorInitiativesData";
+import type { CommandSupervisorSaveInitiativeData } from "@/types/rpc/CommandSupervisorSaveInitiativeData";
 import type { CommandSupervisorSetModeData } from "@/types/rpc/CommandSupervisorSetModeData";
 import type { CommandToolDecisionData } from "@/types/rpc/CommandToolDecisionData";
 import type { CommandTurnGateAnswerData } from "@/types/rpc/CommandTurnGateAnswerData";
@@ -397,6 +408,7 @@ import type { CommandWriteAgentConfigData } from "@/types/rpc/CommandWriteAgentC
 import type { CommandWriteAgentConfigResult } from "@/types/rpc/CommandWriteAgentConfigResult";
 import type { CommandWriteEditorFileData } from "@/types/rpc/CommandWriteEditorFileData";
 import type { ConnectivityStatus } from "@/types/rpc/ConnectivityStatus";
+import type { ContactsView } from "@/types/rpc/ContactsView";
 import type { ContainerImageCheckResult } from "@/types/rpc/ContainerImageCheckResult";
 import type { ContainerRuntimeAvailableResult } from "@/types/rpc/ContainerRuntimeAvailableResult";
 import type { CopyForkHistoryResult } from "@/types/rpc/CopyForkHistoryResult";
@@ -414,6 +426,8 @@ import type { DeleteDroneResp } from "@/types/rpc/DeleteDroneResp";
 import type { DeleteEditorFileReq } from "@/types/rpc/DeleteEditorFileReq";
 import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAccountResult";
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
+import type { DreamAllPlan } from "@/types/rpc/DreamAllPlan";
+import type { DreamAllResult } from "@/types/rpc/DreamAllResult";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
@@ -459,6 +473,8 @@ import type { FsListResult } from "@/types/rpc/FsListResult";
 import type { FsOpCancelReq } from "@/types/rpc/FsOpCancelReq";
 import type { FsOpResolveReq } from "@/types/rpc/FsOpResolveReq";
 import type { FsOpResults } from "@/types/rpc/FsOpResults";
+import type { FsOpRunningReq } from "@/types/rpc/FsOpRunningReq";
+import type { FsOpRunningResult } from "@/types/rpc/FsOpRunningResult";
 import type { FsOpStartReq } from "@/types/rpc/FsOpStartReq";
 import type { FsOpStartResult } from "@/types/rpc/FsOpStartResult";
 import type { FsPathReq } from "@/types/rpc/FsPathReq";
@@ -498,6 +514,8 @@ import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
 import type { HistoryAgents } from "@/types/rpc/HistoryAgents";
 import type { HistoryAgentsReq } from "@/types/rpc/HistoryAgentsReq";
+import type { HistoryEntryLocation } from "@/types/rpc/HistoryEntryLocation";
+import type { HistoryEntryLocationReq } from "@/types/rpc/HistoryEntryLocationReq";
 import type { HistoryLocateReq } from "@/types/rpc/HistoryLocateReq";
 import type { HistoryLocation } from "@/types/rpc/HistoryLocation";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
@@ -637,6 +655,10 @@ import type { OpenSignInPaneReq } from "@/types/rpc/OpenSignInPaneReq";
 import type { OpenSignInPaneResp } from "@/types/rpc/OpenSignInPaneResp";
 import type { OperatorChallengeResult } from "@/types/rpc/OperatorChallengeResult";
 import type { OtherBuildLayoutsResult } from "@/types/rpc/OtherBuildLayoutsResult";
+import type { PackIdReq } from "@/types/rpc/PackIdReq";
+import type { PackListResult } from "@/types/rpc/PackListResult";
+import type { PackStageReq } from "@/types/rpc/PackStageReq";
+import type { PackStageResult } from "@/types/rpc/PackStageResult";
 import type { PaneConfirmDecideResult } from "@/types/rpc/PaneConfirmDecideResult";
 import type { PaneFloatPlacedResult } from "@/types/rpc/PaneFloatPlacedResult";
 import type { PaneOpenResult } from "@/types/rpc/PaneOpenResult";
@@ -735,6 +757,7 @@ import type { StartProviderAuthReq } from "@/types/rpc/StartProviderAuthReq";
 import type { StartSessionResult } from "@/types/rpc/StartSessionResult";
 import type { SubmitAuthCallbackReq } from "@/types/rpc/SubmitAuthCallbackReq";
 import type { SubscriptionRequest } from "@/types/rpc/SubscriptionRequest";
+import type { SupervisorInitiatives } from "@/types/rpc/SupervisorInitiatives";
 import type { TemplateUpdateDiff } from "@/types/rpc/TemplateUpdateDiff";
 import type { TmuxSessionReq } from "@/types/rpc/TmuxSessionReq";
 import type { TmuxSessionResult } from "@/types/rpc/TmuxSessionResult";
@@ -857,6 +880,7 @@ export const GeneratedApi = {
       accountId?: string;
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
+      sessionId?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
@@ -885,6 +909,42 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentContainerCachesResult> {
     return client.rpcCall("clearcontainercaches", data, opts);
+  },
+  // command "contacts.accept"
+  ContactsAcceptCommand(client: RpcClient, data: CommandContactsAcceptData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.accept", data, opts);
+  },
+  // command "contacts.block"
+  ContactsBlockCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.block", data, opts);
+  },
+  // command "contacts.ignore"
+  ContactsIgnoreCommand(client: RpcClient, data: CommandContactsRequestData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.ignore", data, opts);
+  },
+  // command "contacts.revoke"
+  ContactsRevokeCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.revoke", data, opts);
+  },
+  // command "contacts.unblock"
+  ContactsUnblockCommand(client: RpcClient, data: CommandContactsKeyData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.unblock", data, opts);
+  },
+  // command "contacts.view"
+  ContactsViewCommand(client: RpcClient, data?: CommandContactsViewData, opts?: RpcOpts): Promise<ContactsView> {
+    return client.rpcCall("contacts.view", data ?? {}, opts);
+  },
+  // command "packs.list"
+  PacksListCommand(client: RpcClient, opts?: RpcOpts): Promise<PackListResult> {
+    return client.rpcCall("packs.list", {}, opts);
+  },
+  // command "packs.rollback"
+  PacksRollbackCommand(client: RpcClient, data: PackIdReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.rollback", data, opts);
+  },
+  // command "packs.stage"
+  PacksStageCommand(client: RpcClient, data: PackStageReq, opts?: RpcOpts): Promise<PackStageResult> {
+    return client.rpcCall("packs.stage", data, opts);
   },
   // command "session:activity_summary"
   AgentActivitySummaryCommand(
@@ -1093,6 +1153,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<SensitiveDecideResult> {
     return client.rpcCall("sensitive.decide", data, opts);
+  },
+  // command "sensitive.seen"
+  SensitiveSeenCommand(client: RpcClient, data: CommandSensitiveSeenData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("sensitive.seen", data, opts);
   },
   // command "agent.notice.decide"
   AgentNoticeDecideCommand(
@@ -1317,6 +1381,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AttachmentsIngestResult> {
     return client.rpcCall("attachments.ingest", data, opts);
+  },
+  // command "attachments.save-as"
+  AttachmentsSaveAsCommand(client: RpcClient, data: CommandAttachmentsSaveAsData, opts?: RpcOpts): Promise<any> {
+    return client.rpcCall("attachments.save-as", data, opts);
   },
   // command "attachments.sent-files"
   AttachmentsSentFilesCommand(client: RpcClient, opts?: RpcOpts): Promise<SentFilesUsage> {
@@ -1751,6 +1819,22 @@ export const GeneratedApi = {
   ): Promise<FleetActionResult> {
     return client.rpcCall("fleet.check-limits", data, opts);
   },
+  // command "supervisor.initiatives"
+  SupervisorInitiativesCommand(
+    client: RpcClient,
+    data: CommandSupervisorInitiativesData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.initiatives", data, opts);
+  },
+  // command "supervisor.save-initiative"
+  SupervisorSaveInitiativeCommand(
+    client: RpcClient,
+    data: CommandSupervisorSaveInitiativeData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.save-initiative", data, opts);
+  },
   // command "supervisor.set-mode"
   SupervisorSetModeCommand(
     client: RpcClient,
@@ -1834,6 +1918,10 @@ export const GeneratedApi = {
   // command "fs.op.resolve"
   FsOpResolveCommand(client: RpcClient, data: FsOpResolveReq, opts?: RpcOpts): Promise<FsEmptyResult> {
     return client.rpcCall("fs.op.resolve", data, opts);
+  },
+  // command "fs.op.running"
+  FsOpRunningCommand(client: RpcClient, data: FsOpRunningReq, opts?: RpcOpts): Promise<FsOpRunningResult> {
+    return client.rpcCall("fs.op.running", data, opts);
   },
   // command "fs.op.start"
   FsOpStartCommand(client: RpcClient, data: FsOpStartReq, opts?: RpcOpts): Promise<FsOpStartResult> {
@@ -2284,6 +2372,9 @@ export const GeneratedApi = {
       finished_before?: number;
       finished_before_id?: string;
       finished_limit?: number;
+      boards_only?: boolean;
+      counts_only?: boolean;
+      index_only?: boolean;
     },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
@@ -2606,7 +2697,7 @@ export const GeneratedApi = {
   // command "listrecentsessions"
   ListRecentSessionsCommand(
     client: RpcClient,
-    data: { limit?: number; identity_id?: string },
+    data: { limit?: number; identity_id?: string; definition_id?: string },
     opts?: RpcOpts
   ): Promise<ListRecentSessionsResult> {
     return client.rpcCall("listrecentsessions", data, opts);
@@ -2808,6 +2899,18 @@ export const GeneratedApi = {
   // command "agent:memory:dream_groups"
   DreamGroupsCommand(client: RpcClient, data: CommandDreamGroupsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dream_groups", data, opts);
+  },
+  // command "agent:memory:dream_all"
+  DreamAllCommand(client: RpcClient, data: CommandDreamAllData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all", data, opts);
+  },
+  // command "agent:memory:dream_all_plan"
+  DreamAllPlanCommand(client: RpcClient, data: CommandDreamAllPlanData, opts?: RpcOpts): Promise<DreamAllPlan> {
+    return client.rpcCall("agent:memory:dream_all_plan", data, opts);
+  },
+  // command "agent:memory:dream_all_stop"
+  DreamAllStopCommand(client: RpcClient, data: CommandDreamAllStopData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all_stop", data, opts);
   },
   // command "agent:memory:dream_now"
   DreamNowCommand(client: RpcClient, data: CommandDreamNowData, opts?: RpcOpts): Promise<DreamNowResult> {
@@ -3641,6 +3744,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<HistoryAgentSessions> {
     return client.rpcCall("history.agent_sessions", data, opts);
+  },
+  // command "history.entry_location"
+  HistoryEntryLocationCommand(
+    client: RpcClient,
+    data: HistoryEntryLocationReq,
+    opts?: RpcOpts
+  ): Promise<HistoryEntryLocation> {
+    return client.rpcCall("history.entry_location", data, opts);
   },
   // command "audit.query"
   AuditQueryCommand(client: RpcClient, data: AuditQueryReq, opts?: RpcOpts): Promise<AuditQueryResult> {

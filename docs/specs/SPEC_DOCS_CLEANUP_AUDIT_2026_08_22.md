@@ -4,7 +4,7 @@
 **Type:** Analysis + proposal (no files moved yet — this is the plan, not the execution)
 **Status:** proposed — nothing has shipped; see §5 for a phased execution plan
 **Scope:** [`docs/specs/`](.), top-level `specs/`, [`docs/retro/`](../retro), [`docs/status/`](../status),
-[`docs/analysis/`](../analysis), [`docs/reports/`](../reports), `CLAUDE.md`'s own claims about these
+`docs/analysis/`, [`docs/reports/`](../reports), `CLAUDE.md`'s own claims about these
 directories. No code changes anywhere — this is documentation hygiene only.
 
 ## Why this exists
@@ -31,7 +31,7 @@ worth.
 | top-level `specs/` (top level) | **102** |
 | top-level `specs/archive/` | **33** — missed in the first pass of this audit, caught by review; see §2.3 |
 | [`docs/retro/`](../retro) | 158 |
-| [`docs/analysis/`](../analysis) | 132 |
+| `docs/analysis/` | 132 |
 | [`docs/reports/`](../reports) | 40 |
 | [`docs/status/`](../status) | 13 |
 | [`.changesets/`](../../.changesets) (pending) | 18 |
@@ -178,7 +178,7 @@ unlike the 686/103-file spec directories.
 
 - [`.changesets/`](../../.changesets): 18 pending, all timestamped the same day — a normal,
   healthy backlog awaiting the next `task release`, not a cleanup target.
-- [`docs/retro/`](../retro) (158) and [`docs/analysis/`](../analysis) (132): these are explicitly
+- [`docs/retro/`](../retro) (158) and `docs/analysis/` (132): these are explicitly
   historical-record documents by design (retros/investigations), not living
   specs with a Status field expected to track current reality. Volume alone
   isn't a problem here — flagged as out of scope for status-correction work,
@@ -259,7 +259,7 @@ spec directories.
 > explicit note saying what was and was not checked.
 
 ### 5.4 Phase 4 (optional, lower priority) — one check on docs/analysis
-Spot-check whether any [`docs/analysis/`](../analysis) findings docs describe a bug that
+Spot-check whether any `docs/analysis/` findings docs describe a bug that
 has since been fixed without a resolution note (mirroring §5.3's method) —
 only worth doing if Phase 3 turns up a pattern suggesting this family has the
 same problem; not committing to it here without evidence.
@@ -267,7 +267,7 @@ same problem; not committing to it here without evidence.
 > **✅ TRIGGER MET, SPOT-CHECK EXECUTED 2026-08-29.** Phase 3's finding that
 > "RESOLVED" was under-propagated across *linked* docs is exactly the
 > evidence this phase was gated on, so it was run — as the spot-check this
-> section specifies, **not** a sweep. [`docs/analysis/`](../analysis) holds **132 files**;
+> section specifies, **not** a sweep. `docs/analysis/` holds **132 files**;
 > a full pass belongs with §5.5's deferred effort, not here.
 >
 > **Sample: 8 files**, chosen for relevance rather than at random — the
@@ -288,7 +288,7 @@ same problem; not committing to it here without evidence.
 >
 > **What this says about §5.5.** A 50% hit rate on a small relevance-weighted
 > sample is not a clean estimate for all 132 files, and shouldn't be quoted
-> as one. But it does confirm [`docs/analysis/`](../analysis) has the same disease as
+> as one. But it does confirm `docs/analysis/` has the same disease as
 > [`docs/specs/`](.), and adds a failure mode the §2.1 sampling never looked for:
 > **the doc that owns a bug and the doc that records its fix can both be
 > correct while nothing links them.** Any batch process for §5.5 needs to

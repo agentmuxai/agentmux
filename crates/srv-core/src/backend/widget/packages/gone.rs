@@ -2,11 +2,37 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! An approval whose package is gone from the widgets folder (deleted by hand, not uninstalled). It stays, so a folder that is
-//! only missing for a while loses nothing; an install that puts a package at its id asks here whose it is.
+//! only missing for a while loses nothing; an install that puts a package at its id asks here whose it is. Data a removed
+//! pack left for its maker is noted apart, and judged when something at that id is approved.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use super::{package_hash, read_package, sig, WidgetPackages};
+use crate::backend::pack::store::{Kept, KeptData, KEPT_FILE, REMOVAL};
 
 impl WidgetPackages {
+    fn kept_path(&self) -> PathBuf {
+        self.approvals_path.with_file_name(KEPT_FILE)
+    }
+
+    /// What a removed pack left saved under `id`, if it did.
+    pub fn kept_data(&self, id: &str) -> Option<KeptData> {
+        let mut kept: BTreeMap<String, Kept> = crate::backend::json_keep::read_entries(&self.kept_path());
+        kept.remove(id).filter(|_| id != REMOVAL).map(|k| KeptData { maker: k.signer, delete: k.delete })
+    }
+
+    /// Nothing is kept for `id` any more.
+    pub fn forget_kept(&self, id: &str) -> Result<(), String> {
+        let path = self.kept_path();
+        if !crate::backend::json_keep::has_record(&path, id) {
+            return Ok(());
+        }
+        let mut kept: BTreeMap<String, Kept> = crate::backend::json_keep::read_entries(&path);
+        kept.remove(id);
+        crate::backend::json_keep::write_entries_removing(&path, &kept, &[id])
+    }
+
     /// The approved ids with no folder in the widgets folder and no `widgets.json` entry standing for one. Read before an
     /// install, so the install can tell an arrival at such an id from an update.
     pub fn gone(&self) -> Vec<String> {

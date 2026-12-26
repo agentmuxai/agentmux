@@ -211,7 +211,7 @@ impl BrowserPaneManager {
                 // Existing Live entry — re-navigate the existing browser.
                 //
                 // DIAGNOSTIC (redock black-page triage —
-                // ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md §2):
+                // ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15 §2):
                 // if a redock's create lands here while the old pane is still
                 // Live (the close IPC hasn't flipped it to Closing yet), we
                 // only re-navigate the EXISTING browser — which is still
@@ -286,7 +286,7 @@ impl BrowserPaneManager {
                 // retries on next tick" never existed — browser-view.tsx::createPane
                 // errored out — which is why redocked panes intermittently
                 // never loaded.) See
-                // docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.md.
+                // ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.
                 tracing::info!(
                     block_id,
                     requested_window = %window_label,

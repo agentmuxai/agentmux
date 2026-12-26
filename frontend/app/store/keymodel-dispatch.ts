@@ -4,6 +4,7 @@
 import { keyPlatform, setKeyContextProvider } from "@/app/keybindings";
 import {
     lastResolvedCommand,
+    guardRefusal,
     listShortcuts,
     noteResolved,
     paneRefusal,
@@ -411,7 +412,7 @@ export function installShortcutApi() {
                 return open ? OPERATOR_PROMPT_OPEN : undefined;
             };
             const held = heldBack();
-            return held ? { ran: false, reason: held } : runCommand(command, target || undefined, { ...deps(), heldBack });
+            return held ? { ran: false, reason: held } : runCommand(command, target || undefined, { ...deps(), heldBack: () => heldBack() ?? guardRefusal(command) });
         },
         // PressKeys: what to send, after focusing `target`. The host then
         // sends the events and reads `last()`.
@@ -431,6 +432,8 @@ export function installShortcutApi() {
             // The pane's own guard (the terminal's paste guard) sees the key too.
             const refused = "commands" in plan ? await paneRefusal(target ?? focusedBlockId(), plan.commands) : undefined;
             if (refused) return { reason: refused };
+            const guarded = "commands" in plan ? plan.commands.map(guardRefusal).find(Boolean) : undefined;
+            if (guarded) return { reason: guarded };
             // Asked again after the waits above: a prompt can have opened during them, and the keys are sent next.
             return heldBack() ? { reason: OPERATOR_PROMPT_OPEN } : plan;
         },

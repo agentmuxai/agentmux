@@ -473,7 +473,7 @@ impl Store {
     /// can't alter an existing table — so on real user databases the
     /// DDL-level cascade silently doesn't exist and dangling links
     /// survive the account row (auth-lifecycle gap §2.4,
-    /// `docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md`).
+    /// `ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14`).
     /// `db_identity_bindings` (named by the report) was retired in Phase
     /// 4c and no longer exists; links are the sole junction on accounts.
     pub fn identity_delete(&self, id: &str) -> Result<IdentityDeleteOutcome, StoreError> {
@@ -502,6 +502,7 @@ impl Store {
             params![id],
         )?;
         let rows = tx.execute("DELETE FROM db_accounts WHERE id = ?1", params![id])?;
+        crate::backend::model_gateway::token::account_removed(id);
         // A sealed harness sign-in and any materialized journal row belong to the account. A store that
         // does not hold those tables (a non-identity store) has none to delete.
         let _ = tx.execute("DELETE FROM db_sealed_signins WHERE account_id = ?1", params![id]);
@@ -567,6 +568,7 @@ impl Store {
              ON CONFLICT(agent_id, provider) DO UPDATE SET account_id = excluded.account_id",
             params![agent_id, account_id, provider],
         )?;
+        note_link_change(agent_id, provider);
         Ok(())
     }
 
@@ -582,6 +584,7 @@ impl Store {
             "DELETE FROM db_agent_identity_links WHERE agent_id = ?1 AND provider = ?2",
             params![agent_id, provider],
         )?;
+        note_link_change(agent_id, provider);
         Ok(rows > 0)
     }
 
@@ -634,6 +637,14 @@ impl Store {
 
 }
 
+/// A key account's link is what a gateway token spends: tell the token registry when one changes.
+fn note_link_change(agent_id: &str, provider: &str) {
+    let key_route = crate::backend::model_gateway::catalog::KEY_ROUTE_ID;
+    if provider.eq_ignore_ascii_case(key_route) {
+        crate::backend::model_gateway::token::link_changed(agent_id, key_route);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rusqlite::params;
@@ -654,7 +665,7 @@ mod tests {
     /// including inside "OAuth" itself).
     #[test]
     fn secret_ref_deserializes_real_stored_oauth_config_dir_json() {
-        let json = r#"{"backend":"oauth_config_dir","dir":"C:\\Users\\area54\\.agentmux\\shared\\identities\\bfa59d03-7a99-420e-b912-716bba1c462d\\claude"}"#;
+        let json = r#"{"backend":"oauth_config_dir","dir":"C:\\Users\\atrium\\.agentmux\\shared\\identities\\bfa59d03-7a99-420e-b912-716bba1c462d\\claude"}"#;
         let parsed: SecretRef = serde_json::from_str(json).expect("must deserialize real stored wire format");
         match parsed {
             SecretRef::OAuthConfigDir { dir } => {
@@ -672,7 +683,7 @@ mod tests {
     /// `identity_list()` aborts entirely on the first unparseable row.
     #[test]
     fn secret_ref_deserializes_legacy_derive_produced_tag_json() {
-        let json = r#"{"backend":"o_auth_config_dir","dir":"C:\\Users\\area54\\.agentmux\\shared\\identities\\269c028b-3894-4231-b884-fa5d0ecfabdf\\claude"}"#;
+        let json = r#"{"backend":"o_auth_config_dir","dir":"C:\\Users\\atrium\\.agentmux\\shared\\identities\\269c028b-3894-4231-b884-fa5d0ecfabdf\\claude"}"#;
         let parsed: SecretRef = serde_json::from_str(json).expect("must deserialize legacy derive-produced wire format");
         match parsed {
             SecretRef::OAuthConfigDir { dir } => {
@@ -766,7 +777,7 @@ mod tests {
     /// existing table, so the DDL-level cascade only exists on fresh
     /// databases. `identity_delete` must therefore cascade EXPLICITLY
     /// rather than lean on the FK (the account-delete auth-lifecycle gap,
-    /// docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md §2.4).
+    /// ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14 §2.4).
     fn strip_links_fk(store: &Store) {
         let conn = store.conn.lock().unwrap();
         conn.execute_batch(

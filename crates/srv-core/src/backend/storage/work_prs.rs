@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::store::Store;
 use super::work_board::BoardTask;
+use super::work_card_prs::{github_repo, parse_pr_ref};
 use super::StoreError;
 
 /// The tables are created and migrated by [`super::work_schema`] (versioned, ordered steps).
@@ -41,6 +42,32 @@ pub struct WorkPr {
 
 fn row_to_pr(r: &rusqlite::Row) -> rusqlite::Result<WorkPr> {
     Ok(WorkPr { merged_at: r.get("merged_at")?, released_in: r.get("released_in")?, released_at: r.get("released_at")? })
+}
+
+/// Where a task's pull request puts it while it is worked on: Merged once the one its link names merged, Review
+/// while it waits. `None` when it has none, and when the merged one belongs to another repository than the task's:
+/// that is something the work needed, and the task's own work is still to do. A card that names no repository takes
+/// any pull request as its own. The board's `columnOf` does the same.
+pub fn pr_stage(t: &BoardTask) -> Option<&'static str> {
+    if t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some()) {
+        return (!linked_elsewhere(&t.card.repo, &t.card.pr_url)).then_some("merged");
+    }
+    (!t.card.pr_url.is_empty()).then_some("review")
+}
+
+/// Whether a card's pull request link names another repository than the task's. A card that names no repository
+/// takes any pull request as its own.
+pub fn linked_elsewhere(card_repo: &str, pr_url: &str) -> bool {
+    match (github_repo(card_repo), parse_pr_ref(pr_url, card_repo)) {
+        (Some(own), Some((repo, _))) => own != repo,
+        _ => false,
+    }
+}
+
+/// Whether a card's link gives way to a pull request of `repo`: it names another repository than the task's, and
+/// `repo` is the task's own.
+pub fn gives_way(card_repo: &str, pr_url: &str, repo: &str) -> bool {
+    linked_elsewhere(card_repo, pr_url) && github_repo(card_repo).is_some_and(|own| own.eq_ignore_ascii_case(repo))
 }
 
 /// Fill each task's `card.pr` and `card.doc`.

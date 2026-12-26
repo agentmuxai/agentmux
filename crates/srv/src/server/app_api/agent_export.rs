@@ -188,7 +188,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         "signed": signed,
         "key_shapes_withheld": scrub_shape,
         "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, skills and picked instruction sets, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
 }
 
@@ -614,7 +614,7 @@ mod tests {
     #[test]
     fn a_move_carries_memory_and_history_as_they_are_and_a_saved_file_withholds_key_shapes() {
         let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None, kept_by_move: false };
-        assert!(!ExportRequest::for_move("a", "narko").scrubs(), "a move runs no key-shape pass");
+        assert!(!ExportRequest::for_move("a", "niche").scrubs(), "a move runs no key-shape pass");
         assert!(!ask(None, true).scrubs(), "a move by file runs none either");
         assert!(ask(None, false).scrubs(), "an ordinary export keeps its default");
         assert!(ask(Some(true), true).scrubs(), "a request that asks for it gets it");

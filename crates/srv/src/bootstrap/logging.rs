@@ -10,7 +10,7 @@
 /// from a dependency that logs through the `log` crate was dropped, at every level:
 /// `mdns-sd` included, whose `error!("bind a socket to {}: {}. Skipped.")` is exactly
 /// what was missing when an instance could hear its peers and not be heard
-/// (Area54, 2026-10-02), and which cost several cloud round trips to find by hand.
+/// (Atrium, 2026-10-02), and which cost several cloud round trips to find by hand.
 ///
 /// The cap is `Info`: the `log` macros skip anything above it before formatting, so
 /// the chatty `debug!`/`trace!` records of `mdns-sd`, `hyper` and friends cost
@@ -50,7 +50,7 @@ pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
             // The same root as the data (`AGENTMUX_HOME_OVERRIDE` first), so a
             // run under a home override doesn't log into the real home.
             agentmux_common::data_paths::agentmux_root()
-                .unwrap_or_else(|_| dirs::home_dir().unwrap_or_default().join(".agentmux"))
+                .unwrap_or_else(|_| agentmux_common::home::dir().unwrap_or_default().join(".agentmux"))
                 .join("logs")
         });
     let _ = std::fs::create_dir_all(&log_dir);
@@ -217,11 +217,11 @@ mod tests {
         let out = Capture::default();
         let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::INFO).finish();
         tracing::subscriber::with_default(subscriber, || {
-            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 192.168.1.26: socket bind to 0.0.0.0:5353 failed. Skipped.");
+            log::error!(target: "mdns_sd::service_daemon", "bind a socket to 198.51.100.23: socket bind to 0.0.0.0:5353 failed. Skipped.");
             log::debug!(target: "mdns_sd::service_daemon", "send outgoing query: 1 questions");
         });
         let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        assert!(text.contains("bind a socket to 192.168.1.26"), "the error must be logged: {text:?}");
+        assert!(text.contains("bind a socket to 198.51.100.23"), "the error must be logged: {text:?}");
         assert!(text.contains("mdns_sd"), "and attributed to its crate: {text:?}");
         assert!(!text.contains("send outgoing query"), "debug stays out (the bridge caps at info): {text:?}");
     }

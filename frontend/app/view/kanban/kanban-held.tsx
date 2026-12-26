@@ -3,21 +3,21 @@
 //
 // Which Kanban task each agent pane holds, for other views (the Swarm's rows) to show and link to
 // (SPEC_WARDEN_KANBAN_2026_10_20.md §6.14), and how many tasks need the operator, for the widget-bar
-// Kanban button's badge (§6.13). One shared copy of the board, fetched while any chip or badge is
-// mounted: the window's one follower of the queue (`kanban-follow.ts`) reads it on `workqueue:changed` and every
-// 30 s (an agent of another AgentMux on this computer moves tasks without an event reaching this one).
+// Kanban button's badge (§6.13). The chips follow the shared board while mounted; the badge and status bar ask srv
+// only for `counts_only`, so a window with no Kanban open no longer fetches every task to show a number.
 
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 
+import { sayIfNotOpened } from "@/app/element/link-failed";
 import { Button } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { openKanbanTask } from "@/app/util/open-kanban-task";
 
 import { viewOfBoard } from "./kanban-boards";
-import { needsCountOf } from "./kanban-columns";
+import { needsCountFromCounts, followCounts } from "./kanban-counts";
 import { followBoard } from "./kanban-follow";
-import type { KanbanBoard, KanbanTask } from "./kanban-types";
+import type { KanbanBoard, KanbanNeedsCounts } from "./kanban-types";
 
 import "./kanban-held.scss";
 
@@ -58,18 +58,19 @@ export function heldByBlock(board: KanbanBoard): Map<string, HeldTask> {
 }
 
 const [held, setHeld] = createSignal<Map<string, HeldTask>>(new Map());
-const [boardTasks, setBoardTasks] = createSignal<KanbanTask[]>([]);
+const [needsCounts, setNeedsCounts] = createSignal<KanbanNeedsCounts | null>(null);
 let users = 0;
 let unfollow: (() => void) | null = null;
+let needsUsers = 0;
+let unfollowNeeds: (() => void) | null = null;
 
 function start(): void {
     unfollow = followBoard({
-        // The default board's tasks, as the answer for one board used to be: the chips and the badge are about it.
+        // The default board's tasks, as the answer for one board used to be: the chips are about it.
         // A failed read (an older srv, or none yet) leaves the chips as they were.
         onBoard: (everything) => {
             const board = viewOfBoard(everything, null) ?? everything;
             setHeld(heldByBlock(board));
-            setBoardTasks(board.tasks);
         },
         pollMs: POLL_MS,
     });
@@ -94,15 +95,35 @@ function useHeldTask(blockId: () => string): Accessor<HeldTask | null> {
     return () => held().get(blockId()) ?? null;
 }
 
+function startNeeds(): void {
+    unfollowNeeds = followCounts({
+        onCounts: (counts) => setNeedsCounts(counts),
+        pollMs: POLL_MS,
+    });
+}
+
+function stopNeeds(): void {
+    unfollowNeeds?.();
+    unfollowNeeds = null;
+}
+
+/** The Needs-you count only: no board fetch or full follower while a badge or the status bar is mounted. */
+function followNeeds(): void {
+    if (needsUsers++ === 0) startNeeds();
+    onCleanup(() => {
+        if (--needsUsers === 0) stopNeeds();
+    });
+}
+
 /** How many tasks need the operator (the same count as the Kanban pane's title), kept current while the
  *  caller is mounted. An account episode counts once per account, however many agents it holds
  *  (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §6.2); its `agent_ids` and `block_ids` say which holders it
  *  covers, so the Needs-you reason for a stuck task (#1847) skips those holders instead of counting them
  *  again. */
 export function useKanbanNeeds(): Accessor<number> {
-    follow();
+    followNeeds();
     const episodes = useAccountEpisodes();
-    return () => needsCountOf(boardTasks(), episodes()) + episodes().length;
+    return () => needsCountFromCounts(needsCounts(), episodes());
 }
 
 /** "#12 Write the spec" under an agent in the Swarm; opens the task on the Kanban. */
@@ -124,7 +145,7 @@ export function HeldTaskChip(props: { blockId: string }): JSX.Element {
                     onClick={(e) => {
                         e.stopPropagation();
                         // The held tasks are the default board's (the list names no board), so its number names it.
-                        void openKanbanTask({ number: t().num });
+                        sayIfNotOpened(`agentmux://task/${t().num}`, openKanbanTask({ number: t().num }));
                     }}
                 >
                     <span class="kanban-held-chip__text">

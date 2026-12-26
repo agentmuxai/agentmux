@@ -482,14 +482,43 @@ describe("WSControl connecting with a ticket", () => {
 });
 
 describe("a message too large to send", () => {
+    function open(got: unknown[]) {
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", (e) => void got.push(e));
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        return ws;
+    }
+    const call = (command: string, bytes: number) => cmd({ wscommand: "rpc", message: { command, reqid: "r1", data: "x".repeat(bytes) } });
+
+    // The Editor opens files up to 10 MB (srv's MAX_EDITOR_FILE_BYTES), and a save carries the whole file.
+    it("sends a save of the largest file the Editor opens", async () => {
+        const got: unknown[] = [];
+        const ws = open(got);
+        const sent = lastSocket.sent.length;
+        ws.pushMessage(call("writeeditorfile", 10_000_000));
+        await Promise.resolve();
+        expect(got).toEqual([]);
+        expect(lastSocket.sent).toHaveLength(sent + 1);
+    });
+
+    // Under the 16 MB frame srv takes: a save over that would end the connection instead of being refused.
+    it("refuses a save that is over the frame srv takes", async () => {
+        const got: unknown[] = [];
+        const ws = open(got);
+        const sent = lastSocket.sent.length;
+        ws.pushMessage(call("writeeditorfile", 16 * 1024 * 1024));
+        await Promise.resolve();
+        expect(lastSocket.sent).toHaveLength(sent);
+        expect(got).toEqual([{ eventtype: "rpc", data: { resid: "r1", error: MessageTooLargeError } }]);
+    });
+
     it("ends its call with an error at once, and sends nothing", async () => {
         const got: unknown[] = [];
         const ws = new WSControl("ws://127.0.0.1:1", "tab", (e) => void got.push(e));
         ws.connectNow("test");
         lastSocket.onopen(new Event("open"));
         const sent = lastSocket.sent.length;
-        const message = { command: "writeeditorfile", reqid: "r1", data: "x".repeat(6 * 1024 * 1024) };
-        ws.pushMessage(cmd({ wscommand: "rpc", message }));
+        ws.pushMessage(call("setmeta", 6 * 1024 * 1024));
         expect(got).toEqual([]);
         await Promise.resolve();
         expect(lastSocket.sent).toHaveLength(sent);

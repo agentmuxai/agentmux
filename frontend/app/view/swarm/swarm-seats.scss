@@ -45,6 +45,12 @@
     text-overflow: ellipsis;
 }
 
+// The steward's second tag keeps its words: when the row is too narrow for both, it wraps below the slot and is
+// clipped away, and the role's tag stays.
+.swarm-seat-slot .seat-duty-tag {
+    margin-left: var(--space-1);
+}
+
 // Select all / none on the left, Group by on the right; they wrap under each other when narrow.
 .swarm-list-tools {
     display: flex;

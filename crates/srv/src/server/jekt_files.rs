@@ -574,7 +574,7 @@ async fn read_request_with_head<R: tokio::io::AsyncRead + Unpin>(reader: &mut R)
     Ok((req, head))
 }
 
-async fn receive<R: tokio::io::AsyncRead + Unpin>(
+pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
     state: &super::AppState,
     auth_via: super::ReactiveAuthVia,
     caller_uid: &str,
@@ -591,6 +591,7 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     verify_reagent_signature(&mut req, agentmux_common::time::now_secs());
     verify_lan_signature(state, &mut req).await;
     if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
+    moved_sender::settle(state, auth_via, &mut req);
     verify_cross_channel_signature(state, &mut req);
     let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
     req.route_unsigned_target();

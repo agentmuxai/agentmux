@@ -12,6 +12,8 @@ use crate::backend::attachments;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let svc = attachments::init(state.broker.clone(), state.config_watcher.clone());
+    let drafts = state.mstore.clone();
+    svc.keep_draft_files(move || drafts.input_draft_file_ids().ok());
 
     let ingest_svc = svc.clone();
     engine.register_typed(
@@ -43,6 +45,22 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let svc = cancel_svc.clone();
             async move {
                 svc.cancel(&req.batch_id);
+                Ok(serde_json::Value::Null)
+            }
+        },
+    );
+
+    let save_svc = svc.clone();
+    engine.register_typed(
+        COMMAND_ATTACHMENTS_SAVE_AS,
+        move |req: CommandAttachmentsSaveAsData, _ctx| {
+            let svc = save_svc.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    attachments::save_as::save_as(svc.store(), &req.id, &req.path)
+                })
+                .await
+                .map_err(|e| format!("attachments.save-as: {e}"))??;
                 Ok(serde_json::Value::Null)
             }
         },

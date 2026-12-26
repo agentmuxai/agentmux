@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The fixed port range srv's listeners live in, so a firewall rule can name
-//! them (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` §4.1).
+//! them (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` §4.1).
 //!
 //! srv used to let the OS choose its web and ws ports on every start. A
 //! firewall rule that must survive updates, new portable builds and reinstalls

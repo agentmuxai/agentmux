@@ -199,13 +199,29 @@ pub fn unwrap(sealed: &str, wan_public: &[u8; 32], wan_seed: &[u8; 32], sha256: 
     if key_fp != jekt_sign::wan_key_fingerprint(wan_public) {
         return Err(UnwrapError::OtherKey);
     }
+    open_body(body, seal_secret(wan_seed).ok_or(UnwrapError::Failed)?, sha256, blob_id)
+}
+
+/// [`unwrap`] for a holder of a box secret alone, with no signing key: what was sealed to it names its box key's own
+/// fingerprint.
+pub fn unwrap_with_box_secret(sealed: &str, secret: [u8; 32], sha256: &str, blob_id: &str) -> Result<[u8; 32], UnwrapError> {
+    let (key_fp, body) = sealed
+        .strip_prefix(SEALED_KEY_PREFIX)
+        .and_then(|rest| rest.split_once('.'))
+        .ok_or(UnwrapError::Failed)?;
+    if key_fp != jekt_sign::wan_key_fingerprint(&MontgomeryPoint::mul_base_clamped(secret).to_bytes()) {
+        return Err(UnwrapError::OtherKey);
+    }
+    open_body(body, secret, sha256, blob_id)
+}
+
+fn open_body(body: &str, secret: [u8; 32], sha256: &str, blob_id: &str) -> Result<[u8; 32], UnwrapError> {
     let body = URL.decode(body).map_err(|_| UnwrapError::Failed)?;
     if body.len() != SEALED_LEN {
         return Err(UnwrapError::Failed);
     }
     let (ephemeral, wrapped) = body.split_at(32);
     let ephemeral: [u8; 32] = ephemeral.try_into().map_err(|_| UnwrapError::Failed)?;
-    let secret = seal_secret(wan_seed).ok_or(UnwrapError::Failed)?;
     let own = MontgomeryPoint::mul_base_clamped(secret).to_bytes();
     let shared = agree(secret, &ephemeral).ok_or(UnwrapError::Failed)?;
     let mut buf = wrapped.to_vec();
@@ -230,7 +246,7 @@ mod tests {
     /// The directory record an install with instance seed `instance` would
     /// publish for `agent_id`'s key.
     fn record(instance: u8, agent_id: &str, wan_public: &[u8; 32]) -> WanKeyRecord {
-        WanKeyRecord::certify(&[instance; 32], agent_id, "stable", wan_public, "starpower", 1_792_000_000).unwrap()
+        WanKeyRecord::certify(&[instance; 32], agent_id, "stable", wan_public, "stockroom", 1_792_000_000).unwrap()
     }
 
     fn recipient(seed: u8) -> (Recipient, [u8; 32], [u8; 32]) {

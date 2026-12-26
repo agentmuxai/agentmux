@@ -11,6 +11,7 @@ import { keyLabel } from "@/app/keybindings";
 import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import type { SwarmAgents } from "./swarm-agent-list";
 import { gapSummary, localFleetTargets, partitionTargets, remoteFleetTargets } from "./swarm-fleet-targets";
 import type { SwarmViewModel } from "./swarm-model";
@@ -62,6 +63,8 @@ export function followBroadcastProgress(id: string, set: (p: BroadcastProgress |
 interface BroadcastState {
     draft: Accessor<string>;
     setDraft: Setter<string>;
+    /** Lets the window recycle again: the pane is closing. */
+    end: () => void;
 }
 
 const states = new WeakMap<object, BroadcastState>();
@@ -71,10 +74,18 @@ function broadcastStateOf(model: object): BroadcastState {
     let state = states.get(model);
     if (!state) {
         const [draft, setDraft] = createSignal("");
-        state = { draft, setDraft };
+        // A window reload would lose what is typed, whether or not the box is on screen.
+        const end = registerRecycleBlocker(() => (draft().trim() ? "a broadcast is typed but not sent" : null));
+        state = { draft, setDraft, end };
         states.set(model, state);
     }
     return state;
+}
+
+/** The pane is closing: its draft goes with it. */
+export function endBroadcastDraft(model: object): void {
+    states.get(model)?.end();
+    states.delete(model);
 }
 
 /**
@@ -199,12 +210,19 @@ export function BroadcastDock(props: { model: SwarmViewModel; agents: Pick<Swarm
             stopProgress();
         }
         // Every delivery failed: the text stays, the result panel under the box says why per agent.
-        if (result.succeeded.length === 0 && (result.held ?? []).length === 0) {
+        const held = (result.held ?? []).length;
+        if (result.succeeded.length === 0 && held === 0) {
             if (state.draft() === "") state.setDraft(text);
             setNote({ kind: "failed", text: t("swarm.broadcast.failed", { who: agentsOf(count) }) });
             return;
         }
-        setNote({ kind: "sent", text: t("swarm.broadcast.sent", { who: agentsOf(result.succeeded.length) }) });
+        setNote({
+            kind: "sent",
+            text:
+                result.succeeded.length === 0
+                    ? t("swarm.broadcast.onlyKept", { who: agentsOf(held) })
+                    : t("swarm.broadcast.sent", { who: agentsOf(result.succeeded.length) }),
+        });
     };
 
     const placeholder = () =>

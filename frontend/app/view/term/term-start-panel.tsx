@@ -16,6 +16,7 @@ export function TermStartPanel(props: { problem: TermStartProblem | null; onRetr
                 <Notice
                     class="term-start-panel"
                     tone={problem().kind === "failed" ? "danger" : "accent"}
+                    label={problem().kind === "failed" ? t("termView.start.failedLabel") : undefined}
                     actions={
                         <Button tone="accent" onClick={() => props.onRetry()}>
                             {t("termView.start.retry")}

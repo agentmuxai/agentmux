@@ -467,7 +467,7 @@ fn stop_process_records_the_current_generation_even_with_no_live_kill_tx() {
 // A persistent controller has no PTY, but the agent pane's usePtyWidth hook
 // sends a termsize resize on every running turn. It must be accepted as a
 // no-op, not rejected — otherwise the pane logs a spurious "resize to N cols
-// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 #[test]
 fn termsize_resize_is_accepted_noop() {
     let c = controller();
@@ -3122,7 +3122,7 @@ async fn a_deferred_message_past_its_senders_expiry_is_dropped_not_written() {
     // The message goes with a held `[AgentMux]` note, as any delivery does.
     crate::backend::reactive::held_notes::hold(&c.block_id, "upgrade", "[AgentMux] AgentMux was upgraded");
     let (message, attached) = crate::backend::reactive::held_notes::attach(&c.block_id, "too late");
-    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false };
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
     let record_notes = attached.keyed_notes();
     let outcome = c
         .send_user_message_with_images_from(message, None, Vec::new(), record, Some(past), record_notes)

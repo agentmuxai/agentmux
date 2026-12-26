@@ -30,7 +30,7 @@ describe("ActivityRow stats", () => {
         vi.setSystemTime(START + 404_000);
         const { container } = row();
         expect(container.querySelector(".agent-activity-title")?.textContent).toBe("Restart my dev build with the new settings");
-        expect(container.querySelector(".agent-activity-stats .agent-activity-elapsed")?.textContent).toBe("6m 44s");
+        expect(container.querySelector(".agent-activity-stats .agent-activity-elapsed")?.textContent).toBe("6m44s");
         vi.useRealTimers();
     });
 

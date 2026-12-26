@@ -54,7 +54,7 @@ use std::sync::Arc;
     // ── pty_size_from_rt_opts ────────────────────────────────────────────
     // Seeds the initial PTY geometry from the resync `rtopts` payload so the
     // agent pane is born at the right width (no post-spawn resize race).
-    // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+    // See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 
     #[test]
     fn pty_size_defaults_when_rt_opts_absent() {
@@ -302,6 +302,38 @@ use std::sync::Arc;
         let status = ctrl.get_runtime_status();
         assert_eq!(status.shellprocstatus, STATUS_DONE);
         assert_eq!(status.shellprocexitcode, -1);
+    }
+
+    /// "running" goes out before the process exists, so a start that fails must publish that it ended, or the page
+    /// goes on showing a running shell and Enter has nothing to retry.
+    #[test]
+    fn a_failed_start_is_published_as_ended() {
+        let broker = Arc::new(mps::Broker::new());
+        let ctrl = ShellController::new(
+            "shell".to_string(),
+            "tab-1".to_string(),
+            "block-failed-start".to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            None,
+            String::new(),
+        );
+        assert!(ctrl.try_lock_run());
+
+        ctrl.end_failed_start();
+
+        let history =
+            broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, "block:block-failed-start", 1);
+        assert_eq!(
+            history.len(),
+            1,
+            "a failed start must publish a controllerstatus event"
+        );
+        let published: super::super::BlockControllerRuntimeStatus =
+            serde_json::from_value(history[0].data.clone().unwrap()).unwrap();
+        assert_eq!(published.shellprocstatus, STATUS_DONE);
+        assert_eq!(published.shellprocexitcode, -1);
     }
 
     #[test]

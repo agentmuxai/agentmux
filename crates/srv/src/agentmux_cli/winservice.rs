@@ -178,7 +178,7 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
     let (stop_paths, up_paths) = (paths.clone(), paths.clone());
     run(
         &name,
-        move || crate::cmd_run(&serve_paths, &serve_args),
+        move || crate::cmd_run(&serve_paths, &serve_args, "agentmux service install --port <port>"),
         // First the data preparation of a first start, when one runs: the service must not say it has stopped while its
         // copy goes on. Then `agentmux stop --force`: ask, wait, and end the server at once if it did not leave.
         move || {

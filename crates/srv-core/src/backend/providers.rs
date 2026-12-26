@@ -398,15 +398,15 @@ pub fn resolve_provider_alias(id: &str) -> &'static str {
 /// would read as missing until AgentMux restarts.
 pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
     match resolve_provider_alias(provider_id) {
-        "grok" => grok_install_paths(dirs::home_dir()),
+        "grok" => grok_install_paths(agentmux_common::home::dir()),
         "muse" => muse_install_paths(
             std::env::var_os("MUSE_INSTALL_DIR")
                 .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Programs").join("muse").into()))
                 .map(std::path::PathBuf::from),
-            dirs::home_dir(),
+            agentmux_common::home::dir(),
         ),
-        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
-        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
+        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), agentmux_common::home::dir()),
+        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), agentmux_common::home::dir()),
         _ => Vec::new(),
     }
 }

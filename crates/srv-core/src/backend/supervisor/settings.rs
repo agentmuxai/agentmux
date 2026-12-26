@@ -20,7 +20,13 @@ pub const KEY_STEADY_MINUTES: &str = "supervisor:steady:minutes";
 pub const KEY_DRIVE_CONTINUATIONS: &str = "supervisor:drive:continuations";
 pub const KEY_DRIVE_MINUTES: &str = "supervisor:drive:minutes";
 pub const KEY_NO_PROGRESS: &str = "supervisor:noprogress";
-/// `supervisor:cooldown`: seconds between a turn's end and its continuation.
+/// `supervisor:quiet`: minutes an agent has been quiet after a turn before it is judged (0 judges at the turn's end).
+pub const KEY_QUIET: &str = "supervisor:quiet";
+/// `supervisor:initiatives:quiet`: minutes an agent with an initiative is idle before it is looked at (0: no idle looks);
+/// `:busy`: minutes without a look after which a busy one's next turn end gets one (0: none).
+pub const KEY_INITIATIVE_QUIET: &str = "supervisor:initiatives:quiet";
+pub const KEY_INITIATIVE_BUSY: &str = "supervisor:initiatives:busy";
+/// `supervisor:cooldown`: the least seconds between a turn's end and its judgement, doubled after each continuation.
 pub const KEY_COOLDOWN: &str = "supervisor:cooldown";
 /// `supervisor:hourly`: continuations across all panes in a rolling hour.
 pub const KEY_HOURLY: &str = "supervisor:hourly";
@@ -33,6 +39,9 @@ pub const KEY_JUDGE: &str = "supervisor:judge";
 pub const KEY_JUDGE_ROUTE: &str = "supervisor:judge:route";
 pub const KEY_JUDGE_MODEL: &str = "supervisor:judge:model";
 pub const KEY_JUDGE_LOCAL: &str = "supervisor:judge:local";
+/// `supervisor:judge:othervendors`: the person has been told that Claude then reads the end of the conversation of an agent
+/// that is not on Anthropic, and allows it (`judge_rules`).
+pub const KEY_JUDGE_OTHERS: &str = "supervisor:judge:othervendors";
 /// `supervisor:autoworkers`: a worker or specialist that holds a Kanban task is supervised in Steady while it holds it.
 pub const KEY_AUTOWORKERS: &str = "supervisor:autoworkers";
 /// `supervisor:stuck:minutes`: a running turn with no output for this long is flagged (0 turns the monitor off); `:toolminutes`:
@@ -46,13 +55,14 @@ pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 22] = [
+pub const KEYS: [&str; 26] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
     KEY_DRIVE_CONTINUATIONS,
     KEY_DRIVE_MINUTES,
     KEY_NO_PROGRESS,
+    KEY_QUIET,
     KEY_COOLDOWN,
     KEY_HOURLY,
     KEY_DAILY,
@@ -61,7 +71,10 @@ pub const KEYS: [&str; 22] = [
     KEY_JUDGE_ROUTE,
     KEY_JUDGE_MODEL,
     KEY_JUDGE_LOCAL,
+    KEY_JUDGE_OTHERS,
     KEY_AUTOWORKERS,
+    KEY_INITIATIVE_QUIET,
+    KEY_INITIATIVE_BUSY,
     KEY_STUCK_MINUTES,
     KEY_STUCK_TOOL_MINUTES,
     KEY_STUCK_OVERLONG_MINUTES,
@@ -79,10 +92,13 @@ const DEFAULT_STEADY_MINUTES: u32 = 0;
 const DEFAULT_DRIVE_CONTINUATIONS: u32 = 15;
 const DEFAULT_DRIVE_MINUTES: u32 = 120;
 const DEFAULT_NO_PROGRESS: u32 = 2;
+const DEFAULT_QUIET: u32 = 10;
 const DEFAULT_COOLDOWN: u32 = 30;
+const DEFAULT_INITIATIVE_QUIET: u32 = 60;
+const DEFAULT_INITIATIVE_BUSY: u32 = 180;
 const DEFAULT_HOURLY: u32 = 60;
-const DEFAULT_DAILY: u32 = 400;
-const DEFAULT_DAILY_AGENT: u32 = 60;
+const DEFAULT_DAILY: u32 = 2000;
+const DEFAULT_DAILY_AGENT: u32 = 200;
 const DEFAULT_JUDGE: &str = "auto";
 const DEFAULT_NOTIFY: bool = true;
 const DEFAULT_AUTOWORKERS: bool = true;
@@ -117,7 +133,9 @@ pub struct SupervisorSettings {
     pub drive_continuations: u32,
     pub drive_minutes: u32,
     pub no_progress: u32,
-    /// Seconds a continuation waits after its turn ended (0 sends at once).
+    /// Minutes of quiet after a turn before it is judged (0: at the turn's end).
+    pub quiet_minutes: u32,
+    /// The least seconds between a turn's end and its judgement, doubled after each continuation (0: no wait of its own).
     pub cooldown_secs: u32,
     /// Judge calls and continuations across every pane in a rolling hour (0 is no cap).
     pub hourly: u32,
@@ -126,6 +144,9 @@ pub struct SupervisorSettings {
     pub daily_agent: u32,
     /// A worker or specialist holding a Kanban task is in Steady while it holds it (when nobody set its mode).
     pub autoworkers: bool,
+    /// Minutes idle before an agent with an initiative is looked at, and without a look before a busy one is (0: never).
+    pub initiative_quiet_minutes: u32,
+    pub initiative_busy_minutes: u32,
     /// Minutes of silence that flag a running turn (0: no monitor), the same with a tool still running, and the least a turn
     /// runs to be overlong.
     pub stuck_minutes: u32,
@@ -159,11 +180,14 @@ impl Default for SupervisorSettings {
             drive_continuations: DEFAULT_DRIVE_CONTINUATIONS,
             drive_minutes: DEFAULT_DRIVE_MINUTES,
             no_progress: DEFAULT_NO_PROGRESS,
+            quiet_minutes: DEFAULT_QUIET,
             cooldown_secs: DEFAULT_COOLDOWN,
             hourly: DEFAULT_HOURLY,
             daily: DEFAULT_DAILY,
             daily_agent: DEFAULT_DAILY_AGENT,
             autoworkers: DEFAULT_AUTOWORKERS,
+            initiative_quiet_minutes: DEFAULT_INITIATIVE_QUIET,
+            initiative_busy_minutes: DEFAULT_INITIATIVE_BUSY,
             stuck_minutes: DEFAULT_STUCK_MINUTES,
             stuck_tool_minutes: DEFAULT_STUCK_TOOL_MINUTES,
             stuck_overlong_minutes: DEFAULT_STUCK_OVERLONG_MINUTES,
@@ -212,11 +236,14 @@ impl SupervisorSettings {
             drive_continuations: number(config, KEY_DRIVE_CONTINUATIONS, DEFAULT_DRIVE_CONTINUATIONS, CONTINUATIONS_RANGE),
             drive_minutes: number(config, KEY_DRIVE_MINUTES, DEFAULT_DRIVE_MINUTES, MINUTES_RANGE),
             no_progress: number(config, KEY_NO_PROGRESS, DEFAULT_NO_PROGRESS, NO_PROGRESS_RANGE),
+            quiet_minutes: number(config, KEY_QUIET, DEFAULT_QUIET, MINUTES_RANGE),
             cooldown_secs: number(config, KEY_COOLDOWN, DEFAULT_COOLDOWN, COOLDOWN_RANGE),
             hourly: number(config, KEY_HOURLY, DEFAULT_HOURLY, HOURLY_RANGE),
             daily: number(config, KEY_DAILY, DEFAULT_DAILY, DAILY_RANGE),
             daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
             autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
+            initiative_quiet_minutes: number(config, KEY_INITIATIVE_QUIET, DEFAULT_INITIATIVE_QUIET, MINUTES_RANGE),
+            initiative_busy_minutes: number(config, KEY_INITIATIVE_BUSY, DEFAULT_INITIATIVE_BUSY, MINUTES_RANGE),
             stuck_minutes: number(config, KEY_STUCK_MINUTES, DEFAULT_STUCK_MINUTES, STUCK_RANGE),
             stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_LONG_RANGE),
             stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_LONG_RANGE),
@@ -299,6 +326,8 @@ pub struct JudgeSettings {
     pub model: String,
     /// The address of the model server the local runner asks; empty to use the one found on this computer.
     pub local: String,
+    /// Whether Claude may judge an agent that is not on Anthropic (`supervisor:judge:othervendors`).
+    pub others: bool,
 }
 
 impl JudgeSettings {
@@ -309,12 +338,34 @@ impl JudgeSettings {
             route: text(KEY_JUDGE_ROUTE),
             model: text(KEY_JUDGE_MODEL),
             local: text(KEY_JUDGE_LOCAL),
+            others: config.extra_bool(KEY_JUDGE_OTHERS).unwrap_or(false),
         }
     }
 
     pub fn current() -> Self {
+        #[cfg(test)]
+        if let Some(judge) = JUDGE_IN_TEST.with(|c| c.borrow().clone()) {
+            return judge;
+        }
         CONFIG.get().map(|c| Self::from_config(c)).unwrap_or_default()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static JUDGE_IN_TEST: std::cell::RefCell<Option<JudgeSettings>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Make [`JudgeSettings::current`] return `judge` for the calling test thread only.
+#[cfg(test)]
+pub fn set_judge_for_test(judge: JudgeSettings) {
+    JUDGE_IN_TEST.with(|c| *c.borrow_mut() = Some(judge));
+}
+
+/// The live app settings by key, for what reads more than the Supervisor's own (the privacy levels); none before the config
+/// is attached.
+pub fn live_extra() -> std::collections::HashMap<String, serde_json::Value> {
+    CONFIG.get().map(|c| c.get_settings().extra.clone()).unwrap_or_default()
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -134,6 +134,50 @@ describe("a terminal that doesn't start", () => {
         expect(resyncRpc.mock.calls[1][1]).toMatchObject({ forcerestart: true });
     });
 
+    /** The pane's model with its shell in `status`, and Enter pressed in its terminal. */
+    async function pressEnter(term: TermWrap, status: string) {
+        const model = Object.assign(Object.create(TermViewModel.prototype), {
+            blockId: "starting-block",
+            termRef: { current: term },
+            shellProcStatus: () => status,
+        }) as TermViewModel;
+        const event = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", cancelable: true });
+        const toShell = model.handleTerminalKeydown(event);
+        await vi.advanceTimersByTimeAsync(0);
+        return { toShell, prevented: event.defaultPrevented };
+    }
+
+    it("retries on Enter after a failed start, the Retry button being out of the keyboard's reach", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockRejectedValueOnce(new Error("connection is not available"));
+        await term.resyncController("init");
+        resyncRpc.mockResolvedValueOnce(undefined);
+
+        expect(await pressEnter(term, "init")).toEqual({ toShell: false, prevented: true });
+
+        expect(resyncRpc.mock.calls[1][1]).not.toHaveProperty("forcerestart");
+        expect(last()).toBeNull();
+    });
+
+    it("leaves Enter to a shell that is running, whatever the notice says", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockRejectedValueOnce(new Error("request timed out"));
+        await term.resyncController("page reconnected");
+
+        expect((await pressEnter(term, "running")).toShell).toBe(true);
+        expect(resyncRpc).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves Enter alone while a start is only slow to answer", async () => {
+        const term = aTerminal(report);
+        resyncRpc.mockReturnValueOnce(aRequest().reply);
+        void term.resyncController("init");
+        await vi.advanceTimersByTimeAsync(TERM_START_SLOW_MS);
+
+        expect((await pressEnter(term, "init")).toShell).toBe(true);
+        expect(resyncRpc).toHaveBeenCalledTimes(1);
+    });
+
     it("says it hasn't started when no answer comes in time, until one does", async () => {
         const term = aTerminal(report);
         const request = aRequest();

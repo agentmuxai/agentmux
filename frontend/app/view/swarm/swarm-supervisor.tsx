@@ -8,7 +8,7 @@
  */
 
 import clsx from "clsx";
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Button, openMenuAt, type UiTone } from "@/app/element/ui";
 import { settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -16,6 +16,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import {
     MODE_DESCRIPTIONS,
     MODE_LABELS,
+    readInitiativeSummary,
     readSupervisorState,
     supervisorChipDetail,
     supervisorEnabled,
@@ -26,7 +27,9 @@ import {
     SUPERVISOR_SETTINGS_LABEL,
 } from "@/app/store/supervisor";
 import { t } from "@/app/i18n/i18n";
+import { accountLabel, loadAccounts, subscribeAccountChanges } from "@/app/view/identity/identity-model";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
+import { looksPausedLine } from "./swarm-initiatives";
 import type { SupervisorDecision } from "@/types/rpc/SupervisorDecision";
 import type { SupervisorMode } from "@/types/rpc/SupervisorMode";
 import type { SupervisorState } from "@/types/rpc/SupervisorState";
@@ -43,7 +46,8 @@ type Meta = Record<string, unknown> | undefined;
 export function supervisorMenuItems(
     current: SupervisorMode | null,
     pick: (mode: SupervisorMode) => void,
-    enabled = true
+    enabled = true,
+    initiatives?: () => void
 ): ContextMenuItem[] {
     return [
         ...SUPERVISOR_MODES.map((mode) => ({
@@ -54,6 +58,7 @@ export function supervisorMenuItems(
             click: () => pick(mode),
         })),
         { type: "separator" as const },
+        ...(initiatives ? [{ label: t("swarm.initiatives.menu"), icon: "bullseye", click: initiatives }] : []),
         { label: SUPERVISOR_SETTINGS_LABEL, icon: "gear", click: () => void openSettingsAt("supervisor") },
     ];
 }
@@ -64,11 +69,15 @@ export function supervisorMenuHeader(enabled: boolean, forWhom = ""): string[] {
     return enabled ? [title] : [title, SUPERVISOR_OFF_REASON];
 }
 
+/** A time of day as the person's clock writes it. */
+const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 /**
  * The chip's tooltip: the mode, what it does, and the last decision. Switched off: that, first, and for an agent set to
- * Steady or Drive what it is set to, which applies again when the Supervisor is turned on.
+ * Steady or Drive what it is set to, which applies again when the Supervisor is turned on. `account` is what Connectors
+ * calls the account whose sign-in judged, or would read the conversation (`state.judge_account`).
  */
-export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState | null, enabled = true): string {
+export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState | null, enabled = true, account?: string): string {
     if (!enabled) {
         const lines = [t("swarm.supervisor.chipOff")];
         if (mode !== "off") lines.push(t("swarm.supervisor.chipOffMode", { mode: MODE_LABELS[mode] }));
@@ -77,6 +86,9 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
     }
     const lines = [t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode] }), MODE_DESCRIPTIONS[mode]];
     if (mode !== "off" && state?.reason) lines.push(state.reason);
+    if (mode !== "off" && state?.judge) lines.push(t("swarm.supervisor.judgedBy", { judge: state.judge }));
+    if (mode !== "off" && account) lines.push(t("swarm.supervisor.judgeAccount", { account }));
+    if (mode !== "off" && state?.look_at_ms) lines.push(t("swarm.supervisor.looksAgain", { time: clockTime(state.look_at_ms) }));
     lines.push(t("swarm.supervisor.clickToChange"));
     return lines.join("\n");
 }
@@ -90,11 +102,39 @@ export function SupervisorChip(props: {
     meta: Meta;
     live: boolean;
     onSet: (mode: SupervisorMode) => Promise<string | null>;
+    /** Opens the agent's initiatives in its card; with none the menu has no entry for them. */
+    onInitiatives?: () => void;
 }): JSX.Element {
     const mode = createMemo(() => supervisorModeInForce(props.meta));
     const state = createMemo(() => readSupervisorState(props.meta));
     const detail = createMemo(() => supervisorChipDetail(state(), mode(), props.live));
+    const aims = createMemo(() => readInitiativeSummary(props.meta));
+    // How many initiatives the agent keeps to; that one has slipped and the reminder is unanswered; or that reminders of one stopped.
+    const aimsWords = () => {
+        const a = aims();
+        if (!a) return "";
+        if (a.slipped) return t("swarm.initiatives.chipSlipped");
+        if (a.stopped) return t("swarm.initiatives.chipStopped");
+        if (a.active === 0) return t("swarm.initiatives.chipPaused");
+        if (a.paused) return t("swarm.initiatives.chipNoLooks");
+        return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
+    };
+    const aimsTitle = () => {
+        const a = aims();
+        if (!a || !on()) return "";
+        const paused = a.paused ? `\n${looksPausedLine(a.paused)}` : "";
+        const what = a.slipped || a.stopped ? `${t("swarm.initiatives.title")}: ${aimsWords()}` : aimsWords();
+        return `\n${what}${paused}`;
+    };
     const [error, setError] = createSignal<string | null>(null);
+    // The pane keeps the account's id alone; its name is read here, from the accounts the app holds.
+    const [accounts, setAccounts] = createSignal(loadAccounts());
+    onCleanup(subscribeAccountChanges(setAccounts));
+    const accountName = createMemo(() => {
+        const id = state()?.judge_account;
+        const account = id ? accounts().find((a) => a.id === id) : undefined;
+        return account ? accountLabel(account, accounts()) : undefined;
+    });
     // Off stays quiet; a mode shows in the accent; a pause or a stuck turn asks for attention.
     const asks = () => detail() === "paused" || detail() === "stuck";
     const tone = (): UiTone => (error() ? "danger" : !on() ? "quiet" : asks() ? "attention" : mode() === "off" ? "quiet" : "accent");
@@ -110,7 +150,8 @@ export function SupervisorChip(props: {
                     setError(null);
                     void props.onSet(next).then(setError);
                 },
-                on()
+                on(),
+                props.onInitiatives
             ),
             e,
             { header: supervisorMenuHeader(on()) }
@@ -129,9 +170,11 @@ export function SupervisorChip(props: {
                     !on() && "swarm-supervisor-chip--switched-off",
                     detail() === "paused" && "swarm-supervisor-chip--paused",
                     detail() === "stuck" && "swarm-supervisor-chip--stuck",
+                    detail() === "not judged" && "swarm-supervisor-chip--not-judged",
+                    (aims()?.slipped || aims()?.stopped) && on() && "swarm-supervisor-chip--slipped",
                     !!error() && "swarm-supervisor-chip--error"
                 )}
-                title={error() ?? supervisorChipTitle(mode(), state(), on())}
+                title={error() ?? supervisorChipTitle(mode(), state(), on(), accountName()) + aimsTitle()}
                 aria-label={on() ? t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode()] }) : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
                 onClick={open}
                 onContextMenu={open}
@@ -141,6 +184,13 @@ export function SupervisorChip(props: {
                 </Show>
                 <Show when={detail() && on()}>
                     <span class="swarm-supervisor-detail">{detail()}</span>
+                </Show>
+                <Show when={aims() && on()}>
+                    <span class="swarm-supervisor-aims">{aimsWords()}</span>
+                    {/* In a narrow pane the number stands beside the icon instead; the tooltip has the words. */}
+                    <Show when={aims()?.active}>
+                        <span class="swarm-supervisor-aims-count">{aims()?.active}</span>
+                    </Show>
                 </Show>
             </Button>
         </Show>

@@ -27,23 +27,23 @@
     "-"
   <span class="agent-working-row-left">
     <span class="agent-working-row-primary">
-      "Running the srv tests · 2m 30s"
+      "Running the srv tests · 2m30s"
   <span class="agent-working-row-operation">
     <div class="activity-animation-tip">
       <span aria-hidden="true" class="activity-animation" data-bucket="test">
     <span>
       "Testing 2m 30s"
   <div class="agent-working-row-right">
-    "2m 30s"
+    "2m30s"
 == +151500ms a subagent's call does not count (timers: 3)
 <span class="agent-working-row agent-working-row--loading">
   <span aria-hidden="true" class="agent-spinner-ascii">
     "-"
   <span class="agent-working-row-left">
     <span class="agent-working-row-primary">
-      "Running the srv tests · 3m 20s"
+      "Running the srv tests · 3m20s"
   <div class="agent-working-row-right">
-    "2m 31s"
+    "2m31s"
 == +152500ms needing you outranks it (timers: 3)
 <span class="agent-working-row agent-working-row--loading">
   <span aria-hidden="true" class="agent-spinner-ascii">
@@ -58,4 +58,4 @@
     <span>
       "Waiting"
   <div class="agent-working-row-right">
-    "2m 32s"
+    "2m32s"

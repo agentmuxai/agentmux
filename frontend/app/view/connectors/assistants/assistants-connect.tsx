@@ -188,9 +188,9 @@ export function ConnectCard(props: {
 }
 
 /** What to do for this vendor, by the way in it has today. */
-function stepsFor(vendor: AssistantVendor): string {
+function stepsFor(vendor: AssistantVendor, address: string): string {
     const way = connectWay(vendor);
-    if (way === "sign-in") return vendor.steps();
+    if (way === "sign-in") return vendor.steps(address);
     if (way === "token") return t("connectors.assistants.connect.tokenOnly", { name: vendor.name() });
     if (vendor.id === "other") return t("connectors.assistants.connect.unsupportedOther");
     return t("connectors.assistants.connect.unsupported", { name: vendor.name() });
@@ -219,7 +219,7 @@ function ConnectSteps(props: { vendor: AssistantVendor; url: string; onClose: ()
                     </Pill>
                 </Show>
             </div>
-            <p class="assistants-connect-steps">{stepsFor(props.vendor)}</p>
+            <p class="assistants-connect-steps">{stepsFor(props.vendor, props.url)}</p>
             <Show when={way() !== "none"}>
                 <Address url={props.url} />
                 <Notice>

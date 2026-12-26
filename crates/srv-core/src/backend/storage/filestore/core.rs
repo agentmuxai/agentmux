@@ -115,7 +115,7 @@ pub(super) fn slowest_phase(begin: std::time::Duration, body: std::time::Duratio
 /// SQLite (3.45.0), whose WAL-reset bug can corrupt a database several processes
 /// write. Such a build runs on without the global store, as it does when that
 /// store can't be opened (`bootstrap/stores.rs`).
-/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md section 6.
+/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 section 6.
 pub const GLOBAL_TRANSCRIPT_STORE_VERSION: i64 = 2;
 
 /// `user_version` of a GLOBAL transcript store that may hold compressed frames
@@ -196,6 +196,9 @@ pub struct FileStore {
     /// Callers waiting for `conn` now (`waiters`).
     waiting: std::sync::atomic::AtomicUsize,
 }
+
+/// How many times a write waits out `busy_timeout` for the write lock before it gives up.
+const BEGIN_ATTEMPTS: u32 = 3;
 
 impl FileStore {
     /// Open a FileStore backed by a file on disk.
@@ -396,6 +399,14 @@ impl FileStore {
         self.checkpointer.as_ref().and_then(|c| c.integrity())
     }
 
+    /// Have `tell` told of a problem that check finds, one already found among them. It may be told of the same one again,
+    /// and is called on the thread that checks, or on this one.
+    pub fn on_damage(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
+        if let Some(checkpointer) = &self.checkpointer {
+            checkpointer.on_damage(std::sync::Arc::new(tell));
+        }
+    }
+
     fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64, durable: bool) -> Result<Self, StoreError> {
         // The global transcript store is opened by every srv instance on the
         // machine, possibly at the same moment. busy_timeout comes first so
@@ -491,7 +502,19 @@ impl FileStore {
             let mut took = [std::time::Duration::ZERO; 3];
             let result = (|| {
                 let began = std::time::Instant::now();
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+                // `busy_timeout` polls, so another srv writing back to back can keep the lock from this one past it.
+                // Nothing has happened yet when the lock isn't had, so wait again rather than lose the write.
+                let mut attempt = 1;
+                let tx = loop {
+                    match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                        Err(rusqlite::Error::SqliteFailure(e, _))
+                            if e.code == rusqlite::ErrorCode::DatabaseBusy && attempt < BEGIN_ATTEMPTS =>
+                        {
+                            attempt += 1;
+                        }
+                        other => break other,
+                    }
+                };
                 took[0] = began.elapsed();
                 let tx = tx?;
                 let ran = std::time::Instant::now();
@@ -1125,32 +1148,45 @@ impl FileStore {
             .map_err(StoreError::Sqlite)
     }
 
+    /// The names of a zone's files that start with `prefix`: a range scan on the primary key.
+    #[track_caller]
+    pub fn names_with_prefix(&self, zone_id: &str, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let upper = format!("{prefix}\u{10FFFF}");
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT name FROM db_wave_file WHERE zoneid = ?1 AND name >= ?2 AND name < ?3",
+            )?;
+            let rows = stmt.query_map(params![zone_id, prefix, upper], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
     /// Zone IDs that start with `prefix`, in no particular order. A range scan
     /// on the primary key, so it costs the number of matches, not the size of
     /// the store (`get_all_zone_ids` walks every file row).
     #[track_caller]
     pub fn zone_ids_with_prefix(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        let conn = self.lock_conn();
-        let mut stmt = conn.prepare_cached(
-            "SELECT DISTINCT zoneid FROM db_wave_file \
-             WHERE zoneid >= ?1 AND zoneid < ?2",
-        )?;
         // U+10FFFF sorts after every character a zone name can contain.
         let upper = format!("{prefix}\u{10FFFF}");
-        let rows = stmt.query_map(params![prefix, upper], |row| row.get(0))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::Sqlite)
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT DISTINCT zoneid FROM db_wave_file \
+                 WHERE zoneid >= ?1 AND zoneid < ?2",
+            )?;
+            let rows = stmt.query_map(params![prefix, upper], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     /// Get all zone IDs that have files.
     #[allow(dead_code)]
     #[track_caller]
     pub fn get_all_zone_ids(&self) -> Result<Vec<String>, StoreError> {
-        let conn = self.lock_conn();
-        let mut stmt = conn.prepare("SELECT DISTINCT zoneid FROM db_wave_file")?;
-        let rows = stmt.query_map([], |row| row.get(0))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::Sqlite)
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare("SELECT DISTINCT zoneid FROM db_wave_file")?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     /// Flush dirty cache entries to the database and evict stale clean entries.

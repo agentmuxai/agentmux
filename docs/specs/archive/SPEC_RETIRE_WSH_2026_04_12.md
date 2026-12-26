@@ -1,6 +1,6 @@
 # Spec: Retire `agentmux-wsh`
 
-**Status:** SHIPPED
+**Status:** implemented — shipped
 **Date:** 2026-04-12
 **Author:** AgentA
 **Related:** `specs/SPEC_RETRO_FOLLOWUPS_2026_04_12.md` §4 (the earlier `deploy_wsh` no-op fix, now superseded by this spec)
@@ -83,7 +83,7 @@ grep -rn 'wsh (getmeta|setmeta|ai |notify|view |term |editor|launch|workspace|fi
 
 | Location | What it is | Verdict |
 |---|---|---|
-| `agentmux-wsh/tests/copytests/cases/test*.sh` | **53 shell test scripts**, all testing `wsh file copy` (1 subcommand out of 20+) | **Orphaned.** `docs/analysis/test-infrastructure-audit-2026-04-04.md:127` explicitly says: *"Not integrated into any standard test runner — must be run manually."* The tests have no CI wiring and almost certainly have never executed under AgentMux. |
+| `agentmux-wsh/tests/copytests/cases/test*.sh` | **53 shell test scripts**, all testing `wsh file copy` (1 subcommand out of 20+) | **Orphaned.** `test-infrastructure-audit-2026-04-04:127` explicitly says: *"Not integrated into any standard test runner — must be run manually."* The tests have no CI wiring and almost certainly have never executed under AgentMux. |
 | `README.md:107, 128` | Architecture diagram mentioning `agentmux-wsh` as a build target + `task build:backend` description | **Never as a user feature.** Just build-system bookkeeping. |
 | `BUILD.md:201` | *"wsh (agentmux-wsh/src/): Run `task build:wsh`, restart dev"* | Just says how to rebuild the crate. Teaches maintenance, not usage. |
 
@@ -208,7 +208,7 @@ constants `COMMAND_CONN_REINSTALL_WSH` / `COMMAND_CONN_UPDATE_WSH`
 have no handlers wired anywhere. The 53 tests in
 `agentmux-wsh/tests/copytests/` only exercise `wsh file copy` (1 out
 of ~20 subcommands) and are explicitly marked as "not integrated into
-any standard test runner" in docs/analysis/test-infrastructure-audit.md.
+any standard test runner" in test-infrastructure-audit.
 
 Deletion scope:
   - agentmux-wsh/ crate (~400 lines + 53 orphan test scripts)

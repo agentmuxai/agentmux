@@ -87,6 +87,19 @@ async fn each_loop_gets_the_next_id_and_an_interval_in_range() {
 }
 
 #[tokio::test]
+async fn a_list_with_an_id_shows_that_loop_alone_and_says_when_there_is_none() {
+    let srv = stub_srv("200 OK", json!({}));
+    let fx = Fixture::new(&srv);
+    for prompt in ["first", "second"] {
+        call("Loop", &json!({ "prompt": prompt }), &fx.cx()).await.unwrap();
+    }
+    let one = call("LoopList", &json!({ "id": "loop-2" }), &fx.cx()).await.unwrap();
+    assert!(one.starts_with("  loop-2  every=10m") && one.ends_with("prompt='second'"), "{one}");
+    assert!(!one.contains("loop-1"), "{one}");
+    assert_eq!(call("LoopList", &json!({ "id": "loop-99" }), &fx.cx()).await.unwrap(), "No loop loop-99 is running in this session.");
+}
+
+#[tokio::test]
 async fn a_list_shows_the_cap_and_only_the_start_of_a_long_prompt() {
     let srv = stub_srv("200 OK", json!({}));
     let fx = Fixture::new(&srv);

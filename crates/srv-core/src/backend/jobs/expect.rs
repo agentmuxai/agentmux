@@ -27,6 +27,7 @@
 //! can is a later phase.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -111,7 +112,9 @@ pub(crate) fn judge(plan_job: &str, within_minutes: u64, answer: &Value, now: i6
     let found = answer.get("found").and_then(Value::as_bool).unwrap_or(false);
     let runs: Vec<&Value> = answer.get("runs").and_then(Value::as_array).map(|r| r.iter().collect()).unwrap_or_default();
     if answer.get("ambiguous").and_then(Value::as_bool).unwrap_or(false) {
-        // Two jobs share the name: it is not known which is meant, and a guess would be a false alarm.
+        // Two jobs share the name: it is not known which is meant, and a guess would be a false alarm. Said in the log,
+        // since an alarm that stays quiet for this looks like one with nothing to report.
+        tracing::warn!(watched = %plan_job, "jobs: more than one job has this name, so nothing is expected of it; watch it by id");
         return Verdict::Fine;
     }
     let within_ms = within_minutes as i64 * 60_000;
@@ -142,7 +145,7 @@ pub struct ExpectState {
 
 /// Looks at the watched job of every expect job that is due and starts a run for each gap. Returns how many runs it
 /// started or queued. `check` answers the App query's `jobs`.
-pub async fn expect_due(scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut ExpectState, now: i64) -> usize {
+pub async fn expect_due(scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut ExpectState, now: i64) -> usize {
     let watching: Vec<(&CronJob, Plan)> = all.iter().filter_map(|j| plan_of(j).map(|p| (j, p))).collect();
     state.next_due_ms.retain(|id, _| watching.iter().any(|(j, _)| &j.id == id));
     let mut started = 0;

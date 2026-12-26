@@ -41,6 +41,7 @@ import { useTrashedWindows } from "./useTrashedWindows";
 import {
     reconcileWhenLauncherSilent,
     useAboutDetails,
+    useLiveEntries,
     useWindowIdentity,
     useWindowLabel,
     useWindowRename,
@@ -124,7 +125,8 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     reconcileWhenLauncherSilent();
 
     const { resolveEntryWindowId, resolveName } = useWindowIdentity(myLabel);
-    const { visibleEntries, hide } = useTrashedWindows(entries); // a window just removed leaves the list at once
+    const live = useLiveEntries(entries, resolveEntryWindowId);
+    const { visibleEntries, hide } = useTrashedWindows(live); // a window just removed leaves the list at once
     const floating = useTrashedWindows(openFloatingPaneEntriesAtom);
     const { closed, refreshClosed } = useClosedWindows(() => visibleEntries().length, () => placeSlots());
     const onlyOpenWindow = () => visibleEntries().length <= 1;

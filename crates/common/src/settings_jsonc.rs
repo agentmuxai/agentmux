@@ -7,6 +7,17 @@
 
 use std::io::Read;
 
+/// The settings the app runs on: the file at `path`, or, when it no longer parses, the last good copy srv keeps beside it
+/// (`<name>.lastgood`). `None` when there is no file, or neither parses.
+pub fn read_file_or_last_good(path: &std::path::Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    parse_jsonc(&text).or_else(|| {
+        let mut name = path.file_name()?.to_os_string();
+        name.push(".lastgood");
+        parse_jsonc(&std::fs::read_to_string(path.with_file_name(name)).ok()?)
+    })
+}
+
 /// `text` as JSONC, or `None` when it isn't valid even then.
 pub fn parse_jsonc(text: &str) -> Option<serde_json::Value> {
     // An editor may have saved the file with a byte-order mark.

@@ -437,7 +437,7 @@ mod tests {
     fn a_key_sealed_by_the_sender_opens_on_the_receiver_and_its_blob_with_it() {
         use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
         let (public, seed) = generate_wan_keypair([4; 32]);
-        let record = WanKeyRecord::certify(&[9; 32], "jf-mac", "stable", &public, "starpower", 1).unwrap();
+        let record = WanKeyRecord::certify(&[9; 32], "jf-mac", "stable", &public, "stockroom", 1).unwrap();
         let offer = jekt_seal::offer(&record.instance_id, "jf-mac", &public, &seed).unwrap();
         let to = jekt_seal::check_offer(&offer, &record, "jf-mac").unwrap();
 

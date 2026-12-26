@@ -50,6 +50,27 @@ pub fn report_background_service_enabled(enabled: bool) {
     }
 }
 
+/// The kind the launcher is told: a floating pane's window says so, however the host made it, because the launcher
+/// must not take one to keep the app open. The host's own record of the window keeps the kind it was made with.
+fn kind_for_launcher(label: &str, kind: agentmux_common::ipc::WindowKind) -> agentmux_common::ipc::WindowKind {
+    use crate::browser_pane::window_label::{classify, LabelForm};
+    match classify(label) {
+        LabelForm::Floating | LabelForm::FloatingPool => agentmux_common::ipc::WindowKind::FloatingPane,
+        _ => kind,
+    }
+}
+
+/// Starts the host's quit. When it is because the last window was closed, the launcher is told first, so that it takes
+/// the host's exit for the end it is.
+pub fn begin_drain(state: &std::sync::Arc<crate::state::AppState>, reason: crate::state::QuitReason) {
+    if reason == crate::state::QuitReason::LastWindowClosed {
+        if let Some(Err(e)) = super::COMMAND_TX.get().map(|tx| tx.send(Command::ReportLastWindowClosed)) {
+            tracing::warn!("[launcher-ipc] ReportLastWindowClosed: channel closed ({})", e);
+        }
+    }
+    state.host_dispatch(crate::reducer::HostCommand::BeginDrain { reason });
+}
+
 /// Phase B.4 — sync API: report a window open to the launcher's
 /// state mirror. Called from CEF lifecycle callbacks on the UI
 /// thread. No-op if the launcher pipe isn't connected (`task dev`
@@ -64,6 +85,7 @@ pub fn report_window_opened(
     let Some(tx) = super::COMMAND_TX.get() else {
         return; // launcher not in the loop
     };
+    let kind = kind_for_launcher(&label, kind);
     let cmd = Command::ReportWindowOpened {
         label,
         kind,
@@ -130,7 +152,6 @@ pub fn report_pool_window_removed(label: String) {
 /// helpers — `task dev` mode (no launcher in the loop) silently
 /// drops; the host's authoritative state and refill mechanism are
 /// unaffected.
-#[cfg(target_os = "windows")]
 pub fn report_pool_window_promoted(label: String) {
     let Some(tx) = super::COMMAND_TX.get() else {
         return;
@@ -476,4 +497,22 @@ pub fn compute_and_report_host_counts(state: &std::sync::Arc<crate::state::AppSt
     // launcher drift-detection.
     let (windows, pool) = state.host_counts_snapshot();
     report_host_counts(windows, pool);
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::kind_for_launcher;
+    use agentmux_common::ipc::WindowKind;
+
+    #[test]
+    fn a_floating_panes_window_is_reported_as_one_however_it_was_made() {
+        for label in ["floating-1", "floating-pool-1"] {
+            for made_as in [WindowKind::FullInstance, WindowKind::Subwindow] {
+                assert_eq!(kind_for_launcher(label, made_as), WindowKind::FloatingPane, "{label}");
+            }
+        }
+        for label in ["main", "window-2", "window-pool-2"] {
+            assert_eq!(kind_for_launcher(label, WindowKind::FullInstance), WindowKind::FullInstance, "{label}");
+        }
+    }
 }

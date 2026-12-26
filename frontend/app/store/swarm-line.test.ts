@@ -240,6 +240,13 @@ describe("resolveSwarmLine", () => {
         expect(line({ meta: { "session:line_count": 0 } })).toEqual({ text: STATUS_NO_ACTIVITY, source: "status" });
     });
 
+    it("names a saved route that can't be used as that, not as a route that refused", () => {
+        const failure = { code: "route_refused", title: "The model route refused the request", detail: "model route can't be used: its saved route can't be read." };
+        expect(line({ meta: { "agent:last_failure": failure } }).text).toBe("This agent's saved model can't be used");
+        const refused = { ...failure, detail: "bedrock refused the request" };
+        expect(line({ meta: { "agent:last_failure": refused } }).text).toBe("The model route refused the request");
+    });
+
     it("is never empty, whatever the meta holds", () => {
         const junk = [undefined, {}, { "term:ambient_summary": "" }, { "term:ambient_summary": 5 }, { [META_RESTORED]: null }, { [META_LAST_PROMPT]: 7 }];
         for (const meta of junk) {

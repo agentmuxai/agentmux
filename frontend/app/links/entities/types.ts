@@ -6,7 +6,7 @@
  * out, and a link's destination is built from the entity a recogniser found, never from the characters written.
  */
 
-export type EntityKindId = "address" | "pull" | "task" | "agent" | "file";
+export type EntityKindId = "address" | "pull" | "task" | "agent" | "file" | "place";
 
 /** Where a click goes. Built by a kind from the entity it resolved; the text never supplies one. */
 export type Destination =
@@ -14,6 +14,8 @@ export type Destination =
     | { kind: "task"; number: number; board?: string }
     | { kind: "pull"; repo: string; number: number; issue: boolean }
     | { kind: "url"; url: string }
+    /** A place in the app: `href` is its one written address, formed from the deep-link registry. */
+    | { kind: "place"; href: string }
     /** A file a message names: `blockId` is the pane the message is shown in (never read from the text), which tells
      *  srv whose folders the path may lead into. */
     | { kind: "file"; path: string; blockId: string; confined: boolean };
@@ -72,10 +74,18 @@ export type TaskIndex = {
     get(board: string, number: number): TaskEntry | undefined;
 };
 
+/** The places a message can name by their own two-part label (`Settings › Recording`), in the person's language. */
+export type PlaceIndex = {
+    /** Every such label `text` holds, whole, written with `>` or `›`, and the address of the place it names. */
+    find(text: string): Array<Range & { href: string; label: string }>;
+};
+
 export type LinkContext = {
     author: Author;
     agents: AgentIndex;
     tasks: TaskIndex;
+    /** Given only for an agent's replies: nowhere else do a text's words name a place (deep links G4). */
+    places?: PlaceIndex;
     /** The repository the surface knows (`owner/repo`): a task card's, a pane's working one. Never read from the text. */
     repo?: string;
     /** The board the surface belongs to, for a bare `#N`. */

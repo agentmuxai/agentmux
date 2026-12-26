@@ -84,7 +84,7 @@ impl Default for Limits {
 }
 
 /// The caller that owns a credential's in-flight state. Dropped before it has
-/// reported (its future was cancelled), it reports a failure itself, so the
+/// reported (its future was cancelled), it reports that itself, so the
 /// state does not stay `Refreshing` and park every later caller.
 struct Flight<'a> {
     scheduler: &'a RefreshScheduler,
@@ -125,11 +125,8 @@ impl Flight<'_> {
 impl Drop for Flight<'_> {
     fn drop(&mut self) {
         if self.armed {
-            self.report(Command::RefreshFailed {
-                id: self.id.to_string(),
-                error: RefreshErrorKind::Unreachable("the refresh was cancelled before it finished".to_string()),
-                generation: self.generation,
-            });
+            tracing::debug!(target: "identity", credential_id = %self.id, "auth.broker.cancelled: the refresh was cancelled before it finished");
+            self.report(Command::RefreshCancelled { id: self.id.to_string(), generation: self.generation });
         }
     }
 }
@@ -304,7 +301,7 @@ impl RefreshScheduler {
     async fn lead(&self, id: &str, generation: u64) -> Result<(), String> {
         // From here this caller owns the in-flight state. If its future is
         // dropped before it reports (an HTTP handler whose client left, a
-        // caller's own timeout), the guard reports a failure so the state does
+        // caller's own timeout), the guard puts the state back so it does
         // not stay `Refreshing` for good.
         let mut flight = Flight { scheduler: self, id, generation, armed: true };
         let Some(closures) = self.closures.lock().await.get(id).cloned() else {
@@ -838,6 +835,17 @@ mod recovery_tests {
         let _ = leader.await;
         tokio::time::timeout(Duration::from_secs(3), waiter).await.expect("freed").unwrap().unwrap();
         assert_eq!(scheduler.state("test:cred"), Some(CredentialState::Fresh));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_refresher_is_not_reported_as_offline() {
+        let limits = Limits { refresh: Duration::from_secs(60), ..FAST };
+        let (scheduler, calls, _) = scripted(limits, &["hang"]).await;
+        let leader = spawn_caller(&scheduler).await;
+        until_refreshing(&calls).await;
+        leader.abort();
+        let _ = leader.await;
+        assert_eq!(scheduler.state("test:cred"), Some(CredentialState::Fresh), "back as it was: a cancelled call says nothing of the network");
     }
 
     #[tokio::test(flavor = "multi_thread")]

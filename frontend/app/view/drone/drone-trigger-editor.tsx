@@ -7,7 +7,7 @@
 // Fields the editor does not show (a template, its params, outputs, secrets, retries, approval,
 // results, and filter keys it does not collect) are carried through from the stored trigger untouched.
 
-import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
 
 import { Button, Field, SegmentedControl, Select, TextInput, type SelectOption } from "@/app/element/ui";
@@ -15,9 +15,11 @@ import { t } from "@/app/i18n/i18n";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { TriggerCaps } from "@/types/rpc/TriggerCaps";
 import type { TriggerPolicy } from "@/types/rpc/TriggerPolicy";
+import { useAgentList } from "@/app/view/agent/use-agent-list";
 import { describeCron } from "../warden-jobs/jobs-format";
 import { EVENT_SOURCES, eventSourceLabel, isTriggerOff, triggerKindLabel } from "./drone-trigger-kind";
 import type { DroneViewModel } from "./drone-model";
+import { noCostStep, NO_COST_TIMEOUT_MINUTES, type NoCostStep } from "./drone-no-cost";
 
 /** A trigger's editable fields, as text (numbers blank when unset), mirroring the Jobs editor's draft. */
 export interface TriggerForm {
@@ -498,21 +500,34 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
     const [form, setForm] = createStore<TriggerForm>(formFromTrigger(props.trigger));
     const [errors, setErrors] = createSignal<string[]>([]);
     const asOpened = JSON.stringify(formFromTrigger(props.trigger));
-    onCleanup(m.watchTriggerForm(() => JSON.stringify(form) !== asOpened));
     // Read from the draft by id: Pause and Resume change it while the editor is open.
     const off = () => {
         const now = m.triggersAtom().find((other) => other.id === props.trigger?.id);
         return now != null && isTriggerOff(now);
     };
-    const save = () => {
-        const built = triggerFromForm(form, props.trigger, m.draftAtom().name);
+    // reactive-coverage: one-shot the list is read when the editor opens and again on every `agents:changed`, by the shared agent list
+    const [agents] = useAgentList();
+    const noCost = createMemo(() => noCostStep(m.draftAtom().graph, agents() ?? []));
+    const noCostLine = (step: NoCostStep): string => {
+        const named = { agent: step.agent, provider: step.provider };
+        return step.timeoutLimitsIt ? t("drone.when.noCostTimeout", { ...named, minutes: String(NO_COST_TIMEOUT_MINUTES) }) : t("drone.when.noCost", named);
+    };
+    const save = (): boolean => {
+        // A pause or resume may have landed since the form opened: the draft's is kept, not the form's.
+        const now = m.triggersAtom().find((trigger) => trigger.id === props.trigger?.id);
+        const base = props.trigger && now ? { ...props.trigger, enabled: now.enabled, paused_reason: now.paused_reason } : props.trigger;
+        const built = triggerFromForm(form, base, m.draftAtom().name);
         if (built.errors.length > 0) {
             setErrors(built.errors);
-            return;
+            return false;
         }
+        // Where the timeout is what limits the spending, a trigger is not saved without one (job_caps::apply_rules).
+        if (noCost()?.timeoutLimitsIt) built.trigger.policy.timeout_minutes ??= NO_COST_TIMEOUT_MINUTES;
         m.upsertTrigger(built.trigger);
         props.onClose();
+        return true;
     };
+    onCleanup(m.watchTriggerForm({ edited: () => JSON.stringify(form) !== asOpened, commit: save }));
     return (
         <div class="drone-when-editor">
             <Field label={t("drone.when.name")} layout="compact">
@@ -520,6 +535,7 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
             </Field>
             <WhenFields form={form} set={setForm} off={off()} />
             <PolicyFields form={form} set={setForm} />
+            <Show when={noCost()}>{(step) => <p class="drone-trigger-note">{noCostLine(step())}</p>}</Show>
             <p class="drone-trigger-note">{t("drone.when.draftHint")}</p>
             <Show when={errors().length > 0}>
                 <ul class="drone-when-errors">

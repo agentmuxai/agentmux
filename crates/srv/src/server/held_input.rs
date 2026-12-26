@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
@@ -53,6 +54,34 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
         return None;
     }
     held.get("messages")?.as_array().filter(|m| !m.is_empty())
+}
+
+/// A message the person typed that nothing has run.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Typed {
+    pub text: String,
+    pub files: Vec<AttachmentRef>,
+    /// It had more files, which can't be told or are gone.
+    pub lost_files: bool,
+}
+
+/// What is held for this block's agent, oldest first: Shut down puts it back in the message box, as the block goes.
+pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<Typed> {
+    let typed = |m: &Value| {
+        let named = m.get("attachments").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let files: Vec<_> = named.iter().filter_map(|f| AttachmentRef::deserialize(f).ok()).collect();
+        let text = m.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
+        Typed { text, lost_files: files.len() < named.len(), files }
+    };
+    held_messages(meta).into_iter().flatten().map(typed).collect()
+}
+
+/// The held list is no longer needed: its texts are in the message box.
+pub(crate) fn forget_held(state: &AppState, block_id: &str) {
+    if let Err(e) = state.mstore.set_person_text(block_id, HELD_INPUT_META_KEY, None) {
+        tracing::warn!(block_id, error = %e, "held input: couldn't drop what went to the message box");
+    }
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 fn is_parked(meta: &HashMap<String, Value>) -> bool {

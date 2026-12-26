@@ -312,13 +312,13 @@ impl PollKind {
 
 /// Asks the question of every poll job that is due and starts a run for each new item. Returns how many runs it
 /// started or queued. `now` is a parameter so a test can step the clock.
-pub async fn poll_due(scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
+pub async fn poll_due(scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
     poll_due_of(PollKind::All, scheduler, all, check, state, now).await
 }
 
 /// [`poll_due`] for the jobs of one [`PollKind`]. The due questions are asked first, the `api` ones a few at a time
 /// and the rest one after another, and the answers are then handled in the jobs' order.
-pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
+pub async fn poll_due_of(kind: PollKind, scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
     // The job's event ids live with the run ledger (what the scheduler admits events against), which is not always the
     // store the jobs are listed from: the baseline and the items are claimed where `fire_event` looks.
     let Some(ledger) = scheduler.runs().cloned() else { return 0 };
@@ -396,22 +396,35 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
             }
             st.baselined = true;
         }
-        let mut started = 0;
-        for (id, item) in items {
-            if st.seen.contains(&id) {
-                continue;
-            }
-            if started >= MAX_NEW_PER_POLL {
-                break;
-            }
-            started += 1;
-            st.seen.insert(id.clone());
-            let input = json!({ "query": plan.query, "key": id, "item": item });
-            let fired = scheduler.fire_event(job, JobEvent { id: event_id(&plan.query, &id), source: event_source::POLL.to_string(), input }).await;
-            // An item the job already heard of, or that a cap or the policy refused, starts nothing.
-            offered += usize::from(fired.run_id.is_some());
-        }
+        offered += offer_new(scheduler, job, &plan.query, items, &mut st.seen).await;
         st.seen.retain(|id| present.contains(id));
+    }
+    offered
+}
+
+/// Offer the job the items of an answer it has not looked at, a few at a time: how many started a run.
+async fn offer_new(scheduler: &Arc<CronScheduler>, job: &CronJob, query: &str, items: Vec<(String, Value)>, seen: &mut HashSet<String>) -> usize {
+    let Some(ledger) = scheduler.runs() else { return 0 };
+    let (mut tried, mut offered) = (0, 0);
+    for (id, item) in items {
+        if seen.contains(&id) {
+            continue;
+        }
+        if tried >= MAX_NEW_PER_POLL {
+            break;
+        }
+        tried += 1;
+        seen.insert(id.clone());
+        let input = json!({ "query": query, "key": id, "item": item });
+        let heard_as = event_id(query, &id);
+        let fired = scheduler.fire_event(job, JobEvent { id: heard_as.clone(), source: event_source::POLL.to_string(), input }).await;
+        // An item the job already heard of starts nothing.
+        offered += usize::from(fired.run_id.is_some());
+        // One that the policy, a limit or Pause all refused is not heard: the next look offers it, and those after it.
+        if fired.run_id.is_none() && !ledger.store().job_event_heard(&job.id, &heard_as).unwrap_or(true) {
+            seen.remove(&id);
+            break;
+        }
     }
     offered
 }

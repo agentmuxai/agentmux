@@ -560,6 +560,7 @@ fn new_definition(cmd: &CommandAgentDefineData, provider: &str, model_vendor_bas
         model_vendor_base_url,
         memory_id: String::new(),
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     }
 }

@@ -50,7 +50,6 @@ chrono = "0.4"
 portable-pty = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-dirs = "5"
 
 [target.'cfg(unix)'.dependencies]
 # setsid() for declared-background invocations — see bash_wrap.rs's

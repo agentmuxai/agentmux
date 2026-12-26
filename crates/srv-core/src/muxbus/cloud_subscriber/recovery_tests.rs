@@ -242,9 +242,37 @@ async fn a_loop_that_keeps_stamping_is_left_alone() {
     supervisor.abort();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_that_stops_waiting_for_a_token_does_not_cancel_the_refresh() {
+    let scheduler = Arc::new(crate::broker::RefreshScheduler::new());
+    let finished = Arc::new(AtomicBool::new(false));
+    let done = finished.clone();
+    scheduler
+        .register(crate::muxbus::CREDENTIAL_ID, || Box::pin(async { false }), move || {
+            let done = done.clone();
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                done.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+        })
+        .await;
+    let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+
+    // A request that waits only so long, as the LAN gate does for the account's directory.
+    let waited = tokio::time::timeout(Duration::from_millis(50), load_valid_token(&mstore, &scheduler)).await;
+    assert!(waited.is_err(), "the caller gave up first");
+
+    let until = Instant::now() + Duration::from_secs(5);
+    while !finished.load(Ordering::SeqCst) {
+        assert!(Instant::now() < until, "the refresh was dropped with its caller");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn the_loops_token_call_stamps_its_progress() {
-    let scheduler = crate::broker::RefreshScheduler::new();
+    let scheduler = Arc::new(crate::broker::RefreshScheduler::new());
     scheduler.register(crate::muxbus::CREDENTIAL_ID, || Box::pin(async { true }), || Box::pin(async { Ok(()) })).await;
     let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
     supervisor::LOOP_BEAT.store(0, Ordering::Relaxed);

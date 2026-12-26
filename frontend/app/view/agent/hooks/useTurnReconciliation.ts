@@ -8,6 +8,9 @@ import { BlockService } from "@/app/store/services";
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { createEffect, on, onCleanup, type Accessor } from "solid-js";
 
+/** How often the backend is asked while a deferred refresh waits to hear that the turn ended. */
+export const DEFERRED_REFRESH_REPOLL_MS = 20_000;
+
 /**
  * Focus/visibility-triggered re-poll — the mount-time GetControllerStatus
  * (onControllerStatus in agent-view.tsx) is one-shot, and the live
@@ -41,6 +44,8 @@ export function useFocusRepoll(opts: {
     windowFocused: Accessor<boolean>;
     trackTurnJustEnded: (active: boolean) => void;
     flushPendingControllerRefresh: () => unknown;
+    /** A deferred refresh is waiting for the backend to confirm the turn ended. */
+    awaitingIdleForRefresh?: () => boolean;
     getControllerStatus?: (blockId: string) => Promise<{ turn_active?: boolean } | null | undefined>;
 }): void {
     const getControllerStatus = opts.getControllerStatus ?? ((id: string) => BlockService.GetControllerStatus(id));
@@ -94,6 +99,34 @@ export function useFocusRepoll(opts: {
             { defer: true }
         )
     );
+
+    // A deferred refresh waits for the backend to say the turn ended. If that event is lost and the window never
+    // loses focus, nothing else asks, so ask. It takes two idle answers in a row: one alone can fall between two
+    // rounds of a turn, and the refresh would restart a working controller.
+    let idleAnswers = 0;
+    let gone = false;
+    const timer = setInterval(() => {
+        if (!opts.awaitingIdleForRefresh?.()) {
+            idleAnswers = 0;
+            return;
+        }
+        void getControllerStatus(opts.blockId)
+            .then((rts) => {
+                if (gone || !rts) return;
+                idleAnswers = rts.turn_active ? 0 : idleAnswers + 1;
+                if (idleAnswers < 2) return;
+                idleAnswers = 0;
+                opts.trackTurnJustEnded(false);
+                void opts.flushPendingControllerRefresh();
+            })
+            .catch(() => {
+                // Asked again at the next interval.
+            });
+    }, DEFERRED_REFRESH_REPOLL_MS);
+    onCleanup(() => {
+        gone = true;
+        clearInterval(timer);
+    });
 }
 
 /**

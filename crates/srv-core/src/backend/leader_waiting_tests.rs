@@ -133,7 +133,7 @@ fn a_lead_confirms_an_unproven_sender_srv_knows_and_the_agent_hears_it_in_a_note
 fn only_the_lead_by_srv_seat_data_can_act_and_another_agent_finds_nothing() {
     let (s, env) = (store(), Fake::new());
     arrive(&s, &env, &waiting("m-1", "drone"));
-    for caller in ["uid-beeb", "uid-agentx", "agenty", "AgentY@narko", ""] {
+    for caller in ["uid-beeb", "uid-agentx", "agenty", "AgentY@niche", ""] {
         for what in [Act::Verify, Act::Confirm, Act::Dismiss, Act::Raise] {
             assert_eq!(act(&s, &env, caller, what, "m-1", NOW), Err("no message waiting for you has that id".to_string()), "{caller:?} {what:?}");
         }
@@ -172,7 +172,7 @@ fn a_name_that_matches_an_agent_running_here_is_no_record_and_a_confirm_is_refus
     beeb.slug = "beeb".into();
     s.agent_def_insert(&mut beeb).unwrap();
     s.jekt_drone_sent_add("m-1", "beeb", "sweep", "run-1", "d-1", NOW).unwrap();
-    let row = |sender: &str| WaitingRow { origin: "area54~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
+    let row = |sender: &str| WaitingRow { origin: "atrium~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
     let live = Live(&s);
     assert!(live.sender_tie(&row("drone")).is_none(), "an agent here is always proven: a message naming one that is not is a forgery signal");
     assert!(live.sender_tie(&row("Drone")).is_none());
@@ -201,13 +201,13 @@ fn a_run_srv_started_that_sent_this_id_to_this_agent_ties_the_drone_to_its_messa
 fn the_install_a_name_is_pinned_to_ties_a_copy_that_came_from_it_and_no_other_install() {
     let s = store();
     s.lan_peer_pubkey_pin_get_or_set_at("agenta", "key-a", 1).unwrap();
-    s.lan_pin_bind("agenta", "key-a", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
+    s.lan_pin_bind("agenta", "key-a", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "atrium~1".into(), host_hint: "atrium".into() }, 1).unwrap();
     let live = Live(&s);
     let row = |origin: &str, sender: &str| WaitingRow { origin: origin.into(), ..stored_row("m-1", sender) };
-    assert!(live.sender_tie(&row("area54~1", "agenta")).is_some(), "from the install the name is pinned to");
-    assert!(live.sender_tie(&row("area54~2", "agenta")).is_none(), "from another install");
+    assert!(live.sender_tie(&row("atrium~1", "agenta")).is_some(), "from the install the name is pinned to");
+    assert!(live.sender_tie(&row("atrium~2", "agenta")).is_none(), "from another install");
     assert!(live.sender_tie(&row("", "agenta")).is_none(), "no install envelope held: nothing says where it came from");
-    assert!(live.sender_tie(&row("area54~1", "agentb")).is_none(), "a name nobody pinned to that install");
+    assert!(live.sender_tie(&row("atrium~1", "agentb")).is_none(), "a name nobody pinned to that install");
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn a_pin_ties_nothing_to_a_name_an_agent_here_has() {
     let s = store();
     with_beeb(&s);
     s.lan_peer_pubkey_pin_get_or_set_at("beeb", "key-b", 1).unwrap();
-    s.lan_pin_bind("beeb", "key-b", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
-    assert!(Live(&s).sender_tie(&WaitingRow { origin: "area54~1".into(), ..stored_row("m-1", "beeb") }).is_none(), "an agent here is always proven");
+    s.lan_pin_bind("beeb", "key-b", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "atrium~1".into(), host_hint: "atrium".into() }, 1).unwrap();
+    assert!(Live(&s).sender_tie(&WaitingRow { origin: "atrium~1".into(), ..stored_row("m-1", "beeb") }).is_none(), "an agent here is always proven");
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn a_sender_srv_has_no_record_of_is_not_confirmable_but_can_be_dismissed_or_rais
 
 #[test]
 fn a_lead_does_not_confirm_its_own_message_by_name_or_slug() {
-    for sender in ["agenty", "AgentY", "AGENTY@bookee", "uid-agenty"] {
+    for sender in ["agenty", "AgentY", "AGENTY@bureau", "uid-agenty"] {
         let (s, env) = (store(), Fake::new());
         arrive(&s, &env, &waiting("m-1", sender));
         assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("does not confirm its own message"), "{sender}");
@@ -383,11 +383,11 @@ fn a_confirm_of_one_message_leaves_the_mark_another_message_holds() {
     assert!(live.clear_gate("lw-order", "m-b"));
     // Work carried to an agent that is already marked holds its mark too.
     mark("lw-held", "drone", "self-declared", "m-c", now);
-    mark_carried("lw-held", "beeb", "self-declared", "task-1", now + 1, "lw-held-root");
+    mark_carried("lw-held", "beeb", "self-declared", "task-1", now + 1, &["lw-held-root".to_string()]);
     assert!(!live.clear_gate("lw-held", "m-c"));
     assert!(mark_of("lw-held").is_some());
     // A message that lands on a carried mark does not make it one a confirm can lift.
-    mark_carried("lw-onto", "beeb", "self-declared", "task-2", now, "lw-onto-root");
+    mark_carried("lw-onto", "beeb", "self-declared", "task-2", now, &["lw-onto-root".to_string()]);
     mark("lw-onto", "drone", "self-declared", "m-d", now + 1);
     assert!(!live.clear_gate("lw-onto", "m-d"));
     // More messages than the mark keeps by id: only the person lifts it.
@@ -489,7 +489,7 @@ fn clearing_the_mark_decides_the_rows_of_that_pane_and_of_the_panes_carried_from
     crate::backend::leader_waiting::install(s.clone());
     let env = Fake::new();
     mark("lw-release-root", "drone", "self-declared", "m-1", 1);
-    mark_carried("lw-release-carried", "beeb", "self-declared", "m-2", 2, "lw-release-root");
+    mark_carried("lw-release-carried", "beeb", "self-declared", "m-2", 2, &["lw-release-root".to_string()]);
     let new = |msg: &'static str, block: &'static str| NewWaiting { block_id: block, ..waiting(msg, "drone") };
     record(&s, &env, &new("m-1", "lw-release-root"), "Beeb", NOW).unwrap();
     record(&s, &env, &new("m-2", "lw-release-carried"), "Beeb", NOW).unwrap();
@@ -500,18 +500,21 @@ fn clearing_the_mark_decides_the_rows_of_that_pane_and_of_the_panes_carried_from
 }
 
 #[test]
-fn a_leaders_confirm_lifts_the_mark_of_that_message_and_leaves_a_mark_carried_from_it() {
+fn a_leaders_confirm_lifts_the_mark_and_those_carried_from_it_that_nothing_else_holds() {
     use crate::backend::turn_gate::{mark, mark_carried, mark_of};
     let s = store();
     let live = Live(&s);
     mark("lw-root", "drone", "self-declared", "m-1", 1);
-    mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, "lw-root");
+    mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, &["lw-root".to_string()]);
+    mark_carried("lw-also-held", "beeb", "self-declared", "m-10", 2, &["lw-root".to_string()]);
+    mark_carried("lw-also-held", "korp", "self-declared", "m-11", 3, &["lw-other-root".to_string()]);
     assert!(!live.clear_gate("lw-root", "m-other"), "another message's mark stays");
     assert!(mark_of("lw-root").is_some());
     assert!(live.clear_gate("lw-root", "m-1"));
     assert!(mark_of("lw-root").is_none());
-    assert!(mark_of("lw-carried").is_some(), "the mark carried from it is another message's STOP: the lead never saw that message");
-    crate::backend::turn_gate::clear("lw-carried");
+    assert!(mark_of("lw-carried").is_none(), "nothing else held it");
+    assert!(mark_of("lw-also-held").is_some(), "another message holds it");
+    crate::backend::turn_gate::clear("lw-also-held");
 }
 
 /// What the pane `block` is told was passed to the person, and what its lead has.

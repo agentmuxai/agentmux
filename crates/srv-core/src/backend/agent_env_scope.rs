@@ -47,6 +47,7 @@ pub const AGENT_ENV: &[EnvSpec] = &[
     spec("AGENTMUX_AGENT_FORMER_NAMES", Everywhere, "the names the agent had before a rename"),
     spec("AGENTMUX_AGENT_FORMER_SLUGS", Everywhere, "the slugs the agent had before a rename"),
     spec("AGENTMUX_BLOCKID", Everywhere, "the pane the agent's tools speak for"),
+    spec("AGENTMUX_PER_TURN", Everywhere, "set on a turn that runs as its own process, so the agent's tools refuse a timer that would end with it"),
     spec("GIT_AUTHOR_NAME", Everywhere, "git identity: the agent's id"),
     spec("GIT_AUTHOR_EMAIL", Everywhere, "git identity: the agent's id"),
     spec("GIT_COMMITTER_NAME", Everywhere, "git identity: the agent's id"),

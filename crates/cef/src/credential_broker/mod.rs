@@ -234,6 +234,11 @@ pub(crate) fn fall_through_resolved(state: &Arc<AppState>, r: &approval::Resolve
     }
 }
 
+/// The panes of `requests` whose own request still waits for its answer.
+fn panes_still_waiting(requests: &[approval::ParkedRequest], is_parked: impl Fn(&str) -> bool) -> Vec<&str> {
+    requests.iter().filter(|p| is_parked(&p.request_id)).map(|p| p.block_id.as_str()).collect()
+}
+
 /// The person said yes (in the approval window, or earlier by choosing "always" for this agent): read the secret, answer
 /// every parked request riding the approval with it, and tell an agent driving a pane that it was answered.
 pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::ResolvedApproval) {
@@ -243,20 +248,22 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             let key = recent_fill::key(&resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy);
             // A page loading says the answer was taken only where the page's own document asked for it: for anything
             // else on the page, the document loads whatever the password was.
-            // A box already up for this site and realm in one of these panes takes the same answer and comes down.
-            let blocks: Vec<&str> = resolved.auth_requests.iter().map(|p| p.block_id.as_str()).collect();
+            // A box already up for this site and realm in one of these panes takes the same answer and comes down. Only in a
+            // pane whose own approved request still waits: one that went to another page meanwhile was not asked about this.
+            let blocks = panes_still_waiting(&resolved.auth_requests, crate::browser_pane::auth::is_parked);
             let space = crate::browser_pane::auth::Space { origin: resolved.origin.clone(), realm: resolved.realm.clone(), is_proxy: resolved.is_proxy };
             let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&blocks, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
             let all = || resolved.auth_requests.iter().chain(&boxed);
-            let panes = all().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
-            recent_fill::mark(key, &resolved.origin, panes);
+            // Taken before the fill is noted: only what still waits is sent the password.
+            let waiting: Vec<_> = all().filter_map(|p| crate::browser_pane::auth::take(&p.request_id).map(|cb| (p, cb))).collect();
+            if let Some(panes) = panes_to_note(waiting.iter().map(|(p, _)| *p)) {
+                recent_fill::mark(key, &resolved.origin, panes);
+            }
             let u = cef::CefString::from(username.as_str());
             let p = cef::CefString::from(password.as_str());
-            for parked in all() {
-                if let Some(cb) = crate::browser_pane::auth::take(&parked.request_id) {
-                    cb.cont(Some(&u), Some(&p));
-                    tell_parked(state, parked, "auth_answered", resolved);
-                }
+            for (parked, cb) in waiting {
+                cb.cont(Some(&u), Some(&p));
+                tell_parked(state, parked, "auth_answered", resolved);
             }
             boxes_settled(state, &all().map(|p| p.request_id.clone()).collect::<Vec<_>>());
         }
@@ -271,6 +278,14 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             fall_through_resolved(state, resolved);
         }
     }
+}
+
+/// The panes a fill that answers `answered` is noted against ([`recent_fill::mark`]): those whose own page asked. `None`
+/// when nothing was answered: the password was sent nowhere, so a later challenge says nothing about it.
+fn panes_to_note<'a>(answered: impl Iterator<Item = &'a approval::ParkedRequest>) -> Option<Vec<String>> {
+    let mut answered = answered.peekable();
+    answered.peek()?;
+    Some(answered.filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect())
 }
 
 /// Whether the Vault's Lookup answer says this sign-in may be filled with no prompt. Anything other than the exact
@@ -721,6 +736,13 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_that_went_to_another_page_gets_no_part_of_the_approval() {
+        let parked = |request_id: &str, block_id: &str| super::approval::ParkedRequest { request_id: request_id.to_string(), block_id: block_id.to_string() };
+        let requests = [parked("r1", "stayed"), parked("r2", "moved-on")];
+        assert_eq!(super::panes_still_waiting(&requests, |id| id == "r1"), ["stayed"]);
+    }
+
+    #[test]
     fn the_service_url_has_a_scheme_whether_or_not_the_endpoint_does() {
         for endpoint in ["127.0.0.1:29705", "127.0.0.1:29705/", "http://127.0.0.1:29705", "http://127.0.0.1:29705/"] {
             let url = super::service_url(endpoint);
@@ -769,6 +791,16 @@ mod tests {
         for not in [serde_json::json!({}), serde_json::json!({ "first_use": false }), serde_json::json!({ "first_use": "true" }), serde_json::json!({ "first_use": 1 })] {
             assert!(!super::is_first_use(&not), "{not}");
         }
+    }
+
+    #[test]
+    fn a_fill_that_answered_nothing_is_not_noted() {
+        let parked = |request_id: &str, block_id: &str| super::approval::ParkedRequest { request_id: request_id.into(), block_id: block_id.into() };
+        assert_eq!(super::panes_to_note(std::iter::empty()), None, "every request left its page: nothing was sent");
+        super::challenge_kind::note_page_challenge("noted-page");
+        let both = [parked("noted-page", "pane-page"), parked("noted-part", "pane-part")];
+        assert_eq!(super::panes_to_note(both.iter()), Some(vec!["pane-page".to_string()]));
+        assert_eq!(super::panes_to_note(both[1..].iter()), Some(Vec::new()), "sent to a part of a page: noted, with no pane");
     }
 
     use super::recent_fill::{self, Again};

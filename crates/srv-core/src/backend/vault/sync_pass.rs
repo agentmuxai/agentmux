@@ -37,8 +37,12 @@ pub struct Pass {
     pub taken: usize,
     /// Records the store could not take yet, or at all, this time (they are noted and taken again).
     pub waiting: usize,
+    /// Of the waiting ones, the records this pass put off for the first time: a round may bring what they wait for.
+    pub put_off: usize,
     /// What the capture wrote into the log.
     pub captured: Captured,
+    /// Entries the capture left out because they cannot be opened.
+    pub unreadable: usize,
 }
 
 impl Pass {
@@ -55,6 +59,8 @@ struct Member {
     ring: KeyRing,
     /// This machine holds its own writes to the collection (a peer holds more of them than it does).
     held: bool,
+    /// The key of the epoch the member list is at has not come here yet.
+    keyless: bool,
 }
 
 fn has_table(conn: &Connection, name: &str) -> bool {
@@ -86,7 +92,8 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
                 sharing::note_members(ctx.conn, &s.collection, &others, now_ms).map_err(|e| e.to_string())?;
                 let ring = ctx.keys.ring(&s.collection);
                 let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())?;
-                out.push(Member { sharing: s, ring, held });
+                let keyless = ring.get(st.epoch).is_none();
+                out.push(Member { sharing: s, ring, held, keyless });
             }
         }
         Ok(out)
@@ -96,10 +103,19 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
 /// Runs a pass. `verified` names the collections a round with each member on the LAN has finished in since this machine started: what changed in a
 /// Vault is not written into its log before that, because a machine restored from a backup would write over sequences its peers
 /// already hold (`None` writes for every shared Vault). `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
-/// profiles here. `after_round` says that a round has run since the last pass of its kind: only then are the records the store
+/// profiles here. `after_round` says that a round has finished since a record was last put off: only then are the records the store
 /// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
-/// in a round) has had one. An error is the first one met, and what was done before it stays done.
+/// in a round) has had one. An error is the first one met, and what was done before it stays done. An entry that cannot be opened is
+/// not an error: it is left out and counted.
 pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
+    let done = over(store, me, key, profiles, now_ms, after_round, verified);
+    // What the pane says of a pass that keeps failing (`sharing_history::sync_line`).
+    sync_capture::note_pass(store, done.is_ok());
+    done
+}
+
+/// The pass [`run`] notes the end of.
+fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
     let shared = members(store, me, key, now_ms)?;
     let mut pass = Pass { vaults: shared.len(), ..Pass::default() };
     if shared.is_empty() {
@@ -112,6 +128,7 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     for m in &writing {
         prepared.push(sync_capture::prepare(store, &m.sharing.vault_id, key, profiles)?);
     }
+    pass.unreadable = prepared.iter().map(sync_capture::Prepared::unreadable).sum();
     let written = within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
         if !ctx.active {
             return Ok(Vec::new());
@@ -119,11 +136,22 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
         let mut out = Vec::new();
         for (p, m) in prepared.iter().zip(&writing) {
             let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: ctx.clock };
-            out.push(sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms)?);
+            let wrote = match sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms) {
+                Ok(captured) => Some(captured),
+                // A change that cannot be sealed yet: this Vault waits for its key, and the others go on.
+                Err(_) if m.keyless => None,
+                Err(e) => return Err(e),
+            };
+            sync_capture::note_no_key(ctx.conn, &m.sharing.collection, wrote.is_none())?;
+            if let Some(chain) = ctx.chains.get(&m.sharing.collection) {
+                super::sharing_history::note_let_back(ctx.conn, chain, &m.sharing.collection, ctx.me.id, ctx.now_ms).map_err(|e| e.to_string())?;
+                super::sharing_question::note_heard(ctx.conn, chain, &m.sharing.collection, ctx.now_ms).map_err(|e| e.to_string())?;
+            }
+            out.push(wrote);
         }
         Ok::<_, String>(out)
     })??;
-    for c in written {
+    for c in written.iter().flatten() {
         pass.captured.written += c.written;
         pass.captured.tombstoned += c.tombstoned;
         pass.captured.lines += c.lines;
@@ -132,12 +160,14 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     // Then what the rounds brought: the records that arrived, and the ones the store could not take yet.
     // Only into the Vaults whose changes are in the log: what changed here in a held or not yet verified one is not, and a
     // record taken into it could replace or delete that change before it is ever sent.
-    for &m in &writing {
+    for (&m, _) in writing.iter().zip(&written).filter(|(_, wrote)| wrote.is_some()) {
         let taker = Taker { machine: me.instance_id, store, ring: &m.ring, key, profiles };
         let collection = &m.sharing.collection;
         // The ones waiting from an earlier pass first: a record this pass defers waits for the next.
         let mut results = if after_round { taker.retake(collection, now_ms)? } else { Vec::new() };
-        results.extend(taker.take_arrived(collection, now_ms)?);
+        let arrived = taker.take_arrived(collection, now_ms)?;
+        pass.put_off += arrived.iter().filter(|(_, result)| matches!(result, Ok(Effect::Deferred(_)))).count();
+        results.extend(arrived);
         for (_, result) in results {
             match result {
                 Ok(Effect::Wrote { .. } | Effect::Deleted { .. } | Effect::Line { .. } | Effect::Granted { .. } | Effect::Revoked { .. }) => pass.taken += 1,

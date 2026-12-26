@@ -138,6 +138,8 @@ interface Opts {
     answers?: (KanbanActResult | null)[];
     agents?: KanbanAgent[];
     detail?: Partial<KanbanTaskDetail> | Promise<KanbanTaskDetail>;
+    /** The other tasks on the board. */
+    others?: KanbanTask[];
 }
 
 function mount(t: KanbanTask, opts: Opts = {}) {
@@ -147,7 +149,8 @@ function mount(t: KanbanTask, opts: Opts = {}) {
     const detail = vi.fn<(id: string) => Promise<KanbanTaskDetail>>(() =>
         opts.detail instanceof Promise ? opts.detail : Promise.resolve({ task: t, events: [], ...opts.detail })
     );
-    const model = { act, detail, board: () => null } as unknown as KanbanModel;
+    const board = opts.others ? { tasks: [t, ...opts.others] } : null;
+    const model = { act, detail, board: () => board } as unknown as KanbanModel;
     const onClose = vi.fn();
     const onOpenAgent = vi.fn();
     const onOpenTask = vi.fn();
@@ -514,6 +517,29 @@ describe("KanbanDrawer: the result", () => {
         cleanup();
         mount(task({ state: "blocked", claimed_by: "deephar", result: "agent quit" }));
         expect(heading("Last handed back because")).toBeTruthy();
+    });
+
+    it("says a task sent back was handed in, since what it shows is the hand-in", async () => {
+        const ev = (id: number, kind: string, body = "") => ({ id, work_id: "w1", at: id, actor: "a", actor_kind: "agent", kind, from_state: "", to_state: "", body });
+        mount(task({ state: "claimed", result: "wrote the note" }), { detail: { events: [ev(1, "submitted"), ev(2, "sent_back")] } });
+        await waitFor(() => expect(heading("Last handed in")).toBeTruthy());
+        expect(heading("Last handed back because")).toBeNull();
+    });
+
+    it("names a linked and an unlinked pull request by its number, as a link to it", async () => {
+        const url = "https://github.com/agentmuxai/agentmux/pull/11344";
+        const ev = (id: number, kind: string, from_state: string, body: string) => ({ id, work_id: "w1", at: id, actor: "", actor_kind: "operator", kind, from_state, to_state: "", body });
+        // A person's link and unlink keep the address in `from_state` (kanban_act.rs); an agent's unlink keeps it in the body.
+        const events = [ev(1, "pr_linked", url, ""), ev(2, "pr_unlinked", url, "wrong one"), ev(3, "pr_unlinked", "claimed", url)];
+        mount(task(), { detail: { events } });
+        await waitFor(() => expect(document.querySelectorAll(".kanban-history__line")).toHaveLength(3));
+        const lines = [...document.querySelectorAll(".kanban-history__line")].map((l) => l.textContent);
+        expect(lines[0]).toContain("You linked #11344");
+        expect(lines[1]).toContain("You unlinked #11344: wrong one");
+        expect(lines[2]).toContain("You unlinked #11344");
+        expect(lines[2]).not.toContain(url);
+        fireEvent.click(screen.getAllByText("#11344")[0]);
+        expect(h.openLink).toHaveBeenCalledWith(url);
     });
 
     it("shows no result section without a result", () => {
@@ -956,7 +982,7 @@ describe("KanbanDrawer: accepting", () => {
     });
 
     it("reopens what an agent accepted, carrying what was typed", async () => {
-        const { act } = mount(task({ state: "done", accepted_by: { name: "AgentY", said: "ok", at: 5 } }));
+        const { act } = mount(task({ state: "done", reopen_by: { name: "AgentY", you: false } }));
         expect(button("Reopen").title).toBe("AgentY accepted it. This puts it back in Review.");
         fireEvent.click(button("Reopen"));
         await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
@@ -965,7 +991,7 @@ describe("KanbanDrawer: accepting", () => {
 
     it("keeps Reopen off while a move is in flight", async () => {
         const d = deferred<KanbanActResult | null>();
-        const { act } = mount(task({ state: "done", accepted_by: { name: "AgentY", said: "ok", at: 5 } }));
+        const { act } = mount(task({ state: "done", reopen_by: { name: "AgentY", you: false } }));
         act.mockReturnValueOnce(d.promise);
         fireEvent.click(button("Reopen"));
         await waitFor(() => expect(button("Reopen").disabled).toBe(true));
@@ -1064,6 +1090,18 @@ describe("KanbanDrawer: cancelling", () => {
         fireEvent.click(button("Cancel task"));
         await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
         expect(act.mock.calls[0][0]).toEqual({ id: "w1", action: "cancel", text: "", followers: "cancel" });
+    });
+
+    it("names every task the cancel takes, also what waits on the ones that wait", () => {
+        const chain = [
+            task({ id: "a8", state: "held" }, { num: 8, followers: [after(9), after(11, { state: "claimed" })] }),
+            task({ id: "a9" }, { num: 9, followers: [after(10), after(8)] }),
+            task({ id: "a11", state: "claimed" }, { num: 11, followers: [after(12)] }),
+        ];
+        mount(task({ kind: "spec" }, { followers: [after(8, { state: "held" })] }), { others: chain });
+        const box = screen.getByRole("checkbox", { name: /Cancelling also cancels/ });
+        // #11 is claimed, so srv leaves it and what waits on it.
+        expect(box.closest("label")?.textContent).toContain("Cancelling also cancels #8, #9, #10 (else");
     });
 
     it("holds the builds when the tick is taken off", async () => {
@@ -1264,7 +1302,7 @@ describe("KanbanDrawer: markup the styles and the toasts rely on", () => {
     it("gives each button its icon", () => {
         mount(
             claimed(
-                { state: "blocked", accepted_by: { name: "AgentY", said: "", at: 1 } },
+                { state: "blocked", reopen_by: { name: "AgentY", you: false } },
                 { pr_url: "https://x/pull/1", doc: "a.md" }
             )
         );

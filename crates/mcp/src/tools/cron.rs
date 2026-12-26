@@ -166,7 +166,21 @@ async fn run_cron_delete(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
     Ok(format!("Deleted trigger {id}"))
 }
 
-async fn run_cron_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+/// The most of a run's summary `list` shows; `history`, or `list` with an `id`, gives it whole.
+const LIST_SUMMARY_CHARS: usize = 120;
+
+/// A job's last run for `list`, its summary cut short unless the job was asked for by `id`.
+fn last_run_line(run: &serde_json::Value, whole: bool) -> String {
+    let summary = run["summary"].as_str().unwrap_or("");
+    if whole || summary.chars().count() <= LIST_SUMMARY_CHARS {
+        return run_brief(run);
+    }
+    let mut cut = run.clone();
+    cut["summary"] = serde_json::Value::String(format!("{}…", summary.chars().take(LIST_SUMMARY_CHARS).collect::<String>()));
+    run_brief(&cut)
+}
+
+async fn run_cron_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let url = format!("{}/agentmux/jobs", local_url.trim_end_matches('/'));
@@ -190,9 +204,29 @@ async fn run_cron_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         return Ok(paused_all.map(|p| format!("{p}
 No drone triggers configured.")).unwrap_or_else(|| "No drone triggers configured.".to_string()));
     }
+    let flag = |k: &str| arguments.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let (all, mine) = (flag("all"), flag("mine"));
+    let id = arguments.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let enabled = |j: &serde_json::Value| j["enabled"].as_bool().unwrap_or(false);
+    let yours = |j: &serde_json::Value| j["mine"].as_bool().unwrap_or(false);
+    let shown: Vec<&serde_json::Value> = jobs
+        .iter()
+        .filter(|j| match id {
+            Some(id) => j["id"].as_str() == Some(id),
+            None if mine => yours(j),
+            None => all || enabled(j),
+        })
+        .collect();
+    // By default the paused ones are only counted: there are far more of them than anyone is looking for.
+    let hidden = (id.is_none() && !mine && !all).then(|| jobs.iter().filter(|j| !enabled(j)).collect::<Vec<_>>()).filter(|h| !h.is_empty());
     let mut lines: Vec<String> = paused_all.into_iter().collect();
-    lines.push(format!("{} drone trigger(s):", jobs.len()));
-    for j in &jobs {
+    lines.push(match (shown.len(), id) {
+        (0, Some(id)) => format!("No drone trigger has the id {id}."),
+        (0, None) if mine => format!("None of the {} drone trigger(s) is yours.", jobs.len()),
+        (0, None) => "No enabled drone triggers.".to_string(),
+        (n, _) => format!("{n} drone trigger(s):"),
+    });
+    for j in shown {
         let status_str = if j["enabled"].as_bool().unwrap_or(false) {
             "enabled".to_string()
         } else {
@@ -205,7 +239,7 @@ No drone triggers configured.")).unwrap_or_else(|| "No drone triggers configured
         let fires = j["fire_count"].as_i64().unwrap_or(0);
         let max = j["max_fires"].as_i64().map(|n| format!("/{n}")).unwrap_or_default();
         let age_bound = j["expires_in_secs"].as_i64().map(|n| format!("  expires_in={n}s")).unwrap_or_default();
-        let last = j.get("last_run").filter(|r| r.is_object()).map(run_brief).unwrap_or_else(|| "none".to_string());
+        let last = j.get("last_run").filter(|r| r.is_object()).map(|r| last_run_line(r, id.is_some())).unwrap_or_else(|| "none".to_string());
         // A cap skips its runs today; they resume at the operator's midnight.
         let over_cap = j["over_cap"].as_str().map(|c| format!("  OVER CAP TODAY ({c})")).unwrap_or_default();
         // Scheduled fires that reached no one (not counted in fires=), and why the last did
@@ -229,6 +263,13 @@ No drone triggers configured.")).unwrap_or_else(|| "No drone triggers configured
             status_str,
             next,
             j["expression"].as_str().unwrap_or("?"),
+        ));
+    }
+    if let Some(hidden) = hidden {
+        let of_yours = hidden.iter().filter(|j| yours(j)).count();
+        lines.push(format!(
+            "{} paused trigger(s) not shown ({of_yours} yours): list with all: true, or mine: true for yours.",
+            hidden.len()
         ));
     }
     Ok(lines.join("\n"))
@@ -325,7 +366,11 @@ async fn run_cron_report(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 /// One run on one line: state (and reason), outcome, when, cost, summary.
 fn run_brief(r: &serde_json::Value) -> String {
     let s = |k: &str| r[k].as_str().unwrap_or("");
-    let mut state = s("state").to_string();
+    // A run that ended while waiting keeps `pending`: its end time says it waits no more (srv's `ended_pending`).
+    let mut state = match s("state") {
+        "pending" if r["ended_at_ms"].is_i64() => (if s("reason") == "expired" { "missed" } else { "skipped" }).to_string(),
+        other => other.to_string(),
+    };
     if !s("reason").is_empty() {
         state = format!("{state} ({})", s("reason"));
     }
@@ -382,6 +427,16 @@ mod tests {
         assert!(drone_job_body(&json!({ "drone_id": "d1", "expression": "* * * * *" })).is_err(), "a name is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n" })).is_err(), "a trigger is needed");
         assert!(drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *", "event": { "source": "poll" } })).is_err(), "not both");
+    }
+
+    #[test]
+    fn a_run_that_ended_while_waiting_does_not_read_as_pending() {
+        let run = |reason: &str, ended: serde_json::Value| {
+            run_brief(&json!({ "id": "r1", "state": "pending", "reason": reason, "outcome": "unknown", "ended_at_ms": ended }))
+        };
+        assert!(run("paused", json!(1_800_000_000_000i64)).contains("skipped (paused)"), "{}", run("paused", json!(1)));
+        assert!(run("expired", json!(1_800_000_000_000i64)).contains("missed (expired)"));
+        assert!(run("target_stopped", serde_json::Value::Null).contains("pending (target_stopped)"), "still waiting");
     }
 
     #[test]

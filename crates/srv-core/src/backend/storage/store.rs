@@ -18,6 +18,7 @@ use crate::backend::obj::{mux_obj_from_json, mux_obj_to_json, StoreObj};
 use crate::registry::{DefinitionStore, Registry};
 
 use super::error::StoreError;
+use super::filestore::off_worker::off_worker;
 use super::migrations::{
     check_schema_compat, run_identity_store_schema, run_object_schema, run_shared_store_schema,
     stamp_version, IDENTITY_STORE_SCHEMA_VERSION, OBJECT_SCHEMA_VERSION,
@@ -101,6 +102,8 @@ pub struct Store {
     /// Service can hold this lock for hours, which must not stop every MuxBus
     /// reader.
     pub(super) muxbus_save_lock: Mutex<()>,
+    /// How many times the person has signed out of MuxBus since start: a sign-in saved across one is not kept.
+    pub(super) muxbus_sign_outs: std::sync::atomic::AtomicU64,
     /// Told about every change to a Global Memory entry or its order, after
     /// it commits — the Global Memory record's write-through
     /// (`backend::memory::global_record`,
@@ -167,6 +170,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -227,6 +231,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -268,6 +273,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -306,6 +312,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -323,6 +330,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -357,6 +365,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -423,6 +432,7 @@ impl Store {
         check_schema_compat(&conn, OBJECT_SCHEMA_VERSION, "objects.db")?;
         run_object_schema(&conn)?;
         conn.execute_batch(super::user_workspaces::SCHEMA)?;
+        conn.execute_batch(super::approvals::SCHEMA)?;
         // `id_store` is this store when there is no shared one, and the record of memory passes is read through it.
         super::dreams::apply_schema(&conn)?;
         stamp_version(&conn, OBJECT_SCHEMA_VERSION)?;
@@ -437,6 +447,7 @@ impl Store {
             registry_agents_base: Mutex::new(None),
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
+            muxbus_sign_outs: Default::default(),
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
@@ -779,25 +790,31 @@ impl Store {
     ///
     /// This is the key performance primitive — reduces N lock acquisitions
     /// and N fsyncs to 1 each.
+    ///
+    /// The commit waits for the disk, so on a runtime worker the worker's other
+    /// tasks are moved off it first. It is still committed when this returns:
+    /// what the caller publishes afterwards is already stored.
     pub fn with_tx<F, R>(&self, f: F) -> Result<R, StoreError>
     where
         F: FnOnce(&StoreTx) -> Result<R, StoreError>,
     {
-        let _writing = crate::backend::vault::write_lock();
-        let conn = self.conn.lock().unwrap();
-        conn.execute_batch("BEGIN")?;
-        let held = self.held.snapshot();
-        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
-        let done = f(&tx).and_then(|result| {
-            conn.execute_batch("COMMIT")?;
-            Ok(result)
-        });
-        if done.is_err() {
-            // What is held stays with the rows, which are as they were.
-            let _ = conn.execute_batch("ROLLBACK");
-            self.held.restore(held);
-        }
-        done
+        off_worker(|| {
+            let _writing = crate::backend::vault::write_lock();
+            let conn = self.conn.lock().unwrap();
+            conn.execute_batch("BEGIN")?;
+            let held = self.held.snapshot();
+            let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
+            let done = f(&tx).and_then(|result| {
+                conn.execute_batch("COMMIT")?;
+                Ok(result)
+            });
+            if done.is_err() {
+                // What is held stays with the rows, which are as they were.
+                let _ = conn.execute_batch("ROLLBACK");
+                self.held.restore(held);
+            }
+            done
+        })
     }
 
     // ── Migration state (db_migrations — shared store only) ──────────────

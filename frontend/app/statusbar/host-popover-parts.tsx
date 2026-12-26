@@ -17,7 +17,8 @@ import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton 
 import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
-import { isLinux, isMacOS } from "@/util/platformutil";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { Button, Switch } from "@/app/element/ui";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
@@ -25,6 +26,13 @@ import type { HostInfo, HostPanelState, HostPopoverPanelProps } from "./host-pop
 
 type Props = { p: HostPopoverPanelProps };
 type StateProps = Props & { t: HostPanelState };
+/** Turning LAN on can raise the server system's own prompt. */
+const lanEnableKey = () =>
+    keyForSystem(knownSrvPlatform(), "hostPopover.lanEnable", {
+        win32: "hostPopover.lanEnable.win32",
+        darwin: "hostPopover.lanEnable.darwin",
+    });
+
 /** The host's details; only rendered while there are some. */
 const info = (p: HostPopoverPanelProps): HostInfo => p.hostInfo()!;
 
@@ -119,7 +127,7 @@ export function LanRows(props: Props): JSX.Element {
                 </span>
                 <span
                     class="status-bar-toggle"
-                    data-tip={p.lanDiscoveryEnabled() ? tr("hostPopover.lanDisable") : tr("hostPopover.lanEnable")}
+                    data-tip={p.lanDiscoveryEnabled() ? tr("hostPopover.lanDisable") : tr(lanEnableKey())}
                     style={{ "margin-left": "auto" }}
                 >
                     <Switch
@@ -254,7 +262,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
         <Show when={t.showMuxbusCloud() && muxbus.isConfigured() && accountSignInOffered()}>
             <div class="status-bar-popover-divider" />
             <MuxBusRow {...props} />
-            <Show when={isMacOS() && !t.muxbusOk()}>
+            <Show when={knownSrvPlatform() === "darwin" && !t.muxbusOk()}>
                 <div class="status-bar-popover-info-notice" role="status">
                     <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
                         {"🔒"}
@@ -264,7 +272,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                     </span>
                 </div>
             </Show>
-            <Show when={isLinux() && !t.muxbusOk()}>
+            <Show when={knownSrvPlatform() === "linux" && !t.muxbusOk()}>
                 <div class="status-bar-popover-info-notice" role="status">
                     <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
                         {"🔒"}

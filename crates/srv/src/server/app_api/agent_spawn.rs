@@ -54,6 +54,7 @@ pub(crate) const CREATED_BY_CONTENT: &str = "agent:created_by";
 pub(crate) fn written_only_by_srv(content_type: &str) -> bool {
     content_type == WORKER_OF_CONTENT || content_type == CREATED_BY_CONTENT || content_type == crate::backend::model_gateway::launch::CONTENT_TYPE || content_type == crate::backend::model_gateway::switch::PREVIOUS_TYPE
         || content_type == crate::backend::model_gateway::launch::LEAVING_TYPE
+        || content_type == crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT
 }
 
 /// The agent that made `def_id`: the one that created it, or the leader it is a worker of.
@@ -268,28 +269,8 @@ async fn launch(
     if let Some(stand_in) = reserved {
         crate::server::agent_lifecycle::rekey_reservation(state, stand_in, &worker.id);
     }
-    let placed = container::apply(state, &mut worker, &runtime.placement).and_then(|()| route::apply(state, &mut worker, runtime));
-    let marked = placed.and_then(|()| {
-        state
-            .mstore
-            .agent_content_set(&crate::backend::storage::store::AgentContent {
-                agent_id: worker.id.clone(),
-                content_type: WORKER_OF_CONTENT.to_string(),
-                content: json!({ "agent": leader.def.name, "id": leader.def.id }).to_string(),
-                updated_at: agentmux_common::time::now_ms(),
-            })
-            .map_err(|e| format!("mark it as a worker: {e}"))
-    });
-    let linked = marked.and_then(|()| {
-        if account.id.is_empty() {
-            return Ok(());
-        }
-        state
-            .identity_store
-            .agent_identity_link(&worker.id, &account.id, &account.provider)
-            .map_err(|e| format!("link its account: {e}"))
-    });
-    let opened = match linked {
+    let set_up = set_up_worker(state, leader, &mut worker, runtime, account);
+    let opened = match set_up {
         Ok(()) => open_worker(state, leader, &worker, tab_id, runtime).await,
         Err(e) => Err(e),
     };
@@ -301,6 +282,35 @@ async fn launch(
             Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("the worker couldn't be opened, and was removed: {e}")))
         }
     }
+}
+
+/// Make the new definition `worker` the leader's worker: where it runs and on what, whose worker it is, its account, and
+/// its row in My Agents.
+fn set_up_worker(state: &AppState, leader: &Leader, worker: &mut AgentDefinition, runtime: &WorkerRuntime, account: &WorkerAccount) -> Result<(), String> {
+    container::apply(state, worker, &runtime.placement)?;
+    route::apply(state, worker, runtime)?;
+    state
+        .mstore
+        .agent_content_set(&crate::backend::storage::store::AgentContent {
+            agent_id: worker.id.clone(),
+            content_type: WORKER_OF_CONTENT.to_string(),
+            content: json!({ "agent": leader.def.name, "id": leader.def.id }).to_string(),
+            updated_at: agentmux_common::time::now_ms(),
+        })
+        .map_err(|e| format!("mark it as a worker: {e}"))?;
+    if !account.id.is_empty() {
+        state
+            .identity_store
+            .agent_identity_link(&worker.id, &account.id, &account.provider)
+            .map_err(|e| format!("link its account: {e}"))?;
+    }
+    // My Agents lists agents with a name row, not bare definitions. Without it the worker still works, and the list gives it one later.
+    match state.mstore.instance_name_if_unnamed(&worker.id, &account.id) {
+        // A list that is already open looks again only when told, and what it was told at the copy came before this row.
+        Ok(_) => state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0),
+        Err(e) => tracing::warn!(agent = %worker.id, error = %e, "agent.spawn: the worker is not listed in My Agents yet"),
+    }
+    Ok(())
 }
 
 /// The verified caller, if it may spawn: an agent's own pane, host or container, not a
@@ -407,7 +417,7 @@ pub(crate) fn account_for_job(state: &AppState, leader_uid: &str, requested: Opt
     let block_id = state.reactive_handler.block_for_uid(leader_uid)?;
     let leader = leader_at(state, block_id).ok()?;
     let provider = state.id_store.resolve_effective_provider_id(&leader.def);
-    let account = choose_account(state, &leader, &provider, requested).ok()?;
+    let account = choose_account_for(state, &leader, &provider, requested, leader.def.runtime().is_container()).ok()?;
     Some((account.id, account.provider))
 }
 
@@ -503,6 +513,14 @@ pub(crate) struct WorkerAccount {
 /// of the user's other accounts for the provider that can, with a note
 /// saying why. Refused when the one asked for can't run, or none can.
 fn choose_account(state: &AppState, leader: &Leader, provider: &str, requested: Option<&str>) -> Result<WorkerAccount, SpawnError> {
+    choose_account_for(state, leader, provider, requested, false)
+}
+
+/// [`choose_account`] for a worker that runs in a container when `container` is set. A container agent signs in on its own
+/// (`container::own_login`), so another account's sign-in says nothing of it: when the leader's account can't run, the worker
+/// is not put on another account for the leader, which could have no container sign-in. It is refused with the reason, and
+/// the leader names an account (`account`) when it knows the container is signed in there.
+fn choose_account_for(state: &AppState, leader: &Leader, provider: &str, requested: Option<&str>, container: bool) -> Result<WorkerAccount, SpawnError> {
     use crate::backend::providers::resolve_provider_alias;
     let provider = resolve_provider_alias(provider).to_string();
     // The channel's own accounts and their sign-in state: what a spawn can
@@ -546,6 +564,14 @@ fn choose_account(state: &AppState, leader: &Leader, provider: &str, requested: 
         .find_map(|l| accounts.iter().find(|a| a.id == l.account_id));
     match (leader_account, usable()) {
         (Some(a), _) if !blocked.contains_key(&a.id) => Ok(pick(a, None)),
+        (Some(a), Some(_)) if container => Err(refuse(
+            StatusCode::CONFLICT,
+            format!(
+                "NO_ACCOUNT: your account {} {}; a container agent signs in on its own, so it is not put on another account for you. Name an account (account) that is signed in inside its container, or wait",
+                account_label_in(a, &accounts),
+                blocked[&a.id]
+            ),
+        )),
         (Some(a), Some(other)) => {
             let note = format!("Your account {} {}, so it runs on {} instead.", account_label_in(a, &accounts), blocked[&a.id], account_label_in(other, &accounts));
             Ok(pick(other, Some(note)))
@@ -581,7 +607,10 @@ pub(crate) fn account_blocks_at(state: &AppState, accounts: &[IdentityAccount], 
         return blocked;
     };
     for (block, _) in blocks {
-        let failure = crate::backend::agent_state::failure_of_block(&block);
+        // A container agent's refused sign-in is its own: it blocks no account for the host's agents (`counts_against_account`).
+        let failure = crate::backend::agent_state::failure_of_block(&block).filter(|f| crate::backend::agent_state::counts_against_account(&block, f));
+        // A model route out of credits is the route key's balance, not the plan's quota (as `blocking_failure` has it).
+        let failure = failure.filter(|f| !(f.code == FailureClass::UsageLimit && f.title == crate::agents::failure::ROUTE_CREDITS_TITLE));
         let why = match failure.map(|f| (f.code, f.resets_at_ms)) {
             Some((FailureClass::UsageLimit, reset)) if reset.is_none_or(|r| r > now_ms) => {
                 "is out of quota (a pane on it hit the plan's usage limit)"
@@ -777,7 +806,22 @@ pub(super) async fn announce_start(
     body: String,
     quote: &str,
 ) -> Result<bool, SpawnError> {
-    use crate::sagas::agent_notice::{self, Go, Kind, Notice, Outcome, Waiver};
+    announce_card(crate::sagas::agent_notice::Kind::Spawn, state, leader, user_instruction, route_asked, headline, body, quote).await
+}
+
+/// `announce_start`, saying what kind of card it is: an import starts nothing, and its card must not say it does.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn announce_card(
+    kind: crate::sagas::agent_notice::Kind,
+    state: &AppState,
+    leader: &Leader,
+    user_instruction: &str,
+    route_asked: bool,
+    headline: String,
+    body: String,
+    quote: &str,
+) -> Result<bool, SpawnError> {
+    use crate::sagas::agent_notice::{self, Go, Notice, Outcome, Waiver};
     let provenance = blockcontroller::get_controller(&leader.block_id).and_then(|c| c.turn_provenance());
     let gate = crate::sagas::self_quit::gate(provenance.as_ref(), user_instruction);
     let waived = if gate.is_ok() && !route_asked {
@@ -788,7 +832,7 @@ pub(super) async fn announce_start(
         None
     };
     let notice = Notice {
-        kind: Kind::Spawn,
+        kind,
         block_id: leader.block_id.clone(),
         agent_id: leader.def.id.clone(),
         agent: leader.def.name.clone(),

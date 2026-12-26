@@ -280,7 +280,7 @@ fn is_lines_file(m: &Member) -> bool {
     m.path.extension().is_some_and(|e| e == "jsonl")
 }
 
-fn import_name(sid: &str, rel: &str) -> String {
+pub(crate) fn import_name(sid: &str, rel: &str) -> String {
     format!("import/{sid}/{rel}")
 }
 

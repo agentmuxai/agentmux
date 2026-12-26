@@ -23,8 +23,9 @@ vi.mock("@/app/view/vault/open-vault", () => ({ openVault: vi.fn(async () => {})
 
 let uses: UseRequest[] = [];
 let requests: VaultRequest[] = [];
+let accounts: Record<string, string> = {};
 const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise<unknown> => {
-    if (op === "list") return { entries: [], problem: null, requests, uses, backend: "keychain" };
+    if (op === "list") return { entries: [], problem: null, requests, uses, accounts, backend: "keychain" };
     return {};
 });
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
@@ -32,6 +33,7 @@ vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 import { __resetPaneRequests, paneRequests } from "@/app/store/pane-requests";
 import { PaneRequestDock } from "@/app/view/agent/pane-requests/PaneRequestDock";
 import { refreshVault } from "@/app/view/vault/vault-store";
+import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { VaultRequestsList } from "@/app/view/vault/vault-requests-list";
 import { SummaryStatus } from "@/app/statusbar/SummaryStatus";
 import { VaultRowAsks } from "./vault-row-asks";
@@ -94,6 +96,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
         cleanup();
         uses = [];
         requests = [];
+        accounts = {};
         await refreshVault();
         __resetPaneRequests();
     });
@@ -255,6 +258,38 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
     });
 
+    it("heads the question about saving a changed password with Save?, which its buttons answer", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Save?");
+    });
+
+    it("says what not saving costs once, above the question", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const warnings = screen.getAllByText("If you don't save it, the password in your Vault for this site may stop working.");
+        expect(warnings).toHaveLength(1);
+        const title = document.querySelector(".vault-request-card-title")!;
+        expect(warnings[0].compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("names the account of a typed password only where agents can't read or picture it", async () => {
+        uses = [use({ agent_typed: true, account: true, change: true, command: "", field: "", offer_always: false, origin: "https://shop.example" })];
+        accounts = { "use-1": "ann@example.com" };
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        const name = screen.getByText("ann@example.com");
+        expect(name.matches("[data-operator-only][data-agent-hidden]")).toBe(true);
+        // Nowhere else: not in other text, a label or a tooltip.
+        name.remove();
+        expect(document.body.innerHTML).not.toContain("ann@example.com");
+    });
+
     it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {
         requests = [request()];
         await refreshVault();
@@ -262,6 +297,52 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await screen.findByTestId("pane-request-dock");
         expect(document.querySelector(".vault-request-card")?.getAttribute("data-prompt-class")).toBe("your-turn");
         expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Your turn");
+    });
+
+    it("tells two requests with one name apart by the site and user name given, on the card and in the list", async () => {
+        const login = (id: string, username: string) => request({ id, kind: "login", label: "Shop login", fields: { site: "https://shop.example", username } });
+        requests = [login("req-1", "ann@example.com"), login("req-2", "bob@example.com")];
+        await refreshVault();
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        const region = await screen.findByRole("region", { name: "Agents' requests" });
+        const rows = [...region.querySelectorAll("[data-request]")].map((e) => e.textContent ?? "");
+        expect(rows[0]).toContain("ann@example.com");
+        expect(rows[0]).toContain("https://shop.example");
+        expect(rows[1]).toContain("bob@example.com");
+        list.unmount();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".vault-request-card")?.textContent).toContain("ann@example.com");
+    });
+
+    const longHost = `${"sign-in.".repeat(14)}accounts.evil.example`;
+
+    it("keeps a long site's domain whole on the card, in the list and in the form, and says what is wrong with it", async () => {
+        const asked = request({ kind: "login", label: "Shop login", fields: { site: `https://shop.example@${longHost}/in`, username: "ann" } });
+        requests = [asked];
+        await refreshVault();
+        const whole = (at: Element) => {
+            expect(at.querySelector('[data-testid="vault-origin"]')?.textContent).toBe(`https://${longHost}/in`);
+            expect(at.querySelector('[data-warning="userinfo"]')).toBeTruthy();
+        };
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        whole(await screen.findByRole("region", { name: "Agents' requests" }));
+        list.unmount();
+        const dock = render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        whole(document.querySelector(".vault-request-card")!);
+        dock.unmount();
+        render(() => <VaultEntryForm target={{ mode: "new", section: "logins", request: asked }} onClose={() => {}} />);
+        await waitFor(() => whole(document.querySelector(".vault-form-asked-site")!));
+    });
+
+    it("cuts a long site at its left on the Always button of a sign-in, never its domain", async () => {
+        uses = [use({ signin: true, offer_always: true, command: "", origin: `https://${longHost}`, field: "an***" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const button = (await screen.findByRole("button", { name: /Always/ })).textContent!;
+        expect(button).toMatch(/ …sign-in\..*\.accounts\.evil\.example$/);
+        expect(button.length).toBeLessThan(140);
     });
 
     it("denies all from an agent waiting on more than one, uses and asks for entries alike, whatever the agent's case", async () => {
@@ -307,6 +388,22 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await waitFor(() => expect(paneRequests.of(PANE)).toHaveLength(0));
         render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
         expect(screen.queryByText(/Parked token/)).toBeNull();
+    });
+
+    it("moves a request's card to the pane its agent runs in after a restart", async () => {
+        // Before the agent runs again srv names no pane; then it names the new one.
+        requests = [request({ block_id: "", pane: "" })];
+        await refreshVault();
+        requests = [request()];
+        await refreshVault();
+        expect(paneRequests.of(PANE)).toHaveLength(1);
+        requests = [request({ block_id: "", pane: "agent-pane-2" })];
+        await refreshVault();
+        expect(paneRequests.of(PANE), "not in the pane it left").toHaveLength(0);
+        expect(paneRequests.of("agent-pane-2")).toHaveLength(1);
+        const [card] = paneRequests.of("agent-pane-2");
+        await refreshVault();
+        expect(paneRequests.of("agent-pane-2"), "one that stays is not drawn anew").toEqual([card]);
     });
 
     it("keeps what the person typed in the Vault pane's list when srv's lists refresh", async () => {

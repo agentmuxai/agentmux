@@ -32,6 +32,7 @@ import {
     waitingOn,
 } from "./kanban-columns";
 import { refOf } from "./kanban-boards";
+import { DonePills } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
 import { CardMedia } from "./kanban-media";
 import { PrChip, prChip, PrFlowLine, WaitingOnLine } from "./kanban-prs";
@@ -182,9 +183,10 @@ function createCardState(props: KanbanCardProps): CardState {
         return null;
     });
     // The card's left edge is its agent's colour; a task for no one keeps the plain border.
+    const fit = useFitToPane();
     const stripe = createMemo(() => {
         const w = who();
-        return w ? agentColor(w.agent, w.uid, props.colors) : undefined;
+        return w ? fit(agentColor(w.agent, w.uid, props.colors)) : undefined;
     });
     const s: CardState = {
         props,
@@ -431,6 +433,7 @@ function FactPills({ s }: { s: CardState }) {
                 )}
             </Show>
             <Show when={checklistProgress(t())}>{(p) => <Pill icon="list-check">{p()}</Pill>}</Show>
+            <DonePills task={t()} />
             <Show
                 when={prChip(t().card)}
                 fallback={

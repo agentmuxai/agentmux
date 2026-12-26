@@ -16,8 +16,10 @@
 #                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
 # Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. On Linux also
-# sudo, ssh and sshd, and for `built` systemd: the server starts an upgrade only for a run that is shown to be the person's, so the
-# update is typed over ssh, on a terminal, to an sshd of this run's own (127.0.0.1 only, keys made for the run, stopped at the end).
+# sudo, ip, ssh and sshd, and for `built` systemd: the server starts an upgrade only for a run that is shown to be the person's, so
+# the update is typed over ssh, on a terminal, to an sshd of this run's own (keys made for the run, stopped at the end). The login
+# comes from a network namespace of the run's own, over a veth pair: the server takes no ssh session while this computer has one
+# open to itself, so a login over loopback is refused.
 # Everything else runs in a temporary HOME; nothing outside it is touched. It prints `PASS`/`FAIL` lines and exits 1 when a case
 # fails. `HARNESS_PORT` (default 7391) is the server's web port, `HARNESS_SSH_PORT` (default 47392) the sshd's.
 set -uo pipefail
@@ -37,6 +39,11 @@ MODE="${1:-}"
 PORT="${HARNESS_PORT:-7391}"
 SSH_PORT="${HARNESS_SSH_PORT:-47392}"
 RELEASE_PORT=47391
+# The veth pair of the login (documentation addresses): the sshd listens on this side, the login comes from the namespace's.
+NEAR=192.0.2.1
+FAR=192.0.2.2
+NS="amharness$$"
+NS_MADE=""
 ORIGIN="http://127.0.0.1:$RELEASE_PORT"
 FAILED=0
 T="$(mktemp -d)"
@@ -53,6 +60,8 @@ HANG_SECONDS=100017
 cleanup() {
     "$B/current/bin/agentmux" "${H[@]}" stop --force >/dev/null 2>&1 || true
     [ ! -s "$T/ssh/pid" ] || sudo kill "$(cat "$T/ssh/pid")" 2>/dev/null || true
+    # The pair goes with its far end.
+    [ -z "$NS_MADE" ] || sudo ip netns del "$NS" 2>/dev/null || true
     [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
     # What is still running from this run (a server the helper started, the stand-in that never answers) would hold the job's output
     # open and keep the step from ending: list it, then stop it.
@@ -68,19 +77,36 @@ pass() { echo "  PASS $1"; }
 fail() { echo "  FAIL $1"; FAILED=$((FAILED + 1)); }
 ag() { "$B/current/bin/agentmux" "${H[@]}" "$@"; }
 
+# The other end of the login: a namespace joined to this computer by a veth pair.
+start_namespace() {
+    command -v ip >/dev/null 2>&1 || { echo "ip is needed (iproute2)"; return 1; }
+    sudo ip netns add "$NS" && NS_MADE=1 &&
+        sudo ip link add "amh$$" type veth peer name "amp$$" && sudo ip link set "amp$$" netns "$NS" &&
+        sudo ip addr add "$NEAR/30" dev "amh$$" && sudo ip link set "amh$$" up &&
+        sudo ip -n "$NS" addr add "$FAR/30" dev "amp$$" && sudo ip -n "$NS" link set "amp$$" up
+}
+
+# Runs a command in that namespace as this user: from_outside <seconds> <command...>. The limit is inside: sudo does not pass on a
+# signal from its own process group, so a `timeout` around it would not stop a command that hangs.
+from_outside() {
+    local limit="$1"; shift
+    sudo ip netns exec "$NS" sudo -u "$(id -un)" timeout "$limit" "$@"
+}
+
 # An sshd a person can log in to: only this user, only with this run's key.
 start_sshd() {
     local d="$T/ssh" me sshd
     me="$(id -un)"; sshd="$(PATH="$PATH:/usr/sbin:/sbin" command -v sshd)" || { echo "sshd is needed (openssh-server)"; return 1; }
     mkdir -m 700 "$d" && ssh-keygen -q -t ed25519 -N '' -f "$d/host" && ssh-keygen -q -t ed25519 -N '' -f "$d/id" || return 1
-    echo "[127.0.0.1]:$SSH_PORT $(cut -d' ' -f1,2 "$d/host.pub")" >"$d/known_hosts"
-    printf '%s\n' "Port $SSH_PORT" "ListenAddress 127.0.0.1" "HostKey $d/host" "PidFile $d/pid" "AllowUsers $me" "AuthorizedKeysFile $d/id.pub" \
+    start_namespace || return 1
+    echo "[$NEAR]:$SSH_PORT $(cut -d' ' -f1,2 "$d/host.pub")" >"$d/known_hosts"
+    printf '%s\n' "Port $SSH_PORT" "ListenAddress $NEAR" "HostKey $d/host" "PidFile $d/pid" "AllowUsers $me" "AuthorizedKeysFile $d/id.pub" \
         "AuthenticationMethods publickey" "UsePAM yes" "StrictModes no" >"$d/config"
     sudo mkdir -p /run/sshd && sudo "$sshd" -f "$d/config" -E "$d/log" || return 1
-    [ "$(timeout 60 "${LOGIN[@]}" echo logged in)" = "logged in" ] || { echo "no login over ssh:"; sudo cat "$d/log"; return 1; }
+    [ "$(from_outside 60 "${LOGIN[@]}" echo logged in </dev/null)" = "logged in" ] || { echo "no login over ssh:"; sudo cat "$d/log"; return 1; }
 }
 LOGIN=(ssh -F none -i "$T/ssh/id" -p "$SSH_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
-    -o "UserKnownHostsFile=$T/ssh/known_hosts" -o LogLevel=ERROR "$(id -un)@127.0.0.1")
+    -o "UserKnownHostsFile=$T/ssh/known_hosts" -o LogLevel=ERROR "$(id -un)@$NEAR")
 
 # `update --yes --now`, bounded: the command follows an upgrade for up to 30 minutes, and a hung one must not hold the job. On Linux it
 # is typed the way a person at another machine does, in a terminal over ssh. On macOS a run that is in no agent's tree is the person's.
@@ -88,7 +114,7 @@ upd() {
     local limit="$1"; shift
     local run=(env "HOME=$HOME" "$B/current/bin/agentmux" "${H[@]}" update --yes --now "$@")
     [ "$PLATFORM" != macos-arm64 ] || { timeout "$limit" "${run[@]}"; return; }
-    timeout "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r'
+    from_outside "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r'
 }
 # The same command as a job of the system's service manager, as a timer starts one: nothing shows whose it is.
 upd_as_a_job() {

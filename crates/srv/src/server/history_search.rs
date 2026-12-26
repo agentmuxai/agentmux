@@ -107,7 +107,8 @@ pub(super) async fn handle_reactive_history_search(
     let started = std::time::Instant::now();
     // Another agent's search never follows a shared folder, even when the caller asks.
     let record_only = row.id != uid;
-    let opts = history_search_options(&params, started, record_only);
+    let mut opts = history_search_options(&params, started, record_only);
+    opts.harness = state.id_store.resolve_effective_provider_id(&row);
     // Parsing sessions is blocking filesystem work: keep it off the async workers.
     let history = state.history_service.clone();
     let store = state.identity_store.clone();
@@ -196,6 +197,7 @@ fn history_search_options(
         include_inferred: params.include_inferred && !record_only,
         record_only,
         deadline: Some(started + HISTORY_SEARCH_BUDGET),
+        harness: String::new(),
     }
 }
 

@@ -17,7 +17,8 @@ import type { useSending } from "./agent-view-sending";
 import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
-import { refusedSendOf } from "./failure/refused-send";
+import { sendRefused } from "./failure/refused-send";
+import { useSignInFollowUps } from "./failure/useSignInFollowUps";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
@@ -25,6 +26,7 @@ import { ownSendOf } from "./offline/own-send";
 import { retryMessage, useOfflineInput } from "./offline/useOfflineInput";
 import { createSpendCards } from "./spend-stopped";
 import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
+import { turnFailure } from "./failure/refused-message";
 
 export function useFailureHandling(p: {
     found: PaneFoundation;
@@ -45,8 +47,8 @@ export function useFailureHandling(p: {
     // sent it, and ask the agent to go on otherwise (`retryMessage`; an older message is never sent again). With none (the
     // agent failed on its first launch) relaunch the agent, rather than dismissing the row silently (spec §5.1).
     const retryLastTurn = () => {
-        const unsent = refusedSendOf(model.blockId); // Refused, so never in the conversation: it goes first, as new.
-        if (unsent) return void commands.sendWithState(unsent.text, unsent.attachments, unsent.system);
+        // Refused, so never in the conversation: it goes first, as new.
+        if (sendRefused(model.blockId, commands.sendWithState)) return;
         const last = retryMessage(p.shown.getDocument(), ownSendOf(model.blockId));
         if (last) {
             // The conversation holds it from the first send: a retry delivers it again but adds no second copy.
@@ -67,7 +69,7 @@ export function useFailureHandling(p: {
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
-        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: paneModel.state.failure?.turnAttempted ?? false }),
+        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: turnFailure(paneModel.state.failure)?.turnAttempted ?? false }),
         // "Sign in again" restarts the controller on success: disabled while the pane works. paneBusy
         // alone goes dark for a turn held only by background work, whose controller is still live.
         busy: () => p.sending.paneBusy() || workingFromPhase(paneModel.state.turnPhase),
@@ -79,9 +81,12 @@ export function useFailureHandling(p: {
         agentDefinitionId: () => getBlockMetaKeyAtom(model.blockId, "agentId")() as string | undefined,
         paneModel,
         status,
-        refreshLinkedAccountId: account.refreshLinkedAccountId,
+        account,
     });
     late.declareAuthHealthy = declareAuthHealthy;
+
+    // A refused message given back, and a sign-in made from outside (failure/useSignInFollowUps.ts).
+    useSignInFollowUps({ blockId: model.blockId, paneModel, loginStatus, status, declareAuthHealthy });
 
     // The failure row and its actions: per-class buttons and a bounded auto-retry ladder for transient
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).

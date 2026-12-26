@@ -21,7 +21,7 @@ use std::path::PathBuf;
 
 use base64::Engine;
 
-use super::Service;
+use super::{is_valid_id, Service};
 use crate::backend::rpc_types::AttachmentRef;
 
 /// Inline at most this many base64 bytes in one Claude message. The API
@@ -37,6 +37,9 @@ pub const INLINE_PDF_MAX_PAGES: u32 = 100;
 
 pub const BLOCK_OPEN: &str = "<attached_files>";
 pub const BLOCK_CLOSE: &str = "</attached_files>";
+/// Between a file's name (and note) and its path.
+const BEFORE_PATH: &str = " — ";
+const GONE: &str = "(no longer available)";
 
 /// One attachment resolved to the file the agent gets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,14 +232,14 @@ fn list_block_from(sender: Option<&str>, items: &[Resolved], missing: &[String],
             .map(|n| format!(" [{n}]"))
             .unwrap_or_default();
         out.push_str(&format!(
-            "{}. {}{note} — {}\n",
+            "{}. {}{note}{BEFORE_PATH}{}\n",
             item.number,
             item.name,
             item.path.display()
         ));
     }
     for name in missing {
-        out.push_str(&format!("- {name} — (no longer available)\n"));
+        out.push_str(&format!("- {name}{BEFORE_PATH}{GONE}\n"));
     }
     out.push_str(BLOCK_CLOSE);
     out
@@ -277,6 +280,57 @@ pub fn append(message: &str, list: &str) -> String {
     } else {
         format!("{trimmed}\n\n{list}")
     }
+}
+
+/// A message with the list [`append`] put after it, taken apart again.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Split<'a> {
+    pub text: &'a str,
+    pub files: Vec<AttachmentRef>,
+    /// How many files the list names that are gone.
+    pub gone: usize,
+}
+
+/// Take the list off the end of `message`; `None` when it ends in none. The pane does the same with a stored message
+/// (`attached-images.ts`): a file's line ends in a path that carries its id.
+pub fn split(message: &str) -> Option<Split<'_>> {
+    let (text, list) = message.trim_end().strip_suffix(BLOCK_CLOSE)?.rsplit_once(BLOCK_OPEN)?;
+    let mut files = Vec::new();
+    let mut gone = 0;
+    for line in list.lines() {
+        if let Some(file) = listed_file(line) {
+            files.push(file);
+        } else if (line.starts_with("- ") && line.ends_with(GONE)) || numbered(line).is_some() {
+            gone += 1;
+        }
+    }
+    (gone > 0 || !files.is_empty()).then(|| Split { text: text.trim_end(), files, gone })
+}
+
+/// What follows the number of a file's line.
+fn numbered(line: &str) -> Option<&str> {
+    let (number, entry) = line.split_once(". ")?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && entry.contains(BEFORE_PATH)).then_some(entry)
+}
+
+fn listed_file(line: &str) -> Option<AttachmentRef> {
+    let entry = numbered(line)?;
+    // A name can hold the separator too, and a named copy's path repeats the name: the path is the first end that
+    // carries an id.
+    entry.rmatch_indices(BEFORE_PATH).find_map(|(at, sep)| {
+        let mut parts = entry[at + sep.len()..].rsplit(['/', '\\']);
+        let (file, folder, above) = (parts.next()?, parts.next().unwrap_or_default(), parts.next());
+        let named = above == Some("named") && is_valid_id(folder);
+        let id = if named { folder } else { file.split_once('.')?.0 };
+        is_valid_id(id).then(|| AttachmentRef { id: id.to_string(), name: without_note(&entry[..at], named.then_some(file)) })
+    })
+}
+
+/// `name [note]` → `name`. A named copy's own name says where the note starts; else it is the last bracketed part.
+fn without_note(label: &str, copy: Option<&str>) -> String {
+    let after_copy = copy.filter(|c| label.strip_prefix(c).is_some_and(|rest| rest.is_empty() || rest.starts_with(" [")));
+    let name = after_copy.or_else(|| label.strip_suffix(']').and_then(|l| l.rsplit_once(" [")).map(|(name, _)| name));
+    name.unwrap_or(label).to_string()
 }
 
 /// Names go into a one-line list entry; keep them on one line and short.
@@ -379,6 +433,33 @@ mod tests {
         ];
         assert_eq!(image_paths(&items), vec!["/s/aa.send.png".to_string(), "/s/dd.send.jpg".to_string()]);
         assert!(image_paths(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_list_reads_back_as_the_files_it_was_made_from() {
+        let id = |c: char| c.to_string().repeat(64);
+        let named = |n, c, name: &str, note: Option<&str>| {
+            file(n, name, &format!("/x [y]/named/{}/{name}", id(c)), "application/pdf", None, note)
+        };
+        let items = vec![
+            item(1, "a.png", &format!("C:\\data\\derived\\aa\\{}.v1-e2000.send.png", id('a'))),
+            named(2, 'b', "one — two.pdf", Some("PDF, 2 pages; text version: /x [y]/t.txt")),
+            named(3, 'c', "draft [old]", None),
+            item(5, "shot.png", &format!("/work/.agentmux-attachments/{}.v1-e2000.send.jpg", id('d'))),
+        ];
+        let message = append("look\n\nat these", &list_block(&items, &["swept.txt".into()], &[1]));
+        let back = split(&message).unwrap();
+        assert_eq!((back.text, back.gone), ("look\n\nat these", 1));
+        let files: Vec<_> = back.files.iter().map(|f| (f.id.clone(), f.name.as_str())).collect();
+        assert_eq!(files, [(id('a'), "a.png"), (id('b'), "one — two.pdf"), (id('c'), "draft [old]"), (id('d'), "shot.png")]);
+    }
+
+    #[test]
+    fn words_that_only_look_like_a_list_stay_words() {
+        for words in ["plain", "why does <attached_files> appear?", "<attached_files>\nnothing listed\n</attached_files>"] {
+            assert_eq!(split(words), None, "{words}");
+        }
+        assert_eq!(split(&list_block(&[], &["a.png".into()], &[])).unwrap(), Split { text: "", files: vec![], gone: 1 });
     }
 
     #[test]

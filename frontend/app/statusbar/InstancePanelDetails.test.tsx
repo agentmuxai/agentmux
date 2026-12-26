@@ -28,7 +28,7 @@ vi.mock("@/app/store/app-update", () => ({
 }));
 vi.mock("@/store/global", () => ({
     getApi: () => ({ getHostInfo: () => h.hostInfo() }),
-    getHostName: () => "narko",
+    getHostName: () => "niche",
     isDev: () => false,
     settingsAtom: () => h.settings,
 }));
@@ -55,7 +55,7 @@ const about = () => ({
 
 beforeEach(() => {
     h.settings = { "update:autodownload": false };
-    h.hostInfo = async () => ({ hostname: "NARKO", dataDir: "C:\\data" });
+    h.hostInfo = async () => ({ hostname: "NICHE", dataDir: "C:\\data" });
     h.written = [];
     h.facts = null;
     h.clipboardFails = false;

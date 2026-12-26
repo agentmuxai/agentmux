@@ -60,14 +60,9 @@ pub(super) fn spawn_base(block: &Block) -> SpawnBase {
     // A pane stored without --model/--effort (saved before the launch fixes, or
     // written by a path that forgot) would spawn on the CLI default; fill what
     // its `agent:runtime` says. Never overrides a flag already there.
-    // A container agent's turns are one-shot and read `cmd:args` again each time; its runtime picker records the
-    // choice in `agent:runtime` alone, so the model and effort stored at launch must not outrank it.
-    let cli_args = if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).is_container() {
-        crate::backend::agent_runtime::runtime_over_stale_flags(&block.meta, cli_args)
-    } else {
-        cli_args
-    };
-    let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
+    // A container agent's runtime picker records the choice in `agent:runtime` alone, so what was stored at launch
+    // must not outrank it (`turn_flags`).
+    let cli_args = crate::backend::agent_runtime::turn_flags(&block.meta, cli_args);
     let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
     SpawnBase { cli_command, cli_args, working_dir }
 }
@@ -164,11 +159,11 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
             &Some(mstore.clone()),
             &block_id,
         );
-        crate::backend::blockcontroller::shell::handle_append_block_file(
+        // As a note: the agent may be running elsewhere (one reason to refuse), with a reply still streaming.
+        crate::backend::transcript::append::append_note_line(
             &broker,
             &block_id,
-            crate::backend::blockcontroller::subprocess::SUBPROCESS_OUTPUT_SUBJECT,
-            format!("{error_frame}\n").as_bytes(),
+            &error_frame,
             Some(&filestore_gate),
             global_zone.as_deref(),
         );
@@ -210,7 +205,7 @@ pub(super) async fn prepare_attachments(
     // stream-json path also gets images and short PDFs inline. A container
     // agent can't reach a host path, so its copies are rehomed into the
     // pane's working folder (the host side of its workspace bind mount,
-    // narko #198 piece 2) and the list points there instead.
+    // niche #198 piece 2) and the list points there instead.
     let mut inline_images: Vec<serde_json::Value> = Vec::new();
     let mut image_paths: Vec<String> = Vec::new();
     let message = if attachments.is_empty() {
@@ -311,7 +306,7 @@ pub(crate) fn attachment_destination(block: &Block) -> Result<Option<String>, &'
 const CONTAINER_ATTACHMENTS_SUBDIR: &str = ".agentmux-attachments";
 
 /// Copy each resolved attachment's send-copy from its host path into `host_cwd` (the pane's working
-/// folder) and point it at the container-side path instead (narko #198 piece 2): a container agent can
+/// folder) and point it at the container-side path instead (niche #198 piece 2): a container agent can
 /// open a file under its workspace mount, never a bare host path. The copy keeps the exact trailing path
 /// [`id_bearing_suffix`] finds — `<sha256>.…` for an image/derived file, `named/<sha256>/<realname>` for
 /// any other kind — the same two shapes the composer's reload parser (`ID_RE`, `attached-images.ts`) and
@@ -348,6 +343,10 @@ pub(crate) fn rehome_for_container(
         item.path = std::path::PathBuf::from(container_path);
         item.note = item.note.map(|note| rehome_text_companion(&note, &workdir, &container_root));
         rehomed.push(item);
+    }
+    // The copies are for the agent to read, never part of the project.
+    if !rehomed.is_empty() {
+        crate::backend::git_exclude::keep_out_of_git(std::path::Path::new(host_cwd), &[CONTAINER_ATTACHMENTS_SUBDIR]);
     }
     (rehomed, missing)
 }

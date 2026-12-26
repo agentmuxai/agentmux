@@ -36,10 +36,20 @@ impl PeerReply {
     }
 }
 
+fn text_of(peer: &Value, key: &str) -> String {
+    peer.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
+}
+
 /// The name a peer is asked by: `name`, or `name/channel[/install]` so two instances of one machine are told apart.
+/// A peer that has not announced its computer name is named by its address, so it is still listed.
 fn target_of(peer: &Value) -> String {
-    let text = |key: &str| peer.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string();
-    let (name, channel, install) = (text("hostname"), text("channel"), text("install"));
+    let (mut name, channel, install) = (text_of(peer, "hostname"), text_of(peer, "channel"), text_of(peer, "install"));
+    if name.is_empty() {
+        name = text_of(peer, "address");
+    }
+    if name.is_empty() {
+        return name;
+    }
     match (channel.is_empty(), install.is_empty()) {
         (true, _) => name,
         (false, true) => format!("{name}/{channel}"),
@@ -47,7 +57,8 @@ fn target_of(peer: &Value) -> String {
     }
 }
 
-/// The peers `host: all` asks, from the local answer's `peers`: one per instance, with what the LAN poll says of each.
+/// The peers `host: all` asks, from the local answer's `peers`: one per name and install, with what the LAN poll says
+/// of each. Never by `instance_id`, which is the release (`v<version>`): every computer on one release has the same.
 fn peers_of(local: &Value) -> Vec<(String, Value)> {
     let mut seen = HashSet::new();
     local
@@ -55,10 +66,7 @@ fn peers_of(local: &Value) -> Vec<(String, Value)> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|p| {
-            let id = p.get("instance_id").and_then(Value::as_str).filter(|i| !i.is_empty()).map_or_else(|| target_of(p), str::to_string);
-            !target_of(p).is_empty() && seen.insert(id)
-        })
+        .filter(|p| !target_of(p).is_empty() && seen.insert((target_of(p).to_lowercase(), text_of(p, "install_id"))))
         .map(|p| (target_of(p), p.clone()))
         .collect()
 }
@@ -104,7 +112,17 @@ pub(super) async fn across(cx: &ToolCtx<'_>, args: &Value, status: bool, host: &
     };
     let params = Value::Object(fleet::discovery_query(args, status).into_iter().map(|(k, v)| (k.to_string(), Value::String(v))).collect());
     let reason = args.get("reason").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("Agents {}", if status { "status" } else { "list" }));
-    let replies = join_all(targets.iter().map(|(name, _)| ask(cx, name, &params, &reason))).await;
+    let replies = join_all(targets.iter().map(|(name, lan)| {
+        let (params, reason) = (&params, &reason);
+        async move {
+            // A peer is asked by its computer name, so one that has not announced it can only be listed.
+            if lan.is_object() && text_of(lan, "hostname").is_empty() {
+                return PeerReply::failed(name, "unreachable", format!("{name} has not announced its computer name yet, so it can't be asked"));
+            }
+            ask(cx, name, params, reason).await
+        }
+    }))
+    .await;
     let peers: Vec<(PeerReply, Value)> = replies.into_iter().zip(targets.into_iter().map(|(_, lan)| lan)).collect();
     let now_ms = agentmux_common::time::now_ms_u64();
     let merged = if status { merge_status(local, &peers, now_ms) } else { merge_list(local, &peers, now_ms) };
@@ -250,7 +268,7 @@ impl Tally {
     fn take(&mut self, host: &str, status: &Value) {
         let theirs: Vec<&str> = status.get("lines").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
         self.total += status.get("total").and_then(Value::as_u64).unwrap_or(theirs.len() as u64);
-        self.by_host.insert(host.to_string(), theirs.len() as u64);
+        *self.by_host.entry(host.to_string()).or_default() += theirs.len() as u64;
         self.lines.extend(theirs.iter().map(|l| line_with_host(l, host)));
         add_counts(&mut self.by_state, status.pointer("/counts/by_state"));
         add_counts(&mut self.by_model, status.pointer("/counts/by_model"));
@@ -268,7 +286,7 @@ impl Tally {
     fn liveness(&mut self, host: &str, lan: &Value) {
         let listed = liveness_rows(host, lan);
         self.total += listed.len() as u64;
-        self.by_host.insert(host.to_string(), listed.len() as u64);
+        *self.by_host.entry(host.to_string()).or_default() += listed.len() as u64;
         self.lines.extend(listed.iter().map(|r| {
             let state = r.get("state").map_or_else(|| "state unknown".to_string(), |s| s.as_str().map_or_else(|| s.to_string(), str::to_string));
             format!("{} | {host} | {state} (liveness only)", r["name"].as_str().unwrap_or_default())

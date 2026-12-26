@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use super::*;
-use crate::agents::failure::{classify, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
+use crate::agents::failure::{classify, leads_with_route_refusal, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
 
 /// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
 /// is used up, or that the agent is not signed in. Any other error is `None`.
@@ -32,10 +32,11 @@ const REPLY_KEPT: usize = 600;
 
 /// The failure a whole turn's reply amounts to when it is the gateway turning the agent's request away (a token that is not the
 /// agent's: Hermes sent a placeholder). A harness may show it as an ordinary reply, the turn ending as an answered one, and
-/// the pane would read as idle and well. Only a short reply is taken for it: a long one is the agent talking.
+/// the pane would read as idle and well. Only a short reply that opens with the refusal is taken for it: a long one, or one that
+/// quotes the words further in, is the agent talking.
 fn reply_failure(reply: &str) -> Option<AgentFailure> {
     let reply = reply.trim();
-    if reply.is_empty() || reply.len() > REPLY_KEPT {
+    if reply.len() > REPLY_KEPT || !leads_with_route_refusal(reply) {
         return None;
     }
     let failure = classify(None, None, reply, None);
@@ -81,6 +82,18 @@ impl AcpStdoutReader {
         }
     }
 
+    /// Whether the answer that ends the turn says it failed: an error, or a refusal said as an ordinary reply (a busy
+    /// provider, a used-up quota, a gateway that turns the token down). Asked before the end is published, while the reply is
+    /// still kept.
+    pub(super) fn answer_failed(&self, json: &Value) -> bool {
+        if json.get("error").is_some() || json.pointer("/result/stopReason").and_then(Value::as_str) == Some("error") {
+            return true;
+        }
+        let reply = self.watch.lock().unwrap().reply.clone();
+        let busy = self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply);
+        busy || reply_failure(&reply).is_some() || self.warned_limit(&reply).is_some()
+    }
+
     /// Keep the pane's stored failure in step with a turn's end.
     pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
         let block_id = &self.block_id_stdout;
@@ -123,7 +136,7 @@ impl AcpStdoutReader {
                 return;
             }
             crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
-            self.watch.lock().unwrap().busy_attempts = 0;
+            self.watch.lock().unwrap().end_busy_turn();
             if let Some(mstore) = &self.mstore_clone {
                 crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
             }

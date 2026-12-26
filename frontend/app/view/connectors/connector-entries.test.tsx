@@ -212,6 +212,9 @@ describe("Gmail, Calendar and Drive", () => {
     it("list a Google account with no service on under Gmail alone, so it can still be opened, turned on or deleted", () => {
         const entries = connectorEntries([google("g1", "me@example.com", [])], null);
         expect(byKey(entries, "gmail").accounts.map((a) => a.id)).toEqual(["g1"]);
+        // Not "Connected": agents can read no mail with it.
+        expect(byKey(entries, "gmail").state).toBe("Signed in, Gmail off · me@example.com");
+        expect(byKey(entries, "gmail").tone).toBe("idle");
         expect(byKey(entries, "calendar").connected).toBe(false);
         expect(byKey(entries, "drive").connected).toBe(false);
     });

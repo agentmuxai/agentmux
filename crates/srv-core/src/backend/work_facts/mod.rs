@@ -164,7 +164,7 @@ fn status_of(block_id: &str) -> &'static str {
 /// The facts for every agent registered on this srv. Reads the store and
 /// the caches only, never git: call off the async workers.
 pub fn collect_local(store: &Store, regs: &[AgentRegistration], channel: &str) -> Vec<WorkFacts> {
-    let home = dirs::home_dir();
+    let home = agentmux_common::home::dir();
     let slot = agentmux_common::build_slot::holder();
     regs.iter()
         .map(|reg| {

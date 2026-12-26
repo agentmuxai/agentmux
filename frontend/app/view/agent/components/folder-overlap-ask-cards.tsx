@@ -69,7 +69,7 @@ function showCard(ask: FolderAsk): PaneRequestHandle {
         source: "folder-overlap-ask",
         operatorOnly: true,
         Component: FolderOverlapAskCard,
-        props: { ask, goAhead: () => goAheadWithSharedFolder([ask]), decline: () => declineSharedFolder(ask) },
+        props: { ask, goAhead: () => feed.answer(() => goAheadWithSharedFolder([ask])), decline: () => feed.answer(() => declineSharedFolder(ask)) },
         what: ask.agent ? "asks you to open an agent" : "waits for your go-ahead to resume",
         summary: ask.agent ? `${ask.agent}: open ${ask.host_name}` : `${ask.host_name}: waits for your go-ahead`,
     });

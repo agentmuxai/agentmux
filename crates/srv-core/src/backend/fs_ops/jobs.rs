@@ -250,6 +250,12 @@ impl Jobs {
         Ok(())
     }
 
+    /// `fs.op.running`: those of `op_ids` that are queued or running.
+    pub fn running(&self, op_ids: &[String]) -> Vec<String> {
+        let ops = lock(&self.ops);
+        op_ids.iter().filter(|id| ops.contains_key(*id)).cloned().collect()
+    }
+
     /// `fs.op.cancel`. Wakes the op whether it is copying, waiting on a
     /// conflict or queued for a slot. Unknown or finished ops are ignored.
     pub fn cancel(&self, op_id: &str) {
@@ -339,6 +345,11 @@ impl HostJob<'_, '_> {
     pub fn advance(&mut self, items: u64, bytes: u64) {
         self.job.advance(Measure { items, bytes });
         self.job.tick();
+    }
+
+    /// A file or folder was written anew on the destination.
+    pub fn wrote_anew(&mut self) {
+        self.job.wrote_anew = true;
     }
 
     pub fn fail(&mut self, path: &str, error: String) {
@@ -563,6 +574,8 @@ struct Job<'a> {
     total_bytes: u64,
     current: Option<String>,
     failures: Vec<FsOpResult>,
+    /// A host transfer has written something anew ([`FsOpEvent::wrote_anew`]).
+    wrote_anew: bool,
     /// An answer given with "apply to all".
     /// The answer given for every conflict, and what it was given about (source and destination a folder or not).
     sticky: Option<(FsOpChoice, (bool, bool))>,
@@ -587,6 +600,7 @@ impl<'a> Job<'a> {
             total_bytes: 0,
             current: None,
             failures: Vec::new(),
+            wrote_anew: false,
             sticky: None,
             stop_reason: None,
             last_running: None,
@@ -613,6 +627,7 @@ impl<'a> Job<'a> {
             conflict: None,
             error: None,
             failures: None,
+            wrote_anew: self.wrote_anew.then_some(true),
         }
     }
 

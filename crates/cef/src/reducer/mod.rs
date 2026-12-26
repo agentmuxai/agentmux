@@ -203,7 +203,7 @@ pub struct HostState {
     /// are atomic under the single host_state lock — a separate `Mutex`
     /// allowed a TOCTOU where the close path replayed before the stash landed,
     /// orphaning it (reagent P1 on #1168). See
-    /// docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.md.
+    /// ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.
     pub pending_browser_pane_creates: HashMap<String, crate::state::PendingBrowserPaneCreate>,
 
     /// Next sequence number for a browser-pane label (`next_browser_pane_label`).
@@ -268,6 +268,12 @@ impl HostState {
             next_browser_pane_label_seq: 1,
             event_version: 0,
         }
+    }
+
+    /// Whether AgentMux goes on after a window closing now: background service is on and no quit is under way.
+    /// `CloseWindow` carries it, so srv keeps the last window's agents going.
+    pub fn stays_running_after_close(&self) -> bool {
+        self.background_service_enabled && self.quit_state == QuitState::Running
     }
 
     /// Allocate the next event version. Called inside reducer arms

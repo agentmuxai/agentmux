@@ -25,7 +25,7 @@ const mkView = (overrides: Partial<FailureViewState> = {}): FailureViewState => 
 const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, number> } => {
     const _calls = {
         retry: 0, loginAgain: 0, loginViaTerminal: 0, openAccounts: 0, bindAccount: 0, newSession: 0, toggleDetails: 0,
-        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0,
+        copyError: 0, dismiss: 0, takeOver: 0, goThere: 0, moveHere: 0, openSettings: 0,
     };
     return {
         _calls,
@@ -33,6 +33,7 @@ const mkActions = (): FailureActions & { _calls: Record<keyof FailureActions, nu
         loginAgain: vi.fn(() => void _calls.loginAgain++),
         loginViaTerminal: vi.fn(() => void _calls.loginViaTerminal++),
         openAccounts: vi.fn(() => void _calls.openAccounts++),
+        openSettings: vi.fn(() => void _calls.openSettings++),
         bindAccount: vi.fn(() => void _calls.bindAccount++),
         newSession: vi.fn(() => void _calls.newSession++),
         toggleDetails: vi.fn(() => void _calls.toggleDetails++),
@@ -74,7 +75,7 @@ describe("failureToRow", () => {
     // REWRITTEN 2026-08-31: "Use existing login" was removed (it copied the
     // operator's personal ~/.claude credential into the agent, defeating
     // per-channel isolation — see
-    // docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3).
+    // ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3).
     // The auth row no longer branches on `canSeed`, so there is ONE auth
     // action set for every provider, Claude included.
     it("auth → 🔐 sigil, Login Again primary, terminal + Connectors secondary, for every provider", () => {
@@ -298,6 +299,12 @@ describe("failureToRow", () => {
         // A long message is cut, not dumped into the row.
         const long = failureToRow(f, mkView({ notSent: "x".repeat(200) }), on);
         expect(long.meta.length).toBeLessThan(160);
+    });
+
+    it("says what becomes of a message held while signed out", () => {
+        const f = mkFailure({ code: "auth", title: "Not signed in", retryable: false });
+        const row = failureToRow(f, mkView({ notSent: "say ok" }), mkActions());
+        expect(row.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "say ok"');
     });
 
     it("falls back to a generic Retry for unclassified non-zero exits", () => {

@@ -21,6 +21,8 @@ $kanban-narrow: 760px;
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    // Text that sets no colour of its own follows the pane's backdrop ink, like the board inside it.
+    color: var(--main-text-color);
 }
 
 // The section is its own named container, so it measures itself and not the pane it sits in (`.kanban-pane`
@@ -186,6 +188,12 @@ $kanban-narrow: 760px;
     @include mixins.when-motion-reduced(transition) {
         transition: none;
     }
+}
+
+// The counted strip is the board's first row and is only as tall as its words. With two `auto` rows the grid splits a
+// tall pane's spare height between the strip and the columns, which leaves a blank band above the columns.
+.kanban-board:has(> .kanban-stage-strip) {
+    grid-template-rows: min-content;
 }
 
 // Narrow panes: one long list with one scrollbar, each column a section under its sticky header, Needs you
@@ -812,6 +820,26 @@ $kanban-narrow: 760px;
     border-left: 2px solid var(--accent-color);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.kanban-gate-marks {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+
+    li {
+        display: flex;
+        flex-direction: column;
+    }
+}
+
+.kanban-gate-marks__failed {
+    color: var(--error-text-color);
 }
 
 .kanban-drawer__doc {

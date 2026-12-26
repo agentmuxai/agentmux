@@ -25,6 +25,29 @@ fn exists(fs: &FileStore, name: &str) -> bool {
     fs.line_state(ZONE, name).unwrap().is_some()
 }
 
+/// `name` as last written at `at`, its line count still valid.
+fn written_at(fs: &FileStore, name: &str, at: i64) {
+    fs.conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_wave_file SET modts = ?1, lines_modts = ?1 WHERE zoneid = ?2 AND name = ?3", rusqlite::params![at, ZONE, name])
+        .unwrap();
+    fs.drop_cache_for_test();
+}
+
+#[test]
+fn a_whole_file_exchange_keeps_the_time_the_file_was_last_written() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nfrag\n", b"a\n");
+    fs.append_lines(ZONE, "output", b"later\n").unwrap();
+    written_at(&fs, "output", 1_000);
+    let out = fs.swap_in_next(ZONE, &base, &plan(1024)).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { .. }), "{out:?}");
+    assert_eq!(fs.stat(ZONE, "output").unwrap().unwrap().modts, 1_000, "compacting is not writing");
+    assert!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.is_some(), "the line count stays valid");
+    assert!(!fs.output_written_within(60_000).unwrap(), "the store is as quiet as before");
+}
+
 fn text(fs: &FileStore, name: &str) -> String {
     let size = fs.line_state(ZONE, name).unwrap().unwrap().size;
     String::from_utf8(fs.read_bytes_db(ZONE, name, 0, size).unwrap()).unwrap()
@@ -288,8 +311,10 @@ fn an_in_place_rewrite_keeps_the_compact_prefix_and_replaces_only_the_end() {
         rewrite: vec![("output.state.json", &|b: &[u8]| Some(b.to_vec()))],
         records: vec![("output.consol", b"{\"k\":\"done\"}\n".to_vec())],
     };
+    written_at(&fs, "output", 1_000);
     let out = fs.compact_in_place(ZONE, "output", &plan).unwrap();
     assert!(matches!(out, SwapOutcome::Swapped { old_size: 11, tail: 2, .. }), "{out:?}");
+    assert_eq!(fs.stat(ZONE, "output").unwrap().unwrap().modts, 1_000, "compacting is not writing");
     assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the prefix is kept and the end replaced");
     assert_ne!(gen(&fs, "output"), old, "a reader holding the old generation must reopen");
     assert_eq!(gen(&fs, "output"), "0123456789abcdef");

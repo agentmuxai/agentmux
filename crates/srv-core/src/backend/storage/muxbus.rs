@@ -866,6 +866,12 @@ impl Store {
         //     `muxbus_clear`'s writes, which already take the same lock.
         let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
+        self.muxbus_read_locked(allow_migration)
+    }
+
+    /// The stored sign-in as a load reads it, for a caller that already holds the save lock and the channel's
+    /// cross-process lock. `None` with no row.
+    pub(super) fn muxbus_read_locked(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
         let row_id = current_row_id();
         let row = {
             let conn = self.conn.lock().unwrap();
@@ -917,6 +923,12 @@ impl Store {
     }
 
     pub fn muxbus_save(&self, creds: &MuxBusCredentials) -> Result<(), StoreError> {
+        self.muxbus_save_if(creds, self.muxbus_sign_out_mark(), &|| Ok(true)).map(|_| ())
+    }
+
+    /// Save `creds` unless the person signed out after `mark` was taken, or `wanted`, asked under the save locks, says no.
+    /// `Ok(false)`: nothing of `creds` is stored.
+    pub(super) fn muxbus_save_if(&self, creds: &MuxBusCredentials, mark: u64, wanted: &dyn Fn() -> Result<bool, StoreError>) -> Result<bool, StoreError> {
         // Held for the ENTIRE keychain-read/write + SQL-write + rollback
         // sequence below, not just the SQL portion `self.conn`'s own lock
         // covers — reagent P1 on #2260: `muxbus.login` and the broker's
@@ -927,6 +939,9 @@ impl Store {
         let _save_guard = lock_keychain(&self.muxbus_save_lock, SAVE_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
+        if self.muxbus_sign_out_mark() != mark || !wanted()? {
+            return Ok(false);
+        }
 
         // Read the outgoing account's user_sub now, before it's overwritten
         // below, so a genuine account switch (vs. a same-account token
@@ -994,26 +1009,30 @@ impl Store {
             return Err(e.into());
         }
 
-        // Account switch (not a same-account token refresh): the previous
-        // account's per-agent M2M credentials must not silently keep
-        // authenticating this different account's requests. A first-ever
-        // login (previous_user_sub is None/empty) has nothing to clear.
-        // reagentx P0 on PR #2342.
-        if let Some(prev) = previous_user_sub {
-            if !prev.is_empty() && prev != creds.user_sub {
-                if let Err(e) = self.agent_credentials_clear_all() {
-                    tracing::warn!(
-                        error = %e,
-                        "muxbus_save: failed to clear stale per-agent credentials after account switch",
-                    );
-                }
+        self.forget_agent_credentials_on_switch(previous_user_sub, &creds.user_sub);
+
+        // A sign-out that could not wait for a slow write still wins.
+        if self.muxbus_sign_out_mark() != mark {
+            self.muxbus_delete_scoped(crate::muxbus::gateway::sign_in_scope().as_deref(), &ns)?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Account switch (not a same-account token refresh): the previous account's per-agent M2M credentials must not
+    /// silently keep authenticating this different account's requests. A first-ever login (no previous `user_sub`) has
+    /// nothing to clear (#2342).
+    fn forget_agent_credentials_on_switch(&self, previous_user_sub: Option<String>, user_sub: &str) {
+        if previous_user_sub.is_some_and(|prev| !prev.is_empty() && prev != user_sub) {
+            if let Err(e) = self.agent_credentials_clear_all() {
+                tracing::warn!(error = %e, "muxbus_save: failed to clear stale per-agent credentials after account switch");
             }
         }
-
-        Ok(())
     }
 
     pub fn muxbus_clear(&self) -> Result<(), StoreError> {
+        // Counted before the locks are asked for: a save that holds them now sees it too.
+        self.muxbus_sign_outs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.muxbus_clear_scoped(crate::muxbus::gateway::sign_in_scope().as_deref())
     }
 }
@@ -1160,12 +1179,13 @@ mod tests {
 
     /// Exercises the REAL OS keychain, so it's ignored in CI (no keychain
     /// there). Run on a dev machine:
-    /// `cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib per_channel_keychain_live -- --ignored`.
     /// Uses throwaway namespaces and cleans up after itself; never touches
     /// `muxbus:global`.
     #[test]
     #[ignore]
     fn per_channel_keychain_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         let run = new_generation();
         let ns_a = format!("muxbus:channel:test-{run}-a");
         let ns_b = format!("muxbus:channel:test-{run}-b");
@@ -1346,10 +1366,11 @@ mod tests {
     /// A torn set keeps its refresh token when that field is whole (so a
     /// refresh can repair it), and not when the refresh field itself was
     /// caught mid-write. Real keychain, Windows (the split layout):
-    /// `cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib a_torn_set_keeps -- --ignored`.
     #[test]
     #[ignore]
     fn a_torn_set_keeps_a_whole_refresh_token_live() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if !cfg!(target_os = "windows") {
             return;
         }
@@ -1420,10 +1441,11 @@ mod tests {
     /// The bug behind the retro, against the REAL OS keychain: several
     /// processes saving and reading one sign-in at once. Without the lock it
     /// usually tears (printed, not asserted: it's a race); with it, never.
-    /// `cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
+    /// `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core --lib concurrent_processes_never_tear -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn concurrent_processes_never_tear_a_live_sign_in() {
+        secret_store::stand_in::only_with_the_real_keychain();
         if let Ok(ns) = std::env::var(HAMMER_NS) {
             let lock = std::env::var(HAMMER_LOCK).ok().filter(|p| !p.is_empty());
             println!("HAMMER torn={}", hammer(&ns, lock.as_deref().map(std::path::Path::new)));

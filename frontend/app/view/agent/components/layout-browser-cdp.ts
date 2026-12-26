@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 // Work in every test environment: vitest aliases this to ws's Node build (vitest.config.ts), because its browser build
 // cannot reach a browser's loopback port, and Node's own WebSocket (undici) mis-dispatches events under vitest's jsdom.
 import WebSocket from "ws";
+import { browserSpawnOptions, trackBrowserProcess } from "./layout-browser-process";
 
 /** How to talk to one page: a DevTools protocol method and its parameters. */
 export type Send = (method: string, params?: object) => Promise<unknown>;
@@ -62,8 +63,9 @@ export function startBrowser(
             `--window-size=${size.width},${size.height}`,
             pathToFileURL(file).href,
         ],
-        { stdio: ["ignore", "ignore", "pipe"] }
+        browserSpawnOptions()
     );
+    trackBrowserProcess(child);
     let err = "";
     child.stderr!.setEncoding("utf8");
     const port = new Promise<number>((resolve, reject) => {

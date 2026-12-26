@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::adapter::*;
+use super::snippet::{find_case_insensitive, matched, opening};
 
 /// Format version of the saved metadata cache (`SessionIndex::with_cache_file`).
 /// Bump when `SessionMeta` or what `extract_meta` derives changes meaning, so
@@ -29,24 +30,11 @@ struct MetaCacheFileRef<'a> {
     entries: &'a HashMap<String, (i64, Option<SessionMeta>)>,
 }
 
-/// Max characters of matched text returned per hit.
-///
-/// A single history message can be hundreds of KB, and this tool must never be
-/// the reason a caller blows its own context window — the problem it exists to
-/// solve is an agent not being able to audit itself, which is made worse, not
-/// better, by an answer too large to read. Not theoretical: the
-/// `GetAgentTranscript` call that motivated
-/// `SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md` returned 112 KB and had to be
-/// spilled to a file.
-const SNIPPET_MAX_CHARS: usize = 400;
-/// Characters of leading context kept before the match inside a snippet.
-const SNIPPET_LEAD_CHARS: usize = 120;
-
 /// Query parameters for [`SessionIndex::search_sessions`].
 #[derive(Debug, Clone, Default)]
 pub struct HistorySearchOptions {
     /// Case-insensitive substring. Matched against message content, tool
-    /// names, and tool argument summaries.
+    /// names, and every argument of a tool call.
     pub query: String,
     /// Restrict to `"user"` or `"assistant"` messages.
     pub role: Option<String>,
@@ -74,6 +62,9 @@ pub struct HistorySearchOptions {
     /// (`incomplete_reasons` holds `"time_limit"`, the rest counts in `sessions_skipped`) and carries a `hint`
     /// on how to narrow. `None` is no limit.
     pub deadline: Option<std::time::Instant>,
+    /// The harness the agent runs on now (its provider id). One whose conversations aren't read makes the answer not
+    /// `complete`. Empty: not known, and nothing is said about it.
+    pub harness: String,
 }
 
 /// One match.
@@ -154,7 +145,7 @@ pub struct HistorySearchOutcome {
     /// says why.
     pub complete: bool,
     /// `"hit_limit"`, `"max_sessions"`, `"time_limit"`, `"unreadable_sessions"`,
-    /// `"unreadable_records"`, `"discovery_errors"`.
+    /// `"unreadable_records"`, `"discovery_errors"`, `"harness_not_read"`, `"texts_not_read"`.
     pub incomplete_reasons: Vec<&'static str>,
     /// Candidates left unopened: by `max_sessions`, or by the time limit.
     pub sessions_skipped: u32,
@@ -174,10 +165,19 @@ pub struct HistorySearchOutcome {
     /// because the agent's own record doesn't name them. `include_inferred`
     /// searches them too, unless the search is record-only.
     pub inferred_sessions_excluded: u32,
-    /// How to get a complete answer, when the search stopped at its time limit.
+    /// Harnesses the agent runs or ran on in the caller's window whose conversations no search reads.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub harnesses_not_read: Vec<String>,
+    /// How to get a complete answer, when the search stopped at its time limit; or that there is none to get, when a harness
+    /// isn't read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<&'static str>,
 }
+
+/// What a search over an agent of a harness that isn't read tells the caller.
+const HARNESS_HINT: &str =
+    "AgentMux can't search the conversations of the harnesses in harnesses_not_read, so what was said or done there is not in \
+     this answer, whatever the search. No hit does not mean it did not happen.";
 
 /// What a search that ran out of time tells the caller to do.
 const TIME_LIMIT_HINT: &str =
@@ -200,6 +200,17 @@ impl HistorySearchOutcome {
         }
         self.incomplete_reasons.push("discovery_errors");
         self.complete = false;
+    }
+
+    /// Record the harnesses whose conversations this search could not look at.
+    pub fn add_harnesses_not_read(&mut self, harnesses: Vec<String>) {
+        if harnesses.is_empty() {
+            return;
+        }
+        self.harnesses_not_read = harnesses;
+        self.incomplete_reasons.push("harness_not_read");
+        self.complete = false;
+        self.hint = self.hint.or(Some(HARNESS_HINT));
     }
 }
 
@@ -230,65 +241,6 @@ fn within_window(timestamp_ms: i64, opts: &HistorySearchOptions) -> bool {
             && opts.until_ms.is_none_or(|until| timestamp_ms <= until))
 }
 
-/// Case-insensitive substring search returning a byte offset into the
-/// **original** haystack, not into a lowercased copy of it.
-///
-/// The naive version of this (`haystack.to_lowercase().find(needle)`, then
-/// slice `haystack` at the result) is wrong, and wrong in a way that can
-/// panic: lowercasing is not length-preserving. Turkish `İ` (U+0130, 2 bytes)
-/// lowercases to `i̇` (3 bytes), so every such character before the match
-/// shifts the two strings out of alignment — slicing the original at an offset
-/// derived from the lowercased copy can land mid-character and panic, or
-/// silently return a misaligned snippet. Caught by reagentx P1 on PR #3321.
-///
-/// So the lowercase mapping is built explicitly, recording which original byte
-/// each lowercased byte came from.
-fn find_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {
-    if needle_lower.is_empty() {
-        return None;
-    }
-    let mut lowered = String::with_capacity(haystack.len());
-    // lowered-byte-offset -> original-byte-offset
-    let mut origin: Vec<usize> = Vec::with_capacity(haystack.len() + 1);
-    for (orig_idx, ch) in haystack.char_indices() {
-        for lc in ch.to_lowercase() {
-            let mut buf = [0u8; 4];
-            let encoded = lc.encode_utf8(&mut buf);
-            for _ in 0..encoded.len() {
-                origin.push(orig_idx);
-            }
-            lowered.push_str(encoded);
-        }
-    }
-    origin.push(haystack.len());
-    let at = lowered.find(needle_lower)?;
-    // Always a char boundary in the original: every entry is the start index
-    // of the char that produced it.
-    origin.get(at).copied()
-}
-
-/// Bound a matched region to something a caller can actually read, keeping a
-/// little context before the match so the hit is interpretable.
-fn snippet_around(haystack: &str, match_at: usize) -> String {
-    let start = haystack[..match_at]
-        .char_indices()
-        .rev()
-        .take(SNIPPET_LEAD_CHARS)
-        .last()
-        .map(|(i, _)| i)
-        .unwrap_or(match_at);
-    let tail: String = haystack[start..].chars().take(SNIPPET_MAX_CHARS).collect();
-    let mut out = String::new();
-    if start > 0 {
-        out.push('…');
-    }
-    out.push_str(&tail);
-    if start + tail.len() < haystack.len() {
-        out.push('…');
-    }
-    out
-}
-
 /// Every match within one message: its prose, plus each tool call.
 fn match_message(
     candidate: &SearchCandidate,
@@ -317,18 +269,14 @@ fn match_message(
             }
             // Empty query + tool filter = "every call to this tool", so the
             // start of the arguments is the right window.
-            let at = if needle.is_empty() {
-                Some(0)
-            } else {
-                find_case_insensitive(&tu.argument_summary, needle)
-            };
-            if let Some(at) = at {
+            let snippet = if needle.is_empty() { Some(opening(&tu.arguments)) } else { matched(&tu.arguments, needle) };
+            if let Some(snippet) = snippet {
                 hits.push(HistorySearchHit {
                     session_id: meta.session_id.clone(),
                     file_path: meta.file_path.clone(),
                     timestamp: msg.timestamp,
                     role: msg.role.clone(),
-                    snippet: snippet_around(&tu.argument_summary, at),
+                    snippet,
                     tool_name: Some(tu.name.clone()),
                     source: candidate.source_label(),
                     attribution: candidate.attribution_label(),
@@ -341,19 +289,19 @@ fn match_message(
         }
         // No tool filter: the query may match the tool's NAME or its
         // arguments. Searched separately so the snippet offset always belongs
-        // to `argument_summary`, the string actually being cut.
-        let at = if find_case_insensitive(&tu.name, needle).is_some() {
-            Some(0)
+        // to `arguments`, the string actually being cut.
+        let snippet = if find_case_insensitive(&tu.name, needle).is_some() {
+            Some(opening(&tu.arguments))
         } else {
-            find_case_insensitive(&tu.argument_summary, needle)
+            matched(&tu.arguments, needle)
         };
-        if let Some(at) = at {
+        if let Some(snippet) = snippet {
             hits.push(HistorySearchHit {
                 session_id: meta.session_id.clone(),
                 file_path: meta.file_path.clone(),
                 timestamp: msg.timestamp,
                 role: msg.role.clone(),
-                snippet: snippet_around(&tu.argument_summary, at),
+                snippet,
                 tool_name: Some(tu.name.clone()),
                 source: candidate.source_label(),
                 attribution: candidate.attribution_label(),
@@ -364,13 +312,13 @@ fn match_message(
     // Prose match — skipped entirely when the caller asked a structural
     // tool-only question.
     if opts.tool.is_none() && !needle.is_empty() {
-        if let Some(at) = find_case_insensitive(&msg.content, needle) {
+        if let Some(snippet) = matched(&msg.content, needle) {
             hits.push(HistorySearchHit {
                 session_id: meta.session_id.clone(),
                 file_path: meta.file_path.clone(),
                 timestamp: msg.timestamp,
                 role: msg.role.clone(),
-                snippet: snippet_around(&msg.content, at),
+                snippet,
                 tool_name: None,
                 source: candidate.source_label(),
                 attribution: candidate.attribution_label(),
@@ -438,10 +386,7 @@ pub(crate) fn search_candidates(
         if session.skipped_records > 0 {
             sessions_partly_read.push(UnreadableSession {
                 session_id: meta.session_id.clone(),
-                reason: format!(
-                    "{} record(s) could not be read and were not searched",
-                    session.skipped_records
-                ),
+                reason: format!("{} record(s) could not be read and were not searched", session.skipped_records),
             });
         }
         for msg in &session.messages {
@@ -497,6 +442,7 @@ pub(crate) fn search_candidates(
         ledger_sessions: 0,
         record_only_sessions: 0,
         inferred_sessions_excluded: 0,
+        harnesses_not_read: Vec::new(),
         hint: timed_out.then_some(TIME_LIMIT_HINT),
     }
 }
@@ -1595,7 +1541,7 @@ mod tests {
             timestamp: 100, origin: None,
             tool_uses: tools
                 .into_iter()
-                .map(|(n, a)| ToolUseSummary { name: n.to_string(), argument_summary: a.to_string() })
+                .map(|(n, a)| ToolUseSummary { name: n.to_string(), argument_summary: a.chars().take(100).collect(), arguments: a.to_string() })
                 .collect(),
         }
     }
@@ -1639,6 +1585,56 @@ mod tests {
         let mut other = opts("");
         other.tool = Some("Message".into());
         assert!(idx.search_sessions(&cands, &other).hits.is_empty(), "a suffix alone is not a name");
+    }
+
+    #[test]
+    fn a_call_is_found_by_any_of_its_arguments_and_the_snippet_shows_the_match() {
+        let args = format!("action: send, message: {} the poster is ready, to: vera", "x".repeat(900));
+        let idx = search_index(vec![("s1", vec![msg("assistant", "", vec![("mcp__agentmux__Message", args.as_str())])])]);
+        let cands = vec![idx.get_meta("s1").unwrap()];
+        for query in ["Vera", "poster is READY"] {
+            for tool in [Some("Message".to_string()), None] {
+                let mut o = opts(query);
+                o.tool = tool;
+                let out = idx.search_sessions(&cands, &o);
+                assert_eq!(out.hits.len(), 1, "{query}: {out:?}");
+                assert!(out.hits[0].snippet.to_lowercase().contains(&query.to_lowercase()), "{}", out.hits[0].snippet);
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_srv_holds_secret_is_neither_shown_nor_found_by_a_search() {
+        // "held" stands in the value and in the mark that replaces it.
+        let value = "canary-held-7713-QrSt";
+        crate::backend::transcript::withhold::register(value);
+        let text = format!("command: {} deploy --key {value} --now", "x".repeat(200));
+        let idx = search_index(vec![
+            ("call", vec![msg("assistant", "", vec![("Bash", text.as_str())])]),
+            ("prose", vec![msg("user", &text, vec![])]),
+        ]);
+        for (session, tool) in [("call", None), ("call", Some("Bash".to_string())), ("prose", None)] {
+            let cands = vec![idx.get_meta(session).unwrap()];
+            let search = |query: &str| {
+                let mut o = opts(query);
+                o.tool = tool.clone();
+                idx.search_sessions(&cands, &o).hits
+            };
+            for query in ["deploy", "--now"] {
+                let hits = search(query);
+                assert_eq!(hits.len(), 1, "{session} {tool:?}: {query}");
+                assert!(hits[0].snippet.contains(query) && !hits[0].snippet.contains(value), "{query}: {}", hits[0].snippet);
+            }
+            for query in [value, &value[..8], "--key canary", "held"] {
+                assert!(search(query).is_empty(), "{session} {tool:?}: {query}");
+            }
+        }
+        // A hit on the tool's name shows the start of the call, the value withheld there too.
+        let args = format!("command: use {value}");
+        let idx = search_index(vec![("s1", vec![msg("assistant", "", vec![("Bash", args.as_str())])])]);
+        let hits = idx.search_sessions(&[idx.get_meta("s1").unwrap()], &opts("bash")).hits;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippet, "command: use [withheld]");
     }
 
     #[test]
@@ -1824,7 +1820,7 @@ mod tests {
         let cands = vec![idx.get_meta("s1").unwrap()];
         let out = idx.search_sessions(&cands, &opts("needle"));
         assert_eq!(out.hits.len(), 1);
-        assert!(out.hits[0].snippet.chars().count() <= SNIPPET_MAX_CHARS + 2, "snippet stays bounded");
+        assert!(out.hits[0].snippet.chars().count() <= super::super::snippet::SNIPPET_MAX_CHARS + 2, "snippet stays bounded");
         assert!(out.hits[0].snippet.contains("NEEDLE"), "and still shows the match");
     }
 
@@ -1895,20 +1891,6 @@ mod tests {
             "snippet must still contain the match: {}",
             out.hits[0].snippet
         );
-    }
-
-    #[test]
-    fn case_insensitive_find_reports_offsets_into_the_original_string() {
-        // Direct unit coverage of the helper the three fixes above rely on.
-        assert_eq!(find_case_insensitive("Hello World", "world"), Some(6));
-        assert_eq!(find_case_insensitive("abc", "zzz"), None);
-        assert_eq!(find_case_insensitive("abc", ""), None);
-
-        // 'İ' is 2 bytes and lowercases to 3, so a naive lowercased-offset
-        // would report 3 here instead of the correct 2.
-        let s = "İX";
-        assert_eq!(find_case_insensitive(s, "x"), Some(2));
-        assert!(s.is_char_boundary(find_case_insensitive(s, "x").unwrap()));
     }
 
     #[test]

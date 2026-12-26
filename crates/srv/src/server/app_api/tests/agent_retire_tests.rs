@@ -196,6 +196,13 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     let (_, listed) = call(&state, None, json!({ "step": "retired" })).await;
     assert_eq!(listed["retired"].as_array().unwrap().len(), 1);
 
+    // After an update the archive is in the new version's store: the record is told with the path it has there.
+    let carried = tempfile::tempdir().unwrap();
+    assert_eq!(in_this_store(row.clone(), carried.path()).archive_path, row.archive_path, "no copy there: told as recorded");
+    let copy = carried.path().join(file.file_name().unwrap());
+    std::fs::copy(&file, &copy).unwrap();
+    assert_eq!(std::path::PathBuf::from(in_this_store(row.clone(), carried.path()).archive_path), copy);
+
     let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_restore", "agent": lost.slug })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!hidden(&state, &lost));

@@ -9,9 +9,12 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::super::{execute, Limits};
+use super::super::{execute, resume, Limits};
 use super::MAX_DEPTH;
+use crate::drone::checkpoint::{Checkpoint, GraphRef};
+use crate::drone::executor::blocks::run_host::NOT_WHEN_CALLED;
 use crate::drone::executor::engine::{Cancel, RunEnd, RunEvent};
+use crate::drone::recorder::{load, MemorySink, Persist};
 use crate::drone::host::DroneLookup;
 use crate::drone::types::{DroneGraph, FlowEdge, FlowNode, NodePosition};
 
@@ -267,13 +270,13 @@ fn what_a_stopped_callee_spent_waits_for_it_to_end_and_is_taken_once() {
     let late = super::LateSpend::default();
     late.start("c1", "call");
     assert!(!late.idle());
-    late.finish("c1", 0.5);
+    late.finish("c1", 0.5, true);
     assert!(late.idle());
-    assert_eq!(late.take(), [("call".to_string(), 0.5)]);
+    assert_eq!(late.take(), [("call".to_string(), 0.5, true)]);
     assert!(late.take().is_empty());
     // A caller that took the spend itself leaves nothing to take twice.
     late.start("c2", "call");
-    late.finish("c2", 1.0);
+    late.finish("c2", 1.0, false);
     late.forget("c2");
     assert!(late.take().is_empty());
 }
@@ -347,4 +350,102 @@ async fn a_callee_stopped_in_the_middle_of_a_wait_ends_the_wait_on_the_callers_s
     assert_eq!(ran.result, Ok(json!("went on")));
     let kinds: Vec<&str> = ran.events.iter().filter_map(|e| match e { RunEvent::Waiting { .. } => Some("waiting"), RunEvent::WaitEnded { .. } => Some("ended"), _ => None }).collect();
     assert_eq!(kinds, vec!["waiting", "ended"], "the run is not left showing a wait the callee no longer holds");
+}
+
+/// Run `graph` as "main" with these drones saved and a stand-in CLI that says $2 (nothing, for a task that ends
+/// "(unsaid)"): what the run spent, then the cost its ledger row gets and whether that is all of it.
+async fn cost_of_calling(graph: DroneGraph, drones: Vec<(&'static str, DroneGraph)>) -> (f64, f64, bool) {
+    const LINE: &str = include_str!("../../../../../srv-core/src/agents/translator/claude_result_line.json");
+    const COST: &str = "\"total_cost_usd\":0.0006554000000000001,";
+    assert!(LINE.contains(COST), "the fixture names its cost");
+    let (done, answer) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            let _ = done.send(runtime.block_on(async move {
+                let (tx, _rx) = mpsc::unbounded_channel();
+                let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+                let limits = Limits { lookup: saved(drones), ..Limits::default() };
+                let run = super::super::execute_costed("run-1", (&graph, Value::Null, limits, "main"), &tx, &states);
+                let line = LINE.replace(COST, "\"total_cost_usd\":2.0,");
+                let (_, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(line, run).await;
+                let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
+                (spent, cost.cost_usd, cost.cost_known)
+            }));
+        })
+        .expect("a test thread");
+    answer.await.expect("the run's thread ended without an answer")
+}
+
+/// A drone that asks an agent, which says what it cost, then runs `then`.
+fn asks_then(then: FlowNode) -> DroneGraph {
+    let next = then.id.clone();
+    DroneGraph { nodes: vec![node("ask", json!({ "kind": "agent", "task": "hi" })), then], edges: vec![edge("e1", "ask", &next, None)] }
+}
+
+#[tokio::test]
+async fn a_callee_step_that_did_not_say_its_cost_leaves_the_callers_cost_unknown() {
+    let hush = node("hush", json!({ "kind": "agent", "task": "hi (unsaid)" }));
+    assert_eq!(cost_of_calling(caller_of("asks"), vec![("asks", asks_then(hush.clone()))]).await, (2.0, 2.0, false));
+
+    // The callee fails after it, and the caller's error edge takes the run on.
+    let bad = node("bad", json!({ "kind": "variables", "entries": [{ "name": "x", "value": "1", "reducer": "bogus" }] }));
+    let mut breaks = asks_then(hush);
+    breaks.nodes.push(bad);
+    breaks.edges.push(edge("e2", "hush", "bad", None));
+    let caught = DroneGraph { nodes: vec![call("call", "breaks", json!({})), response("handler", "caught")], edges: vec![edge("e1", "call", "handler", Some("error"))] };
+    assert_eq!(cost_of_calling(caught, vec![("breaks", breaks)]).await, (2.0, 2.0, false));
+
+    // The call runs out of its own time while a step of the callee's has not answered.
+    let slow = node("slow", json!({ "kind": "agent", "task": "never answers" }));
+    let hurried = DroneGraph { nodes: vec![node("call", json!({ "kind": "drone", "drone": "waits", "timeout_seconds": 1 }))], edges: vec![] };
+    assert_eq!(cost_of_calling(hurried, vec![("waits", asks_then(slow))]).await, (2.0, 2.0, false));
+}
+
+/// A drone with one step on this computer. Only its settings are read here: nothing is looked for on the disk.
+fn on_this_computer() -> DroneGraph {
+    let folder = std::env::temp_dir();
+    let step = json!({ "kind": "run", "where": "host", "command": [folder.join("program").display().to_string()], "cwd": folder.display().to_string() });
+    DroneGraph { nodes: vec![node("run", step)], edges: vec![] }
+}
+
+#[tokio::test]
+async fn a_step_on_this_computer_does_not_run_in_a_called_drone() {
+    let drones = || saved(vec![("host", on_this_computer())]);
+    let why = run_as("main", caller_of("host"), Value::Null, drones()).await.result.unwrap_err();
+    assert!(why.contains(NOT_WHEN_CALLED), "{why}");
+    // Its own run gets past this, and is then held to the person's say-so.
+    let why = run_as("host", on_this_computer(), Value::Null, drones()).await.result.unwrap_err();
+    assert!(!why.contains(NOT_WHEN_CALLED), "{why}");
+}
+
+/// Resume, skip and rerun_step all take a run up from a checkpoint: a caller taken up again is still a caller.
+async fn taken_up_again() {
+    let graph = caller_of("host");
+    let lookup = || saved(vec![("host", on_this_computer())]);
+    let sink = Arc::new(MemorySink::default());
+    let persist = Persist { sink: sink.clone(), graph: GraphRef { version: 1, hash: "h".to_string() } };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let limits = Limits { lookup: lookup(), persist: Some(persist), ..Limits::default() };
+    let _ = execute("run-1", (&graph, Value::Null, limits, "main"), &tx, &states).await;
+    let first: Checkpoint = load(&sink.rows_of("run-1")[..1]).unwrap().unwrap();
+    let limits = Limits { lookup: lookup(), ..Limits::default() };
+    let why = match resume((&graph, &first, limits), &tx, &states).await {
+        Err(RunEnd::Failed(why) | RunEnd::Cancelled(why)) => why,
+        Ok(v) => panic!("the run went through: {v}"),
+    };
+    assert!(why.contains(NOT_WHEN_CALLED), "{why}");
+}
+
+/// The same stack as `run_as`, for the same reason.
+#[test]
+fn a_caller_taken_up_again_does_not_run_it_either() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime").block_on(taken_up_again()))
+        .expect("a test thread")
+        .join()
+        .expect("the test");
 }

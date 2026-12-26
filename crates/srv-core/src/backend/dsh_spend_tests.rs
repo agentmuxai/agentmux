@@ -27,6 +27,11 @@ fn session_row(cwd: &str) -> String {
     json!({ "type": "session", "version": 4, "id": "s", "createdAt": 1, "cwd": cwd, "isSeeded": false, "delegationDepth": 0 }).to_string()
 }
 
+/// The header of a helper session that `parent` started.
+fn helper_row(cwd: &str, parent: &str) -> String {
+    json!({ "type": "session", "version": 4, "id": "h", "createdAt": 1, "cwd": cwd, "isSeeded": false, "delegationDepth": 1, "origin": "subagent", "parentSession": parent }).to_string()
+}
+
 fn write_log(home: &Path, folder: &str, id: &str, rows: &[String]) {
     let dir = home.join("sessions").join(folder).join(id);
     std::fs::create_dir_all(&dir).unwrap();
@@ -101,7 +106,7 @@ fn reading_a_log_again_counts_nothing_twice() {
 }
 
 #[test]
-fn one_read_unpacks_no_more_than_its_total_newest_logs_first() {
+fn one_read_starts_no_more_logs_past_its_total_newest_first() {
     let home = tempfile::tempdir().unwrap();
     let now = agentmux_common::time::now_ms();
     let rows = |input| [session_row("/w/mine"), call_row(now, "deepseek-v4-flash", input, 10, 0)];
@@ -112,12 +117,56 @@ fn one_read_unpacks_no_more_than_its_total_newest_logs_first() {
         let at = SystemTime::now() - std::time::Duration::from_secs(age_secs);
         std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
     }
-    // Room for two logs and part of a third.
-    let one = rows(100).join("\n").len() as u64;
-    let first = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
-    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the one cut short is not half counted");
-    let next = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
+    // Room for exactly the two newest.
+    let room = (rows(1).join("\n").len() + rows(10).join("\n").len()) as u64;
+    let first = today_within(home.path(), "/w/mine", now, room, &Sessions::default());
+    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the third is not started");
+    let next = today_within(home.path(), "/w/mine", now, room, &Sessions::default());
     assert_eq!((next.requests, next.tokens.input), (3, 111), "the two read are kept, so the total goes to the third");
+}
+
+#[test]
+fn a_log_not_read_yet_goes_before_one_that_only_grew() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let age = |id: &str, secs: u64| {
+        let file = home.path().join("sessions").join("--a--").join(id).join("session.v4.jsonl.zstd");
+        let at = SystemTime::now() - std::time::Duration::from_secs(secs);
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    };
+    let row = |input| call_row(now, "deepseek-v4-flash", input, 10, 0);
+    write_log(home.path(), "--a--", "old", &[session_row("/w/mine"), row(100)]);
+    age("old", 30);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1)]);
+    age("new", 20);
+    // Room for one log a read: the newest first.
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1, &Sessions::default()).tokens.input, 1);
+    write_log(home.path(), "--a--", "new", &[session_row("/w/mine"), row(1), row(10)]);
+    age("new", 10);
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1, &Sessions::default()).tokens.input, 101, "the one never read, and what was read of the other");
+    assert_eq!(today_within(home.path(), "/w/mine", now, 1, &Sessions::default()).tokens.input, 111);
+}
+
+#[test]
+fn a_log_once_started_is_read_to_its_end() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 5, 1, 0), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    let day = today_within(home.path(), "/w/mine", now, 1, &Sessions::default());
+    assert_eq!((day.requests, day.tokens.input), (2, 12), "the newest calls are not what the total costs");
+}
+
+#[test]
+fn a_line_too_long_is_passed_over_and_a_log_is_read_no_further_than_its_bound() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "long", &[session_row("/w/mine"), "x".repeat(MAX_LINE + 1), call_row(now, "deepseek-v4-flash", 7, 1, 0)]);
+    assert_eq!(today(home.path(), "/w/mine", now).tokens.input, 7, "the call after the long line counts");
+    let mut rows = vec![session_row("/w/other"), call_row(now, "deepseek-v4-flash", 3, 1, 0)];
+    rows.extend((0..40).map(|_| "y".repeat(1 << 20)));
+    rows.push(call_row(now, "deepseek-v4-flash", 100, 1, 0));
+    write_log(home.path(), "--b--", "vast", &rows);
+    assert_eq!(today(home.path(), "/w/other", now).tokens.input, 3, "what was read up to the bound counts");
 }
 
 #[test]
@@ -191,4 +240,49 @@ fn another_agents_folder_and_an_earlier_day_are_not_found() {
     write_log(home.path(), "--b--", "two", &[session_row("/w/other"), call_row(now, "deepseek-v4-flash", 9, 9, 0)]);
     let found = found_today(home.path(), "/w/mine", now);
     assert_eq!(found.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["dsh|one|1"], "today's call only, and under its place in the log");
+}
+
+#[test]
+fn two_agents_in_one_folder_are_each_charged_for_their_own_sessions() {
+    let home = tempfile::tempdir().unwrap();
+    let now = 1_790_000_000_000;
+    for (id, input) in [("a-own", 5), ("b-own", 40), ("nobodys", 300)] {
+        write_log(home.path(), "--a--", id, &[session_row("/w/shared"), call_row(now, "deepseek-v4-flash", input, 0, 0)]);
+    }
+    let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<std::collections::HashSet<_>>();
+    let shared = Sessions { own: ids(&["a-own"]), others: ids(&["b-own"]), shared_folder: true };
+    assert_eq!(today_of(home.path(), "/w/shared", now, &shared).tokens.input, 5, "its own, and no one else's");
+    let found = found_today_of(home.path(), "/w/shared", now, &shared);
+    assert_eq!(found.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["dsh|a-own|0"]);
+    // Alone in the folder: a session nobody is recorded for is its own, another agent's still is not.
+    let alone = Sessions { shared_folder: false, ..shared };
+    assert_eq!(today_of(home.path(), "/w/shared", now, &alone).tokens.input, 305);
+}
+
+#[test]
+fn a_helper_session_counts_for_whoever_its_chain_of_parents_leads_to() {
+    let home = tempfile::tempdir().unwrap();
+    let now = 1_790_000_000_000;
+    let cwd = "/w/shared";
+    let logs = [
+        ("a-own", session_row(cwd), 1),
+        ("a-help", helper_row(cwd, "a-own"), 2),
+        ("a-deep", helper_row(cwd, "a-help"), 4),
+        ("b-own", session_row(cwd), 8),
+        ("b-help", helper_row(cwd, "b-own"), 16),
+        ("lost-help", helper_row(cwd, "gone"), 32),
+        ("loop-a", helper_row(cwd, "loop-b"), 64),
+        ("loop-b", helper_row(cwd, "loop-a"), 128),
+    ];
+    for (id, header, input) in logs {
+        write_log(home.path(), "--a--", id, &[header, call_row(now, "deepseek-v4-flash", input, 0, 0)]);
+    }
+    let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<std::collections::HashSet<_>>();
+    let of = |own: &str, other: &str, shared_folder| {
+        today_of(home.path(), cwd, now, &Sessions { own: ids(&[own]), others: ids(&[other]), shared_folder }).tokens.input
+    };
+    assert_eq!(of("a-own", "b-own", true), 1 + 2 + 4, "its own and the helpers under it, two deep too");
+    assert_eq!(of("b-own", "a-own", true), 8 + 16, "and none of them are the other's");
+    // Alone in the folder: what no recorded session started is its own, another agent's helpers still are not.
+    assert_eq!(of("a-own", "b-own", false), 1 + 2 + 4 + 32 + 64 + 128);
 }

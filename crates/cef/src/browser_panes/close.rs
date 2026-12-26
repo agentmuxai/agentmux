@@ -107,7 +107,7 @@ impl BrowserPaneManager {
             // Destroying the pane's native HWND doesn't hand Win32 focus back:
             // the input owner does, if the pane had it (and checks that some
             // window still has the keyboard, for a redock out of a floating
-            // window). ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md §1.
+            // window). ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15 §1.
             crate::input_owner::windows::pane_gone(state, block_id);
         }
         // macOS/Linux: the input owner hands the keyboard on if the pane had it,

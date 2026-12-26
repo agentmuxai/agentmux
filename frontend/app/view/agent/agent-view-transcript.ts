@@ -107,6 +107,7 @@ export function useHistoryAndFeed(found: PaneFoundation, model: AgentViewModel, 
         hidden: renderDormant,
         history,
     });
+    if (remote) onCleanup(remote.onStartOver(liveFeed.startOver));
 
     return {
         reveal,

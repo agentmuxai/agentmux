@@ -1507,6 +1507,14 @@ fn background_service_mode_comes_from_the_constructor() {
 }
 
 #[test]
+fn a_close_stays_running_only_in_background_mode_with_no_quit_under_way() {
+    assert!(HostState::new(true).stays_running_after_close());
+    assert!(!HostState::new(false).stays_running_after_close());
+    let quit_state = QuitState::Draining { reason: QuitReason::LauncherRequested };
+    assert!(!HostState { quit_state, ..HostState::new(true) }.stays_running_after_close());
+}
+
+#[test]
 fn host_bump_version_saturates_instead_of_wrapping() {
     let mut state = HostState { event_version: u64::MAX - 1, ..HostState::default() };
     assert_eq!(state.bump_version(), u64::MAX);

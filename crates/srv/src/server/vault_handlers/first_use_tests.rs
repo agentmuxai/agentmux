@@ -266,3 +266,39 @@ async fn the_reason_nothing_answered_is_the_actual_one_and_never_a_value() {
     let said = crate::server::vault_prompt_share::why_not(&state, "no-such-pane", "https://staging.example.com", REALM, false).expect("a pane with no profile says why");
     assert!(said.contains("keeps no saved sign-ins") && !said.contains("pw-first-use-value"), "{said}");
 }
+
+#[tokio::test]
+async fn a_listed_site_is_asked_about_and_names_the_saved_site_whatever_yes_the_saved_site_has() {
+    let (app, state) = setup().await;
+    let _t = agent(&state, "vid-fu-j");
+    let (site, other) = ("https://home.example.com", "https://sso.example.com");
+    let id = login_at(&app, site, "alice", json!({ "realm": REALM, "also_sites": other })).await;
+    let own = space("vid-fu-j", site, REALM);
+    let Ok(vault::shares::Asked::Ask(ask)) = vault::shares::plan_ask(&state.identity_store, &id, "vid-fu-j", "uid-vid-fu-j", Some("to sign in")) else { panic!("the person is asked to share it") };
+    vault::shares::grant_asked_always(&state.identity_store, &ask, "uid-vid-fu-j", &own.profile, vault::PERSON).unwrap();
+    let data = lookup(&state, &own).await;
+    assert_eq!((data["approval"].as_str(), data.get("first_use")), (Some("granted"), None), "{data}");
+
+    // At the listed site: the shared login, and the person's own in their own pane.
+    let personal = Space { profile: "personal".into(), ..space("vid-fu-j", other, REALM) };
+    for sp in [space("vid-fu-j", other, REALM), personal] {
+        let data = lookup(&state, &sp).await;
+        assert_eq!((data["approval"].as_str(), data["first_use"].as_bool(), data["extra_site"].as_bool(), data["saved_site"].as_str()), (Some("ask"), Some(true), Some(true), Some(site)), "{data}");
+    }
+}
+
+#[tokio::test]
+async fn a_listed_site_that_asks_again_is_not_given_the_login_again_and_its_own_site_still_is() {
+    prompt_realm::set_commit_after_for_tests(WAIT);
+    let (app, state) = setup().await;
+    let _t = agent(&state, "vid-fu-k");
+    let (site, other) = ("https://home2.example.com", "https://sso2.example.com");
+    let id = login_at(&app, site, "alice", json!({ "realm": REALM, "also_sites": other })).await;
+    share(&state, &id, "vid-fu-k");
+    let there = space("vid-fu-k", other, REALM);
+    assert_eq!(lookup(&state, &there).await["first_use"], true);
+    assert!(broker(&state, "Fill", &there, Some(HOST_SECRET)).await.success);
+    assert!(broker(&state, "Rechallenged", &there, Some(HOST_SECRET)).await.success);
+    assert_eq!(lookup(&state, &there).await["found"], false, "the question does not come back there");
+    assert_eq!(lookup(&state, &space("vid-fu-k", site, REALM)).await["found"], true, "its own site is not marked");
+}

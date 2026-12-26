@@ -96,11 +96,20 @@ pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool
     Ok(ViewerStopWatchingResult { feeds_closed })
 }
 
+/// Allowing a stopped device again undoes the person's own stop, so it is theirs alone. A stop only limits.
+const ALLOWING_IS_THE_PERSONS: &str = "only the person at this computer can let a stopped device watch again";
+
 fn register_stop_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
-    engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, _ctx| {
+    engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, ctx| {
         let state = state.clone();
-        async move { stop_watching_impl(&state, &cmd.device_id, cmd.resume.unwrap_or(false)) }
+        async move {
+            let resume = cmd.resume.unwrap_or(false);
+            if resume {
+                ctx.operator_only(ALLOWING_IS_THE_PERSONS)?;
+            }
+            stop_watching_impl(&state, &cmd.device_id, resume)
+        }
     });
 }
 

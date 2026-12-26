@@ -113,6 +113,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         crate::backend::storage::work_prs::attach_prs(&conn, &mut out)?;
         crate::backend::storage::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        crate::backend::storage::work_done::attach_done(&conn, &mut out)?;
         crate::backend::storage::work_media::attach_media(&conn, &mut out)?;
         crate::backend::storage::work_spend::attach_tokens(&conn, &mut out)?;
         Ok(out)

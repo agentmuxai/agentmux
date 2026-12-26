@@ -19,6 +19,18 @@ use crate::backend::storage::store::Store;
 /// `--resume` value so the CLI picks up the prior conversation.
 pub const META_SESSION_ID: &str = "agent:sessionid";
 
+/// Block meta: whether the agent should be running, `running` or `stopped`. The server layer writes it (`agent_attach`).
+pub const META_DESIRED: &str = "agent:desired";
+pub const DESIRED_STOPPED: &str = "stopped";
+/// Block meta beside a `stopped` that AgentMux decided by itself (idle with no view, to make room, a duplicate pane), saying why.
+pub const META_STOPPED_BY_AGENTMUX: &str = "agent:stopped_by_agentmux";
+
+/// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
+pub fn stopped_on_purpose(meta: &crate::backend::obj::MetaMapType) -> bool {
+    use crate::backend::obj::meta_get_string;
+    meta_get_string(meta, META_DESIRED, "") == DESIRED_STOPPED && meta_get_string(meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
+}
+
 /// The signal that ended a process, when one did: its exit code is then not reported.
 pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
@@ -117,7 +129,7 @@ pub fn expand_home_dir(dir: &str) -> String {
         return under_override.to_string_lossy().to_string();
     }
     if dir.starts_with("~/") || dir == "~" {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = agentmux_common::home::dir() {
             return home
                 .join(dir.trim_start_matches("~/"))
                 .to_string_lossy()

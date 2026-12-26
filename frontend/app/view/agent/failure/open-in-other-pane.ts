@@ -14,7 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { revealBlock } from "@/app/util/reveal-block";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { closeHolderAfterMove, closeHolderPane } from "./open-here";
-import { refusedSendOf } from "./refused-send";
+import { refusedSendOf, sendRefused } from "./refused-send";
 
 /** srv waits up to 25 s for the other pane's agent to let go. */
 const MOVE_HERE_TIMEOUT_MS = 60_000;
@@ -39,11 +39,10 @@ export function openInOtherPaneActions(opts: {
                     opts.log("agent", closed ? `Open here — closed ${r.from_block}` : `Open here — ${r.from_block} is in another window and stays open`);
                 });
             }
-            // The kept message stays until this pane's send is accepted (`sendMessage` forgets it
-            // then); a resend that fails leaves it in the row, so Move here can be tried again.
-            const refused = refusedSendOf(opts.blockId);
-            if (!refused) return;
-            await opts.send(refused.text, refused.attachments, refused.system);
+            // A resend that fails is kept again, in the row, so Move here can be tried again.
+            const sent = sendRefused(opts.blockId, opts.send);
+            if (!sent) return;
+            await sent;
             // `send` resolves even when the pane refused the resend: the message is still kept then,
             // and the row stays with the reason instead of reading as moved.
             if (refusedSendOf(opts.blockId)) throw new Error("the message was not sent; try Move here again");

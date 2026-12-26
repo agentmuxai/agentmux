@@ -44,7 +44,7 @@ async fn body_of(resp: axum::response::Response) -> serde_json::Value {
 async fn with_a_legacy_peer(n: u8) -> (AppState, tempfile::TempDir, Arc<WanIdentityStore>, String) {
     let (state, dir, wan) = machine();
     let id = install(n);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", super::now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "stockroom", super::now()).unwrap();
     // The gate's first run takes the snapshot of what is pinned.
     assert_eq!(classify(&state, &id).await.state, PeerState::Legacy);
     (state, dir, wan, id)
@@ -56,7 +56,7 @@ async fn the_list_names_a_peer_pinned_before_pairing_with_its_host_agents_and_th
     let (state, _d, _wan, id) = with_a_legacy_peer(41).await;
     let listed = body_of(act(&state, do_it("list", "")).await).await;
     let row = &listed["legacy"][0];
-    assert_eq!((row["install_id"].as_str(), row["host"].as_str(), row["state"].as_str()), (Some(id.as_str()), Some("starpower"), Some("legacy")), "{listed}");
+    assert_eq!((row["install_id"].as_str(), row["host"].as_str(), row["state"].as_str()), (Some(id.as_str()), Some("stockroom"), Some("legacy")), "{listed}");
     assert_eq!(row["agents"][0], "clare");
     assert!(row["ends_at"].as_i64().unwrap() > super::now(), "the grace is still running");
 }

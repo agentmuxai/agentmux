@@ -142,7 +142,7 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     const { templates, failed } = useFactoryTemplates();
     const made = (slug: string, summary: string) => {
         if (props.onMade) return props.onMade(slug, summary);
-        // From the card on the Kanban or a new tab: the new factory is shown in its pane. A pane that will not open leaves
+        // From the card on the Kanban: the new factory is shown in its pane. A pane that will not open leaves
         // the factory made, so it is logged rather than said to have failed.
         return openFactoryPane(slug).catch((err: unknown) => console.error("factory: its pane did not open", err));
     };
@@ -158,7 +158,7 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     );
 }
 
-/** The one-time card, at the top of the Kanban and the new-tab surface. Hidden once dismissed or chosen. */
+/** The one-time card, at the top of the Kanban. Hidden once dismissed or chosen. */
 export function FactoryOfferSlot() {
     const stored = () => getSettingPref("factory:offer", () => undefined);
     return (

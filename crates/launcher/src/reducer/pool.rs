@@ -29,12 +29,18 @@ pub(super) fn handle_report_host_pool_count(state: &mut State, host_pool: u32) -
 /// Phase B.4 follow-up — record pool inventory growth. Idempotent
 /// on duplicate labels (HashSet semantics) but the event still fires
 /// so subscribers can track add-attempts even if redundant.
+///
+/// An empty label is the host's answer to a pool-respawn saga, sent
+/// before the new window has a label. It is no window, so it stays
+/// out of the mirror; the saga still needs the event.
 pub(super) fn handle_report_pool_window_added(
     state: &mut State,
     label: String,
     saga_id: Option<u64>,
 ) -> Vec<Event> {
-    state.pool.insert(label.clone());
+    if !label.is_empty() {
+        state.pool.insert(label.clone());
+    }
     let v = state.bump_version();
     vec![Event::PoolWindowAdded {
         label,

@@ -3,8 +3,8 @@
 **Date:** 2026-10-16
 **Status:** implemented — #5036, and checked live in a dev build on 2026-10-16 (§5)
 **Author:** Camper@narko, at the operator's request
-**Research:** [`REPORT_SWARM_SUPERVISOR_AND_FLEET_FEATURES_2026_10_16.md`](../analysis/REPORT_SWARM_SUPERVISOR_AND_FLEET_FEATURES_2026_10_16.md) (the name, the modes, industry practice, other fleet features)
-**Replaces:** the Warden Supervisor auto-continue ([`ANALYSIS_WARDEN_AUTO_CONTROLLER_CONTINUATION_WATCHER_2026_08_12.md`](../analysis/ANALYSIS_WARDEN_AUTO_CONTROLLER_CONTINUATION_WATCHER_2026_08_12.md)), removed in the same PR
+**Research:** `REPORT_SWARM_SUPERVISOR_AND_FLEET_FEATURES_2026_10_16.md` (the name, the modes, industry practice, other fleet features)
+**Replaces:** the Warden Supervisor auto-continue (`ANALYSIS_WARDEN_AUTO_CONTROLLER_CONTINUATION_WATCHER_2026_08_12.md`), removed in the same PR
 **Related:** [`SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md`](SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md) (the turn ledger and `TriggerKind`), [`SPEC_SWARM_BROADCAST_AS_USER_MESSAGE_2026_10_01.md`](SPEC_SWARM_BROADCAST_AS_USER_MESSAGE_2026_10_01.md) (a header only srv writes), [`SPEC_AMBIENT_MODEL_CALLS_FRAMEWORK_2026_07_03.md`](SPEC_AMBIENT_MODEL_CALLS_FRAMEWORK_2026_07_03.md) (the Haiku call path)
 
 ## 1. Problem

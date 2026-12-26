@@ -21,6 +21,26 @@ fn set_content(store: &Store, agent_id: &str, kind: &str, content: &str) {
         .unwrap();
 }
 
+/// My Agents was open before the agent's first run and went on saying that it never ran.
+#[tokio::test]
+async fn the_open_lists_are_told_of_an_agents_first_run_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("agent-first-run", "First Run", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let told = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    for _ in 0..2 {
+        record_launch_and_tell(&state, "agent-first-run", &uuid::Uuid::new_v4().to_string(), "/home/u/agents/first-run").unwrap();
+    }
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_never_override_auth() {
     let mut def = test_agent_def("agent-env-1", "Env One", "claude", "host", 1, "");
@@ -196,9 +216,29 @@ async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_ses
     // A newer launch with no session yet says nothing: the older conversation is still the one.
     registry.upsert(&record("newer", None, 2)).unwrap();
     assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
-    // Ended on purpose: nothing to resume, not the one before it.
+    // Ended on purpose: nothing to resume, not the one before it, and not what the agent's own row still says.
     registry.upsert(&record("newer", Some(""), 2)).unwrap();
+    let row = crate::backend::storage::InstanceUpdate { session_id: Some("s-row".to_string()), ..Default::default() };
+    store.instance_update_partial("agent-resume-2", &row).unwrap().expect("the agent's row");
     assert_eq!(resume_session_for(&store, &def).await, None);
+    assert_eq!(newest_session(&store, &def.id), None, "nor does a change of account take it for the newest");
+}
+
+/// A moved, imported or spawned agent has no name in the shared registry, so no record there: its row holds the session.
+#[tokio::test]
+async fn an_agent_with_no_record_in_the_registry_resumes_the_session_in_its_own_row() {
+    use crate::backend::storage::InstanceUpdate;
+    use crate::registry::Registry;
+    let mut def = test_agent_def("agent-resume-3", "Resume Three", "codex", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    store.set_registry(std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap()));
+    let save = |sid: &str| store.instance_update_partial("agent-resume-3", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    assert_eq!(resume_session_for(&store, &def).await, None, "no session yet");
+    assert!(save("s-row").instance_name.is_empty(), "it has no name row");
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-row"));
+    save("");
+    assert_eq!(resume_session_for(&store, &def).await, None, "ended on purpose");
 }
 
 #[tokio::test]
@@ -272,30 +312,30 @@ fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_
 }
 
 /// An agent on Antigravity CLI with no copy of it on this computer is told where AgentMux looked and where Google's own
-/// installer is, never a path inside AgentMux's version folder, and nothing is installed.
+/// installer is, never a path inside AgentMux's version folder. What the lookup found is given here, so what this
+/// computer has installed does not matter.
 #[tokio::test]
 async fn an_agy_agent_with_no_agy_on_this_computer_is_told_where_it_looked_and_where_to_get_it() {
-    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let home = tempfile::tempdir().unwrap();
-    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
     let agy = providers::get_provider("agy").expect("the agy provider");
-    let found_on_this_machine = crate::server::cli_handlers::locate_provider_cli("agy").await.is_some();
-    let mut def = test_agent_def("agy-missing", "Agy Missing", "agy", "host", 1, "");
-    let store = store_with(&mut def);
 
-    let result = resolve_cli_path(&store, &def.id, agy).await;
-    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    let err = cli_path_from_lookup(agy, None).await.unwrap_err();
 
-    if found_on_this_machine {
-        assert!(result.is_ok(), "{result:?}");
-    } else {
-        let err = result.unwrap_err();
-        assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("PATH") && err.contains("https://antigravity.google/cli"), "{err}");
-        let folder = providers::known_install_paths("agy")[0].display().to_string();
-        assert!(err.contains(&folder), "names where it looked: {err}");
-        assert!(!err.contains("node_modules") && !err.contains("versions"), "no path inside AgentMux's own folder: {err}");
-        assert!(!home.path().join("cli").exists(), "nothing was installed");
-    }
+    assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("PATH") && err.contains("https://antigravity.google/cli"), "{err}");
+    let folder = providers::known_install_paths("agy")[0].display().to_string();
+    assert!(err.contains(&folder), "names where it looked: {err}");
+    assert!(!err.contains("node_modules") && !err.contains("versions"), "no path inside AgentMux's own folder: {err}");
+}
+
+/// The person's own copy is the answer as it is: it needs none of AgentMux's folders, which a test program has not got.
+#[tokio::test]
+async fn an_agy_that_is_on_this_computer_is_run_from_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    std::fs::write(&copy, b"").unwrap();
+    let copy = copy.to_string_lossy().into_owned();
+    let agy = providers::get_provider("agy").expect("the agy provider");
+
+    assert_eq!(cli_path_from_lookup(agy, Some(copy.clone())).await, Ok(copy));
 }
 
 /// An agent made to run the copy on this computer gets that copy or an error saying so: never an install of AgentMux's own.

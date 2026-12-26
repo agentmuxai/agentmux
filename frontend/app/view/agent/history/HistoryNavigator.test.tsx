@@ -28,6 +28,7 @@ const session = (id: string, zone: string, first: number, end: number) => ({
     archived: zone.includes(":archive:"),
     zone,
     end_byte: end,
+    conversations: [{ zone, end_byte: end, first_ms: first, last_ms: first + 1000 }],
 });
 
 describe("endOfDayMs", () => {
@@ -136,6 +137,50 @@ describe("HistoryNavigator", () => {
         );
         fireEvent.click(screen.getByRole("button", { name: "Back to current" }));
         expect(onLatest).toHaveBeenCalled();
+    });
+
+    describe("a session that carried on after its conversation was archived", () => {
+        const archived = "agent:a1:archive:1000";
+        const day = (d: number) => new Date(2026, 9, d, 12).getTime();
+        beforeEach(() => {
+            HistoryAgentSessionsCommand.mockResolvedValue({
+                sessions: [
+                    {
+                        ...session("kept-on", "agent:a1:current", day(1), 900),
+                        last_ms: day(9),
+                        conversations: [
+                            { zone: archived, end_byte: 70, first_ms: day(1), last_ms: day(2) },
+                            { zone: "agent:a1:current", end_byte: 900, first_ms: day(8), last_ms: day(9) },
+                        ],
+                    },
+                    session("new-one", "agent:a1:current", day(5), 400),
+                ],
+                problems: [],
+            });
+        });
+        const options = () =>
+            Array.from((screen.getByRole("combobox", { name: "Jump to a session" }) as HTMLSelectElement).options).map(
+                (o) => o.textContent ?? ""
+            );
+
+        it("is counted in the archive, with its times there, and jumps to its end there", async () => {
+            mount("archive", archived);
+            await waitFor(() => expect(screen.getByText("1 session")).toBeInTheDocument());
+            expect(options()[1]).toMatch(/^Session kept-on .*Oct 1,.* – Oct 2,/);
+            const jump = screen.getByRole("combobox", { name: "Jump to a session" });
+            expect(jump).toBeEnabled();
+            fireEvent.change(jump, { target: { value: "70" } });
+            await waitFor(() =>
+                expect(HistoryLocateCommand).toHaveBeenCalledWith({}, { block_id: "tab-1", archive_zone: archived, at_byte: 70 })
+            );
+        });
+
+        it("is counted in the current conversation too, in the order of its lines there", async () => {
+            mount();
+            await waitFor(() => expect(screen.getByText("2 sessions")).toBeInTheDocument());
+            expect(options()[1]).toMatch(/^Session new-one/);
+            expect(options()[2]).toMatch(/^Session kept-on .*Oct 8,.* – Oct 9,/);
+        });
     });
 
     it("live shows no Show newer or Back to latest", async () => {

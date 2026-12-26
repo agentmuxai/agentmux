@@ -75,7 +75,7 @@ export interface AgentViewState {
      * Bidirectional, NOT a one-time latch: `markNotOverflowing()` re-arms
      * it when content collapses back to non-overflowing (the documented
      * whole-pane `scrollHeight → 0px` case in
-     * FINDINGS_TOOL_CALL_SCROLL_OSCILLATION_LIVE_INSTANCE_DATA_2026_08_22.md
+     * FINDINGS_TOOL_CALL_SCROLL_OSCILLATION_LIVE_INSTANCE_DATA_2026_08_22
      * §3, or a `/clear` emptying the transcript without remounting this
      * component) — otherwise a pane that lives through that
      * collapse-and-regrow only gets this protection once, ever, for its

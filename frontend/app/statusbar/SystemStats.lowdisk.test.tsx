@@ -8,6 +8,7 @@
  */
 
 import { makeTestHostApi } from "@/app/host/test-host";
+import { noteSrvConnectionOpened, noteSrvInfoMessage, onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +61,9 @@ function mount() {
 beforeEach(() => {
     h.emit = null;
     window.api = makeTestHostApi();
+    // A connected server with no `disk.warn` row: the free-space lines.
+    noteSrvConnectionOpened();
+    onSrvInfo({ version: UI_VERSION });
 });
 afterEach(() => {
     cleanup();
@@ -130,6 +134,35 @@ describe("the low-disk panel on the Disk readout", () => {
         send(9);
         send(2);
         expect(panel()).toBeNull();
+    });
+
+    /** A 20 GB volume half full: under the free-space lines, far from the share-used ones. */
+    const halfFull = { "disk:watch:total_gb": 20, "disk:watch:free_pct": 47.5 };
+
+    it("judges no reading until the server has said what the warning goes by", () => {
+        noteSrvConnectionOpened();
+        mount();
+        send(9.5, halfFull);
+        expect(panel()).toBeNull();
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "disk.warn": "share-used" } });
+        send(9.5, halfFull);
+        expect(panel()).toBeNull();
+        send(3, { "disk:watch:total_gb": 20, "disk:watch:free_pct": 15 });
+        expect(panel()?.dataset.level).toBe("warn");
+    });
+
+    it("keeps the free-space lines for a server whose table has no disk.warn", () => {
+        mount();
+        send(9.5, halfFull);
+        expect(panel()?.dataset.level).toBe("warn");
+    });
+
+    it("keeps the free-space lines for a server too old to say anything about itself", () => {
+        noteSrvConnectionOpened();
+        noteSrvInfoMessage({ resid: "first-answer" });
+        mount();
+        send(9.5, halfFull);
+        expect(panel()?.dataset.level).toBe("warn");
     });
 
     it("ignores a reading with no total, rather than guessing", () => {

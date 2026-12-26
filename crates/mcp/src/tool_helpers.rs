@@ -303,6 +303,9 @@ pub(crate) const HELD_IDLE: &str = "idle";
 /// `held_reason` of a routine message kept back by quota mode (srv's `cold_hold::REASON_QUOTA`).
 pub(crate) const HELD_QUOTA: &str = "quota";
 
+/// `held_reason` of a status waiting in the receiver's digest (srv's `message_digest::REASON_DIGEST`).
+pub(crate) const HELD_DIGEST: &str = "digest";
+
 /// Why srv kept the message rather than delivering it (`held: true`), for a send to many: a kept message is not a failed
 /// one, and sent again it arrives twice. `None` when the answer is not a hold. An agent that is not running is held with
 /// no reason of its own.
@@ -310,8 +313,20 @@ pub(crate) fn held_for(result: &Value) -> Option<String> {
     if result.get("held").and_then(|v| v.as_bool()) != Some(true) {
         return None;
     }
-    let reason = result.get("held_reason").and_then(|v| v.as_str()).filter(|r| !r.is_empty());
+    let reason = shown_reason(result).filter(|r| !r.is_empty());
     Some(reason.unwrap_or("not_running").to_string())
+}
+
+/// `held_reason` as a sender is told it. srv holds a message for an agent whose saved model route can't be used as it
+/// holds one for a sign-in (`needs_login`), and says which in its words (`MODEL_ROUTE_UNUSABLE_MARK`); what releases
+/// that one is a model picked for the agent.
+fn shown_reason(result: &Value) -> Option<&str> {
+    let reason = result.get("held_reason").and_then(|v| v.as_str());
+    let route = result.get("error").and_then(|v| v.as_str()).is_some_and(|e| e.contains("model route can't be used"));
+    if reason == Some("needs_login") && route {
+        return Some("model_route");
+    }
+    reason
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud
@@ -352,12 +367,17 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         return Ok(format!("NOT SENT to {to} — {why}"));
     }
     if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return sent_text(to, result, &id);
+        return sent_text(to, result, &id).map(|text| text + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id);
+        return held_text(to, result, &id).map(|text| text + &reminder_line(result));
     }
     delivery_failure(to, result)
+}
+
+/// The factory rules' reminder srv put on an answer, as its own line; empty when there is none.
+pub(crate) fn reminder_line(result: &Value) -> String {
+    result.get("reminder").and_then(|v| v.as_str()).map(|line| format!("\n{line}")).unwrap_or_default()
 }
 
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
@@ -464,6 +484,44 @@ pub(crate) fn relay_window_words(result: &Value) -> String {
     }
 }
 
+/// The answer for a message kept for an agent that is running and will take it with its next turn: its session is cold,
+/// quota mode is tight, or it goes in the agent's digest.
+fn waits_for_a_turn_text(to: &str, result: &Value, id: &str) -> Option<String> {
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_IDLE) {
+        return Some(format!(
+            "HELD for {to} (idle) — not delivered yet. {to}'s session has been idle for about an \
+             hour, so waking it costs a full restart of its context; this AgentMux instance \
+             (channel) keeps the message and delivers it when {to} is next active, for up to 24 \
+             hours. If it is work for {to} or cannot wait, pass urgent: true (send it again) \
+             to wake it now; the held copy is dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_QUOTA) {
+        return Some(format!(
+            "HELD for {to} (quota) — not delivered yet. Quota mode is tight and {to} has no turn in \
+             flight, so this routine message would start one; this AgentMux instance (channel) keeps \
+             it and delivers it when {to} is next active or the mode is off, for up to 24 hours. If it \
+             is work for {to} or cannot wait, pass urgent: true (send it again) to deliver it now; the \
+             held copy is dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_DIGEST) {
+        let by = result
+            .get("deliver_by_ms")
+            .and_then(|v| v.as_i64())
+            .map(|ms| ms / 1000)
+            .map(|secs| format!(", at {:02}:{:02} UTC at the latest", (secs / 3600) % 24, (secs / 60) % 60))
+            .unwrap_or_default();
+        return Some(format!(
+            "HELD for {to} (digest) — not delivered yet. {to} takes statuses in a digest: this AgentMux instance \
+             (channel) keeps the message and delivers it with the others{by}. If it is a failure, a stop or a \
+             changed head, or cannot wait, pass urgent: true (send it again) to deliver it now; the held copy is \
+             dropped. Otherwise do not resend it.{id}"
+        ));
+    }
+    None
+}
+
 /// The reply to `held: true`: srv kept the message and says why and until when.
 fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
     // SPEC_DURABLE_JEKT_DELIVERY_2026_09_24.md: the target is a known
@@ -484,22 +542,14 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
              resend it.{id}"
         ));
     }
-    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_IDLE) {
-        return Ok(format!(
-            "HELD for {to} (idle) — not delivered yet. {to}'s session has been idle for about an \
-             hour, so waking it costs a full restart of its context; this AgentMux instance \
-             (channel) keeps the message and delivers it when {to} is next active, for up to 24 \
-             hours. If it is work for {to} or cannot wait, pass urgent: true (send it again) \
-             to wake it now; the held copy is dropped. Otherwise do not resend it.{id}"
-        ));
+    if let Some(text) = waits_for_a_turn_text(to, result, id) {
+        return Ok(text);
     }
-    if result.get("held_reason").and_then(|v| v.as_str()) == Some(HELD_QUOTA) {
+    if shown_reason(result) == Some("model_route") {
         return Ok(format!(
-            "HELD for {to} (quota) — not delivered yet. Quota mode is tight and {to} has no turn in \
-             flight, so this routine message would start one; this AgentMux instance (channel) keeps \
-             it and delivers it when {to} is next active or the mode is off, for up to 24 hours. If it \
-             is work for {to} or cannot wait, pass urgent: true (send it again) to deliver it now; the \
-             held copy is dropped. Otherwise do not resend it.{id}"
+            "HELD for {to} (model_route) — not delivered yet. {to}'s saved model route can't be \
+             used; this AgentMux instance (channel) keeps the message and delivers it once a usable \
+             model is picked for {to}, for up to 24 hours. Do not resend it.{id}"
         ));
     }
     if result.get("held_reason").and_then(|v| v.as_str()) == Some("needs_login") {

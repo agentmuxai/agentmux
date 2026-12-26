@@ -17,8 +17,8 @@ vi.mock("@/util/clipboard", () => ({
 
 import { JektInstallCard } from "./jekt-install-card";
 
-const CARD = '{"instance":"wyxim75c6m5p4ywv22ywilqwee","key":"7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E","name":"narko"}';
-const answer = { card: CARD, name: "narko", instance: "wyxim75c6m5p4ywv22ywilqwee", key: "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E", fingerprint: "ABCD-EFGH-IJKL" };
+const CARD = '{"instance":"wyxim75c6m5p4ywv22ywilqwee","key":"7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E","name":"niche"}';
+const answer = { card: CARD, name: "niche", instance: "wyxim75c6m5p4ywv22ywilqwee", key: "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E", fingerprint: "ABCD-EFGH-IJKL" };
 
 describe("This install's Jekt card", () => {
     beforeEach(() => {

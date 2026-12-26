@@ -11,7 +11,7 @@ import { atoms, getApi, type WindowEntry } from "@/store/global";
 import { reconcileKnownEntriesFromSnapshot } from "@/app/store/launcher-event-store";
 import { launcherEventsActive } from "@/util/launcher-events";
 import { ObjectService } from "@/store/services";
-import { getObjectValue, makeORef } from "@/store/mos";
+import { getMuxObjectAtom, getMuxObjectLoadingAtom, getObjectValue, makeORef } from "@/store/mos";
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { DISPLAY_NAME_MAX_LEN, DISPLAY_NAME_META_KEY, resolveWindowName } from "@/util/window-title";
 import { renameWorkspace, workspaceName } from "@/app/store/user-workspace";
@@ -73,6 +73,27 @@ export function reconcileWhenLauncherSilent(): void {
             reconcileKnownEntriesFromSnapshot(snapshot);
         })
         .catch(() => {});
+}
+
+/**
+ * The open windows, less those whose record srv has already deleted. A window's record goes as it closes, and the
+ * host's list can say so ten seconds or more later: it then showed as open and as closed at once.
+ */
+export function useLiveEntries(entries: Accessor<WindowEntry[]>, windowIdOf: (entry: WindowEntry) => string | null): Accessor<WindowEntry[]> {
+    const deleted = (windowId: string | null): boolean => {
+        if (!windowId) return false;
+        const oref = makeORef("window", windowId);
+        // Read through the atom, which keeps the record cached while this memo depends on it: a record nothing holds is
+        // dropped at the cache's sweep, and its delete then lands where nothing listens.
+        const record = getMuxObjectAtom<MuxWindow>(oref);
+        // `false` is "read": a record still being read is not a deleted one.
+        return getMuxObjectLoadingAtom(oref)() === false && record() == null;
+    };
+    return createMemo(() => {
+        const all = entries();
+        const live = all.filter((entry) => !deleted(windowIdOf(entry)));
+        return live.length === all.length ? all : live;
+    });
 }
 
 interface WindowIdentity {

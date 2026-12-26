@@ -261,10 +261,60 @@ describe("the window a provider login opens at the click", () => {
         expect(heard).toEqual([{ type: "go", url: "https://example.com/login" }]);
     });
 
-    it("refuses when the browser blocked the window and the page never came up, so the login shows its link", () => {
-        opening(null);
+    it("holds a URL that arrives before the page is up when the browser gave no handle", () => {
+        const open = opening(null);
         const win = buildWebApi().reserveExternalWindow()!;
-        expect(() => win.navigate("https://example.com/login")).toThrow("did not open");
+        const { heard, up } = waitingPage(String(open.mock.calls[0][0]));
+        win.navigate("https://example.com/login");
+        expect(heard).toEqual([]);
+        up();
+        expect(heard).toEqual([{ type: "go", url: "https://example.com/login" }]);
+    });
+
+    it("refuses when the browser blocked the window and the page never came up, so the login shows its link", async () => {
+        vi.useFakeTimers();
+        try {
+            opening(null);
+            const win = buildWebApi().reserveExternalWindow()!;
+            vi.advanceTimersByTime(5000);
+            const lost = expect(Promise.resolve(win.navigate("https://example.com/login"))).rejects.toThrow("did not open");
+            await vi.advanceTimersByTimeAsync(0);
+            await lost;
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("fails a URL that came early when the page then never comes up and there is no handle", async () => {
+        vi.useFakeTimers();
+        try {
+            opening(null);
+            const win = buildWebApi().reserveExternalWindow()!;
+            vi.advanceTimersByTime(1000);
+            const shown = vi.fn();
+            const failed = vi.fn();
+            void Promise.resolve(win.navigate("https://example.com/login")).then(shown, failed);
+            await vi.advanceTimersByTimeAsync(3999);
+            expect([shown.mock.calls.length, failed.mock.calls.length]).toEqual([0, 0]);
+            await vi.advanceTimersByTimeAsync(1);
+            expect([shown.mock.calls.length, failed.mock.calls.length]).toEqual([0, 1]);
+            expect(String(failed.mock.calls[0][0])).toContain("did not open");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says a URL was shown once a page with no handle has come up", async () => {
+        const open = opening(null);
+        const win = buildWebApi().reserveExternalWindow()!;
+        const { up } = waitingPage(String(open.mock.calls[0][0]));
+        const shown = vi.fn();
+        const held = Promise.resolve(win.navigate("https://example.com/login")).then(shown);
+        await Promise.resolve();
+        expect(shown).not.toHaveBeenCalled();
+        up();
+        await held;
+        expect(shown).toHaveBeenCalledTimes(1);
     });
 
     it("sends only web addresses", () => {

@@ -206,3 +206,36 @@ async fn a_block_that_writes_the_run_runs_by_itself() {
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(started_before_the_first_ends(&events), 1);
 }
+
+#[tokio::test]
+async fn a_step_that_waits_for_a_free_agent_slot_says_so_and_says_when_it_has_one() {
+    let (capacity, _) = counted_capacity();
+    let mut held = Vec::new();
+    for _ in 0..GLOBAL_LIMIT {
+        held.push(capacity.acquire("another-run", &crate::drone::executor::engine::Cancel::default()).await.expect("slot"));
+    }
+    let folder = bound_folder();
+    let graph = fan(1, |id| refusing_agent(id, folder.path()));
+    let limits = Limits { capacity: Some(capacity), ..Limits::default() };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let states = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let run = execute("run-1", (&graph, Value::Null, limits, "main"), &tx, &states);
+    let watch = async {
+        // What the run says about c1's slot: each word, with the state the step has then.
+        let mut said = Vec::new();
+        while said.len() < 2 {
+            let ev = serde_json::to_value(rx.recv().await.expect("events")).unwrap();
+            if ev["kind"] == "agent_slot" && ev["block_id"] == "c1" {
+                let status = states.lock().await["c1"].status.clone();
+                said.push((ev["waiting"].as_bool().unwrap(), status));
+                held.clear();
+            }
+        }
+        said
+    };
+    let (_, said) = tokio::time::timeout(std::time::Duration::from_secs(20), async { tokio::join!(run, watch) })
+        .await
+        .expect("the step said that it waited");
+    assert_eq!(said[0], (true, "pending".to_string()));
+    assert!(!said[1].0, "{said:?}");
+}

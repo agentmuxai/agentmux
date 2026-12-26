@@ -10,6 +10,7 @@
 export const GATES = [
     { id: "doc-status", name: "doc status vocabulary", cmd: ["bash", "scripts/check-doc-status.sh"] },
     { id: "name-resolver-callers", name: "name-resolver callers", cmd: ["bash", "scripts/check-name-resolver-callers.sh"] },
+    { id: "spawn-inventory", name: "every start of a program is on the list", cmd: ["node", "scripts/check-spawn-inventory.mjs"] },
     { id: "time-helpers", name: "no hand-rolled epoch time", cmd: ["node", "scripts/check-time-helpers.mjs"] },
     { id: "untyped-rpc-handlers", name: "no untyped RPC handlers", cmd: ["node", "scripts/check-untyped-rpc-handlers.mjs"] },
     { id: "comment-hygiene", name: "no review history in comments", cmd: ["node", "scripts/check-comment-hygiene.mjs"] },
@@ -29,6 +30,7 @@ export const GATES = [
     { id: "claude-md-references", name: "no reference to the removed CLAUDE.md", cmd: ["bash", "scripts/check-claude-md-references.sh"] },
     { id: "doc-links", name: "doc links resolve", cmd: ["node", "scripts/check-doc-links.mjs"] },
     { id: "docs-dir-map", name: "docs/ directory map", cmd: ["node", "scripts/check-docs-dir-map.mjs"] },
+    { id: "closed-docs-folders", name: "closed docs folders stay empty", cmd: ["node", "scripts/check-closed-docs-folders.mjs"] },
     { id: "new-spec-status", name: "a new spec does not say it is unbuilt", cmd: ["node", "scripts/check-new-spec-status.mjs"] },
     { id: "menu-positioning", name: "menu positioning", cmd: ["bash", "scripts/check-menu-positioning.sh"] },
     { id: "scrollbar-cursor", name: "scrollbar cursor", cmd: ["bash", "scripts/check-scrollbar-cursor.sh"] },
@@ -40,6 +42,7 @@ export const GATES = [
     { id: "file-sizes", name: "file size ratchet", cmd: ["node", "scripts/check-file-sizes.mjs"] },
     { id: "reactive-coverage", name: "reactive coverage ratchet", cmd: ["node", "scripts/check-reactive-coverage.mjs"] },
     { id: "shared-paths", name: "shared paths are declared", cmd: ["node", "scripts/check-shared-paths.mjs"] },
+    { id: "data-dir", name: "data folder names are answered for", cmd: ["node", "scripts/check-data-dir.mjs"] },
     { id: "import-ratchets", name: "import ratchets", cmd: ["node", "scripts/check-import-ratchets.mjs"] },
     { id: "function-sizes", name: "function size ratchet", cmd: ["node", "scripts/check-function-sizes.mjs"] },
     { id: "srv-http-clients", name: "srv HTTP clients", cmd: ["node", "scripts/check-srv-http-clients.mjs"] },
@@ -66,7 +69,8 @@ export const HEAVY_GATES = [
     {
         id: "tsc",
         name: "tsc --noEmit",
-        cmd: ["node", "node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
+        // What `npx tsc` runs in CI, by its file: Windows cannot start npx without a shell. `typescript` is the API package, with no `tsc`.
+        cmd: ["node", "node_modules/@typescript/native/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
         paths: ["frontend/", "test/", "tsconfig", "package.json", "package-lock.json"],
     },
     {
@@ -103,6 +107,7 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/verify-srv-identity-darwin.test.sh",
         "scripts/verify-app-identity-darwin.test.sh",
         "scripts/macos-signing-scripts.test.sh",
+        "scripts/macos-min-system.test.sh",
         "scripts/agentmux-install-update.test.sh",
         "scripts/check-hash-from-stdin.test.sh",
         "scripts/check-anonymous-pull.test.sh",

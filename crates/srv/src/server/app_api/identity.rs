@@ -445,7 +445,7 @@ pub(crate) async fn identity_self_accounts_impl<'o>(
         // caller the account can't satisfy a spawn in THIS channel. Logged
         // below so it is at least observable; surfacing it in the payload (and
         // in Connectors) is tracked as follow-up, not silently assumed fine. See
-        // docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md §6.
+        // ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 §6.
         match crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, &link.account_id) {
             Ok(Some((acct, account_store))) => {
                 // Observability for the divergence documented above: this

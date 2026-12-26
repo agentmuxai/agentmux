@@ -659,7 +659,7 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
 fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
     use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
     let (public, private) = generate_wan_keypair([seed; 32]);
-    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "stockroom", 1_792_000_000).unwrap();
     let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
     (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
 }

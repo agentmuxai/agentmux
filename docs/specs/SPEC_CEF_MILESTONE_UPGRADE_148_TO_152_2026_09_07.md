@@ -413,7 +413,7 @@ Our pins: `agentmux-cef/Cargo.toml` → `cef = { version = "148" }`; root `Cargo
 
 ## 2. What we carry on the fork — the thing that makes this expensive
 
-A milestone upgrade is not "bump a number." It is "forward-port every patch, rebuild three binaries, re-verify every feature those patches enable." Current inventory, from [`docs/analysis/REPORT_CEF148_FORK_UPDATE_2026-06-02.md`](../analysis/REPORT_CEF148_FORK_UPDATE_2026-06-02.md) and `agentmuxai/cef`'s branches:
+A milestone upgrade is not "bump a number." It is "forward-port every patch, rebuild three binaries, re-verify every feature those patches enable." Current inventory, from `REPORT_CEF148_FORK_UPDATE_2026-06-02.md` and `agentmuxai/cef`'s branches:
 
 | # | Patch | Upstream status | Used by | Port required? |
 |---|---|---|---|---|

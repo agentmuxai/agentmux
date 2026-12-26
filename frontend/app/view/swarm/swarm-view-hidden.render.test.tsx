@@ -43,6 +43,7 @@ vi.mock("@/app/attention/attention", async () => {
 });
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { SwarmViewModel } from "./swarm-model";
+import type { SwarmOtherInstances } from "./swarm-remote";
 import { SwarmView } from "./swarm-root";
 
 /** Animation frames the test fires by hand. */
@@ -73,6 +74,7 @@ afterEach(() => {
 function setup(initial: "active" | "windowHidden" | "dormant") {
     const [source, setSource] = createSignal(0);
     const [visibility, setVisibility] = createSignal<"active" | "windowHidden" | "dormant">(initial);
+    const [others, setOthers] = createSignal<SwarmOtherInstances | null>(null);
     const built = vi.fn();
     const model = {
         blockId: "swarm-1",
@@ -82,7 +84,7 @@ function setup(initial: "active" | "windowHidden" | "dormant") {
             built();
             return [];
         },
-        otherInstancesAtom: () => null,
+        otherInstancesAtom: others,
         pruneSelection: () => {},
         selectedBlockIdsAtom: () => new Set<string>(),
         isSelected: () => false,
@@ -95,8 +97,9 @@ function setup(initial: "active" | "windowHidden" | "dormant") {
         selectAll: () => {},
     } as unknown as SwarmViewModel;
     const ctx = { meta: () => ({}), setMeta: async () => {}, visibility } as unknown as PaneTabHostContext;
-    render(() => <SwarmView model={model} ctx={ctx} />);
-    return { built, setSource, setVisibility };
+    const { container } = render(() => <SwarmView model={model} ctx={ctx} />);
+    const remoteNames = () => [...container.querySelectorAll(".swarm-remote-agent-name")].map((el) => el.textContent);
+    return { built, setSource, setVisibility, setOthers, remoteNames };
 }
 
 describe("a Swarm pane's list while it can't be seen", () => {
@@ -124,6 +127,26 @@ describe("a Swarm pane's list while it can't be seen", () => {
         setSource(4);
         frame();
         expect(built.mock.calls.length).toBe(before + 2);
+    });
+});
+
+describe("the other instances' agents while the pane can't be seen", () => {
+    const answer = (...names: string[]): SwarmOtherInstances => ({
+        hostname: "desk",
+        channel: "stable",
+        hosts: [{ host_id: "lan:shed", display_name: "Shed", tier: "lan", channels: [{ channel: "stable", seen_at_ms: 1, stale: false, agents: names.map((name) => ({ name, block_id: "" })) }] }],
+    });
+
+    it("keeps the last rows, and shows the newest when the pane is shown", () => {
+        const { setOthers, setVisibility, remoteNames } = setup("active");
+        setOthers(answer("A"));
+        expect(remoteNames()).toEqual(["A"]);
+        setVisibility("dormant");
+        setOthers(answer("A", "B"));
+        setOthers(answer("A", "B", "C"));
+        expect(remoteNames()).toEqual(["A"]);
+        setVisibility("active");
+        expect(remoteNames()).toEqual(["A", "B", "C"]);
     });
 });
 

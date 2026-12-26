@@ -283,7 +283,9 @@ mod front {
             Ok(p) => p,
             Err(e) => return crate::fail(&e),
         };
-        let step = ApplyArgs { digest: Some(package.digest()), reader: owner_only::user_sid(), allow_domain_joined: a.allow_domain_joined, port: a.port, pause: true, ..nothing(Action::Install) };
+        // Run again over a service, an install keeps the port it has.
+        let port = plan::kept_port(a.port, installed_command(&winservice::service_name(channel)).as_deref());
+        let step = ApplyArgs { digest: Some(package.digest()), reader: owner_only::user_sid(), allow_domain_joined: a.allow_domain_joined, port, pause: true, ..nothing(Action::Install) };
         let code = if owner_only::is_elevated() {
             apply::run(channel, &ApplyArgs { pause: false, ..step })
         } else {
@@ -301,10 +303,10 @@ mod front {
     /// that already runs this version.
     pub fn update(channel: &str, a: &InstallArgs) -> i32 {
         let name = winservice::service_name(channel);
-        let Some(command) = win::open(&name, ServiceAccess::QUERY_CONFIG).ok().and_then(|s| s.query_config().ok()).map(|c| c.executable_path.to_string_lossy().into_owned()) else {
+        if installed_command(&name).is_none() {
             println!("The service {name} is not installed. `agentmux service install` installs it.");
             return 1;
-        };
+        }
         match plan::update_verdict(super::super::winsvc_report::installed_version(channel).as_deref(), crate::VERSION) {
             Ok(None) => {}
             Ok(Some(said)) => {
@@ -313,8 +315,13 @@ mod front {
             }
             Err(refusal) => return crate::fail(&refusal),
         }
-        let port = a.port.or_else(|| plan::port_of_command(&command));
-        install(channel, &InstallArgs { allow_domain_joined: a.allow_domain_joined, port })
+        install(channel, a)
+    }
+
+    /// The command line of the service `name`, when there is one that can be asked.
+    fn installed_command(name: &str) -> Option<String> {
+        let service = win::open(name, ServiceAccess::QUERY_CONFIG).ok()?;
+        Some(service.query_config().ok()?.executable_path.to_string_lossy().into_owned())
     }
 
     /// `service update --from <folder>`: the release the person staged is installed by the installed copy, as an administrator, and

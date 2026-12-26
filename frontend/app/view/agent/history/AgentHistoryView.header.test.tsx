@@ -129,6 +129,8 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe("full history loaded");
+        // And the list offers nothing earlier beside it.
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(false);
     });
 
     it("counts the lines and points up when older ones remain", async () => {
@@ -136,6 +138,7 @@ describe("the header's meta line", () => {
         mount();
         await flush();
         expect(meta()).toBe(`${HISTORY_PAGE + 40} lines · scroll up for earlier`);
+        expect((docView as unknown as { hasOlderHistory?: () => boolean }).hasOlderHistory?.()).toBe(true);
     });
 
     it("names the lines a jump shows, and an archive says so", async () => {

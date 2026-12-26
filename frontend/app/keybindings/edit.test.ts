@@ -130,7 +130,7 @@ describe("conflictsFor", () => {
 
     it("allows two chords that share a first step", () => {
         // The editor's own Ctrl+Shift+S is a pane's key, so it is only noted.
-        const found = conflictsFor({ command: "tab:new", key: "ctrl+shift+s ArrowUp" }, [], "other");
+        const found = conflictsFor({ command: "tab:new", key: "ctrl+shift+s q" }, [], "other");
         expect(found.filter((c) => c.blocking)).toEqual([]);
     });
 

@@ -56,6 +56,7 @@ vi.mock("@/app/store/rpc-api", () => {
         ListBundlesCommand: vi.fn().mockResolvedValue([]),
         // Fork flow (#2721 Phase 1 — continueSessionId/forkSession wiring).
         ForkAgentDefinitionCommand: vi.fn(),
+        CopyForkHistoryCommand: vi.fn().mockResolvedValue({}),
         // A pane that srv held an open for (a shared folder) asks, then opens the agent into itself.
         FolderOverlapCheckCommand: vi.fn().mockResolvedValue({ overlaps: [] }),
         FolderOverlapAcceptCommand: vi.fn().mockResolvedValue({ chosen: true }),
@@ -195,9 +196,8 @@ vi.mock("./HiddenTemplatesSection", () => ({
     HiddenTemplatesSection: () => null,
 }));
 
-vi.mock("./MyAgentsList", () => {
-    // Defined inline (not module-scope) so vi.mock's top-of-file hoisting
-    // doesn't read the fixture before its declaration runs.
+// Hoisted, because vi.mock below reads them before the file's own declarations run.
+const { forkSourceRow, forkSourceRowNoSession } = vi.hoisted(() => {
     const forkSourceRow = {
         instance_id: "inst-user-maks",
         instance_name: "Maks",
@@ -221,7 +221,10 @@ vi.mock("./MyAgentsList", () => {
     // reagent's review of PR #2725 — a row whose agent is open but hasn't
     // emitted a CLI session id yet (session_id empty). Forking this must
     // not request a session fork at all (no session to fork from).
-    const forkSourceRowNoSession = { ...forkSourceRow, session_id: "" };
+    return { forkSourceRow, forkSourceRowNoSession: { ...forkSourceRow, session_id: "" } };
+});
+
+vi.mock("./MyAgentsList", () => {
     return {
         MyAgentsList: (props: any) => (
             <div data-testid="my-agents-list-mock" data-name-filter={props.nameFilter?.() ?? ""}>
@@ -235,6 +238,9 @@ vi.mock("./MyAgentsList", () => {
                 </button>
                 <button data-testid="reattach-trigger" onClick={() => props.onReattach?.(forkSourceRow)}>
                     reattach
+                </button>
+                <button data-testid="reattach-trigger-never-ran" onClick={() => props.onReattach?.(forkSourceRowNoSession)}>
+                    reattach (never ran)
                 </button>
                 <button
                     data-testid="fork-trigger-no-session"
@@ -250,6 +256,7 @@ vi.mock("./MyAgentsList", () => {
 import { takeOpenedByPerson } from "@/app/store/agent-open-note";
 import { invalidateInstallCheck } from "../install-check-cache";
 import { AgentPicker } from "./AgentPicker";
+import { noteSrvConnectionOpened, onSrvInfo } from "@/app/store/srv-info";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
 
@@ -308,7 +315,12 @@ beforeEach(async () => {
     invalidateInstallCheck();
     ({ RpcApi } = await import("@/app/store/rpc-api"));
     vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([claudeTemplate, userAgent]);
+    srvHas(forkSourceRow);
 });
+
+/** The agent's row as srv has it at the click, whatever the list shows. */
+const srvHas = (row: object, degraded: string[] = []) =>
+    vi.mocked(RpcApi.ListRecentSessionsCommand).mockResolvedValue({ rows: [row], degraded } as any);
 
 afterEach(() => {
     cleanup();
@@ -394,12 +406,15 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         const roles = await screen.findByTestId("agent-templates-roles");
         expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
         expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "Your foreman is the agent you work with: it takes what you ask for and hands it to the leaders.",
             "A leader runs a group of agents and gives out the work.",
-            "A specialist looks after one area, such as releases or design.",
             "A worker takes one task at a time.",
+            "A specialist looks after one area, such as releases or design.",
+            "A tester tries the work before it ships.",
+            "A steward looks after one computer: its disk space, its updates and its agents.",
         ]);
-        expect(roles.textContent).toContain("the leader assigns specialists and workers.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "leader", "specialist", "worker"]);
+        expect(roles.textContent).toContain("You can still talk to any agent directly.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester", "steward"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
@@ -410,12 +425,43 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(note.textContent).toContain("login and settings are kept");
         expect(note.textContent).toContain("a start-at-login entry, if you switch it on");
         expect(note.textContent).toContain("A native agent works with your account's permissions");
-        expect(note.textContent).toContain("on Windows, a small");
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
         expect(note.querySelectorAll("ul")).toHaveLength(2);
-        expect(note.querySelectorAll("li")).toHaveLength(6);
+        expect(note.querySelectorAll("li")).toHaveLength(4);
         expect(note.textContent).not.toContain("**");
+    });
+
+    // What AgentMux does outside its own folders depends on the system its server runs on (not the page's) and on
+    // whether it is the desktop app or Headless: only what is true there is listed.
+    const START = "a start-at-login entry, if you switch it on";
+    const SERVICE = "a background service that starts AgentMux for you, if setup added one";
+    const PATH = "the agentmux command on your PATH";
+    const PACKAGE = "the agentmux command on your PATH, with a package install";
+    const BREW = "the agentmux command on your PATH, with a Homebrew install";
+    const PAIR = "optional pairing with your other computers";
+    const PAIR_ASKS = `${PAIR} (your system may ask about it)`;
+
+    it.each([
+        ["a server that has not said", null, null, [START, PAIR]],
+        ["the desktop app on Windows", "win32", "desktop", [START, PAIR_ASKS]],
+        ["the desktop app on macOS", "darwin", "desktop", [BREW, START, PAIR_ASKS]],
+        ["the desktop app on Linux", "linux", "desktop", [PACKAGE, START, PAIR]],
+        ["Headless on Windows", "win32", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on macOS", "darwin", "headless", [PATH, SERVICE, PAIR_ASKS]],
+        ["Headless on Linux", "linux", "headless", [PATH, SERVICE, PAIR]],
+        ["AgentMux Web, where nothing is installed", "linux", "web", []],
+    ])("lists what AgentMux does outside its folders for %s", async (_name, platform, serverKind, lines) => {
+        noteSrvConnectionOpened();
+        if (platform) onSrvInfo({ version: "1.0.0", platform, serverKind: serverKind! });
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const note = await screen.findByTestId("agent-templates-managed-note");
+        const outside = note.querySelector('[data-testid="agent-templates-outside"]');
+        expect([...(outside?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(lines);
+        const sentence = "What it does outside them is what you choose or what the installer sets up:";
+        expect(note.textContent).toContain("AgentMux keeps its files in its own folders.");
+        expect(note.textContent?.includes(sentence)).toBe(lines.length > 0);
+        noteSrvConnectionOpened();
     });
 
     it("a click on a template opens its panel below it, and a second click closes it", async () => {
@@ -715,6 +761,55 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(takeOpenedByPerson("user-maks")).toBe(true);
     });
 
+    it("handleReattach opens an agent with no saved folder where srv has run it, not in a new folder; a fork still gets its own", async () => {
+        vi.mocked(RpcApi.ForkAgentDefinitionCommand).mockResolvedValue(baseDef({ id: "forked-def", name: "X #2", parent_id: "user-maks" }));
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        expect(model.launchAgentDefinition.mock.calls[0][1].workDirOverride).toBe("~/.agentmux/agents/maks");
+
+        fireEvent.click(await screen.findByTestId("fork-trigger"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(2));
+        expect(model.launchAgentDefinition.mock.calls[1][1].workDirOverride).toBeUndefined();
+    });
+
+    it("handleReattach goes on where srv has the agent now, not where a list from before its first run has it", async () => {
+        srvHas({ ...forkSourceRow, working_directory: "/home/u/agents/maks", session_id: "sid-now", block_id_hint: "blk-9" });
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger-never-ran"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        const [, overrides] = model.launchAgentDefinition.mock.calls[0];
+        expect([overrides.workDirOverride, overrides.continueSessionId]).toEqual(["/home/u/agents/maks", "sid-now"]);
+        expect(RpcApi.ListRecentSessionsCommand).toHaveBeenCalledWith({}, { definition_id: "user-maks" });
+    });
+
+    it.each([
+        ["srv does not answer", () => vi.mocked(RpcApi.ListRecentSessionsCommand).mockRejectedValue(new Error("no answer")), "no answer"],
+        ["srv could not read whether it has run", () => srvHas(forkSourceRowNoSession, ["transcript"]), "transcript"],
+        ["the agent is gone", () => vi.mocked(RpcApi.ListRecentSessionsCommand).mockResolvedValue({ rows: [], degraded: [] }), "no longer in the list"],
+    ])("handleReattach starts nothing and says so when %s", async (_when, arrange, says) => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const trigger = await screen.findByTestId("reattach-trigger-never-ran");
+        takeOpenedByPerson("user-maks"); // what an earlier test left
+        arrange();
+        fireEvent.click(trigger);
+        expect(await screen.findByText(new RegExp(`Maks was not opened.*${says}`))).toBeTruthy();
+        expect(model.launchAgentDefinition).not.toHaveBeenCalled();
+        expect(takeOpenedByPerson("user-maks")).toBe(false);
+    });
+
+    it("handleReattach lets an agent that never ran get a folder of its own", async () => {
+        srvHas(forkSourceRowNoSession);
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger-never-ran"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        expect(model.launchAgentDefinition.mock.calls[0][1].workDirOverride).toBeUndefined();
+    });
+
     // #2594 — AgentPicker's install-check/prereq-probe/cache-invalidation
     // sites used to read `agent.provider` directly instead of resolving
     // through the agent's bound bundle, the same "gate vs. actual launch
@@ -801,7 +896,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
     });
 });
 
-// docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md: the mount-time
+// ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30: the mount-time
 // install check used to re-run for every still-pending agent each time one
 // answer came back, ~700 calls for ~37 agents on every new window tab.
 describe("AgentPicker — every harness in one standard list", () => {
@@ -993,6 +1088,14 @@ describe("AgentPicker — filter bar", () => {
         render(() => <AgentPicker model={model as any} />);
         const input = await screen.findByTestId("agent-picker-filter-input");
         expect(document.activeElement).not.toBe(input);
+    });
+
+    it("keeps the filter's accessible name when the short placeholder is shown", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const input = await screen.findByTestId("agent-picker-filter-input");
+        expect(input.getAttribute("placeholder")).toBe("Filter");
+        expect(input.getAttribute("aria-label")).toBe("Filter agents");
     });
 });
 

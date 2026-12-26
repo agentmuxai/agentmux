@@ -184,6 +184,8 @@ events! {
     WidgetStorage: super::mps::EVENT_WIDGET_STORAGE => WidgetStorageEvent,
     /// The agents' widget install requests waiting for the user.
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
+    /// The packs changed, or what waits for the person did.
+    PacksChanged: super::mps::EVENT_PACKS_CHANGED => PacksChangedEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
     /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
@@ -224,6 +226,8 @@ events! {
     /// A sensitive request's countdown, and its end (`sagas::sensitive_window`).
     SensitivePending: crate::backend::prompt_events::EVENT_SENSITIVE_PENDING => crate::backend::prompt_events::SensitiveView,
     SensitiveCleared: crate::backend::prompt_events::EVENT_SENSITIVE_CLEARED => crate::backend::prompt_events::SensitiveClearedEvent,
+    /// A request AgentMux can't say happened or not, for the person to look at, and the end of that (`backend::sensitive_restart`).
+    SensitiveUnknown: crate::backend::prompt_events::EVENT_SENSITIVE_UNKNOWN => crate::backend::prompt_events::SensitiveUnknownEvent,
     /// An agent's start of an agent (or another act the person may stop): a one-line notice or a countdown card, and its end (`sagas::agent_notice`).
     AgentNotice: crate::backend::prompt_events::EVENT_AGENT_NOTICE => crate::backend::prompt_events::NoticeView,
     /// A question srv asks the person in a pane, as a modal over that pane, and its end (`sagas::pane_confirm`).
@@ -461,6 +465,10 @@ pub struct SingletonClaimEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PathChangedEvent {
     pub path: String,
+    /// `true` when the file is no longer there (editor only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removed: Option<bool>,
 }
 
 /// Publish a path-changed event of type `E` to every block in `block_ids`.
@@ -468,9 +476,10 @@ pub(crate) fn publish_path_changed<E: Event<Payload = PathChangedEvent>>(
     broker: &crate::backend::mps::Broker,
     path: &std::path::Path,
     block_ids: &[String],
+    removed: bool,
 ) {
     broker.publish_event::<E>(
-        &PathChangedEvent { path: path.to_string_lossy().into_owned() },
+        &PathChangedEvent { path: path.to_string_lossy().into_owned(), removed: removed.then_some(true) },
         block_ids.iter().map(|id| format!("block:{id}")).collect(),
         0,
     );
@@ -568,6 +577,13 @@ pub struct WidgetStorageEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WidgetRequestsEvent {
     pub requests: Vec<crate::backend::widget::requests::WidgetInstallRequest>,
+}
+
+/// `packs:changed`: the packs changed; `waiting` is what waits for the person now.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PacksChangedEvent {
+    pub waiting: Vec<crate::backend::pack::store::PackAsk>,
 }
 
 /// `folderoverlapasks`: the asks now waiting for the person.

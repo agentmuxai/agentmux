@@ -233,6 +233,21 @@ fn taking_off_the_cards_own_pull_request_moves_its_address_to_the_newest_one_lef
 }
 
 #[test]
+fn a_pull_request_linked_to_a_card_with_no_address_becomes_its_address() {
+    let (s, _d) = store();
+    add(&s, "a");
+    let url = |s: &Store| s.work_board_get("a").unwrap().unwrap().card.pr_url;
+    assert!(s.work_card_pr_link("a", "o/r", 1, PrSource::Person, 10).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/1", "the first one on the card");
+    assert!(s.work_card_pr_link("a", "o/r", 2, PrSource::Person, 11).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/1", "a card with an address keeps it");
+    assert!(s.work_card_pr_unlink("a", "o/r", 2, 12).unwrap());
+    assert!(s.work_card_pr_unlink("a", "o/r", 1, 13).unwrap());
+    assert!(s.work_card_pr_link("a", "o/r", 3, PrSource::Person, 14).unwrap());
+    assert_eq!(url(&s), "https://github.com/o/r/pull/3", "one put in place of the only one");
+}
+
+#[test]
 fn a_hand_in_link_is_recorded_as_one() {
     let (s, _d) = store();
     add(&s, "a");

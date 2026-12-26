@@ -31,7 +31,7 @@
  *    `preventDefault` on mousedown blocks the HTML5 dragstart
  *    pragmatic-dnd would otherwise have used, suppressing a "double
  *    tear-off" regression. See
- *    `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`
+ *    `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`
  *    for why we use this approach rather than OS HTCAPTION.
  *
  * The frontend code path is otherwise identical to the docked case:
@@ -51,9 +51,11 @@ import * as MOS from "@/store/mos";
 import { isFloaterHeaderMovePress } from "./floater-header-press";
 import { closeFloaterAfterRedock, closeFloaterIfEmpty, tabIsEmpty } from "./floater-close";
 import { holdRedock, redockInProgress } from "./floating-redock-guard";
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { dockFloaterPanes } from "./floater-drop";
 import { floaterPaneBlockId, floaterPanes, floaterViews } from "./floater-panes";
 import { createFloaterEdgeHold } from "./floater-edge-hold";
+import { installFloaterRingFit, refitFloater } from "./floater-ring-fit";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
 import { createRedockArming, type RedockArming } from "./redock-arming";
@@ -274,8 +276,13 @@ const clearEdgeCursor = (): void => {
 };
 
 // Coalesce moves the same way the header MOVE does: one IPC in
-// flight at a time, last position wins (no timers/RAF).
-function createRectSender(label: string, onSent: () => void): (r: { x: number; y: number; width: number; height: number }) => void {
+// flight at a time, last position wins (no timers/RAF). `onDrained` hears that no rect is left to send: a drag can end by
+// a pixel that fires no `resize` (floater-ring-fit.ts), so the page is fitted again at its end and after its last rect.
+function createRectSender(
+    label: string,
+    onSent: () => void,
+    onDrained: () => void,
+): (r: { x: number; y: number; width: number; height: number }) => void {
     let rectInFlight = false;
     let pendingRect: { x: number; y: number; width: number; height: number } | null = null;
     const sendRect = (r: { x: number; y: number; width: number; height: number }): void => {
@@ -287,6 +294,7 @@ function createRectSender(label: string, onSent: () => void): (r: { x: number; y
             .finally(() => {
                 rectInFlight = false;
                 if (pendingRect) { const p = pendingRect; pendingRect = null; sendRect(p); }
+                else onDrained();
             });
     };
     return sendRect;
@@ -337,8 +345,8 @@ function installEdgeResize(label: string, tabId: () => string | undefined): void
     let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
     // The page keeps its size while an edge is dragged and the border follows the pointer (floater-edge-hold.ts).
-    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""));
-    const sendRect = createRectSender(label, hold.rectSent);
+    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""), refitFloater);
+    const sendRect = createRectSender(label, hold.rectSent, () => { if (!resizing) refitFloater(); });
 
     const onPointerDown = (e: PointerEvent): void => {
         if (e.button !== 0) return;
@@ -961,7 +969,13 @@ function installMouseMoveTracking(s: FloaterDragState, env: FloaterEnv): () => v
 // ── Redock ──────────────────────────────────────────────────────
 
 async function tryRedockAtCursor(s: FloaterDragState, env: FloaterEnv, screenX: number, screenY: number, expectedTarget: string | null) {
-    const redocked = await holdRedock(() => tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget));
+    const redocked = await holdRedock(async () => {
+        const label = await tryRedockAtCursorInner(s, env, screenX, screenY, expectedTarget);
+        // The window that took the pane comes forward, as after the Redock button: else closing this one hands the
+        // keyboard to whatever app was in front before the drag.
+        if (label) await getApi().focusWindow(label).catch(console.error);
+        return Boolean(label);
+    });
     // The pane is docked: the window goes now, from here, not from the update that emptied its tab (which can throw).
     if (redocked && !s.cleaned) await closeFloaterAfterRedock(env.tabId(), env.windowLabel(), "redock by drag");
 }
@@ -1096,6 +1110,8 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
     // The pointer was on none of the window's landing guides, so the window holds no drop: the pane floats on
     // where it was released.
     if (ghost.block_id === undefined) return;
+    // The window that takes the pane builds it again from what is saved, so an Editor with unsaved text is asked first.
+    if (!(await askBeforeMoving(blocksOfTab(sourceTabId))) || s.cleaned) return;
     try {
         await dockFloaterPanes(
             panes,
@@ -1107,11 +1123,10 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
         // → the auto-close watcher dismisses the floater.
         // Signal "a redock happened" so the caller keeps the redock
         // guard open through the floater's close + node teardown.
-        return true;
+        return target.label;
     } catch (e) {
         console.error("[floating-pane] RedockFloatingPane failed", e);
     }
-    return false;
 }
 
 // Double-click on the header maximizes or restores the floater, as on any
@@ -1312,7 +1327,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
     // Without it, dragging a floater's header would tear the block off
     // into ANOTHER floating window — the "double tear-off" bug.
     //
-    // See docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md.
+    // See ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.
     onMount(() => {
         // JS-driven floater drag (get/set_window_position polling) instead of the
         // host-side native move loop, on the platforms where the native loop
@@ -1336,6 +1351,10 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
         // every platform (incl. Windows). By onMount, setPlatform() has run.
         const jsDrivenDrag = isMacOS() || isLinux();
         installFloaterWindowDrag({ label: windowLabel(), windowLabel, tabId, ws, jsDrivenDrag });
+        if (isWindows()) {
+            const label = windowLabel();
+            onCleanup(installFloaterRingFit(() => getApi().windows.getRect(label)));
+        }
     });
 
     return (

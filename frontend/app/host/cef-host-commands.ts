@@ -217,7 +217,7 @@ export const cefWindows: WindowHostApi = {
     setPosition: async (windowLabel, x, y) => {
         await invokeCommand("set_window_position", { x, y, label: windowLabel });
     },
-    getRect: (windowLabel) => invokeCommand<HostRect>("get_window_rect", { label: windowLabel }),
+    getRect: (windowLabel) => invokeCommand<HostRect & { border?: number }>("get_window_rect", { label: windowLabel }),
     setRect: async (windowLabel, rect) => {
         await invokeCommand("set_window_rect", { label: windowLabel, ...rect });
     },
@@ -304,6 +304,13 @@ export const cefApprovals: ApprovalHostApi = {
     decideWidget: async (id, hash, approve, signer, shown) => {
         const decision = approve ? "approve" : "cancel";
         await invokeCommand("widget_approval_decide", { id, hash, decision, signer: signer ?? "", kind: shown?.kind, permissions: shown?.permissions });
+    },
+    decidePack: async (id, question, hash, approve, signer) => {
+        const decision = approve ? "approve" : "cancel";
+        await invokeCommand("pack_approval_decide", { id, question, hash, decision, signer: signer ?? "" });
+    },
+    removePack: async (id, deleteData) => {
+        await invokeCommand("pack_approval_decide", { id, decision: "remove", deleteData });
     },
     appUpdate: (action, now) => invokeCommand("app_update_action", { action, now: now ?? false }),
     storeUpdate: () => invokeCommand("store_update_install"),

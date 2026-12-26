@@ -47,6 +47,7 @@ function TooltipInner(props: TooltipProps): JSX.Element {
                     placement={t.placement}
                     gutter={10}
                     hideUntilPlaced
+                    overlayKeys={false}
                     onShown={() => t.setIsPositioned(true)}
                     shellClass={props.passive ? "anchored-popover--tooltip anchored-popover--passive" : "anchored-popover--tooltip"}
                     class="tip-panel"
