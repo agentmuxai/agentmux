@@ -13,6 +13,10 @@
 //! the tail is appended (a session that grew while it was open). A file is written to `<name>.part`, read back
 //! and compared, then renamed over its real name in one store transaction, so a crash leaves a `.part` the next
 //! run deletes rather than a half a session that reads as one.
+//!
+//! The store is shared by every installed version of AgentMux and a checkpoint is one version's own. So a
+//! recorded copy that is gone from the store was removed elsewhere and stays removed, and before a second copy
+//! of a session is written, one that this checkpoint doesn't know is looked for and extended.
 
 use std::path::{Path, PathBuf};
 
@@ -340,19 +344,17 @@ fn ingest_session(
     let store = FsZone { fs, zone: zone.as_str() };
     // A session that grew while it was open: the stored copy is a prefix of what is here now.
     if let Some(previous) = checkpoint.previous(&row.tool, &sid) {
+        // Recorded and gone from the store: an Undo in another installed version took it. It stays gone.
+        if fs.stat(&zone, &previous.name).map_err(|e| format!("the stored copy could not be read: {e}"))?.is_none() {
+            checkpoint.read_as(&row.tool, &sid, &source_hash);
+            return Ok(Outcome::Skipped);
+        }
         let have = store.read_all(&previous.name).map_err(|e| format!("the stored copy could not be read: {e}"))?;
         if have.len() <= bytes.len() && bytes.starts_with(&have) {
-            let tail = &bytes[have.len()..];
-            for chunk in tail.chunks(CHUNK_BYTES) {
-                store.append(&previous.name, chunk)?;
-            }
-            let now = store.read_all(&previous.name)?;
-            if now != bytes {
-                return Err("the appended copy did not read back the same".to_string());
-            }
-            checkpoint.grew(&row.tool, &sid, &hash, now.len() as u64);
+            let added = append_tail(&store, &previous.name, have.len(), &bytes)?;
+            checkpoint.grew(&row.tool, &sid, &hash, bytes.len() as u64);
             checkpoint.read_as(&row.tool, &sid, &source_hash);
-            return Ok(Outcome::Appended(tail.len() as u64));
+            return Ok(Outcome::Appended(added));
         }
     }
     let name = format!("import/{sid}/{}/transcript.jsonl", &hash[..8]);
@@ -371,21 +373,57 @@ fn ingest_session(
         });
         return Ok(Outcome::Skipped);
     }
+    let earlier = earlier_copy(fs, &zone, &sid, &bytes)?;
     let entry = Entry {
         tool: row.tool.clone(),
         session_id: sid,
         content_hash: hash,
-        zone,
-        name,
+        name: earlier.as_ref().map_or(name, |(name, _)| name.clone()),
         bytes: bytes.len() as u64,
         source_session_id: session.session_id.clone(),
         source_hash,
+        zone: zone.clone(),
     };
     // Noted before it is written: the checkpoint is saved only every few sessions.
     note_writing(&plan::plan_dir(data_dir, plan_id), &entry)?;
-    put(fs, &entry.zone, &entry.name, &bytes)?;
+    let outcome = match earlier {
+        Some((_, have)) => Outcome::Appended(append_tail(&store, &entry.name, have, &bytes)?),
+        None => {
+            put(fs, &entry.zone, &entry.name, &bytes)?;
+            Outcome::Imported(bytes.len() as u64)
+        }
+    };
     checkpoint.record(entry);
-    Ok(Outcome::Imported(bytes.len() as u64))
+    Ok(outcome)
+}
+
+/// Append what `bytes` holds past the first `have` to the stored copy, and check it reads back as `bytes`.
+fn append_tail(store: &FsZone<'_>, name: &str, have: usize, bytes: &[u8]) -> Result<u64, String> {
+    let tail = &bytes[have..];
+    for chunk in tail.chunks(CHUNK_BYTES) {
+        store.append(name, chunk)?;
+    }
+    if store.read_all(name)? != bytes {
+        return Err("the appended copy did not read back the same".to_string());
+    }
+    Ok(tail.len() as u64)
+}
+
+/// The longest stored copy of session `sid` that `bytes` starts with, and its length: one written by a run
+/// whose checkpoint this one doesn't have. A copy that can't be read is passed over.
+fn earlier_copy(fs: &FileStore, zone: &str, sid: &str, bytes: &[u8]) -> Result<Option<(String, usize)>, String> {
+    let names = fs
+        .names_with_prefix(zone, &format!("import/{sid}/"))
+        .map_err(|e| format!("the store could not be searched: {e}"))?;
+    let store = FsZone { fs, zone };
+    let mut best: Option<(String, usize)> = None;
+    for name in names.into_iter().filter(|name| name.ends_with("/transcript.jsonl")) {
+        let Ok(have) = store.read_all(&name) else { continue };
+        if !have.is_empty() && bytes.starts_with(&have) && best.as_ref().is_none_or(|(_, len)| have.len() > *len) {
+            best = Some((name, have.len()));
+        }
+    }
+    Ok(best)
 }
 
 /// What the pre-ingest scan found in one session: the line numbers something was withheld from, and the
@@ -817,6 +855,56 @@ mod tests {
         assert_eq!(name, name_before, "the same version's file");
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains("and the fix?"), "{text}");
+    }
+
+    /// The tool appends a turn to `scanned`'s session.
+    fn grow(dir: &Path) {
+        let source = dir.join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        let mut grown = std::fs::read_to_string(&source).unwrap();
+        grown.push_str(concat!(
+            r#"{"type":"user","sessionId":"s1","cwd":"/work/site","timestamp":"2026-12-01T10:00:05.000Z","message":{"role":"user","content":"and the fix?"}}"#,
+            "\n"
+        ));
+        std::fs::write(&source, grown).unwrap();
+    }
+
+    // Another installed version of AgentMux has its own checkpoint and the same store.
+    #[test]
+    fn a_session_another_version_imported_is_extended_not_stored_twice() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let (one, other) = (data_dir(home.path()), home.path().join("other-version"));
+        run(&fs, &inv, &one).unwrap();
+        let name = stored(&fs, &plan::plan_dir(&one, &inv.plan_id)).0;
+        grow(home.path());
+
+        let report = run(&fs, &inv, &other).unwrap();
+        assert_eq!((report.appended, report.imported, report.failed.len()), (1, 0, 0), "{:?}", report.failed);
+        let (same, bytes) = stored(&fs, &plan::plan_dir(&other, &inv.plan_id));
+        assert_eq!(same, name);
+        assert!(String::from_utf8(bytes).unwrap().contains("and the fix?"));
+        assert_eq!(fs.names_with_prefix(&zone_of("claude_code"), "import/s1/").unwrap(), vec![name]);
+        assert_eq!(written(&other, &inv.plan_id).len(), 1, "its undo takes the copy too");
+    }
+
+    #[test]
+    fn a_copy_removed_by_another_versions_undo_is_not_written_again() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        run(&fs, &inv, &data).unwrap();
+        let zone = zone_of("claude_code");
+        let name = stored(&fs, &plan::plan_dir(&data, &inv.plan_id)).0;
+        FsZone { fs: &fs, zone: zone.as_str() }.delete(&name).unwrap();
+        grow(home.path());
+
+        for _ in 0..2 {
+            let report = run(&fs, &inv, &data).unwrap();
+            assert_eq!((report.skipped, report.appended, report.imported), (1, 0, 0), "{:?}", report.failed);
+        }
+        assert!(fs.names_with_prefix(&zone, "import/s1/").unwrap().is_empty());
     }
 
     #[test]

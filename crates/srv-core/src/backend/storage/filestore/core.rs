@@ -1148,6 +1148,19 @@ impl FileStore {
             .map_err(StoreError::Sqlite)
     }
 
+    /// The names of a zone's files that start with `prefix`: a range scan on the primary key.
+    #[track_caller]
+    pub fn names_with_prefix(&self, zone_id: &str, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let upper = format!("{prefix}\u{10FFFF}");
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT name FROM db_wave_file WHERE zoneid = ?1 AND name >= ?2 AND name < ?3",
+            )?;
+            let rows = stmt.query_map(params![zone_id, prefix, upper], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+
     /// Zone IDs that start with `prefix`, in no particular order. A range scan
     /// on the primary key, so it costs the number of matches, not the size of
     /// the store (`get_all_zone_ids` walks every file row).
