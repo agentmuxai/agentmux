@@ -81,10 +81,10 @@ pub enum AgentError {
 /// this, launching another `claude.exe` risks pushing the system commit charge
 /// to its limit, where a failed allocation aborts the CEF host (Chromium OOM).
 ///
-/// The reserve is twice [`MEASURED_AGENT_COMMIT_GB`]: room for one more agent with the margin the earlier figure
-/// kept. Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB` (e.g. 0 disables the gate on a host with a huge page
-/// file; higher on a constrained box).
-const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 2.0 * MEASURED_AGENT_COMMIT_GB;
+/// The reserve is well above [`MEASURED_AGENT_COMMIT_GB`] on purpose: the room it keeps also protects AgentMux's
+/// own windows, and that measurement covers Claude Code only. Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB`
+/// (e.g. 0 disables the gate on a host with a huge page file; higher on a constrained box).
+const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 1.0;
 
 /// What one running agent holds, in GB of commit: its `claude.exe`, the helpers that runs and its MCP server.
 ///
@@ -534,7 +534,7 @@ mod tests {
     fn agent_commit_reserve_defaults_when_env_absent_or_invalid() {
         // Not asserting on the env var (tests share a process); just verify the
         // default is the documented conservative floor and is non-negative.
-        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 0.5);
+        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 1.0);
     }
 
     #[tokio::test]
