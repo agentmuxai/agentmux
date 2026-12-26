@@ -93,30 +93,33 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>
                 <Quote text={n.quote} />
-                <Show when={error()}>
-                    <div class="settings-config-error" role="alert">
-                        {error()}
-                    </div>
-                </Show>
             </div>
+            {/* Not in the text, which scrolls: the reason an answer failed has to be seen, in a short card too. */}
+            <Show when={error()}>
+                <div class="agent-notice-error settings-config-error" role="alert" ref={(el) => requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest" }))}>
+                    {error()}
+                </div>
+            </Show>
             <div class="agent-notice-actions">
-                <div class="agent-notice-stop">
-                    <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
-                        {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}{" "}
-                        {/* For the eye, where the sentence above has no room: a screen reader has the timer. */}
-                        <span class="agent-notice-stop-time" aria-hidden="true">
-                            {time()}
-                        </span>
+                <div class="agent-notice-pinned">
+                    <div class="agent-notice-stop">
+                        <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
+                            {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}{" "}
+                            {/* For the eye, where the sentence above has no room: a screen reader has the timer. */}
+                            <span class="agent-notice-stop-time" aria-hidden="true">
+                                {time()}
+                            </span>
+                        </Button>
+                    </div>
+                    <Button tone="accent" class="agent-notice-now" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
+                        {n.kind === "spawn" ? t("agentNotice.startNow") : n.kind === "google_send" ? t("agentNotice.send") : t("agentNotice.allowNow")}
                     </Button>
                 </div>
                 <Show when={n.always_label}>
-                    <Button disabled={busy()} onClick={() => answer("always")}>
+                    <Button class="agent-notice-always" disabled={busy()} onClick={() => answer("always")}>
                         {n.always_label}
                     </Button>
                 </Show>
-                <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
-                    {n.kind === "spawn" ? t("agentNotice.startNow") : n.kind === "google_send" ? t("agentNotice.send") : t("agentNotice.allowNow")}
-                </Button>
             </div>
         </section>
     );

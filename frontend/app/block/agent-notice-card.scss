@@ -42,6 +42,13 @@
     }
 }
 
+.agent-notice-error {
+    flex-shrink: 0;
+    // Scrolled into view in a short card, it stops above the pinned row and not under it.
+    scroll-margin-bottom: calc(var(--ui-height) + var(--space-4));
+    overflow-wrap: anywhere;
+}
+
 .agent-notice-quote {
     color: var(--secondary-text-color);
     // A long brief is cut at four lines (srv has already clipped it); a scroll area of its own in a
@@ -106,9 +113,14 @@
     font-variant-numeric: tabular-nums;
 }
 
-// Stop's own row: one with the others, except where the three don't fit on one row (below).
+// One row in a wide card: Stop, Always, Start now. The rows of a narrower one are below.
+.agent-notice-pinned,
 .agent-notice-stop {
     display: contents;
+}
+
+.agent-notice-now {
+    order: 1;
 }
 
 .agent-notice-line {
@@ -204,30 +216,67 @@
     }
 }
 
-// Below this width the three buttons don't fit on one row (a long agent name in the third makes it wider still).
-@container (max-width: 480px) {
-    // Stacked buttons are tall: pinned at the bottom they would cover the headline and text of a short card
-    // (a high app zoom), and left at the end they are all out of sight in a tall one. So the first button
-    // (Stop) comes right after the countdown that names it and the others after the text.
+// Buttons on two or three rows are tall: pinned at the bottom, all of them would cover the headline and text of a short
+// card (a high app zoom). So only one row is: it stays at the card's bottom edge when the card is too short to reach it
+// (a question open beside it). It is the card's own colour, a gap above and below, so text ends above it and none shows
+// under.
+@mixin pinned-row {
+    flex-shrink: 0;
+    position: sticky;
+    bottom: calc(-1 * var(--space-3));
+    margin: calc(-1 * var(--space-1)) 0;
+    padding: var(--space-1) 0;
+    background: var(--prompt-surface, var(--modal-bg-color));
+}
+
+// Below this width the three buttons don't fit on one row (a long agent name in Always makes it wider still): Stop and
+// Start now share the pinned row, and Always has the next one. The text gives way and scrolls, down to one line, so all
+// three stay on screen; a card too short for that scrolls as a whole, under the pinned row.
+@container (min-width: 280.02px) and (max-width: 560px) {
     .agent-notice-actions {
         display: contents;
-
-        > button {
-            flex-shrink: 0;
-            order: 2;
-        }
     }
 
-    // Stop alone stays at the card's bottom edge when the card is too short to reach it (a question open beside
-    // it). Its row is the card's own colour, a gap above and below, so text ends above it and none shows under.
+    .agent-notice-pinned {
+        @include pinned-row;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: var(--space-2);
+    }
+
     .agent-notice-stop {
-        display: block;
+        display: grid;
+    }
+
+    .agent-notice-always {
         flex-shrink: 0;
-        position: sticky;
-        bottom: calc(-1 * var(--space-3));
-        margin: calc(-1 * var(--space-1)) 0;
-        padding: var(--space-1) 0;
-        background: var(--prompt-surface, var(--modal-bg-color));
+    }
+
+    .agent-notice-body {
+        flex-shrink: 1;
+        min-height: 1.35em;
+        overflow-y: auto;
+    }
+
+    // Closer together, so that the card of a 300 to 440 px tall pane (11rem) has room for all of it. Margins on what is
+    // in the card, which measure the card: a rule for the card's own gap would measure the pane.
+    .agent-notice-title,
+    .agent-notice-deadline,
+    .agent-notice-body {
+        margin-top: calc(-1 * var(--space-1));
+    }
+}
+
+// Narrower, two buttons don't fit on a row, and the headline and the countdown wrap: Stop alone is pinned, right after
+// the countdown that names it, and the others come after the text.
+@container (max-width: 280px) {
+    .agent-notice-actions {
+        display: contents;
+    }
+
+    .agent-notice-stop {
+        @include pinned-row;
+        display: block;
 
         > button {
             width: 100%;
@@ -236,6 +285,12 @@
 
     .agent-notice-body {
         order: 1;
+    }
+
+    .agent-notice-always,
+    .agent-notice-now {
+        flex-shrink: 0;
+        order: 2;
     }
 }
 
