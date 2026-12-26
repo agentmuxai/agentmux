@@ -54,6 +54,22 @@ async fn an_update_changes_only_the_fields_given_and_is_recorded_under_the_calle
 }
 
 #[tokio::test]
+async fn an_update_switches_an_agents_message_digest_on_and_off() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "Editor"), agent(&state, "Edited"));
+    let enabled = || crate::backend::message_digest::enabled(&state.mstore, &target.id);
+    assert!(!enabled(), "off by default");
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(["message_digest"]));
+    assert!(body["note"].as_str().unwrap().contains("applies at once"), "{body}");
+    assert!(enabled());
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": false })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!enabled());
+}
+
+#[tokio::test]
 async fn an_update_with_nothing_to_change_or_a_bad_value_is_refused_and_recorded() {
     let state = test_state();
     let (me, target) = (agent(&state, "Editor"), agent(&state, "Edited"));
