@@ -1179,18 +1179,8 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
-        // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
-        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
-        // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
-        crate::backend::agy_signin::claim_signed_in_account(&provider, &mut env_vars);
-        // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
-        crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
-        // Every Vertex route is under the monthly cap, keyed by the project it bills. The project is published for
-        // Settings, where its owner confirms it (the service account route publishes its own).
-        let vertex_project = vertex_route::billed_project(&provider, &env_vars, vertex.as_ref().map(|v| v.billing_project()))?;
-        if let (None, Some(project)) = (&vertex, &vertex_project) {
-            crate::backend::agy_vertex::publish_account_details(project, "");
-        }
+        let (vertex, vertex_project) =
+            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));

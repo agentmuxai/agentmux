@@ -5,12 +5,41 @@
 //! monthly cap and wait for its owner's confirmation, whichever way the agent got onto Vertex.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::backend::agy_vertex::Running;
+use crate::backend::storage::store::Store;
+
+/// Puts a launch on its Google route: the tokens of a Vault service account, else the agent's own account's sign-in,
+/// else this computer's Google Cloud sign-in. Returns the token server, when there is one, and the project the launch
+/// bills on Vertex, when it does.
+pub(super) fn at_launch(
+    provider: &str,
+    cli_path: &str,
+    env: &mut HashMap<String, String>,
+    block_id: &str,
+    mstore: Option<&Store>,
+    identity_store: Option<Arc<Store>>,
+) -> Result<(Option<Running>, Option<String>), String> {
+    // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
+    let server = crate::backend::agy_vertex::at_launch(provider, env, block_id, mstore, identity_store)?;
+    // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
+    crate::backend::agy_signin::claim_signed_in_account(provider, env);
+    // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
+    crate::backend::agy_signin::apply_to_launch(provider, cli_path, env);
+    let project = billed_project(provider, env, server.as_ref().map(Running::billing_project))?;
+    // Published for Settings, where its owner confirms it (the service account route publishes its own).
+    if let (None, Some(project)) = (&server, &project) {
+        crate::backend::agy_vertex::publish_account_details(project, "");
+    }
+    Ok((server, project))
+}
 
 /// The project an `agy` launch with environment `env` bills: `served` when AgentMux serves it a service account's
 /// tokens (`agy_vertex`), else the project its environment names when it asks agy to use Google Cloud's credentials
 /// (`acp_auth`). `None` for a Google sign-in, a Gemini API key and every other harness. An error stops the launch: a
 /// billed route whose project can't be told has no cap to be under.
-pub(super) fn billed_project(provider: &str, env: &HashMap<String, String>, served: Option<&str>) -> Result<Option<String>, String> {
+fn billed_project(provider: &str, env: &HashMap<String, String>, served: Option<&str>) -> Result<Option<String>, String> {
     if let Some(project) = served {
         return Ok(Some(project.to_string()));
     }
