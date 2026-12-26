@@ -5,7 +5,7 @@
 import { getBlockTurnPhase } from "@/app/store/agentActivity";
 
 export type AgentDisplayStatus =
-    "working" | "tools" | "stopping" | "idle" | "error" | "disconnected" | "unknown" | "interrupted";
+    "working" | "tools" | "stopping" | "idle" | "stopped" | "error" | "disconnected" | "unknown" | "interrupted";
 
 export function phaseToDisplayStatus(blockId: string, fallback: "running" | "idle"): AgentDisplayStatus {
     const phaseAccessor = getBlockTurnPhase(blockId);

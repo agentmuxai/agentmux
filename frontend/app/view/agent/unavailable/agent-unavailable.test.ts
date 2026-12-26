@@ -185,6 +185,16 @@ describe("resolveUnavailable: precedence", () => {
         expect(d.detail).not.toContain("refused");
     });
 
+    it("an agent with no sign-in to use is not told one was refused", () => {
+        const failure = { code: "auth" as const, title: "Not signed in", turnAttempted: true, at: NOW };
+        const unlinked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }));
+        expect(unlinked?.kind).toBe("no_account");
+        const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(linked.kind).toBe("signed_out");
+        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).not.toContain("refused");
+    });
+
     it("srv's signed_out with no failure record still answers", () => {
         const d = resolveUnavailable(facts({ runtime: { state: "signed_out" } }));
         expect(d?.kind).toBe("signed_out");

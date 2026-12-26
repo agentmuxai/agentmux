@@ -33,7 +33,7 @@ const agents = { tree: () => ["a", "b", "c"].map((k) => ({ blockId: k, agentName
 
 function modelStub(
     selectedKeys: string[],
-    result: { succeeded: string[]; failed: { id: string; error: string }[] } = { succeeded: selectedKeys, failed: [] }
+    result: { succeeded: string[]; failed: { id: string; error: string }[]; held?: { id: string; note: string }[] } = { succeeded: selectedKeys, failed: [] }
 ) {
     const [selected] = createSignal<Set<string>>(new Set(selectedKeys));
     return {
@@ -91,6 +91,16 @@ describe("BroadcastDock", () => {
         expect(model.broadcastToSelection).toHaveBeenCalledWith("ship it", expect.any(String));
         expect(box(container).value).toBe("");
         expect(note(container)!.textContent).toContain("Sent to 1 agent");
+    });
+
+    it("says kept, not sent to 0 agents, when every agent's copy is only kept for later", async () => {
+        const model = modelStub(["a"], { succeeded: [], failed: [], held: [{ id: "a", note: "signed out" }] });
+        const { container } = render(() => <BroadcastDock model={model} agents={agents} />);
+        fireEvent.input(box(container), { target: { value: "hello" } });
+        enter(container);
+        await settle();
+        expect(note(container)!.textContent).toBe("Kept for 1 agent");
+        expect(box(container).value).toBe("");
     });
 
     it("sends on Ctrl+Enter too", () => {

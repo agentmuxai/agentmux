@@ -14,6 +14,11 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
+// What srv says of the pane's agent (store/agent-runtime.ts): nothing, unless a test sets it.
+const runtime = vi.hoisted(() => ({ state: undefined as string | undefined }));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    sharedAgentRuntime: () => ({ rowOf: () => undefined, rowOfBlock: () => (runtime.state ? { state: runtime.state } : undefined) }),
+}));
 
 import { __resetAllSlots, dispatch, registerPane } from "@/app/store/agent-document-store";
 import { formatResetTime, PROVIDER_BUSY_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
@@ -28,6 +33,7 @@ import { AgentRow, RemoteAgentRow } from "./swarm-view";
 afterEach(() => {
     cleanup();
     __resetAllSlots();
+    runtime.state = undefined;
 });
 
 const BLOCK = "unavailable-b1";
@@ -97,6 +103,36 @@ function renderRow(agentStatus: "running" | "idle") {
 }
 
 const hours = (n: number) => Date.now() + n * 3_600_000;
+
+describe("AgentRow — an agent with no process", () => {
+    const word = (status: "running" | "idle") => renderRow(status).container.querySelector(".swarm-status-label")?.textContent;
+
+    it("says stopped when srv says stopped and no turn runs", () => {
+        seedBlockMeta({});
+        runtime.state = "stopped";
+        expect(word("idle")).toBe("stopped");
+    });
+
+    // srv reads a per-turn agent (Codex, a container agent) as idle between turns, and as `error` after a turn
+    // that failed or was interrupted: its next message still starts it, so it is not stopped.
+    it("does not say stopped after a turn that ended with an error", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("idle")).toBe("idle");
+    });
+
+    it("says idle for an agent between turns", () => {
+        seedBlockMeta({});
+        runtime.state = "idle";
+        expect(word("idle")).toBe("idle");
+    });
+
+    it("believes a running turn over a late report", () => {
+        seedBlockMeta({});
+        runtime.state = "stopped";
+        expect(word("running")).toBe("working");
+    });
+});
 
 describe("AgentRow — an agent that can't start a turn", () => {
     it("shows out of quota with the reset instead of the status chip", () => {

@@ -105,8 +105,19 @@ function withFavicon(tab: BrowserTab, cefUrl: string | undefined): BrowserTab {
     return { ...tab, faviconUrl: next, faviconOverridden: overridden };
 }
 
+/** How many pages' icons a tab remembers. */
+const PAGE_ICONS_KEPT = 50;
+
+/** `icons` with `page`'s icon noted as the newest, or forgotten when there is none. */
+function notePageIcon(icons: Record<string, string> | undefined, page: string, icon: string | undefined): Record<string, string> | undefined {
+    if (page === "" || icons?.[page] === icon) return icons;
+    const kept = Object.entries(icons ?? {}).filter(([url]) => url !== page);
+    if (icon !== undefined) kept.push([page, icon]);
+    return Object.fromEntries(kept.slice(-PAGE_ICONS_KEPT));
+}
+
 /**
- * The host settled on `url`. A CEF favicon or title survives a same-origin
+ * The host settled on `url`. A page whose icon is remembered gets it back. Else a CEF favicon or title survives a same-origin
  * change (and a favicon already for the new origin survives a cross-origin
  * one); otherwise both fall back to values derived from the new URL.
  */
@@ -117,11 +128,12 @@ function withConfirmedUrl(tab: BrowserTab, url: string): BrowserTab {
         && sameOriginUrl(tab.faviconUrl, url);
     const keepFaviconOverride = tab.faviconOverridden
         && (!originChanged || faviconAlreadyForNewOrigin);
+    const remembered = tab.pageIcons?.[url];
     return {
         ...tab,
         url,
-        faviconUrl: keepFaviconOverride ? tab.faviconUrl : deriveFaviconUrl(url),
-        faviconOverridden: keepFaviconOverride ? tab.faviconOverridden : false,
+        faviconUrl: remembered ?? (keepFaviconOverride ? tab.faviconUrl : deriveFaviconUrl(url)),
+        faviconOverridden: remembered !== undefined || keepFaviconOverride,
         title: originChanged
             ? (deriveTitlePlaceholder(url) || TITLE_FALLBACK)
             : tab.title,
@@ -493,8 +505,8 @@ function onNavigate(state: BrowserPaneState, command: Cmd<"Navigate">): ReducerR
             loading: true,
             error: null,
             url: command.url,
-            faviconUrl: deriveFaviconUrl(command.url),
-            faviconOverridden: false,
+            faviconUrl: tab.pageIcons?.[command.url] ?? deriveFaviconUrl(command.url),
+            faviconOverridden: tab.pageIcons?.[command.url] !== undefined,
             title: placeholder !== "" ? placeholder : TITLE_FALLBACK,
             titleOverridden: false,
         }),
@@ -594,7 +606,11 @@ function onFaviconUrlsReceived(state: BrowserPaneState, command: Cmd<"FaviconUrl
     return patchTab(
         state,
         state.activeTabId,
-        (tab) => withFavicon(tab, command.urls[0]),
+        (tab) => {
+            const pageIcons = notePageIcon(tab.pageIcons, tab.url, command.urls[0]);
+            const shown = withFavicon(tab, command.urls[0]);
+            return pageIcons === tab.pageIcons ? shown : { ...shown, pageIcons };
+        },
         (tab) => [{ type: "favicon-urls-received", url: tab.faviconUrl }],
     );
 }

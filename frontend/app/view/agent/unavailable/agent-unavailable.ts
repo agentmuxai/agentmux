@@ -20,7 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -294,9 +294,13 @@ export function codeLineOf(
 
 const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
-/** The "not signed in" record from before any turn: the sign-in check said so, no provider refused anything. */
+/** A "not signed in" record: from before any turn, or for want of a sign-in to use. No provider refused anything. */
+function nothingRefused(failure: { turnAttempted?: boolean; title?: string }): boolean {
+    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE;
+}
+
 function notStarted(f: UnavailableFacts): boolean {
-    return f.verdict === "active" && f.failure?.code === "auth" && f.failure.turnAttempted === false;
+    return f.verdict === "active" && f.failure?.code === "auth" && nothingRefused(f.failure);
 }
 
 function containerSuffix(f: UnavailableFacts): string | undefined {
@@ -689,12 +693,12 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     // 2. The person stopped it.
     if (runtime?.desired === "stopped") return describe("stopped", f);
 
-    // 3–5. The account: no account, expired, or refused. The pre-launch "not signed in" record (no turn was
-    // attempted) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
+    // 3–5. The account: no account, expired, or refused. A "not signed in" record (no turn was attempted, or srv found
+    // no sign-in to use) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.turnAttempted === false && !f.account?.linked) return describe("no_account", f);
+        if (nothingRefused(failure) && !f.account?.linked) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {
