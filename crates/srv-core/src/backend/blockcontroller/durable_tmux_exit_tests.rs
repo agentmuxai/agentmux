@@ -205,8 +205,12 @@ async fn closing_after_the_link_dropped_still_ends_the_session() {
     assert!(matches!(ended, Ended::ClosedAfterDrop));
 }
 
-/// What a pane on Windows 10 got when its session was opened somewhere else, recorded at two widths. The names, the address
+/// What a pane on Windows got when its session was opened somewhere else, recorded at three widths. The names, the address
 /// and the session id are made up, and a run of cleared rows (`ESC [K`, line end) is given as a number.
+const TAKEOVER_20_COLUMNS: &str = "\
+     9 20\x1b[K\r\nPID=333410\x1b[K\x1b[1m\x1b[92m\r\nsomebody@far-box\x1b[m:\x1b[1m\x1b[94m~\x1b[m$ \r\n\x1b[K\x1b[?25h\
+     \x1b[25l\x1b[H\x1b[?25h\x1b[?2004l\x1b[?7727l\x1b[?1004l\x1b[23;0;0t\x1b[?2031l<6 blank rows>[detached (from sess\r\n\
+     ion amx-0a1b2c3d4e5f\r\n60718293a4b5c6d7e8f9\x08\r\n)]\r\nConnection to 198.51\x08\r\n.100.25 closed.     \r\n";
 const TAKEOVER_34_COLUMNS: &str = "\
      \x1b[25l\x1b[1m\x1b[92m\x1b[Hsomebody@far-box\x1b[m:\x1b[1m\x1b[94m~\x1b[m$ export MARK=ro\r\nw2; ec\
      ho SHELL=$$\x1b[K\r\nSHELL=3268931\x1b[K\x1b[1m\x1b[92m\r\nsomebody@far-box\x1b[m:\x1b[1m\x1b[94m~\x1b[m\
@@ -239,7 +243,7 @@ fn recorded(short: &str) -> String {
 
 #[test]
 fn a_session_opened_elsewhere_is_seen_in_what_windows_really_sends() {
-    for (columns, short) in [(34, TAKEOVER_34_COLUMNS), (75, TAKEOVER_75_COLUMNS)] {
+    for (columns, short) in [(20, TAKEOVER_20_COLUMNS), (34, TAKEOVER_34_COLUMNS), (75, TAKEOVER_75_COLUMNS)] {
         let recorded = recorded(short);
         assert!(client_was_detached(&recorded, TAKEN), "{columns} columns");
         assert!(!client_was_detached(&recorded, "amx-other"), "{columns} columns: another session's line is not this one's");
@@ -248,22 +252,24 @@ fn a_session_opened_elsewhere_is_seen_in_what_windows_really_sends() {
     }
 }
 
-/// `line` as ConPTY sends it to a pane of `columns`: a line end wherever it wraps.
-fn wrapped(line: &str, columns: usize) -> String {
+/// `line` as ConPTY sends it to a pane of `columns`: a line end (`turn`) wherever it wraps.
+fn wrapped(line: &str, columns: usize, turn: &str) -> String {
     let rows: Vec<String> = line.chars().collect::<Vec<_>>().chunks(columns).map(|row| row.iter().collect()).collect();
-    rows.join("\r\n") + "\x1b[K\r\n"
+    rows.join(turn) + "\x1b[K\r\n"
 }
 
 #[test]
 fn a_detach_is_seen_at_every_width() {
     let closed = "Connection to 198.51.100.25 closed.";
-    for columns in 1..=120 {
-        let last = |words: &str| format!("work\x1b[?1049l\x1b[H{}{}\x1b[?25h", wrapped(words, columns), wrapped(closed, columns));
+    // A full row may be followed by a step back before its line end.
+    for (columns, turn) in (1..=120).flat_map(|columns| [(columns, "\r\n"), (columns, "\x08\r\n")]) {
+        let wrapped = |line: &str| wrapped(line, columns, turn);
+        let last = |words: &str| format!("work\x1b[?1049l\x1b[H{}{}\x1b[?25h", wrapped(words), wrapped(closed));
         let detached = format!("[detached (from session {TAKEN})]");
         assert!(client_was_detached(&last(&detached), TAKEN), "{columns} columns");
         assert!(!client_was_detached(&last("[detached (from session amx-other)]"), TAKEN), "{columns} columns: another session");
         assert!(!client_was_detached(&last("[exited]"), TAKEN), "{columns} columns: the session's own end");
-        let shown_before = wrapped(&detached, columns) + &last("[exited]");
+        let shown_before = wrapped(&detached) + &last("[exited]");
         assert!(!client_was_detached(&shown_before, TAKEN), "{columns} columns: an earlier line, then the end");
     }
 }
@@ -312,7 +318,7 @@ async fn an_ssh_that_fails_slowly_never_attached() {
 
 #[test]
 fn terminal_codes_alone_are_no_words() {
-    for codes in ["", "\r\n", "\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\\ssh.exe\x07\x1b[?25h", "\x1b[2", "\x1b]0;ssh"] {
+    for codes in ["", "\r\n", "\x08\r\n", "\x1b[?25l\x1b[2J\x1b[m\x1b[H\x1b]0;C:\\ssh.exe\x07\x1b[?25h", "\x1b[2", "\x1b]0;ssh"] {
         assert!(!has_words(codes.as_bytes()), "{codes:?}");
     }
     assert!(has_words(b"\x1b[2J\x1b[Hssh: connect to host h port 22: Connection refused\r\n"));

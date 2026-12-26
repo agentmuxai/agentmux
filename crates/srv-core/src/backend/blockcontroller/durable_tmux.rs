@@ -828,13 +828,16 @@ fn has_words(output: &[u8]) -> bool {
 }
 
 /// Terminal output as lines of text. Windows' ConPTY redraws what a program wrote: it may move the cursor to a line instead of
-/// ending the one before (a line break here), and step over blanks instead of writing them (a space).
+/// ending the one before (a line break here), and step over blanks instead of writing them (a space). Where a row is full to its
+/// last column it may step back once (a backspace) before the line end: that, like any other control character, is no text.
 fn without_escapes(output: &str) -> String {
     let mut text = String::with_capacity(output.len());
     let mut chars = output.chars().peekable();
     while let Some(c) = chars.next() {
         if c != '\x1b' {
-            text.push(c);
+            if c.is_whitespace() || !c.is_control() {
+                text.push(c);
+            }
             continue;
         }
         match chars.next() {
