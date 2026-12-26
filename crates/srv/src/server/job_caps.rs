@@ -97,9 +97,11 @@ pub(crate) fn action_provider(state: &AppState, action: &Action) -> Option<Strin
 }
 
 /// The action a job takes: a one-step drone's own step as its message/task/spawn action, any other job's stored action.
+/// A drone that runs on another machine (`run_on`) keeps its stored action: that machine's drone of this name runs, so
+/// nothing of the one here says which agent or account it uses.
 pub(crate) fn job_action(state: &AppState, job: &CronJob) -> Action {
     let action = JobDefinition::from_job(job).action;
-    let Action::Drone { drone_id, .. } = &action else { return action };
+    let Action::Drone { drone_id, run_on: None } = &action else { return action };
     let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return action };
     one_step_action(&drone.graph).unwrap_or(action)
 }

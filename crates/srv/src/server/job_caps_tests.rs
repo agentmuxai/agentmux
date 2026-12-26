@@ -363,3 +363,24 @@ async fn a_one_step_drone_is_weighed_as_the_message_it_sends() {
     let own = state.mstore.cron_get(&id).unwrap().unwrap();
     assert!(!super::target_of(&state, &own).sends_to_another, "a prompt to itself is not counted");
 }
+
+/// A job that runs on another machine uses that machine's agent and account: the drone of its name here is not weighed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drone_job_that_runs_on_another_machine_is_not_weighed_as_the_drone_here() {
+    let (state, _) = state();
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
+    *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: HOST_TOKEN.into() });
+    let create = json!({ "action": "create", "definition": definition("uid-caps-codex", json!({})), "confirm_no_cost": true });
+    let (status, v) = host(&state, create).await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let id = created_id(&v);
+    state.cron_scheduler.cancel_job(&id);
+    let mut job = state.mstore.cron_get(&id).unwrap().unwrap();
+    assert_eq!(super::no_cost_provider(&state, &job).as_deref(), Some("codex"), "here it is the drone's agent");
+
+    job.action["run_on"] = json!({ "host": "elsewhere" });
+    assert_eq!(super::no_cost_provider(&state, &job), None);
+    let target = super::target_of(&state, &job);
+    assert_eq!((target.account.as_str(), target.provider.as_str(), target.sends_to_another), ("", "", false));
+}

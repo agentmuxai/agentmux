@@ -82,7 +82,8 @@ run_normally() {
 
 # ---- Detect a re-exec from the cache so we don't loop. ----------------
 VERSION="$(cat "$this_dir/usr/share/agentmux/VERSION" 2>/dev/null || echo unknown)"
-# Key the cache on the BUILD, not the version. `task package` deliberately
+# Key the cache on the BUILD, not the version (appimage-build-id.sh stamps it:
+# the label or version, and a digest of the package). `task package` deliberately
 # does not bump the version, so every local build of a version used to share
 # one extraction dir — and because the guard below is "does a launcher already
 # exist there", the FIRST build extracted won permanently: later builds
@@ -90,7 +91,8 @@ VERSION="$(cat "$this_dir/usr/share/agentmux/VERSION" 2>/dev/null || echo unknow
 # channel baked into it. Two local 0.56.3 builds reproduced exactly that; the
 # second launch ran the first's binary in the first's channel, so a fix that
 # had just been built was never actually exercised.
-# Release AppImages carry no BUILD_ID and keep one cache per version, as before.
+# A release or a release candidate built again under one version number is a
+# different build too. A package with no BUILD_ID is keyed on its version.
 BUILD_ID="$(cat "$this_dir/usr/share/agentmux/BUILD_ID" 2>/dev/null || true)"
 CACHE_KEY="${BUILD_ID:-$VERSION}"
 EXTRACT_DIR="$HOME/.local/share/agentmux/extracted/$CACHE_KEY"

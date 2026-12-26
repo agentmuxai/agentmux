@@ -316,7 +316,7 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
             // Like a sign-up: the password an agent changed it to confirms it; one typed by hand is offered "Update password?".
             NOTICED.lock().insert(browser_id, Instant::now());
             // While an agent's input reaches the page, what was typed is the agent's, not the person's.
-            let agent = !super::agent_input::quiet(browser_id);
+            let agent = !super::agent_input::quiet_for_a_change(browser_id);
             ("ChangeSent", serde_json::json!({ "block_id": block_id, "origin": origin, "username": username.0.as_str(), "password": password.0.as_str(), "agent": agent }))
         }
         Notice::Open { .. } | Notice::Key { .. } | Notice::Close => return true,
