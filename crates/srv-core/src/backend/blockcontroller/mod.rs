@@ -130,6 +130,12 @@ pub fn meta_string_map(meta: &MetaMapType, key: &str) -> HashMap<String, String>
     map
 }
 
+/// A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
+fn refuse_removed_harness(meta: &MetaMapType) -> Result<(), String> {
+    let provider = super::obj::meta_get_string(meta, "agentProvider", "");
+    super::providers::retired_reason(&provider).map_or(Ok(()), |why| Err(why.to_string()))
+}
+
 /// Stops a launch whose pane environment holds a value the Vault key could not open (it is still sealed text): the
 /// process would run without it, against the provider's defaults. Names the pane and says how to fix it.
 pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
@@ -993,10 +999,12 @@ fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id
 /// 3. Create a new controller if needed
 /// 4. Start it if status is init, or done when `respawn_if_done` allows (below)
 ///
-/// An agent somebody stopped stays stopped: unless `force`, a block that records such a stop
-/// (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane shown again
-/// (a window reload, a restart, an upgrade) does not run it. A message or a start (always `force`) then does, in the same
-/// session.
+/// `force`: `true` replaces the existing controller, `Force::IfEnded` only one whose process
+/// has ended by the time it is this call's turn.
+///
+/// An agent somebody stopped stays stopped: unless a start is asked for (any `force` but `false`), a block that records
+/// such a stop (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane
+/// shown again (a window reload, a restart, an upgrade) does not run it. A message or a start then does, in the same session.
 ///
 /// `respawn_if_done`: when the existing controller's status is
 /// `STATUS_DONE` (its process already exited), should this call revive it
@@ -1017,7 +1025,7 @@ pub fn resync_controller(
     block: &Block,
     tab_id: &str,
     rt_opts: Option<serde_json::Value>,
-    force: bool,
+    force: impl Into<resync_steps::Force>,
     respawn_if_done: bool,
     broker: Option<Arc<Broker>>,
     event_bus: Option<Arc<EventBus>>,
@@ -1067,13 +1075,10 @@ pub fn resync_controller(
     if is_closing(block_id) {
         return Err(format!("resync_controller: block {block_id} is closing"));
     }
+    let asked: resync_steps::Force = force.into();
+    let force = asked.applies_to(block_id);
 
-    // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
-    let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
-    if let Some(why) = super::providers::retired_reason(&provider) {
-        return Err(why.to_string());
-    }
-
+    refuse_removed_harness(&block.meta)?;
     refuse_sealed_env(block_id, &block.meta)?;
 
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
@@ -1089,7 +1094,7 @@ pub fn resync_controller(
 
     let ctx = resync_steps::ResyncCtx {
         block,
-        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, force),
+        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, asked),
         tab_id,
         rt_opts,
         force,
