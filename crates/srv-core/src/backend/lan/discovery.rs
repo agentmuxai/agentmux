@@ -32,6 +32,7 @@ mod key_lookup;
 pub mod lan_instances;
 pub mod one_per_instance;
 mod probe_version;
+pub mod reach;
 mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
@@ -500,7 +501,7 @@ impl LanDiscovery {
         auth_key: String,
         event_bus: Arc<EventBus>,
     ) -> Result<Arc<Self>, String> {
-        let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon failed: {e}"))?;
+        let daemon = reach::daemon()?;
         // Taken before `register` so the registration's own announcement is not
         // missed. Not fatal if unavailable: health then stays `Pending` and the
         // watchdog never acts, which is the pre-existing behaviour.
@@ -1158,13 +1159,7 @@ impl LanDiscovery {
 
                 let now = agentmux_common::time::now_secs_u64();
 
-                let address = info
-                    .get_addresses()
-                    .iter()
-                    .find(|a| matches!(a, IpAddr::V4(_)))
-                    .or_else(|| info.get_addresses().iter().next())
-                    .map(|a| a.to_string())
-                    .unwrap_or_default();
+                let address = reach::listed_address(&info);
 
                 let hostname = info
                     .get_property_val_str("hostname")
@@ -1210,7 +1205,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = one_per_instance::keep_better_address(&entry.address, address);
+                entry.address = one_per_instance::keep_better_address(&entry.address, address.clone());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
@@ -1255,7 +1250,7 @@ impl LanDiscovery {
                     // is what made the 2026-09-06 collision take two hosts and
                     // an ssh session to pin down [Manpo review, PR #3048].
                     fullname = %fullname_for_log,
-                    address = %info.get_addresses().iter().next().map(|a| a.to_string()).unwrap_or_default(),
+                    address = %address,
                     port = info.get_port(),
                     "LAN peer discovered"
                 );
@@ -1300,6 +1295,7 @@ impl LanDiscovery {
         let local = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
+            .filter(|i| reach::expected_to_announce(&i.name))
             .map(|i| (i.name.clone(), i.ip()));
         let expected = mdns_health::expected_by_interface(local);
         let announced = self.announced_v4.lock().clone();

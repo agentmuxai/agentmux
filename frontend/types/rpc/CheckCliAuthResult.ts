@@ -11,4 +11,9 @@ raw_output: string,
 /**
  * Why a sign-in could not be stored here, when the check found out (macOS: "no-default-keychain").
  */
-store_problem: string | null, };
+store_problem: string | null, 
+/**
+ * agy, on an account's own folder: when its sign-in file was written and how long it is, never what it says. A
+ * different answer later means a new sign-in was written.
+ */
+sign_in_stamp?: string, };

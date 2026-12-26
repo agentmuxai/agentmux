@@ -292,7 +292,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                     reclaim::recover_if_alone(&reclaim::Paths::for_db(&path));
                     // A store the last run found damaged is rebuilt first, from what reads, if no
                     // other srv runs; the damaged file is kept beside it.
-                    if repair::needs_start(&path) {
+                    let ran = repair::needs_start(&path).then(|| {
                         eprintln!(
                             "{}",
                             agentmux_common::srv_stderr::migrating_line("repairing-history", 1)
@@ -308,8 +308,10 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                                     agentmux_common::time::now_ms_u64(),
                                 )
                             },
-                        );
-                    }
+                        )
+                    });
+                    // The notices of the damage a repair has settled are closed, and one says what came of it.
+                    crate::backend::transcript::repaired::settle_at_start(&path, ran.as_ref(), agentmux_common::time::now_ms_u64());
                     if reclaim::requested(&path) {
                         eprintln!(
                             "{}",

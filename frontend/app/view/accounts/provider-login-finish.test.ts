@@ -13,6 +13,12 @@ describe("applyOutcome", () => {
         expect(setError).toHaveBeenCalledWith(expect.stringMatching(/Sign in pane was closed before a login was detected/));
     });
 
+    it("says an unchanged reconnect kept the old sign-in, not that the person should try again", () => {
+        const setError = vi.fn();
+        applyOutcome({ setError } as never, "terminal-unchanged", false);
+        expect(setError).toHaveBeenCalledWith("No new sign-in was made. This account keeps the one it had.");
+    });
+
     it("shows an error for every outcome that did not sign in", () => {
         const failed: ProviderLoginOutcome[] = [
             "inapp-timeout",
@@ -21,6 +27,7 @@ describe("applyOutcome", () => {
             "inapp-unfinished",
             "terminal-timeout",
             "terminal-closed",
+            "terminal-unchanged",
             "terminal-unavailable",
         ];
         for (const outcome of failed) {
