@@ -59,6 +59,13 @@ pub fn start(vault: Arc<Store>, mstore: Arc<Store>, broker: Arc<Broker>) {
     });
 }
 
+/// The agent `uid` was deleted: its requests go, and so do their cards.
+pub fn agent_deleted(uid: &str) {
+    if requests().agent_gone(uid) {
+        publish();
+    }
+}
+
 /// Tells every window what waits now.
 fn publish() {
     let Some(broker) = BROKER.get() else { return };

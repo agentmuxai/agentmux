@@ -160,6 +160,44 @@ fn a_request_of_an_agent_that_is_gone_goes_and_one_of_another_channel_stays_ther
 }
 
 #[test]
+fn a_deleted_agents_requests_go_at_once_open_and_untold_and_no_other_agents_do() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, req("open", "Staging admin")));
+    drop(asked(&r, req("untold", "Mail")));
+    r.answer("untold", Answer::Declined);
+    drop(r.ask_kept(VaultRequest { agent: "Agent2".into(), ..req("other", "Staging admin") }, "uid-2").unwrap());
+    assert!(r.agent_gone("uid-1"), "its card has to go");
+    let ids = |r: &Requests| r.list().into_iter().map(|q| q.id).collect::<Vec<_>>();
+    assert_eq!((ids(&r), ended(&r)), (vec!["other".to_string()], vec![]));
+    assert_eq!(ids(&started(&store)), ["other"], "nor does it come back");
+    assert!(!r.answer("open", Answer::Declined), "nobody waits for it");
+    assert!(!r.agent_gone("uid-1"), "nothing changed");
+}
+
+#[test]
+fn a_new_agent_of_the_same_name_neither_joins_a_request_nor_hears_its_answer() {
+    let r = started(&store());
+    let of_the_new_one = |id: &str, label: &str| match r.ask_kept(req(id, label), "uid-2").unwrap() {
+        Asked::Waiting { request_id, new, stays, .. } => (request_id, new, stays),
+        other => panic!("it was given another agent's answer: {other:?}"),
+    };
+    let its_own = |id: &str| (id.to_string(), true, true);
+    drop(asked(&r, req("q1", "Open")));
+    assert_eq!(of_the_new_one("n1", "Open"), its_own("n1"));
+    // One whose agent heard the answer, and one whose agent still has to.
+    let (_, call) = asked(&r, req("q2", "Heard"));
+    r.answer("q2", Answer::Created("login-heard".into()));
+    drop(call);
+    assert_eq!(of_the_new_one("n2", "Heard"), its_own("n2"));
+    drop(asked(&r, req("q3", "Untold")));
+    r.answer("q3", Answer::Created("login-untold".into()));
+    assert_eq!(of_the_new_one("n3", "Untold"), its_own("n3"));
+    assert_eq!(ended(&r), [("q3".to_string(), Ended::Answered(Answer::Created("login-untold".into())))], "still its own agent's to hear");
+    assert_eq!(asked(&r, req("again", "Open")).0, "q1", "its own agent joins it");
+}
+
+#[test]
 fn a_deleted_entry_is_not_named_in_a_note() {
     let store = store();
     let r = started(&store);
