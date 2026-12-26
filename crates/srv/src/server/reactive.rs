@@ -492,7 +492,10 @@ pub(super) async fn handle_reactive_inject(
         "reactive inject request received"
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
-    Json(detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await)
+    let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
+    let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
+    super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
+    Json(answer)
 }
 
 /// Deliver an inject — verify, try this instance, then forward

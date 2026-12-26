@@ -443,6 +443,11 @@ describe("AgentCard: type to filter", () => {
         expect(document.activeElement).toBe(filter);
     });
 
+    it("says that it sends letters to the filter, which keys typed before the pane was there go by", () => {
+        const { card } = inPane();
+        expect(card.hasAttribute("data-types-to-filter")).toBe(true);
+    });
+
     it("lets the pane see the input, as it would a typed one", () => {
         const { card, onInput } = inPane();
         fireEvent.keyDown(card, { key: "c" });

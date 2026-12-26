@@ -186,7 +186,7 @@ const AGENT: &[Param] = &[
         .default(r#"{"workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
-    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
+    p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of commands the agent may run, one per entry: a line joined with && or a pipe is checked part by part. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
     TIMEOUT,
 ];
 const MESSAGE: &[Param] = &[
