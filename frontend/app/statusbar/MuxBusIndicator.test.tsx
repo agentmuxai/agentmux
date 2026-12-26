@@ -8,6 +8,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const connect = vi.fn(async () => {});
+const unlock = vi.hoisted(() => vi.fn(async () => ({ asked: true })));
 const refresh = vi.fn(async () => {});
 const [loading, setLoading] = createSignal(false);
 const [gatewayStatus, setGatewayStatus] = createSignal<unknown>(undefined);
@@ -17,7 +18,7 @@ vi.mock("@/app/view/accounts/AgentMuxConnectPanel", () => ({
 
 const [settings, setSettings] = createSignal<Record<string, unknown>>({});
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings() }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ConnectivityStatusCommand: vi.fn(async () => null) } }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ConnectivityStatusCommand: vi.fn(async () => null), MuxBusUnlockKeyringCommand: unlock } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { acceptConnectivity } from "@/store/connectivity";
@@ -27,12 +28,27 @@ import { MuxBusIndicator } from "./MuxBusIndicator";
 describe("MuxBusIndicator", () => {
     beforeEach(() => {
         connect.mockClear();
+        unlock.mockClear();
         refresh.mockClear();
         setLoading(false);
     });
     afterEach(() => {
         cleanup();
         setGatewayStatus(undefined);
+    });
+
+    it("says a locked keyring, connected or not, and a click asks to unlock it and nothing else", () => {
+        acceptMuxbusDelivery({ state: "keyring_locked", since_ms: Date.now(), keyring_locked: true });
+        render(() => <MuxBusIndicator />);
+        const item = screen.getByRole("button");
+        expect(item.textContent).toContain("keyring locked");
+        expect(item.classList.contains("status-muxbus--error")).toBe(true);
+        fireEvent.click(item);
+        expect(unlock).toHaveBeenCalledTimes(1);
+        expect(connect).not.toHaveBeenCalled();
+        acceptMuxbusDelivery({ state: "connected", since_ms: Date.now(), keyring_locked: true });
+        expect(screen.getByRole("button").classList.contains("status-muxbus--warn")).toBe(true);
+        expect(screen.getByRole("button").getAttribute("data-tip")).toContain("will stop");
     });
 
     it("names a gateway other than production, with nothing else to say, and says nothing for production", () => {
