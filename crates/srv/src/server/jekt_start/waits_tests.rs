@@ -145,13 +145,9 @@ async fn what_was_held_goes_to_an_agent_that_was_just_started() {
     assert_eq!(replayed(&state).await, ["s-status"]);
 }
 
-/// A run of a job that messages a stopped agent leaves no copy behind, whether its pane is still registered or not: every fire would
-/// otherwise arrive together when it is started.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
-    let state = test_state();
-    let (_tab, block) = registered_without_process(&state, "ag-w-job", true).await;
-    let from_a_job = |id: &str| InjectionRequest {
+/// A message of a several-step job's run.
+fn from_a_job(to: &str, id: &str, reply: Option<&str>) -> InjectionRequest {
+    InjectionRequest {
         source_agent: Some("drone".to_string()),
         drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
             drone_id: "several-steps".to_string(),
@@ -159,11 +155,53 @@ async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
             job_run_id: id.to_string(),
             ..Default::default()
         })),
-        ..message("ag-w-job", id, None, None)
-    };
-    let registered = send(&state, from_a_job("j-registered")).await;
+        ..message(to, id, reply, None)
+    }
+}
+
+/// A job's message asks for no reply unless its step says otherwise. It is no status for all that: it still starts an agent
+/// that nobody stopped and that has no process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_that_wants_no_reply_is_not_held_for_an_agent_with_no_process() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-job-down", false).await;
+    let answer = send(&state, from_a_job("ag-w-job-down", "j-down", Some("none"))).await;
+    assert!(answer.get("held").is_none(), "{answer}");
+}
+
+/// Only what may go now counts: work that is still held back is no reason for a status to start the agent ahead of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_does_not_go_ahead_of_work_that_is_still_held_back() {
+    let state = test_state();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "fleet:quota_mode": "tight" })).unwrap());
+    registered_without_process(&state, "ag-w-notyet", false).await;
+    keep(&state, "ag-w-notyet", &message("ag-w-notyet", "n-status", Some("none"), None), 2_000, "");
+    keep(&state, "ag-w-notyet", &message("ag-w-notyet", "n-work", None, None), 1_000, crate::backend::cold_hold::REASON_QUOTA);
+    assert!(replayed(&state).await.is_empty());
+    assert_eq!(state.mstore.jekt_held_for_target("ag-w-notyet", 10).unwrap().len(), 2, "both kept");
+}
+
+/// An agent stopped here that runs on another computer misses no run: the message goes to it there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_to_an_agent_that_runs_elsewhere_is_not_a_missed_run() {
+    let state = test_state();
+    let (_tab, block) = registered_without_process(&state, "ag-w-away", true).await;
     state.reactive_handler.unregister_block(&block);
-    let unregistered = send(&state, from_a_job("j-unregistered")).await;
+    let req = from_a_job("ag-w-away", "j-away", None);
+    assert!(misses_a_stopped_agent(&state, &req), "stopped here and running nowhere");
+    crate::muxbus::wan_lease::note_not_holder("ag-w-away", &serde_json::json!({ "held_by": { "host": "elsewhere-test", "channel": "stable" } }));
+    assert!(!misses_a_stopped_agent(&state, &req));
+}
+
+/// A run of a job that messages a stopped agent leaves no copy behind, whether its pane is still registered or not: every fire would
+/// otherwise arrive together when it is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
+    let state = test_state();
+    let (_tab, block) = registered_without_process(&state, "ag-w-job", true).await;
+    let registered = send(&state, from_a_job("ag-w-job", "j-registered", None)).await;
+    state.reactive_handler.unregister_block(&block);
+    let unregistered = send(&state, from_a_job("ag-w-job", "j-unregistered", None)).await;
     for answer in [registered, unregistered] {
         assert!(answer.get("held").is_none(), "{answer}");
         assert!(answer["error"].as_str().unwrap().starts_with("agent not found"), "{answer}");
