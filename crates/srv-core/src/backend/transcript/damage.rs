@@ -234,6 +234,8 @@ fn agent_of(zone: &str) -> Option<&str> {
 /// Whose data `zone` holds, for a sentence.
 pub(super) fn owner_of(zone: &str) -> String {
     match kind_of(zone) {
+        // Only the id of the agent's bundle. (`:provider` does hold conversation, imported from the provider's own files.)
+        Kind::History(_) if zone.ends_with(":bundle") => "other saved data".to_string(),
         Kind::History(id) => format!("the saved history of agent {}", short(id)),
         Kind::Memory(id) => format!("the memory record of agent {}", short(id)),
         _ if zone.starts_with("global-memory") => "the saved history of Global Memory".to_string(),
