@@ -334,6 +334,17 @@ fn spent_cloud_messages_show_at_once_and_say_so_in_the_title() {
     p.step(Input::Emit(Request { kind: k, block_id: "cloud-messages:2026-12".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
     let n = shows(&p.step(Input::Tick, 0, &s)).into_iter().cloned().collect::<Vec<_>>();
     assert_eq!(n.len(), 1, "{n:?}");
+
+    // With the cap full it still shows itself: it is sent once, so the summary would lose it.
+    let mut p = PolicyState::new();
+    for i in 0..GLOBAL_MAX {
+        p.step(Input::Emit(req_b(NotifyKind::InputWaiting, &format!("b{i}"))), 0, &s);
+    }
+    assert_eq!(shows(&p.step(Input::Tick, 6_000, &s)).len(), GLOBAL_MAX, "the cap is now full");
+    p.step(Input::Emit(req_b(k, "cloud-messages:2027-01")), 7_000, &s);
+    let n = shows(&p.step(Input::Tick, 7_000, &s)).into_iter().cloned().collect::<Vec<_>>();
+    assert_eq!(n.len(), 1, "shown itself: {n:?}");
+    assert_eq!(n[0].kind, k);
 }
 
 #[test]

@@ -64,6 +64,10 @@ pub(super) fn relayed(agent: &str) {
 /// The relay refused a message because the month's are spent: tell the person, once for that month.
 pub(super) fn tell_person(state: &AppState, spent: &MessagesSpent) {
     let Some(router) = crate::backend::notify::router::get(&state.broker) else { return };
+    // Said once a month, so not while it would be dropped: a later refused send says it.
+    if router.holds_back_attention() || !router.notifications_on() {
+        return;
+    }
     let body = month().notice(spent);
     if let Some(body) = body {
         router.cloud_messages_spent(&spent.period, body);

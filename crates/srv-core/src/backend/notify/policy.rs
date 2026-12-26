@@ -797,9 +797,12 @@ impl PolicyState {
     }
 
     fn rate_limited(&self, n: &Notification, now_ms: i64, replaces_shown: bool) -> bool {
-        // A Vault reminder is recorded as sent when emitted, and folding it into the
-        // summary would lose it; `vault::expiry` sends at most a few per look.
-        if matches!(n.kind, NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring) {
+        // A Vault reminder and the used-up cloud messages notice are recorded as sent when emitted, and folding one into
+        // the summary would lose it; each source sends few.
+        if matches!(
+            n.kind,
+            NotifyKind::Test | NotifyKind::Summary | NotifyKind::ShutdownPending | NotifyKind::VaultExpiring | NotifyKind::CloudMessagesSpent
+        ) {
             return false;
         }
         if self.recent.len() >= GLOBAL_MAX {

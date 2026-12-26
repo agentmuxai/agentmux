@@ -713,6 +713,11 @@ impl Router {
         settings_from_extra(&self.config.get_settings().extra)
     }
 
+    /// The notifications master switch.
+    pub fn notifications_on(&self) -> bool {
+        self.settings().enabled
+    }
+
     /// Whether a pause or quiet hours would drop an Attention notification now.
     /// A source that records what it sent (`vault::expiry`) waits it out.
     pub fn holds_back_attention(&self) -> bool {
