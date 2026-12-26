@@ -289,10 +289,6 @@
 // The two flags read as a pair and wrap together on one line when there is room. In a very narrow pane
 // (~220px at zoom 1.25+) the pair must be allowed to split across lines instead: nowrap held the panel
 // open sideways and cut "Private" at the pane edge (#50115).
-.move-in-domain-held {
-    flex-basis: 100%;
-}
-
 .move-in-domain-flags {
     display: inline-flex;
     flex-wrap: wrap;
@@ -300,6 +296,12 @@
     align-items: center;
     min-width: 0;
     white-space: normal;
+}
+
+// The line names a folder: a long path has to break, or it holds a narrow pane open sideways.
+.move-in-domain-held {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
 }
 
 .move-in-domain-flag {
