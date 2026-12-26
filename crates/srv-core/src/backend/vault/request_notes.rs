@@ -140,12 +140,14 @@ async fn send(uid: &str) {
     sending().retain(|id| !ids.contains(id));
 }
 
-/// Hands `text` to the agent `uid`, unless it isn't there or somebody stopped it.
+/// Hands `text` to the agent `uid`, unless it isn't there or somebody stopped it. A block that can't be read doesn't say
+/// whether somebody did, so the note is tried again rather than started on a guess.
 fn deliver(handler: &ReactiveHandler, blocks: &Store, uid: &str, text: &str) -> Result<(), Undelivered> {
     let Some(block_id) = handler.block_for_uid(uid) else {
         return Err(Undelivered::Gone("it isn't running".to_string()));
     };
-    if blocks.get::<Block>(&block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b.meta)) {
+    let block = blocks.get::<Block>(&block_id).map_err(|e| Undelivered::Retry(format!("whether somebody stopped it could not be read: {e}")))?;
+    if block.is_some_and(|b| stopped_on_purpose(&b.meta)) {
         return Err(Undelivered::Gone("somebody stopped it".to_string()));
     }
     handler.deliver_system_note(uid, text).map_err(Undelivered::Retry)
@@ -211,9 +213,8 @@ mod tests {
         assert!(!text.contains("[USER:"), "{text}");
     }
 
-    #[test]
-    fn a_note_never_starts_an_agent_somebody_stopped_though_it_is_still_registered() {
-        use crate::backend::blockcontroller::core::{META_DESIRED, META_STOPPED_BY_AGENTMUX};
+    /// A handler, and what reached its agents.
+    fn handler_that_records() -> (ReactiveHandler, Arc<Mutex<Vec<String>>>) {
         use crate::backend::reactive::SenderDelivery;
         let got = Arc::new(Mutex::new(Vec::<String>::new()));
         let handler = ReactiveHandler::new();
@@ -222,6 +223,13 @@ mod tests {
             sink.lock().unwrap().push(text.to_string());
             Ok(SenderDelivery::Delivered)
         }));
+        (handler, got)
+    }
+
+    #[test]
+    fn a_note_never_starts_an_agent_somebody_stopped_though_it_is_still_registered() {
+        use crate::backend::blockcontroller::core::{META_DESIRED, META_STOPPED_BY_AGENTMUX};
+        let (handler, got) = handler_that_records();
         let blocks = Store::open_in_memory().unwrap();
         let agent = |uid: &str, meta: &[(&str, &str)]| {
             let mut block = Block { oid: format!("block-{uid}"), ..Default::default() };
@@ -239,6 +247,17 @@ mod tests {
         assert!(deliver("running").is_ok());
         assert!(deliver("made-room").is_ok(), "nobody chose that stop, so the answer may start it");
         assert_eq!(*got.lock().unwrap(), ["[AgentMux] for running", "[AgentMux] for made-room"]);
+    }
+
+    #[test]
+    fn a_block_that_cannot_be_read_is_tried_again_and_one_that_is_not_there_is_told() {
+        let (handler, got) = handler_that_records();
+        handler.register_agent_full("uid-1", "block-1", None, 0, None, Some("uid-1"), "test").unwrap();
+        let blocks = Store::open_in_memory().unwrap();
+        assert!(deliver(&handler, &blocks, "uid-1", "[AgentMux] no block").is_ok(), "nothing says that somebody stopped it");
+        blocks.vault_run_sql_for_tests("DROP TABLE db_block");
+        assert!(matches!(deliver(&handler, &blocks, "uid-1", "[AgentMux] unread"), Err(Undelivered::Retry(_))), "it stays owed, and is tried again");
+        assert_eq!(*got.lock().unwrap(), ["[AgentMux] no block"], "nothing was sent on a guess");
     }
 
     #[test]
