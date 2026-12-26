@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => "niche",
     getApi: () => ({
         openDataDirInFileManager: () => {
             h.log.push("host openDataDirInFileManager");
@@ -112,7 +112,7 @@ const flush = async () => {
 };
 
 const INFO = {
-    hostname: "NARKO",
+    hostname: "NICHE",
     os: "Windows x86_64",
     localIp: "203.0.113.20",
     version: "0.60.17",
@@ -153,7 +153,7 @@ function mount(initial: Record<string, any> = {}) {
         <HostPopoverPanel
             anchor={anchor}
             onClose={() => log("onClose")}
-            hostname="narko"
+            hostname="niche"
             hostInfo={info}
             lanInstances={peers}
             lanCount={() => peers().length}

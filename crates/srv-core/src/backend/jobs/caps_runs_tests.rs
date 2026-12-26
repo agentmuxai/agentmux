@@ -113,7 +113,7 @@ async fn a_stopped_run_on_another_machine_holds_no_cap_here() {
     let _stopped = interrupts(&rig);
     let job = make(&rig, "j-away", 4.0, 6.0, |_| {});
     let Begin::Run(run) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(SLOT0), BY_SCHEDULER) else { panic!() };
-    rig.ledger.run_on_attached(&run, "charlie", "r-9", agentmux_common::time::now_ms());
+    rig.ledger.run_on_attached(&run, "chamber", "r-9", agentmux_common::time::now_ms());
     let row = rig.store.job_run_get(&run).unwrap().unwrap();
     assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
     assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "nothing was spent here");

@@ -89,9 +89,6 @@ ViewerCanSendCommand {"device_id":"d1","can_send":false}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
-    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -192,9 +189,6 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
-    <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
@@ -299,9 +293,6 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
-    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -405,9 +396,6 @@ ViewerCanSendCommand {"device_id":"d1","can_send":true}
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
-    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -509,9 +497,6 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
-    <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">

@@ -5,7 +5,7 @@
  * What a Read shows when it returned something other than plain text: an
  * image, a PDF, a file unchanged since the last Read, or text with the CLI's
  * notes for the model on the end; and an MCP tool's screenshot.
- * docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §6.
+ * ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §6.
  */
 
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";

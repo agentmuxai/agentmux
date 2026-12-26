@@ -28,7 +28,7 @@ import { createEffect, createRoot, createSignal } from "solid-js";
 // the committed `activeTabId` settles. `workspace.tsx` shows a warm
 // destination (already shown, kept laid out) from this in the same frame as
 // the optimistic pill, instead of after the round trip
-// (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2).
+// (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2).
 //
 // Cleared when the committed tab reaches the intent, or moves to a tab
 // outside this switch chain (the tab the chain started from plus every tab
@@ -256,7 +256,7 @@ async function buildCreatedTab(creation: Creation, tabId: string): Promise<void>
     // Built while hidden, and kept laid out: the same state as a
     // tab already shown, so it takes the same one-frame switch —
     // no reveal gate, no cross-fade, no wait for the round trip
-    // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md
+    // (ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30
     // §3.2). With the setting off it's content-visibility: hidden
     // and not laid out, so its first reveal stays gated.
     if (keepInactiveTabsLaidOut()) markTabShown(tabId);
@@ -472,7 +472,7 @@ export async function setActiveTab(tabId: string): Promise<void> {
     //
     // Not for a tab already shown while inactive tabs are kept laid out: it
     // has no catch-up for the gate to hide (ANALYSIS_WINDOW_TAB_SWITCH_
-    // SMOOTHNESS_2026_09_24.md §6.4, measured on #3686).
+    // SMOOTHNESS_2026_09_24 §6.4, measured on #3686).
     // With tabs kept laid out the destination, shown before or after its first time, is displayed from the intent
     // (workspace.tsx) as its pane shells with their bodies following in turns (block/mount-turns.ts), so there is nothing
     // half-built to hide; only the old hiding mode still gates it. `cold` is a tab not shown yet, for the log.

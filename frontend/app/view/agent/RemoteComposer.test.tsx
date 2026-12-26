@@ -26,7 +26,7 @@ function mount(opts: { grant?: string; live?: boolean; answers?: string[] } = {}
         },
     );
     drive.learn(opts.grant ?? "allowed");
-    const view = render(() => <RemoteComposer drive={drive} host={() => "Area54"} agent={() => "Posa"} live={() => opts.live ?? true} />);
+    const view = render(() => <RemoteComposer drive={drive} host={() => "Atrium"} agent={() => "Posa"} live={() => opts.live ?? true} />);
     return { ...view, drive, sent };
 }
 
@@ -40,7 +40,7 @@ describe("RemoteComposer", () => {
     it("does not offer to drive when the host has not allowed it, and says why", () => {
         const { container } = mount({ grant: "off" });
         expect((screen.getByRole("button", { name: "Drive" }) as HTMLButtonElement).disabled).toBe(true);
-        expect(container.textContent).toContain("Area54 has not let this computer drive");
+        expect(container.textContent).toContain("Atrium has not let this computer drive");
     });
 
     it("drives on a click, sends on Enter, clears the box, and goes back to watching in one click", async () => {
@@ -65,12 +65,12 @@ describe("RemoteComposer", () => {
     });
 
     it("leaves a message the host did not take in the box, with the reason under it", async () => {
-        const { sent } = mount({ answers: ["Area54 has no such agent any more."] });
+        const { sent } = mount({ answers: ["Atrium has no such agent any more."] });
         fireEvent.click(screen.getByRole("button", { name: "Drive" }));
         const box = screen.getByRole("textbox") as HTMLTextAreaElement;
         fireEvent.input(box, { target: { value: "hello" } });
         fireEvent.click(screen.getByRole("button", { name: "Send" }));
-        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Area54 has no such agent any more."));
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Atrium has no such agent any more."));
         expect(sent).toEqual(["hello"]);
         expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
     });

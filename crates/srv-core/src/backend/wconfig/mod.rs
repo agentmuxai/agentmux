@@ -12,7 +12,7 @@
 //! module's type carried until 2026-09-06. Filesystem watching lives in
 //! `backend::config_watcher_fs`, on top of the shared `fs_watch::pool`. Two
 //! similarly-named modules where only one watched cost real debugging time;
-//! see REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md §7.
+//! see REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06 §7.
 
 pub mod loader;
 pub mod redact;

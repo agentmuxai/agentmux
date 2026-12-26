@@ -12,7 +12,7 @@
  * "Single point, not global": the credential must land in a real
  * IdentityAccount's own dir, not the shared default one. (A middle tier that
  * copied the user's personal ~/.claude was removed 2026-08-31 — see
- * docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3.)
+ * ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3.)
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -407,7 +407,7 @@ describe("runProviderLogin", () => {
         // INVERTED 2026-08-31 — this used to assert the config-dir var was
         // STRIPPED, so Claude's terminal login landed in the user's global
         // ~/.claude and was copied back. That copy-back was a per-channel
-        // isolation bypass (ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md
+        // isolation bypass (ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31
         // #3). Claude now behaves like every other provider: the var is KEPT,
         // pointed at the minted isolated dir, so the login writes there
         // directly and nothing is ever read from the user's personal dir.

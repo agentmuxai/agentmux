@@ -69,7 +69,7 @@ pub enum Command {
     /// the rolling average of the launcher's probe round-trip times crossed a
     /// threshold. The host shows it through the memory-pressure banner system
     /// as kind `"backend"`. `level` is `"normal" | "warn" | "critical"`.
-    /// See docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md §8.2.
+    /// See ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26 §8.2.
     NotifySrvLatency {
         level: String,
         avg_ms: u64,

@@ -7,7 +7,7 @@
 `agentmux-cef/src/browser_panes/clip.rs` (macOS only), and on the frontend
 [`frontend/layout/lib/layoutPersistence.ts`](../../frontend/layout/lib/layoutPersistence.ts) and
 [`frontend/app/view/browser/use-pane-rect-sync.ts`](../../frontend/app/view/browser/use-pane-rect-sync.ts).
-**Related:** [`docs/analysis/RETRO_BROWSER_PANE_MACOS_FIX_2026_06_26.md`](../analysis/RETRO_BROWSER_PANE_MACOS_FIX_2026_06_26.md) (#1819,
+**Related:** `RETRO_BROWSER_PANE_MACOS_FIX_2026_06_26.md` (#1819,
 the June click fix this builds on), `SPEC_PANE_OPEN_FOCUS_ROUTING_2026_09_16.md`
 and `SPEC_PANE_SELECT_AUTOFOCUS_2026_09_22.md` (claim-on-mount), and
 `SPEC_MACOS_BROWSER_PANE_CONTEXT_MENU_2026_09_24.md` (found in the same

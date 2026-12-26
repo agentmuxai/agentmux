@@ -11,7 +11,8 @@
 //! same spawn gate: the controller's spawn takes the account's warm-up slot and the sign-in check, so
 //! panes on one account are started one after the other, not at once. A block whose account is signed out
 //! or out of quota is left alone (its turn would only fail), as is one the user stopped
-//! (`agent:desired` = stopped) and one a terminal view starts.
+//! (`agent:desired` = stopped) and one a terminal view starts. One out of quota is started when its limit is over
+//! (`restart_resume::start_after_limit`).
 
 use std::time::Duration;
 
@@ -44,12 +45,17 @@ fn left_alone(block: &obj::Block) -> Option<&'static str> {
         Some("it is recorded as stopped (agent:desired)")
     } else if let Some(why) = starts_no_controller(block) {
         Some(why)
-    } else if failed_on_its_account(block) {
-        Some("its account is signed out or out of quota")
+    } else if signed_out(block) {
+        Some("its account is signed out")
+    } else if out_of_quota(block) {
+        Some(OUT_OF_QUOTA)
     } else {
         None
     }
 }
+
+/// Why [`left_alone`] leaves an agent that it would start but for its account's usage limit.
+const OUT_OF_QUOTA: &str = "its account is out of quota";
 
 /// The agent blocks in a tab that have no controller and should have one: `(block_id, tab_id)`. Each
 /// one it leaves alone is logged with the reason, so an agent a restart did not bring back says why.
@@ -64,6 +70,9 @@ fn candidates(state: &AppState) -> Vec<(String, String)> {
         .filter(|(block, _)| match left_alone(block) {
             Some(why) => {
                 tracing::info!(block_id = %block.oid, "startup backstop: not started: {why}");
+                if why == OUT_OF_QUOTA {
+                    super::restart_resume::leave_for_limit(state, block);
+                }
                 false
             }
             None => true,
@@ -76,12 +85,20 @@ fn candidates(state: &AppState) -> Vec<(String, String)> {
 /// reached: starting it would only fail again. (`agent_state::unavailable_of_block` reads this only from a
 /// pane with a controller, which these have not.)
 pub(super) fn failed_on_its_account(block: &obj::Block) -> bool {
+    signed_out(block) || out_of_quota(block)
+}
+
+/// The half of [`failed_on_its_account`] that a sign-in ends.
+pub(super) fn signed_out(block: &obj::Block) -> bool {
     use crate::agents::failure::FailureClass;
-    match crate::backend::agent_state::failure_of_block(block) {
-        Some(f) if matches!(f.code, FailureClass::Auth | FailureClass::AccountRefused) => true,
-        Some(f) if f.code == FailureClass::UsageLimit => f.resets_at_ms.is_none_or(|at| at > agentmux_common::time::now_ms_u64()),
-        _ => false,
-    }
+    crate::backend::agent_state::failure_of_block(block).is_some_and(|f| matches!(f.code, FailureClass::Auth | FailureClass::AccountRefused))
+}
+
+/// The half of [`failed_on_its_account`] that ends by itself, at the reset.
+pub(super) fn out_of_quota(block: &obj::Block) -> bool {
+    use crate::agents::failure::FailureClass;
+    crate::backend::agent_state::failure_of_block(block)
+        .is_some_and(|f| f.code == FailureClass::UsageLimit && f.resets_at_ms.is_none_or(|at| at > agentmux_common::time::now_ms_u64()))
 }
 
 /// Why a pane never gets a controller from the backstop or a restart: its harness was removed (its saved command would

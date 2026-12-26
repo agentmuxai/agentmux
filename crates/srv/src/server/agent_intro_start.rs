@@ -10,7 +10,8 @@
 //! short grace (the turns above start within a second or two), if nothing has started a turn, AgentMux starts one itself.
 //! The turn is one short line; the held introduction goes with it, so the agent speaks first with no typing from the person.
 //! A refused start is tried again only where waiting can help, so one refusal is not written into the pane over and over.
-//! The watch ends when its agent is stopped or gone from the pane; while no container runtime answers it waits for one.
+//! The watch ends when its agent is stopped or gone from the pane; while no container runtime answers it waits for one,
+//! and asks for no turn: not the first one either.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -74,6 +75,13 @@ pub(super) fn looks_left_after(left: u32, blocked: bool) -> u32 {
     } else {
         left.saturating_sub(1)
     }
+}
+
+/// Whether this look leaves the start alone: with no container runtime the turn would only be refused, and the refusal
+/// drawn in a pane nobody has typed in (with no account too, as "signed out" and a finished turn). Asked only when a
+/// start is due.
+async fn start_blocked(state: &AppState, block_id: &str, next: &Step) -> bool {
+    *next == Step::Start && runtime_missing(state, block_id).await
 }
 
 /// What a refused start leaves the watcher to do.
@@ -155,7 +163,6 @@ pub(in crate::server) fn watch(state: &AppState, block_id: &str) {
 async fn run(state: &AppState, block_id: &str, agent_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     let started = tokio::time::Instant::now();
-    let mut awaiting_runtime = false;
     let mut looks_left = LOOKS;
     while looks_left > 0 {
         let block = state.mstore.get::<Block>(block_id).ok().flatten();
@@ -168,9 +175,10 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
         let owed = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false)
             || crate::backend::reactive::held_notes::holds(block_id, crate::backend::agent_intro::NOTE_KEY);
         let turn_active = crate::backend::blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.turn_active);
-        // Asked without a turn: while no runtime answers, a start would only be refused in the pane again.
-        let blocked = awaiting_runtime && runtime_missing(state, block_id).await;
-        match step(owed, turn_active, started.elapsed()) {
+        let next = step(owed, turn_active, started.elapsed());
+        // Asked without a turn: while no runtime answers, a start would only be refused in the pane.
+        let blocked = start_blocked(state, block_id, &next).await;
+        match next {
             Step::Done => return,
             Step::Wait => {}
             Step::Start if blocked => {}
@@ -194,8 +202,8 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
                     Err(e) => {
                         tracing::info!(block_id, error = %e, "agent intro: the first turn could not be started");
                         match after_refusal(&e, runtime_missing(state, block_id).await) {
-                            AfterRefusal::LookAgain => awaiting_runtime = false,
-                            AfterRefusal::AwaitRuntime => awaiting_runtime = true,
+                            // The runtime went away under the start: the next look asks for it before another turn.
+                            AfterRefusal::LookAgain | AfterRefusal::AwaitRuntime => {}
                             AfterRefusal::Stop => return,
                         }
                     }
@@ -274,6 +282,20 @@ mod tests {
         let after_an_hour_without_it = (0..1200).fold(LOOKS, |left, _| looks_left_after(left, true));
         assert_eq!(after_an_hour_without_it, LOOKS);
         assert_eq!((0..LOOKS + 1).fold(LOOKS, |left, _| looks_left_after(left, false)), 0);
+    }
+
+    #[tokio::test]
+    async fn no_turn_is_asked_for_while_no_runtime_answers_not_even_the_first() {
+        // The test state's container runtime is disabled: none answers.
+        let state = crate::server::tests::test_state();
+        for (id, mode) in [("block-intro-container", "container"), ("block-intro-host", "host")] {
+            let mut block = block(&[("agentMode", mode)]);
+            block.oid = id.to_string();
+            state.mstore.insert(&mut block).unwrap();
+        }
+        assert!(start_blocked(&state, "block-intro-container", &Step::Start).await);
+        assert!(!start_blocked(&state, "block-intro-container", &Step::Wait).await);
+        assert!(!start_blocked(&state, "block-intro-host", &Step::Start).await, "a host agent needs no runtime");
     }
 
     #[test]

@@ -6,8 +6,10 @@ Checks that an AgentMux Headless install upgrades itself with `agentmux update -
 
 The server starts an upgrade only for a run that is shown to be the person's (`crates/srv/src/server/confirm_peer.rs`). So on Linux
 the harness types the command the way a person at another machine does: over ssh, on a terminal. It starts an sshd of its own for
-that, on 127.0.0.1, with keys made for the run, and stops it at the end. That needs `sudo` (without a password when nobody is there to
-type it), `ssh` and `sshd`. On macOS the harness runs the command itself: a run that is in no agent's tree is the person's there.
+that, with keys made for the run, and logs in to it from a network namespace of its own, joined by a veth pair (the server takes no
+ssh session while this computer has one open to itself). Both go at the end. That needs `sudo` (without a password when nobody is
+there to type it), `ip`, `ssh` and `sshd`. On macOS the harness runs the command itself: a run that is in no agent's tree is the
+person's there.
 
 ```
 scripts/headless-upgrade-harness/run.sh real 0.60.58 0.60.59      # the published packages, the real signed manifest

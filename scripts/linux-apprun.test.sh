@@ -261,5 +261,29 @@ else
     bad "the AppImage build stamps the finished AppDir" "build-appimage-linux.sh does not call appimage-build-id.sh"
 fi
 
+# ── 6. A link in the path to the cache ───────────────────────────────────
+# With HOME (or a folder below it) a link, the unpacked copy compared its real path with the one through the link and ran
+# itself again without end. The launcher here writes that it was reached; AppRun may run twice, the package's and the copy's.
+starts_once() { # $1 = name, $2 = HOME, $3 = the real cache folder -> what the launcher was reached as
+    local d="$TMP/app-$1" runs="$TMP/runs-$1"
+    mkdir -p "$d/usr/bin" "$d/usr/share/agentmux"
+    printf '9.9.9' > "$d/usr/share/agentmux/VERSION"
+    printf '#!/bin/sh\nreadlink -f "$0" > "%s.reached"\n' "$runs" > "$d/usr/bin/agentmux-launcher"
+    { sed -n 1p "$APPRUN"; printf 'echo run >> "%s"; [ "$(wc -l < "%s")" -gt 5 ] && exit 9\n' "$runs" "$runs"; sed 1d "$APPRUN"; } > "$d/AppRun"
+    chmod +x "$d/AppRun" "$d/usr/bin/agentmux-launcher"
+    env -u APPIMAGE -u AGENTMUX_EXTRACTED_RUN HOME="$2" timeout 20 "$d/AppRun" > /dev/null 2>&1
+    [ "$(cat "$runs.reached" 2>/dev/null)" = "$3/9.9.9/usr/bin/agentmux-launcher" ] && [ "$(wc -l < "$runs")" -eq 2 ]
+}
+mkdir -p "$TMP/real-home" "$TMP/plain-home" "$TMP/part-home/.local" "$TMP/other-disk/share"
+ln -s "$TMP/real-home" "$TMP/linked-home"
+ln -s "$TMP/other-disk/share" "$TMP/part-home/.local/share"
+real_tmp="$(readlink -f "$TMP")"
+for c in "plain|plain-home|plain-home/.local/share" "linked|linked-home|real-home/.local/share" "part|part-home|other-disk/share"; do
+    IFS='|' read -r name home cache <<< "$c"
+    starts_once "$name" "$TMP/$home" "$real_tmp/$cache/agentmux/extracted" \
+        && ok "the app starts from its unpacked copy ($name home)" \
+        || bad "the app starts from its unpacked copy ($name home)" "AppRun ran $(wc -l < "$TMP/runs-$name" 2>/dev/null) times"
+done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

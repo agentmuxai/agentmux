@@ -448,7 +448,8 @@ declare global {
         maximize(windowLabel?: string): Promise<void>;
         getPosition(windowLabel: string): Promise<{ x: number; y: number }>;
         setPosition(windowLabel: string, x: number, y: number): Promise<void>;
-        getRect(windowLabel: string): Promise<HostRect>;
+        /** In device pixels on Windows, with `border`: what Windows draws over each edge of the window. */
+        getRect(windowLabel: string): Promise<HostRect & { border?: number }>;
         setRect(windowLabel: string, rect: HostRect): Promise<void>;
         /** The cursor in screen coordinates. */
         getCursorScreenPoint(): Promise<{ x: number; y: number }>;

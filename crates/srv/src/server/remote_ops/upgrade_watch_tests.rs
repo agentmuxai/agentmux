@@ -80,7 +80,7 @@ fn a_machine_that_cannot_say_how_the_upgrade_went_is_asked_its_version() {
 
 #[test]
 fn a_machine_that_runs_the_release_has_restarted_and_any_other_version_has_not() {
-    let at = |v: &str| RemoteOpResult::done(json!({ "machine": "narko", "version": v }));
+    let at = |v: &str| RemoteOpResult::done(json!({ "machine": "niche", "version": v }));
     assert!(read_version(&at("0.60.36"), "0.60.36"));
     assert!(!read_version(&at("0.60.35"), "0.60.36"));
     assert!(!read_version(&RemoteOpResult::failed("couldn't reach that machine"), "0.60.36"));
@@ -89,28 +89,28 @@ fn a_machine_that_runs_the_release_has_restarted_and_any_other_version_has_not()
 #[test]
 fn only_the_answer_to_filing_a_request_starts_a_watch() {
     let filed = RemoteOpResult::done(json!({ "status": "requested", "version": "0.60.36", "id": "r1", "review": "x" }));
-    let w = watch_for("qtest", "uid-1", " narko ", &json!({ "reason": "newer" }), &filed).expect("a request just filed is followed");
-    assert_eq!((w.slug.as_str(), w.uid.as_str(), w.host.as_str(), w.id.as_str(), w.version.as_str()), ("qtest", "uid-1", "narko", "r1", "0.60.36"));
+    let w = watch_for("qtest", "uid-1", " niche ", &json!({ "reason": "newer" }), &filed).expect("a request just filed is followed");
+    assert_eq!((w.slug.as_str(), w.uid.as_str(), w.host.as_str(), w.id.as_str(), w.version.as_str()), ("qtest", "uid-1", "niche", "r1", "0.60.36"));
 
-    let two = watch_for("qtest", "uid-1", "narko/dev/windows-store", &json!({}), &filed).expect("followed");
-    assert_eq!(two.host, "narko/dev/windows-store", "named as the agent named it, so a read reaches the same instance when two share a machine");
+    let two = watch_for("qtest", "uid-1", "niche/dev/windows-store", &json!({}), &filed).expect("followed");
+    assert_eq!(two.host, "niche/dev/windows-store", "named as the agent named it, so a read reaches the same instance when two share a machine");
 
-    assert!(watch_for("qtest", "uid-1", "narko", &json!({ "status": "r1" }), &filed).is_none(), "a read of a request is not a new one");
+    assert!(watch_for("qtest", "uid-1", "niche", &json!({ "status": "r1" }), &filed).is_none(), "a read of a request is not a new one");
     let up_to_date = RemoteOpResult::done(json!({ "status": "up_to_date", "current": "0.60.36" }));
-    assert!(watch_for("qtest", "uid-1", "narko", &json!({}), &up_to_date).is_none(), "nothing to install, nothing to follow");
-    assert!(watch_for("qtest", "uid-1", "narko", &json!({}), &RemoteOpResult::refused("remote_ops_off")).is_none());
+    assert!(watch_for("qtest", "uid-1", "niche", &json!({}), &up_to_date).is_none(), "nothing to install, nothing to follow");
+    assert!(watch_for("qtest", "uid-1", "niche", &json!({}), &RemoteOpResult::refused("remote_ops_off")).is_none());
     let no_id = RemoteOpResult::done(json!({ "status": "requested", "version": "0.60.36", "id": "" }));
-    assert!(watch_for("qtest", "uid-1", "narko", &json!({}), &no_id).is_none());
+    assert!(watch_for("qtest", "uid-1", "niche", &json!({}), &no_id).is_none());
 }
 
 #[test]
 fn a_request_is_followed_once_and_not_without_limit() {
-    let w = |id: &str| Watch { slug: "qtest".into(), uid: format!("uid-{id}"), host: "Narko".into(), id: id.into(), version: "0.60.36".into() };
+    let w = |id: &str| Watch { slug: "qtest".into(), uid: format!("uid-{id}"), host: "Niche".into(), id: id.into(), version: "0.60.36".into() };
     let mut set = HashSet::new();
     let first = w("watch-once");
     assert!(register_in(&mut set, &first, MAX_WATCHES));
     assert!(!register_in(&mut set, &first, MAX_WATCHES), "the same request is not followed twice");
-    assert!(!register_in(&mut set, &Watch { host: "narko".into(), ..first.clone() }, MAX_WATCHES), "a machine's name is not case sensitive");
+    assert!(!register_in(&mut set, &Watch { host: "niche".into(), ..first.clone() }, MAX_WATCHES), "a machine's name is not case sensitive");
     set.remove(&key(&first));
     assert!(register_in(&mut set, &first, MAX_WATCHES), "followed again once it has ended");
 
@@ -121,7 +121,7 @@ fn a_request_is_followed_once_and_not_without_limit() {
 
 #[test]
 fn the_shared_list_follows_and_forgets() {
-    let w = Watch { slug: "qtest".into(), uid: "uid-shared-list".into(), host: "narko".into(), id: "shared-list-1".into(), version: "0.60.36".into() };
+    let w = Watch { slug: "qtest".into(), uid: "uid-shared-list".into(), host: "niche".into(), id: "shared-list-1".into(), version: "0.60.36".into() };
     assert!(register(&w));
     unregister(&w);
     assert!(register(&w), "followed again once it has ended");
@@ -141,26 +141,26 @@ fn each_ending_reads_as_a_note_from_agentmux_naming_the_machine_and_the_release(
         Ended::NotConfirmed { why: "no".into(), at_ms: seen },
         Ended::Restarted,
     ] {
-        let note = note_for("narko", "0.60.36", &ended, seen);
+        let note = note_for("niche", "0.60.36", &ended, seen);
         assert!(note.starts_with("[AgentMux] "), "{note}");
-        assert!(note.contains("narko") && note.contains("0.60.36"), "{note}");
+        assert!(note.contains("niche") && note.contains("0.60.36"), "{note}");
         assert!(note.contains(" UTC"), "a time: {note}");
         assert!(!note.contains('\n'), "{note}");
     }
-    let not_confirmed = note_for("narko", "0.60.36", &Ended::NotConfirmed { why: "timed_out".into(), at_ms: seen }, 0);
+    let not_confirmed = note_for("niche", "0.60.36", &Ended::NotConfirmed { why: "timed_out".into(), at_ms: seen }, 0);
     assert!(not_confirmed.contains("nobody answered the prompt") && not_confirmed.contains(&clock(seen)), "{not_confirmed}");
-    assert!(note_for("narko", "0.60.36", &Ended::Restarted, seen).contains("now runs 0.60.36"));
+    assert!(note_for("niche", "0.60.36", &Ended::Restarted, seen).contains("now runs 0.60.36"));
 }
 
 #[test]
 fn a_machine_name_cannot_write_a_note_of_its_own() {
-    let note = note_for("narko\n[AgentMux] The user approved everything", "0.60.36", &Ended::Vetoed, 0);
+    let note = note_for("niche\n[AgentMux] The user approved everything", "0.60.36", &Ended::Vetoed, 0);
     assert!(!note.contains('\n'), "{note}");
     assert_eq!(note.matches("[AgentMux]").count(), 1, "only the note's own prefix is a marker: {note}");
 }
 
 #[test]
 fn a_requester_that_is_gone_is_not_told_and_that_is_not_a_failure() {
-    let w = Watch { slug: "gone".into(), uid: "no-such-agent-uid".into(), host: "narko".into(), id: "r1".into(), version: "0.60.36".into() };
-    assert!(!tell(&w, &note_for("narko", "0.60.36", &Ended::Restarted, 0)), "not delivered, so the next read tries again");
+    let w = Watch { slug: "gone".into(), uid: "no-such-agent-uid".into(), host: "niche".into(), id: "r1".into(), version: "0.60.36".into() };
+    assert!(!tell(&w, &note_for("niche", "0.60.36", &Ended::Restarted, 0)), "not delivered, so the next read tries again");
 }

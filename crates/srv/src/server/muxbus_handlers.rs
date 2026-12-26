@@ -89,6 +89,10 @@ pub struct MuxBusStatusResp {
     /// longer publishes (SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md §3.3).
     /// The UI shows "Sign in again" with `email`.
     pub needs_reauth: bool,
+    /// When this sign-in ends and only a new one carries on (unix seconds). Absent when not signed in, or its token does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub sign_in_ends_at: Option<i64>,
     /// Whether cloud messages are reaching this channel's agents
     /// (`muxbus::delivery_status`); live changes arrive as the
     /// `muxbus:status` event. Always present from this srv.
@@ -139,6 +143,7 @@ fn not_connected(login_state: &str, login_error: Option<String>) -> MuxBusStatus
         expires_at: 0,
         valid: false,
         needs_reauth: false,
+        sign_in_ends_at: None,
         delivery: Some(crate::muxbus::delivery_status::status()),
         login_state: login_state.to_string(),
         login_error,
@@ -401,8 +406,12 @@ async fn finish_login(
     let email = result.credentials.user_email.clone();
     let save_store = mstore.clone();
     let save = begin_sign_in_save();
+    // A sign-out from here on wins over this save, however late the keychain takes it.
+    let mark = save_store.muxbus_sign_out_mark();
     let mut task = tokio::task::spawn_blocking(move || {
-        let saved = save_store.muxbus_save(&result.credentials);
+        let saved = save_store.muxbus_save_unless_signed_out(&result.credentials, mark).and_then(|kept| {
+            kept.then_some(()).ok_or_else(|| crate::backend::storage::error::StoreError::Other("you signed out while the sign-in was being stored".to_string()))
+        });
         // The sign-in is cloud state: this channel belongs to the gateway it was made on.
         if saved.is_ok() {
             crate::muxbus::gateway::bind_if_unbound();
@@ -631,6 +640,7 @@ async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result
         Ok(Some(creds)) => {
             let valid = creds.is_valid();
             let needs_reauth = crate::muxbus::stale_sign_in(&creds, http).await.is_some();
+            let sign_in_ends_at = crate::muxbus::sign_in_ends::sign_in_ends_at(&creds);
             let resp = MuxBusStatusResp {
                 connected: !creds.access_token.is_empty(),
                 email: creds.user_email,
@@ -638,6 +648,7 @@ async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result
                 expires_at: creds.expires_at,
                 valid,
                 needs_reauth,
+                sign_in_ends_at,
                 delivery: Some(crate::muxbus::delivery_status::status()),
                 login_state: String::new(),
                 login_error: None,

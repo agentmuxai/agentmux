@@ -116,6 +116,7 @@ pub(crate) mod agent_runtime;
 pub(crate) mod registry_reconcile;
 pub(crate) mod start_rate;
 pub(crate) mod jekt_cold;
+mod jekt_digest;
 mod limit_probe;
 /// A person's words to an agent out of quota: kept, checked, sent when it can work (task #2648).
 mod person_hold;

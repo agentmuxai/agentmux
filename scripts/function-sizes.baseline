@@ -132,7 +132,7 @@
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 218 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
-138 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
+136 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
@@ -144,7 +144,6 @@
 147 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::run_pty_output_flusher
 204 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
 210 crates/srv-core/src/backend/bundle_export.rs::export_bundle
-130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
 104 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
 119 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
@@ -191,7 +190,7 @@
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
 146 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_mcp_servers
 198 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_skills
-277 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
+260 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
 175 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
@@ -264,7 +263,7 @@
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
-182 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
+173 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
 147 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
 208 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
 167 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin

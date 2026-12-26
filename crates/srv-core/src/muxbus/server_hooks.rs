@@ -8,7 +8,7 @@
 //! `server/` because they read the server's state and handlers. This module is the seam: muxbus
 //! names the [`ServerHooks`] it needs, and the server registers them once at startup
 //! ([`install`]), the way `server::jekt_cold::install` hands the cold hold its state. It is also
-//! the one place `muxbus` stops naming `server`, which the srv core split needs (Area54 #1350).
+//! the one place `muxbus` stops naming `server`, which the srv core split needs (Atrium #1350).
 
 use std::future::Future;
 use std::pin::Pin;

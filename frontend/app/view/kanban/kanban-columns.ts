@@ -121,6 +121,23 @@ export function needsReason(t: KanbanTask, now: number = Date.now()): string | n
     }
 }
 
+/** Whether a card's pull request link names a repository other than the task's. A card that names no repository
+ *  takes any pull request as its own. */
+function linksOtherRepo(card: KanbanTask["card"]): boolean {
+    const m = /github\.com\/([^/]+\/[^/?#]+)\/pulls?\/|^\s*([^/\s]+\/[^/#\s]+)#/.exec(card.pr_url);
+    const linked = (m?.[1] ?? m?.[2])?.toLowerCase();
+    return !!linked && card.repo.includes("/") && linked !== card.repo.toLowerCase();
+}
+
+/** Where a task's work in hand is: Merged once the pull request its link names merged, Review while it waits, else
+ *  research or progress. A merged pull request of another repository is something the work needed, so it counts as
+ *  neither. srv's `pr_stage` does the same. */
+function workingColumn(t: KanbanTask): ColumnId {
+    const inProgress: ColumnId = isResearchKind(t.kind) ? "research" : "progress";
+    if (t.card.pr?.merged_at) return linksOtherRepo(t.card) ? inProgress : "merged";
+    return t.card.pr_url ? "review" : inProgress;
+}
+
 /** The column a task belongs in: its stored state, its kind and what it starts after, its PR, and its
  *  holder's live state. Review is the PR's review (muxreview), not the operator's: a held task with a PR
  *  link sits there until the PR merges. A cancelled task sits under Merged, folded away. */
@@ -139,10 +156,7 @@ export function columnOf(t: KanbanTask): ColumnId {
         case "failed":
             return "needs";
         case "claimed":
-            if (needsReason(t)) return "needs";
-            if (t.card.pr?.merged_at) return "merged";
-            if (t.card.pr_url) return "review";
-            return isResearchKind(t.kind) ? "research" : "progress";
+            return needsReason(t) ? "needs" : workingColumn(t);
         default:
             return "backlog";
     }

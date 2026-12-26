@@ -8,6 +8,8 @@
 //! - `policy`: the rules, pure: when a turn is judged, the limits, and what a
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
+//! - `initiative`: an agent's lasting aims: what one is, who may change it, when a look or a reminder is due.
+//! - `initiative_judge`: what the judge is asked about them.
 //! - `runner`: who runs the judge, and on whose sign-in.
 //! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
@@ -19,6 +21,8 @@
 
 pub mod caps;
 pub mod control;
+pub mod initiative;
+pub mod initiative_judge;
 pub mod judge;
 pub mod judge_rules;
 mod lead_note;
@@ -48,6 +52,8 @@ pub const META_MODE: &str = "supervisor:mode";
 /// Block meta: the run state and recent decisions (`SupervisorState`), written
 /// by srv only, read by Swarm.
 pub const META_STATE: &str = "supervisor:state";
+/// Block meta: a summary of the agent's initiatives (how many, whether one has slipped), written by srv, read by Swarm.
+pub const META_INITIATIVES: &str = "supervisor:aims";
 
 /// How far the Supervisor keeps an agent going (spec §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

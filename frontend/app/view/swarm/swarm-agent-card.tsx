@@ -13,6 +13,7 @@ import { HeldTaskChip } from "@/app/view/kanban/kanban-held";
 import { formatCompactNumber } from "@/util/format-count";
 import { awaitsBrowserAnswer, formatLineAge, isAwaitingUser, isMutedLine, lineAt, swarmLineTooltip, type SwarmLine } from "@/app/store/swarm-line";
 import type { AgentUnavailable } from "@/app/store/agent-unavailable";
+import { DESIRED_META_KEY } from "@/app/view/agent/unavailable/agent-unavailable";
 import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import type { AgentDisplayStatus } from "./swarm-display-status";
 import { Highlight } from "./swarm-filter-bar";
@@ -67,6 +68,8 @@ type AgentCardHeadProps = {
     modelFacts?: Accessor<ModelFacts | null>;
     /** The fleet-selection checkbox, drawn for a block that has an id. */
     selectBox: JSX.Element;
+    /** Opens the agent's initiatives under the card's lines. */
+    onInitiatives?: () => void;
 };
 
 /** Who an agent is, and the chips for what it is: its seat and the model it runs, flowing on the row's own line
@@ -108,6 +111,7 @@ function AgentCardState(props: {
                     status={props.displayStatus}
                     awaitingUser={isAwaitingUser(props.meta, props.agentStatus)}
                     browserRequest={awaitsBrowserAnswer(props.meta, props.agentStatus)}
+                    stopped={props.meta?.[DESIRED_META_KEY] === "stopped"}
                     blockId={props.blockId}
                     rows={props.longRunningRows}
                 />
@@ -213,6 +217,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                         meta={blockMeta()}
                         live={node().agentStatus === "running"}
                         onSet={(mode) => setSupervisorMode(blockId(), mode)}
+                        onInitiatives={props.onInitiatives}
                     />
                 )}
             </Show>

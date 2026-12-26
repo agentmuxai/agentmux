@@ -205,7 +205,7 @@ pub(super) async fn prepare_attachments(
     // stream-json path also gets images and short PDFs inline. A container
     // agent can't reach a host path, so its copies are rehomed into the
     // pane's working folder (the host side of its workspace bind mount,
-    // narko #198 piece 2) and the list points there instead.
+    // niche #198 piece 2) and the list points there instead.
     let mut inline_images: Vec<serde_json::Value> = Vec::new();
     let mut image_paths: Vec<String> = Vec::new();
     let message = if attachments.is_empty() {
@@ -306,7 +306,7 @@ pub(crate) fn attachment_destination(block: &Block) -> Result<Option<String>, &'
 const CONTAINER_ATTACHMENTS_SUBDIR: &str = ".agentmux-attachments";
 
 /// Copy each resolved attachment's send-copy from its host path into `host_cwd` (the pane's working
-/// folder) and point it at the container-side path instead (narko #198 piece 2): a container agent can
+/// folder) and point it at the container-side path instead (niche #198 piece 2): a container agent can
 /// open a file under its workspace mount, never a bare host path. The copy keeps the exact trailing path
 /// [`id_bearing_suffix`] finds — `<sha256>.…` for an image/derived file, `named/<sha256>/<realname>` for
 /// any other kind — the same two shapes the composer's reload parser (`ID_RE`, `attached-images.ts`) and

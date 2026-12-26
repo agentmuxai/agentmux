@@ -63,6 +63,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
     };
     let now = now_ms();
     let fresh_drone = existing.is_none();
+    let default_timeout = super::job_caps::no_cost_timeout(state, &cmd.graph);
     let (actor_slug, actor_uid) = saving_agent(state, saved_by);
     let mut used_by_other: HashSet<String> = HashSet::new();
     if let Ok(drones) = state.id_store.drone_list() {
@@ -99,26 +100,8 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
                 t.paused_reason = "copied (paused)".to_string();
             }
         }
-        if t.created_by.trim().starts_with("person:") {
-            t.created_by = "operator".to_string();
-        }
-        // Authorship is filled in for a trigger that is new here. A stored one keeps what it has: empty is how a person's
-        // trigger is recorded, and saving it does not make the saver its owner.
-        if !previous.contains_key(t.id.as_str()) {
-            if t.created_by.trim().is_empty() {
-                t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
-            }
-            if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
-                t.created_by_uid = actor_uid.clone();
-            }
-            if t.owner.trim().is_empty() && !actor_uid.is_empty() {
-                t.owner = actor_uid.clone();
-            }
-        }
-        if t.last_written_by.trim().starts_with("person:") || t.last_written_by.trim().is_empty() {
-            t.last_written_by = saved_by.to_string();
-        }
-        let was = previous.get(t.id.as_str());
+        let was = previous.get(t.id.as_str()).copied();
+        fill_authorship(t, was.is_none(), saved_by, (&actor_slug, &actor_uid));
         if t.tz.trim().is_empty() {
             // A trigger that was already there keeps the zone it ran in; a new one that names none runs in the person's.
             t.tz = match was.map(|w| w.tz.trim()) {
@@ -128,7 +111,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
             }
             .to_string();
         }
-        let same_definition = was.is_some_and(|w| w.revision_value() == t.revision_value());
+        let same_definition = fill_timeout(t, was, default_timeout);
         let fresh = was.is_none() || !same_definition;
         // Operational state is not the definition, and a save does not move it in two cases: a trigger sent back as it
         // was, and one that is off and sent as on, however it was edited. Switching a trigger on has its own action,
@@ -146,6 +129,44 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
     }
     cmd.triggers = Some(triggers);
     Ok(())
+}
+
+/// Who made and last wrote `t`. Authorship is filled in for a trigger that is new here. A stored one keeps what it has:
+/// empty is how a person's trigger is recorded, and saving it does not make the saver its owner.
+fn fill_authorship(t: &mut DroneTrigger, new_here: bool, saved_by: &str, (actor_slug, actor_uid): (&str, &str)) {
+    if t.created_by.trim().starts_with("person:") {
+        t.created_by = "operator".to_string();
+    }
+    if new_here {
+        if t.created_by.trim().is_empty() {
+            t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.to_string() };
+        }
+        if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
+            t.created_by_uid = actor_uid.to_string();
+        }
+        if t.owner.trim().is_empty() && !actor_uid.is_empty() {
+            t.owner = actor_uid.to_string();
+        }
+    }
+    if t.last_written_by.trim().starts_with("person:") || t.last_written_by.trim().is_empty() {
+        t.last_written_by = saved_by.to_string();
+    }
+}
+
+/// Gives `t` the drone's default timeout when it names none (`job_caps::no_cost_timeout`), and says whether its
+/// definition is the one `was` stored. The stored one is compared with the default too, so filling it in is not a change.
+fn fill_timeout(t: &mut DroneTrigger, was: Option<&DroneTrigger>, default_minutes: Option<u32>) -> bool {
+    let fill = |t: &mut DroneTrigger| {
+        if let Some(minutes) = default_minutes {
+            t.policy.timeout_minutes.get_or_insert(minutes);
+        }
+    };
+    fill(t);
+    was.is_some_and(|w| {
+        let mut w = w.clone();
+        fill(&mut w);
+        w.revision_value() == t.revision_value()
+    })
 }
 
 /// The one-step drone of a job that did not run a drone: its first action that is message, task or spawn. The job's row

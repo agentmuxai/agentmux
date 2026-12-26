@@ -118,7 +118,7 @@ mod tests {
     }
 
     fn install(id: &str) -> PinInstall {
-        PinInstall { instance_id: id.into(), host_hint: "narko".into() }
+        PinInstall { instance_id: id.into(), host_hint: "niche".into() }
     }
 
     #[test]

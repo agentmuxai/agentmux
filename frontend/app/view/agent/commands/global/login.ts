@@ -27,6 +27,7 @@ import { accountToReconnect } from "../../flows/shared-account-relogin";
 import { newLoginId } from "../../flows/login-owner";
 import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
+import { turnFailure } from "../../failure/refused-message";
 
 /**
  * Shared by both success branches below (tier-1 "opened" and tier-3
@@ -214,7 +215,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     //
     // Defaults false with no pending failure — /login is then a pure
     // credential operation with no turn owed a retry.
-    ctx.beginRecoveryFlow(paneSnapshot(ctx.blockId)?.failure?.turnAttempted ?? false);
+    ctx.beginRecoveryFlow(turnFailure(paneSnapshot(ctx.blockId)?.failure)?.turnAttempted ?? false);
     try {
         const authEnv = loginAuthEnv(ctx);
         // The same login-and-confirm core as the pane's own "Login Again" (flows/login-and-confirm.ts):

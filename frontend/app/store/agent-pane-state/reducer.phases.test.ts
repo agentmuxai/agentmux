@@ -974,7 +974,7 @@ describe("agent-pane-state reducer", () => {
     // to live here was dead code — the reducer emitted
     // `schedule-stream-watchdog` but no dispatcher ever consumed it, so
     // `StreamStalled` never fired in production. It was removed; see
-    // docs/analysis/ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md.
+    // ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.
     // ─────────────────────────────────────────────────────────────────
     describe("Stream resume after reconnect (re-enter Streaming)", () => {
 

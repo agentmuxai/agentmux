@@ -219,6 +219,14 @@ export function opProgressParts(op: OpView): { head: string; tail: string } {
 
 /** What the status line says when an op ends. */
 export function opFinishedText(op: OpView): { text: string; tone: "info" | "error" } {
+    const said = endingText(op);
+    // However it ended: what was written anew over SSH has no extended attributes (tags, comments, streams).
+    if (!op.wrote_anew) return said;
+    const gap = /[.!?]$/.test(said.text) ? " " : ". ";
+    return { ...said, text: `${said.text}${gap}${t("filesModel.attributesNotKept")}` };
+}
+
+function endingText(op: OpView): { text: string; tone: "info" | "error" } {
     const move = op.kind === "move";
     const name = op.label;
     if (op.unseen) return { text: move ? t("files.op.moveUnseen", { name }) : t("files.op.copyUnseen", { name }), tone: "info" };

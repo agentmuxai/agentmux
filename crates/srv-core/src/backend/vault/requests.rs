@@ -14,12 +14,22 @@
 //! request already open, or gets the entry the person already saved, rather than
 //! opening a second form. A dismissed form isn't kept: asking again after it
 //! opens a new one.
+//!
+//! A verified agent's own request stays until the person answers it, for [`KEPT_FOR_MS`] at most: it is on disk
+//! (`storage::vault_requests`), so a restart or an upgrade doesn't lose it. An answer no call of the agent was waiting for any
+//! more is kept until the agent has been told (`request_notes`). Every other request lives in memory, for an hour.
+//!
+//! Such a request is its agent's by the agent's permanent id, not only by its name: a new agent that takes a deleted one's name
+//! neither joins its request nor hears its answer. It goes when its agent is deleted ([`Requests::agent_gone`]).
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
 use tokio::sync::oneshot;
+
+use crate::backend::storage::store::Store;
+use crate::backend::storage::vault_requests::{VaultRequestRow, OPEN};
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -95,7 +105,8 @@ pub enum Answer {
 #[derive(Debug)]
 pub enum Asked {
     /// A new request (`new`), or the one already open from this agent for the same entry.
-    Waiting { request_id: String, new: bool, answer: oneshot::Receiver<Answer> },
+    /// `stays`: it waits for the person also after this call and a restart, and the agent is told how it ended.
+    Waiting { request_id: String, new: bool, stays: bool, answer: oneshot::Receiver<Answer> },
     Answered { request_id: String, answer: Answer },
 }
 
@@ -106,13 +117,73 @@ struct Pending {
     /// A request Move in opened for the person (an "add to Vault" item): shown like an agent's request, but it
     /// has no asking agent and no waiter, and it is not pruned on the agent request's hour.
     external: bool,
+    /// The asking agent's permanent id, when it is known.
+    uid: Option<String>,
+    /// Whether it is on disk.
+    kept: bool,
     waiters: Vec<oneshot::Sender<Answer>>,
+}
+
+impl Pending {
+    fn is_over(&self, now: u64) -> bool {
+        let most = if self.kept { KEPT_FOR_MS } else { MAX_AGE_MS };
+        !self.external && now.saturating_sub(self.req.requested_ms) >= most
+    }
+
+    /// Whether `req`, asked by the verified agent `uid`, is a retry of this one.
+    fn is_joined_by(&self, req: &VaultRequest, uid: Option<&str>) -> bool {
+        self.joinable && self.uid.as_deref() == uid && same(&self.req, req)
+    }
+}
+
+/// How a request ended that its agent hasn't heard about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    Answered(Answer),
+    /// Nobody answered it for [`KEPT_FOR_MS`].
+    Expired,
+}
+
+impl Ended {
+    /// The words a row keeps it by: the state, and the entry's id.
+    fn words(&self) -> (&'static str, &str) {
+        match self {
+            Ended::Answered(Answer::Created(id)) => ("created", id),
+            Ended::Answered(Answer::Declined) => ("dismissed", ""),
+            Ended::Expired => ("expired", ""),
+        }
+    }
+
+    fn of(row: &VaultRequestRow) -> Self {
+        match row.state.as_str() {
+            "created" => Ended::Answered(Answer::Created(row.entry_id.clone())),
+            "dismissed" => Ended::Answered(Answer::Declined),
+            _ => Ended::Expired,
+        }
+    }
+}
+
+/// An ended request its agent has to be told of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untold {
+    pub uid: String,
+    pub req: VaultRequest,
+    pub ended: Ended,
 }
 
 struct Answered {
     req: VaultRequest,
+    /// As [`Pending::uid`].
+    uid: Option<String>,
     answer: Answer,
     at_ms: u64,
+}
+
+impl Answered {
+    /// Whether it answers `req`, asked by the verified agent `uid`.
+    fn is_for(&self, req: &VaultRequest, uid: Option<&str>) -> bool {
+        self.uid.as_deref() == uid && same(&self.req, req)
+    }
 }
 
 /// Both lists under one lock, so a retry never falls between a request leaving
@@ -121,11 +192,23 @@ struct Answered {
 struct Lists {
     pending: Vec<Pending>,
     answered: Vec<Answered>,
+    untold: Vec<Untold>,
+}
+
+/// Where the requests that stay are kept, and who is told that an agent has something to hear.
+struct Disk {
+    store: Arc<Store>,
+    channel: String,
+    owed: fn(&str),
 }
 
 #[derive(Default)]
 pub struct Requests {
     lists: Mutex<Lists>,
+    disk: OnceLock<Disk>,
+    /// Held while one that stays is looked for and filed, so the same ask twice at once files one. The disk is written
+    /// under this lock and never under `lists`, which every window's list needs.
+    filing: Mutex<()>,
 }
 
 pub fn requests() -> &'static Requests {
@@ -138,11 +221,17 @@ const MAX_PENDING: usize = 16;
 /// At most this many Move in requests shown beside them.
 const MAX_EXTERNAL: usize = 64;
 const MAX_AGE_MS: u64 = 60 * 60 * 1000;
+/// How long a request that is on disk waits for the person.
+pub const KEPT_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// At most this many of those wait at once, for one agent and in all: one more is refused, and none is dropped for it.
+const MAX_KEPT_PER_AGENT: usize = 8;
+const MAX_KEPT: usize = 64;
 /// Most answers kept for a retry to find.
 const MAX_ANSWERED: usize = 64;
 
 /// Whether two asks are for one entry: one agent, one kind, label and Vault, and the same plain details (a login for
-/// another user name or site is another entry), letter case aside.
+/// another user name or site is another entry), letter case aside. A name is not one agent for ever: whoever asks this
+/// compares the agents' permanent ids too.
 fn same(a: &VaultRequest, b: &VaultRequest) -> bool {
     let details = |r: &VaultRequest| r.fields.iter().flatten().map(|(k, v)| (k.clone(), v.to_lowercase())).collect::<Vec<_>>();
     a.agent == b.agent && a.kind == b.kind && a.vault == b.vault && a.label.trim().to_lowercase() == b.label.trim().to_lowercase() && details(a) == details(b)
@@ -152,30 +241,232 @@ fn now() -> u64 {
     agentmux_common::time::now_ms_u64()
 }
 
+/// `req`, as `uid`'s open request in `channel` is kept.
+fn row_of(req: &VaultRequest, uid: &str, channel: &str) -> VaultRequestRow {
+    VaultRequestRow {
+        id: req.id.clone(),
+        channel: channel.to_string(),
+        uid: uid.to_string(),
+        agent: req.agent.clone(),
+        kind: req.kind.clone(),
+        label: req.label.clone(),
+        why: req.why.clone(),
+        requested_ms: req.requested_ms as i64,
+        vault_id: req.vault.clone(),
+        fields: serde_json::to_string(&req.fields.clone().unwrap_or_default()).unwrap_or_default(),
+        state: OPEN.to_string(),
+        entry_id: String::new(),
+        ended_ms: 0,
+    }
+}
+
+/// The request a row keeps. Its agent's pane isn't kept: a restart gives the agent a new one ([`Requests::moved`]).
+fn request_of(row: &VaultRequestRow) -> VaultRequest {
+    let fields: BTreeMap<String, String> = serde_json::from_str(&row.fields).unwrap_or_default();
+    VaultRequest {
+        id: row.id.clone(),
+        agent: row.agent.clone(),
+        kind: row.kind.clone(),
+        label: row.label.clone(),
+        why: row.why.clone(),
+        requested_ms: row.requested_ms.max(0) as u64,
+        block_id: String::new(),
+        pane: String::new(),
+        vault: row.vault_id.clone(),
+        fields: (!fields.is_empty()).then_some(fields),
+    }
+}
+
 impl Requests {
+    fn lists(&self) -> MutexGuard<'_, Lists> {
+        self.lists.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Writes to the disk, if there is one. What can't be written is logged: the request goes on in memory.
+    fn on_disk<T>(&self, what: &str, write: impl FnOnce(&Disk) -> Result<T, crate::backend::storage::error::StoreError>) -> Option<T> {
+        write(self.disk.get()?).map_err(|e| tracing::warn!(error = %e, "vault requests: {what} could not be written")).ok()
+    }
+
+    /// At start, before any agent asks: keep requests in `store` from now on, and take up the ones `channel` left there.
+    /// One whose agent is gone goes. `owed` is called with an agent's id whenever it has something to hear.
+    pub fn keep_in(&self, store: Arc<Store>, channel: String, agent_exists: impl Fn(&str) -> bool, owed: fn(&str)) {
+        let left = store.vault_requests(&channel);
+        if self.disk.set(Disk { store, channel, owed }).is_err() {
+            return;
+        }
+        let rows = left.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "vault requests: the ones left open could not be read");
+            Vec::new()
+        });
+        for row in rows {
+            if !agent_exists(&row.uid) {
+                self.on_disk("that an agent is gone", |d| d.store.vault_request_remove(&row.id));
+                continue;
+            }
+            let req = request_of(&row);
+            if row.state == OPEN {
+                self.lists().pending.push(Pending { req, joinable: true, external: false, uid: Some(row.uid), kept: true, waiters: Vec::new() });
+            } else {
+                let ended = Ended::of(&row);
+                self.lists().untold.push(Untold { uid: row.uid, req, ended });
+            }
+        }
+        self.close_old();
+    }
+
+    /// Asks the person for `req`, for the verified agent `uid`: the request stays until it is answered. Refused, in words for
+    /// the agent, when it has too many open.
+    pub fn ask_kept(&self, req: VaultRequest, uid: &str) -> Result<Asked, String> {
+        if self.disk.get().is_none() {
+            return Ok(self.ask_as(req, true, Some(uid), false));
+        }
+        let _filing = self.filing.lock().unwrap_or_else(|p| p.into_inner());
+        self.close_old();
+        let heard = {
+            let mut lists = self.lists();
+            let at = lists.untold.iter().position(|u| u.uid == uid && same(&u.req, &req));
+            at.map(|i| lists.untold.remove(i))
+        };
+        if let Some(u) = heard {
+            self.on_disk("that its agent heard the answer", |d| d.store.vault_request_remove(&u.req.id));
+            // It learns here what the note would have told it.
+            if let Ended::Answered(answer) = u.ended {
+                return Ok(Asked::Answered { request_id: u.req.id, answer });
+            }
+        }
+        {
+            let lists = self.lists();
+            let open = |p: &&Pending| p.kept;
+            let new = !lists.pending.iter().any(|p| p.is_joined_by(&req, Some(uid)));
+            let mine = lists.pending.iter().filter(open).filter(|p| p.uid.as_deref() == Some(uid)).count();
+            if new && mine >= MAX_KEPT_PER_AGENT {
+                return Err(format!("{mine} of your requests already wait for the person, which is the most: wait for an answer, or ask them which they still want to fill in"));
+            }
+            if new && lists.pending.iter().filter(open).count() >= MAX_KEPT {
+                return Err(format!("{MAX_KEPT} requests of agents already wait for the person, which is the most: tell them, and ask again when some are answered"));
+            }
+        }
+        // On disk first: a request the person can see is never one a restart loses.
+        let kept = !self.is_known(&req, uid) && self.on_disk("a new one", |d| d.store.vault_request_add(&row_of(&req, uid, &d.channel))).is_some();
+        Ok(self.ask_as(req, true, Some(uid), kept))
+    }
+
+    /// Whether the agent `uid`'s ask for `req`'s entry was answered within the hour, or is open.
+    fn is_known(&self, req: &VaultRequest, uid: &str) -> bool {
+        let lists = self.lists();
+        let now = now();
+        lists.answered.iter().any(|a| now.saturating_sub(a.at_ms) < MAX_AGE_MS && a.is_for(req, Some(uid)))
+            || lists.pending.iter().any(|p| !p.is_over(now) && p.is_joined_by(req, Some(uid)))
+    }
+
+    /// Ends the requests on disk that nobody answered for [`KEPT_FOR_MS`]; their agents are told.
+    pub fn close_old(&self) {
+        let now = now();
+        let over: Vec<Untold> = {
+            let mut lists = self.lists();
+            let (over, open): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut lists.pending).into_iter().partition(|p| p.kept && p.is_over(now));
+            lists.pending = open;
+            let over: Vec<Untold> = over.into_iter().filter_map(|p| Some(Untold { uid: p.uid?, req: p.req, ended: Ended::Expired })).collect();
+            lists.untold.extend(over.iter().cloned());
+            over
+        };
+        over.iter().for_each(|u| self.now_owed(u));
+    }
+
+    /// `u` is written down as ended, and whoever tells agents hears of it.
+    fn now_owed(&self, u: &Untold) {
+        let (state, entry) = u.ended.words();
+        self.on_disk("how one ended", |d| d.store.vault_request_end(&u.req.id, state, entry, now() as i64));
+        if let Some(d) = self.disk.get() {
+            (d.owed)(&u.uid);
+        }
+    }
+
+    /// Whether the agent of some pane may have a request here, or something to hear. Cheap: every agent that starts asks.
+    pub fn any_kept(&self) -> bool {
+        let lists = self.lists();
+        !lists.untold.is_empty() || lists.pending.iter().any(|p| p.kept)
+    }
+
+    /// The agent `uid` was deleted: nobody is asked for it any more, and nobody is left to hear an answer. Whether the person
+    /// was being asked for it.
+    pub fn agent_gone(&self, uid: &str) -> bool {
+        // None of its asks is between the disk and the list meanwhile.
+        let _filing = self.filing.lock().unwrap_or_else(|p| p.into_inner());
+        let (open, untold) = {
+            let mut lists = self.lists();
+            lists.answered.retain(|a| a.uid.as_deref() != Some(uid));
+            let (open, others): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut lists.pending).into_iter().partition(|p| p.uid.as_deref() == Some(uid));
+            lists.pending = others;
+            let (untold, others): (Vec<Untold>, Vec<Untold>) = std::mem::take(&mut lists.untold).into_iter().partition(|u| u.uid == uid);
+            lists.untold = others;
+            (open, untold)
+        };
+        for id in open.iter().filter(|p| p.kept).map(|p| &p.req.id).chain(untold.iter().map(|u| &u.req.id)) {
+            self.on_disk("that an agent is gone", |d| d.store.vault_request_remove(id));
+        }
+        !open.is_empty()
+    }
+
+    /// The agent `uid` runs in the pane `pane` now: its open requests are answered there. Whether that changed any.
+    pub fn moved(&self, uid: &str, pane: &str) -> bool {
+        let mut changed = false;
+        for p in self.lists().pending.iter_mut().filter(|p| p.kept && p.uid.as_deref() == Some(uid) && p.req.pane != pane) {
+            p.req.pane = pane.to_string();
+            p.req.block_id = String::new();
+            changed = true;
+        }
+        changed
+    }
+
+    /// What the agent `uid` still has to hear.
+    pub fn untold(&self, uid: &str) -> Vec<Untold> {
+        self.lists().untold.iter().filter(|u| u.uid == uid).cloned().collect()
+    }
+
+    /// The agents that still have something to hear.
+    pub fn owed(&self) -> Vec<String> {
+        let mut uids: Vec<String> = self.lists().untold.iter().map(|u| u.uid.clone()).collect();
+        uids.sort();
+        uids.dedup();
+        uids
+    }
+
+    /// The agent of the request `id` was told how it ended.
+    pub fn told(&self, id: &str) {
+        self.lists().untold.retain(|u| u.req.id != id);
+        self.on_disk("that its agent was told", |d| d.store.vault_request_remove(id));
+    }
+
     /// Asks the person for `req`. `verified` says the agent's identity was proven:
     /// only then is an ask for the same entry taken as a retry, since
-    /// every unverified caller shares one name.
+    /// every unverified caller shares one name. The request lives in memory, for an hour.
     pub fn ask(&self, req: VaultRequest, verified: bool) -> Asked {
-        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
+        self.ask_as(req, verified, None, false)
+    }
+
+    fn ask_as(&self, req: VaultRequest, verified: bool, uid: Option<&str>, kept: bool) -> Asked {
+        let mut lists = self.lists();
         let now = now();
         lists.answered.retain(|a| now.saturating_sub(a.at_ms) < MAX_AGE_MS);
         if verified {
-            if let Some(a) = lists.answered.iter().rev().find(|a| same(&a.req, &req)) {
+            if let Some(a) = lists.answered.iter().rev().find(|a| a.is_for(&req, uid)) {
                 return Asked::Answered { request_id: a.req.id.clone(), answer: a.answer.clone() };
             }
         }
         let (tx, rx) = oneshot::channel();
         let pending = &mut lists.pending;
-        pending.retain(|p| p.external || now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
+        // One on disk ends only by `close_old`, which tells its agent.
+        pending.retain(|p| p.kept || !p.is_over(now));
         if verified {
-            if let Some(open) = pending.iter_mut().find(|p| p.joinable && same(&p.req, &req)) {
+            if let Some(open) = pending.iter_mut().find(|p| p.is_joined_by(&req, uid)) {
                 open.waiters.push(tx);
-                return Asked::Waiting { request_id: open.req.id.clone(), new: false, answer: rx };
+                return Asked::Waiting { request_id: open.req.id.clone(), new: false, stays: open.kept, answer: rx };
             }
         }
-        if pending.iter().filter(|p| !p.external).count() >= MAX_PENDING {
-            if let Some(index) = pending.iter().position(|p| !p.external) {
+        let in_memory = |p: &Pending| !p.external && !p.kept;
+        if !kept && pending.iter().filter(|p| in_memory(p)).count() >= MAX_PENDING {
+            if let Some(index) = pending.iter().position(in_memory) {
                 let oldest = pending.remove(index);
                 for w in oldest.waiters {
                     let _ = w.send(Answer::Declined);
@@ -183,14 +474,14 @@ impl Requests {
             }
         }
         let request_id = req.id.clone();
-        pending.push(Pending { req, joinable: verified, external: false, waiters: vec![tx] });
-        Asked::Waiting { request_id, new: true, answer: rx }
+        pending.push(Pending { req, joinable: verified, external: false, uid: uid.map(str::to_string), kept, waiters: vec![tx] });
+        Asked::Waiting { request_id, new: true, stays: kept, answer: rx }
     }
 
     /// Show a request that has no asking agent or waiter (a Move in "add to Vault" item). Registering the
     /// same id again is a no-op, so syncing from the plan is safe.
     pub fn register(&self, req: VaultRequest) {
-        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
+        let mut lists = self.lists();
         let pending = &mut lists.pending;
         if pending.iter().any(|p| p.req.id == req.id) {
             return;
@@ -198,7 +489,7 @@ impl Requests {
         if pending.iter().filter(|p| p.external).count() >= MAX_EXTERNAL {
             return;
         }
-        pending.push(Pending { req, joinable: false, external: true, waiters: Vec::new() });
+        pending.push(Pending { req, joinable: false, external: true, uid: None, kept: false, waiters: Vec::new() });
     }
 
     /// Take a request out of the list without it being answered as an entry (a deferral or an undo).
@@ -214,45 +505,68 @@ impl Requests {
 
     /// The person's answer; false if nothing waits under `id`. Every agent waiting
     /// on it hears it, and a retry within the hour finds the entry it made. A
-    /// dismissal isn't kept, so the agent can ask for the form again.
+    /// dismissal isn't kept, so the agent can ask for the form again. When no call
+    /// waits any more and the request was on disk, its agent is told.
     pub fn answer(&self, id: &str, answer: Answer) -> bool {
-        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(i) = lists.pending.iter().position(|p| p.req.id == id) else {
-            return false;
-        };
-        let open = lists.pending.remove(i);
-        for w in open.waiters {
-            let _ = w.send(answer.clone());
-        }
-        if open.joinable && matches!(answer, Answer::Created(_)) {
-            if lists.answered.len() >= MAX_ANSWERED {
-                lists.answered.remove(0);
+        let (kept, untold) = {
+            let mut lists = self.lists();
+            let Some(i) = lists.pending.iter().position(|p| p.req.id == id) else {
+                return false;
+            };
+            let open = lists.pending.remove(i);
+            let mut heard = false;
+            for w in open.waiters {
+                heard |= w.send(answer.clone()).is_ok();
             }
-            lists.answered.push(Answered { req: open.req, answer, at_ms: now() });
+            let untold = open.uid.clone().filter(|_| open.kept && !heard).map(|uid| Untold { uid, req: open.req.clone(), ended: Ended::Answered(answer.clone()) });
+            lists.untold.extend(untold.clone());
+            if open.joinable && matches!(answer, Answer::Created(_)) {
+                if lists.answered.len() >= MAX_ANSWERED {
+                    lists.answered.remove(0);
+                }
+                lists.answered.push(Answered { req: open.req, uid: open.uid, answer, at_ms: now() });
+            }
+            (open.kept, untold)
+        };
+        match untold {
+            Some(u) => self.now_owed(&u),
+            None if kept => {
+                self.on_disk("that one was answered", |d| d.store.vault_request_remove(id));
+            }
+            None => {}
         }
         true
     }
 
-    /// The entry `id` was deleted: a retry must not be told it exists.
+    /// The entry `id` was deleted: neither a retry nor a note may say it exists.
     pub fn forget_entry(&self, id: &str) {
-        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
-        lists.answered.retain(|a| a.answer != Answer::Created(id.to_string()));
+        let made = Answer::Created(id.to_string());
+        let gone: Vec<String> = {
+            let mut lists = self.lists();
+            lists.answered.retain(|a| a.answer != made);
+            lists.untold.iter().filter(|u| u.ended == Ended::Answered(made.clone())).map(|u| u.req.id.clone()).collect()
+        };
+        gone.iter().for_each(|request| self.told(request));
     }
 
     pub fn get(&self, id: &str) -> Option<VaultRequest> {
-        let lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
-        lists.pending.iter().find(|p| p.req.id == id).map(|p| p.req.clone())
+        self.lists().pending.iter().find(|p| p.req.id == id).map(|p| p.req.clone())
     }
 
-    /// The requests still open. One stays after its agent stops waiting (the
-    /// agent finds the entry with `list`, or by asking again), until it is an hour old.
+    /// The requests still open. One stays after its agent stops waiting: on disk until it is answered
+    /// ([`KEPT_FOR_MS`] at most), and in memory for an hour (the agent finds the entry with `list`, or by asking again).
+    /// It never writes to the disk: the lists are made on the way to every window.
     pub fn list(&self) -> Vec<VaultRequest> {
-        let mut lists = self.lists.lock().unwrap_or_else(|p| p.into_inner());
+        let mut lists = self.lists();
         let now = now();
-        lists.pending.retain(|p| p.external || now.saturating_sub(p.req.requested_ms) < MAX_AGE_MS);
-        lists.pending.iter().map(|p| p.req.clone()).collect()
+        lists.pending.retain(|p| p.kept || !p.is_over(now));
+        lists.pending.iter().filter(|p| !p.is_over(now)).map(|p| p.req.clone()).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "requests_kept_tests.rs"]
+mod kept_tests;
 
 #[cfg(test)]
 mod tests {
@@ -294,7 +608,7 @@ mod tests {
 
     fn waiting(a: Asked) -> (String, bool, oneshot::Receiver<Answer>) {
         match a {
-            Asked::Waiting { request_id, new, answer } => (request_id, new, answer),
+            Asked::Waiting { request_id, new, answer, .. } => (request_id, new, answer),
             other => panic!("expected a wait, got {other:?}"),
         }
     }

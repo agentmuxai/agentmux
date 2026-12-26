@@ -25,7 +25,7 @@ pub(super) fn prune_stale(queue: &mut Vec<LayoutActionData>, now_ms: i64) -> boo
 
 /// A queue as a layout edit stores it: without its stale actions, and none when nothing is left.
 /// A layout edit rewrites the row, so an old queue clears the next time its tab is touched.
-pub(super) fn without_stale(queue: Option<Vec<LayoutActionData>>) -> Option<Vec<LayoutActionData>> {
+pub(crate) fn without_stale(queue: Option<Vec<LayoutActionData>>) -> Option<Vec<LayoutActionData>> {
     queue
         .map(|mut queue| {
             prune_stale(&mut queue, agentmux_common::time::now_ms());

@@ -260,13 +260,37 @@ pub fn default_agent_working_dir(agent_name: &str) -> String {
     format!("~/.agentmux/agents/{}", agentmux_common::slug::path_slug(agent_name))
 }
 
-/// Agent content only srv writes: the fallback folder a rename stored for an agent that had none, written out from the
-/// name it had. Every launch under that name uses it. An import or a launch stores folders of the same shape that are
-/// the agent's own, so this is recorded and never read off a path.
+/// Agent content only srv writes: the fallback folder that a rename or an open stored for an agent that had none, written
+/// out from the name it had. Every launch under that name uses it. An import or a launch from the picker stores folders of
+/// the same shape that are the agent's own, so this is recorded and never read off a path.
 pub const FALLBACK_FOLDER_CONTENT: &str = "agent:fallback_folder";
 
 impl crate::backend::storage::store::Store {
-    /// Whether `folder` is the fallback folder a rename recorded for the agent, however it is spelled: written out under
+    /// Record `folder` as the fallback folder this agent was given: it stays one that every same-name launch shares. To be
+    /// called before the folder is stored on the agent.
+    pub fn record_fallback_folder(&self, agent_id: &str, folder: &str) -> Result<(), crate::backend::storage::error::StoreError> {
+        self.agent_content_set(&crate::backend::storage::store::AgentContent {
+            agent_id: agent_id.to_string(),
+            content_type: FALLBACK_FOLDER_CONTENT.to_string(),
+            content: folder.to_string(),
+            updated_at: agentmux_common::time::now_ms(),
+        })
+    }
+
+    /// A launch is about to run the agent in `work_dir` and save that on it. When the agent has no folder yet and this is the
+    /// default one of its name, it is recorded as that: another agent of the same name can run there too, and saved without
+    /// the record it would pass for the agent's own at the next launch. Not for a folder that was allocated for this launch.
+    pub fn note_default_folder(&self, agent_id: &str, work_dir: &str) -> Result<(), crate::backend::storage::error::StoreError> {
+        use crate::backend::base::expand_home_dir_safe;
+        let Some(agent) = self.agent_def_get(agent_id)?.filter(|a| a.working_directory.trim().is_empty()) else { return Ok(()) };
+        let default = default_agent_working_dir(&agent.name);
+        if expand_home_dir_safe(work_dir) != expand_home_dir_safe(&default) {
+            return Ok(());
+        }
+        self.record_fallback_folder(agent_id, &default)
+    }
+
+    /// Whether `folder` is the fallback folder recorded for the agent, however it is spelled: written out under
     /// `~`, or resolved on disk.
     pub fn is_recorded_fallback_folder(&self, agent_id: &str, folder: &str) -> bool {
         let Ok(Some(recorded)) = self.agent_content_get(agent_id, FALLBACK_FOLDER_CONTENT) else { return false };
@@ -1059,6 +1083,19 @@ mod bundle_provisioning_store_separation_tests {
         let mut agent = base_agent("a1", "Agent One", "claude", "");
         agent.memory_id = "no-such-bundle".to_string();
         assert_eq!(store.resolve_effective_provider_id(&agent), "claude");
+    }
+
+    #[test]
+    fn resolve_effective_provider_id_takes_nothing_from_a_deleted_bundle() {
+        let store = Store::open_in_memory().unwrap();
+        let mut agent = base_agent("a1", "Agent One", "", "");
+        bundle_with_provider(&store, "b1", "codex");
+        let shared = crate::backend::storage::store::Bundle { is_global: true, ..store.bundle_get("b1").unwrap().unwrap() };
+        store.bundle_upsert_with_version(&shared, "armory-ui", "", "human", "{}").unwrap();
+        agent.memory_id = "b1".to_string();
+        assert_eq!(store.resolve_effective_provider_id(&agent), "codex");
+        assert!(store.bundle_delete("b1").unwrap());
+        assert_eq!(store.resolve_effective_provider_id(&agent), "");
     }
 
     // The fallback reads the bundle through the store it's called on: a

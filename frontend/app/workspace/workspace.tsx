@@ -129,7 +129,7 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
                     // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
                     // here rather than when the tab was first displayed: started during the switch's own work, the
-                    // capture took longer than the settle wait it overlapped and every switch waited for it (bookee,
+                    // capture took longer than the settle wait it overlapped and every switch waited for it (bureau,
                     // task #49764), and the tab is settled now, so it is the fastest place to ask.
                     const painted = await refreshPaneFreezeFrames();
                     if (!stillCurrent()) return;
@@ -168,7 +168,7 @@ function WorkspaceElem(): JSX.Element {
     const tabId = atoms.activeTabId;
     const ws = atoms.workspace;
     // Keep inactive tabs laid out, the way pane tabs keep hidden members
-    // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1):
+    // (ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §6.1):
     // `opacity: 0` instead of `content-visibility: hidden`, so a
     // returning tab has no layout to catch up on. The default; set
     // `window:keepinactivetabslaidout` to `false` for the old behavior.
@@ -180,7 +180,7 @@ function WorkspaceElem(): JSX.Element {
     // Displayed tab id — mirrors `tabId()`, but its OWN update is wrapped in
     // `document.startViewTransition()` so the swap uses Chromium's real
     // cached-snapshot cross-fade (ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_
-    // 2026_09_15.md) instead of a hard cut. `tabId()` itself is untouched —
+    // 2026_09_15) instead of a hard cut. `tabId()` itself is untouched —
     // it stays the backend-authoritative signal `gateHides` and everything
     // else already depends on. Only the content-visibility/pointer-events
     // bindings below read this derived signal; it's a presentation-only
@@ -216,7 +216,7 @@ function WorkspaceElem(): JSX.Element {
     // A warm destination (already shown, kept laid out) is shown from the
     // switch intent, before the SetActiveTab round trip, so it swaps in the
     // same frame as the optimistic pill — as a pane tab does
-    // (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2).
+    // (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2).
     // Anything else waits for the committed `tabId()`, as before.
     const targetTabId = (): string =>
         resolveDisplayedTabId({
@@ -395,7 +395,7 @@ function WorkspaceElem(): JSX.Element {
     // Hidden tabs kept laid out skip layout while the window is being resized,
     // so each frame of a resize lays out only the displayed tab, then catch up
     // one per idle period once it settles instead of all in one long frame
-    // (window-resize.ts; ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md).
+    // (window-resize.ts; ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06).
     installWindowResizeTracking();
     const [relayoutPending, setRelayoutPending] = createSignal<ReadonlySet<string>>(new Set());
     let cancelRelayoutDrain: (() => void) | null = null;
@@ -515,7 +515,7 @@ function WorkspaceElem(): JSX.Element {
                                         // reactivating a tab meant the browser laying out and
                                         // painting it from zero, same as first insertion.
                                         display: "flex",
-                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md:
+                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15:
                                         // an inactive tab's whole content div is
                                         // content-visibility:hidden rather than display:none —
                                         // SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md measured

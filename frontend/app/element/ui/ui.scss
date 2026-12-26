@@ -602,6 +602,16 @@
         opacity: 1;
     }
 
+    // A date or time box's picker icon can be drawn black whatever `color-scheme` says, so it is lost on a dark theme.
+    // It is made light on a dark theme and dark on a light one.
+    &::-webkit-calendar-picker-indicator {
+        filter: brightness(0) invert(0.75);
+    }
+
+    [data-theme-polarity="light"] &::-webkit-calendar-picker-indicator {
+        filter: brightness(0) invert(0.25);
+    }
+
     &:hover:not(:disabled, :focus) {
         border-color: var(--accent-line);
     }

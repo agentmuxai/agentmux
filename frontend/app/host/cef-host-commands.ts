@@ -217,7 +217,7 @@ export const cefWindows: WindowHostApi = {
     setPosition: async (windowLabel, x, y) => {
         await invokeCommand("set_window_position", { x, y, label: windowLabel });
     },
-    getRect: (windowLabel) => invokeCommand<HostRect>("get_window_rect", { label: windowLabel }),
+    getRect: (windowLabel) => invokeCommand<HostRect & { border?: number }>("get_window_rect", { label: windowLabel }),
     setRect: async (windowLabel, rect) => {
         await invokeCommand("set_window_rect", { label: windowLabel, ...rect });
     },

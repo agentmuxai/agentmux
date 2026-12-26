@@ -76,7 +76,7 @@ pub fn load_config() -> config::Config {
 /// it (an isolated instance's version folder, task #3569). Without the same
 /// resolution, the launcher's `migrate --prepare` under a home override
 /// migrated the version's folder while srv's boot check read `<override>/db`,
-/// and srv never started (Korp@narko, after #5252).
+/// and srv never started (Korp@niche, after #5252).
 fn migrate_data_dir(requested: std::path::PathBuf) -> std::path::PathBuf {
     if !requested.as_os_str().is_empty() {
         std::env::set_var("AGENTMUX_DATA_HOME", &requested);
@@ -109,6 +109,8 @@ pub struct Stores {
     /// Where scheduled jobs live: `shared_store` (`None` when it can't be
     /// resolved), or `work_store` in a build that has its own.
     pub cron_store: Option<Arc<Store>>,
+    /// `cron_store` is the machine's queue, which every channel reads, not this channel's own jobs.
+    pub jobs_are_the_hosts: bool,
     pub saga_log: Arc<crate::sagas::log::SagaLog>,
     pub saga_id_seed: u64,
 }
@@ -159,7 +161,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     // Every key stored for an agent is withheld from transcripts from the start, whether or not its agent launches.
     let withheld_keys = crate::boot_timing::time("withhold_stored_keys", || mstore.withhold_stored_keys());
     tracing::info!(withheld_keys, "withhold: the stored agent keys are registered");
-    let (work_store, cron_store) = open_work_store(&identity_store, shared_store.clone(), &db_dir);
+    let (work_store, cron_store, jobs_are_the_hosts) = open_work_store(&identity_store, shared_store.clone(), &db_dir);
     backend::work_store_handle::attach(work_store.clone());
     // Which folders a container agent can write is read from the panes here: named before anything asks.
     backend::fs_ops::container_folders::install(&mstore);
@@ -209,6 +211,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
         identity_store,
         work_store,
         cron_store,
+        jobs_are_the_hosts,
         saga_log,
         saga_id_seed,
     }
@@ -242,7 +245,7 @@ fn open_work_store(
     identity_store: &Arc<Store>,
     shared_store: Option<Arc<Store>>,
     db_dir: &std::path::Path,
-) -> (Arc<Store>, Option<Arc<Store>>) {
+) -> (Arc<Store>, Option<Arc<Store>>, bool) {
     let Some(path) = registry::resolve_isolated_work_store_path(db_dir) else {
         return open_host_work_stores(identity_store, shared_store);
     };
@@ -261,31 +264,31 @@ fn open_work_store(
         "a gateway other than production"
     };
     tracing::info!(path = %path.display(), reason, "work store: attached (channel-scoped)");
-    (store.clone(), Some(store))
+    (store.clone(), Some(store), false)
 }
 
 /// The work store of a channel that keeps its own user state: the host's queue (the identity store and the shared store
 /// under the machine's shared folder), so every channel on the machine works from one board. Opened as a second handle
 /// beside the channel's own stores. A channel that owns the shared folder already has them open, and a folder this srv
-/// has given up leaves the channel on its own stores.
-fn open_host_work_stores(identity_store: &Arc<Store>, shared_store: Option<Arc<Store>>) -> (Arc<Store>, Option<Arc<Store>>) {
+/// has given up leaves the channel on its own stores. The last value is `Stores::jobs_are_the_hosts`.
+fn open_host_work_stores(identity_store: &Arc<Store>, shared_store: Option<Arc<Store>>) -> (Arc<Store>, Option<Arc<Store>>, bool) {
     if !agentmux_common::channel_state_is_own() {
-        return (identity_store.clone(), shared_store);
+        return (identity_store.clone(), shared_store, true);
     }
     let Some(host) = registry::resolve_host_root() else {
-        return (identity_store.clone(), shared_store);
+        return (identity_store.clone(), shared_store, false);
     };
     let work = Store::open_identity_store(&host.join("identity-store.db"));
     let jobs = Store::open_shared(&host.join("store.db"));
     match (work, jobs) {
         (Ok(work), Ok(jobs)) => {
             tracing::info!(path = %host.display(), "work store: attached (the host's queue, beside this channel's own state)");
-            (Arc::new(work), Some(Arc::new(jobs)))
+            (Arc::new(work), Some(Arc::new(jobs)), true)
         }
         (work, jobs) => {
             let why = work.err().or(jobs.err()).map(|e| e.to_string()).unwrap_or_default();
             tracing::warn!(path = %host.display(), error = %why, "work store: the host's queue did not open; this channel keeps its own");
-            (identity_store.clone(), shared_store)
+            (identity_store.clone(), shared_store, false)
         }
     }
 }
@@ -457,6 +460,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A channel with state of its own says its jobs are the machine's only when it opened the machine's queue: one
+    /// that could not is on its own stores, two files like the queue's.
+    #[test]
+    fn a_channel_that_cannot_open_the_hosts_queue_keeps_its_own_jobs() {
+        let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        let (state, shared) = (root.path().join("state"), root.path().join("channel-shared"));
+        let _env = EnvRestore::set(&[
+            ("AGENTMUX_HOME_OVERRIDE", Some(root.path())),
+            ("AGENTMUX_STATE_DIR", Some(state.as_path())),
+            ("AGENTMUX_SHARED_DIR", Some(shared.as_path())),
+        ]);
+        let own = Arc::new(Store::open_in_memory().unwrap());
+        let own_jobs = Arc::new(Store::open_in_memory().unwrap());
+
+        // A file where the machine's shared folder should be: nothing under it opens.
+        std::fs::write(root.path().join("shared"), b"").unwrap();
+        let (work, _, hosts) = open_host_work_stores(&own, Some(own_jobs.clone()));
+        assert!(!hosts && Arc::ptr_eq(&work, &own), "the channel is on its own stores");
+
+        std::fs::remove_file(root.path().join("shared")).unwrap();
+        std::fs::create_dir_all(root.path().join("shared")).unwrap();
+        let (work, _, hosts) = open_host_work_stores(&own, Some(own_jobs));
+        assert!(hosts && !Arc::ptr_eq(&work, &own), "the machine's queue");
     }
 
     /// `migrate` works on the folder whose `db/` the daemon opens, so the

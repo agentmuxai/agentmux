@@ -473,7 +473,9 @@ This carries no more risk than capturing later writes: any writer that
 shares the folder after the claim would be captured anyway, so refusing
 files that were there first protects nothing.
 
-**Human adoption** (§2.1.4) remains only for other accounts' directories.
+**Human adoption** (§2.1.4) remains only for other accounts' directories,
+except one the agent was started in and still holds alone (§2.1.3, "Notes
+in the folder used before").
 
 **Agents without segments yet** (every agent except one on this machine):
 - `MemoryRead` and `MemoryWrite` resolve the directory from the caller's
@@ -560,6 +562,34 @@ the record with the same rule, using the directory's last-projected
 version as the parent. Before every capture it **re-reads the claim**
 (§2.1.2).
 
+**Deletions in the folder used before.** Drift capture doesn't record a
+deletion. So before a start fills its folder, it looks at the agent's
+other folders: a file that was projected there, is gone from there, and
+whose projected version is still the head, gets a tombstone. Otherwise a
+start under another account would write the deleted file back. A folder
+that is missing, holds none of its projected files, or isn't held by this
+agent alone (§2.1.2) records nothing, and neither does a file whose head
+has moved on since. The folder's new and changed files are recorded
+before its deletions, so a note that was renamed or merged keeps its text;
+one changed there and elsewhere is recorded as a conflict copy. A file that
+can't be read or is over the size cap stays in that folder, as always.
+
+**Notes in the folder used before.** The same look at the agent's other
+folders records what it wrote there, deletion or not: a new or changed file
+becomes the head, or a conflict copy when the record has another text of
+that name. Drift capture covers a folder only once a pass has reconciled
+it, so a pass that finds an empty folder records that it was there; a new
+agent's first notes are then captured like any later ones. Builds before
+that left no such trace. A folder the agent's segments name, that no pass
+has met and that passes the checks of §2.1.2 without a new claim, is taken
+in once as at first sighting (§2.1.2). A file whose name the record already
+has never replaces that head. Each time such a folder is read, the checks
+of §2.1.2 are made again with the working directory its segment names: one
+that has since become a repository's with worktrees, another agent's, or
+overridden by a settings file gives nothing. A folder no segment names is
+read only for a deletion, on its claim. A folder that can't be listed is
+passed over.
+
 #### 2.1.4 Adopting memory from earlier accounts
 
 **Why segments alone aren't enough.** They exist only since #3676, and
@@ -579,8 +609,10 @@ miss older accounts: `e562b87a` for this agent, and `b43cec34` and
   human sees a refreshed list.
 - The agent's own spawn directory is adopted automatically as the
   baseline (§2.1.2). **Other directories are never adopted
-  automatically**, including ones older segments point to; they go on
-  this list.
+  automatically**; they go on this list. The one exception is a directory
+  the agent's segments name, that it has claimed and that still passes
+  every check of §2.1.2: a start takes in what the agent left there
+  (§2.1.3, "Notes in the folder used before").
 
 **How files are merged:**
 - A file that exists in several chosen directories is recorded with every

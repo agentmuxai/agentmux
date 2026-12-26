@@ -467,3 +467,15 @@ async fn the_reply_of_one_turn_is_not_the_next_ones() {
     p.say_then_end("fine");
     assert_eq!(p.failure(), None);
 }
+
+/// An error answer, and a warning said as an ordinary answer, mark the pane before the turn is published as ended; a turn
+/// that works does not.
+#[tokio::test]
+async fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let mut p = pane("agy");
+    let marked = crate::backend::turn_failed::marks_at_end(&p.controller.health_monitor, &p.block_id);
+    p.turn(("error", json!({ "code": -32603, "message": "boom" })));
+    p.say_then_end("\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 51h25m18s.");
+    p.say_then_end("done");
+    assert_eq!(*marked.lock().unwrap(), [true, true, false]);
+}

@@ -1210,6 +1210,8 @@ declare global {
         "supervisor:drive:minutes"?: number;
         "supervisor:noprogress"?: number;
         "supervisor:quiet"?: number;
+        "supervisor:initiatives:quiet"?: number;
+        "supervisor:initiatives:busy"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
         "supervisor:daily"?: number;

@@ -386,6 +386,8 @@ import type { CommandSkillCatalogUpsertData } from "@/types/rpc/CommandSkillCata
 import type { CommandSkillCatalogUpsertForBundleData } from "@/types/rpc/CommandSkillCatalogUpsertForBundleData";
 import type { CommandSkillUpsertData } from "@/types/rpc/CommandSkillUpsertData";
 import type { CommandSubprocessSpawnData } from "@/types/rpc/CommandSubprocessSpawnData";
+import type { CommandSupervisorInitiativesData } from "@/types/rpc/CommandSupervisorInitiativesData";
+import type { CommandSupervisorSaveInitiativeData } from "@/types/rpc/CommandSupervisorSaveInitiativeData";
 import type { CommandSupervisorSetModeData } from "@/types/rpc/CommandSupervisorSetModeData";
 import type { CommandToolDecisionData } from "@/types/rpc/CommandToolDecisionData";
 import type { CommandTurnGateAnswerData } from "@/types/rpc/CommandTurnGateAnswerData";
@@ -755,6 +757,7 @@ import type { StartProviderAuthReq } from "@/types/rpc/StartProviderAuthReq";
 import type { StartSessionResult } from "@/types/rpc/StartSessionResult";
 import type { SubmitAuthCallbackReq } from "@/types/rpc/SubmitAuthCallbackReq";
 import type { SubscriptionRequest } from "@/types/rpc/SubscriptionRequest";
+import type { SupervisorInitiatives } from "@/types/rpc/SupervisorInitiatives";
 import type { TemplateUpdateDiff } from "@/types/rpc/TemplateUpdateDiff";
 import type { TmuxSessionReq } from "@/types/rpc/TmuxSessionReq";
 import type { TmuxSessionResult } from "@/types/rpc/TmuxSessionResult";
@@ -1816,6 +1819,22 @@ export const GeneratedApi = {
   ): Promise<FleetActionResult> {
     return client.rpcCall("fleet.check-limits", data, opts);
   },
+  // command "supervisor.initiatives"
+  SupervisorInitiativesCommand(
+    client: RpcClient,
+    data: CommandSupervisorInitiativesData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.initiatives", data, opts);
+  },
+  // command "supervisor.save-initiative"
+  SupervisorSaveInitiativeCommand(
+    client: RpcClient,
+    data: CommandSupervisorSaveInitiativeData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.save-initiative", data, opts);
+  },
   // command "supervisor.set-mode"
   SupervisorSetModeCommand(
     client: RpcClient,
@@ -2678,7 +2697,7 @@ export const GeneratedApi = {
   // command "listrecentsessions"
   ListRecentSessionsCommand(
     client: RpcClient,
-    data: { limit?: number; identity_id?: string },
+    data: { limit?: number; identity_id?: string; definition_id?: string },
     opts?: RpcOpts
   ): Promise<ListRecentSessionsResult> {
     return client.rpcCall("listrecentsessions", data, opts);

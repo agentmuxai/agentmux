@@ -64,7 +64,7 @@
 #      certainty. The first and second builds peak at 11.8 and 9.2 GB and never stalled. So the last build of a PR attempt
 #      runs with one job (CI_FINAL_JOBS, default 1): one rustc at a time, a peak about 12 GB, and the tests are run by a
 #      separate call, which compiles nothing. The retry runs every build with one job. The trace line gains `top2=`, the
-#      second biggest process, so the next trace names the pair. docs/analysis/ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.md.
+#      second biggest process, so the next trace names the pair. ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.
 #
 #   8. 2026-12-24: on a starved machine the sampler itself can stop for as long as the attempt lasts (33 minutes without
 #      a sample on PR 11248, its last one reading 1.6 GB free and memory pressure 85), so it cannot end anything, while

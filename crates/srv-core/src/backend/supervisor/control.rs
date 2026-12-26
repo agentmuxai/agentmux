@@ -136,6 +136,10 @@ pub fn carried_settings(pane: &MetaMapType, write: &MetaMapType) -> MetaMapType 
             also.insert(key.to_string(), Value::Null);
         }
     }
+    // The summary of the leaving agent's initiatives is not the arriving one's (srv writes its own at the next pass).
+    if owner != arriving && pane.contains_key(super::META_INITIATIVES) {
+        also.insert(super::META_INITIATIVES.to_string(), Value::Null);
+    }
     if pane.contains_key(META_FOR) {
         also.insert(META_FOR.to_string(), Value::Null);
     }

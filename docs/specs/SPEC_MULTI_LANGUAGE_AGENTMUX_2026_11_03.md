@@ -3,7 +3,7 @@
 **Date:** 2026-11-03 · **Task:** #21623 (spec), #21624 (build) · **Author:** Clamk@narko
 
 **Status:** active: approved by the operator 2026-11-04, build #21624 under way; progress in section 13
-**Builds on:** `docs/analysis/ANALYSIS_I18N_INTERNATIONALIZATION_SCOPING_AND_COST_2026_09_07.md` (AgentX), re-checked against `origin/main` at `623bf54b2` (2026-11-03).
+**Builds on:** `ANALYSIS_I18N_INTERNATIONALIZATION_SCOPING_AND_COST_2026_09_07` (AgentX), re-checked against `origin/main` at `623bf54b2` (2026-11-03).
 **Reads:** AgentX owns product direction and should read this before approval.
 
 ## 1. The decision, and the recommendation
@@ -264,7 +264,7 @@ Not decisions, but flagged: the one bug PR (9) can start now; the build tasks wa
 
 ### 12.1 Cited
 
-- Previous analysis: `docs/analysis/ANALYSIS_I18N_INTERNATIONALIZATION_SCOPING_AND_COST_2026_09_07.md`.
+- Previous analysis: `ANALYSIS_I18N_INTERNATIONALIZATION_SCOPING_AND_COST_2026_09_07`.
 - GitHub Octoverse 2026: https://github.blog/news-insights/octoverse/octoverse-commits-pushes-reach-new-highs-in-2026-as-developers-build-with-agents/
 - Stack Overflow Developer Survey 2026: https://survey.stackoverflow.co/2026/work/data and https://stackoverflow.co/company/press/archive/stack-overflow-annual-developer-survey-ai-trust-conditional
 - Anthropic Economic Index (March 2026): https://www.anthropic.com/research/economic-index-march-2026-report

@@ -13,6 +13,9 @@ use crate::backend::storage::error::StoreError;
 /// How many times a shared database is tried before this start goes on without it.
 const OPEN_ATTEMPTS: u32 = 3;
 const OPEN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+/// How often, and how many times, a start that went on without the identity store tries it again.
+const LATER_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
+const LATER_ATTEMPTS: u32 = 10;
 
 /// Tries a shared database again when it does not open: a file another process holds for a moment (a
 /// scanner, a sync client, an AgentMux that is closing) must not cost the person their accounts for the
@@ -269,7 +272,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
     // best-effort: if the shared root can't be resolved, or the store can't be
     // opened, we log and fall back to the per-channel `filestore` (global
     // transcripts disabled) — never fatal, unlike the per-channel store above.
-    // See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+    // See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
     match registry::resolve_shared_transcripts_dir() {
         Some(dir) => {
             if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -455,6 +458,9 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
                     }
                     Err(e) => {
                         tracing::warn!(path = %path.display(), error = %e, "identity store: failed to open — falling back to per-channel store");
+                        if !matches!(e, StoreError::SchemaTooNew { .. }) {
+                            open_later(path, LATER_PAUSE, LATER_ATTEMPTS);
+                        }
                         mstore.clone()
                     }
                 }
@@ -473,6 +479,26 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
 fn open_identity_store_at(path: &std::path::Path, pause: std::time::Duration) -> Result<Store, StoreError> {
     open_retrying("identity-store.db", pause, || Store::open_identity_store(path))
         .inspect_err(|e| super::shared_guard::note_gave_up("identity-store.db", e))
+}
+
+/// Opens the identity store again, later in a run that started without it, and drops it. The run stays on its stand-in;
+/// what this does is prepare the file, so the Kanban's stamp is lowered (`KANBAN_LOCK_VERSION`) and a person who goes
+/// back a version because of the failed start is not refused there too. Answers whether it opened.
+fn open_later(path: std::path::PathBuf, pause: std::time::Duration, attempts: u32) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        for _ in 0..attempts {
+            std::thread::sleep(pause);
+            match Store::open_identity_store(&path) {
+                Ok(_) => {
+                    tracing::info!(path = %path.display(), "identity store: opened on a later try and prepared; this run stays without it");
+                    return true;
+                }
+                Err(StoreError::SchemaTooNew { .. }) => break,
+                Err(e) => tracing::debug!(error = %e, "identity store: still does not open"),
+            }
+        }
+        false
+    })
 }
 
 /// Refuses account saves on the per-channel store when it stands in for a shared database that is
@@ -524,6 +550,18 @@ mod tests {
         });
         assert!(newer.is_err());
         assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_store_the_start_could_not_open_is_tried_again_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("identity-store.db");
+        assert!(open_later(good.clone(), std::time::Duration::ZERO, 1).join().unwrap());
+        assert!(good.exists());
+
+        let bad = dir.path().join("broken.db");
+        std::fs::write(&bad, b"garbage ".repeat(1024)).unwrap();
+        assert!(!open_later(bad, std::time::Duration::ZERO, 2).join().unwrap());
     }
 
     #[test]

@@ -686,7 +686,7 @@ impl Store {
         if !agent.provider.is_empty() || agent.memory_id.is_empty() {
             return agent.provider.clone();
         }
-        match self.bundle_get(&agent.memory_id) {
+        match self.bundle_get_undeleted(&agent.memory_id) {
             Ok(Some(b)) => b.provider,
             _ => String::new(),
         }
@@ -742,9 +742,10 @@ impl Store {
     /// reflects exactly what landed in the database.
     pub fn agent_def_update(&self, agent: &mut AgentDefinition) -> Result<bool, StoreError> {
         let now = agentmux_common::time::now_ms();
-        let rows = {
+        let (rows, moved) = {
             let conn = self.conn.lock().unwrap();
-            conn.execute(
+            let moved = conn.query_row("SELECT working_directory <> ?2 FROM db_agents WHERE id=?1", params![agent.id, agent.working_directory], |r| r.get(0));
+            let rows = conn.execute(
                 "UPDATE db_agents SET name=?1, icon=?2, provider=?3, description=?4,
                  working_directory=?5, shell=?6, provider_flags=?7, auto_start=?8,
                  restart_on_crash=?9, idle_timeout_minutes=?10,
@@ -778,7 +779,8 @@ impl Store {
                     agent.model_vendor_base_url,
                     agent.conversation_visibility,
                 ],
-            )?
+            )?;
+            (rows, moved.unwrap_or(false))
         };
         // Reflect the persisted timestamp back to the caller's struct so an
         // RPC response carries the fresh value, not the pre-update one.
@@ -788,6 +790,10 @@ impl Store {
         if rows > 0 {
             // Mirror the updated definition into the global store. (P0.2b.)
             self.registry_def_upsert(&agent.id);
+            // Only the edit that moved it: this channel's row can hold a folder another channel has changed since (#51513).
+            if let Some(inst) = self.instance_get(&agent.id)?.filter(|_| moved) {
+                self.registry_note_folder(&inst);
+            }
         }
         // Cross-channel edit: an agent surfaced only via the global overlay has
         // no local SQLite row, so the UPDATE affected 0 rows. Apply the edit to

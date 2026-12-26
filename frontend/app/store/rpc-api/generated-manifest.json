@@ -731,6 +731,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
@@ -1319,7 +1327,7 @@
         {
             "command": "listrecentsessions",
             "method": "ListRecentSessionsCommand",
-            "dataType": "{ limit?: number; identity_id?: string }"
+            "dataType": "{ limit?: number; identity_id?: string; definition_id?: string }"
         },
         {
             "command": "lspsend",

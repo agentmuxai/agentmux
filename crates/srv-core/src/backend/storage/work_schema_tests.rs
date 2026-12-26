@@ -472,12 +472,13 @@ fn a_file_0_60_97_stamped_is_lowered_however_often_the_two_take_turns() {
 }
 
 #[test]
-fn a_stamp_newer_than_this_build_knows_is_never_lowered() {
+fn a_stamp_newer_than_this_build_knows_is_never_lowered_and_stops_the_write() {
     let (_dir, path) = released(KANBAN_SCHEMA_VERSION);
     let conn = open(&path);
     conn.execute("UPDATE db_kanban_schema SET version = ?1", [KANBAN_SCHEMA_VERSION + 1]).unwrap();
-    // As if a newer build had stamped it between this build's check and its write.
-    run(&conn, KANBAN_SCHEMA_VERSION, KANBAN_LOCK_VERSION).unwrap();
+    // As if a newer build had stamped it between this build's check and its transaction.
+    let refused = run(&conn, KANBAN_SCHEMA_VERSION, KANBAN_LOCK_VERSION);
+    assert!(matches!(refused, Err(StoreError::SchemaTooNew { .. })), "{refused:?}");
     assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION + 1);
 }
 
@@ -522,22 +523,56 @@ fn a_step_above_the_lock_only_adds() {
     }
 }
 
-/// This build is the older one for the next step: none of its code may rewrite a whole row of a
-/// table that gained a column above the lock, or read one by position.
+/// Source with each run of white space, and each string continuation, made one space: SQL is often split over lines.
+fn one_line(source: &str) -> String {
+    source.replace("\\\r\n", " ").replace("\\\n", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first statement in `source` that would break once `table` gains a column.
+fn breaks_on_a_new_column(source: &str, table: &str) -> Option<String> {
+    for lead in ["REPLACE INTO ", "SELECT * FROM ", "INTO "] {
+        let written = format!("{lead}{table}");
+        for (at, _) in source.match_indices(&written) {
+            let rest = &source[at + written.len()..];
+            if rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            // `INTO table (…)` names its columns; `INTO table VALUES` and `INTO table SELECT` don't.
+            if lead != "INTO " || rest.trim_start().starts_with("VALUES") || rest.trim_start().starts_with("SELECT") {
+                return Some(written);
+            }
+        }
+    }
+    None
+}
+
 #[test]
-fn no_code_rewrites_whole_rows_of_a_table_that_gained_a_column_above_the_lock() {
-    let gained: Vec<&str> = STEPS
+fn a_statement_that_would_break_on_a_new_column_is_found() {
+    for bad in ["INSERT OR REPLACE INTO db_x (a) VALUES (1)", "SELECT *\n  FROM db_x", "INSERT INTO db_x\n VALUES (1)", "INSERT INTO db_x \\\n SELECT a FROM y"] {
+        assert!(breaks_on_a_new_column(&one_line(bad), "db_x").is_some(), "{bad}");
+    }
+    for fine in ["INSERT INTO db_x (a) VALUES (1)", "SELECT a FROM db_x", "SELECT * FROM db_x_history"] {
+        assert_eq!(breaks_on_a_new_column(&one_line(fine), "db_x"), None, "{fine}");
+    }
+}
+
+/// This build is the older one for the next step: none of the server's code may rewrite a whole row of a Kanban table,
+/// read one by position, or insert into one without naming its columns.
+#[test]
+fn no_code_depends_on_the_columns_a_kanban_table_has_today() {
+    let tables: Vec<&str> = STEPS
         .iter()
-        .filter(|s| s.version > KANBAN_LOCK_VERSION)
         .flat_map(|s| s.actions)
         .filter_map(|a| match a {
-            Action::Columns(added) => Some(added.iter()),
-            Action::Sql(_) => None,
+            Action::Sql(sql) => Some(*sql),
+            Action::Columns(_) => None,
         })
-        .flatten()
-        .map(|column| column.split_whitespace().nth(2).expect("ALTER TABLE <name>"))
+        .flat_map(|sql| sql.split("CREATE TABLE IF NOT EXISTS ").skip(1))
+        .map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next().expect("a table name"))
         .collect();
-    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    assert!(tables.contains(&"db_work_card_prs"), "{tables:?}");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");
+    let mut folders = vec![crates.join("srv-core/src"), crates.join("srv/src")];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
@@ -545,11 +580,9 @@ fn no_code_rewrites_whole_rows_of_a_table_that_gained_a_column_above_the_lock() 
             if path.is_dir() {
                 folders.push(path);
             } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
-                let source = std::fs::read_to_string(&path).unwrap();
-                for table in &gained {
-                    for rewrite in ["REPLACE INTO ", "SELECT * FROM "] {
-                        assert!(!source.contains(&format!("{rewrite}{table}")), "{name}: {rewrite}{table}");
-                    }
+                let source = one_line(&std::fs::read_to_string(&path).unwrap());
+                for table in &tables {
+                    assert_eq!(breaks_on_a_new_column(&source, table), None, "{name}");
                 }
             }
         }

@@ -231,6 +231,24 @@ struct Outlet {
 }
 
 impl Outlet {
+    /// What a line of the host's said of the turn: whether it failed, and whether one runs now.
+    fn turn_of(&self, inner: &MspInner, fx: &Effects) {
+        if fx.turn_failed {
+            self.health.note_turn_failed();
+        }
+        if let Some(active) = fx.turn_active {
+            self.set_turn(inner, active);
+        }
+    }
+
+    /// The process is gone, so no turn runs. One it took with it failed.
+    fn turn_lost(&self, inner: &MspInner, with_work: bool) {
+        if with_work {
+            self.health.note_turn_failed();
+        }
+        self.set_turn(inner, false);
+    }
+
     /// One line of the transcript. Muse's `userMessage` item for words srv delivered is stored with where they came from
     /// (`origin_ledger`), signed.
     fn write(&self, line: &str) {
@@ -533,7 +551,7 @@ impl MspController {
             let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume, model);
             (inner.generation, init)
         };
-        self.health_monitor.set_active_turn(false);
+        self.health_monitor.cut_off_turn();
         self.health_monitor.note_spawned();
         self.publish_status();
 
@@ -574,9 +592,7 @@ impl MspController {
                     let mut inner = outlet.inner.lock().unwrap();
                     let fx = inner.session.on_message(&json);
                     write_to_host(&outlet.block_id, &mut inner, &fx);
-                    if let Some(active) = fx.turn_active {
-                        outlet.set_turn(&inner, active);
-                    }
+                    outlet.turn_of(&inner, &fx);
                     fx
                 };
                 apply_effects(&outlet.block_id, &fx, outlet.broker.as_deref(), &mstore, &event_bus);
@@ -619,7 +635,7 @@ impl MspController {
             crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
             let had_work = inner.session.process_ended();
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
-            outlet.set_turn(&inner, false);
+            outlet.turn_lost(&inner, exited.is_some() && had_work);
             drop(inner);
             tracing::info!(block_id = %outlet.block_id, exit_code, killed = exited.is_none(), "[msp] muse serve ended");
             // Exited by itself with work in hand: say why, and end the turn.
@@ -787,6 +803,7 @@ impl Controller for MspController {
             Self::set_status(&mut inner, STATUS_DONE);
             inner.kill_tx.take()
         };
+        self.health_monitor.note_turn_cut_off();
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
         }

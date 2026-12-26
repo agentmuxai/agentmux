@@ -31,7 +31,7 @@
  *    `preventDefault` on mousedown blocks the HTML5 dragstart
  *    pragmatic-dnd would otherwise have used, suppressing a "double
  *    tear-off" regression. See
- *    `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`
+ *    `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`
  *    for why we use this approach rather than OS HTCAPTION.
  *
  * The frontend code path is otherwise identical to the docked case:
@@ -55,6 +55,7 @@ import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-r
 import { dockFloaterPanes } from "./floater-drop";
 import { floaterPaneBlockId, floaterPanes, floaterViews } from "./floater-panes";
 import { createFloaterEdgeHold } from "./floater-edge-hold";
+import { installFloaterRingFit, refitFloater } from "./floater-ring-fit";
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js";
 
 import { createRedockArming, type RedockArming } from "./redock-arming";
@@ -275,8 +276,13 @@ const clearEdgeCursor = (): void => {
 };
 
 // Coalesce moves the same way the header MOVE does: one IPC in
-// flight at a time, last position wins (no timers/RAF).
-function createRectSender(label: string, onSent: () => void): (r: { x: number; y: number; width: number; height: number }) => void {
+// flight at a time, last position wins (no timers/RAF). `onDrained` hears that no rect is left to send: a drag can end by
+// a pixel that fires no `resize` (floater-ring-fit.ts), so the page is fitted again at its end and after its last rect.
+function createRectSender(
+    label: string,
+    onSent: () => void,
+    onDrained: () => void,
+): (r: { x: number; y: number; width: number; height: number }) => void {
     let rectInFlight = false;
     let pendingRect: { x: number; y: number; width: number; height: number } | null = null;
     const sendRect = (r: { x: number; y: number; width: number; height: number }): void => {
@@ -288,6 +294,7 @@ function createRectSender(label: string, onSent: () => void): (r: { x: number; y
             .finally(() => {
                 rectInFlight = false;
                 if (pendingRect) { const p = pendingRect; pendingRect = null; sendRect(p); }
+                else onDrained();
             });
     };
     return sendRect;
@@ -338,8 +345,8 @@ function installEdgeResize(label: string, tabId: () => string | undefined): void
     let startX = 0, startY = 0; // screen px at pointerdown
     let startRect = { x: 0, y: 0, w: 0, h: 0 }; // physical px (Windows) / DIP (macOS, Linux)
     // The page keeps its size while an edge is dragged and the border follows the pointer (floater-edge-hold.ts).
-    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""));
-    const sendRect = createRectSender(label, hold.rectSent);
+    const hold = createFloaterEdgeHold(() => floaterViews(tabId() ?? ""), refitFloater);
+    const sendRect = createRectSender(label, hold.rectSent, () => { if (!resizing) refitFloater(); });
 
     const onPointerDown = (e: PointerEvent): void => {
         if (e.button !== 0) return;
@@ -1320,7 +1327,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
     // Without it, dragging a floater's header would tear the block off
     // into ANOTHER floating window — the "double tear-off" bug.
     //
-    // See docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md.
+    // See ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.
     onMount(() => {
         // JS-driven floater drag (get/set_window_position polling) instead of the
         // host-side native move loop, on the platforms where the native loop
@@ -1344,6 +1351,10 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
         // every platform (incl. Windows). By onMount, setPlatform() has run.
         const jsDrivenDrag = isMacOS() || isLinux();
         installFloaterWindowDrag({ label: windowLabel(), windowLabel, tabId, ws, jsDrivenDrag });
+        if (isWindows()) {
+            const label = windowLabel();
+            onCleanup(installFloaterRingFit(() => getApi().windows.getRect(label)));
+        }
     });
 
     return (

@@ -189,7 +189,7 @@ export interface LayoutTreeSplitHorizontalAction extends LayoutTreeAction {
     // target's remaining size are derived from this fraction (instead of
     // `newNode.size` as an absolute value), so the split carves the new
     // node out of the target rather than diluting the shared flex pool of
-    // any other siblings. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
+    // any other siblings. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.
     sizeFraction?: number;
     // Keep `newNode.size` as given when there is no `sizeFraction` (a size srv sent), instead of weighing it like the target.
     keepSize?: boolean;

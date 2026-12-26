@@ -28,6 +28,8 @@ pub fn install_state_hooks(state: &AppState) {
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
     start_sensitive_requests(state);
+    // The requests for a Vault entry the last run left open are shown again, and their agents hear of the answers they missed.
+    crate::backend::vault::request_notes::start(state.identity_store.clone(), state.mstore.clone(), state.broker.clone());
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
@@ -474,6 +476,9 @@ fn install_turn_outcome_notes(state: &AppState) {
         Arc::clone(&state.filestore),
         Arc::clone(&state.config_watcher),
     );
+    // An agent's initiatives are not looked at just before one of its schedules wakes it.
+    let scheduler = state.cron_scheduler.clone();
+    backend::supervisor::watcher::set_wake_source(Arc::new(move |agent_id: &str, now_ms: u64| scheduler.next_wake_ms(agent_id, now_ms)));
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
     // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).

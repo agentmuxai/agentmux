@@ -584,7 +584,7 @@ fn the_toast_names_what_happens_and_who_asked_but_never_a_fact() {
 #[test]
 fn an_asker_on_another_machine_is_not_told_by_a_note_and_that_is_not_a_failure() {
     // Its request is owned as `remote:<agent>@<machine>`: no pane here to put a note in. It reads the status.
-    assert!(!tell_one("remote:agenty@narko", "[AgentMux] nothing to deliver"));
+    assert!(!tell_one("remote:agenty@niche", "[AgentMux] nothing to deliver"));
 }
 
 // ---- A request that is asked again after a restart counts down only in front of a window of the person's.

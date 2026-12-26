@@ -43,9 +43,9 @@ impl Store {
 
     /// Ids of the skills the agent's bundles hold. A bundle's skill is not the agent's reach, so an
     /// opt-out does not cancel it. Call on the store that holds the agent.
-    pub fn skill_ids_via_bundles(&self, catalog: &Store, agent_id: &str) -> HashSet<String> {
+    pub fn skill_ids_via_bundles(&self, catalog: &Store, bundle_store: &Store, agent_id: &str) -> HashSet<String> {
         let mut held: Vec<Skill> = Vec::new();
-        self.managed_union_bundle_refs(catalog, agent_id, &mut held);
+        self.managed_union_bundle_refs(catalog, bundle_store, agent_id, &mut held);
         held.into_iter().map(|s| s.id).collect()
     }
 
@@ -94,7 +94,7 @@ mod optout_tests {
     }
 
     fn names(m: &Store, c: &Store, agent: &str) -> Vec<String> {
-        let mut v: Vec<String> = m.effective_skills(c, agent).into_iter().map(|s| s.name).collect();
+        let mut v: Vec<String> = m.effective_skills(c, c, agent).into_iter().map(|s| s.name).collect();
         v.sort();
         v
     }
@@ -113,7 +113,7 @@ mod optout_tests {
         assert!(names(&m, &c, "a1").is_empty(), "opted out of what reaches everyone");
         assert_eq!(names(&m, &c, "a2"), ["Skill s1"], "the others still get it");
         // The list the matrix reads says why.
-        let item = m.skill_list_global_for_agent(&c, "a1").unwrap().into_iter().find(|i| i.skill.id == "s1").unwrap();
+        let item = m.skill_list_global_for_agent(&c, &c, "a1").unwrap().into_iter().find(|i| i.skill.id == "s1").unwrap();
         assert!(!item.reached && item.opted_out && !item.bound_to_agent);
 
         // An explicit bind is the person asking for it, so it wins over the opt-out.
@@ -155,7 +155,7 @@ mod optout_tests {
         c.skill_optout_put("s1", "a1", true).unwrap();
 
         assert_eq!(names(&m, &c, "a1"), ["Skill s1"], "the bundle still gives it");
-        let item = m.skill_list_global_for_agent(&c, "a1").unwrap().into_iter().find(|i| i.skill.id == "s1").unwrap();
+        let item = m.skill_list_global_for_agent(&c, &c, "a1").unwrap().into_iter().find(|i| i.skill.id == "s1").unwrap();
         assert!(item.via_bundle && !item.bound_to_agent);
     }
 

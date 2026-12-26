@@ -87,12 +87,12 @@ function node(id: string, name: string): AgentTreeNode {
 }
 
 const OTHERS: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [
                 {
@@ -151,7 +151,7 @@ function setup(groupBy: "lead" | null, others: SwarmOtherInstances = OTHERS) {
     return { ...view, setMeta, tree, children, rowKeys };
 }
 
-const FAR = "lan:area54#1|stable|Far";
+const FAR = "lan:atrium#1|stable|Far";
 
 describe("Swarm seats", () => {
     it("shows the role badge after the name, with the whole seat on hover", () => {
@@ -201,15 +201,15 @@ describe("Swarm seats", () => {
         expect(far.querySelector(".swarm-seat-badge")!.getAttribute("title")).toBe(
             "Leader · product — reports to the operator — builds"
         );
-        expect(children().slice(0, 5)).toEqual(["@ narko", "# The operator", "b-camper", "b-w1", "b-opaz"]);
-        expect(children()).toContain("@ Area54");
+        expect(children().slice(0, 5)).toEqual(["@ niche", "# The operator", "b-camper", "b-w1", "b-opaz"]);
+        expect(children()).toContain("@ Atrium");
         expect(children()).toContain(far.dataset.swarmKey);
     });
 
     it("lists the rows in one list when not grouped", () => {
         seedAgents();
         const { children } = setup(null);
-        expect(children()).toEqual(["@ narko", "b-w1", "b-free", "b-camper", "b-opaz", expect.stringMatching(/^@ /), expect.stringContaining("Far")]);
+        expect(children()).toEqual(["@ niche", "b-w1", "b-free", "b-camper", "b-opaz", expect.stringMatching(/^@ /), expect.stringContaining("Far")]);
     });
 
     it("groups by lead with rows as direct children of the list, each group in the list's order", () => {
@@ -218,14 +218,14 @@ describe("Swarm seats", () => {
         const far = rowKeys().at(-1)!;
         expect(far).toContain("Far");
         expect(children()).toEqual([
-            "@ narko",
+            "@ niche",
             "# The operator",
             "b-camper",
             "b-w1",
             "b-opaz",
             "# No seat",
             "b-free",
-            "@ Area54",
+            "@ Atrium",
             "# Other instances",
             far,
         ]);

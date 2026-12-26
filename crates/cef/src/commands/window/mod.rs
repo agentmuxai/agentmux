@@ -6,7 +6,7 @@
 //
 // Phase 2: Single-window only. Multi-window commands are stubbed.
 //
-// Modularization complete (docs/analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md,
+// Modularization complete (ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28,
 // Plan 1): this file is now a pure re-export shim. Each handler family
 // lives in its own sibling module — lifecycle / motion / chrome /
 // transparency / meta / creation — and is re-exported here so call sites

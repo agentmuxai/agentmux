@@ -1048,7 +1048,7 @@ fn escape_query_value(s: &str) -> String {
 /// into a second floating window — the "double tear-off" bug). Same
 /// pattern as the main window's `useWindowDrag` hook.
 ///
-/// See `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`.
+/// See `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`.
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn floating_pane_wndproc(
     hwnd: *mut std::ffi::c_void,
@@ -1177,14 +1177,7 @@ unsafe extern "system" fn floating_pane_wndproc(
 unsafe fn size_frontend_browser(hwnd: *mut std::ffi::c_void) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-    // Walk the sibling Z-order from topmost (GW_CHILD) to the
-    // bottom-most direct child = the frontend browser.
-    let mut frontend = GetWindow(hwnd, GW_CHILD);
-    let mut next = frontend;
-    while !next.is_null() {
-        frontend = next;
-        next = GetWindow(next, GW_HWNDNEXT);
-    }
+    let frontend = reveal::frontend_child(hwnd);
     if !frontend.is_null() {
         let mut rc = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
         if GetClientRect(hwnd, &mut rc) != 0 {

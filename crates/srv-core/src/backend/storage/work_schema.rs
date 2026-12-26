@@ -51,7 +51,14 @@ pub const KANBAN_SCHEMA_VERSION: i64 = 18;
 /// A step above this number only adds: new tables and plain indexes, or columns that are nullable
 /// or have a default a newer build reads as "not set". And the builds that still open the file
 /// must not rewrite whole rows of a table that gained one (`INSERT OR REPLACE`, copy and rename,
-/// delete and insert) or read it with `SELECT *` by position.
+/// delete and insert), read it with `SELECT *` by position, or insert into it without naming the
+/// columns. A new value in an old column (a new state, kind or source) is not an addition: an older
+/// build reads it its own way, so it raises this number unless that reading is harmless.
+///
+/// Accepted when a person goes back to 0.60.96: it closes a card on merge without the card's
+/// "done" points (the open card still lists each one's state), a factory gate's commits named
+/// there aren't added to `named_heads` (an old mark can count until the commit is named again),
+/// and with Vault sync on it purges a set-aside entry at 30 days without this build's newer check.
 pub const KANBAN_LOCK_VERSION: i64 = 17;
 
 const _: () = assert!(KANBAN_LOCK_VERSION <= KANBAN_SCHEMA_VERSION);
@@ -549,6 +556,8 @@ pub(crate) fn apply_through(conn: &Connection, upto: i64) -> Result<(), StoreErr
 fn run(conn: &Connection, upto: i64, stamp: i64) -> Result<(), StoreError> {
     conn.execute_batch("BEGIN IMMEDIATE;")?;
     let done = (|| -> Result<(), StoreError> {
+        // Again, now that no one else can write: a newer build may have stamped the file since.
+        check_before_open(conn)?;
         conn.execute_batch(VERSION_TABLE)?;
         for step in STEPS.iter().filter(|s| s.version <= upto) {
             for action in step.actions {
@@ -559,8 +568,7 @@ fn run(conn: &Connection, upto: i64, stamp: i64) -> Result<(), StoreError> {
             }
         }
         // A stamp up to `upto` covers only steps this build knows, so it is replaced by this
-        // build's (0.60.97 stamped a step that only adds). A higher one is a newer build's,
-        // perhaps written in the moments between the check and this transaction: it stays.
+        // build's (0.60.97 stamped a step that only adds).
         conn.execute(
             "INSERT INTO db_kanban_schema (id, version) VALUES (1, ?1)
              ON CONFLICT(id) DO UPDATE SET version = excluded.version WHERE version <= ?2",

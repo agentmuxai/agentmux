@@ -226,7 +226,7 @@ fn message_held_for(deps: &crate::server::agent_handlers::AgentTurnDeps, block_i
         return false;
     }
     let now = agentmux_common::time::now_ms();
-    let by_itself = backend::storage::jekt_held::ReplayGate { now_ms: now, warm: false, quota_open: false, active_at_ms: 0 };
+    let by_itself = backend::storage::jekt_held::ReplayGate { now_ms: now, warm: false, quota_open: false, active_at_ms: 0, digest_open: false };
     let held = deps.mstore.jekt_held_ready_for(&uid, backend::storage::jekt_held::HELD_PER_TARGET as usize, &by_itself);
     held.is_ok_and(|rows| rows.iter().any(|row| row.sender_expires_at_ms.is_none_or(|at| at > now)))
 }

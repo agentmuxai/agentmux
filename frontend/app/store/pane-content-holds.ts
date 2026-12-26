@@ -4,7 +4,7 @@
 /**
  * Whether a pane's first content is in place yet, per block, so a hidden
  * window tab can be shown without its panes visibly loading
- * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §9).
+ * (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §9).
  *
  * A pane counts once it has mounted (`registerPaneMounted`, block.tsx), its
  * view has declared that it reports its own loading (`trackPaneContent`),

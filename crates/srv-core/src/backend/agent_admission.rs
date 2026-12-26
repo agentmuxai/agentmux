@@ -559,7 +559,7 @@ pub fn fence_agent_named(agent_name: &str, where_: &str) -> bool {
 
 /// Where the relay says the holder is: "on another computer (computer X, …)",
 /// or "on this computer (channel Y, vZ)" for another instance on this host
-/// (charlie, 2026-09-26: a same-host holder was called "another computer").
+/// (chamber, 2026-09-26: a same-host holder was called "another computer").
 fn wan_place(where_: &str) -> String {
     if crate::muxbus::wan_lease::holder_on_this_computer(where_) {
         let rest = where_.trim_start_matches("this computer").trim_start_matches(", ");
@@ -1191,13 +1191,13 @@ mod tests {
     fn a_lan_refusal_is_recognised_and_names_the_computer() {
         let peer = PeerHolding {
             held: true,
-            hostname: "narko".into(),
+            hostname: "niche".into(),
             channel: "stable".into(),
             version: "0.58.0".into(),
             acquired_at_ms: 1,
         };
         let m = lan_denied_message("Agent3", &peer);
-        assert!(m.contains("another computer on your network") && m.contains("computer narko"), "{m}");
+        assert!(m.contains("another computer on your network") && m.contains("computer niche"), "{m}");
         assert!(is_admission_refusal(&m));
         assert!(is_admission_refusal(&lan_lost_message("Agent3", &peer)));
         assert_eq!(

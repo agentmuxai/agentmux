@@ -400,6 +400,42 @@ async fn a_change_applied_after_the_countdown_raises_no_cap() {
     assert!(caps.day_usd.unwrap() < 9999.0, "{caps:?}");
 }
 
+/// The Schedule route refuses an agent's job that messages an agent whose runs report no cost: a drone trigger an agent
+/// turns on is held to the same rule, and one saved off is not.
+#[tokio::test]
+async fn an_agent_cannot_turn_on_a_trigger_that_messages_a_provider_with_no_cost() {
+    let state = crate::server::tests::test_state();
+    for (uid, slug, provider) in [("uid-nc-codex", "nc-codex", "codex"), ("uid-nc-claude", "nc-claude", "claude")] {
+        let mut def = crate::backend::storage::agents::test_agent_def(uid, slug, provider, "agent", 1, "");
+        def.slug = slug.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+    let message_to = |to: &str| {
+        json!({
+            "nodes": [
+                node("m", json!({ "kind": "message", "to": to, "body": "go" })),
+                node("done", json!({ "kind": "response", "template": "ok" })),
+            ],
+            "edges": [{ "id": "e1", "source": "m", "target": "done" }],
+        })
+    };
+    let body = |name: &str, to: &str, enabled: bool| {
+        let trigger = json!({ "name": "nightly", "kind": "cron", "cron": "0 2 * * *", "tz": "UTC", "enabled": enabled });
+        json!({ "name": name, "graph": message_to(to), "triggers": [trigger] })
+    };
+
+    let err = call(&state, "create", body("On", "nc-codex", true)).await.unwrap_err();
+    assert!(err.contains("doesn't report what a run costs") && err.contains("trigger off"), "{err}");
+    call(&state, "create", body("Off", "nc-codex", false)).await.unwrap();
+    let made = call(&state, "create", body("Reports", "nc-claude", true)).await.unwrap();
+
+    // Changing whom a trigger that is on messages is turning it on for that agent.
+    let drone = stored(&state, made["drone_id"].as_str().unwrap());
+    let change = json!({ "drone_id": drone.id, "expected_revision": revision_of(&drone), "graph": message_to("nc-codex") });
+    let err = call(&state, "update", change).await.unwrap_err();
+    assert!(err.contains("doesn't report what a run costs"), "{err}");
+}
+
 #[tokio::test]
 async fn a_new_drone_can_be_created_with_its_triggers() {
     let state = crate::server::tests::test_state();

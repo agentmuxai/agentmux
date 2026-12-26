@@ -98,6 +98,22 @@ async fn a_continuation_is_dropped_when_the_pane_is_turned_off_while_its_turn_is
     assert!(!sup.delivery_wanted(&pane), "Off landed between the route answer and the dispatch");
 }
 
+/// A lead that stops the agent while its turn is being prepared is not overruled by it (#51418).
+#[test]
+fn a_continuation_is_dropped_when_the_agent_is_stopped_while_its_turn_is_prepared() {
+    use crate::backend::agent_state::{DESIRED_STOPPED, META_DESIRED};
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let sup = watcher::for_test(store.clone());
+    let pane = pane_in(&store, "agent-stopped-by-lead", SupervisorStatus::Watching);
+    sup.start_delivery_for_test(&pane);
+    assert!(sup.delivery_wanted(&pane));
+    let mut block = store.get::<Block>(&pane).unwrap().unwrap();
+    block.meta.insert(META_DESIRED.into(), serde_json::json!(DESIRED_STOPPED));
+    store.update(&mut block).unwrap();
+    assert!(!sup.delivery_wanted(&pane));
+}
+
 /// A newer request for the pane (a mute, a newer turn) takes the pane over too, and so does switching the Supervisor off.
 #[test]
 fn a_continuation_is_dropped_when_a_newer_request_takes_the_pane_over() {

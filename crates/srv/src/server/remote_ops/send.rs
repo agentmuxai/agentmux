@@ -80,7 +80,7 @@ pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
 
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
-/// host differ only by how they are installed. Any of them may end in `:port` (`starpower/stable/macos-app:29702`), which
+/// host differ only by how they are installed. Any of them may end in `:port` (`stockroom/stable/macos-app:29702`), which
 /// two instances that look alike are told apart by. An install's own id (`Agents list` shows it as the instance's `install_id`)
 /// names it too, whatever else it looks like.
 pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
@@ -113,6 +113,7 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
         .collect();
     match found.as_slice() {
         [one] => Ok((*one).clone()),
+        [] if peers.is_empty() => Err(format!("no machine {wanted:?} among the LAN peers: none is known")),
         [] => {
             let known: Vec<String> = peers.iter().map(describe_peer).collect();
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))

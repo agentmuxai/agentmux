@@ -25,7 +25,7 @@ pub(crate) async fn delete_identity_account(
     require_revoke: bool,
 ) -> Result<DeleteIdentityAccountResult, String> {
     // The credential material goes BEFORE the row (layer 1 of
-    // ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md §4), best-effort: cleanup trouble
+    // ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14 §4), best-effort: cleanup trouble
     // never blocks the delete. The provider is read first so the log lines can carry it.
     let acct = mstore.identity_get(id).ok().flatten();
     let provider = acct.as_ref().map(|a| a.provider.clone()).unwrap_or_default();
