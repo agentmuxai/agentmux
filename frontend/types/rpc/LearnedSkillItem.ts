@@ -5,11 +5,11 @@ import type { LearnedSkillState } from "./LearnedSkillState";
 /**
  * One learned skill: its catalog entry's name and what is kept about it outside the `SKILL.md`.
  */
-export type LearnedSkillItem = { id: string, name: string, description: string, scope: LearnedSkillScope, state: LearnedSkillState,
+export type LearnedSkillItem = { id: string, name: string, description: string, scope: LearnedSkillScope, state: LearnedSkillState, 
 /**
  * The id of the agent it was learned from.
  */
-agent: string,
+agent: string, 
 /**
  * The numbers of the tasks that taught it, oldest first.
  */
