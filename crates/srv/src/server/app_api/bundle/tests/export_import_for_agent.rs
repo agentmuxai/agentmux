@@ -522,6 +522,26 @@ async fn resolving_ignores_catalog_rows_this_bundle_is_not_bound_to() {
 }
 
 #[tokio::test]
+async fn export_for_agent_does_not_find_a_deleted_entry() {
+    let state = test_state();
+    let config_dir = tempfile::tempdir().unwrap();
+    make_agent(&state, "agent-1", "/work/proj", config_dir.path());
+    let shared = crate::backend::storage::store::Bundle { is_global: true, ..make_bundle(&state, "bundle-1", "Be helpful.") };
+    state.id_store.bundle_upsert_with_version(&shared, "armory-ui", "", "human", "{}").unwrap();
+    let export = || {
+        bundle_export_for_agent_impl(&state.id_store, &state.mstore, &state.identity_store, ExportForAgentReq {
+            bundle_id: "bundle-1".to_string(),
+            agent_id: "agent-1".to_string(),
+            format: String::new(),
+        })
+    };
+    assert!(export().await.is_ok());
+    assert!(state.id_store.bundle_delete("bundle-1").unwrap());
+    let refused = export().await.err().expect("refused");
+    assert!(refused.contains("no instruction set with id bundle-1"), "{refused}");
+}
+
+#[tokio::test]
 async fn export_for_agent_includes_normal_components_and_native_memory() {
     let state = test_state();
     let config_dir = tempfile::tempdir().unwrap();
