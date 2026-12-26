@@ -62,9 +62,31 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         req.delivery_tier = Some("wan".to_string());
         req.v2 = Some(delivery);
     }
+    // Waited in a digest because it asked for no reply: the marker says so however long ago srv restarted, and keeps the
+    // kind a checked envelope proved.
+    if row.is_digest() {
+        req.reply = Some("none".to_string());
+        req.v2 = digest_delivery_of(row);
+    }
     // Proven here, so the inbox's marker says what the replay's does.
     req.prove_drone();
     req
+}
+
+/// The envelope facts of a message held for a digest, from what the digest hold wrote in the row: only for a message that
+/// arrived in a checked envelope (a message made here without one has none, live or replayed). What else an envelope can
+/// prove (a quote, a chain, a service, a receipt, a number) never waits, so there is nothing else to restore.
+fn digest_delivery_of(row: &HeldJekt) -> Option<crate::backend::jekt_v2::Delivery> {
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let digest = kept.get("digest")?;
+    let kind = match digest.get("kind")?.as_str()? {
+        "info" => "info",
+        "status" => "status",
+        "result" => "result",
+        _ => return None,
+    };
+    let expires = digest.get("expires").and_then(serde_json::Value::as_i64);
+    Some(crate::backend::jekt_v2::Delivery { kind, reply: "none", priority: "normal", expires, due: None, quote: None, service: None, order: None, chain: None })
 }
 
 /// The drone run a held message of a drone's own Message block was proven to come from, as `held_row` kept it when the hold ran (the
@@ -236,6 +258,21 @@ mod tests {
         damaged.wan_json = "{ not json".into();
         assert!(request_from_held(&damaged).v2.is_none());
         assert!(!held_marker(&damaged, None).marker.contains("service-verified"));
+    }
+
+    /// A message that waited in a digest says what it said when it was sent: that it wants no reply, and the kind its
+    /// envelope proved. A message made here had no envelope, and gets none.
+    #[test]
+    fn a_message_that_waited_in_a_digest_keeps_its_reply_and_kind() {
+        let mut held = row("", Some(true), "the build is green");
+        held.hold_reason = crate::backend::message_digest::REASON_DIGEST.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("REPLY=none") && marker.contains("V=1") && !marker.contains("KIND="), "{marker}");
+        held.delivery_tier = "lan".into();
+        held.lan_verified = Some(true);
+        held.wan_json = r#"{"digest":{"kind":"result","expires":null}}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("V=2") && marker.contains("KIND=result") && marker.contains("REPLY=none"), "{marker}");
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.
