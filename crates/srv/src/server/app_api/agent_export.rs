@@ -532,6 +532,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_next_export_removes_what_a_cut_one_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let file = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"memory and conversation").unwrap();
+            path
+        };
+        let aged = |name: &str| {
+            let path = file(name);
+            std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(ago).unwrap();
+            path
+        };
+        let id = "0123456789abcdef0123456789abcdef";
+        let cut = aged(&format!(".a.abf.{id}.amux-export.part"));
+        // Another export is writing this one: it holds the file's lock.
+        let held = aged(&format!(".b.abf.{id}.amux-export.part"));
+        let writer = std::fs::OpenOptions::new().write(true).open(&held).unwrap();
+        writer.try_lock().unwrap();
+        // Too young to tell, and files that are not an export's.
+        let young = file(&format!(".c.abf.{id}.amux-export.part"));
+        let others = [aged("notes.part"), aged(".notes.part"), aged(&format!(".d.abf.{id}.part")), aged(".e.abf.0123.amux-export.part")];
+
+        write_new_whole(&dir.path().join("new.abf"), |file| Ok(((), file))).unwrap();
+
+        assert!(!cut.exists(), "a cut export's file is removed");
+        assert!(held.exists(), "a running export's file stays");
+        assert!(young.exists());
+        for other in others {
+            assert!(other.exists(), "{}", other.display());
+        }
+    }
+
+    #[test]
     fn a_new_file_has_its_name_only_once_it_is_whole() {
         use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
