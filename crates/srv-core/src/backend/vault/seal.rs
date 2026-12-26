@@ -312,6 +312,12 @@ pub fn test_key() -> Key {
     Zeroizing::new([7u8; KEY_LEN])
 }
 
+/// Empties the process's copy of the key, as a new process would start.
+#[cfg(test)]
+pub(crate) fn forget_cached() {
+    *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 /// Tests use [`test_key`] instead of the keychain.
 #[cfg(any(test, feature = "test-support"))]
 pub fn use_test_key() {
@@ -349,6 +355,46 @@ mod tests {
         assert!(refuse_new_key(false).is_none());
         let said = refuse_new_key(true).unwrap();
         assert!(said.contains("sealed with it exists") && said.contains("a new key is not made"), "{said}");
+    }
+
+    /// Reading a locked item opens the system's dialog and waits on it: no read of the stored key is made, and the
+    /// refusal isn't kept, so the key reads as before once the keyring is unlocked.
+    #[test]
+    fn a_locked_keyring_is_not_read_for_the_vault_key_and_the_key_is_back_once_unlocked() {
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+
+        fake::set_locked(true);
+        let reads = [
+            key(false).map(|_| ()),
+            key(true).map(|_| ()),
+            stored_key().map(|_| ()),
+            stored_key_fresh().map(|_| ()),
+            stored_key_fresh_or_damaged().map(|_| ()),
+        ];
+        for read in reads {
+            let refused = read.unwrap_err();
+            assert!(refused.contains("unlock your keyring"), "{refused}");
+        }
+        assert!(cached().is_none());
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        assert!(*key(false).unwrap() == *test_key());
+    }
+
+    /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
+    #[test]
+    fn no_vault_key_is_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+
+        fake::set_locked(true);
+        assert!(key(true).is_err());
+
+        fake::set_locked(false);
+        assert!(stored_key().unwrap().is_none(), "nothing was made while it was locked");
     }
 
     #[test]

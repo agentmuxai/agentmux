@@ -361,6 +361,30 @@ mod tests {
         Note { agent: agent.to_string(), text: text.to_string(), kind }
     }
 
+    /// The Vault key is not read while the keyring is locked, and some of its readers only look at the copy already
+    /// read: noticing the unlock reads it again.
+    #[test]
+    fn an_unlock_reads_the_vault_key_again() {
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        seal::forget_cached();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        look_at_keyring_with(|| {});
+
+        for _ in 0..200 {
+            if seal::cached().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(seal::cached().is_some(), "read again after the unlock");
+    }
+
     /// Any read of the sign-in looks at the keyring, so one between two ticks can be the first to find it unlocked.
     /// The subscriber is told all the same.
     #[test]

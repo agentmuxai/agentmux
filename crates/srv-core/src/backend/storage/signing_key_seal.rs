@@ -912,6 +912,32 @@ mod tests {
         assert_eq!(store.seal_signing_keys(&vault).unwrap(), 0, "nothing left to seal");
     }
 
+    /// A boot pass that finds the keyring locked reads nothing and records nothing against the keys: they open once
+    /// it is unlocked, with no restart.
+    #[test]
+    fn a_locked_keyring_at_start_does_not_leave_the_signing_keys_unavailable() {
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        clear_unavailable();
+        let store = Store::open_in_memory().unwrap();
+        one_row_in_every_object_table(&store);
+        let vault = Store::open_in_memory().unwrap();
+        store.seal_signing_keys(&vault).unwrap();
+        // The next start: the key is stored, nothing is read yet, and the keyring is locked.
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+
+        store.seal_signing_keys(&vault).unwrap();
+
+        assert!(seal::cached().is_none(), "nothing was read");
+        assert!(unavailable().is_none(), "{:?}", unavailable());
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        store.verify_signing_keys().unwrap();
+        assert!(seal::key(false).is_ok() && unavailable().is_none());
+    }
+
     #[test]
     fn sealed_signing_keys_count_as_sealed_agent_data() {
         seal::use_test_key();
