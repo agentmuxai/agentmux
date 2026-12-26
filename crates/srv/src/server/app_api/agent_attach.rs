@@ -90,6 +90,10 @@ fn write_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Opt
     if let Err(e) = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         tracing::warn!(block_id, desired, "could not record the agent's desired state: {e}");
     }
+    if desired == DESIRED_RUNNING {
+        // It hears now how its requests to the person ended while it was stopped.
+        crate::backend::vault::request_notes::on_started(block_id);
+    }
 }
 
 /// Record the agent as wanted running, unless a stop was decided as, or after, `started_at_ms`: the
