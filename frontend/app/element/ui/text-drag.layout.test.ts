@@ -22,7 +22,9 @@ const BROWSER = findBrowser();
 // The guard's own source, compiled to a script that leaves its exports on `TD`.
 const compile = (file: string) =>
     ts.transpileModule(readFileSync(join(__dirname, file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const GUARD = `var OUT = {}; (function (exports) {${compile("drag-lag.ts")}})(OUT); var TD = {}; (function (exports, require) {${compile("text-drag.ts")}})(TD, function () { return OUT; });`;
+// The guard's one import from outside this folder asks which system it is on: the page's browser says.
+const PLATFORM = `{ isMacOS: function () { return navigator.platform.indexOf("Mac") === 0; } }`;
+const GUARD = `var OUT = {}; (function (exports) {${compile("drag-lag.ts")}})(OUT); var TD = {}; (function (exports, require) {${compile("text-drag.ts")}})(TD, function (from) { return from === "@/util/platformutil" ? ${PLATFORM} : OUT; });`;
 // The stylesheet rules the guard turns its marker into: the real ones, not a copy.
 const RULES = "";
 
@@ -103,7 +105,41 @@ async function drag(p: DrivenPage): Promise<Run> {
     await p.mouse("mouseReleased", at.x, at.y);
     await new Promise((res) => setTimeout(res, 100));
     steps.released = await sel();
+    // Which end the keyboard moves next: the drag above ends backward.
+    await shiftArrow(p, "Right");
+    steps.shiftRight = await sel();
     return { steps, slotEvents: await p.eval<number>(`window.__slotEvents`) };
+}
+
+/** Three presses of Shift+Left or Shift+Right, with the editing command each one runs. */
+async function shiftArrow(p: DrivenPage, side: "Left" | "Right"): Promise<void> {
+    const key = `Arrow${side}`;
+    for (let i = 0; i < 3; i++) await p.key(key, key, side === "Left" ? 37 : 39, 8, [`move${side}AndModifySelection`]);
+    await new Promise((res) => setTimeout(res, 60));
+}
+
+/**
+ * A drag out to the left a pixel at a time, as a real mouse moves (the big jumps above pass the drag's slop on the
+ * first move, before the engine has selected anything), then Shift+Right.
+ */
+async function slowDrag(p: DrivenPage): Promise<Sel[]> {
+    for (let i = 0; i < 50 && !(await p.eval<boolean>(`!!document.getElementById("f")`)); i++) await new Promise((res) => setTimeout(res, 100));
+    const r = await p.eval<{ left: number; right: number; top: number }>(
+        `(() => { const b = document.getElementById("f").getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top }; })()`
+    );
+    const sel = () => p.eval<Sel>(`(() => { const f = document.getElementById("f"); return [f.selectionStart, f.selectionEnd, f.selectionDirection]; })()`);
+    const x = r.left + (r.right - r.left) * 0.4;
+    const y = r.top + 9;
+    await p.mouse("mouseMoved", x, y);
+    await p.mouse("mousePressed", x, y);
+    let at = x;
+    while (at > r.left - 20) await p.mouse("mouseMoved", --at, y);
+    await new Promise((res) => setTimeout(res, 60));
+    await p.mouse("mouseReleased", at, y);
+    await new Promise((res) => setTimeout(res, 100));
+    const released = await sel();
+    await shiftArrow(p, "Right");
+    return [released, await sel()];
 }
 
 const SIZE = { width: 1000, height: 600 };
@@ -129,4 +165,12 @@ describe.skipIf(!BROWSER)("a selection drag out of a text field", () => {
             expect(moved.slotEvents).toBe(0);
         }, 120_000);
     }
+    it("keeps the character next to the press, in a slow drag out of a textarea in a pane moved by a transform", async () => {
+        const c: Case = { kind: "textarea", x: 400, zoom: 1 };
+        const [moved, control] = [
+            await driveInBrowser(BROWSER!, fixture(c, "transform"), SIZE, slowDrag),
+            await driveInBrowser(BROWSER!, fixture(c, "margin"), SIZE, slowDrag),
+        ];
+        expect(moved).toEqual(control);
+    }, 120_000);
 });

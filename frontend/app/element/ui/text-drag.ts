@@ -30,6 +30,9 @@
  * pointer pulled into the box (`caretPositionFromPoint`, which maps correctly) and sets the selection from
  * the press's anchor to it.
  *
+ * On macOS a selection made with the mouse has no direction, and Shift with an arrow then moves the end on the
+ * arrow's side. The selection set here has none either there, or those keys would move only the dragged end.
+ *
  * It covers every `<input>` and `<textarea>`, kit or not, and ends on release, cancel, a move with no
  * button down, the window losing focus or the field leaving the page. Installed once at startup.
  */
@@ -42,6 +45,7 @@ const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "passwo
 /** Fields that are not ours to guard: the terminal's hidden input, and anything marked. */
 const SKIP = ".xterm, [data-text-drag-skip]";
 
+import { isMacOS } from "@/util/platformutil";
 import { beginSelectDrag, endSelectDrag } from "./drag-lag";
 
 /** The text field a press landed on, or null. */
@@ -67,7 +71,7 @@ interface Drag {
     pointerId: number;
     /** The field's box, read once in the drag (the page does not move under a held press), or null before. */
     box: DOMRect | null;
-    /** The fixed end of the selection, known once the drag is marked. Null for a word or line drag. */
+    /** The fixed end of the selection, read at the first move. */
     anchor: number | null;
     /** Where the pointer is now. */
     at: { x: number; y: number };
@@ -95,12 +99,22 @@ function selectionToward(doc: Document, field: Field, anchor: number, x: number,
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return null;
     const at = caretInField(doc, field, x, y, r);
     if (at === null) return null;
-    return { start: Math.min(anchor, at), end: Math.max(anchor, at), dir: at < anchor ? ("backward" as const) : ("forward" as const) };
+    const dir: "forward" | "backward" | "none" = isMacOS() ? "none" : at < anchor ? "backward" : "forward";
+    return { start: Math.min(anchor, at), end: Math.max(anchor, at), dir };
 }
 
-/** The end of the selection that stays put while the pointer drags the other. */
-function anchorOf(field: Field): number {
-    return (field.selectionDirection === "backward" ? field.selectionEnd : field.selectionStart) ?? 0;
+/**
+ * The end of the selection that stays put while the pointer drags the other. Read at the first move, before the
+ * engine has moved anything: later, a selection with no direction no longer says which end the press was.
+ */
+function anchorOf(doc: Document, field: Field, pressX: number, pressY: number): number {
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? 0;
+    if (field.selectionDirection === "backward") return end;
+    if (field.selectionDirection === "forward" || start === end) return start;
+    // A Shift+press that extended a selection with no direction: the end farther from the press stays.
+    const press = caretInField(doc, field, pressX, pressY);
+    return press !== null && press - start < end - press ? end : start;
 }
 
 // The attributes go on at the first move, not at the press. The old root attribute restyled the
@@ -112,7 +126,6 @@ function anchorOf(field: Field): number {
 function markDrag(doc: Document, d: Drag): void {
     d.marked = true;
     beginSelectDrag();
-    d.anchor = anchorOf(d.field);
     d.field.setAttribute(FIELD_ATTR, "");
     // The field keeps the pointer: nothing else is hovered and the release lands on the field, not on a pane or row, with no
     // rule that restyles the page (the old root attribute restyled all of it at this first move).
@@ -220,6 +233,7 @@ export function installTextDragGuard(win: Window = window): () => void {
             return;
         }
         drag.at = { x: p.clientX, y: p.clientY };
+        drag.anchor ??= anchorOf(doc, drag.field, drag.x, drag.y);
         if (!drag.marked && Math.hypot(p.clientX - drag.x, p.clientY - drag.y) >= DRAG_SLOP_PX) markDrag(doc, drag);
         follow();
     };
