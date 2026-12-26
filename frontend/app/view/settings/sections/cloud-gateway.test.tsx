@@ -33,7 +33,28 @@ describe("CloudGateway", () => {
     afterEach(() => cleanup());
 
     it("reads a saved setting as the choice it is", () => {
-        expect(["", "production", "Staging", "https://gateway.example.org"].map(choiceOf)).toEqual(["production", "production", "staging", "own"]);
+        expect(["", "production", "Staging", "https://gateway.example.org"].map(choiceOf)).toEqual(["production", "production", "own", "own"]);
+    });
+
+    it("offers production and your own, and nothing else", () => {
+        render(() => <CloudGateway />);
+        expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Production", "Your own"]);
+    });
+
+    it("shows a stored staging as your own with its address, and writes nothing", () => {
+        setSaved({ "cloud:gateway": "staging" });
+        render(() => <CloudGateway />);
+        expect(screen.getByRole("radio", { name: "Your own" }).getAttribute("aria-checked")).toBe("true");
+        expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://muxbus.staging.agentmux.ai");
+        expect(written).toEqual([]);
+    });
+
+    it("selects the staging gateway again from its address typed under your own", () => {
+        render(() => <CloudGateway />);
+        fireEvent.click(screen.getByRole("radio", { name: "Your own" }));
+        fireEvent.input(screen.getByLabelText("Gateway address"), { target: { value: "https://muxbus.staging.agentmux.ai" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect(written).toEqual([["cloud:gateway", "https://muxbus.staging.agentmux.ai"]]);
     });
 
     it("shows what is in use and where it came from", () => {
@@ -42,12 +63,11 @@ describe("CloudGateway", () => {
         expect(refresh).toHaveBeenCalled();
     });
 
-    it("saves staging at once, and production as no setting at all", () => {
+    it("saves production at once, as no setting at all", () => {
+        setSaved({ "cloud:gateway": "staging" });
         render(() => <CloudGateway />);
-        fireEvent.click(screen.getByRole("radio", { name: "Staging" }));
-        expect(written).toEqual([["cloud:gateway", "staging"]]);
         fireEvent.click(screen.getByRole("radio", { name: "Production" }));
-        expect(written[1]).toEqual(["cloud:gateway", null]);
+        expect(written).toEqual([["cloud:gateway", null]]);
     });
 
     it("saves an address of your own only when it can be a gateway, and says what is wrong when it cannot", () => {
@@ -73,7 +93,7 @@ describe("CloudGateway", () => {
         expect(screen.getByRole("radio", { name: "Your own" }).getAttribute("aria-checked")).toBe("true");
         expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://gateway.example.org");
         setSaved({ "cloud:gateway": "staging" });
-        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+        expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://muxbus.staging.agentmux.ai");
         setSaved({});
         expect(screen.getByRole("radio", { name: "Production" }).getAttribute("aria-checked")).toBe("true");
     });
@@ -97,14 +117,14 @@ describe("CloudGateway", () => {
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         setSaved({ "cloud:gateway": "https://two.example.org" });
         setSaved({ "cloud:gateway": "staging" });
-        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+        expect(input().value).toBe("https://muxbus.staging.agentmux.ai");
     });
 
     it("follows the first change away from a saved address nobody touched", () => {
         setSaved({ "cloud:gateway": "https://one.example.org" });
         render(() => <CloudGateway />);
         setSaved({ "cloud:gateway": "staging" });
-        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+        expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://muxbus.staging.agentmux.ai");
     });
 
     it("says when the setting names another gateway than the one in use", () => {
