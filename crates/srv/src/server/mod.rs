@@ -92,6 +92,7 @@ pub(crate) mod compact_backstop;
 pub(crate) mod spend_watch;
 pub(crate) mod spend_watch_dsh;
 pub(crate) mod startup_refresh;
+mod factory_rules_notes;
 mod container_tool_chunk;
 mod container_compaction_started;
 pub(crate) mod jekt_held;
