@@ -169,10 +169,10 @@ fn a_lost_removals_key_comes_back_only_when_that_removal_is_the_chains_again() {
     join(&mut a, &mut c, "kanban");
     join(&mut a, &mut d, "kanban");
     catch_up(&mut b, &mut a);
-    let gone = ended(&[(&a, 0)]);
+    let (without_d, without_c) = (ended(&[(&a, 0), (&b, 0), (&c, 0)]), ended(&[(&a, 0), (&b, 0), (&d, 0)]));
     let (aid, cid, did) = (a.id.clone(), c.id.clone(), d.id.clone());
-    let by_a = a.with(|ctx| ops::change(ctx, C, Change::Remove { id: did, ended: gone.clone() })).unwrap();
-    let by_b = b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: gone.clone() })).unwrap();
+    let by_a = a.with(|ctx| ops::change(ctx, C, Change::Remove { id: did, ended: without_d })).unwrap();
+    let by_b = b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: without_c })).unwrap();
     let with_bs = b.chains[C].clone();
     let key = SqlKeys(&b.conn).get(C, 1).expect("b made the key of its removal");
     b.with(|ctx| ops::members(ctx, &aid, &MembersReq { collection: C.into(), have_n: 4, offered: vec![by_a], beside: Vec::new(), own_removal: false })).unwrap();
@@ -414,7 +414,7 @@ fn a_removal_another_machine_made_and_gave_its_key_for_leaves_no_key_when_it_los
 }
 
 #[test]
-fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_first() {
+fn two_removals_that_lose_in_one_batch_each_give_up_their_epoch_whichever_is_replaced_first() {
     let (mut a, mut b, mut c, mut d) = (n(1), n(2), n(3), n(4));
     a.found("kanban", Policy::AutoProven);
     join(&mut a, &mut b, "kanban");
@@ -442,9 +442,11 @@ fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_f
     let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![late, early], beside: Vec::new(), own_removal: false };
     let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(ans.taken.iter().all(|t| matches!(t, Ok(super::members::Taken::Replaced(_)))), "{:?}", ans.taken);
-    assert_eq!(b.epochs(), vec![0, 1, 2], "both removals are signed again");
+    // Past 1 << 31 are the places b keeps the keys of its own lost removals: no epoch.
+    assert_eq!(b.epochs(), vec![0, 1, 2, (1 << 31) | 1, (1 << 31) | 2], "both removals are signed again");
     for (epoch, lost) in [1, 2].into_iter().zip(lost) {
-        assert_ne!(*SqlKeys(&b.conn).get(C, epoch).unwrap(), lost, "the keys of both lost removals are forgotten");
+        assert_ne!(*SqlKeys(&b.conn).get(C, epoch).unwrap(), lost, "neither lost removal's key is its epoch's");
+        assert_eq!(*SqlKeys(&b.conn).get(C, (1 << 31) | epoch).unwrap(), lost, "each is kept aside, to open with only");
     }
 }
 
