@@ -51,8 +51,8 @@ pub fn keep_own_files_out_of_git(work_dir: &Path) {
     }
 }
 
-/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. Only
-/// lines AgentMux added go; one the person wrote above its comment stays.
+/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. A line
+/// above AgentMux's comment is the person's and stays. One they wrote below it can't be told from AgentMux's, and goes.
 pub fn show_to_git(work_dir: &Path, names: &[&str]) {
     let Some((exclude, patterns)) = entries_for(work_dir, names) else {
         return;
