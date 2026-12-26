@@ -100,6 +100,12 @@
     }
 }
 
+// The running time on Stop, in a narrow card only (below): elsewhere the sentence with it is on screen.
+.agent-notice-stop-time {
+    display: none;
+    font-variant-numeric: tabular-nums;
+}
+
 // Stop's own row: one with the others, except where the three don't fit on one row (below).
 .agent-notice-stop {
     display: contents;
@@ -178,17 +184,13 @@
         }
     }
 
-    // In a very low narrow pane the card holds little more than the countdown and Stop: the countdown comes first,
-    // above the headline, so it is what shows with Stop. (With a question open the card keeps its order, below.)
-    .agent-notice-deadline {
-        order: -1;
+    // A very low narrow pane has room for little more than Stop, which is always on screen: the running time is on it
+    // too, so the headline (who is started) gets what is left, not the sentence with the countdown.
+    .agent-notice-stop-time {
+        display: inline;
     }
 
     .agent-request-stack:has(.agent-question-panel) .agent-notice-card {
-        > .agent-notice-deadline {
-            order: 0;
-        }
-
         // With a question open too the card is very short. Two lines of the headline at most: a longer one (a long
         // name, a wider font) pushed the countdown's line under Stop's row.
         > .agent-notice-title {
@@ -234,5 +236,24 @@
 
     .agent-notice-body {
         order: 1;
+    }
+}
+
+// The smallest pane at a high app zoom: about 48 px of card, most of it Stop. With less space around the words the
+// headline's first line fits above it, whole. The app zoom scales the card and not the pane, so these are rules for what
+// is in the card, which measures the card: one for the card itself would measure the pane.
+@container (max-width: 200px) {
+    .agent-notice-title {
+        margin-top: calc(1px - var(--space-1));
+        line-height: var(--leading-tight);
+    }
+
+    .agent-notice-stop {
+        margin: calc(-1 * var(--space-0-5)) 0;
+        padding: var(--space-0-5) 0;
+
+        > button {
+            padding-inline: var(--space-1);
+        }
     }
 }

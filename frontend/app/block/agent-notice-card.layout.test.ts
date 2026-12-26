@@ -33,7 +33,7 @@ const TOKENS = `:root{
   --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;--modal-bg-color:#1c1c1c;
   --main-bg-color:#111;--hover-bg-color:#333;--error-text-color:#eb755d;--font-sans:Arial,sans-serif;--text-2xs:10px;
   --text-xs:11px;--text-sm:12px;--text-base:13px;--text-md:14px;--font-weight-medium:500;--leading-tight:1.2;
-  --space-1:4px;--space-1-5:6px;--space-2:8px;--space-3:12px;--space-4:16px;--radius-sm:0;--radius-md:0;
+  --space-0-5:2px;--space-1:4px;--space-1-5:6px;--space-2:8px;--space-3:12px;--space-4:16px;--radius-sm:0;--radius-md:0;
   --ui-font-size:12px;--ui-font-weight:500;--ui-pad-y:4px;--ui-pad-x:12px;--ui-gap:6px;--ui-height:26px;--ui-icon-size:12px;
 }
 body{margin:0;background:#000;color:#ddd;font:13px Arial,sans-serif}
@@ -70,26 +70,27 @@ const CASES = [
     // The two short ones as the app has them: the working line, the status rows and the composer under the card.
     { id: "wide-short-rows", width: 345, height: 260, longName: true, below: 98 },
     { id: "narrow-low-rows", width: 237, height: 240, longName: true, below: 98 },
-    // So low (the context row wraps, and there is a finished turn's row) that the card holds the countdown and Stop, not
-    // the headline too.
-    { id: "narrow-very-low", width: 237, height: 206, longName: true, below: 122, countdownOnly: true },
+    // So low that the card holds Stop and the start of the headline: a 237x240 pane without its title bar, under the
+    // rows a finished turn adds, and the same pane at 150% app zoom.
+    { id: "narrow-very-low", width: 237, height: 206, longName: true, below: 122, low: true },
+    { id: "narrow-very-low-zoomed", width: 237, height: 189, longName: true, below: 114, low: true, zoom: 1.5 },
 ];
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
 
-function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60): string {
+function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60, zoom = 1): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
     const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${font}-${id}" class="view ${font}" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
 <div style="flex:1 1 auto;min-height:0;background:#181818"></div>
-<div class="agent-request-stack">${asking}<div class="pane-request-dock">
+<div class="agent-request-stack" style="zoom:${zoom}">${asking}<div class="pane-request-dock">
 <section class="agent-notice-card" data-prompt-class="permit">
 <div class="prompt-frame__head"><span class="prompt-frame__label">Allow</span></div>
 <h3 class="agent-notice-title">opener is starting a new agent, made-up-helper${longName ? "-for-the-preview-docs" : ""}</h3>
 <p class="agent-notice-deadline"><b>Starts in 0:22</b> unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
-<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow opener to start agents")}${button("Start now")}</div>
+<div class="agent-notice-actions"><div class="agent-notice-stop">${button('Stop it <span class="agent-notice-stop-time" aria-hidden="true">0:22</span>')}</div>${button("Always allow opener to start agents")}${button("Start now")}</div>
 </section></div></div>
 <div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:${below}px"></div></div></div>`;
 }
@@ -117,6 +118,11 @@ const at = (card, x, y) => {
   return el && el.closest('.agent-notice-title, .agent-notice-deadline, .agent-notice-body') ? 'text' : 'clear';
 };
 const firstLine = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0]; };
+const rectOf = (el, words) => {
+  const text = el.firstChild, at = words.exec(text.data), r = document.createRange();
+  r.setStart(text, at.index); r.setEnd(text, at.index + at[0].length);
+  return r.getBoundingClientRect();
+};
 const result = {};
 for (const view of document.querySelectorAll('.view')) {
   const q = (s) => view.querySelector(s);
@@ -135,6 +141,10 @@ for (const view of document.querySelectorAll('.view')) {
     below: at(card, buttons[0].getBoundingClientRect().left + 20, () => buttons[0].getBoundingClientRect().bottom + 2),
     // How far the countdown's first line reaches under Stop's row (0: the line is whole).
     countdownCut: Math.max(0, firstLine(deadline).bottom - q('.agent-notice-stop').getBoundingClientRect().top),
+    // The running time on Stop, and what is started, as far as it is above Stop's row.
+    stopTime: getComputedStyle(q('.agent-notice-stop-time')).display === 'none' ? 0 : shown(q('.agent-notice-stop-time')),
+    nameAboveStop: q('.agent-notice-stop').getBoundingClientRect().top - rectOf(title, /made-up-helper/).bottom,
+    firstLineAboveStop: q('.agent-notice-stop').getBoundingClientRect().top - firstLine(title).bottom,
     // With Stop's row stuck: how far the row stops short of the card's inside edge.
     underRow: card.getBoundingClientRect().bottom - card.clientTop - q('.agent-notice-stop').getBoundingClientRect().bottom,
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
@@ -159,6 +169,9 @@ interface Measured {
     above: string;
     below: string;
     countdownCut: number;
+    stopTime: number;
+    nameAboveStop: number;
+    firstLineAboveStop: number;
     underRow: number;
     pastRight: number;
     composerBelowPane: number;
@@ -168,7 +181,7 @@ let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
     const html = FONTS.map(
-        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, false, c.longName, c.below)).join("") + pane(f.key, "with-question", 237, 361, true)
+        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, false, c.longName, c.below, c.zoom)).join("") + pane(f.key, "with-question", 237, 361, true)
     ).join("");
     // Measured once the fonts are in, and each says whether it is: a fallback would measure the machine's font.
     const load = JSON.stringify(FONTS.flatMap((f) => [`15px "${f.family}"`, `bold 15px "${f.family}"`]));
@@ -188,7 +201,7 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
         expect(of("wide").fontLoaded, JSON.stringify(of("wide"))).toBe(true);
     });
 
-    for (const c of CASES.filter((c) => !c.countdownOnly)) {
+    for (const c of CASES.filter((c) => !c.low)) {
         it(`${c.id}: the headline, the countdown and Stop are on screen before any scrolling, uncovered`, () => {
             const m = of(c.id);
             const seen = JSON.stringify(m);
@@ -202,13 +215,29 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
         });
     }
 
-    it("narrow-very-low: the whole countdown and Stop are on screen before any scrolling", () => {
+    for (const c of CASES.filter((c) => c.low)) {
+        it(`${c.id}: Stop and the running time are on screen before any scrolling`, () => {
+            const m = of(c.id);
+            const seen = JSON.stringify(m);
+            expect(m.stopTime, seen).toBeGreaterThan(0.99);
+            expect(m.buttons[0], seen).toBeGreaterThan(0.99);
+            expect(m.pastRight, seen).toBeLessThanOrEqual(1);
+            expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+        });
+    }
+
+    it("narrow-very-low: the name of what is started is above Stop", () => {
         const m = of("narrow-very-low");
-        const seen = JSON.stringify(m);
-        expect(m.deadline, seen).toBeGreaterThan(0.99);
-        expect(m.buttons[0], seen).toBeGreaterThan(0.99);
-        expect(m.countdownCovered, seen).toBeLessThanOrEqual(1);
-        expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+        expect(m.nameAboveStop, JSON.stringify(m)).toBeGreaterThanOrEqual(-1);
+    });
+
+    it("narrow-very-low-zoomed: the headline's first line is whole above Stop", () => {
+        const m = of("narrow-very-low-zoomed");
+        expect(m.firstLineAboveStop, JSON.stringify(m)).toBeGreaterThanOrEqual(-1);
+    });
+
+    it("a wide card keeps the time in its sentence alone", () => {
+        expect(of("wide").stopTime).toBe(0);
     });
 
     it("with a question open beside it, Stop is still on screen and the headline uncovered", () => {
