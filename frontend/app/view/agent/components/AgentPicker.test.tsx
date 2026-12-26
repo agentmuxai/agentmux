@@ -755,6 +755,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
     });
 
     it("handleReattach opens an agent with no saved folder where srv has run it, not in a new folder; a fork still gets its own", async () => {
+        vi.mocked(RpcApi.ForkAgentDefinitionCommand).mockResolvedValue(baseDef({ id: "forked-def", name: "X #2", parent_id: "user-maks" }));
         const model = makeMockModel();
         render(() => <AgentPicker model={model as any} />);
         fireEvent.click(await screen.findByTestId("reattach-trigger"));
