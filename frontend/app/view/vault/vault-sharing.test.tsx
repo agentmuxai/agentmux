@@ -16,6 +16,7 @@ const shareLan = vi.fn<(id: string) => Promise<unknown>>();
 const stopSync = vi.fn<(id: string) => Promise<unknown>>();
 const removeMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 const askRejoin = vi.fn<(id: string) => Promise<unknown>>();
+const keepMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 const [sharingSetting, setSharingSetting] = createSignal<boolean | undefined>(true);
 vi.mock("@/app/store/global", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/global")>()),
@@ -23,13 +24,16 @@ vi.mock("@/app/store/global", async (importOriginal) => ({
 }));
 const updateVault = vi.fn<(id: string, name: string, agents: unknown) => Promise<unknown>>();
 const allowJoin = vi.fn<(id: string, machine: string) => Promise<unknown>>();
+const stopPreview = vi.fn<(id: string) => Promise<{ entries: number; stay: number }>>();
 vi.mock("./vault-store", () => ({
     vaultList: () => vaults(),
     shareLan: (id: string) => shareLan(id),
     stopSync: (id: string) => stopSync(id),
+    stopPreview: (id: string) => stopPreview(id),
     allowJoin: (id: string, machine: string) => allowJoin(id, machine),
     removeMachine: (id: string, machine: string) => removeMachine(id, machine),
     askRejoin: (id: string) => askRejoin(id),
+    keepMachine: (id: string, machine: string) => keepMachine(id, machine),
     updateVault: (id: string, name: string, agents: unknown) => updateVault(id, name, agents),
 }));
 
@@ -45,7 +49,8 @@ const arrived: VaultInfo = {
     label: "Work (from maple-laptop)",
     sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false, rejoining: false },
 };beforeEach(() => {
-    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin]) f.mockReset().mockResolvedValue({});
+    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin, keepMachine]) f.mockReset().mockResolvedValue({});
+    stopPreview.mockReset().mockResolvedValue({ entries: 2, stay: 0 });
     setVaults([]);
     setSharingSetting(true);
 });
@@ -156,7 +161,7 @@ describe("the card for a Vault that arrived", () => {
 });
 
 describe("a machine that asks to join a shared Vault", () => {
-    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc" }], machines: [], removed: false, rejoining: false } };
+    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc", left_out: false }], machines: [], removed: false, rejoining: false } };
 
     it("is shown under the Vaults row with what it is and what it would be shown, and is allowed only by the person's yes", async () => {
         setVaults([asked]);
@@ -181,10 +186,60 @@ describe("a machine that asks to join a shared Vault", () => {
         await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no longer asking"));
     });
 
+    it("offers Don't allow only for one let in by a change that didn't go through, asks in the card, and says what it could read", async () => {
+        setVaults([asked]);
+        render(() => <VaultJoinCards />);
+        expect(screen.queryByRole("button", { name: "Don't allow" })).toBeNull();
+        cleanup();
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [{ id: "e1", label: "Invoice provider key" }] });
+        setVaults([{ ...asked, sharing: { ...asked.sharing!, joins: [{ machine: "3fa91c27d0aa", name: "studio-pc", left_out: true }] } }]);
+        render(() => <VaultJoinCards />);
+        fireEvent.click(screen.getByRole("button", { name: "Don't allow" }));
+        expect(screen.getByText("Keep studio-pc (3fa91c27) out of Work?")).toBeTruthy();
+        expect(removeMachine).not.toHaveBeenCalled();
+        const yes = screen.getAllByRole("button", { name: "Don't allow" }).at(-1)!;
+        fireEvent.click(yes);
+        await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        await waitFor(() => expect(screen.getByText("studio-pc (3fa91c27) was removed from Work")).toBeTruthy());
+        expect(screen.getByText("Invoice provider key")).toBeTruthy();
+        expect(allowJoin).not.toHaveBeenCalled();
+    });
+
     it("has no card when nothing waits", () => {
         setVaults([shared, arrived]);
         render(() => <VaultJoinCards />);
         expect(screen.queryByText(/asks to join/)).toBeNull();
+    });
+});
+
+describe("the cards that give a Vault or agents something", () => {
+    // What a person alone may answer is marked for them: an agent's look and clicks leave it out.
+    const persons = (name: string) => screen.getByRole("button", { name }).closest("[data-operator-only][data-operator-item]");
+
+    it("marks the card for a Vault that arrived as the person's own", () => {
+        setVaults([arrived]);
+        render(() => <VaultArrivalCards />);
+        expect(persons("Allow agents")).not.toBeNull();
+        expect(persons("Stop syncing on this computer")).not.toBeNull();
+    });
+
+    it("marks the card for a machine that asks to join as the person's own", () => {
+        setVaults([{ ...shared, sharing: { ...shared.sharing!, joins: [{ machine: "0123456789abcdef", name: "maple-laptop", left_out: true }] } }]);
+        render(() => <VaultJoinCards />);
+        expect(persons("Allow")).not.toBeNull();
+        expect(persons("Don't allow")).not.toBeNull();
+    });
+});
+
+describe("the question before stopping on a computer that has a copy", () => {
+    it("says how many entries would stay as things stand, and that one not heard from keeps them", async () => {
+        stopPreview.mockResolvedValue({ entries: 5, stay: 3 });
+        setVaults([arrived]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        fireEvent.click(screen.getByRole("button", { name: "Stop syncing on this computer" }));
+        await waitFor(() => expect(document.body.textContent).toContain("As things stand, 3 of its 5 entries would stay here."));
+        expect(document.body.textContent).toContain("in the last 15 minutes");
+        expect(stopPreview).toHaveBeenCalledWith("vault-r");
     });
 });
 
@@ -233,6 +288,64 @@ describe("the machines in a shared Vault", () => {
         expect(screen.getByText("Mail login")).toBeTruthy();
     });
 
+    it("counts one entry it could read as one", async () => {
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 1, held: [{ id: "e1", label: "Mail login" }] });
+        setVaults([two]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+        const buttons = screen.getAllByRole("button", { name: "Remove" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await waitFor(() => expect(screen.getByText(/It keeps the 1 entry it could read here/)).toBeTruthy());
+    });
+
+    const stuck = { state: "unshared", behind: 1, at: 0, machine: "studio-pc", stuck_id: "3fa91c27d0aa", stuck_name: "studio-pc" };
+
+    it("offers to remove or keep a machine nobody can remove again, and keeps it only when the person confirms", async () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/removing studio-pc \(3fa91c27\) didn't go through, and the computer that asked is no longer in Work/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Keep studio-pc (3fa91c27)" }));
+        expect(screen.getByText("Keep studio-pc (3fa91c27) in Work?")).toBeTruthy();
+        expect(keepMachine).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Keep and share" }));
+        await waitFor(() => expect(keepMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        expect(removeMachine).not.toHaveBeenCalled();
+    });
+
+    it("says a change waits for a new key, with nothing for the person to press", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "new_key", behind: 1, at: 0, machine: "studio-pc" } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/1 change made here waits for a new key, because removing studio-pc didn't go through/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
+    it("says the list of machine changes is full and what to do, with nothing to press", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "full", behind: 1, at: 0, machine: "studio-pc" } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/list of machine changes is full, so studio-pc can't be taken out again/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
+    it("offers only to remove a machine that is no longer listed", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { ...stuck, stuck_gone: true } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/Changes made here wait until you remove it/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
+    it("removes that machine from the same line", async () => {
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [] });
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" }));
+        const panel = screen.getByText("Remove studio-pc (3fa91c27) from Work?").closest(".ui-confirm-panel");
+        fireEvent.click(panel!.querySelector(".ui-tone-danger")!);
+        await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        expect(keepMachine).not.toHaveBeenCalled();
+    });
+
     it("shows the reason when the host refuses a removal", async () => {
         removeMachine.mockRejectedValue(new Error("this machine is catching up with the others: try again in a minute"));
         setVaults([two]);
@@ -264,6 +377,12 @@ describe("the machines in a shared Vault", () => {
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(screen.queryByRole("button", { name: "Ask to join again" })).toBeNull();
         expect(screen.getByText(/Asked to join Work again. Someone has to allow it on one of your other computers that is in it/)).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        cleanup();
+        const sync = { state: "rejoin_short", behind: 0, at: 0, stuck_gone: false };
+        setVaults([{ ...removed, sharing: { ...removed.sharing!, rejoining: true, sync } }]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.getByRole("alert").textContent).toMatch(/list of computers is missing changes this one has, so nothing was taken/);
     });
 
     it("offers no ask to join again to a machine that is in the Vault", () => {
@@ -292,9 +411,22 @@ describe("how this computer stands with the others", () => {
             [{ state: "in_sync", behind: 0, at }, /In sync, checked 5 min ago/],
             [{ state: "behind", behind: 1, at }, /^1 change from your other computers is still to come$/],
             [{ state: "behind", behind: 12, at }, /^12 changes from your other computers are still to come$/],
+            [{ state: "unsent", behind: 1, at }, /^Not in sync: 1 change made here hasn't reached all your other computers yet$/],
+            [{ state: "unsent", behind: 3, at }, /^Not in sync: 3 changes made here haven't reached all your other computers yet$/],
             [{ state: "unreachable", behind: 0, at }, /Your other computers could not be reached, last tried 5 min ago/],
             [{ state: "no_agent", behind: 0, at }, /This computer cannot share yet: it has no agent to sign its requests with/],
             [{ state: "no_key", behind: 0, at }, /This computer cannot share yet: its Vault key could not be read/],
+            [{ state: "clock", behind: 0, at }, /^Not in sync: some changes are dated in the future\. Check the date and time on your computers\.$/],
+            [{ state: "refused", behind: 0, at }, /^Not in sync: some changes were refused, and are tried again$/],
+            [{ state: "unreadable", behind: 1, at }, /^Not in sync: 1 entry on this computer can't be read, so it isn't shared$/],
+            [{ state: "unreadable", behind: 2, at }, /^Not in sync: 2 entries on this computer can't be read, so they aren't shared$/],
+            [{ state: "stalled", behind: 0, at }, /^Not in sync: syncing didn't finish on this computer\. It tries again\.$/],
+            [{ state: "waiting", behind: 1, at }, /^1 change could not be applied here yet$/],
+            [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
+            [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop holds entries back until something is settled there\.$/],
+            [{ state: "peer_review", behind: 0, at }, /^Not in sync: A machine holds entries back/],
+            [{ state: "not_listed", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop doesn't share this Vault with this computer now\.$/],
+            [{ state: "unshared", behind: 2, at, machine: "maple-laptop" }, /^Not in sync: 2 changes made here wait, because removing maple-laptop didn't go through\./],
         ] as const) {
             setVaults([withSharing({ sync })]);
             const { unmount } = render(() => <VaultSharingSection vaultId="vault-w" />);
@@ -304,6 +436,19 @@ describe("how this computer stands with the others", () => {
         setVaults([withSharing({})]);
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(document.querySelector(".vault-sync-line")).toBeNull();
+    });
+
+    it("goes on counting how long ago it was checked", () => {
+        vi.useFakeTimers();
+        try {
+            setVaults([withSharing({ sync: { state: "in_sync", behind: 0, at: Date.now() - 2 * 60_000 } as never })]);
+            render(() => <VaultSharingSection vaultId="vault-w" />);
+            expect(document.querySelector(".vault-sync-line")?.textContent).toContain("2 min ago");
+            vi.advanceTimersByTime(14 * 60_000);
+            expect(document.querySelector(".vault-sync-line")?.textContent).toContain("16 min ago");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("says how many of its own earlier changes it is missing and who shows them, with the way out, and says nothing when it is not held", () => {
@@ -372,5 +517,35 @@ describe("how this computer stands with the others", () => {
         setVaults([{ ...arrived, sharing: { ...arrived.sharing!, removed: true, sync: { state: "in_sync", behind: 0, at: Date.now() } } }]);
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(document.querySelector(".vault-sync-line")).toBeNull();
+    });
+});
+
+describe("the history of changes refused for their date", () => {
+    it("names the computer whose clock to check", () => {
+        const history = [
+            { kind: "clock", machine: "maple-laptop", by: "", at: Date.now() - 5 * 60_000 },
+            { kind: "clockHere", machine: "", by: "", at: Date.now() - 5 * 60_000 },
+        ];
+        setVaults([{ ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false, history } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        const lines = Array.from(document.querySelectorAll(".vault-machine-history li")).map((li) => li.textContent);
+        expect(lines).toEqual([
+            "A change from maple-laptop was refused, dated in the future, 5 min ago. Check its date and time.",
+            "A change from this computer was refused, dated in the future, 5 min ago. Check its date and time.",
+        ]);
+    });
+});
+
+describe("a computer removed here that is let back in elsewhere", () => {
+    it("is said with Remove beside it, and is a line of the history", () => {
+        const let_back = [{ id: "3fa91c27d0aa", machine: "studio-pc", by: "maple-laptop" }];
+        const history = [{ kind: "letBack", machine: "studio-pc", by: "maple-laptop", at: Date.now() - 5 * 60_000 }];
+        setVaults([{ ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false, let_back, history } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(document.querySelector('[data-state="let_back"]')?.textContent).toBe("studio-pc (3fa91c27) was let back in on maple-laptop, after you removed it here.");
+        expect(Array.from(document.querySelectorAll("button")).map((b) => b.textContent)).toContain("Remove studio-pc (3fa91c27)");
+        expect(Array.from(document.querySelectorAll(".vault-machine-history li")).map((li) => li.textContent)).toEqual([
+            "studio-pc was let back in on maple-laptop, after you removed it here, 5 min ago",
+        ]);
     });
 });

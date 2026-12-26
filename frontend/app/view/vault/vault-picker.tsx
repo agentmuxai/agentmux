@@ -14,6 +14,7 @@ import { t } from "@/app/i18n/i18n";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import { errorText } from "./vault-action";
 import { VaultManagePanel } from "./vault-manage";
+import { VaultOnlyHereCards } from "./vault-only-here";
 import { VaultArrivalCards, VaultJoinCards } from "./vault-sharing";
 import { deleteVault, vaultList } from "./vault-store";
 import { agentsSummary, ALL_VAULTS } from "./vault-vaults";
@@ -161,6 +162,7 @@ export function VaultPicker(props: { value: string; onChange: (id: string) => vo
                     {t("vault.vaults.discardAbout")}
                 </ConfirmPanel>
             </Show>
+            <VaultOnlyHereCards />
             <VaultArrivalCards />
             <VaultJoinCards />
             <Show when={s.error()}>

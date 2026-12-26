@@ -35,14 +35,32 @@ impl Drop for Running {
 /// A process whose parent has exited, so nothing in its chain says who started it.
 struct Detached(u32);
 
+/// Run by `Detached::start` as a process of its own that only waits.
+#[test]
+#[ignore]
+fn waiting_child() {
+    if std::env::var_os("CONFIRM_PEER_TEST_WAIT").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
 impl Detached {
     fn start(env: &[(&str, &str)]) -> Detached {
         let out = Command::new("sh")
-            .args(["-c", "sleep 60 >/dev/null 2>&1 </dev/null & echo $!"])
+            .args(["-c", "\"$0\" --ignored --exact server::confirm_peer::tests::waiting_child >/dev/null 2>&1 </dev/null & echo $!"])
+            .arg(std::env::current_exe().expect("this test's program"))
+            .env("CONFIRM_PEER_TEST_WAIT", "1")
             .envs(env.iter().copied())
             .output()
             .expect("start sh");
-        Detached(String::from_utf8_lossy(&out.stdout).trim().parse().expect("a pid"))
+        let left = Detached(String::from_utf8_lossy(&out.stdout).trim().parse().expect("a pid"));
+        // Until it runs this test's program it is still the shell that forked it, and a read in between can come back without its environment.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !agentmux_procstats::snapshot().expect("the process table").iter().any(|p| p.pid == left.0 && p.name.starts_with("agentmux")) {
+            assert!(std::time::Instant::now() < until, "the process did not start");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        left
     }
 }
 
@@ -102,11 +120,11 @@ async fn the_persons_own_terminal_pane_is_the_persons() {
 async fn an_agents_process_is_the_agents_also_once_its_parent_has_exited() {
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
     add_block(&state, "cp-pane-4", "tab:t", Some("lazo"));
-    // Before the agent's own process: the tracker reads the process table when it takes that one, and keeps it a moment.
-    let left = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-4")]);
     let cli = Running::start(&[]);
     registry.assign_kind("cp-pane-4", cli.pid(), true).unwrap();
     assert_eq!(classify_pid(&state, &registry, cli.pid()), refused("lazo"));
+    // After the tracker has read the process table, and at once: what it keeps from that read does not have this one.
+    let left = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-4")]);
     assert_eq!(classify_pid(&state, &registry, left.0), refused("lazo"));
 }
 
@@ -133,7 +151,7 @@ async fn an_agents_process_on_a_terminal_it_made_itself_is_the_agents() {
 }
 
 /// Nothing shows who started it: it is not taken for the person, and there is no agent to name.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn a_process_with_nothing_that_shows_who_started_it_is_unknown() {
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
@@ -273,4 +291,29 @@ fn a_loop_of_tmux_servers_ends() {
     };
     assert_eq!(ask(None), (false, vec![1, 2]));
     assert_eq!(ask(Some(2)), (true, vec![1, 2]));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn an_ssh_session_is_unknown_while_an_ssh_connection_from_this_computer_is_open() {
+    use agentmux_srv_core::backend::ssh_from_here::{open_on, Connection, Machine};
+    let machine = |remote: &str| Machine {
+        connections: vec![Connection { local_port: 22, remote: remote.parse().ok(), remote_port: 50000 }],
+        ssh_ports: [22].into(),
+        ..Machine::default()
+    };
+    let proved = |read: Option<&Machine>| unless_from_here(Proof::Ssh, false, || open_on(read));
+    // Both ends here.
+    assert_eq!(proved(Some(&machine("127.0.0.1"))), ConfirmHow::SshFromHere);
+    // A client on another computer.
+    assert_eq!(proved(Some(&machine("203.0.113.7"))), ConfirmHow::Outside(Proof::Ssh));
+    // The table could not be read.
+    assert_eq!(proved(None), ConfirmHow::SshFromHere);
+    // A login below an ssh server is as much an ssh session; one that is not below one is not asked about.
+    assert_eq!(unless_from_here(Proof::Login, true, || true), ConfirmHow::SshFromHere);
+    assert_eq!(unless_from_here(Proof::Login, false, || true), ConfirmHow::Outside(Proof::Login));
+    assert!(!ConfirmHow::SshFromHere.is_taken());
+    // A sign-in's confirm can also be answered in the browser.
+    assert_eq!(refusal_text(&ConfirmHow::SshFromHere), SSH_FROM_HERE_CONFIRM_TEXT);
+    assert!(SSH_FROM_HERE_CONFIRM_TEXT.contains("printed address") && !SSH_FROM_HERE_TEXT.contains("printed address"));
 }

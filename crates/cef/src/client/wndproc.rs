@@ -1078,7 +1078,7 @@ unsafe extern "system" fn close_routing_wndproc(
             ) {
                 // The window's page is asked first: it warns when the close stops working agents.
                 if crate::commands::window::close_ask::os_close(state, &label) == crate::commands::window::close_ask::OsClose::Ask {
-                    return 0; // swallowed — the page closes the window, or the request times out
+                    return 0; // swallowed — the page closes the window, or the host posts the close
                 }
                 tracing::info!(
                     "[close-routing] WM_CLOSE on HWND {:p} label={} — rerouting through CloseWindowTask",
