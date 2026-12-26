@@ -1129,7 +1129,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_ARMORY_MCP_SERVER_DEFAULT_SEED_CATALOG_2026_07_13`](SPEC_ARMORY_MCP_SERVER_DEFAULT_SEED_CATALOG_2026_07_13.md) | Spec: Default Seed Catalog for the Armory's MCP Servers Tab | none | 2026-07-13 |  |
 | [`SPEC_ARMORY_PHASE5_CONSOLIDATION_AND_SKILL_SEEDING_2026_07_13`](SPEC_ARMORY_PHASE5_CONSOLIDATION_AND_SKILL_SEEDING_2026_07_13.md) | SPEC — Armory Phase 5: drop Identities, rename/reorder tabs, seed a starter Skill catalog | draft | 2026-07-13 |  |
 | [`SPEC_LIGHT_THEME_DEPTH_AND_MORE_THEMES_2026_07_13`](SPEC_LIGHT_THEME_DEPTH_AND_MORE_THEMES_2026_07_13.md) | Spec: Light Theme — Header/Status-Bar Depth Fixes + 3 New Light Themes | implemented | 2026-07-13 |  |
-| [`SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13`](SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13.md) | Spec: Tab / Window / Pane Drag — Consolidated Status & Roadmap | consolidation | 2026-07-13 |  |
+| [`SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13`](SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13.md) | Spec: Tab / Window / Pane Drag — Consolidated Status & Roadmap | analysis | 2026-07-13 |  |
 | [`SPEC_ARMORY_PHASE4_STORAGE_RENAME_COMPLETION_2026_07_12`](SPEC_ARMORY_PHASE4_STORAGE_RENAME_COMPLETION_2026_07_12.md) | Spec: Completing Armory Phase 4 — the Storage Rename | none | 2026-07-12 |  |
 | [`SPEC_EDITOR_FILE_TREE_OPEN_ACTIONS_2026_07_12`](SPEC_EDITOR_FILE_TREE_OPEN_ACTIONS_2026_07_12.md) | SPEC: Editor File-Tree "Open" Actions (Open to the Side / Open in New Tab) | draft | 2026-07-12 |  |
 | [`SPEC_SUBAGENT_LIFECYCLE_RECONCILIATION_2026_07_12`](SPEC_SUBAGENT_LIFECYCLE_RECONCILIATION_2026_07_12.md) | SPEC — subagent lifecycle: no reducer, no liveness, "working" forever | implemented | 2026-07-12 |  |
@@ -1403,7 +1403,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_BULLETPROOF_TERMINALS_2026_05_21`](SPEC_BULLETPROOF_TERMINALS_2026_05_21.md) | SPEC_BULLETPROOF_TERMINALS_2026_05_21.md | none | 2026-05-21 |  |
 | [`SPEC_DEV_VERSION_BADGE_2026_05_21`](SPEC_DEV_VERSION_BADGE_2026_05_21.md) | SPEC — Build identification in the status bar | draft | 2026-05-21 |  |
 | [`SPEC_UNIFIED_MODAL_SYSTEM_2026_05_21`](SPEC_UNIFIED_MODAL_SYSTEM_2026_05_21.md) | SPEC — Unified modal system (scope-based) | draft | 2026-05-21 |  |
-| [`SPEC_WINDOW_OPACITY_GPU_2026_05_21`](SPEC_WINDOW_OPACITY_GPU_2026_05_21.md) | SPEC — Window transparency: one cross-platform problem (GPU-composited Chromium) | diagnosis | 2026-05-21 |  |
+| [`SPEC_WINDOW_OPACITY_GPU_2026_05_21`](SPEC_WINDOW_OPACITY_GPU_2026_05_21.md) | SPEC — Window transparency: one cross-platform problem (GPU-composited Chromium) | analysis | 2026-05-21 |  |
 | [`SPEC_BENCHMARK_PORTABLE_DISCOVERY_2026_05_20`](SPEC_BENCHMARK_PORTABLE_DISCOVERY_2026_05_20.md) | SPEC: Benchmark Auth-File Discovery — Dev and Portable Instances | implemented | 2026-05-20 |  |
 | [`SPEC_MENU_PAINTABLE_AREA_GUARD_2026_05_20`](SPEC_MENU_PAINTABLE_AREA_GUARD_2026_05_20.md) | SPEC: Menu positioning framework — offset every menu into the paintable area | draft | 2026-05-20 |  |
 | [`SPEC_SERVICE_SUPERVISION_AND_RECOVERY_2026_05_20`](SPEC_SERVICE_SUPERVISION_AND_RECOVERY_2026_05_20.md) | SPEC — Service Supervision & Recovery | draft | 2026-05-20 |  |

@@ -1,7 +1,7 @@
 # Spec: Tab / Window / Pane Drag — Consolidated Status & Roadmap
 
 **Date:** 2026-07-13
-**Status:** Consolidation (no new design — maps existing specs/issues/discussions to current `main`, verified by code inspection, and orders what's left)
+**Status:** analysis — Consolidation (no new design — maps existing specs/issues/discussions to current `main`, verified by code inspection, and orders what's left)
 **Repo state:** `main` @ `8c3d6ad4`
 **Scope:** Every drag-driven interaction across tabs, panes, and windows — in-strip tab reorder, pane→tab drag, tab tear-off, cross-window tab remount, floating-pane tear-off/redock, and the underlying drag-session/persistence architecture. Supersedes nothing procedurally (the specs below remain the design record); this is the map of what's actually landed vs. still open, so work doesn't get re-diagnosed or re-forked.
 
@@ -73,7 +73,7 @@ Discussion #1205's own conclusion (2026-06-23, AgentA): "stop incremental patchi
 §2.6 fixed the highest-impact *symptom* of this gap (block destruction on redock). This item is the deeper fix that would retire the whole class of "redock roulette" races, including whatever's left of #1662's mechanism under different timing and any future variant. Not urgent standalone; sequence after P0/P1-FSM.
 
 ### 3.4 🟡 P2 — Seamless cross-window PANE dock (not tabs — moving a docked pane between windows in one gesture)
-`docs/specs/SPEC_SEAMLESS_CROSS_WINDOW_PANE_DOCK_2026_05_30.md`. Distinct from §2.2 (that's tabs). Phase-0 spike (throwaway branch, discussion #1205) ruled out the cheap approach: HTML5 `drag` events do not fire once the cursor crosses into another window (CEF/OLE limitation) — zero heartbeat, so no live per-leaf preview is possible via the event stream alone. Two remaining options never decided: **(B)** host-side cursor poll started on `dragleave`, or **(C)** convert pane DnD to a JS-driven pointer-drag (large regression surface). Today's behavior: the move itself works (`DragOverlay.tsx` `cross-drag-end` → `MoveBlockToTab`), but only resolves the target once, on release — no live feedback during the drag, unlike the tab-remount and same-window pane-to-tab paths which both now have real per-leaf hover previews.
+`SPEC_SEAMLESS_CROSS_WINDOW_PANE_DOCK_2026_05_30`. Distinct from §2.2 (that's tabs). Phase-0 spike (throwaway branch, discussion #1205) ruled out the cheap approach: HTML5 `drag` events do not fire once the cursor crosses into another window (CEF/OLE limitation) — zero heartbeat, so no live per-leaf preview is possible via the event stream alone. Two remaining options never decided: **(B)** host-side cursor poll started on `dragleave`, or **(C)** convert pane DnD to a JS-driven pointer-drag (large regression surface). Today's behavior: the move itself works (`DragOverlay.tsx` `cross-drag-end` → `MoveBlockToTab`), but only resolves the target once, on release — no live feedback during the drag, unlike the tab-remount and same-window pane-to-tab paths which both now have real per-leaf hover previews.
 
 ### 3.5 🟡 P2 — Floater → CEF-Views conversion (R2 of #1681, the one item keeping that issue open)
 Floaters are still a raw Win32 popup with the browser-pane handler grafted on, causing a cold first-paint flash on tear-off (vs. the pooled tab path's instant appearance). Fix is architectural: make floaters CEF-Views windows like the main window. No spike or design doc found beyond the one-line mention in #1681.
@@ -125,7 +125,7 @@ Already has an accurate, current status comment (2026-07-11, on the issue itself
 - `specs/SPEC_CROSS_WINDOW_TAB_REMOUNT_2026_07_11.md` — §2.2
 - `specs/SPEC_PANE_DRAG_TO_TAB_2026_07_10.md` (+ addenda A1–A3) — §2.3, §3.1
 - `specs/SPEC_DRAG_SESSION_ARCHITECTURE_REFACTOR_2026_07_11.md` — §2.4, §3.2
-- `docs/specs/SPEC_SEAMLESS_CROSS_WINDOW_PANE_DOCK_2026_05_30.md` — §3.4
+- `SPEC_SEAMLESS_CROSS_WINDOW_PANE_DOCK_2026_05_30` — §3.4
 - `docs/specs/SPEC_REDUCER_SSOT_CONSOLIDATION_2026_06_22.md` (Track 2) — §3.3
 - `docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md` — canonical architecture map, P1–P6 plan (§3.3 = its P3)
 - `docs/specs/SPEC_TAB_TEAR_OFF_SIZE_PRESERVATION_2026_04_26.md`, `SPEC_TAB_TEAROFF_NATIVE_DRAG_LOOP_2026-05-07.md`, `SPEC_TAB_TEAROFF_POSITION_AND_PAINT_2026-05-07.md`, `SPEC_TEAR_OFF_POOL_PATH_2026_05_06.md` — tear-off phase model (§2.1, §4)
@@ -134,7 +134,7 @@ Already has an accurate, current status comment (2026-07-11, on the issue itself
 **Analysis:**
 - `ANALYSIS_TEAR_OFF_PERF_2026_06_13` — pane-vs-tab tear-off perf, VS Code comparison
 - `ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15` — #1461's defect triage
-- `docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md` — persistence clobber mechanism behind §2.4
+- `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08` — persistence clobber mechanism behind §2.4
 
 **Tracking:**
 - Discussion #1205 — umbrella (§5)
