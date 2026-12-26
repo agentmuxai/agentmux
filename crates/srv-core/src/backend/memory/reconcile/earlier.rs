@@ -121,7 +121,7 @@ fn record_changes_in(
     other_id: &str,
     projected: &BTreeMap<String, String>,
     own: &dyn Fn() -> Result<Option<bool>, StoreError>,
-    known: &mut Option<HashSet<String>>,
+    known: &mut Option<Texts>,
     report: &mut Report,
 ) -> Result<(), StoreError> {
     // A projection's key is the folder's own path ([`claims::dir_id`]).
@@ -145,7 +145,8 @@ fn record_changes_in(
         return Ok(());
     }
     report.captured += record_pending(fs, uid, other, other_id, Duration::ZERO, "in the folder used before")?;
-    if !keep_uncaptured(fs, uid, other, other_id, report)? {
+    let going: Vec<&str> = deleted.iter().map(|(name, _)| name.as_str()).collect();
+    if !keep_uncaptured(fs, uid, other, other_id, &going, report)? {
         return Ok(());
     }
     for (name, version) in deleted {
@@ -170,15 +171,27 @@ fn record_changes_in(
     Ok(())
 }
 
-/// Whether `dir` holds a file the record has no head for, or a text it has nowhere. `known` is the content of every version,
-/// read from the log once, and only when a file differs from its head.
+/// The texts each file ever had ([`record::texts_by_file`]).
+type Texts = HashSet<(String, String)>;
+
+/// Whether the agent has the text `sha` of the file `name` in an older folder without that folder: a note that stays (none of
+/// `going`) has it now, `name` had it before, or a copy of it was made already, also one merged and deleted since. A text that only
+/// another name had, before, is not kept: a note renamed onto one changed elsewhere would be lost.
+fn is_kept(heads: &Heads, texts: &Texts, going: &[&str], name: &str, sha: &str) -> bool {
+    heads.live().any(|(n, h)| h.sha256.as_deref() == Some(sha) && !going.contains(&n.as_str()))
+        || texts.contains(&(name.to_string(), sha.to_string()))
+        || heads.files.contains_key(&conflict_file_name(name, sha))
+}
+
+/// Whether `dir` holds a file the record has no head for, or a text that isn't kept ([`is_kept`]). `known` is the content of every
+/// version, read from the log once, and only when a file differs from its head.
 fn holds_unrecorded(
     fs: &FileStore,
     uid: &str,
     heads: &Heads,
     dir: &Path,
     dir_id: &str,
-    known: &mut Option<HashSet<String>>,
+    known: &mut Option<Texts>,
 ) -> Result<bool, StoreError> {
     for (name, on_disk) in read_disk(dir)?.unwrap_or_default() {
         let OnDisk::Body(body) = on_disk else { continue };
@@ -197,9 +210,9 @@ fn holds_unrecorded(
         }
         let known = match known {
             Some(k) => k,
-            None => known.insert(record::version_shas(fs, uid)?.into_values().flatten().collect()),
+            None => known.insert(record::texts_by_file(fs, uid)?),
         };
-        if !known.contains(&sha) {
+        if !is_kept(heads, known, &[], &name, &sha) {
             return Ok(true);
         }
     }
@@ -241,7 +254,7 @@ fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline:
     let disk = read_disk(&folder.dir)?.unwrap_or_default();
     let mut all = Budget { deadline, files_left: None };
     adopt_baseline(fs, uid, &folder.id, &disk, "first sighting, in a folder used before", &mut all, report)?;
-    if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, report)? {
+    if std::mem::take(&mut report.deferred) || !keep_uncaptured(fs, uid, &folder.dir, &folder.id, &[], report)? {
         return Ok(());
     }
     record::mark_met(fs, uid, &folder.id)?;
@@ -249,17 +262,18 @@ fn adopt_one(fs: &FileStore, mstore: &Store, uid: &str, folder: &Used, deadline:
     Ok(())
 }
 
-/// Keep, as a conflict copy in the record, each file of `dir` whose text the record has nowhere: one changed there and
-/// elsewhere since. It follows the agent and is indexed like any other conflict copy; nothing is written to `dir`. A file
+/// Keep, as a conflict copy in the record, each file of `dir` whose text isn't kept ([`is_kept`]): one changed there and
+/// elsewhere since. `going` are the notes whose deletion there is recorded next. It follows the agent and is indexed like any other conflict copy; nothing is written to `dir`. A file
 /// that can't be read, or is over the size cap, follows the agent from no folder: it stays where it is. False when one
 /// couldn't be recorded now.
-fn keep_uncaptured(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, report: &mut Report) -> Result<bool, StoreError> {
+fn keep_uncaptured(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, going: &[&str], report: &mut Report) -> Result<bool, StoreError> {
     let heads = record::heads(fs, uid)?;
-    let mut known: std::collections::HashSet<String> = record::version_shas(fs, uid)?.into_values().flatten().collect();
+    let texts = record::texts_by_file(fs, uid)?;
+    let mut copied: HashSet<String> = HashSet::new();
     for (name, on_disk) in read_disk(dir)?.unwrap_or_default() {
         let OnDisk::Body(body) = on_disk else { continue };
         let sha = record::sha256_hex(&body);
-        if known.contains(&sha) || held_here(&heads, dir_id, &name) == Some(sha.as_str()) {
+        if copied.contains(&sha) || is_kept(&heads, &texts, going, &name, &sha) || held_here(&heads, dir_id, &name) == Some(sha.as_str()) {
             continue;
         }
         let outcome = record::append_version(
@@ -281,7 +295,7 @@ fn keep_uncaptured(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, report: 
             AppendOutcome::Unchanged(_) => {}
             _ => return Ok(false),
         }
-        known.insert(sha);
+        copied.insert(sha);
     }
     Ok(true)
 }
