@@ -388,6 +388,8 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
 function DreamRow(props: {
     dream: DreamView;
     whose: string;
+    /** Set when an agent started it, to say so in place of the trigger. */
+    startedBy: string | null;
     when: string;
     state: string;
     open: boolean;
@@ -409,7 +411,13 @@ function DreamRow(props: {
             >
                 <span class="dreams-row-when">{props.when}</span>
                 <span class="dreams-row-whose">{props.whose}</span>
-                <span class="dreams-row-trigger">{trigger() ? t(trigger()!.labelKey) : d.trigger_kind}</span>
+                <span class="dreams-row-trigger">
+                    {props.startedBy !== null
+                        ? t("memory.dreams.trigger.startedBy", { name: props.startedBy })
+                        : trigger()
+                          ? t(trigger()!.labelKey)
+                          : d.trigger_kind}
+                </span>
                 <Pill tone={state()?.tone ?? "neutral"}>{state() ? t(state()!.labelKey) : props.state}</Pill>
                 <span class="dreams-row-cost">
                     <CostText dream={d} />
@@ -439,6 +447,7 @@ function DreamsList(props: {
     open: string | null;
     decided: Record<string, string>;
     whose: (d: DreamView) => string;
+    startedBy: (d: DreamView) => string | null;
     when: (ms: number) => string;
     onToggle: (id: string) => void;
     onState: (id: string, state: string) => void;
@@ -458,6 +467,7 @@ function DreamsList(props: {
                         <DreamRow
                             dream={d}
                             whose={props.whose(d)}
+                            startedBy={props.startedBy(d)}
                             when={props.when(d.created_at_ms)}
                             state={props.decided[d.id] ?? d.state}
                             open={props.open === d.id}
@@ -484,6 +494,14 @@ const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
     if (d.memory_kind === "global") return t("memory.dreams.memory.global");
     const a = agents.find((x) => x.id === d.agent_id);
     return a?.name || a?.slug || d.agent_id;
+};
+
+/** The agent that started a pass with "All agents" (`all:<slug>@<time>`); null when it was the person or no one asked. */
+const dreamStartedBy = (d: DreamView, agents: AgentDefinition[]): string | null => {
+    if (!d.requested_by.startsWith("all:")) return null;
+    const slug = d.requested_by.slice("all:".length).split("@")[0];
+    if (slug === "person") return null;
+    return agents.find((a) => a.slug === slug)?.name || slug;
 };
 
 const dreamWhen = (ms: number): string => new Date(ms).toLocaleString(formatLocale());
@@ -657,6 +675,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                                 open={open()}
                                 decided={decided()}
                                 whose={(d) => dreamWhose(d, agents())}
+                                startedBy={(d) => dreamStartedBy(d, agents())}
                                 when={dreamWhen}
                                 onToggle={(id) => setOpen(open() === id ? null : id)}
                                 onState={(id, state) => setDecided((m) => ({ ...m, [id]: state }))}

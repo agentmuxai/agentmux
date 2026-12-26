@@ -433,9 +433,10 @@ pub(super) async fn handle_agent_memory_dream_all(
     let state = state.clone();
     let done = tokio::task::spawn_blocking(move || {
         let now = agentmux_common::time::now_ms();
-        let left_out = app_api::dream_all::plan(&state, now)?.left_out;
+        let plan = app_api::dream_all::plan(&state, now)?;
         let queued = app_api::dream_all::queue_all(&state, &asked_by, now)?;
-        Ok::<_, String>(json!({ "queued": queued, "left_out": left_out }))
+        // With Dreams off the passes wait: the agent must not report them as under way.
+        Ok::<_, String>(json!({ "queued": queued, "left_out": plan.left_out, "dreams_on": plan.dreams_on }))
     })
     .await;
     match done {

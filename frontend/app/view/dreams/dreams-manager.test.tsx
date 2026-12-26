@@ -252,6 +252,18 @@ describe("Memory → Dreams", () => {
         expect(rpc.DreamsListCommand).toHaveBeenCalledWith({}, { limit: 50 });
     });
 
+    it("names the agent that started a pass, and says you only when you did", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({
+            dreams: [
+                dream({ trigger_kind: "person", requested_by: "all:korp@1700000000000" }),
+                dream({ id: "d2", trigger_kind: "person", requested_by: "all:person@1700000000000" }),
+            ],
+        });
+        render(() => <DreamsManager />);
+        expect(await screen.findByText("Started by korp", { selector: ".dreams-row-trigger" })).toBeTruthy();
+        expect(screen.getByText("Started by you", { selector: ".dreams-row-trigger" })).toBeTruthy();
+    });
+
     it("shows why srv skipped a pass, and a hold reason it does not know as it was recorded", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "held", hold_reason: "skipped: the account is signed out" })] });
         render(() => <DreamsManager />);

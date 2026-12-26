@@ -64,7 +64,7 @@ async fn all_agents_queues_only_agents_with_something_new_and_says_why_the_rest_
     assert!(before.batch.is_none() && !before.assistant_takes);
 
     assert_eq!(queue_all(&state, "person", NOW).unwrap(), 2);
-    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by == "all:person" && d.trigger_kind == trigger::PERSON));
+    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by == format!("all:person@{NOW}") && d.trigger_kind == trigger::PERSON));
     assert!(dreams_of(&state, "never").is_empty() && dreams_of(&state, "bare").is_empty());
     assert_eq!(queue_all(&state, "person", NOW + 1).unwrap(), 0, "their passes are still open");
 
@@ -100,7 +100,11 @@ async fn a_second_start_keeps_the_earlier_passes_in_progress_and_stop() {
     assert_eq!(queue_all(&state, "person", NOW + 1).unwrap(), 1);
     let batch = plan(&state, NOW + 1).unwrap().batch.unwrap();
     assert_eq!((batch.total, batch.open, batch.queued), (2, 2, 2));
-    assert_eq!(stop_all(&state, NOW + 2).unwrap(), 2);
+    // One of the first start ends: it stays in the count, which only goes up.
+    hold_queued(&state, "a1", "skipped: cap_reached");
+    let batch = plan(&state, NOW + 2).unwrap().batch.unwrap();
+    assert_eq!((batch.total, batch.open, batch.left_at_limit), (2, 1, 1));
+    assert_eq!(stop_all(&state, NOW + 3).unwrap(), 1);
 }
 
 #[tokio::test]
@@ -137,7 +141,14 @@ async fn an_agent_starts_all_agents_only_under_its_own_name() {
     assert!(dreams_of(&state, "a1").is_empty(), "nothing was queued under a name not proven");
     let answer = crate::server::build_router(state.clone()).oneshot(post("caller")).await.unwrap();
     assert_eq!(answer.status(), axum::http::StatusCode::OK);
-    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by == "all:caller") && !dreams_of(&state, "a1").is_empty());
+    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by.starts_with("all:caller@")) && !dreams_of(&state, "a1").is_empty());
+}
+
+#[tokio::test]
+async fn a_retired_agent_gets_no_pass() {
+    let (_dirs, state) = seeded(&["a1", "gone"]);
+    assert!(state.mstore.instance_set_hidden("gone", true).unwrap());
+    assert_eq!(plan(&state, NOW).unwrap().will_dream, 1);
 }
 
 #[tokio::test]

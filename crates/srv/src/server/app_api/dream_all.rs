@@ -24,13 +24,14 @@ use crate::backend::storage::dream_runs::RunFilter;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
 use crate::backend::storage::AgentDefinition;
 
-/// What a pass of "All agents" is recorded as asked by: this and who asked (`person`, or the agent's id).
+/// What a pass of "All agents" is recorded as asked by: this, who asked (`person`, or the agent's slug), `@` and the
+/// time its batch began, as `all:person@1800000000000`.
 pub(crate) const BATCH_PREFIX: &str = "all:";
 /// The hold reason of a pass Stop ended before it started; one stopped while it waited for an assistant records
 /// `skipped: stopped`, as every skipped pass does.
 pub(crate) const STOPPED: &str = "stopped";
-/// The newest dreams read to find the last "All agents".
-const RECENT: usize = 1000;
+/// The states of a pass that has not ended.
+const OPEN_STATES: [&str; 3] = [dstate::QUEUED, dstate::RUNNING, dstate::CHECKING];
 /// The span the usual cost of a pass is taken from.
 const COST_LOOK_MS: i64 = 7 * dream_budget::WINDOW_MS;
 
@@ -46,7 +47,8 @@ fn split(state: &AppState, extra: &HashMap<String, Value>) -> Result<Split, Stri
     let agents = state.mstore.agent_def_list().map_err(|e| format!("{L}: the agents could not be listed: {e}"))?;
     let mut queue = Vec::new();
     let mut counts = [(Why::Unchanged, 0u32), (Why::Empty, 0), (Why::Waiting, 0), (Why::Open, 0), (Why::Never, 0)];
-    for agent in agents.into_iter().filter(|a| a.is_seeded == 0) {
+    // A retired agent is hidden, and dreams no more.
+    for agent in agents.into_iter().filter(|a| a.is_seeded == 0 && a.user_hidden == 0) {
         let why = if super::dream_scope::place_in(state, extra, &agent) == Place::Never {
             Some(Why::Never)
         } else {
@@ -89,7 +91,10 @@ pub(crate) fn queue_all(state: &AppState, asked_by: &str, now_ms: i64) -> Result
     static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let extra = state.config_watcher.get_settings().extra;
-    let requested_by = format!("{BATCH_PREFIX}{asked_by}");
+    // A start while passes of an earlier one are still open joins that batch: one count and one Stop until all of it is done.
+    let open = asked_since(state, i64::MAX)?;
+    let began = open.iter().map(batch_began).max().unwrap_or(now_ms);
+    let requested_by = format!("{BATCH_PREFIX}{asked_by}@{began}");
     let mut queued = 0;
     for agent in split(state, &extra)?.queue {
         match super::dream_run::queue_dream_by(state, &agent.id, trigger::PERSON, "", &requested_by, now_ms) {
@@ -100,17 +105,27 @@ pub(crate) fn queue_all(state: &AppState, asked_by: &str, now_ms: i64) -> Result
     Ok(queued)
 }
 
-/// The passes "All agents" speaks for: every one of them still open, whichever start queued it and however long ago, so
-/// none is left running out of the person's reach; and the finished ones of the latest start, for a day.
+/// The passes of "All agents" created at or after `since_ms`, and every one still open however old.
+fn asked_since(state: &AppState, since_ms: i64) -> Result<Vec<Dream>, String> {
+    state.id_store.dream_asked(memory_kind::PERSONAL, BATCH_PREFIX, since_ms, &OPEN_STATES).map_err(|e| format!("dream.all: store: {e}"))
+}
+
+/// When the batch a pass belongs to began.
+fn batch_began(d: &Dream) -> i64 {
+    d.requested_by.rsplit_once('@').and_then(|(_, at)| at.parse().ok()).unwrap_or(d.created_at_ms)
+}
+
+/// The passes "All agents" speaks for: all of the latest batch, finished ones included, so the count only goes up; and every
+/// one still open, so none is left running out of the person's reach. A batch with nothing open is shown for a day.
 fn batch_rows(state: &AppState, now_ms: i64) -> Result<Vec<Dream>, String> {
-    let recent = state
-        .id_store
-        .dream_list(Some(memory_kind::PERSONAL), None, None, RECENT)
-        .map_err(|e| format!("dream.all: store: {e}"))?;
     let since = now_ms - dream_budget::WINDOW_MS;
-    let mut rows: Vec<Dream> = recent.into_iter().filter(|d| d.requested_by.starts_with(BATCH_PREFIX)).collect();
-    let latest = rows.iter().filter(|d| is_open(d) || d.created_at_ms >= since).map(|d| d.created_at_ms).max();
-    rows.retain(|d| is_open(d) || Some(d.created_at_ms) == latest);
+    let mut rows = asked_since(state, since)?;
+    let Some(latest) = rows.iter().map(batch_began).max() else { return Ok(Vec::new()) };
+    if latest < since {
+        // It has been open for more than a day: its finished passes are older than that too.
+        rows = asked_since(state, latest)?;
+    }
+    rows.retain(|d| is_open(d) || batch_began(d) == latest);
     Ok(rows)
 }
 

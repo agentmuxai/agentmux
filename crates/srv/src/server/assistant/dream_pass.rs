@@ -186,10 +186,15 @@ pub(crate) async fn ask(
         tokio::select! {
             claimed = wait_claimed(state, entry, work_id, (claim_wait, CLAIM_POLL)) => claimed?,
             () = stopped(dream_id) => {
-                let _ = state.work_store.work_queue_cancel(work_id, "This memory pass was stopped.", agentmux_common::time::now_ms());
-                exchange().forget(work_id);
-                crate::server::work_queue::publish_changed(state);
-                return Err(CallFailed { reason: STOPPED.to_string(), spent: None, skip: true });
+                // A claim not seen yet: the assistant is working on the pass, and one being worked on finishes.
+                let taken = matches!(state.work_store.work_queue_get(work_id), Ok(Some(item)) if item.state == work_state::CLAIMED && item.claimed_by == entry.holder());
+                if !taken {
+                    let _ = state.work_store.work_queue_cancel(work_id, "This memory pass was stopped.", agentmux_common::time::now_ms());
+                    exchange().forget(work_id);
+                    crate::server::work_queue::publish_changed(state);
+                    return Err(CallFailed { reason: STOPPED.to_string(), spent: None, skip: true });
+                }
+                super::dream_inflight::withdraw_stop(dream_id);
             }
         }
     }
@@ -273,6 +278,27 @@ mod tests {
         e.vendor = "claude".into();
         e.status = "paused".into();
         assert_eq!(offer_entry(Some(e)), Err("assistant_not_active"));
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_a_pass_the_assistant_has_already_taken() {
+        use crate::backend::storage::work_queue::ClaimFilter;
+        let state = crate::server::tests::test_state();
+        let e = entry(&["dreams:propose"]);
+        let work_id = make_task(&state, &e).unwrap();
+        let dream_id = format!("stop-after-claim-{work_id}");
+        let claim_then_stop = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let filter = ClaimFilter { agent_id: e.holder(), ..Default::default() };
+            state.work_store.work_claim_one(&work_id, &filter, agentmux_common::time::now_ms(), 60_000).unwrap().unwrap();
+            super::super::dream_inflight::request_stop(&dream_id);
+        };
+        // The claim is between two looks of the wait, so the stop is what is seen first.
+        let pass = tokio::time::timeout(Duration::from_secs(4), ask(&state, &e, &work_id, &dream_id, "p".into(), Duration::from_secs(60)));
+        let _ = tokio::join!(claim_then_stop, pass);
+        assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CLAIMED);
+        assert!(!super::super::dream_inflight::stop_requested(&dream_id), "nothing after it is skipped as stopped");
+        super::super::dream_inflight::end_pass(&dream_id);
     }
 
     #[tokio::test]

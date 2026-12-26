@@ -8761,6 +8761,7 @@
     "memory.dreams.trigger.builtUp": "Memory built up",
     "memory.dreams.trigger.nightly": "Nightly",
     "memory.dreams.trigger.person": "Started by you",
+    "memory.dreams.trigger.startedBy": "Started by {{name}}",
     "memory.dreams.trigger.lessons": "Lessons from history",
     "memory.dreams.hold.stopped": "Held: you stopped it",
     "memory.dreams.hold.capReached": "Held: today's spending limit was reached",

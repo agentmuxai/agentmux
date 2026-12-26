@@ -107,6 +107,11 @@ pub(crate) fn request_stop(dream_id: &str) {
     inflight().stops.insert(dream_id.to_string());
 }
 
+/// Take a stop back: the pass turned out to be already worked on.
+pub(crate) fn withdraw_stop(dream_id: &str) {
+    inflight().stops.remove(dream_id);
+}
+
 /// Whether [`request_stop`] was asked for this dream's pass.
 pub(crate) fn stop_requested(dream_id: &str) -> bool {
     inflight().stops.contains(dream_id)
