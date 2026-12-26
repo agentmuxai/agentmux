@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use agentmux_common::jekt_sign::generate_lan_keypair;
+use agentmux_common::jekt_sign::{generate_lan_keypair, wan_instance_id};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zeroize::Zeroizing;
@@ -204,7 +204,11 @@ async fn computer() -> Computer {
 
 impl Computer {
     async fn run_as(&self, account: &str) -> Outcome {
-        let me = Identity { instance_id: "computer-a", public_key: self.public, private_key: self.private };
+        self.run_by(&wan_instance_id(&self.public), account).await
+    }
+
+    async fn run_by(&self, instance_id: &str, account: &str) -> Outcome {
+        let me = Identity { instance_id, public_key: self.public, private_key: self.private };
         let key = seal::test_key();
         let profiles = Known(&[]);
         let run = Run { store: &self.store, me: &me, host_label: "Desk", key: &key, marks: &self.marks, profiles: &profiles, vault_id: VAULT, now_ms: NOW };
@@ -243,6 +247,7 @@ async fn a_copy_is_founded_and_then_follows_what_changes() {
     let a = computer().await;
     assert_eq!(a.run().await, SENT);
     assert_eq!((a.seen(), a.pending(), a.heads()), (Some(1), false, 1));
+    assert_eq!(a.service.lock().unwrap().rows.len(), 1, "the entry is in the copy");
     assert_eq!(a.run().await, NOTHING_NEW);
     assert_eq!(a.heads(), 1);
 
@@ -258,6 +263,14 @@ async fn a_copy_is_founded_and_then_follows_what_changes() {
     let last = a.service.lock().unwrap().rows.last().cloned().unwrap();
     assert_eq!((last["gen"].as_u64(), last["tombstone"].as_bool()), (Some(3), Some(true)));
     assert_eq!(a.run().await, NOTHING_NEW);
+}
+
+#[tokio::test]
+async fn a_computer_the_vault_s_members_do_not_name_sends_nothing() {
+    let a = computer().await;
+    // A member goes by the id its key gives it, and this is not that.
+    assert_eq!(a.run_by("computer-a", "account-a").await, Outcome::NotAMember);
+    assert_eq!((a.heads(), a.pending()), (0, false));
 }
 
 #[tokio::test]

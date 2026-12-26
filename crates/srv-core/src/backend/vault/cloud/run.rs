@@ -20,10 +20,11 @@ use super::wire::{Head, HeadKind};
 use super::write::{self, Merged};
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::log;
+use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::within::{within_keyed, Identity};
 use crate::backend::vault::seal::Key;
 use crate::backend::vault::sync_record::Profiles;
-use crate::backend::vault::{sharing, sync_pass};
+use crate::backend::vault::{sharing, sync_capture, sync_pass};
 
 /// What a run works on.
 pub struct Run<'a> {
@@ -69,8 +70,11 @@ pub enum Outcome {
     NotChecked,
     /// A change made apart has to be merged first.
     MergeFirst,
-    /// This computer is catching up with its own records.
+    /// This computer's own changes cannot be written yet: it is catching up with its own records, or waits for the
+    /// Vault's newest key.
     Held,
+    /// This computer is not among the Vault's members, so what it holds is not sent.
+    NotAMember,
 }
 
 /// Why a run stopped short.
@@ -127,13 +131,19 @@ impl Run<'_> {
         let one = BTreeSet::from([collection.clone()]);
         let pass = sync_pass::run(self.store, self.me, self.key, self.profiles, self.now_ms, false, Some(&one))?;
         let records = within_keyed(self.store, self.me, false, self.now_ms, Some(self.key.clone()), |ctx| {
-            if log::is_held(ctx.conn, &collection).map_err(|e| e.to_string())? {
-                return Ok::<_, String>(None);
+            // The pass writes nothing for a computer the member list does not name, and nothing it cannot seal: the log
+            // is then not what the Vault holds.
+            let state = ctx.chains.get(&collection).and_then(|chain| chain.state(&collection).ok());
+            if !state.is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine)) {
+                return Ok::<_, String>(Err(Outcome::NotAMember));
+            }
+            if log::is_held(ctx.conn, &collection).map_err(|e| e.to_string())? || sync_capture::waits_for_key(ctx.conn, &collection) {
+                return Ok(Err(Outcome::Held));
             }
             let ring = ctx.keys.ring(&collection);
-            local::records(ctx.conn, &ring, &collection).map(Some)
+            local::records(ctx.conn, &ring, &collection).map(Ok)
         })??;
-        let records = records.ok_or(Stop::Told(Outcome::Held))?;
+        let records = records.map_err(Stop::Told)?;
         Ok(Gathered { records, left_out: pass.unreadable })
     }
 
