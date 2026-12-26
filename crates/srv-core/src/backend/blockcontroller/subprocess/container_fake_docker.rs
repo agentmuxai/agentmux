@@ -91,6 +91,8 @@ pub struct State {
     execs: Vec<ExecRec>,
     /// The volumes there are.
     pub volumes: Vec<String>,
+    /// Those of them that carry the shared CLI label, as one AgentMux made does; one Docker made for a mount does not.
+    pub labelled: Vec<String>,
     /// Containers holding a volume, as `(id, volume)`: a volume with one is refused removal.
     pub holders: Vec<(String, String)>,
     /// The query of each container list asked for.
@@ -387,10 +389,16 @@ fn list_holders(state: &Mutex<State>, query: String) -> Vec<u8> {
 
 /// `GET /volumes/{name}`.
 fn inspect_volume(state: &Mutex<State>, name: &str) -> Vec<u8> {
-    if !state.lock().unwrap().volumes.iter().any(|v| v == name) {
+    let st = state.lock().unwrap();
+    if !st.volumes.iter().any(|v| v == name) {
         return reply("404 Not Found", r#"{"message":"no such volume"}"#);
     }
-    reply("200 OK", &format!(r#"{{"Name":"{name}","Driver":"local","Mountpoint":"/v","Labels":{{}},"Options":{{}},"Scope":"local"}}"#))
+    let labels = if st.labelled.iter().any(|v| v == name) {
+        format!(r#"{{"{}":"test"}}"#, crate::backend::container::shared_cli::VOLUME_LABEL)
+    } else {
+        "null".to_string()
+    };
+    reply("200 OK", &format!(r#"{{"Name":"{name}","Driver":"local","Mountpoint":"/v","Labels":{labels},"Options":{{}},"Scope":"local"}}"#))
 }
 
 /// `DELETE /volumes/{name}`: refused while a container holds the volume.

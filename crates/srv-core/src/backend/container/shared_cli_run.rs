@@ -285,7 +285,26 @@ async fn collect(
 
 #[cfg(test)]
 mod tests {
+    use super::mark_ready;
     use crate::backend::blockcontroller::subprocess::fake_docker::FakeDocker;
+
+    /// A container that mounts a removed volume's name gets a new, empty one with no label: a copy this process knew of is
+    /// not taken as still there.
+    #[tokio::test]
+    async fn a_volume_made_again_without_the_label_is_not_ready() {
+        let fake = FakeDocker::start().await;
+        let (kept, remade) = ("agentmux-test-kept", "agentmux-test-remade");
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.volumes.extend([kept.to_string(), remade.to_string()]);
+            state.labelled.push(kept.to_string());
+        }
+        mark_ready(kept);
+        mark_ready(remade);
+        let manager = fake.manager();
+        assert!(manager.still_ready(kept).await);
+        assert!(!manager.still_ready(remade).await);
+    }
 
     /// A Docker restart during a first install leaves the helper stopped and still holding the half-made volume.
     #[tokio::test]
