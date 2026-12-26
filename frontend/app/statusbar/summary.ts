@@ -26,7 +26,8 @@ import { KIND_PLACES, type PartId } from "./summary-kinds";
 export type SummaryClick =
     | { to: "pane"; item: AttentionItem }
     | { to: "app"; kind: string; key: string }
-    | { to: "vault"; id: string }
+    /** `pane` is the asking agent's own, where the request has its card too: the click goes there while a window shows it. */
+    | { to: "vault"; id: string; pane?: string }
     | { to: "swarm" }
     | { to: "kanban" };
 
@@ -129,9 +130,9 @@ function appRows(apps: WaitingApp[]): SummaryRow[] {
 function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: AttentionItem[]): SummaryRow[] {
     const known = new Map(items.map((i) => [i.blockId, i]));
     // The pane's own card when this window knows the pane; otherwise the Vault's Requests list.
-    const click = (blockId: string, id: string): SummaryClick => {
+    const click = (blockId: string, id: string, pane = ""): SummaryClick => {
         const item = blockId ? known.get(blockId) : undefined;
-        return item ? { to: "pane", item } : { to: "vault", id };
+        return item ? { to: "pane", item } : { to: "vault", id, ...(pane ? { pane } : {}) };
     };
     const rows: SummaryRow[] = uses.map((u) => ({
         key: `vault-use:${u.id}`,
@@ -149,7 +150,9 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
             name: r.agent || "An agent",
             what: r.label ? `asks to add ${r.label}` : "asks to add a new entry",
             since: r.requested_ms,
-            click: click(r.block_id, r.id),
+            // One that outlived the call that asked it (a restart, a long wait) is in no list of waiting panes, though its card
+            // still is in the agent's pane: whether a window shows that pane is looked up when the row is clicked.
+            click: click(r.block_id, r.id, r.pane),
         });
     }
     return rows;
