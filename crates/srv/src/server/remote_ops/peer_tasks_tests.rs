@@ -96,8 +96,9 @@ async fn only_an_approved_install_reads_them_and_the_read_is_no_audit_row() {
     let (state, audience) = state_with_peer("rop-map", &public);
     tasks_enqueue(&state, "someone@here", json!({ "title": "Check the build", "payload": "the whole secret brief" })).await.unwrap();
     let id = state.work_store.work_board_list_in(None, 0, 10, NOW).unwrap()[0].item.id.clone();
-    state.reactive_handler.register_agent("zed", "b-zed", None).unwrap();
-    state.work_store.work_start_for(&id, "zed", "", agentmux_common::time::now_ms(), 120_000).unwrap().expect("held");
+    // The handler and its audit log are the whole process's, so an agent no other test names, and gone again at the end.
+    state.reactive_handler.register_agent("map-holder", "b-map-holder", None).unwrap();
+    state.work_store.work_start_for(&id, "map-holder", "", agentmux_common::time::now_ms(), 120_000).unwrap().expect("held");
 
     let ask = |nonce: &str| request("rop-map", nonce, OP, &audience, NOW, &private);
     let pinned_only = run(&state, PEER, ask("n-map1")).await;
@@ -111,11 +112,12 @@ async fn only_an_approved_install_reads_them_and_the_read_is_no_audit_row() {
     trust_install(&state, &install);
     let mine = run(&state, PEER, ask("n-map3")).await;
     assert_eq!(mine.status, OpStatus::Done, "{mine:?}");
-    assert_eq!(mine.result["agents"][0]["agent"], "zed", "{mine:?}");
+    assert_eq!(mine.result["agents"][0]["agent"], "map-holder", "{mine:?}");
     assert_eq!(mine.result["agents"][0]["tasks"][0]["title"], "Check the build");
     assert!(!mine.result.to_string().contains("secret brief"), "{mine:?}");
     let log = serde_json::to_string(&state.reactive_handler.get_audit_log(usize::MAX)).unwrap();
-    assert!(!log.contains(OP), "the map asks every few seconds: {log}");
+    assert!(!log.contains(&format!("remote.{OP} (")), "the map asks every few seconds: {log}");
+    state.reactive_handler.unregister_agent("map-holder");
 }
 
 #[tokio::test]
