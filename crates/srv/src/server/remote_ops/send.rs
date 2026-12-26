@@ -113,6 +113,7 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
         .collect();
     match found.as_slice() {
         [one] => Ok((*one).clone()),
+        [] if peers.is_empty() => Err(format!("no machine {wanted:?} among the LAN peers: none is known")),
         [] => {
             let known: Vec<String> = peers.iter().map(describe_peer).collect();
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))
