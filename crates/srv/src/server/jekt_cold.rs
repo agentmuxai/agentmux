@@ -348,7 +348,7 @@ async fn hold_decision_for(
             Decision::Hold => REASON_IDLE,
             Decision::Deliver if quota_tight && quota_holds_for(assistant, &identity, &request, &target_uid, &reg.agent_id, activity, now) => REASON_QUOTA,
             Decision::Deliver => {
-                let to = jekt_digest::Receiver { uid: &target_uid, slug: &reg.agent_id, activity, joins: jekt_digest::joins_running_turns(&reg.block_id), cold_after_ms };
+                let to = jekt_digest::Receiver { uid: &target_uid, slug: &reg.agent_id, activity, joins: jekt_digest::joins_running_turns(&reg.block_id), running: jekt_digest::has_a_process(&mstore, &reg.block_id), cold_after_ms };
                 if assistant || jekt_digest::why_not(&mstore, &identity, &request, &to, proven_peer, sender_marked, now).is_some() {
                     return Err(why);
                 }

@@ -86,7 +86,7 @@ Everything else that wakes today still does: reminders, "build unlocked", the wa
 
 A warm agent that is between turns still pays a turn for each status that asked for nothing. With the agent's own `message_digest` setting on (`Agents update`; off by default), such a message waits and reaches the agent with others, in one turn.
 
-**What waits.** All of: the agent's setting is on; the sender is proven; the kind is `info`, `status` or `result` and was stated; the reply is `none`; not urgent; the session will still be warm ten minutes from now, has no turn in flight, and runs a harness that takes messages into a running turn.
+**What waits.** All of: the agent's setting is on; the sender is proven; the kind is `info`, `status` or `result` and was stated; the reply is `none`; not urgent; the session will still be warm ten minutes from now, has a process, no turn in flight, and a harness that takes messages into a running turn.
 
 **What goes at once.** Anything else, and always: a person's words, a quote, a provenance chain or a sensitive action; anything sensitive or with `ESCALATE=required`; files; a transcript request; a service notice or another person's agent; a message owed a receipt or numbered in its conversation; an answer to a message; a sender that waits for its person; one that would expire within ten minutes; and one that hands the agent a task or unblocks one (a task named that is for it and not taken, or its own and on hold or blocked, or filed for it by the sender in the last 15 minutes). Naming a task it is already working on does neither. So messages from other computers that are numbered or owed a receipt do not wait in this version.
 

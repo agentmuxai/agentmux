@@ -26,6 +26,8 @@ pub(super) struct Receiver<'a> {
     pub activity: Option<(bool, Option<i64>)>,
     /// Whether its harness takes a message into a turn already running ([`joins_running_turns`]).
     pub joins: bool,
+    /// Whether it has a process ([`has_a_process`]).
+    pub running: bool,
     /// How long it must be quiet to count as cold; `None` when the cold hold is off.
     pub cold_after_ms: Option<i64>,
 }
@@ -35,6 +37,13 @@ pub(super) struct Receiver<'a> {
 pub(super) fn joins_running_turns(block_id: &str) -> bool {
     use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController};
     get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some())
+}
+
+/// Whether the agent in `block_id` has a process: a persistent harness keeps its controller after its process ends
+/// (a stop, a crash), and a message to it then starts it again. BLOCKING.
+pub(super) fn has_a_process(mstore: &Store, block_id: &str) -> bool {
+    use crate::backend::agent_state::{current_state, AgentState};
+    !matches!(current_state(mstore, block_id), Some(AgentState::Stopped | AgentState::Error))
 }
 
 /// Whether the message hands the agent a task or unblocks one: it names a task that is for the agent and not taken yet,
@@ -74,6 +83,10 @@ pub(super) fn why_not(
     }
     if !to.joins {
         return Some("its harness cannot take a message into a running turn");
+    }
+    // A waiting message would start nothing; delivered now, it starts the agent.
+    if !to.running {
+        return Some("it has no process");
     }
     let Some((false, last_output)) = to.activity else {
         return Some("a turn is in flight, or nothing here can tell");
@@ -138,7 +151,8 @@ pub(super) fn open(mstore: &Store, uid: &str, activity: Option<(bool, Option<i64
 
 /// Before a message that does not wait: deliver what its sender has waiting for the same agent, oldest first, so the
 /// sender's messages keep their order. One that cannot be delivered now stays, and the replay takes it: nothing is
-/// pushed at an agent that is signed out, out of quota, offline or not running.
+/// pushed at an agent that is signed out, out of quota or offline. An agent with no process gets them: the message
+/// they go ahead of is about to start it.
 pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     if !message_digest::any_waiting() {
         return;
@@ -147,7 +161,7 @@ pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     let Some(route) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else { return };
     let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else { return };
     let Some(uid) = reg.uid else { return };
-    if !reachable(state, &uid, None).await.is_some_and(|r| r.running) {
+    if reachable(state, &uid, None).await.is_none() {
         return;
     }
     // Before the rows are read: the replay then has none of them half delivered, and takes none while these go.

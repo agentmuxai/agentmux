@@ -38,7 +38,7 @@ fn stores() -> (Store, Store, tempfile::TempDir) {
 
 /// Warm, between turns, on a harness that takes messages into a turn.
 fn idle() -> Receiver<'static> {
-    Receiver { uid: "uid-l", slug: "loap", activity: Some((false, Some(NOW - 60_000))), joins: true, cold_after_ms: Some(AFTER) }
+    Receiver { uid: "uid-l", slug: "loap", activity: Some((false, Some(NOW - 60_000))), joins: true, running: true, cold_after_ms: Some(AFTER) }
 }
 
 fn task(id: &str, filer_uid: &str, target_uid: &str, created_at: i64) -> WorkItem {
@@ -80,6 +80,7 @@ fn a_status_waits_for_a_warm_idle_agent_whose_digest_is_on() {
     assert_eq!(why(&quiet(AFTER - WAIT_MS), false), None);
     assert!(why(&Receiver { joins: false, ..idle() }, false).is_some(), "its harness queues a message as a turn of its own");
     assert!(why(&idle(), true).is_some(), "a sender that waits for its person");
+    assert!(why(&Receiver { running: false, ..idle() }, false).is_some(), "stopped or crashed: the message starts it");
 }
 
 #[test]
