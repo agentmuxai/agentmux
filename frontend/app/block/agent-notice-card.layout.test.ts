@@ -67,11 +67,14 @@ const CASES = [
     { id: "wide-short", width: 345, height: 260 },
     // Narrow and low at once: 60% of it is less than the 11rem a shorter wide pane gets, and the headline wraps most.
     { id: "narrow-low", width: 237, height: 240, longName: true },
+    // The two short ones as the app has them: the working line, the status rows and the composer under the card.
+    { id: "wide-short-rows", width: 345, height: 260, longName: true, below: 98 },
+    { id: "narrow-low-rows", width: 237, height: 240, longName: true, below: 98 },
 ];
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
 
-function pane(font: string, id: string, width: number, height: number, question = false, longName = question): string {
+function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
     const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${font}-${id}" class="view ${font}" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
@@ -83,9 +86,9 @@ function pane(font: string, id: string, width: number, height: number, question 
 <p class="agent-notice-deadline"><b>Starts in 0:22</b> unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
-<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow starts by Korp")}${button("Start now")}</div>
+<div class="agent-notice-actions"><div class="agent-notice-stop">${button("Stop it")}</div>${button("Always allow opener to start agents")}${button("Start now")}</div>
 </section></div></div>
-<div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:60px"></div></div></div>`;
+<div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:${below}px"></div></div></div>`;
 }
 
 const MEASURE = `
@@ -160,7 +163,7 @@ let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
     const html = FONTS.map(
-        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, false, c.longName)).join("") + pane(f.key, "with-question", 237, 361, true)
+        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, false, c.longName, c.below)).join("") + pane(f.key, "with-question", 237, 361, true)
     ).join("");
     // Measured once the fonts are in, and each says whether it is: a fallback would measure the machine's font.
     const load = JSON.stringify(FONTS.flatMap((f) => [`15px "${f.family}"`, `bold 15px "${f.family}"`]));
