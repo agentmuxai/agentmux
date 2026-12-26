@@ -14,7 +14,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
 
-export type SummaryDomain = { id: string; name: string; sessions: number; isPrivate: boolean };
+export type SummaryDomain = { id: string; name: string; sessions: number; isPrivate: boolean; isSkipped: boolean };
 export type SummaryAgent = {
     proposedId: string;
     definitionId: string;
@@ -255,7 +255,7 @@ type SummarySourceAgent = {
     sessions: unknown[];
 };
 type SummarySourceProps = {
-    domains: { id: string; name: string; sessions: unknown[]; private: boolean }[] | null;
+    domains: { id: string; name: string; sessions: unknown[]; private: boolean; skipped: boolean }[] | null;
     agents: SummarySourceAgent[];
     environment: { tabs: { proposedId: string; tabId: string }[]; board: { slug: string; name: string; tasks: unknown[] } | null } | null;
     dreaming: {
@@ -298,7 +298,7 @@ export function MoveInSummaryFromSource(props: SummarySourceProps): JSX.Element 
         }));
     return (
         <MoveInSummary
-            domains={(props.domains ?? []).map((d) => ({ id: d.id, name: d.name, sessions: d.sessions.length, isPrivate: d.private }))}
+            domains={(props.domains ?? []).map((d) => ({ id: d.id, name: d.name, sessions: d.sessions.length, isPrivate: d.private, isSkipped: d.skipped }))}
             agents={agents()}
             memory={memory()}
             board={props.environment?.board ? { slug: props.environment.board.slug, name: props.environment.board.name, tasks: props.environment.board.tasks.length } : null}
@@ -366,6 +366,9 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                                     </span>
                                     <Show when={domain.isPrivate}>
                                         <Tag tone="warn">{t("moveIn.domains.private")}</Tag>
+                                    </Show>
+                                    <Show when={domain.isSkipped}>
+                                        <Tag tone="warn">{t("moveIn.domains.skipped")}</Tag>
                                     </Show>
                                 </li>
                             )}

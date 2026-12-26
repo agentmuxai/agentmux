@@ -54,7 +54,7 @@ use std::sync::Arc;
     // ── pty_size_from_rt_opts ────────────────────────────────────────────
     // Seeds the initial PTY geometry from the resync `rtopts` payload so the
     // agent pane is born at the right width (no post-spawn resize race).
-    // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+    // See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 
     #[test]
     fn pty_size_defaults_when_rt_opts_absent() {

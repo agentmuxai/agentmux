@@ -21,7 +21,7 @@ const NOW = 1_800_000_000;
 const inst = (over: Partial<LanInstance> = {}): LanInstance =>
     ({
         instance_id: "i1",
-        hostname: "charlie",
+        hostname: "chamber",
         version: "0.59.40",
         channel: "stable",
         os: "linux",
@@ -48,10 +48,10 @@ describe("LanPeerList", () => {
 
     it("shows the name and version, and the details only once opened", async () => {
         render(() => <LanPeerList peers={[inst()]} />);
-        expect(screen.getByText("charlie")).toBeTruthy();
+        expect(screen.getByText("chamber")).toBeTruthy();
         expect(screen.getByText("v0.59.40")).toBeTruthy();
         expect(screen.queryByText("203.0.113.30:4100")).toBeNull();
-        fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
+        fireEvent.click(screen.getByRole("button", { name: /chamber/ }));
         expect(screen.getByText("203.0.113.30:4100")).toBeTruthy();
         expect(screen.getByText("Linux")).toBeTruthy();
         expect(screen.getByTestId("lan-peer-data-channel").textContent).toBe("Channelstable");
@@ -62,7 +62,7 @@ describe("LanPeerList", () => {
         // A release that a local build was upgraded to keeps that build's channel for its data.
         const upgraded = inst({ channel: "local-main-b28b7a-0000000a", build: "release", install: "linux-appimage" });
         render(() => <LanPeerList peers={[upgraded]} />);
-        fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
+        fireEvent.click(screen.getByRole("button", { name: /chamber/ }));
         expect(screen.getByText("Linux · release · AppImage")).toBeTruthy();
         expect(screen.getByTestId("lan-peer-data-channel").textContent).toBe("Channellocal-main-b28b7a-0000000a");
         expect(screen.queryByText(/local build/)).toBeNull();
@@ -97,23 +97,34 @@ describe("LanPeerList", () => {
         expect(screen.getByText("198.51.100.2:4100")).toBeTruthy();
     });
 
+    it("opens one host only, though every host on a release has the same instance_id", () => {
+        const peers = [
+            inst({ instance_id: "v0.60.97", hostname: "alpha", address: "198.51.100.1" }),
+            inst({ instance_id: "v0.60.97", hostname: "beta", address: "198.51.100.2" }),
+        ];
+        render(() => <LanPeerList peers={peers} />);
+        fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+        expect(screen.getByText("198.51.100.1:4100")).toBeTruthy();
+        expect(screen.queryByText("198.51.100.2:4100")).toBeNull();
+    });
+
     it("opens Fleet from an open row with agents", async () => {
         render(() => <LanPeerList peers={[inst()]} />);
-        fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
+        fireEvent.click(screen.getByRole("button", { name: /chamber/ }));
         fireEvent.click(screen.getByText("Show in Fleet"));
         expect(openPane).toHaveBeenCalledWith({ view: "swarm" }, { source: { kind: "person", via: "click" } });
     });
 
     it("has no Show in Fleet for a peer with no agents", () => {
         render(() => <LanPeerList peers={[inst({ agents: [] })]} />);
-        fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
+        fireEvent.click(screen.getByRole("button", { name: /chamber/ }));
         expect(screen.queryByText("Show in Fleet")).toBeNull();
     });
 
     it("says a peer is an install with no agents, and how it is installed", () => {
-        render(() => <LanPeerList peers={[inst({ hostname: "Area54", agents: [], last_polled_ok: 5, install: "windows-store", os: "windows", build: "release" })]} />);
+        render(() => <LanPeerList peers={[inst({ hostname: "Atrium", agents: [], last_polled_ok: 5, install: "windows-store", os: "windows", build: "release" })]} />);
         expect(screen.getByTestId("lan-peer-no-agents")).toBeTruthy();
-        fireEvent.click(screen.getByRole("button", { name: /Area54/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Atrium/ }));
         expect(screen.getByText("Windows · release · Microsoft Store")).toBeTruthy();
         expect(screen.getByText(/this install runs no agents/)).toBeTruthy();
     });
@@ -125,8 +136,8 @@ describe("LanPeerList", () => {
 
     it("lists two installs of one host as two, each saying how it is installed", () => {
         const peers = [
-            inst({ instance_id: "a", hostname: "Area54", channel: "stable", install: "windows-store", agents: [], last_polled_ok: 5 }),
-            inst({ instance_id: "b", hostname: "Area54", channel: "stable", install: "windows-setup", agents: ["Lazo"], last_polled_ok: 5 }),
+            inst({ instance_id: "a", hostname: "Atrium", channel: "stable", install: "windows-store", agents: [], last_polled_ok: 5 }),
+            inst({ instance_id: "b", hostname: "Atrium", channel: "stable", install: "windows-setup", agents: ["Lazo"], last_polled_ok: 5 }),
         ];
         render(() => <LanPeerList peers={peers} />);
         expect(screen.getAllByTestId("lan-peer")).toHaveLength(2);
@@ -150,7 +161,7 @@ describe("LanPeerList", () => {
         });
         render(() => <LanPeerList peers={[inst()]} />);
         await waitFor(() => expect(screen.getByTestId("lan-peer-key-warning-icon")).toBeTruthy());
-        fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
+        fireEvent.click(screen.getByRole("button", { name: /chamber/ }));
         expect(screen.getByTestId("lan-peer-key-warning").textContent).toContain("3 times");
         fireEvent.click(screen.getByText(/Pinned senders/));
         expect(openSettingsAt).toHaveBeenCalledWith("devices");
@@ -161,7 +172,7 @@ describe("LanPeerList", () => {
         render(() => <LanPeerList peers={[inst()]} />);
         await waitFor(() => expect(pinsList).toHaveBeenCalled());
         expect(screen.queryByTestId("lan-peer-key-warning-icon")).toBeNull();
-        expect(screen.getByText("charlie")).toBeTruthy();
+        expect(screen.getByText("chamber")).toBeTruthy();
     });
 
     it("keeps a row open when an event replaces the peer objects", () => {
@@ -189,7 +200,7 @@ describe("LanPeerList: the channel next to the host", () => {
     });
 
     it("names no channel while each host has one instance", () => {
-        render(() => <LanPeerList peers={[inst({ instance_id: "a" }), inst({ instance_id: "b", hostname: "area54" })]} />);
+        render(() => <LanPeerList peers={[inst({ instance_id: "a" }), inst({ instance_id: "b", hostname: "atrium" })]} />);
         expect(screen.queryByText("stable")).toBeNull();
     });
 
@@ -197,7 +208,7 @@ describe("LanPeerList: the channel next to the host", () => {
         const peers = [
             inst({ instance_id: "a", channel: "stable" }),
             inst({ instance_id: "b", channel: "local-3948424" }),
-            inst({ instance_id: "c", hostname: "area54", channel: "stable" }),
+            inst({ instance_id: "c", hostname: "atrium", channel: "stable" }),
         ];
         render(() => <LanPeerList peers={peers} />);
         expect(screen.getAllByText("stable")).toHaveLength(1);
@@ -213,7 +224,7 @@ describe("LanPeerList: the channel next to the host", () => {
     });
 
     it("labels a peer that is a second instance of this machine", () => {
-        render(() => <LanPeerList peers={[inst({ channel: "local-1" })]} selfHost="Charlie" />);
+        render(() => <LanPeerList peers={[inst({ channel: "local-1" })]} selfHost="Chamber" />);
         expect(screen.getByText("local-1")).toBeTruthy();
     });
 });

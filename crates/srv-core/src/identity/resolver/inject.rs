@@ -347,7 +347,7 @@ pub fn resolve_account(
 /// is retained for display paths precisely so that continuity fix isn't lost
 /// where it was actually about *describing* an account rather than *launching*
 /// with one. See
-/// `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` §2 (#1).
+/// `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` §2 (#1).
 ///
 /// No dangling-link deadlock results from the stricter lookup:
 /// `db_agent_identity_links` is `PRIMARY KEY (agent_id, provider)`, so a
@@ -936,7 +936,7 @@ mod tests {
     /// `MissingCredentials` auth card, and the user logs in for this channel.
     /// The old continuity guarantee is intentionally given up here; the
     /// fallback survives only for read-only/display callers.
-    /// See `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`.
+    /// See `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`.
     #[cfg(debug_assertions)]
     #[test]
     fn inject_refuses_an_account_that_only_exists_in_the_global_mirror() {

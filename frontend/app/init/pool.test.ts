@@ -93,7 +93,7 @@ describe("the splash animation in a waiting pool window", () => {
 // The pulse above is one animation. Chromium counts a hidden pool window as visible (native occlusion
 // tracking is off, CEF #3638), so any other animation the waiting page runs costs the same again. This
 // walks the whole page a pool window shows while it waits, so a new one fails here, not on a user's
-// fans (docs/analysis/RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md §6).
+// fans (RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21 §6).
 describe("a waiting pool window runs no animation", () => {
     const html = readFileSync(join(process.cwd(), "index.html"), "utf8");
     const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join("\n");

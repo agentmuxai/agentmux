@@ -455,7 +455,7 @@ pub fn reserve_prompt(
     context_tokens: Option<u64>,
     first_prompt: bool,
 ) -> Result<u64, String> {
-    let config = CONFIG.get().ok_or_else(|| ReserveError::OwnerConfirmationRequired.to_string())?;
+    let config = CONFIG.get().ok_or_else(|| unconfirmed(project))?;
     let settings = config.get_settings();
     let cap_usd = settings
         .extra

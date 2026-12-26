@@ -4,7 +4,7 @@
 - **Status:** Draft → ready to implement
 - **Author:** AgentA
 - **Related:**
-  - `docs/analysis/ANALYSIS_AGENT_PANE_ARCHITECTURE_2026_05_30.md` — the rethink that surfaced this
+  - `ANALYSIS_AGENT_PANE_ARCHITECTURE_2026_05_30` — the rethink that surfaced this
   - `docs/specs/SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md` — the tool overlay / live-log design (owns `onOpenInPane`)
   - `frontend/app/view/agent/virtualization/AgentDocumentVirtualList.tsx` — the virtualizer this is a stepping-stone toward
   - Interim caps already landed (uncommitted): `ToolOverlayLog.tsx` (`MAX_VISIBLE_CHUNKS=500`), `BashOutputViewer.tsx` (`MAX_OUTPUT_LINES=800`)

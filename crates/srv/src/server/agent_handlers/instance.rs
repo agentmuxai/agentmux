@@ -111,6 +111,11 @@ pub(crate) fn create_agent_instance(
             cmd.definition_id
         ));
     }
+    // A window that still shows a deleted instruction set may launch with it: as with one that never was, none is bound.
+    let memory_id = match state.id_store.bundle_is_deleted(&cmd.memory_id) {
+        Ok(true) => String::new(),
+        _ => cmd.memory_id,
+    };
     let now = agentmux_common::time::now_ms();
     let inst = AgentInstance {
         id: uuid::Uuid::new_v4().to_string(),
@@ -128,7 +133,7 @@ pub(crate) fn create_agent_instance(
         // singleton (no override; the resolver returns
         // immediately on either "" or "blank").
         identity_id: cmd.identity_id,
-        memory_id: cmd.memory_id,
+        memory_id,
         // v8: named-agent continuation. instance_name +
         // working_directory come from the launch
         // overrides via CommandCreateAgentInstanceData
@@ -566,6 +571,19 @@ mod tests {
         }))
         .unwrap();
         assert!(create_agent_instance(&state, cont).is_ok());
+    }
+
+    /// The launch goes on without the set, whose window still showed it.
+    #[tokio::test]
+    async fn create_agent_instance_binds_no_deleted_bundle() {
+        let state = test_state();
+        insert_agent(&state, "inst-m", 0);
+        let rules = serde_json::from_value(serde_json::json!({ "id": "g1", "name": "Rules", "is_global": true })).unwrap();
+        state.id_store.bundle_upsert_with_version(&rules, "armory-ui", "", "human", "{}").unwrap();
+        let launch_with = || create_agent_instance(&state, serde_json::from_value(serde_json::json!({ "definition_id": "inst-m", "memory_id": "g1" })).unwrap()).unwrap().memory_id;
+        assert_eq!(launch_with(), "g1");
+        assert!(state.id_store.bundle_delete("g1").unwrap());
+        assert_eq!(launch_with(), "");
     }
 
     /// Only the fields the command names change; an unknown id is an error.

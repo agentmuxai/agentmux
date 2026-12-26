@@ -230,10 +230,10 @@ describe("who a Muse user message is from", () => {
 });
 
 describe("a Muse user message, live", () => {
-    // As srv announces an echo it matched to a delivery: signed, and not yet marked `verified`, which a read adds.
+    // As srv announces an echo it matched to a delivery: marked `verified`, its signature taken off.
     const echo = (amx?: Record<string, unknown>) => ({
         ...item("item/completed", { itemId: "u1", kind: "userMessage", status: "completed", text: "say hello" }),
-        ...(amx ? { amx: { v: 1, sig: "00", ...amx } } : {}),
+        ...(amx ? { amx: { v: 1, verified: true, ...amx } } : {}),
     });
     const live = (frame: unknown) => run(new MspTranslator(), [frame]);
     const agent = { kind: "agent", from: "agent1" };

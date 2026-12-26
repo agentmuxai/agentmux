@@ -5,7 +5,6 @@ Project documentation organized by type.
 | Path | Purpose |
 |------|---------|
 | [`linux.md`](linux.md) | Linux operator guide — AppImage structure, display server, logging, diagnostics, known limitations |
-| [`analysis/`](analysis) | Technical analysis, audits, benchmarks, root cause investigations |
 | [`api/`](api) | User-facing API guides (start with [`api/getting-started.md`](api/getting-started.md)) |
 | [`architecture/`](architecture) | Architecture decision records and subsystem design docs |
 | [`archive/`](archive) | Retired handoff/report docs, kept for historical reference |

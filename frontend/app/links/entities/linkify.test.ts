@@ -31,17 +31,17 @@ describe("agents", () => {
     it("links an agent by its display name, never the plain word that is only its id (Pulp, id pulse)", () => {
         expect(links("Pulp ran the Pulse QA and the Pulse group.")).toEqual(["agent:Pulp"]);
         expect(links("pulse, PULSE and Pulse's cache, pulse-admin, https://example.com/pulse")).toEqual(["address:https://example.com/pulse"]);
-        expect(links("Ask pulse@narko, or Pulp")).toEqual(["agent:pulse@narko", "agent:Pulp"]);
+        expect(links("Ask pulse@niche, or Pulp")).toEqual(["agent:pulse@niche", "agent:Pulp"]);
     });
     it("links an agent whose name and id are the same word, in either case", () => {
         expect(links("Posa and posa")).toEqual(["agent:Posa", "agent:posa"]);
     });
     it("never links an ordinary word alone in any case, even when it is the agent's slug", () => {
-        expect(links("Mark it, mark it, MARK it and mark@narko")).toEqual(["agent:mark@narko"]);
+        expect(links("Mark it, mark it, MARK it and mark@niche")).toEqual(["agent:mark@niche"]);
     });
     it("links Name@computer only when the agent is on that computer", () => {
-        expect(links("Clare@starpower and Opaz@narko")).toEqual(["agent:Clare@starpower", "agent:Opaz@narko"]);
-        expect(links("Clare@charlie, Opaz@elsewhere")).toEqual([]);
+        expect(links("Clare@stockroom and Opaz@niche")).toEqual(["agent:Clare@stockroom", "agent:Opaz@niche"]);
+        expect(links("Clare@chamber, Opaz@elsewhere")).toEqual([]);
     });
     it("never links an email address, a file name or a path segment", () => {
         expect(links("opaz@example.com")).toEqual([]);
@@ -161,7 +161,7 @@ describe("fidelity and idempotence", () => {
     const samples = [
         "I asked Opaz to send #48247 (https://example.com/x), see PR 7022.",
         "  leading and trailing   \n\n  lines  ",
-        "Naki-2@narko wrote `#48247`: Camper's turn.",
+        "Naki-2@niche wrote `#48247`: Camper's turn.",
         "",
     ];
     it.each(samples)("keeps the text byte for byte: %j", (text) => {

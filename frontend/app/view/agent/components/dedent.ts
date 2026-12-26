@@ -26,7 +26,7 @@
  * (docs/reports/REPORT_TOOL_PREVIEW_TEXT_PIPELINE_2026_10_08.md).
  *
  * SPEC_TOOL_PREVIEW_DEDENT_2026_08_08.md,
- * docs/analysis/tool-preview-indentation-and-wrapping-2026-09-02.md.
+ * tool-preview-indentation-and-wrapping-2026-09-02.
  */
 
 import { TRUNCATED_MARKER } from "./output-cap";

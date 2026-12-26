@@ -7,7 +7,7 @@
 // second block; a start with no pane runs it as a parked block. The agent's desired state, whether
 // it should be running, is block meta (`agent:desired`), the agent's own state while it has one block.
 
-use super::agent_open::record_agent_open_launch;
+use super::agent_open_steps::record_launch_and_tell;
 use super::*;
 use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
@@ -90,6 +90,10 @@ fn write_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Opt
     if let Err(e) = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         tracing::warn!(block_id, desired, "could not record the agent's desired state: {e}");
     }
+    if desired == DESIRED_RUNNING {
+        // It hears now how its requests to the person ended while it was stopped.
+        crate::backend::vault::request_notes::on_started(block_id);
+    }
 }
 
 /// Record the agent as wanted running, unless a stop was decided as, or after, `started_at_ms`: the
@@ -160,6 +164,18 @@ fn ensure_controller(
     if blockcontroller::get_controller(block_id).is_some() && !ended {
         return Ok(());
     }
+    start_controller(state, agent, provider, block_id, tab_id)
+}
+
+/// Create the block's controller and start it. One whose process has ended is replaced; one that runs is kept, because a
+/// window may have made or restarted it since the caller looked, and replacing it would kill the process that just started.
+pub(super) fn start_controller(
+    state: &AppState,
+    agent: &crate::backend::storage::agents::AgentDefinition,
+    provider: &providers::ProviderConfig,
+    block_id: &str,
+    tab_id: &str,
+) -> Result<(), String> {
     let mstore = &state.mstore;
     let controller_type = controller_type_of(agent, provider);
     let mut meta_update = obj::MetaMapType::new();
@@ -168,13 +184,19 @@ fn ensure_controller(
     let _ = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta_update);
     // The launch is recorded before the resync: a controller can report its session id during it,
     // and that capture finds the row by block (#3584).
-    record_agent_open_launch(mstore, &agent.id, block_id)?;
+    record_launch_and_tell(state, &agent.id, block_id, &super::agent_open_steps::agent_work_dir(agent))?;
     let block = mstore.must_get::<Block>(block_id).map_err(|e| format!("agent.open: reload block: {e}"))?;
+    resync_for_start(state, &block, tab_id)
+}
+
+/// The resync a start asks for: it runs an agent somebody stopped, and keeps a process that runs.
+pub(in crate::server) fn resync_for_start(state: &AppState, block: &Block, tab_id: &str) -> Result<(), String> {
+    let mstore = &state.mstore;
     blockcontroller::resync_controller(
-        &block,
+        block,
         tab_id,
         None,
-        true,
+        blockcontroller::resync_steps::Force::IfEnded,
         true,
         Some(state.broker.clone()),
         Some(state.event_bus.clone()),

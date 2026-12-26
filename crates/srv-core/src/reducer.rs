@@ -29,7 +29,7 @@
 
 pub mod block;
 pub mod layout;
-pub(crate) use layout::heal_loaded_layout;
+pub(crate) use layout::{heal_loaded_layout, place_unplaced_blocks};
 pub mod lifecycle;
 pub mod pin;
 pub mod snapshot;

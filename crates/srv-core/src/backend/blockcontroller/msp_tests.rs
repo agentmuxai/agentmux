@@ -955,6 +955,21 @@ fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
     let _ = delete_controller(&block);
 }
 
+#[test]
+fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let controller = MspController::new("msp-failed".to_string(), None, None, None, None);
+    let outlet = controller.outlet();
+    let marked = crate::backend::turn_failed::marks_at_end(&controller.health_monitor, &controller.block_id);
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    let started = ack(&mut s, id, "t1", "started");
+    let ended = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {"sessionId": "s1", "turnId": "t1", "terminal": "failed"}}));
+    let inner = controller.inner.lock().unwrap();
+    outlet.turn_of(&inner, &Effects { turn_active: Some(true), ..started });
+    outlet.turn_of(&inner, &ended);
+    assert_eq!(*marked.lock().unwrap(), [true]);
+}
+
 /// Muse's own record of a user message, as it writes it.
 fn echo(text: &str) -> String {
     json!({"jsonrpc": "2.0", "method": "item/completed", "params": {"sessionId": "s1", "item": {"itemId": "u1", "kind": "userMessage", "status": "completed", "text": text}}}).to_string()

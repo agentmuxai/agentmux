@@ -114,7 +114,7 @@ export function createAgentFooter(props: AgentFooterProps) {
     // Uncontrolled textarea: the DOM owns the value, and the value is read through the ref on send, so
     // the component tree does not re-render on every keystroke. Auto-resize is CSS alone
     // (`field-sizing: content` on .agent-input): a JS `scrollHeight` read forced a synchronous layout on
-    // every keystroke (~22ms in the agent pane, docs/analysis/agent-typing-lag-trace-2026-04-12.md).
+    // every keystroke (~22ms in the agent pane, agent-typing-lag-trace-2026-04-12).
     // The one onInput handler is tightly scoped (docs/specs/SPEC_TOOL_OVERLAY_AND_SCROLL_ON_TYPE_2026_04_13.md §3.4).
     let textareaRef: HTMLTextAreaElement | undefined;
     const setTextarea = (el: HTMLTextAreaElement) => {

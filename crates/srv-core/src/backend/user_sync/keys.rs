@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use agentmux_common::jekt_sign::{ed25519_sign_b64, ed25519_verify_b64, wan_key_fingerprint};
 
-use super::members::Subject;
+use super::members::{Kind, Subject};
 use super::ops::KeyDelivery;
 use super::seal::{self, KeyRing};
 use crate::backend::jekt_seal::{self, Recipient};
@@ -53,6 +53,14 @@ pub trait KeyStore {
     /// Whether the key kept for `epoch` is the one the stored chain names. Only such a key is sealed with, given to a
     /// member or counted as held; another one still opens what was sealed with it, and makes way for the right one.
     fn named(&self, _collection: &str, _epoch: u32) -> bool {
+        true
+    }
+    /// The entry noted for the key kept at `epoch`; empty when none was.
+    fn noted(&self, _collection: &str, _epoch: u32) -> String {
+        String::new()
+    }
+    /// Notes the entry the key at `epoch` was kept for, in place of what `put` noted. False if it could not be noted.
+    fn note(&self, _collection: &str, _epoch: u32, _entry: &str) -> bool {
         true
     }
 }
@@ -115,6 +123,15 @@ impl KeyStore for SqlKeys<'_> {
         is_named(self.0, collection, epoch)
     }
 
+    fn noted(&self, collection: &str, epoch: u32) -> String {
+        let found = self.0.query_row("SELECT entry FROM db_sync_key_entries WHERE collection = ?1 AND epoch = ?2", params![collection, epoch], |r| r.get::<_, String>(0));
+        found.optional().ok().flatten().unwrap_or_default()
+    }
+
+    fn note(&self, collection: &str, epoch: u32, entry: &str) -> bool {
+        self.0.execute("INSERT OR REPLACE INTO db_sync_key_entries (collection, epoch, entry) VALUES (?1, ?2, ?3)", params![collection, epoch, entry]).is_ok()
+    }
+
     fn epochs(&self, collection: &str) -> Vec<u32> {
         let Ok(mut stmt) = self.0.prepare("SELECT epoch FROM db_sync_keys WHERE collection = ?1 ORDER BY epoch") else { return Vec::new() };
         let rows = stmt.query_map(params![collection], |r| r.get::<_, u32>(0));
@@ -163,7 +180,13 @@ fn place(epoch: u32, entry: &str) -> String {
 /// `key` sealed to a member's box key, for this collection, epoch and the removal `entry` that starts it only: it opens
 /// nowhere else, so a machine whose chain starts that epoch with another removal does not take it.
 pub fn seal_to(key: &Key, collection: &str, epoch: u32, entry: &str, to: &Subject) -> Option<String> {
-    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?), install: None };
+    let box_key = unhex32(&to.box_key)?;
+    // A sealed key names who it is for: a machine by its signing key, a recovery subject, which has none, by its box key.
+    let named_by = match to.kind {
+        Kind::Machine => to.public()?,
+        Kind::Recovery => box_key,
+    };
+    let recipient = Recipient { key: box_key, key_fp: wan_key_fingerprint(&named_by), install: None };
     jekt_seal::wrap(key, &recipient, collection, &place(epoch, entry))
 }
 
@@ -189,6 +212,11 @@ pub fn verify_delivery(from: &Subject, collection: &str, epoch: u32, sealed: &st
 /// collection, epoch or removal, or altered.
 pub fn open_sealed(sealed: &str, wan_public: &[u8; 32], wan_seed: &[u8; 32], collection: &str, epoch: u32, entry: &str) -> Option<Key> {
     jekt_seal::unwrap(sealed, wan_public, wan_seed, collection, &place(epoch, entry)).ok().map(Zeroizing::new)
+}
+
+/// [`open_sealed`] for a recovery subject, with the box secret it keeps.
+pub fn open_recovery(sealed: &str, secret: [u8; 32], collection: &str, epoch: u32, entry: &str) -> Option<Key> {
+    jekt_seal::unwrap_with_box_secret(sealed, secret, collection, &place(epoch, entry)).ok().map(Zeroizing::new)
 }
 
 /// This install's side of key delivery over a [`KeyStore`]: seals what it holds to a member, makes the key of a new
@@ -229,16 +257,46 @@ impl KeyDelivery for StoreKeys<'_> {
         let Some(key) = self.store.get(collection, epoch) else { return false };
         let mut places = (0..0x7FFF_u32).map(|i| PARKED | (i << 16) | (epoch & 0xFFFF));
         let Some(place) = places.find(|p| !held.contains(p)) else { return false };
-        if !self.store.put(collection, place, &key) {
+        let entry = self.store.noted(collection, epoch);
+        if !self.store.put(collection, place, &key) || !self.store.note(collection, place, &entry) {
             return false;
         }
         self.store.forget(collection, epoch);
         true
     }
 
-    fn drop_parked(&self, collection: &str) {
+    fn noted(&self, collection: &str, epoch: u32) -> String {
+        self.store.noted(collection, epoch)
+    }
+
+    fn unpark(&self, collection: &str) -> bool {
         for place in self.store.epochs(collection).into_iter().filter(|e| *e >= PARKED) {
+            let epoch = place & 0xFFFF;
+            let entry = self.store.noted(collection, place);
+            // Only the very removal it was kept for takes it back: another one at the same epoch never does.
+            if entry.is_empty() || entry != self.store.entry(collection, epoch) {
+                continue;
+            }
+            let Some(key) = self.store.get(collection, place) else { return false };
+            // The epoch's place may hold another removal's key, which `put` would drop: it is moved aside first, and goes back
+            // when that removal does.
+            if self.store.noted(collection, epoch) != entry && !self.park(collection, epoch) {
+                return false;
+            }
+            if !self.store.put(collection, epoch, &key) {
+                return false;
+            }
             self.store.forget(collection, place);
+        }
+        true
+    }
+
+    fn drop_parked(&self, collection: &str, keep: &[String]) {
+        for place in self.store.epochs(collection).into_iter().filter(|e| *e >= PARKED) {
+            let entry = self.store.noted(collection, place);
+            if entry.is_empty() || !keep.contains(&entry) {
+                self.store.forget(collection, place);
+            }
         }
     }
 

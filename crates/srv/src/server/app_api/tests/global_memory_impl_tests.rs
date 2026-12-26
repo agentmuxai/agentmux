@@ -565,3 +565,16 @@ async fn reach_refuses_what_write_and_remove_refuse() {
     assert!(global_memory_reach_impl(&state, "agent-1", "missing", "fleet").unwrap_err().to_string().contains("not found"));
     assert_eq!(entry_reach(&state, "sys-9"), "machine", "an AgentMux entry never leaves the machine");
 }
+
+// A person deletes the entry after the agent's save has read it and before it is written.
+#[tokio::test]
+async fn an_entry_deleted_while_an_agent_saves_it_stays_deleted() {
+    let state = crate::server::tests::test_state();
+    let created = global_memory_write_impl(&state, "agent-1", "", None, "Rules", "first", None).unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    let delete = |id: &str| state.id_store.bundle_delete_by(id, "armory-ui").map(|_| ()).map_err(|e| e.to_string());
+    let err = global_memory_write_inner(&state, "agent-1", "", Some(&id), "Rules", "edited", None, Some(&delete)).unwrap_err().to_string();
+    assert!(err.contains("This entry was deleted, so your change was not saved."), "{err}");
+    assert!(state.id_store.bundle_is_deleted(&id).unwrap());
+    assert_eq!(state.id_store.bundle_get(&id).unwrap().unwrap().instructions, "first");
+}

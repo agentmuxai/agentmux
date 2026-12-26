@@ -4,7 +4,7 @@
 //! The sampler's own lateness, as a log line. A chart draws a break after 3 s without a sample, and the
 //! sampler runs on the same runtime as everything else, so a tick that comes late is that runtime (or the
 //! machine) not running it. Without a record, whether chart gaps happen, and how often, is a guess.
-//! docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md section 9.
+//! ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26 section 9.
 
 /// A tick later than this is logged: close enough to the chart's 3 s break to show it coming.
 pub const LATE_TICK_WARN_MS: u64 = 2_000;

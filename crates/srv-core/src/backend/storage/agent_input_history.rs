@@ -13,6 +13,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::error::StoreError;
 use super::store::Store;
+use crate::backend::rpc_types::AttachmentRef;
 
 /// The tables, created on every open of the channel store
 /// (`migrations::run_object_schema`). Additive, like `db_agent_bundles`, so no
@@ -40,6 +41,10 @@ CREATE TABLE IF NOT EXISTS db_agent_input_drafts (
     agent_id      TEXT PRIMARY KEY,
     text          TEXT NOT NULL,
     updated_at_ms INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS db_agent_input_draft_files (
+    agent_id TEXT PRIMARY KEY,
+    files    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS db_agent_input_history_backfilled (
     agent_id TEXT PRIMARY KEY,
@@ -463,6 +468,48 @@ impl Store {
         Ok(sent.into_iter().chain(touched).max())
     }
 
+    /// Keep `add` with the agent's unsent draft, each id once, and answer what it then holds. `None` when there is no
+    /// such agent.
+    pub fn input_draft_files_add(&self, agent_id: &str, add: &[AttachmentRef]) -> Result<Option<Vec<AttachmentRef>>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let known: Option<i64> =
+            conn.query_row("SELECT 1 FROM db_agents WHERE id = ?1", params![agent_id], |r| r.get(0)).optional()?;
+        if known.is_none() {
+            return Ok(None);
+        }
+        let mut files = draft_files(&conn, agent_id)?;
+        for file in add {
+            if !files.iter().any(|f| f.id == file.id) {
+                files.push(file.clone());
+            }
+        }
+        if !files.is_empty() {
+            conn.execute(
+                "INSERT INTO db_agent_input_draft_files (agent_id, files) VALUES (?1, ?2) \
+                 ON CONFLICT(agent_id) DO UPDATE SET files = excluded.files",
+                params![agent_id, serde_json::to_string(&files)?],
+            )?;
+        }
+        Ok(Some(files))
+    }
+
+    /// The files kept with the agent's unsent draft, which holds them no more.
+    pub fn input_draft_files_take(&self, agent_id: &str) -> Result<Vec<AttachmentRef>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let files = draft_files(&conn, agent_id)?;
+        conn.execute("DELETE FROM db_agent_input_draft_files WHERE agent_id = ?1", params![agent_id])?;
+        Ok(files)
+    }
+
+    /// The ids of the files that any agent's draft names.
+    pub fn input_draft_file_ids(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT files FROM db_agent_input_draft_files")?;
+        let lists = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        let files = lists.iter().filter_map(|s| serde_json::from_str::<Vec<AttachmentRef>>(s).ok()).flatten();
+        Ok(files.map(|f| f.id).collect())
+    }
+
     /// The agent's unsent draft, if it has one.
     pub fn input_draft_get(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -497,6 +544,14 @@ impl Store {
         }
         Ok(true)
     }
+}
+
+/// The files kept with the agent's draft; a list that can't be read counts as none.
+fn draft_files(conn: &rusqlite::Connection, agent_id: &str) -> Result<Vec<AttachmentRef>, StoreError> {
+    let stored: Option<String> = conn
+        .query_row("SELECT files FROM db_agent_input_draft_files WHERE agent_id = ?1", params![agent_id], |r| r.get(0))
+        .optional()?;
+    Ok(stored.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
 #[cfg(test)]

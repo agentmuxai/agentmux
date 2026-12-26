@@ -268,3 +268,15 @@ async fn the_window_stores_the_persons_held_input_marked_as_theirs() {
     assert_reached(&call(&state, RpcContext::operator_for_tests(), "setmeta", write(serde_json::Value::Null)).await);
     assert_eq!(held(), None, "and clears it");
 }
+
+#[tokio::test]
+async fn only_the_persons_window_saves_an_initiative_from_the_app() {
+    let Fleet { state, owner, panes: [mine, ..], .. } = fleet();
+    let save = serde_json::json!({ "block_id": mine, "name": "Nightly build", "aim": "It stays green." });
+    for ctx in [agent(&owner), RpcContext::default()] {
+        let refused = call(&state, ctx, "supervisor.save-initiative", save.clone()).await;
+        assert!(refused.error.contains("only the person"), "{}", refused.error);
+    }
+    let saved = call(&state, RpcContext::operator_for_tests(), "supervisor.save-initiative", save).await;
+    assert!(saved.error.is_empty(), "{}", saved.error);
+}

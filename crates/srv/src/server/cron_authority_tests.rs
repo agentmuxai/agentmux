@@ -185,8 +185,7 @@ mod deleting {
     #[tokio::test]
     async fn deleting_an_imported_copy_leaves_the_originals_jobs_running() {
         let mut state = state();
-        // The machine's queue: jobs in one store, the work in another.
-        state.work_store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        state.jobs_are_the_hosts = true;
         for uid in ["uid-copy", "uid-other-copy"] {
             seed_imported_copy(&state, uid);
         }

@@ -97,7 +97,9 @@ pub fn at_launch(
     Ok(Some(running))
 }
 
-fn publish_account_details(project: &str, service_account: &str) {
+pub fn publish_account_details(project: &str, service_account: &str) {
+    #[cfg(test)]
+    PUBLISHED.with(|last| *last.borrow_mut() = Some(project.to_string()));
     let Some(config) = CONFIG.get() else { return };
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
@@ -111,6 +113,25 @@ fn publish_account_details(project: &str, service_account: &str) {
     if let Some(event_bus) = EVENT_BUS.get() {
         crate::backend::config_watcher_fs::broadcast_full_config(config, event_bus);
     }
+}
+
+/// A prompt billed to `project` was refused. When it waits for the owner's confirmation, Settings is told of the
+/// project, so it can be confirmed there without starting the agent again.
+pub fn offer_confirmation(project: &str, server: Option<&Running>) {
+    if spend::confirmation_error(project).is_some() {
+        publish_account_details(project, server.map_or("", |s| s.account().client_email.as_str()));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PUBLISHED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The project this test's thread last published for Settings.
+#[cfg(test)]
+pub fn last_published_project() -> Option<String> {
+    PUBLISHED.with(|last| last.borrow().clone())
 }
 
 fn not_started(why: &str) -> String {
@@ -240,8 +261,13 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 /// own. A blank value names nothing and falls through. Read before `point_env` fills its defaults, so
 /// a defaulted quota project (the account's) never shadows a cloud project the person set.
 fn effective_project(env: &HashMap<String, String>, account_project: &str) -> String {
+    named_project(env).unwrap_or_else(|| account_project.to_string())
+}
+
+/// The billing project `env` names itself: the quota project, else the cloud project; a blank value names nothing.
+pub fn named_project(env: &HashMap<String, String>) -> Option<String> {
     let named = |name: &str| env.get(name).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
-    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT")).unwrap_or_else(|| account_project.to_string())
+    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT"))
 }
 
 fn point_env(env: &mut HashMap<String, String>, project: &str, quota_project: &str, credentials: &std::path::Path) {
