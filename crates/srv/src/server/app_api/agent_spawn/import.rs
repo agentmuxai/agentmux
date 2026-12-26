@@ -662,7 +662,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         let told = gets_arrival_note(&plan.definition.harness);
         out["arrival_note_given_to_agent"] = json!(told);
         out["next"] = json!(if told {
-            "It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory."
+            "It is in My Agents, stopped. Start it with Agents open; its Personal Memory then has arrival-note.md, which says where it came from. The note is not sent to it as a message, so ask it to read it."
         } else {
             "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
         });

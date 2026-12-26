@@ -280,7 +280,7 @@ async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_age
     let w = world().await;
     let (_, claude) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
     assert_eq!(claude["arrival_note_given_to_agent"], json!(true));
-    assert!(claude["next"].as_str().unwrap().contains("first message to itself"));
+    assert!(claude["next"].as_str().unwrap().contains("not sent to it as a message"));
     assert!(!claude["warnings"].to_string().contains("only a Claude agent"), "{claude}");
 
     let mut def = w.state.mstore.agent_def_get(&w.exporter.id).unwrap().unwrap();
