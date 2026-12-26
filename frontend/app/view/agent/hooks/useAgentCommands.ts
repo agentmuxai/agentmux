@@ -42,7 +42,7 @@ import {
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
-import { refusedMessageFailure } from "../failure/refused-message";
+import { isRefusedMessage, refersToEarlierFailure, refusedMessageFailure } from "../failure/refused-message";
 import { rowCanSendKept } from "../failure/failure-accessory";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
@@ -358,6 +358,8 @@ interface CommandsState {
     systemMessages: Set<string>;
     /** Ids of the messages sent again (a Retry), until their send is made: srv records no second copy of them. */
     resendMessages: Set<string>;
+    /** The failure row that was up when the last message was sent: `TurnStart` takes it down before srv answers. */
+    rowBeforeSend: PaneFailure | null;
     heldQueue: HeldMessage[];
     /** The drain in progress, so a caller can await it. */
     inFlightHeldFlush: Promise<void> | null;
@@ -411,6 +413,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
         attachmentsByMessage,
         systemMessages,
         resendMessages: new Set<string>(),
+        rowBeforeSend: null,
         heldQueue,
         inFlightHeldFlush: null,
         controllerRefreshPendingUntilIdle: false,
@@ -1132,7 +1135,7 @@ async function postToBackend(
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
         const why = String(err?.message ?? err);
         // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
-        if (!left && !isOpenInOtherPaneError(why)) afterRefusal(opts, why, sentAt, !stillShown && !system);
+        if (!left && !isOpenInOtherPaneError(why)) afterRefusal(opts, why, sentAt, s.rowBeforeSend, !stillShown && !system);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
@@ -1159,18 +1162,24 @@ async function postToBackend(
 /** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
 const REFUSAL_ROW_WAIT_MS = 1_000;
 
-/** When srv raised no row for this refusal, the pane says why itself. A refused message with no row to send it, or one
- *  whose row cannot (no container runtime), would never be offered again: with `giveBack` it goes back to the composer
- *  with its attachments. Otherwise it stays kept, and Dismiss gives it back. */
-function afterRefusal(opts: UseAgentCommandsOptions, why: string, sentAt: number, giveBack: boolean): void {
+/** srv raises its own row with every refusal it makes one for; for the rest the pane says why itself. When the refusal
+ *  points back at the row that was up before the send, that row returns, with its own actions. A row srv or an earlier
+ *  turn left up is not replaced (failure-precedence.ts). With `giveBack`, a message no row can send goes back to the
+ *  composer with its attachments; otherwise it stays kept, and Dismiss gives it back. */
+function afterRefusal(opts: UseAgentCommandsOptions, why: string, sentAt: number, before: PaneFailure | null, giveBack: boolean): void {
     setTimeout(() => {
-        const failure = paneSnapshot(opts.blockId)?.failure;
-        const explained = !!failure && failure.at >= sentAt;
-        if (!explained) {
+        const row = paneSnapshot(opts.blockId)?.failure;
+        const srvRaised = !!row && row.at >= sentAt;
+        const earlier = !srvRaised && refersToEarlierFailure(why) && before && !isRefusedMessage(before.data) ? before : null;
+        if (!srvRaised) {
+            const failure = earlier?.data ?? refusedMessageFailure(why);
             // `endsTurn: false`: the refused send's own turn is over already, and one running now is not its to end.
-            raiseFailure(opts.model, { source: "command", failure: refusedMessageFailure(why), at: Date.now(), endsTurn: false });
+            raiseFailure(opts.model, { source: "command", failure, at: Date.now(), turnAttempted: earlier?.turnAttempted, endsTurn: false });
         }
-        if (giveBack && (!explained || !rowCanSendKept(failure.data.code))) void restoreRefusedSend(opts.blockId);
+        const up = paneSnapshot(opts.blockId)?.failure;
+        // The pane's own row has no way to send, and neither does one brought back for a session that never opened.
+        const canSend = !!up && !earlier && !isRefusedMessage(up.data) && rowCanSendKept(up.data.code);
+        if (giveBack && !canSend) void restoreRefusedSend(opts.blockId);
     }, REFUSAL_ROW_WAIT_MS);
 }
 
@@ -1428,6 +1437,7 @@ function startSend(opts: UseAgentCommandsOptions, s: CommandsState, message: str
     // the second. The whole PaneFailure goes, not its data: `turnAttempted` is on the wrapper.
     const wasAlreadyWorking = workingFromPhase(paneSnapshot(opts.blockId)?.turnPhase ?? { kind: "Idle" });
     const live = opts.model.state.failure;
+    s.rowBeforeSend = live;
     const authFailureToPreserve = isAuthFailure(live) ? live : null;
     // A running turn is not restarted: that would flicker it back to "Submitting".
     if (!wasAlreadyWorking) opts.model.dispatchPane({ type: "TurnStart", at: Date.now(), content: message }, "user");

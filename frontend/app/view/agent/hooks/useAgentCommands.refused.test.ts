@@ -17,7 +17,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { useAgentCommands } from "./useAgentCommands";
-import { forgetRefusedSend } from "../failure/refused-send";
+import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { raiseFailure } from "../failure/failure-writer";
 import { isRefusedMessage } from "../failure/refused-message";
 import { getComposerDraft, setComposerDraft } from "../reload-persistence";
@@ -35,8 +35,8 @@ function pane(): AgentPaneModel {
     return model;
 }
 
-/** Type "see this" and send it, then let the wait for srv's own row pass. */
-async function send(model: AgentPaneModel): Promise<void> {
+/** Type "see this" and send it, then let the wait for srv's own row pass. `busy`: a turn is running, so it is held. */
+async function send(model: AgentPaneModel, busy = false): Promise<void> {
     await createRoot(async (dispose) => {
         const commands = useAgentCommands({
             blockId: BLOCK_ID,
@@ -59,8 +59,9 @@ async function send(model: AgentPaneModel): Promise<void> {
             isBackendTurnConfirmedIdle: () => true,
             backToPicker: async () => {},
         });
-        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
-        await commands.sendMessage("see this", false);
+        // As the composer does: `TurnStart` clears the row before srv is asked.
+        await commands.sendWithState("see this");
+        if (busy) await commands.flushHeldMessages();
         dispose();
     });
     await vi.advanceTimersByTimeAsync(2_000);
@@ -157,6 +158,60 @@ describe("a refused message", () => {
         });
         await send(model);
         expect(shown()?.title).toBe("Not signed in");
+    });
+
+    const SIGN_IN = { code: "auth", title: "Not signed in", detail: "", retryable: false } as AgentFailure;
+    const LIMIT = { code: "usage_limit", title: "Usage limit reached", detail: "", retryable: false } as AgentFailure;
+
+    // srv raises its gate's row again with every send it refuses (`refused_turn`), so the row and its button stay.
+    it.each([SIGN_IN, LIMIT])("keeps srv's $code row through a second refused send", async (srvs) => {
+        const model = pane();
+        hub.agentInput.mockImplementation(async () => {
+            raiseFailure(model, { source: "live", failure: srvs, at: Date.now() });
+            throw new Error("refused at the gate");
+        });
+        await send(model);
+        await send(model);
+        expect(shown()).toBe(srvs);
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+    });
+
+    it("brings the earlier row back for a session that never opened, and keeps the text in the box", async () => {
+        const model = pane();
+        raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(5_000);
+        hub.agentInput.mockRejectedValue(new Error("The agent couldn't open a session (see the error above). Fix that, then restart the agent."));
+        await send(model);
+        expect(shown()).toBe(LIMIT);
+        expect(getComposerDraft(BLOCK_ID)).toBe("see this");
+    });
+
+    it("says a session never opened when no earlier row is up", async () => {
+        hub.agentInput.mockRejectedValue(new Error("Muse Code couldn't open a session (see the error above). Fix that, then restart the agent."));
+        await send(pane());
+        expect(shown()?.title).toBe("Not sent. Muse Code couldn't open a session (see the error above). Fix that, then restart the agent.");
+    });
+
+    it("replaces an earlier row that does not explain this refusal", async () => {
+        const model = pane();
+        raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now() });
+        await vi.advanceTimersByTimeAsync(5_000);
+        hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
+        await send(model);
+        expect(shown()?.title).toBe("Not sent. The agent isn't running in this pane. Restart the agent, then send again.");
+    });
+
+    // A held message goes out with no `TurnStart`, so a row the running turn put up is still there.
+    it("leaves a running turn's row up for a held message, which stays kept behind it", async () => {
+        const model = pane();
+        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+        raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now(), endsTurn: false });
+        await vi.advanceTimersByTimeAsync(5_000);
+        hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
+        await send(model, true);
+        expect(hub.agentInput).toHaveBeenCalledOnce();
+        expect(shown()).toBe(LIMIT);
+        expect(refusedSendOf(BLOCK_ID)?.text).toBe("see this");
     });
 
     it("loses the row with the next message that gets through", async () => {

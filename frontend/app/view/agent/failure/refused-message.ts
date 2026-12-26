@@ -33,7 +33,7 @@ interface Explained {
 const PLAIN = [
     /This agent is set to use Google Cloud [\s\S]*/,
     /This agent's Vertex service account [\s\S]*/,
-    /The agent couldn't open a session [\s\S]*/,
+    /(The agent|Muse Code) couldn't open a session [\s\S]*/,
     /the agent can't take a message right now[\s\S]*/,
     /sign-in is being renewed [\s\S]*/,
 ];
@@ -66,6 +66,12 @@ function explain(error: string): Explained {
         if (found) return { reason: found[0].charAt(0).toUpperCase() + found[0].slice(1) };
     }
     return { reason: t("failureRow.refused.unknown"), detail: error };
+}
+
+/** Whether `error` sends the person back to a failure shown earlier: a session that never opened. srv raises no row for it
+ *  again, and the send itself took the earlier one down. */
+export function refersToEarlierFailure(error: string): boolean {
+    return error.includes("couldn't open a session (see the error above)");
 }
 
 /** The row for a send that came back with `error`. */
