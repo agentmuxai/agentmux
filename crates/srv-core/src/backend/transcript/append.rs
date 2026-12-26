@@ -318,9 +318,9 @@ fn append_transcript_with(
 /// passes no global zone), a quick-launch pane (a provider's shared zone), or a
 /// global write that failed (the line must not be lost).
 ///
-/// A new caller must vet or sign its lines first (`origin_sig`): the event
-/// carries these bytes, and a pane takes a signed sender on a live line as
-/// verified (`announced()` in the frontend relies on it).
+/// The event carries each line as `shown_live` gives it: a signed `amx` marked
+/// `verified`, any other taken out. A new caller still vets or signs its lines
+/// first (`origin_sig`), so that nothing unsigned is stored.
 #[track_caller]
 pub(crate) fn append_transcript(
     broker: Option<&mps::Broker>,

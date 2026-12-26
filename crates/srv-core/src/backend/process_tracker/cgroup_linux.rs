@@ -9,7 +9,7 @@
 //! `setsid`, double forks and reparenting don't leave it (process groups and
 //! sessions can't hold an agent's tree: Claude Code and bashwrap each start
 //! new sessions). `cgroup.kill` ends all of them at once.
-//! See `docs/analysis/agent-spawned-process-tracking-2026-10-07.md`.
+//! See `agent-spawned-process-tracking-2026-10-07`.
 
 use std::path::{Path, PathBuf};
 
@@ -103,7 +103,7 @@ async fn setup() -> Result<PathBuf, String> {
 /// cgroup v2 forbids a cgroup from both holding processes and enabling a
 /// domain controller for its children (the no-internal-process rule), so srv
 /// and everything else in the scope move into a leaf cgroup of their own first.
-/// See `docs/analysis/agent-spawned-process-tracking-2026-10-07.md` §3.3.
+/// See `agent-spawned-process-tracking-2026-10-07` §3.3.
 fn enable_memory(dir: &Path) -> Result<(), String> {
     let controllers = std::fs::read_to_string(dir.join("cgroup.controllers")).map_err(|e| format!("read {}: {e}", dir.join("cgroup.controllers").display()))?;
     if !controllers.split_whitespace().any(|c| c == "memory") {

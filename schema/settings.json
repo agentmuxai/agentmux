@@ -1579,6 +1579,22 @@
           "description": "Minutes an agent has been quiet after a turn before the Supervisor judges it. Most agents get their next message within minutes, so a turn's end is not judged at once: any new turn cancels the look. A question asked with the question tool pauses at once. 0 judges at the turn's end. See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D5.",
           "x-section": "Fleet supervisor"
         },
+        "supervisor:initiatives:quiet": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 60,
+          "description": "Minutes an agent with an initiative is idle before the Supervisor looks at it and, when an initiative has slipped, reminds it. The wait then doubles up to 4 hours until the agent runs again. 0 looks only when a turn ends. See docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I3.",
+          "x-section": "Fleet supervisor"
+        },
+        "supervisor:initiatives:busy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 180,
+          "description": "Minutes without a look after which an agent that keeps working gets one at its next turn's end. 0 turns this off. See docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I3.",
+          "x-section": "Fleet supervisor"
+        },
         "supervisor:cooldown": {
           "type": "integer",
           "minimum": 0,

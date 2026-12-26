@@ -39,6 +39,7 @@ pub(super) fn purge_agent_dependents(
         // What the user typed to it, and its unsent draft.
         "db_agent_input_history",
         "db_agent_input_drafts",
+        "db_agent_input_draft_files",
         "db_agent_input_touch",
         "db_agent_input_history_backfilled",
         "db_agent_input_history_trash",

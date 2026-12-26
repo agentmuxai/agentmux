@@ -168,7 +168,7 @@ As built (`durable_mode::mode`):
 
 A pure `update(state, event) -> (state, effects)` reducer in the style of `persistent_resume.rs`, so every transition is unit-tested without a network:
 
-`Starting → Attached ⇄ Detached(reconnecting, attempt n) → Attached` and `→ Ended(reason)`; `AwaitingAuth` when a reconnect needs a prompt. Backoff 1 s, 2 s, 5 s, 10 s, then every 30 s, never giving up while the pane is open (the mDNS lesson in `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` §8.3 applies: a cap on retries is how a recoverable pane becomes a dead one). Status drives a small indicator on the pane (attached, reconnecting, ended) and the Swarm row if an agent is involved.
+`Starting → Attached ⇄ Detached(reconnecting, attempt n) → Attached` and `→ Ended(reason)`; `AwaitingAuth` when a reconnect needs a prompt. Backoff 1 s, 2 s, 5 s, 10 s, then every 30 s, never giving up while the pane is open (the mDNS lesson in `SPEC_LAN_FIREWALL_SETUP_2026_10_01` §8.3 applies: a cap on retries is how a recoverable pane becomes a dead one). Status drives a small indicator on the pane (attached, reconnecting, ended) and the Swarm row if an agent is involved.
 
 ### 7.5 Keepalive and stalled detection
 

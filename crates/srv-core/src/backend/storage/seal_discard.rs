@@ -29,6 +29,8 @@ pub enum What {
     AgentEnvironment,
     PaneEnvironment,
     SignIn,
+    /// An invitation the person made.
+    Invitation,
     StoredSecret,
 }
 
@@ -172,6 +174,7 @@ fn database_items(file: &Path, out: &mut Vec<Item>) -> Result<(), String> {
     sealed_rows(&conn, file, What::SigningKey, "db_host_lan_keys", &["kind", "subject"], out)?;
     sealed_rows(&conn, file, What::AgentToken, "db_agent_tokens", &["agent_id"], out)?;
     sealed_rows(&conn, file, What::SignIn, "db_sealed_signins", &["provider", "account_id", "role"], out)?;
+    sealed_rows(&conn, file, What::Invitation, "db_contact_invitation", &["id"], out)?;
     environment_rows(&conn, file, out)?;
     pane_rows(&conn, file, out)
 }

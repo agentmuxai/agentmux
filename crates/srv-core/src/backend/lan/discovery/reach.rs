@@ -25,6 +25,10 @@ static ANNOUNCED: LazyLock<Mutex<HashMap<String, BTreeSet<IpAddr>>>> = LazyLock:
 /// How many addresses are kept for one peer.
 const KEPT_PER_PEER: usize = 8;
 
+/// The addresses a peer announced that this computer had too at the time (`self_check::note_shared`), by the name its
+/// service is registered under.
+static SHARED: LazyLock<Mutex<HashMap<String, BTreeSet<IpAddr>>>> = LazyLock::new(Default::default);
+
 /// Whether `name` is a container or virtual bridge: no other machine reaches this one on it. A bridge the person
 /// made themselves (`br0`) is not one of these.
 fn virtual_bridge(name: &str) -> bool {
@@ -67,14 +71,24 @@ pub(super) fn daemon() -> Result<ServiceDaemon, String> {
     Ok(daemon)
 }
 
-/// The address a peer is listed at after an announcement that carried `addresses`: an IPv4 one if it has one.
-/// All of them are kept under the peer's install id, for a later call to fall back on.
+/// The address a peer is listed at after an announcement: one this computer doesn't have too where there is one,
+/// an IPv4 one before an IPv6 one. All it carried are kept under the peer's install id, for a later call to fall
+/// back on.
 pub(super) fn listed_address(info: &ServiceInfo) -> String {
     let addresses = info.get_addresses();
     let (.., install_id) = crate::backend::lan::peer_words::advertised(info);
     note_announced(&install_id, addresses.iter().copied());
-    let first = addresses.iter().find(|a| a.is_ipv4()).or_else(|| addresses.iter().next());
-    first.map(|a| a.to_string()).unwrap_or_default()
+    let ours = crate::backend::lan::listeners::cached_local_addresses();
+    let mut all = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let shared = all.entry(info.get_fullname().to_string()).or_default();
+    super::self_check::note_shared(shared, addresses.iter(), &ours);
+    super::self_check::address_to_record(addresses.iter(), &ours, shared)
+}
+
+/// The address to hold for the peer registered as `fullname`, listed at `current`, after an announcement that gave `new`.
+pub(super) fn next_address(fullname: &str, current: &str, new: String) -> String {
+    let shared = SHARED.lock().unwrap_or_else(|e| e.into_inner()).get(fullname).cloned().unwrap_or_default();
+    super::self_check::next_address(current, new, &crate::backend::lan::listeners::cached_local_addresses(), &shared)
 }
 
 fn note_announced(install_id: &str, addresses: impl IntoIterator<Item = IpAddr>) {
@@ -222,6 +236,17 @@ mod tests {
         listed_address(&announcement(OTHER, "192.0.2.2"));
         assert_eq!(addresses_of(&peer(ONE, &listed), &HashSet::new()), ["192.0.2.1", "198.51.100.1"]);
         assert_eq!(addresses_of(&peer(OTHER, "192.0.2.2"), &HashSet::new()), ["192.0.2.2", "198.51.100.1"]);
+    }
+
+    /// What was announced is remembered under the name the next announcement is looked up by.
+    #[test]
+    fn an_address_this_computer_lost_does_not_stay_listed() {
+        let (here, lost) = ("127.0.0.1", "192.0.2.41");
+        let info = announcement("", here);
+        assert_eq!(listed_address(&info), here);
+        assert_eq!(next_address(info.get_fullname(), lost, here.into()), lost, "it could be the peer's own");
+        SHARED.lock().unwrap().get_mut(info.get_fullname()).unwrap().insert(ip(lost));
+        assert_eq!(next_address(info.get_fullname(), lost, here.into()), here);
     }
 
     #[test]

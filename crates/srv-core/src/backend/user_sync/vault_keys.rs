@@ -94,6 +94,14 @@ impl KeyStore for VaultKeys<'_> {
     fn named(&self, collection: &str, epoch: u32) -> bool {
         SqlKeys(self.conn).named(collection, epoch)
     }
+
+    fn noted(&self, collection: &str, epoch: u32) -> String {
+        SqlKeys(self.conn).noted(collection, epoch)
+    }
+
+    fn note(&self, collection: &str, epoch: u32, entry: &str) -> bool {
+        SqlKeys(self.conn).note(collection, epoch, entry)
+    }
 }
 
 /// Runs `f` with the store overwriting what it deletes or replaces (`secure_delete`), and puts the setting back.

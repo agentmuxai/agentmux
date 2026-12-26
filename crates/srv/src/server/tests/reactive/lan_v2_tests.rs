@@ -499,6 +499,10 @@ mod refetch {
 /// A LAN jekt from `korp` whose text is an envelope signed with `envelope_seed`, and whose LAN signature (made over that text) is
 /// signed with `name_private`.
 fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequest {
+    enveloped_expiring(name_private, envelope_seed, None)
+}
+
+fn enveloped_expiring(name_private: &[u8; 32], envelope_seed: &[u8; 32], expires_in: Option<u64>) -> InjectionRequest {
     let ts = now();
     let outgoing = crate::backend::jekt_v2::Outgoing {
         msgid: "req-lan-v2",
@@ -508,7 +512,7 @@ fn enveloped(name_private: &[u8; 32], envelope_seed: &[u8; 32]) -> InjectionRequ
         created: ts,
         text: "the words",
         priority: Some("urgent"),
-        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), expires_in, ..Default::default() },
         in_reply_to: None,
     };
     let text = crate::backend::jekt_v2::wrap(&outgoing, envelope_seed).unwrap();
@@ -539,6 +543,19 @@ async fn an_envelope_signed_by_the_key_the_lan_signature_proved_is_opened_and_ma
     assert_eq!(req.reply.as_deref(), Some("none"));
     let delivery = req.v2.as_ref().expect("a checked envelope");
     assert_eq!((delivery.kind, delivery.reply, delivery.priority), ("info", "none", "urgent"));
+}
+
+#[tokio::test]
+async fn an_envelopes_expiry_is_the_deadline_of_a_lan_message_kept_for_later() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = enveloped_expiring(&name_private, &name_private, Some(600));
+    let sent = req.ts_secs.unwrap();
+    verify_lan_signature(&state, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    let row = crate::server::jekt_hold::held_row(&req, "req-lan-v2".into(), sent * 1000);
+    assert_eq!(row.sender_expires_at_ms, Some((sent + 600) * 1000));
 }
 
 #[tokio::test]

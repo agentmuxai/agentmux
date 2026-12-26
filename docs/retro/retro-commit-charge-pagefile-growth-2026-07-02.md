@@ -144,4 +144,4 @@ worthwhile defensively, but its attribution of the commit budget is wrong.
 - Code: `agentmux-cef/src/commands/mod.rs:25-30`, `agentmux-cef/src/browser_panes.rs:365-387`,
   `agentmux-srv/src/backend/wps.rs:172`, `agentmux-srv/src/backend/eventbus.rs:84`.
 - Prior art (corrected/built-on): [`docs/specs/SPEC_MEMORY_ANALYSIS_2026_06_26.md`](../specs/SPEC_MEMORY_ANALYSIS_2026_06_26.md),
-  [`docs/specs/SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md`](../specs/SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md), [`docs/analysis/oom-filestore-cache.md`](../analysis/oom-filestore-cache.md).
+  [`docs/specs/SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md`](../specs/SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md), `oom-filestore-cache.md`.

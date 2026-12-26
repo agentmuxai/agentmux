@@ -137,11 +137,28 @@ async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stan
 }
 
 #[tokio::test]
+async fn an_agent_handed_over_to_a_computer_with_no_record_of_the_move_is_brought_back_only_on_force() {
+    let (state, _keep) = seated_state();
+    let w = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Sent", w.path());
+    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
+
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("there is no record here"), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&me.id).unwrap(), Some(mark), "a refused call clears nothing");
+
+    let (code, body) = bring_back(&state, &me, json!({ "force": true })).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
+
+#[tokio::test]
 async fn an_agent_that_moved_is_brought_back_only_on_force() {
     let (state, _keep) = seated_state();
     let w = tempfile::tempdir().unwrap();
     let me = agent(&state, "Gone", w.path());
-    let moved = Handover { state: "moved".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    let moved = Handover { state: "moved".into(), to: "Stockroom".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&me.id, Some(&moved)).unwrap();
 
     let (code, body) = bring_back(&state, &me, json!({})).await;
@@ -173,7 +190,7 @@ async fn an_agent_cannot_hand_itself_over_and_a_failed_hand_over_leaves_no_mark(
     assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "a failed export leaves the agent where it was");
 
     // A mark it already had survives a failed export.
-    let earlier = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: "ab".repeat(32) };
+    let earlier = Handover { state: "handed_over".into(), to: "Stockroom".into(), at_ms: 1, manifest_hash: "ab".repeat(32) };
     state.mstore.agent_handover_set(&worker.id, Some(&earlier)).unwrap();
     let (code, _) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true, "to": "../outside.abf" })).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
@@ -187,7 +204,7 @@ async fn an_agent_that_moved_is_not_handed_over_again_until_it_is_brought_back()
     let lead = agent(&state, "Lead", w_lead.path());
     let worker = agent(&state, "Worker", w_worker.path());
     state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
-    let moved = Handover { state: "moved".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    let moved = Handover { state: "moved".into(), to: "Stockroom".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&worker.id, Some(&moved)).unwrap();
 
     // Re-marking it would turn `moved` into `handed_over` and let a plain bring_back skip the force rule.
@@ -206,19 +223,19 @@ async fn an_agent_handed_over_is_not_opened_whatever_its_provider_until_it_is_br
     let (state, _keep) = seated_state();
     let w = tempfile::tempdir().unwrap();
     let me = agent(&state, "Wanderer", w.path());
-    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    let mark = Handover { state: "handed_over".into(), to: "Stockroom".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
 
     // The open every provider's start goes through (ACP and App Server controllers have no lease path of their own).
     let refusal = crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.unwrap_err();
-    assert!(refusal.contains("Starpower") && refusal.contains("bring_back"), "{refusal}");
+    assert!(refusal.contains("Stockroom") && refusal.contains("bring_back"), "{refusal}");
     // The check a turn makes for a controller without a lease path.
     let turn = crate::backend::agent_admission::handed_over_check(&state.mstore, &me.id, &me.name).expect("refused");
-    assert!(turn.contains("Starpower"), "{turn}");
+    assert!(turn.contains("Stockroom"), "{turn}");
 
     state.mstore.agent_handover_set(&me.id, None).unwrap();
     assert!(crate::backend::agent_admission::handed_over_check(&state.mstore, &me.id, &me.name).is_none());
-    crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.map_err(|e| assert!(!e.contains("Starpower"), "{e}")).ok();
+    crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.map_err(|e| assert!(!e.contains("Stockroom"), "{e}")).ok();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

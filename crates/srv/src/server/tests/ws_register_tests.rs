@@ -58,7 +58,8 @@ async fn controller_resync_of_an_unknown_block_is_an_error() {
     assert_eq!(err, "controllerresync: block no-such-block not found");
 }
 
-/// An agent's pane as it is after a restart: a session to resume, and a CLI (a script `node` runs) that stays up. `None` without `node`.
+/// An agent's pane as it is after a restart: a session to resume, and a CLI (a script `node` runs) that stays up
+/// and adds a line to `starts` in the folder each time it is run. `None` without `node`.
 fn agent_pane(state: &AppState, desired: serde_json::Value) -> Option<(String, tempfile::TempDir)> {
     let has_node = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("node").is_file() || d.join("node.exe").is_file()));
     if !has_node {
@@ -67,7 +68,7 @@ fn agent_pane(state: &AppState, desired: serde_json::Value) -> Option<(String, t
     }
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("cli.js");
-    std::fs::write(&stub, r#"process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-1" }) + "\n"); setInterval(() => {}, 1000);"#).unwrap();
+    std::fs::write(&stub, r#"require("fs").appendFileSync(__dirname + "/starts", process.pid + "\n"); process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-1" }) + "\n"); setInterval(() => {}, 1000);"#).unwrap();
     let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     let meta = serde_json::json!({
         "view": "agent", "controller": "persistent", "agentProvider": "claude", "agent:sessionid": "sid-1",
@@ -107,6 +108,49 @@ async fn showing_the_pane_of_an_agent_that_was_running_resumes_it() {
         assert_eq!(show_pane(&state, &id), "running", "{wanted}");
         assert_eq!(desired(&state, &id).as_deref(), wanted.as_str(), "{wanted}: its record is unchanged");
         blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
+        blockcontroller::delete_controller(&id);
+    }
+}
+
+/// A window that opens an agent's pane and a start of the agent asked for its process at the same moment, and it was run twice:
+/// the second ended what the first had just started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_and_a_start_at_the_same_moment_leave_one_process() {
+    let state = test_state();
+    for round in 0..3 {
+        let Some((id, dir)) = agent_pane(&state, serde_json::json!("running")) else { return };
+        let together = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let ask = |start: bool| {
+            let (state, id, together) = (state.clone(), id.clone(), together.clone());
+            tokio::spawn(async move {
+                together.wait().await;
+                if start {
+                    let block = state.mstore.must_get::<Block>(&id).unwrap();
+                    crate::server::app_api::agent_attach::resync_for_start(&state, &block, "t").unwrap();
+                } else {
+                    show_pane(&state, &id);
+                }
+                blockcontroller::get_controller(&id).expect("a controller")
+            })
+        };
+        let (window, start) = (ask(false), ask(true));
+        let (window, start) = (window.await.unwrap(), start.await.unwrap());
+
+        let now = blockcontroller::get_controller(&id).expect("a controller");
+        assert!(std::sync::Arc::ptr_eq(&window, &now) && std::sync::Arc::ptr_eq(&start, &now), "round {round}: the second replaced the first");
+        assert_eq!(blockcontroller::get_block_controller_status(&id).unwrap().shellprocstatus, "running", "round {round}");
+        let starts = || std::fs::read_to_string(dir.path().join("starts")).unwrap_or_default().lines().count();
+        for _ in 0..400 {
+            if starts() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // Time for a second one, had there been one, to say so too.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(starts(), 1, "round {round}: one process was run");
+
+        now.stop(false, "done").unwrap();
         blockcontroller::delete_controller(&id);
     }
 }

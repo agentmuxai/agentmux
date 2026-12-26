@@ -8,7 +8,7 @@
  * unregister helper, a dispatcher can never observe the pane registered
  * in one store but not the other.
  *
- * The original failure (docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md):
+ * The original failure (LIFECYCLE_DISPATCH_LEAK_2026_05_15):
  * agent-view called two separate per-store register functions in
  * sequence. A `StreamFlush` dispatch landing in the synchronous gap
  * found the pane registered in store A but not store B, throwing and

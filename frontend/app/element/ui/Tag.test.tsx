@@ -295,7 +295,7 @@ describe("TagList", () => {
         const specs = (over: Partial<TagSpec> = {}): TagSpec[] => [
             { id: "free", label: "Free", tone: "ok", group: "plan", detail: "No charge" },
             { id: "model", label: "Opus", group: "fact", detail: "The model" },
-            { id: "host", label: "narko", group: "where", ...over },
+            { id: "host", label: "niche", group: "where", ...over },
             { id: "gone", label: "Held", kind: "ribbon", tone: "warn" },
         ];
         const nodes = (c: HTMLElement) => [...c.querySelectorAll(".ui-tag")];
@@ -331,10 +331,10 @@ describe("TagList", () => {
             const [tags, setTags] = createSignal<TagSpec[]>(specs());
             const { container } = render(() => <TagList tags={tags()} max={5} />);
             const before = nodes(container);
-            setTags(specs({ label: "gamerlove", tone: "accent" }));
+            setTags(specs({ label: "greenroom", tone: "accent" }));
             const after = nodes(container);
             expect(after).toEqual(before);
-            const host = after.find((n) => n.textContent === "gamerlove")!;
+            const host = after.find((n) => n.textContent === "greenroom")!;
             expect(host.classList.contains("ui-tag--accent")).toBe(true);
         });
 

@@ -333,3 +333,137 @@ fn the_whole_disconnect_sequence_with_production_recorded_on_a_named_channel_lea
     crate::muxbus::gateway::clear_binding();
     restore_env(saved);
 }
+
+/// A store with its own state directory and the file secret store, for one test; runs `check` and restores the environment.
+fn with_store(check: impl FnOnce(&Store)) {
+    let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    file_store();
+    let dir = tempfile::tempdir().unwrap();
+    let saved = set_env(dir.path(), None);
+    let store = Store::open_in_memory().unwrap();
+    crate::muxbus::gateway::clear_binding();
+    crate::muxbus::gateway::init(None);
+    let _ = store.muxbus_clear();
+    check(&store);
+    let _ = store.muxbus_clear();
+    restore_env(saved);
+}
+
+fn access_token_of(store: &Store) -> Option<String> {
+    store.muxbus_load().unwrap().map(|c| c.access_token)
+}
+
+#[test]
+fn a_refresh_of_the_sign_in_still_stored_is_saved() {
+    with_store(|store| {
+        let began_with = creds("made-up-access-1");
+        store.muxbus_save(&began_with).unwrap();
+        assert!(store.muxbus_save_refreshed(&began_with, &creds("made-up-access-2")).unwrap());
+        assert_eq!(access_token_of(store).as_deref(), Some("made-up-access-2"));
+    });
+}
+
+#[test]
+fn a_refresh_that_ends_after_a_sign_out_stores_nothing() {
+    with_store(|store| {
+        let began_with = creds("made-up-access-1");
+        store.muxbus_save(&began_with).unwrap();
+        store.muxbus_clear().unwrap();
+        assert!(!store.muxbus_save_refreshed(&began_with, &creds("made-up-access-2")).unwrap());
+        assert_eq!(access_token_of(store), None);
+    });
+}
+
+#[test]
+fn a_refresh_leaves_a_sign_in_made_meanwhile_and_its_agents_credentials() {
+    with_store(|store| {
+        let began_with = creds("made-up-access-1");
+        store.muxbus_save(&began_with).unwrap();
+        let mut other = creds("made-up-access-other");
+        other.user_sub = "user-2".into();
+        other.refresh_token = "made-up-refresh-other".into();
+        store.muxbus_save(&other).unwrap();
+        store.agent_credential_save("agentx", "made-up-client", "made-up-secret", "made-up-endpoint").unwrap();
+        assert!(!store.muxbus_save_refreshed(&began_with, &creds("made-up-access-2")).unwrap());
+        assert_eq!(access_token_of(store).as_deref(), Some("made-up-access-other"));
+        assert_eq!(agent_rows(store, "agentx"), 1);
+    });
+}
+
+#[test]
+fn a_sign_in_saved_after_a_sign_out_is_not_kept() {
+    with_store(|store| {
+        let mark = store.muxbus_sign_out_mark();
+        store.muxbus_clear().unwrap();
+        assert!(!store.muxbus_save_unless_signed_out(&creds("made-up-access-late"), mark).unwrap());
+        assert_eq!(access_token_of(store), None);
+        assert!(store.muxbus_save_unless_signed_out(&creds("made-up-access-new"), store.muxbus_sign_out_mark()).unwrap());
+        assert_eq!(access_token_of(store).as_deref(), Some("made-up-access-new"));
+    });
+}
+
+#[test]
+fn a_refresh_is_saved_although_a_stale_second_layout_lies_beside_the_live_one() {
+    with_store(|store| {
+        let ns = keychain_namespace();
+        let stale = MuxBusTokens { access_token: "made-up-old-access".into(), refresh_token: "made-up-old-refresh".into(), id_token: "made-up-old-id".into() };
+        // The leftover is the layout this platform doesn't prefer: split entries from before the blob, or (Windows) the blob.
+        if !cfg!(target_os = "windows") {
+            write_split_tokens(&ns, &stale).unwrap();
+        }
+        let began_with = creds("made-up-access-1");
+        store.muxbus_save(&began_with).unwrap();
+        if cfg!(target_os = "windows") {
+            secret_store::put(&blob_key(&ns), &serde_json::to_string(&stale).unwrap()).unwrap();
+        }
+        assert!(store.muxbus_save_refreshed(&began_with, &creds("made-up-access-2")).unwrap());
+        assert_eq!(access_token_of(store).as_deref(), Some("made-up-access-2"));
+    });
+}
+
+/// A token service on loopback that answers each refresh with the next of `rotated-1`, `rotated-2`, and records what it was sent.
+async fn rotating_token_service() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let sent: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let app = axum::Router::new().fallback({
+        let sent = sent.clone();
+        move |body: String| {
+            let sent = sent.clone();
+            async move {
+                let mut sent = sent.lock().unwrap();
+                sent.push(body);
+                axum::Json(serde_json::json!({ "access_token": format!("made-up-access-{}", sent.len() + 1), "refresh_token": format!("rotated-{}", sent.len()), "expires_in": 3600 }))
+            }
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (base, sent)
+}
+
+#[test]
+fn a_second_refresh_begins_with_the_token_the_first_one_got_and_is_stored() {
+    with_store(|_| {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let (base, sent) = rotating_token_service().await;
+            let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+            let mut first = creds("made-up-access-1");
+            first.cognito_domain = base;
+            // A made-up id token that names `user-1`, as the save's account check reads it.
+            first.id_token = "h.eyJzdWIiOiJ1c2VyLTEifQ.s".into();
+            store.muxbus_save(&first).unwrap();
+            let http = reqwest::Client::new();
+            for _ in 0..2 {
+                let current = store.muxbus_load().unwrap().unwrap();
+                crate::muxbus::cloud_subscriber::sign_in::refresh_and_save(&store, current, None, &http).await.unwrap();
+            }
+            let sent = sent.lock().unwrap();
+            assert!(sent[0].contains("refresh_token=made-up-refresh"), "{sent:?}");
+            assert!(sent[1].contains("refresh_token=rotated-1"), "{sent:?}");
+            let held = store.muxbus_load().unwrap().unwrap();
+            assert_eq!((held.access_token.as_str(), held.refresh_token.as_str()), ("made-up-access-3", "rotated-2"));
+            store.muxbus_clear().unwrap();
+        });
+    });
+}

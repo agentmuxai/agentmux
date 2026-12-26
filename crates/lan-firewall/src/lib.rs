@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall`: the one elevated step that lets other computers
-//! reach AgentMux on Windows (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1). Both programs that answer the
+//! reach AgentMux on Windows (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` 4.1). Both programs that answer the
 //! flags use this crate: the desktop launcher and the headless `agentmux` command.
 //!
 //! Started by a person's first LAN enable, the installer's "Allow LAN access" task, the headless install and the

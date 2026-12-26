@@ -242,6 +242,8 @@ pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_backgro
     // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
     use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
     set_desired(&state.mstore, block_id, DESIRED_STOPPED);
+    // The write alone reaches the store, not a pane, which showed no "Stopped" panel.
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
     Ok(report)
 }
 
@@ -258,6 +260,7 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
         }
     })?;
     crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state.mstore, block_id, why);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
     Ok(report)
 }
 
@@ -299,6 +302,19 @@ pub fn discard(block_id: &str) {
 pub fn replace_now(ctrl: &dyn blockcontroller::Controller) -> Result<(), String> {
     debug_assert!(matches!(Policy::replace().cli, CliStop::Replace));
     ctrl.stop_for_replace(blockcontroller::STATUS_DONE)
+}
+
+/// Take out the controller of an agent that left a pane, before another agent is given it: its own process is asked to
+/// exit, and this resolves once it has. What it left running stays, as on a replace: the process tracker is kept.
+pub async fn end_left_behind(block_id: &str) {
+    let Some(ctrl) = blockcontroller::take_controller(block_id) else { return };
+    // A shell's stop takes its whole process tree; its replace ends only the shell's own process.
+    if matches!(ctrl.controller_type(), blockcontroller::BLOCK_CONTROLLER_SHELL | blockcontroller::BLOCK_CONTROLLER_CMD) {
+        let _ = replace_now(ctrl.as_ref());
+        return;
+    }
+    let deadline = std::time::Instant::now() + blockcontroller::SHUTDOWN_GRACE;
+    detached(async move { ctrl.shutdown(deadline).await }).await;
 }
 
 /// App exit (`main.rs`, after the servers stop): tear down every live agent

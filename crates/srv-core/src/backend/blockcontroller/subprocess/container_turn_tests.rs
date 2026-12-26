@@ -904,7 +904,7 @@ fn startup_checking_image(ctrl: &SubprocessController, cm: crate::backend::conta
     }));
 }
 
-// The worker that started on narko with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
+// The worker that started on niche with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
 // must not get as far as a turn.
 #[tokio::test]
 async fn an_agent_whose_image_lacks_the_agentmux_tools_is_refused_at_start_and_runs_no_turn() {

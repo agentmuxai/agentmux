@@ -31,6 +31,7 @@ const plan = (over: Record<string, unknown> = {}) => ({
         { reason: "never", count: 1 },
     ],
     likely_reach: null,
+    no_assistant: 0,
     assistant_takes: false,
     assistant_passes_left: null,
     assistant_passes_max: null,
@@ -101,6 +102,13 @@ describe("Dream now for all agents", () => {
         chooseAll();
         expect(await screen.findByText(/^Up to about \$0\.75 in paid models/)).toBeTruthy();
         expect(screen.queryByText(/assistant takes/)).toBeNull();
+    });
+
+    it("says passes with no assistant available apart from the limits, and names no runner when none can run", async () => {
+        rpc.DreamAllPlanCommand.mockResolvedValue(plan({ no_assistant: 3, paid_proposals: false, max_cost_usd: null }));
+        chooseAll();
+        expect(await screen.findByText("3 need a connected assistant, and none is available now.")).toBeTruthy();
+        expect(screen.queryByText(/No paid model|limits are likely/)).toBeNull();
     });
 
     it("drops the notice of a failed read once a later one works", async () => {

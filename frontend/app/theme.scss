@@ -190,7 +190,7 @@
 
     --tab-green: rgb(88, 193, 66);
 
-    // ─── Phantom-token fixes (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07.md §2b) ───
+    // ─── Phantom-token fixes (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07 §2b) ───
     // Each of these was referenced at its call site as `var(--token,
     // #fallback)` but never actually DEFINED anywhere — every consumer was
     // silently pinned to its own local fallback literal forever. That was

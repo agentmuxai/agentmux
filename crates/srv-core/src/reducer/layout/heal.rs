@@ -7,9 +7,11 @@
 //! srv does, once, at bootstrap. SPEC_STRONG_REDUCER_AUTHORITY_LAYOUT_2026_06_30.md §7, Phase 6.
 
 use agentmux_common::ipc::Event;
+use agentmux_common::{LayoutIntent, LayoutNode, LayoutNodeData};
 
 use super::{clear_dangling_focus_magnify, report_layout_violations};
-use crate::backend::layout::intent::migrate_legacy_minimize;
+use crate::backend::layout::intent::{apply_intent, migrate_legacy_minimize, NodeIds};
+use crate::backend::layout::{find_leaf_containing_block, DEFAULT_NODE_SIZE};
 use crate::state::State;
 
 /// Migrate the pre-display-mode minimize fields of `tab_id`'s tree, remove
@@ -64,4 +66,41 @@ pub(crate) fn heal_loaded_layout(state: &mut State, tab_id: &str, prune: bool, p
         events.push(Event::MagnifiedNodeChanged { tab_id: tab_id.to_string(), node_id: String::new(), version: v });
     }
     events
+}
+
+/// Give a leaf to each block of `may_place` that `tab_id` owns and no leaf shows, in the tab's block order. Such a
+/// block is on no screen for good: nothing else puts it back. `may_place` is the caller's judgement of which blocks
+/// are really missing one (`persist/unplaced.rs`). Returns the event that stores the tree.
+pub(crate) fn place_unplaced_blocks(state: &mut State, tab_id: &str, may_place: &std::collections::HashSet<String>) -> Vec<Event> {
+    let Some(tab) = state.tabs.get_mut(tab_id) else { return Vec::new() };
+    let mut placed = Vec::new();
+    for block_id in &tab.block_ids {
+        let shown = tab.rootnode.as_ref().is_some_and(|root| find_leaf_containing_block(root, block_id).is_some());
+        if shown || !may_place.contains(block_id) {
+            continue;
+        }
+        let node = LayoutNode {
+            id: uuid::Uuid::new_v4().to_string(),
+            size: DEFAULT_NODE_SIZE,
+            data: Some(LayoutNodeData { block_id: block_id.clone(), ..Default::default() }),
+            ..Default::default()
+        };
+        let mut ids = NodeIds::new(&uuid::Uuid::new_v4().to_string());
+        let mut tree = tab.rootnode.clone();
+        match apply_intent(&mut tree, LayoutIntent::Insert { node, magnified: false, focused: false }, &mut ids) {
+            Ok(_) => {
+                tab.rootnode = tree;
+                placed.push(block_id.clone());
+            }
+            Err(e) => tracing::warn!(tab_id, block_id = %block_id, error = %e, "layout heal: no place for a block with no leaf"),
+        }
+    }
+    if placed.is_empty() {
+        return Vec::new();
+    }
+    tracing::warn!(tab_id, blocks = ?placed, "layout heal: gave a pane back to blocks that had none");
+    report_layout_violations(tab_id, "bootstrap heal", &tab.rootnode);
+    let new_tree = tab.rootnode.clone();
+    let version = state.bump_version();
+    vec![Event::LayoutTreeReplaced { tab_id: tab_id.to_string(), new_tree, correlation_id: String::new(), slices: None, version }]
 }

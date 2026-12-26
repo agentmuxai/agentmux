@@ -2,7 +2,7 @@
 
 **Status:** active. Approved. Step 1 of section 9 is built (`agentmux setup --check --json` and `scripts/first-run-check/`, Kanban #49131); steps 2 to 9 are not built and wait for the end of the beta feature freeze. Kanban #49130 (spec), #49131 (build).
 **Date:** 2026-12-03. **Author:** Fenn@narko. **Base:** current `origin/main`, read at `cd8be76647`.
-**Related:** `SPEC_SYSTEM_TOOLCHAIN_INSTALLER_2026_08_24.md` (the one-click installer for git, Node, npm and Python, built), `SPEC_PROVIDER_SYSTEM_PREREQS_2026_05_18.md` (what a harness needs; partly replaced, see section 2.1), `SPEC_UNIVERSAL_INSTALL_DIALOG_2026_09_23.md` (proposed, not built), `SPEC_ONE_COMMAND_INSTALL_ALL_PLATFORMS_2026_11_01.md`, `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md`, `SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md`, `SPEC_CONTAINER_AGENTS_WORK_FOR_EVERYONE_2026_10_07.md`, and `SPEC_MUXAPI_RECORDING_2026_11_24.md` (draft; the recorded run in section 7 uses it when it exists).
+**Related:** `SPEC_SYSTEM_TOOLCHAIN_INSTALLER_2026_08_24.md` (the one-click installer for git, Node, npm and Python, built), `SPEC_PROVIDER_SYSTEM_PREREQS_2026_05_18.md` (what a harness needs; partly replaced, see section 2.1), `SPEC_UNIVERSAL_INSTALL_DIALOG_2026_09_23.md` (proposed, not built), `SPEC_ONE_COMMAND_INSTALL_ALL_PLATFORMS_2026_11_01.md`, `SPEC_LAN_FIREWALL_SETUP_2026_10_01`, `SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md`, `SPEC_CONTAINER_AGENTS_WORK_FOR_EVERYONE_2026_10_07.md`, and `SPEC_MUXAPI_RECORDING_2026_11_24.md` (draft; the recorded run in section 7 uses it when it exists).
 
 ## 1. Summary
 

@@ -772,7 +772,7 @@ so all 610 are in its blast radius the moment someone edits one.
 
 **The reason most of them are non-compliant is not neglect.** The top non-vocabulary words are
 `root` x45 (`**Status:** root-caused; fix in ...`), `analysis` x25, `shipped` x11,
-`fixed` x7, `investigation` x6. Those are [`docs/retro/`](../retro) and [`docs/analysis/`](../analysis) files, and the
+`fixed` x7, `investigation` x6. Those are [`docs/retro/`](../retro) and `docs/analysis/` files, and the
 closed vocabulary — `draft | proposed | active | implemented | living | historical |
 superseded` — was designed for **specs**, which are 974 of the 1,483 scanned. A retro is not
 "implemented"; it is a record of something that happened. Forcing it into a spec's lifecycle

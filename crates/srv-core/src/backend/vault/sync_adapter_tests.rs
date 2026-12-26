@@ -303,3 +303,21 @@ fn a_grant_changed_on_two_machines_apart_ends_as_the_later_one_with_no_conflict_
     assert_eq!(b.pull(&a, &all, NOW + 500), [Outcome::Applied]);
     assert!(b.pull(&a, &all, NOW + 600).is_empty());
 }
+
+#[test]
+fn a_write_newly_void_leaves_the_one_before_it_current_not_an_older_one() {
+    let mut a = machine("a", 1);
+    let mut b = machine("b", 2);
+    let all = pins(&[&a, &b]);
+    for (i, body) in ["one", "two", "three"].into_iter().enumerate() {
+        a.write("card", body, NOW + i as i64 * 10);
+    }
+    b.pull_with(&a, &all, NOW + 100, &Never);
+    assert_eq!(b.state("card").as_deref(), Some("three"));
+    // A removal now says a had written 2 records at epoch 0. The third is void, so what it was based on says nothing.
+    let ended: Vector = [("a".to_string(), 2)].into();
+    log::reset_epochs(&b.conn, VAULT, 1, &[(0, &ended)]).unwrap();
+    log::recheck(&b.conn, VAULT, "b", &VaultAdapter { conn: &b.conn, rotations: &Never }).unwrap();
+    assert_eq!(b.state("card").as_deref(), Some("two"));
+    assert_eq!(b.versions("card"), 3, "the log is put back whole");
+}
