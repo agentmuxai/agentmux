@@ -107,6 +107,7 @@ const SEATS = { worker: { role: "worker" }, leader: { role: "leader", qualifier:
 
 function renderStrip(role: keyof typeof SEATS) {
     const [figures, setFigures] = createSignal<Figures>(BASE);
+    const [countdown, setCountdown] = createSignal<string>();
     readout.read = () => ({ cpu: figures().cpu, mem: figures().mem, peak: 1, pids: 1 });
     const meta = { "agent:seat": SEATS[role], "agent:runtime": { model: "sonnet", permissionMode: "bypass", effort: "high" } };
     const { container } = render(() => (
@@ -127,6 +128,8 @@ function renderStrip(role: keyof typeof SEATS) {
             showJumpPrevious={() => true}
             onJumpPrevious={() => {}}
             onOpenView={() => {}}
+            prepCountdown={countdown()}
+            onSwitchNow={() => {}}
         />
     ));
     Object.defineProperty(container.querySelector(".agent-composer-strip")!, "clientWidth", { configurable: true, value: 100 });
@@ -142,6 +145,8 @@ function renderStrip(role: keyof typeof SEATS) {
         setFigures({ ...BASE, ...next });
         fire();
     };
+    /** The figures change and nothing else does: no observer of sizes is told. */
+    const tick = (next: Partial<Figures>) => setFigures({ ...BASE, ...next });
     /** Each line's items and their widths, as drawn. */
     const drawn = () =>
         [...container.querySelectorAll(".agent-composer-strip-row")]
@@ -156,7 +161,7 @@ function renderStrip(role: keyof typeof SEATS) {
             )
             .join(" / ");
     const lines = () => container.querySelectorAll(".agent-composer-strip-row").length;
-    return { container, resizeTo, show, drawn, lines };
+    return { container, resizeTo, show, tick, setCountdown, drawn, lines };
 }
 
 describe("AgentComposerStrip — a changing figure", () => {
@@ -222,4 +227,50 @@ describe("AgentComposerStrip — a changing figure", () => {
         },
         120_000,
     );
+});
+
+// Reading a width right after a write makes the browser lay the page out there and then, in every open agent pane.
+describe("AgentComposerStrip — what a tick reads", () => {
+    const frames = () => vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    async function settled(from: Partial<Figures>, countdown?: string) {
+        const strip = renderStrip("leader");
+        strip.setCountdown(countdown);
+        strip.show(from);
+        strip.resizeTo(900);
+        await frames();
+        return { strip, reads: vi.spyOn(Element.prototype, "getBoundingClientRect") };
+    }
+
+    it.each([
+        ["processor", { cpu: 9.9 }, { cpu: 10 }, "10.0%"],
+        ["memory", { mem: 999 * MIB }, { mem: 1000 * MIB }, "1.0G"],
+        ["context", { tokens: 245_000 }, { tokens: 246_000 }, "246k"],
+        ["countdown to auto-compact", { tokens: 960_000 }, { tokens: 961_000 }, "961k"],
+    ] as [string, Partial<Figures>, Partial<Figures>, string][])("reads no widths when the %s figure ticks", async (_name, from, to, shows) => {
+        const { strip, reads } = await settled(from);
+        strip.tick(to);
+        await frames();
+        expect(strip.container.querySelector(".agent-composer-strip-rows")!.textContent).toContain(shows);
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it("reads no widths when the time left before an account switch ticks", async () => {
+        const { strip, reads } = await settled({}, "switching · 59 s");
+        strip.setCountdown("switching · 58 s");
+        await frames();
+        expect(strip.container.querySelector(".agent-composer-strip-rows")!.textContent).toContain("58 s");
+        expect(reads).not.toHaveBeenCalled();
+    });
+
+    it("still measures a figure that outgrows its box, and again when it comes back", async () => {
+        const { strip, reads } = await settled({ cpu: 9.9 });
+        strip.tick({ cpu: 16_000 });
+        await frames();
+        expect(reads).toHaveBeenCalled();
+        reads.mockClear();
+        strip.tick({ cpu: 9.9 });
+        await frames();
+        expect(reads).toHaveBeenCalled();
+    });
 });

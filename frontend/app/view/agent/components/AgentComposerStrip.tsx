@@ -38,7 +38,7 @@ import { lineCost, type StripLine } from "./composer-lines";
 import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./composer-lines-view";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { FIGURE_CH, figureStyle, formatTokenFigure } from "@/util/figures";
+import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
 import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
@@ -366,12 +366,14 @@ function authSlot(props: AgentComposerStripProps): Slot {
             // is the tooltip, and a click ends the window (the picker would only change a choice already made).
             const remaining = () => props.prepCountdown?.split(" · ").pop();
             const preparing = () => !!props.prepCountdown && !!props.onSwitchNow;
+            // Whether there is a time to show. It ticks inside its box, so the label around it is not made again.
+            const counting = createMemo(() => !!remaining());
             // Tight: the dot and one letter, the whole label in the tooltip and the accessible name. Signed out
             // keeps a mark of its own, as "N" for "Not logged in" would read as a name.
             // With room to spare it shows the address cut in the middle instead ("taylo…@mail.dev"), by the budget
             // the strip gives it; a switch pending ("a@x → b@y") has no middle form and keeps the letter.
             const shown = () => {
-                if (!compact()) return remaining() ? <CountdownLabel label={label()} left={remaining()!} /> : label();
+                if (!compact()) return counting() ? <CountdownLabel label={label()} left={remaining()!} /> : label();
                 if (props.authStatus === "unauthenticated") return "!";
                 const room = props.pendingAccountLabel ? undefined : budget?.();
                 return room === undefined ? accountInitial(label()) : fitChipLabel(labelWith((email) => email), room, props.providerId);
@@ -424,15 +426,20 @@ function authSlot(props: AgentComposerStripProps): Slot {
 }
 
 /** The context reading, its used part in a box of fixed width ("9k / 1.0m" takes the room of "999k / 1.0m"). */
-function ctxLabel(text: string | null, short: boolean): JSX.Element {
-    if (text == null) return t("composerStrip.session");
-    const shown = short ? shortContextText(text) : text;
-    const end = shown.search(/[\s/]/);
+function CtxLabel(props: { text: string | null; short: boolean }): JSX.Element {
+    const parts = createMemo((): [string, string] | null => {
+        if (props.text == null) return null;
+        const shown = props.short ? shortContextText(props.text) : props.text;
+        const end = shown.search(/[\s/]/);
+        return [shown.slice(0, end), shown.slice(end)];
+    });
     return (
-        <span>
-            <span style={figureStyle(FIGURE_CH.tokens)}>{shown.slice(0, end)}</span>
-            {shown.slice(end)}
-        </span>
+        <Show when={parts() != null} fallback={t("composerStrip.session")}>
+            <span>
+                <span {...figureBox(FIGURE_CH.tokens)}>{parts()?.[0]}</span>
+                {parts()?.[1]}
+            </span>
+        </Show>
     );
 }
 
@@ -443,7 +450,7 @@ const COUNTDOWN_CH = "~10.0k to auto-compact".length;
 function CountdownLabel(props: { label: string; left: string }): JSX.Element {
     return (
         <span>
-            {props.label} · <span style={figureStyle(FIGURE_CH.time)}>{props.left}</span>
+            {props.label} · <span {...figureBox(FIGURE_CH.time)}>{props.left}</span>
         </span>
     );
 }
@@ -501,7 +508,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
                                 : compactionOnlyTitle(compactionHistoryOf(props))
                         }
-                        label={ctxLabel(d.ctxText(), compact())}
+                        label={<CtxLabel text={d.ctxText()} short={compact()} />}
                     />
                     <Show when={!compact() && d.ctxCountdownText()}>
                         <span
@@ -509,7 +516,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                             classList={{ "agent-composer-strip-ctx-countdown--critical": d.ctxClass().endsWith("critical") }}
                             {...tip(t("composerStrip.countdownTip"))}
                         >
-                            <span style={figureStyle(COUNTDOWN_CH)}>{d.ctxCountdownText()}</span>
+                            <span {...figureBox(COUNTDOWN_CH)}>{d.ctxCountdownText()}</span>
                         </span>
                     </Show>
                     {compactBtn()}
@@ -699,8 +706,8 @@ const stripGap = (refs: StripRefs): number =>
     refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-2")) || 8) * zoomRatio(refs) : 8;
 
 // Re-measures every current slot whenever the pool changes shape OR
-// any slot's own content changes width (both flow through `slots()`
-// recomputing — e.g. ctx text ticking with token counts). Each
+// any slot's own content changes width (`slots()` recomputing, or the
+// watcher below; a figure ticking inside its box does neither). Each
 // child's OWN width is zone-independent (neither -controls nor
 // -right applies any width-affecting rule to children beyond
 // flex-wrap), but the GAP BETWEEN a multi-child slot's own children
@@ -734,10 +741,22 @@ const stripGap = (refs: StripRefs): number =>
 function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, refs: StripRefs): Accessor<Record<string, number>> {
     const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({}, { equals: sameWidths });
     // What a slot says can change with nothing the slots are built from changing (the model button's warning
-    // arriving after its pane was drawn): it is measured again when its content is.
+    // arriving after its pane was drawn): it is measured again when its content is, once a frame at most. A figure
+    // ticking inside its box moves nothing, and reading widths for it would force a layout on every tick.
     const [edited, noteEdit] = createSignal(undefined, { equals: false });
-    const watcher = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => noteEdit(undefined));
-    onCleanup(() => watcher?.disconnect());
+    let frame: number | undefined;
+    const remeasure = () => {
+        frame = undefined;
+        noteEdit(undefined);
+    };
+    const changed = (records: MutationRecord[]) => {
+        if (!onlyFiguresChanged(records)) frame ??= requestAnimationFrame(remeasure);
+    };
+    const watcher = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(changed);
+    onCleanup(() => {
+        watcher?.disconnect();
+        if (frame !== undefined) cancelAnimationFrame(frame);
+    });
     createEffect(() => {
         stripWidth();
         edited();
@@ -747,7 +766,7 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
         for (const key of keys) {
             const el = refs.measureRefs[key];
             if (!el) continue;
-            watcher?.observe(el, { childList: true, characterData: true, subtree: true });
+            watcher?.observe(el, { childList: true, characterData: true, characterDataOldValue: true, subtree: true });
             parkSlot(refs.rowsRef, el);
             const children = Array.from(el.children);
             let total = 0;
@@ -832,6 +851,9 @@ function createSlots(
     const hasStats = createMemo(() => stats() != null);
     // The same for the seat: a change of role redraws the tag, not the strip.
     const hasSeat = createMemo(() => seatOf(props) != null);
+    // And for the context reading, whose figures tick. A provider that reports none still gets the popover (cost and
+    // processed tokens) once a turn has reported totals.
+    const hasContext = createMemo(() => d.ctxText() != null || d.hasSessionToManage() || props.sessionTotals != null);
     const slots = createMemo((): Slot[] => {
         const out: Slot[] = [];
 
@@ -842,10 +864,7 @@ function createSlots(
         // `account.props` are the pane's own, but for the moment after a reload (composer-first-draw.ts).
         if (account.props.authStatus === "authenticated" || account.props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(account.props));
 
-        // A pane whose provider reports no context reading (codex, gemini, …)
-        // still gets the popover — cost and processed tokens — once a turn
-        // has reported totals.
-        if (d.ctxText() != null || d.hasSessionToManage() || props.sessionTotals != null) out.push(ctxSlot(props, d));
+        if (hasContext()) out.push(ctxSlot(props, d));
 
         // The CPU and memory readout, after the context reading.
         if (hasStats()) out.push(statsSlot(props));

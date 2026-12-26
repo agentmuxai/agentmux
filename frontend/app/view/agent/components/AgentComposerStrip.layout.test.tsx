@@ -251,9 +251,16 @@ describe("AgentComposerStrip — measured row layout", () => {
         resizeTo(container, 520);
         expect(layout(container)).toEqual(ONE_ROW);
         widths.runtime = 134;
-        container.querySelector(".agent-runtime-dropup-trigger")!.append(" \u26a0");
+        const button = container.querySelector(".agent-runtime-dropup-trigger")!;
+        const reads = vi.spyOn(Element.prototype, "getBoundingClientRect");
+        button.append(" \u26a0");
         await Promise.resolve();
+        button.append("!");
+        await Promise.resolve();
+        await new Promise((done) => requestAnimationFrame(done));
         expect(layout(container)).toEqual(TWO_ROWS);
+        // Both edits in one frame's measurement.
+        expect(reads.mock.contexts.filter((el) => el === button)).toHaveLength(1);
     });
 
     it("draws everything on a line one gap apart, the gap the line arithmetic adds", () => {
@@ -328,10 +335,10 @@ describe("AgentComposerStrip — what stays put", () => {
         }
     });
 
-    it("moves nothing while the pointer is on it, and catches up when it leaves", () => {
+    it("moves nothing while the pointer is on it, and catches up when it leaves", async () => {
         vi.useFakeTimers();
-        const [tokens, setTokens] = createSignal(50_000);
-        const { container } = render(() => <AgentComposerStrip {...baseProps} contextTokens={tokens()} />);
+        const [size, setSize] = createSignal(200_000);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} contextWindow={size()} />);
         const strip = container.querySelector(".agent-composer-strip") as HTMLElement;
         Object.defineProperty(strip, "clientWidth", { configurable: true, value: 100 });
         resizeTo(container, 514);
@@ -339,7 +346,9 @@ describe("AgentComposerStrip — what stays put", () => {
         expect(layout(container).length).toBe(1);
         fireEvent.pointerEnter(strip);
         widths.ctxReading = 120;
-        setTokens(51_000);
+        setSize(1_000_000);
+        // The changed text is measured in the next frame.
+        await vi.advanceTimersByTimeAsync(20);
         expect(layout(container).length).toBe(1);
         fireEvent.pointerLeave(strip);
         expect(layout(container).length).toBe(2);

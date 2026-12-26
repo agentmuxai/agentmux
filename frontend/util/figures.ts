@@ -14,11 +14,29 @@ import { formatCompactNumber } from "@/util/format-count";
 export const FIGURE_CH = { cpu: 5, mem: 4, tokens: 4, time: 5 } as const;
 
 /** Right-aligned in `ch` characters. The strip's font is monospace, where every character is 1ch. */
-export const figureStyle = (ch: number): JSX.CSSProperties => ({
+const figureStyle = (ch: number): JSX.CSSProperties => ({
     display: "inline-block",
     "min-width": `${ch}ch`,
     "text-align": "right",
 });
+
+/** The box of one figure: its room, and that room in characters for `onlyFiguresChanged` to read. */
+export const figureBox = (ch: number) => ({ style: figureStyle(ch), "data-figure": ch });
+
+/**
+ * Whether every change was to the text of a figure box, no longer than its room before or after: nothing moved.
+ * Reads no layout. `records` need the old text (`characterDataOldValue`).
+ */
+export function onlyFiguresChanged(records: MutationRecord[]): boolean {
+    return records.every((record) => {
+        const at = record.target instanceof Element ? record.target : record.target.parentElement;
+        const box = at?.closest<HTMLElement>("[data-figure]");
+        if (!box) return false;
+        const room = Number(box.dataset.figure);
+        const was = record.type === "characterData" ? (record.oldValue ?? "") : Array.from(record.removedNodes, (n) => n.textContent).join("");
+        return was.length <= room && (box.textContent?.length ?? 0) <= room;
+    });
+}
 
 /** `formatCompactNumber` in at most four characters: it writes "10.0k" and "1000k" where a count rounds up a step. */
 export function formatTokenFigure(tokens: number): string {

@@ -27,7 +27,7 @@ import {
     type Accessor,
 } from "solid-js";
 import { describeTermRenderer, termRendererOf } from "@/app/store/term-renderer";
-import { FIGURE_CH, figureStyle, formatCpu } from "@/util/figures";
+import { FIGURE_CH, figureBox, formatCpu } from "@/util/figures";
 import "./blockstats.scss";
 import { Tooltip } from "./tooltip";
 
@@ -394,19 +394,19 @@ type LocalBadgeProps = {
 /** The figures, or in the compact form the icon and the CPU figure. */
 function StatsFigures(props: { stats: BlockStats; form: StatsForm; fixed?: boolean }) {
     // In a slot of the composer strip each figure keeps the room of its widest text (util/figures.ts).
-    const room = (ch: number) => (props.fixed ? figureStyle(ch) : undefined);
+    const room = (ch: number) => (props.fixed ? figureBox(ch) : {});
     return (
         <Show
             when={props.form === "compact"}
             fallback={
                 <>
-                    <span class="stats-cpu" style={room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
-                    <span class="stats-mem" style={room(FIGURE_CH.mem)}>{formatMem(props.stats.mem)}</span>
+                    <span class="stats-cpu" {...room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
+                    <span class="stats-mem" {...room(FIGURE_CH.mem)}>{formatMem(props.stats.mem)}</span>
                 </>
             }
         >
             <i class="fa-solid fa-microchip stats-icon" aria-hidden="true" />
-            <span class="stats-cpu" style={room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
+            <span class="stats-cpu" {...room(FIGURE_CH.cpu)}>{formatCpu(props.stats.cpu)}</span>
         </Show>
     );
 }
