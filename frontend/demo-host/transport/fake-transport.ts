@@ -8,12 +8,15 @@ import { createLog, type DemoLog } from "./log";
 type Mode = "empty" | "seed";
 
 let active: { store: DemoStore; mode: Mode; log: DemoLog } | null = null;
+let socket: DemoSocket | null = null;
 
 /** Replace `fetch` and `WebSocket` so the app talks to the log instead of a server. */
 export function installDemoTransport(mode: Mode): DemoLog {
     const log = createLog();
     const store = createStore(mode);
     active = { store, mode, log };
+    // The turns write to whatever socket the app holds; before it has one, the transcripts keep what was said.
+    store.io.emit = (event) => socket?.push(event);
     hookConsole(log);
     globalThis.fetch = demoFetch;
     globalThis.WebSocket = DemoSocket as unknown as typeof WebSocket;
@@ -111,6 +114,7 @@ class DemoSocket {
 
     constructor(url: string) {
         this.url = String(url);
+        socket = this;
         queueMicrotask(() => this.onopen?.(new Event("open")));
         // Like srv, say the version as soon as the socket opens; without it the app offers to reload.
         this.deliverAsync(eventFrame({ event: "srvinfo", data: { version: __AGENTMUX_VERSION__ } }));
@@ -157,6 +161,11 @@ class DemoSocket {
         }
         if (msg.wscommand) active.log.note("ws", msg.wscommand, "empty");
         else if (msg.type) active.log.note("ws", msg.type, "empty");
+    }
+
+    /** An event of the demo's own, not an answer to anything. */
+    push(event: unknown): void {
+        this.deliver(eventFrame(event));
     }
 
     close(): void {
