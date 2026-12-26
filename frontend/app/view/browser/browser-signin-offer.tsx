@@ -26,10 +26,13 @@ export function BrowserSigninOffer(props: {
 }): JSX.Element {
     const offer = createMemo(() => readSigninOffer(props.meta()));
     const [error, setError] = createSignal<string | null>(null);
+    // Memos, so that another update of the pane (its title, say) starts neither of these again.
+    const offerId = createMemo(() => offer()?.id);
+    const covered = createMemo(() => props.covered());
     let upSince = 0;
-    createRenderEffect(on([() => offer()?.id, () => props.covered()], () => (upSince = performance.now())));
+    createRenderEffect(on([offerId, covered], () => (upSince = performance.now())));
     // Why an answer failed is about the question it was for.
-    createRenderEffect(on(() => offer()?.id, () => setError(null)));
+    createRenderEffect(on(offerId, () => setError(null)));
     const answer = (id: string, answer: "save" | "never" | "not_now" | "undo") => {
         if (performance.now() - upSince < SETTLE_MS) return;
         setError(null);

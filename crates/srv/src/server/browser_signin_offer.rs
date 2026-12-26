@@ -386,6 +386,12 @@ pub(crate) fn drop_change_question(state: &AppState, block_id: &str, origin: &st
     was_up
 }
 
+/// Takes down the strip of what `saved` did in pane `block_id`, up or waiting: it has been put back.
+pub(crate) fn drop_saved_strip(state: &AppState, block_id: &str, saved: &signins::Saved) {
+    OFFERS.lock().take(block_id, |h| h.saved.as_ref() == Some(saved));
+    turns::refresh(state, block_id);
+}
+
 /// Whether two changes may be of one account. A form that named none may be of any.
 pub(crate) fn same_account(a: &str, b: &str) -> bool {
     a.is_empty() || b.is_empty() || a == b
@@ -400,9 +406,9 @@ pub(crate) fn took_change_asked(state: &AppState, profile: &str, origin: &str, u
 
 /// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
 /// of that account is the one to ask about. What else waits about the account is older than the change and goes too:
-/// sign-ins, and the strip of an earlier change that was saved.
-pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str) {
-    let older = |h: &Held| (h.is_sign_in() || h.saved.is_some()) && h.of(origin, username);
+/// sign-ins from before `at`, and the strip of an earlier change that was saved.
+pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str, at: Instant) {
+    let older = |h: &Held| ((h.is_sign_in() && h.at < at) || h.saved.is_some()) && h.of(origin, username);
     let waited = OFFERS.lock().drop_waiting(profile, older);
     waited.iter().for_each(|(_, h)| turns::not_shown(state, h));
     let panes: Vec<String> = {
@@ -417,9 +423,9 @@ pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &st
     panes.iter().for_each(|pane| turns::refresh(state, pane));
 }
 
-/// The same for the sign-ins only: a change of that account that may have happened is held back.
-pub(crate) fn drop_waiting_sign_ins(profile: &str, origin: &str, username: &str) {
-    OFFERS.lock().drop_waiting(profile, |h| h.is_sign_in() && h.of(origin, username));
+/// The same for the sign-ins only: a change of that account sent `at`, which may have happened, is held back.
+pub(crate) fn drop_waiting_sign_ins(profile: &str, origin: &str, username: &str, at: Instant) {
+    OFFERS.lock().drop_waiting(profile, |h| h.is_sign_in() && h.at < at && h.of(origin, username));
 }
 
 /// Takes down a question about a sign-up: another password is being made or sent for it.

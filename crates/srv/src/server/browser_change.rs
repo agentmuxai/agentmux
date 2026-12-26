@@ -398,6 +398,9 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
     };
     match taken_back {
         Ok(true) => {
+            if let Of::Person { saved: Some(saved), .. } = &w.change {
+                super::browser_signin_offer::drop_saved_strip(state, block_id, saved);
+            }
             super::vault_handlers::publish(state);
             ask(state, block_id, w);
         }
@@ -429,7 +432,7 @@ pub(crate) fn give_up(state: &AppState, block_id: &str) {
 /// The site took the change: its password becomes the saved one.
 fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
     // A question about an earlier password of this account is out of date.
-    one_question(state, block_id, &w.origin, account_of(&w.change));
+    one_question(state, block_id, &w.origin, account_of(&w.change), Instant::now());
     match &mut w.change {
         Of::Made(change) => match changes::taken(&state.identity_store, change) {
             Ok(Some(_)) => super::vault_handlers::publish(state),
@@ -465,7 +468,7 @@ fn ask_after(state: &AppState, block_id: &str, w: Waiting, another: bool) {
     if took_one_asked(state, block_id, &w.origin, &username) {
         return hold_back(state, block_id, &username, w);
     }
-    one_question(state, block_id, &w.origin, &username);
+    one_question(state, block_id, &w.origin, &username, w.at);
     super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password, another);
 }
 
@@ -495,7 +498,7 @@ fn pane_is_there(state: &AppState, block_id: &str) -> bool {
 fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let account = (profile, w.origin.clone(), username.to_string());
-    super::browser_signin_offer::drop_waiting_sign_ins(&account.0, &account.1, &account.2);
+    super::browser_signin_offer::drop_waiting_sign_ins(&account.0, &account.1, &account.2, w.at);
     let (at, since) = (w.at, Instant::now());
     {
         let mut later = LATER.lock();
@@ -572,10 +575,11 @@ pub(crate) fn saved_unseen(state: &AppState, entry: &str, origin: &str) {
     super::vault_handlers::publish(state);
 }
 
-/// One question about a password change of an account is up at a time: those before this one go, in any pane.
-fn one_question(state: &AppState, block_id: &str, origin: &str, username: &str) {
+/// One question about a password change of an account is up at a time: those before this one go, in any pane. So do the
+/// sign-ins that wait from before `at`: when the change was sent, or now for one the site took.
+fn one_question(state: &AppState, block_id: &str, origin: &str, username: &str, at: Instant) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
-    super::browser_signin_offer::drop_change_questions(state, &profile, origin, username);
+    super::browser_signin_offer::drop_change_questions(state, &profile, origin, username, at);
     withdraw(state, &profile, origin, username);
     LATER.lock().retain(|held, _| !same_as(held, &profile, origin, username));
 }
