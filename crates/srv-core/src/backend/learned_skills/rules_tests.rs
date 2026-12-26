@@ -124,6 +124,7 @@ fn private_places_and_people_are_refused_in_every_spelling() {
     let hosts = ["bigbox"];
     let against = Against { host_names: &hosts, ..Against::default() };
     for line in [
+        "The server is 10.0.0.7 on the desk.",
         "Connect to fd12:3456::1 first.",
         "Use [fe80::1%eth0]:8080.",
         "Build on bigbox.local first.",
