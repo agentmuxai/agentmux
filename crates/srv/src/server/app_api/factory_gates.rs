@@ -35,7 +35,7 @@ use crate::backend::storage::work_factory_gates::{
 use super::AppState;
 
 /// The events a watch can name (§1.4).
-pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
+pub(crate) const WATCH_EVENTS: [&str; 5] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over", "task_failed"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
 pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;
@@ -440,6 +440,10 @@ pub(crate) fn watch(store: &Store, who: (&str, &str), body: &Value, now: i64) ->
     } else {
         "told by a note that arrives with your next message, at most once an hour per stage or gate, and once more when it clears"
     };
+    let mut note = note.to_string();
+    if on.iter().any(|o| o == "task_failed") {
+        note.push_str("; task_failed instead names each failed task once, and sends nothing when it clears");
+    }
     Ok(json!({ "ok": true, "board": board.slug, "on": on, "minutes": minutes, "wake": wake, "note": note }))
 }
 
