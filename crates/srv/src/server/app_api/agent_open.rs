@@ -442,7 +442,7 @@ pub(super) async fn open_agent_inner(
     // 8-9. Record the launch (found by block when the controller reports its session, #3584), start, then show.
     let show = !headless && into_block.is_none();
     steps::start_then_show(state, &tab_id, &block_id, show, &cmd, || {
-        record_agent_open_launch(&state.mstore, &agent.id, &block_id)?;
+        steps::record_launch_and_tell(state, &agent.id, &block_id, &work_dir)?;
         steps::start_controller(state, provider, &tab_id, &block_id, headless, into_block.is_some())
     })
     .await?;
