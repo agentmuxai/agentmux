@@ -134,6 +134,13 @@ pub fn keyring_unlocked() {
 
 fn keyring_unlocked_with(reload: impl FnOnce()) {
     set_keyring_locked(false);
+    // The Vault key was not read while it was locked, and some of its readers only look at the copy already read. A
+    // thread of its own: this is called from the tick, and reading the store blocks.
+    std::thread::spawn(|| {
+        if let Err(e) = crate::backend::vault::seal::stored_key() {
+            tracing::warn!(error = %e, "the Vault key could not be read after the unlock");
+        }
+    });
     if status().state != MuxBusDeliveryState::Connected {
         reload();
     }

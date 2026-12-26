@@ -3911,6 +3911,7 @@
     "vault.tooNarrow": "This pane is too narrow for the Vault. Make it wider.",
     "vault.import": "Import",
     "vault.export": "Export",
+    "vault.keyringLocked": "The keyring on this computer is locked, so the Vault can't open its entries.",
     "vault.vaults.change": "Change {{name}}",
     "vault.vaults.discardTitle": "Discard the changes to {{name}}?",
     "vault.vaults.discardAbout": "They are not saved.",

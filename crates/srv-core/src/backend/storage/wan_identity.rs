@@ -475,11 +475,15 @@ impl WanIdentityStore {
         Self::instance_load(&conn)?.ok_or_else(|| StoreError::Other("wan_instance row missing after mint".into()))
     }
 
-    /// Opens the store as srv does when it starts, with this install's instance.
+    /// Opens the store as srv does when it starts, with this install's instance. `None` for the instance while the
+    /// keyring is locked: its key can't be read or made yet, and whoever needs it asks [`Self::instance_ensure`] again.
     pub fn open_for_start(path: &std::path::Path, hostname: &str) -> Result<(Self, Option<WanInstance>), StoreError> {
         let store = Self::open(path)?;
-        let instance = store.instance_ensure(hostname)?;
-        Ok((store, Some(instance)))
+        match store.instance_ensure(hostname) {
+            Ok(instance) => Ok((store, Some(instance))),
+            Err(_) if crate::identity::linux_keyring::is_locked() => Ok((store, None)),
+            Err(e) => Err(e),
+        }
     }
 
     /// This install's instance if it has one, without minting it: for a reader that only asks who this install is.

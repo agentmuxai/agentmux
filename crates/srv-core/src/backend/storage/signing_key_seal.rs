@@ -222,7 +222,8 @@ pub(super) fn open_value(aad: &str, plain: &str, sealed: &[u8]) -> Result<String
     }
     let key = match seal::cached() {
         Some(key) => key,
-        None => seal::key(false).map_err(|e| format!("{e}; {RESTORE}"))?,
+        // A locked keyring needs unlocking, not the key restored.
+        None => seal::key(false).map_err(|e| if crate::identity::linux_keyring::is_locked() { e } else { format!("{e}; {RESTORE}") })?,
     };
     let parts = seal::open(&key, aad, sealed)?;
     parts
@@ -627,7 +628,8 @@ impl super::store::Store {
             return Ok(0);
         }
         let key = super::seal_boot::boot_key(vault, plaintext, sealed, "this machine's signing keys");
-        if key.is_none() && sealed > 0 {
+        // A locked keyring is not a lost key: every later read asks again, so nothing is recorded against them.
+        if key.is_none() && sealed > 0 && !crate::identity::linux_keyring::is_locked() {
             note_unavailable(&format!(
                 "this machine's signing keys are sealed, and the Vault key that opens them can't be read here: {RESTORE}"
             ));

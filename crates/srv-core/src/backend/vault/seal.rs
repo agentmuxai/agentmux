@@ -90,6 +90,14 @@ fn refuse_new_key(sealed_data: bool) -> Option<String> {
     })
 }
 
+/// The stored key's item, or `None`. While the Linux keyring is locked this is refused before the store is asked:
+/// asking opens the system's unlock dialog and waits on it, and a provider that hides locked items would answer
+/// "none", which [`key`] could take for a keyring with no key in it.
+fn read_stored() -> Result<Option<Zeroizing<String>>, String> {
+    crate::identity::linux_keyring::refuse_while_locked()?;
+    secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))
+}
+
 /// The Vault key. `create` makes one when the keychain has none, which is
 /// right only while the Vault has no entries and no sealed agent data exists:
 /// a new key can't open what an old one sealed.
@@ -99,7 +107,7 @@ pub fn key(create: bool) -> Result<Key, String> {
         return Ok(k.clone());
     }
     let mut made = false;
-    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+    let key = match read_stored()? {
         Some(hex_key) => decode_key(&hex_key)?,
         None if create => {
             made = true;
@@ -161,7 +169,7 @@ pub fn stored_key() -> Result<Option<Key>, String> {
     if let Some(k) = cached.as_ref() {
         return Ok(Some(k.clone()));
     }
-    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+    let key = match read_stored()? {
         Some(hex_key) => decode_key(&hex_key)?,
         None => return Ok(None),
     };
@@ -186,7 +194,7 @@ pub(crate) fn install_key(key: Key) {
 /// created; `Ok(None)` when none is stored. An unreadable key (consent, damage) is an error in the
 /// Vault's words, as [`stored_key`] gives it.
 pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
-    match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+    match read_stored()? {
         Some(hex_key) => decode_key(&hex_key).map(Some),
         None => Ok(None),
     }
@@ -196,7 +204,7 @@ pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
 /// an item is stored but does not decode as a Vault key (a wrong or damaged item a restore may replace), and
 /// `(None, false)` when none is stored. A read error (consent, keychain) is still an error.
 pub(crate) fn stored_key_fresh_or_damaged() -> Result<(Option<Key>, bool), String> {
-    let raw = secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))?;
+    let raw = read_stored()?;
     Ok(decode_stored(raw.as_ref().map(|h| h.as_str())))
 }
 

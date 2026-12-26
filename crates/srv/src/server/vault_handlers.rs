@@ -605,6 +605,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             Ok((json!({ "activity": vault::activity(store, limit)? }), false))
         }
         "kept" => Ok((json!({ "kept": kept(state) }), false)),
+        // Whether the Vault can't open its entries for a locked keyring: a property read, which asks nothing of anyone.
+        "keyring_state" => Ok((json!({ "keyring_locked": vault::seal::cached().is_none() && crate::identity::linux_keyring::is_locked() }), false)),
         // Export and import: the host picks the file in its native dialog and
         // passes the path, so no agent chooses one (spec section 8.1).
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),

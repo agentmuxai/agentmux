@@ -520,6 +520,9 @@ export interface UseNotice {
     detail: string;
 }
 /** The notices of the last week the person has not said are fine, newest first. */
+/** Whether the keyring that holds the Vault key is locked and the key has not been read: asks the system nothing. */
+export const loadVaultKeyring = () => call<{ keyring_locked: boolean }>("keyring_state");
+
 export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
 /** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
 export const noticeIsFine = (n: Pick<UseNotice, "agent" | "entry_id" | "kind" | "detail">) => call<unknown>("notice_fine", { agent: n.agent, entry_id: n.entry_id, kind: n.kind, detail: n.detail });

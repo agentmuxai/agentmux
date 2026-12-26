@@ -157,6 +157,11 @@ pub fn refuse_while_locked() -> Result<(), &'static str> {
     }
 }
 
+/// Whether the keyring the secrets are in is locked now. Reads the lock state only: no dialog, and nothing noted.
+pub fn is_locked() -> bool {
+    locked_now()
+}
+
 fn locked_now() -> bool {
     #[cfg(test)]
     if fake::is_locked() {
