@@ -274,7 +274,7 @@ async fn update(run: &Run<'_>, client: &Client, sign_in: &SignIn) -> Result<Outc
         Err(NotBuilt::Nothing) => return Ok(Outcome::Saved { sent: false, left_out: gathered.left_out }),
         Err(why) => return Err(not_built(why)),
     };
-    let body = run.locked(|conn| store::begin_next(conn, run.marks, run.vault_id, &sign_in.sub, &written.push))?;
+    let body = run.locked(|conn| store::begin_next(conn, run.marks, run.vault_id, &sign_in.sub, &written.push, run.now_ms))?;
     send(run, client, sign_in, &body, gathered.left_out).await
 }
 
