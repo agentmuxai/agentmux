@@ -797,9 +797,8 @@ mod tests {
         assert!(
             conflicts,
             "expected the wildcard bind to conflict with loopback on Linux; \
-             if it no longer does, the platform note in \
-             REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md \
-             is stale"
+             if it no longer does, update the platform note above this test and \
+             check the listeners that rely on it"
         );
         #[cfg(any(windows, target_os = "macos"))]
         assert!(

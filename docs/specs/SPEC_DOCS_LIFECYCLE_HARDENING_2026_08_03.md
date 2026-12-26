@@ -25,7 +25,7 @@
 | Tree | Files | Notes |
 |---|---:|---|
 | [`docs/specs/`](.) | 593 (incl. [`archive/`](archive): 18) | Directory README says this is for *unapproved* drafts; in practice 70%+ of all new specs land here permanently — the documented flow is inverted from actual practice |
-| [`docs/analysis/`](../analysis) | 132 (incl. [`archive/`](archive): 4) | 5+ incompatible naming schemes coexist inside one directory |
+| `docs/analysis/` | 132 (incl. [`archive/`](archive): 4) | 5+ incompatible naming schemes coexist inside one directory |
 | [`docs/retro/`](../retro) | 125 | Its own README documents 2 naming conventions; a 3rd (`RETRO_*_YYYY_MM_DD`) is in active use and undocumented |
 | [`docs/reports/`](../reports) | 27 | |
 | [`docs/archive/`](../archive) | 15 | A *third*, separate, undocumented archive location (distinct from `specs/archive/` and [`docs/specs/archive/`](archive)) |
