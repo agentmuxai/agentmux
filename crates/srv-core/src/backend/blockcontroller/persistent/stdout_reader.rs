@@ -187,6 +187,8 @@ impl StdoutReader {
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
         let task_feed = crate::backend::background_task_feed::TaskFeed::default();
+        // What the last process of this pane held ended with it.
+        crate::backend::in_session_work::forget(&block_id_read);
         // Clears its retry when dropped, so also when this task is aborted.
         let api_retry =
             crate::backend::agent_api_retry::ApiRetryReader::new(&block_id_read, my_generation_read, broker_read.clone());
@@ -513,6 +515,8 @@ impl StdoutReader {
         let mut release_parked_notices = false;
         self.api_retry.observe(parsed, || self.inner_read.lock().unwrap().spawn_generation);
         crate::connectivity::observe_claude_frame(parsed, &self.model_api);
+        // Subagents, workflows and session timers: they keep an idle agent from being stopped.
+        crate::backend::in_session_work::note_stream_line(&self.block_id_read, parsed, agentmux_common::time::now_ms_u64());
         if let Some(store) = self.mstore_read.as_deref() {
             let now_ms = agentmux_common::time::now_ms();
             self.task_feed.apply(

@@ -40,6 +40,7 @@ pub mod agent_resolve;
 pub mod name_resolution;
 pub mod reserved_names;
 pub mod identity_spawn;
+pub mod in_session_work;
 pub mod work_store_handle;
 pub mod agent_archive;
 pub mod agent_move;
