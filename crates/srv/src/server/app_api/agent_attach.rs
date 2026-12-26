@@ -13,13 +13,11 @@ use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
 
 /// Block meta: whether the agent should be running, `running` or `stopped`. Open, start and a
-/// message that starts it set `running`; an explicit stop sets `stopped`.
-pub(crate) const META_DESIRED: &str = "agent:desired";
+/// message that starts it set `running`; an explicit stop sets `stopped`. `META_STOPPED_BY_AGENTMUX`
+/// is beside a `stopped` that AgentMux decided by itself; every other write of the desired state removes it.
+pub(crate) use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED};
+use crate::backend::blockcontroller::core::META_STOPPED_BY_AGENTMUX;
 pub(crate) const DESIRED_RUNNING: &str = "running";
-pub(crate) const DESIRED_STOPPED: &str = "stopped";
-/// Block meta beside a `stopped` that AgentMux decided by itself (idle with no view, to make room, a
-/// duplicate pane), saying why. Every other write of the desired state removes it.
-const META_STOPPED_BY_AGENTMUX: &str = "agent:stopped_by_agentmux";
 
 /// Marks an open that is a start: the block it makes is parked, not placed in a layout.
 pub(super) const START_PARKED: &str = "agent:start_parked";
@@ -63,7 +61,7 @@ pub(crate) fn set_stopped_by_agentmux(mstore: &Store, block_id: &str, why: &str)
 
 /// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
 pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
-    desired_of(block).as_deref() == Some(DESIRED_STOPPED) && obj::meta_get_string(&block.meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
+    blockcontroller::core::stopped_on_purpose(&block.meta)
 }
 
 #[track_caller]

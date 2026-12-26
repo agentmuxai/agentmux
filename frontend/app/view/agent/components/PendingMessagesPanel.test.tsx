@@ -170,9 +170,9 @@ describe("PendingMessagesPanel — one timer for the queue", () => {
         ]);
         const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
         vi.advanceTimersByTime(1000);
-        expect(timers(container)).toEqual(["1m 6s"]);
+        expect(timers(container)).toEqual(["1m6s"]);
         vi.advanceTimersByTime(4000);
-        expect(timers(container)).toEqual(["1m 10s"]);
+        expect(timers(container)).toEqual(["1m10s"]);
     });
 
     it("shows no clock for a message that has not waited a second, so one that goes straight through never flashes 0s", () => {
@@ -194,7 +194,7 @@ describe("PendingMessagesPanel — one timer for the queue", () => {
         ]);
         const { container } = render(() => <PendingMessagesPanel pendingMessages={pending} />);
         vi.advanceTimersByTime(1000);
-        expect(timers(container)).toEqual(["1m 1s"]);
+        expect(timers(container)).toEqual(["1m1s"]);
         setPending([msg({ id: "b", createdAt: 100_000 - 10_000 })]);
         expect(timers(container)).toEqual(["11s"]);
     });

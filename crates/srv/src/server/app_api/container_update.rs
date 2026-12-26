@@ -16,6 +16,10 @@ use crate::server::AppState;
 /// The version this AgentMux ships the agent image for.
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+/// Why a copy imported from another channel does not remove its container. It keeps the original's id, so both name one
+/// container, and this AgentMux's update gate does not see the original's turns.
+const SHARED: &str = "this container is shared with the agent this one was copied from in another channel";
+
 /// Containers (by name and running version) whose pane has been told, so one srv run says it
 /// once per container.
 fn told() -> std::sync::MutexGuard<'static, HashSet<String>> {
@@ -137,7 +141,13 @@ pub(crate) async fn update_if_idle(
     filestore: &Arc<crate::backend::storage::filestore::FileStore>,
     mstore: &Arc<crate::backend::storage::store::Store>,
 ) -> bool {
-    if image_blocks_update(configured_image).is_some() {
+    let agent_id = mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", ""))
+        .unwrap_or_default();
+    if image_blocks_update(configured_image).is_some() || mstore.agent_def_was_imported(&agent_id) {
         return false;
     }
     // Taken first: a turn holds the gate shared, and then nothing below is worth asking the daemon.
@@ -185,11 +195,14 @@ pub(crate) async fn update_block_container(state: &AppState, block_id: &str, def
     if !crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).is_container() {
         return Err("this agent does not run in a container".into());
     }
+    let agent_id = meta_get_string(&block.meta, "agentId", "");
+    if state.mstore.agent_def_was_imported(&agent_id) {
+        return Err(format!("{SHARED}; update it there"));
+    }
     let configured = meta_get_string(&block.meta, "agent:container_image", "");
     if let Some(why) = image_blocks_update(&configured) {
         return Err(why);
     }
-    let agent_id = meta_get_string(&block.meta, "agentId", "");
     let container_name = crate::backend::container::container_name_for_slug(&agent_id);
     let cm = state.container_manager.get().await.ok_or("Docker is not available on this machine")?;
     if !current_image_available(&cm, &configured).await {
@@ -262,6 +275,9 @@ async fn set_image(
     let fail = |status: StatusCode, message: String| -> Refusal { (status, message) };
     let image = crate::server::agent_handlers::chosen_container_image(Some(requested), "container", "")
         .map_err(|m| fail(StatusCode::BAD_REQUEST, m))?;
+    if state.mstore.agent_def_was_imported(uid) {
+        return Err(fail(StatusCode::CONFLICT, format!("{SHARED}; change its image there")));
+    }
     let container_name = crate::backend::container::container_name_for_slug(uid);
     // Every turn of this agent holds the gate shared, and one that starts meanwhile is turned away. A turn that is running is no
     // refusal: the image is set now and the old container is removed when that turn ends (below).
@@ -522,6 +538,23 @@ mod tests {
 
         set_image(&state, &def.id, &state.mstore.agent_def_get(&def.id).unwrap().unwrap(), &format!(" {DEFAULT_AGENT_IMAGE} "), "tester").await.unwrap();
         assert_eq!(stored_image(&state, &def.id), DEFAULT_AGENT_IMAGE, "and back");
+    }
+
+    #[tokio::test]
+    async fn an_imported_copy_neither_updates_nor_changes_the_originals_container() {
+        use crate::backend::container::image::DEFAULT_DEVELOPER_IMAGE;
+        let state = crate::server::tests::test_state();
+        let def = container_agent_def(&state, "cimg-copy", "container");
+        state.mstore.agent_def_note_imported(&def.id, "stable");
+        let block_id = seeded_block(&state);
+        set_meta(&state, &block_id, &[("agentId", &def.id), ("agentMode", "container")]);
+
+        let err = update_for_block(&state, &block_id).await.unwrap_err();
+        assert!(err.contains("shared with the agent this one was copied from"), "{err}");
+        let (status, why) = set_image(&state, &def.id, &def, DEFAULT_DEVELOPER_IMAGE, "tester").await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT, "{why}");
+        assert!(why.contains("change its image there"), "{why}");
+        assert_eq!(stored_image(&state, &def.id), "", "a refused change changes nothing");
     }
 
     /// The pane's own record of the image is what the next start reads, so a changed image must reach it

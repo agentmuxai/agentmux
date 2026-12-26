@@ -1098,6 +1098,13 @@ pub(super) fn session_agent_env(
     env_vars
 }
 
+impl super::resync_steps::LeftStopped for AcpController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
+}
+
 impl Controller for AcpController {
     fn start(
         &self,
