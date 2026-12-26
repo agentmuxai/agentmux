@@ -544,18 +544,22 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     // in the rebuilt tree — give it the agent's meta through
     // the reducer (like `pane.open`'s editor reuse) and skip
     // the layout insert (`start_then_show`'s job).
-    let target_block = mstore
-        .get::<Block>(target)
-        .map_err(|e| format!("agent.open: read target pane: {e}"))?
-        .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
-    if obj::meta_get_string(&target_block.meta, "view", "") != "agent"
-        || !obj::meta_get_string(&target_block.meta, "agentId", "").is_empty()
-    {
-        return Err("agent.open: the target pane is not an empty agent pane".to_string());
-    }
+    let empty_pane = || -> Result<Block, String> {
+        let block = mstore
+            .get::<Block>(target)
+            .map_err(|e| format!("agent.open: read target pane: {e}"))?
+            .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
+        if obj::meta_get_string(&block.meta, "view", "") != "agent" || !obj::meta_get_string(&block.meta, "agentId", "").is_empty() {
+            return Err("agent.open: the target pane is not an empty agent pane".to_string());
+        }
+        Ok(block)
+    };
+    empty_pane()?;
     // An agent that left the pane was stopped, but its controller stayed: it is not the arriving agent's.
     // Its process has ended before this pane says anything about the arriving one.
     crate::sagas::agent_teardown::end_left_behind(target).await;
+    // Read again: the pane may have been given an agent during that wait.
+    let target_block = empty_pane()?;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.

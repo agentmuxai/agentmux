@@ -83,6 +83,8 @@ struct SlowToEnd {
     block: String,
     mstore: Arc<crate::backend::storage::store::Store>,
     named_when_ended: Arc<std::sync::Mutex<Option<String>>>,
+    /// An agent the pane is given while this process is still ending.
+    takes_the_pane: Option<&'static str>,
 }
 
 impl crate::backend::blockcontroller::Controller for SlowToEnd {
@@ -94,8 +96,13 @@ impl crate::backend::blockcontroller::Controller for SlowToEnd {
     }
     fn shutdown(&self, _: std::time::Instant) -> crate::backend::blockcontroller::ShutdownFuture {
         let (block, mstore, seen) = (self.block.clone(), self.mstore.clone(), self.named_when_ended.clone());
+        let takes_the_pane = self.takes_the_pane;
         Box::pin(async move {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if let Some(agent) = takes_the_pane {
+                let update: crate::backend::obj::MetaMapType = [("agentId".to_string(), serde_json::json!(agent))].into_iter().collect();
+                crate::server::service::update_object_meta(&mstore, &format!("block:{block}"), &update).unwrap();
+            }
             let meta = mstore.must_get::<crate::backend::obj::Block>(&block).unwrap().meta;
             *seen.lock().unwrap() = Some(crate::backend::obj::meta_get_string(&meta, "agentId", ""));
             crate::backend::blockcontroller::StopOutcome::Exited
@@ -125,9 +132,24 @@ async fn a_left_agents_process_has_ended_before_the_pane_names_the_arriving_one(
     let meta = serde_json::json!({ "view": "agent" });
     let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
     let named_when_ended = Arc::new(std::sync::Mutex::new(None));
-    let left = SlowToEnd { block: block.clone(), mstore: state.mstore.clone(), named_when_ended: named_when_ended.clone() };
+    let left = SlowToEnd { block: block.clone(), mstore: state.mstore.clone(), named_when_ended: named_when_ended.clone(), takes_the_pane: None };
     crate::backend::blockcontroller::register_controller(&block, Arc::new(left));
     steps::fill_existing_pane(&state, &block, serde_json::json!({ "agentId": "made-up" })).await.unwrap();
     assert!(crate::backend::blockcontroller::get_controller(&block).is_none());
     assert_eq!(named_when_ended.lock().unwrap().as_deref(), Some(""));
+}
+
+#[tokio::test]
+async fn a_pane_given_an_agent_while_the_left_one_ends_keeps_that_agent() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let meta = serde_json::json!({ "view": "agent" });
+    let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
+    let named_when_ended = Arc::new(std::sync::Mutex::new(None));
+    let left = SlowToEnd { block: block.clone(), mstore: state.mstore.clone(), named_when_ended, takes_the_pane: Some("another") };
+    crate::backend::blockcontroller::register_controller(&block, Arc::new(left));
+    let filled = steps::fill_existing_pane(&state, &block, serde_json::json!({ "agentId": "made-up" })).await;
+    assert!(filled.unwrap_err().contains("not an empty agent pane"));
+    let meta = state.mstore.must_get::<crate::backend::obj::Block>(&block).unwrap().meta;
+    assert_eq!(crate::backend::obj::meta_get_string(&meta, "agentId", ""), "another");
 }
