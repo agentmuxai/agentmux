@@ -23,6 +23,7 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
+import { accountToReconnect } from "../../flows/shared-account-relogin";
 import { newLoginId } from "../../flows/login-owner";
 import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
@@ -209,6 +210,10 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
         // linkTarget lets a new account bind to this agent
         // (PLAN_LOGIN_SINGLE_PATH_CONSOLIDATION_2026_07_20.md §7).
         const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
+        // A sign-in in the Sign in pane reconnects the linked account, as "Sign in again" does. Without it the pane reads no
+        // starting sign-in, and the old file passes its check at once. An in-app link sign-in is polled here and would accept
+        // that file too, so it keeps a folder of its own.
+        const reconnect = agentDefinitionId && prov.headlessLoginUrlUnsupported ? await accountToReconnect(agentDefinitionId, prov) : undefined;
         const result = await logInAndConfirm({
             provider: prov,
             loginId: newLoginId(ctx.blockId),
@@ -218,6 +223,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             log: ctx.log,
             isCancelled: ctx.isCancelled,
             linkTarget: agentDefinitionId ? { blockId: ctx.blockId, agentDefinitionId } : undefined,
+            existingAccountId: reconnect,
             // Behavior-gate only: no catalog provider sets the flag since
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.
