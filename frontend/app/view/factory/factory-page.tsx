@@ -26,7 +26,7 @@ import {
     TRIGGER_KINDS,
     type GateWho,
 } from "./factory-example";
-import { FactoryFlowLine, factorySteps, factoryStepWords, type FactoryFlowStep } from "./factory-flow";
+import { factoryGateName, FactoryFlowLine, factorySteps, factoryStepWords, type FactoryFlowStep } from "./factory-flow";
 import type { FactoryGate, FactoryNode } from "./factory-graph";
 import { FactoryLedgerList, type FactoryLedgerData } from "./factory-templates";
 
@@ -50,7 +50,10 @@ function Editor(props: {
     const stage = () => (props.picked.kind === "stage" ? props.chain[stageIndex()] : undefined);
     const gate = () => (props.picked.kind === "gate" ? props.gates.find((g) => g.id === props.picked.id) : undefined);
     const agents = EXAMPLE_AGENTS.map((a) => ({ value: a, label: a }));
-    const title = () => stage()?.stage.name ?? gate()?.label ?? props.picked.id;
+    const title = () => {
+        const g = gate();
+        return stage()?.stage.name ?? (g ? factoryGateName(g) : props.picked.id);
+    };
 
     return (
         <aside class="factory-editor" aria-label={title()}>
@@ -80,7 +83,8 @@ function Editor(props: {
             </Show>
             <Show when={gate()}>
                 {(g) => {
-                    const draft = () => gateDraft(slug(), g().id, g().who);
+                    // Spec approval is counted by the app, and what it counts is the person's word (factory-flow.tsx).
+                    const draft = () => gateDraft(slug(), g().id, g().id === "spec-approval" ? "person" : g().who);
                     return (
                         <>
                             <label class="factory-editor__field">
@@ -114,11 +118,11 @@ function Editor(props: {
 }
 
 function WhenToRun(props: { board: string }) {
+    ensureDraft(props.board);
     const [kind, setKind] = createSignal(TRIGGER_KINDS[1].value);
     const list = () => drafts[props.board]?.triggers ?? [];
     const add = () => {
         const words = TRIGGER_KINDS.find((k) => k.value === kind())?.label ?? kind();
-        ensureDraft(props.board);
         setTriggers(props.board, [...list(), { id: Date.now(), words, on: true }]);
     };
     return (
@@ -249,6 +253,9 @@ export function FactoryPage(props: {
                 </label>
             </div>
             <Show when={shownTab() === "steps"}>
+                <p class="factory-editor__hint">
+                    <ExampleMark /> The agent names beside the steps are made up.
+                </p>
                 <div class="factory-steps">
                     <div class="factory-graph factory-flow">
                         <FactoryFlowLine steps={steps()} draw={draw} />

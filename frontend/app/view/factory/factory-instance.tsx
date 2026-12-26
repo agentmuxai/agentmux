@@ -527,7 +527,9 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
     });
     const open = (next: string) => {
-        switchBoard(next);
+        // Switching to the board already shown would drop its ledger with nothing to read it again.
+        if (next !== slug()) switchBoard(next);
+        else void ctx.setMeta({ "factory:board": next });
         setHome(false);
     };
     const back = () => {
@@ -536,6 +538,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     };
     const made = (next: string, summary: string) => {
         onFactoryCreated(next, summary);
+        say("Factory created.");
         setHome(false);
     };
     const shownBoard = () => infoOf(boards(), slug());
