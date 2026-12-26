@@ -466,8 +466,8 @@ async fn wait_for_turn_end(block_id: &str) -> bool {
 
 /// What every `/compact` with text that AgentMux sends says first. A summarizer otherwise reads the text as the person's
 /// own instruction: the turn looks like a command they typed. It names the person's headers without the bracket against the
-/// word: text on its way to an agent has a header written that way marked as quoted (`neutralize_markers`), which would
-/// name the quoted form as the person's own.
+/// word: the sentence is sent as written, but an agent that quotes it in a message would have headers written that way
+/// marked as quoted (`neutralize_markers`), turning it around for whoever reads the quote.
 const SCHEDULED_COMPACT_NOTE: &str = "Scheduled by AgentMux, not typed by the person. The person's words are only those in messages whose first line is a header in square brackets that begins USER:FROM=user or BROADCAST:FROM=user.";
 /// What stands before the focus: whose words it is.
 const FOCUS_LEAD: &str = "The agent's own note on what to keep:";
