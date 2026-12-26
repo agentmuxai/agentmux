@@ -1,0 +1,139 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What each of my other computers may do here
+// (docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md sections 6 and 8). A computer's row opens a panel
+// inside the row, never a modal. The person's ticks are the only thing sent: srv decides what each one allows.
+
+import "./lan-pairing.scss";
+import { Button } from "@/app/element/ui";
+import { Switch } from "@/app/element/ui/inputs";
+import { Notice } from "@/app/element/ui/Notice";
+import { t } from "@/app/i18n/i18n";
+import { createDomainStore } from "@/app/store/domain-store";
+import { lanInstancesAtom } from "@/app/store/global";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { LanComputerInfo } from "@/types/rpc/LanComputerInfo";
+import type { LanComputersResult } from "@/types/rpc/LanComputersResult";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
+
+const store = createDomainStore<LanComputersResult | null>({
+    initial: null,
+    events: ["ViewerDevicesChanged", "LanPairing"],
+    load: () => RpcApi.LanComputersListCommand(TabRpcClient),
+});
+
+export interface Computers {
+    all: () => LanComputerInfo[];
+    blocked: () => boolean;
+    byInstall: (installId: string) => LanComputerInfo | undefined;
+    set: (c: LanComputerInfo, watch: boolean, drive: boolean) => Promise<void>;
+}
+
+/** My computers and their lists, kept current while the caller is mounted. Call under a component. */
+export function createComputers(peers: () => readonly { install_id?: string }[] = lanInstancesAtom): Computers {
+    store.follow();
+    // A computer of my account is listed once the network shows it.
+    const installs = createMemo(() =>
+        peers()
+            .map((p) => p.install_id ?? "")
+            .sort()
+            .join(" ")
+    );
+    createEffect(on(installs, () => void store.refresh(), { defer: true }));
+    const all = () => store.data()?.computers ?? [];
+    return {
+        all,
+        blocked: () => store.data()?.blocked ?? false,
+        byInstall: (installId) => all().find((c) => c.install_id === installId),
+        set: async (c, watch, drive) => {
+            await RpcApi.LanComputersSetCommand(TabRpcClient, { install_id: c.install_id, watch, drive });
+            await store.refresh();
+        },
+    };
+}
+
+/** The ticks of one computer, inside its row. */
+export function GrantPanel(props: { c: LanComputerInfo; name: string; computers: Computers }): JSX.Element {
+    const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal("");
+    const set = async (watch: boolean, drive: boolean) => {
+        setBusy(true);
+        setError("");
+        try {
+            await props.computers.set(props.c, watch, drive);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setBusy(false);
+        }
+    };
+    const ask = () => t("lanComputers.ask", { name: props.name });
+    return (
+        <div class="lan-pair-panel" role="group" aria-label={ask()} data-testid="lan-computer-grants">
+            <div class="lan-pair-ask">{ask()}</div>
+            <div class="lan-grant">
+                <span class="lan-grant-name">{t("lanComputers.watch")}</span>
+                <Switch checked={props.c.watch} disabled={busy()} ariaLabel={t("lanComputers.watch")} onChange={(on) => void set(on, on && props.c.drive)} />
+            </div>
+            <div class="lan-pair-note">{t("lanComputers.watchNote")}</div>
+            <div class="lan-grant">
+                <span class="lan-grant-name">{t("lanComputers.drive")}</span>
+                <Switch checked={props.c.drive} disabled={busy() || !props.c.watch} ariaLabel={t("lanComputers.drive")} onChange={(on) => void set(props.c.watch, on)} />
+            </div>
+            <div class="lan-pair-note">{t("lanComputers.driveNote")}</div>
+            <Show when={props.computers.blocked()}>
+                <Notice tone="warning">{t("lanComputers.blocked")}</Notice>
+            </Show>
+            <Show when={error()}>
+                <Notice tone="danger" onDismiss={() => setError("")}>
+                    {error()}
+                </Notice>
+            </Show>
+        </div>
+    );
+}
+
+/** The computers of my account that were never paired: one row each, which opens its ticks. */
+export function AccountComputers(props: { computers: Computers }): JSX.Element {
+    // By id, so a fresh read keeps a row's panel open.
+    const ids = createMemo(() =>
+        props.computers
+            .all()
+            .filter((c) => c.relation === "account")
+            .map((c) => c.install_id)
+    );
+    const [open, setOpen] = createSignal("");
+    return (
+        <Show when={ids().length > 0}>
+            <div class="lan-pair-heading">{t("lanComputers.accountHeading")}</div>
+            <For each={ids()}>
+                {(id) => (
+                    <Show when={props.computers.byInstall(id)}>
+                        {(c) => (
+                            <div class="lan-pair-row" data-testid="lan-computer-row">
+                                <div class="lan-pair-line">
+                                    <span class="lan-pair-who">{c().name}</span>
+                                    <Show when={c().same_name}>
+                                        <span class="lan-pair-note">{t("lanComputers.sameName", { fingerprint: c().fingerprint })}</span>
+                                    </Show>
+                                    <Show when={!c().on_network}>
+                                        <span class="lan-pair-note">{t("lanComputers.away")}</span>
+                                    </Show>
+                                    <span class="lan-pair-spacer" />
+                                    <Button variant="link" aria-expanded={open() === id} onClick={() => setOpen(open() === id ? "" : id)}>
+                                        {t("lanComputers.onAccount")} {open() === id ? "▾" : "▸"}
+                                    </Button>
+                                </div>
+                                <Show when={open() === id}>
+                                    <GrantPanel c={c()} name={c().name} computers={props.computers} />
+                                </Show>
+                            </div>
+                        )}
+                    </Show>
+                )}
+            </For>
+        </Show>
+    );
+}

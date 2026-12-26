@@ -2376,6 +2376,14 @@
             "method": "AppDesktopCommand"
         },
         {
+            "command": "lan.computers.list",
+            "method": "LanComputersListCommand"
+        },
+        {
+            "command": "lan.computers.set",
+            "method": "LanComputersSetCommand"
+        },
+        {
             "command": "viewer.agent-hidden",
             "method": "ViewerAgentHiddenCommand"
         },

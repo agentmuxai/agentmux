@@ -14,11 +14,12 @@ import { Pill } from "@/app/element/ui/Pill";
 import { t } from "@/app/i18n/i18n";
 import { formatRelativeTime } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { GrantPanel, type Computers } from "./lan-computers";
 import type { PairingActor } from "./lan-pairing-actor";
 import { pairingLabel } from "./lan-pairing-model";
 import type { Pairing } from "./lan-pairing-state";
 
-type Open = "none" | "unpair" | "name" | "share";
+type Open = "none" | "unpair" | "name" | "share" | "grants";
 
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
 function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingActor; onDone: () => void }): JSX.Element {
@@ -101,7 +102,14 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
     );
 }
 
-export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of this machine's agents, for Share; without it there is no Share. */ agentNames?: string[] }): JSX.Element {
+export function PairedRow(props: {
+    p: Pairing;
+    actor: PairingActor;
+    /** Names of this machine's agents, for Share; without it there is no Share. */
+    agentNames?: string[];
+    /** What my computers may do here; a row of my own computer opens its ticks. */
+    computers?: Computers;
+}): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
     const own = () => props.p.relation === "own";
@@ -121,6 +129,11 @@ export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of
                 </Show>
                 <span class="lan-pair-note">{t("lanPairing.lastSeen", { when: seen() })}</span>
                 <span class="lan-pair-spacer" />
+                <Show when={own() && props.computers?.byInstall(props.p.install_id)}>
+                    <Button variant="link" aria-expanded={open() === "grants"} onClick={() => setOpen(open() === "grants" ? "none" : "grants")}>
+                        {t("lanComputers.mayDo")} {open() === "grants" ? "▾" : "▸"}
+                    </Button>
+                </Show>
                 <Button variant="link" onClick={() => setOpen(open() === "name" ? "none" : "name")}>
                     {t("lanPairing.rename")}
                 </Button>
@@ -140,6 +153,9 @@ export function PairedRow(props: { p: Pairing; actor: PairingActor; /** Names of
                         : t("lanPairing.youShareNone", { name: pairingLabel(props.p) })}
                     {props.p.shared_with_me.length > 0 ? ` · ${t("lanPairing.theyShare", { agents: props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`).join(", ") })}` : ""}
                 </div>
+            </Show>
+            <Show when={open() === "grants" && props.computers?.byInstall(props.p.install_id)}>
+                {(c) => <GrantPanel c={c()} name={pairingLabel(props.p)} computers={props.computers!} />}
             </Show>
             <Show when={open() === "name"}>
                 <NamePanel p={props.p} actor={props.actor} onDone={close} />

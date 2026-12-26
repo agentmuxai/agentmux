@@ -6880,6 +6880,44 @@
     }
   },
   {
+    "command": "lan.computers.list",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersResult",
+    "responseName": "LanComputersResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersResult"
+      ],
+      "name": "LanComputersResult"
+    }
+  },
+  {
+    "command": "lan.computers.set",
+    "request": "agentmux_srv_core::backend::rpc_types::lan_computers::CommandLanComputersSetData",
+    "requestName": "CommandLanComputersSetData",
+    "requestTs": {
+      "imports": [
+        "CommandLanComputersSetData"
+      ],
+      "name": "CommandLanComputersSetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersSetResult",
+    "responseName": "LanComputersSetResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersSetResult"
+      ],
+      "name": "LanComputersSetResult"
+    }
+  },
+  {
     "command": "lan:firewall:setup",
     "request": "agentmux_srv_core::backend::rpc_types::lan_firewall::CommandLanFirewallSetupData",
     "requestName": "CommandLanFirewallSetupData",

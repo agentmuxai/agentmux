@@ -290,6 +290,7 @@ import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHist
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
 import type { CommandJektWaitingSyncData } from "@/types/rpc/CommandJektWaitingSyncData";
+import type { CommandLanComputersSetData } from "@/types/rpc/CommandLanComputersSetData";
 import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
@@ -578,6 +579,8 @@ import type { JobsRunsResult } from "@/types/rpc/JobsRunsResult";
 import type { JobsSaveRequest } from "@/types/rpc/JobsSaveRequest";
 import type { JobsSaveResult } from "@/types/rpc/JobsSaveResult";
 import type { JobsUpdateDiffRequest } from "@/types/rpc/JobsUpdateDiffRequest";
+import type { LanComputersResult } from "@/types/rpc/LanComputersResult";
+import type { LanComputersSetResult } from "@/types/rpc/LanComputersSetResult";
 import type { LanFirewallSetupResult } from "@/types/rpc/LanFirewallSetupResult";
 import type { LaunchCost } from "@/types/rpc/LaunchCost";
 import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
@@ -4157,6 +4160,18 @@ export const GeneratedApi = {
   // command "app.desktop"
   AppDesktopCommand(client: RpcClient, opts?: RpcOpts): Promise<DesktopEvent> {
     return client.rpcCall("app.desktop", {}, opts);
+  },
+  // command "lan.computers.list"
+  LanComputersListCommand(client: RpcClient, opts?: RpcOpts): Promise<LanComputersResult> {
+    return client.rpcCall("lan.computers.list", {}, opts);
+  },
+  // command "lan.computers.set"
+  LanComputersSetCommand(
+    client: RpcClient,
+    data: CommandLanComputersSetData,
+    opts?: RpcOpts
+  ): Promise<LanComputersSetResult> {
+    return client.rpcCall("lan.computers.set", data, opts);
   },
   // command "viewer.agent-hidden"
   ViewerAgentHiddenCommand(
