@@ -59,7 +59,8 @@ impl Offers {
     /// Whether a sign-in of `username` on `origin` in pane `block_id` has to wait for its turn.
     pub(super) fn sign_in_waits(&self, block_id: &str, origin: &str, username: &str) -> bool {
         match self.held.get(block_id) {
-            Some(h) if h.of(origin, username) => false,
+            // One no strip has shown yet gives way to it, as its page's earlier try.
+            Some(h) if h.of(origin, username) || h.is_sign_in() => false,
             up => up.is_some_and(Held::is_question) || self.answering.contains(block_id) || self.next_is_ready(block_id),
         }
     }
@@ -211,7 +212,7 @@ pub(super) fn not_shown(state: &AppState, h: &Held) {
     use crate::server::browser_change::{not_asked, saved_unseen};
     if let Some(saved) = &h.saved {
         saved_unseen(state, &saved.id, &h.origin);
-    } else if h.is_change() {
+    } else if h.is_change() || h.for_change {
         not_asked(state, &(h.profile.clone(), h.origin.clone(), h.username.to_string()));
     }
 }

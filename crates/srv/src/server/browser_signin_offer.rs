@@ -73,6 +73,8 @@ struct Held {
     ask: bool,
     /// A sign-in that waits, whose page has moved on: it comes up in its turn.
     moved_on: bool,
+    /// A sign-in with the very password a question about a change was waiting to ask about: it stands for that question.
+    for_change: bool,
     /// Counts up as it comes up after a wait, so that a timer set before is not taken for its own.
     turn: u32,
 }
@@ -94,6 +96,7 @@ impl Held {
             made: None,
             ask: false,
             moved_on: false,
+            for_change: false,
             turn: 0,
         }
     }
@@ -231,20 +234,22 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     };
     // What waits about this account is older than this sign-in. One that names no account says nothing of a named one.
     let older = |h: &Held| h.origin == origin && (*h.username == *joined || h.username.is_empty());
-    let out_of_date = offers.drop_waiting(&profile, older);
+    let mut out_of_date: Vec<Held> = offers.drop_waiting(&profile, older).into_iter().map(|(_, h)| h).collect();
+    // The one before it took the site's turn to show a strip, and showed none.
+    let mut retry = out_of_date.iter().any(|h| h.moved_on);
     // A sign-in waiting here whose page never moved on didn't go through, or can't be told to have.
     if let Some(waiting) = offers.waiting.get_mut(block_id) {
-        waiting.retain(|h| !h.is_sign_in() || h.moved_on);
+        out_of_date.extend(waiting.extract_if(.., |h| h.is_sign_in() && !h.moved_on));
     }
     let waits = offers.sign_in_waits(block_id, origin, &joined);
     // A newer sign-in in the pane replaces what it held, offered or not: an
     // earlier wrong password's "Update" must not outlive the right one. A question
     // about another account stays.
-    let replaced = if waits { None } else { offers.held.remove(block_id) };
+    let mut replaced = if waits { None } else { offers.held.remove(block_id) };
+    out_of_date.extend(replaced.take_if(|h| h.is_sign_in()));
     let space = Space { profile: profile.clone(), origin: origin.to_string(), realm: String::new(), proxy: false };
     // The same user signing in again with another password right after one was kept: the kept one was probably the wrong
     // password (the person's Undo is gone with the strip), so what that save did is put back before this one is looked at.
-    let mut retry = false;
     if let Some(saved) = replaced.as_ref().filter(|h| h.origin == origin && *h.username == *joined).and_then(|h| h.saved.as_ref()) {
         if signins::saved_as(&state.identity_store, &space, &joined, &password) == Ok(Some(false)) {
             match undo(state, block_id, saved) {
@@ -260,6 +265,8 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         Some(update) => {
             let mut held = Held::new(profile.clone(), origin, joined.clone(), password.clone(), update);
             (held.made, held.retry) = (made, retry);
+            let stood_for = |h: &Held| (h.is_change() || h.for_change) && h.of(origin, &joined) && *h.password == *password;
+            held.for_change = out_of_date.iter().any(stood_for);
             // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
             // leaves the field up, a tab closes): the password isn't kept past that.
             expire_later(state.clone(), block_id.to_string(), held.id.clone(), held.turn, HOLD);
@@ -277,7 +284,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         turns::look(state, block_id);
     }
     // One with this very password is this sign-in's own to offer.
-    out_of_date.iter().filter(|(_, h)| *h.password != *password).for_each(|(_, h)| turns::not_shown(state, h));
+    out_of_date.iter().filter(|h| *h.password != *password).for_each(|h| turns::not_shown(state, h));
     super::browser_change::drop_held(state, &profile, origin, &joined, &password);
     // The pair a showing bar offered is gone: so is the bar.
     turns::refresh(state, block_id);
@@ -513,11 +520,12 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
     turns::refresh(state, block_id);
 }
 
-/// Whether the site of `held` may show a strip: one in [`PER_SITE`], but for a retry. It counts as shown then.
+/// Whether the site of `held` may show a strip: one in [`PER_SITE`], but for a retry, and for one that stands for a
+/// question. It counts as shown then.
 fn one_per_site(shown: &mut HashMap<(String, String), Instant>, held: &Held) -> bool {
     let site = (held.profile.clone(), held.origin.clone());
     shown.retain(|_, at| at.elapsed() < PER_SITE);
-    let may = held.retry || !shown.contains_key(&site);
+    let may = held.retry || held.for_change || !shown.contains_key(&site);
     if may {
         shown.insert(site, Instant::now());
     }
