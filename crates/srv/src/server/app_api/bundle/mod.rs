@@ -213,6 +213,9 @@ fn register_bundle_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 // Guard existing global bundles: an agent must not be able to demote or
                 // corrupt a shared global bundle it doesn't own by supplying its id.
                 if !memory.id.is_empty() {
+                    if let Some(deleted) = deleted_since(&id_store, &memory.id).map_err(|e| format!("bundle.upsert: {e}"))? {
+                        return Err(deleted);
+                    }
                     if let Some(existing) = id_store.bundle_get(&memory.id)
                         .map_err(|e| format!("bundle.upsert: {e}"))?
                     {

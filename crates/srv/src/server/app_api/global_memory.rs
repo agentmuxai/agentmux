@@ -564,6 +564,12 @@ pub(crate) fn bundle_version_diff(
     diff
 }
 
+/// Why a save over `id` is refused, in words for the person: the entry was deleted while they edited it. Only a restore, or a
+/// newer write from another machine, brings a deleted entry back; saved over, it would come back without anyone asking for it.
+pub(crate) fn deleted_since(store: &Store, id: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    Ok(store.bundle_is_deleted(id)?.then(|| "This entry was deleted, so your change was not saved. Restore it in Memory, or save your text as a new entry.".to_string()))
+}
+
 /// Why `id` can't have `name` back, in words for the person: names are unique, and another entry has it by now.
 pub(crate) fn name_taken(store: &Store, id: &str, name: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
     let holder = store.bundle_get_by_name(name)?.filter(|b| b.id != id);

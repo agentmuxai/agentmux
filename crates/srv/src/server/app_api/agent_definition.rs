@@ -332,7 +332,7 @@ fn bundles(state: &AppState, req: &BundlesRequest) -> Result<Value, Refusal> {
         return Ok(json!({ "agent_id": target.agent_id, "bundle_ids": state.mstore.agent_bundle_ids(&target.agent_id).map_err(internal)? }));
     };
     for id in ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty()) {
-        match state.id_store.bundle_get(id).map_err(internal)? {
+        match state.id_store.bundle_get_undeleted(id).map_err(internal)? {
             Some(b) if !b.is_blank && !b.is_system => {}
             Some(_) => return Err(bad(format!("bundle {id} is the blank or a system entry, which an agent doesn't pick"))),
             None => return Err(refuse(StatusCode::NOT_FOUND, format!("no bundle {id}; Identity presets lists the bundles"))),

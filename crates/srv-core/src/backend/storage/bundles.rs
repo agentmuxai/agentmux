@@ -283,6 +283,14 @@ pub const REMOVE_SOURCE: &str = "remove";
 /// ones, where an entry that only left Global Memory stays on as an ordinary bundle.
 const DELETE_DETAIL: &str = r#"{"deleted":true}"#;
 
+/// SQL: whether the row `b` of `db_bundles` is a deleted entry: not Global Memory, and its newest version is a delete.
+/// `?1` is [`REMOVE_SOURCE`] and `?2` [`DELETE_DETAIL`]. The one definition of "deleted" for every reader.
+const IS_DELETED: &str = "(b.is_global = 0 AND EXISTS (
+    SELECT 1 FROM db_bundle_versions v
+    WHERE v.source = ?1 AND v.source_detail = ?2
+      AND v.rowid = (SELECT n.rowid FROM db_bundle_versions n WHERE n.bundle_id = b.id
+                     ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)))";
+
 /// Extracts a `{"manifest_version": N}` field from a version row's
 /// `source_detail` JSON, defaulting to `0` when absent or unparseable — so a
 /// pre-existing row seeded before this field existed is always treated as
@@ -380,18 +388,14 @@ pub fn global_bundle_sections(bundles: &[Bundle]) -> Vec<GlobalMemorySection> {
 impl Store {
     pub fn bundle_list(&self) -> Result<Vec<Bundle>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, name, description, is_blank, is_global, provider, model, instructions,
                     context_files, mcp_servers, skills, sort_order, created_at, updated_at,
                     instructions_by_provider, is_system
              FROM db_bundles b
-             WHERE b.is_global = 1 OR NOT EXISTS (
-                SELECT 1 FROM db_bundle_versions v
-                WHERE v.source = ?1 AND v.source_detail = ?2
-                  AND v.rowid = (SELECT n.rowid FROM db_bundle_versions n WHERE n.bundle_id = b.id
-                                 ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1))
+             WHERE NOT {IS_DELETED}
              ORDER BY is_blank ASC, is_global DESC, updated_at DESC",
-        )?;
+        ))?;
         let iter = stmt.query_map(params![REMOVE_SOURCE, DELETE_DETAIL], map_memory_row)?;
         let mut out = Vec::new();
         for r in iter {
@@ -454,6 +458,26 @@ impl Store {
         Ok(self.bundle_version_latest(id)?.is_some_and(|v| v.source == REMOVE_SOURCE))
     }
 
+    /// Whether `id` is an entry that was deleted and not restored since. Its row is kept so it can be restored and so
+    /// other machines learn of the delete; for everything else it is gone.
+    pub fn bundle_is_deleted(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM db_bundles b WHERE b.id = ?3 AND {IS_DELETED})"),
+            params![REMOVE_SOURCE, DELETE_DETAIL, id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// [`Self::bundle_get`] for whoever would use the entry: a deleted one is not there.
+    pub fn bundle_get_undeleted(&self, id: &str) -> Result<Option<Bundle>, StoreError> {
+        if self.bundle_is_deleted(id)? {
+            return Ok(None);
+        }
+        self.bundle_get(id)
+    }
+
+    /// The row `id`, also one that was deleted ([`Self::bundle_get_undeleted`] leaves those out).
     pub fn bundle_get(&self, id: &str) -> Result<Option<Bundle>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

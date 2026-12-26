@@ -75,6 +75,9 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
     if memory.id.is_empty() {
         memory.id = uuid::Uuid::new_v4().to_string();
     }
+    if let Some(deleted) = crate::server::app_api::deleted_since(&state.id_store, &memory.id).map_err(|e| format!("upsertmemory: {e}"))? {
+        return Err(deleted);
+    }
     let now = agentmux_common::time::now_ms();
     if memory.created_at == 0 {
         memory.created_at = now;
@@ -1205,6 +1208,37 @@ mod global_memory_ui_tests {
         let row = list_memories(&state).unwrap().into_iter().find(|b| b.id == id).expect("back on the list");
         assert!(row.is_global);
         assert_eq!((row.name.as_str(), row.instructions.as_str()), ("Alpha", "the rules"));
+    }
+
+    // Both saves that take an id: a window that still shows the entry must not bring it back by saving over it.
+    #[tokio::test]
+    async fn saving_over_a_deleted_entry_is_refused_and_a_restore_makes_it_editable_again() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        crate::server::app_api::bundle::register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
+        let kept = state.id_store.bundle_get(&id).unwrap().unwrap();
+        let versions = state.id_store.bundle_version_list(&id).unwrap().len();
+
+        let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
+        let mut based = edit.clone();
+        based["base_sha256"] = json!(hash("Alpha", "the rules"));
+        for (command, body) in [(COMMAND_UPSERT_MEMORY, edit.clone()), (COMMAND_UPSERT_MEMORY, based), (crate::backend::rpc_types::COMMAND_BUNDLE_UPSERT, edit.clone())] {
+            let refused = call(&engine, &mut rx, command, body).await.error;
+            assert!(refused.starts_with("This entry was deleted, so your change was not saved."), "{command}: {refused}");
+        }
+        let row = state.id_store.bundle_get(&id).unwrap().unwrap();
+        assert_eq!((row.name, row.instructions, row.updated_at), (kept.name, kept.instructions, kept.updated_at));
+        assert_eq!(state.id_store.bundle_version_list(&id).unwrap().len(), versions);
+
+        let entry = global_memory_removed(&state).unwrap().entries.remove(0);
+        let cmd = CommandGlobalMemoryRevertData { id: id.clone(), target_version_id: entry.version_id };
+        global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").expect("restored");
+        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_MEMORY, edit).await;
+        assert_eq!(state.id_store.bundle_get(&id).unwrap().unwrap().instructions, "edited meanwhile");
     }
 
     // The deleted entry's name is free, so another may have it by the time the person restores.
