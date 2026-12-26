@@ -88,6 +88,17 @@ impl DomainState {
             .find(|d| d.sessions.iter().any(|s| s.tool == tool && s.session_id == session_id))
     }
 
+    /// The folders of private domains. Privacy covers everything inside each.
+    pub fn private_folders(&self) -> Vec<String> {
+        self.domains
+            .iter()
+            .filter(|d| d.private)
+            .flat_map(|d| &d.sessions)
+            .filter_map(|s| s.cwd.as_deref().map(normalise))
+            .filter(|f| !f.is_empty())
+            .collect()
+    }
+
     /// Recompute a domain's evidence from its sessions: count, folders, dates and confidence.
     pub fn settle(&mut self) {
         for domain in &mut self.domains {
