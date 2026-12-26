@@ -125,7 +125,7 @@ export async function applyTabPreset(tabId: string, preset: PresetNode): Promise
         // depend on the layout, only the tree inserts below do, and those
         // are synchronous. Serially, the default preset's three round trips
         // were most of a new window tab's build time
-        // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md §3.3).
+        // (ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30 §3.3).
         const leaves = presetLeaves(preset);
         const created = await Promise.allSettled(
             leaves.map(async (leaf) => {

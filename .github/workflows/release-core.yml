@@ -421,7 +421,7 @@ jobs:
 
   # Reuses build-linux.yml's own job instead of inlining a second copy of the
   # CEF-provisioning steps (previously ~100 lines duplicated verbatim — see
-  # docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md §2.2). release-tag
+  # ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18 §2.2). release-tag
   # is left blank: the release doesn't exist yet at this point in the pipeline
   # (publish creates it after all three platforms finish) — the reused
   # workflow's own `actions/upload-artifact` step (name: linux-appimage) is
@@ -462,7 +462,7 @@ jobs:
 
   # Reuses build-macos.yml's own job instead of inlining a second copy of the
   # CEF-provisioning + signing/notarization steps (previously ~135 lines
-  # duplicated verbatim — see docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md
+  # duplicated verbatim — see ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18
   # §2.2). release-tag is left blank: the release doesn't exist yet at this
   # point (publish creates it after all three platforms finish) — the reused
   # workflow's own `actions/upload-artifact` step (name: macos-dmg) is what

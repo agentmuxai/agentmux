@@ -130,11 +130,11 @@ Nothing is deleted. Nothing below needed a status change beyond one file (§3.3)
 | `SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md` | the contract every input-path change must obey (≤16ms handler, never read layout after touching style on the keystroke path) |
 | `PLAN_INPUT_RESPONSIVENESS_EXECUTION_2026_05_29.md` | the execution plan; §6/§7 are the profiling gates #3361 exists to finally clear |
 | `SPEC_TERMINAL_FLOW_CONTROL_2026_05_30.md` | the undelivered design — read before implementing §2.4 item 1 |
-| [`docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md`](../analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md) | the egress-fairness diagnosis + fix, intact |
-| [`docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md`](../analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md) | the corrected re-diagnosis — read §2a before §1 |
-| [`docs/analysis/ANALYSIS_AGENT_PANE_TYPING_LATENCY_2026_05_30.md`](../analysis/ANALYSIS_AGENT_PANE_TYPING_LATENCY_2026_05_30.md) | the streaming-markdown O(n²) root cause + the shipped (different-shaped) fix, #1213 |
-| [`docs/analysis/ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.md`](../analysis/ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.md) | Phase 0.2 — keydown dispatch sync-IPC audit (clean baseline, CI guard shipped) |
-| [`docs/analysis/ANALYSIS_BLUR_AUDIT_INPUT_FIRST_2026_05_30.md`](../analysis/ANALYSIS_BLUR_AUDIT_INPUT_FIRST_2026_05_30.md) | Phase 0.3 — `backdrop-filter` audit over typed-into panes (cleared, no fix needed) |
+| `ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md` | the egress-fairness diagnosis + fix, intact |
+| `ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md` | the corrected re-diagnosis — read §2a before §1 |
+| `ANALYSIS_AGENT_PANE_TYPING_LATENCY_2026_05_30.md` | the streaming-markdown O(n²) root cause + the shipped (different-shaped) fix, #1213 |
+| `ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.md` | Phase 0.2 — keydown dispatch sync-IPC audit (clean baseline, CI guard shipped) |
+| `ANALYSIS_BLUR_AUDIT_INPUT_FIRST_2026_05_30.md` | Phase 0.3 — `backdrop-filter` audit over typed-into panes (cleared, no fix needed) |
 | [`docs/specs/SPEC_TERMINAL_PREDICTIVE_LOCAL_ECHO_2026_05_31.md`](SPEC_TERMINAL_PREDICTIVE_LOCAL_ECHO_2026_05_31.md) | the un-shelving design (its own §2 title: "Why this was shelved, and why we are un-shelving it") — shipped as #1223, still live |
 
 ### Superseded — banner + `Superseded-by:` added alongside this file
@@ -148,8 +148,8 @@ Nothing is deleted. Nothing below needed a status change beyond one file (§3.3)
 [`docs/analysis/agent-pane-extreme-smoothness-2026-04-12.md`](../analysis/agent-pane-extreme-smoothness-2026-04-12.md) (the "5 fixes" bundle behind #334 — its node-cap/content-visibility approach to bounding DOM size was superseded in spirit by real virtualization, #782, though the CSS containment/`content-visibility` pieces are still present in `_document.scss`)
 
 ### Not in scope despite similar symptoms
-[`docs/analysis/ANALYSIS_TEAR_OFF_PERF_2026_06_13.md`](../analysis/ANALYSIS_TEAR_OFF_PERF_2026_06_13.md) and
-[`docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md`](../analysis/ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md) matched a
+`ANALYSIS_TEAR_OFF_PERF_2026_06_13.md` and
+`ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md` matched a
 keyword search for "typing" but are about tear-off/redock window mechanics, not
 keystroke latency — a different symptom that happens to share the word.
 

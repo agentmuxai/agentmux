@@ -473,7 +473,7 @@ impl Store {
     /// can't alter an existing table — so on real user databases the
     /// DDL-level cascade silently doesn't exist and dangling links
     /// survive the account row (auth-lifecycle gap §2.4,
-    /// `docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md`).
+    /// `ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14`).
     /// `db_identity_bindings` (named by the report) was retired in Phase
     /// 4c and no longer exists; links are the sole junction on accounts.
     pub fn identity_delete(&self, id: &str) -> Result<IdentityDeleteOutcome, StoreError> {
@@ -777,7 +777,7 @@ mod tests {
     /// existing table, so the DDL-level cascade only exists on fresh
     /// databases. `identity_delete` must therefore cascade EXPLICITLY
     /// rather than lean on the FK (the account-delete auth-lifecycle gap,
-    /// docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md §2.4).
+    /// ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14 §2.4).
     fn strip_links_fk(store: &Store) {
         let conn = store.conn.lock().unwrap();
         conn.execute_batch(

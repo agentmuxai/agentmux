@@ -11,7 +11,7 @@ retry run on time, because pausing them stalled hidden agents indefinitely
 **Related:** [`docs/specs/SPEC_PANE_TAB_SWITCH_CHROME_STABILITY_2026_09_07.md`](SPEC_PANE_TAB_SWITCH_CHROME_STABILITY_2026_09_07.md)
 (shipped the keep-alive machinery this reuses, scoped to `"term"` only, and
 is the source of the "not yet audited for keep-alive safety" warning this
-spec resolves), [`docs/analysis/ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md`](../analysis/ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md)
+spec resolves), `ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md`
 §6 (flagged in-pane agent-tab-switch latency as unmeasured and out of scope),
 [`docs/specs/SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md`](SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md) (a different,
 unrelated tab surface — the top-level window tab bar — despite the similar
