@@ -680,6 +680,9 @@ pub const COMMAND_SUPERVISOR_SAVE_INITIATIVE: &str = "supervisor.save-initiative
 // Pairing a device with the viewer listener (backend::viewer, agentmux-mobile's
 // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
 pub const COMMAND_VIEWER_PAIR_START: &str = "viewer.pair-start";
+// What each of my other computers may do here (server/app_api/lan_computers.rs).
+pub const COMMAND_LAN_COMPUTERS_LIST: &str = "lan.computers.list";
+pub const COMMAND_LAN_COMPUTERS_SET: &str = "lan.computers.set";
 pub const COMMAND_VIEWER_DEVICES: &str = "viewer.devices";
 pub const COMMAND_VIEWER_REVOKE: &str = "viewer.revoke";
 pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";

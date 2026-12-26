@@ -22,6 +22,7 @@ mod two_srv_attachment_tests;
 mod two_srv_audit_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_list_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;

@@ -69,3 +69,28 @@ pub(crate) async fn allowed(state: &AppState, install_id: &str) -> ComputerGrant
 pub(crate) async fn refresh(state: &AppState, install_id: &str) {
     let _ = classify::classify(state, install_id).await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing};
+
+    #[test]
+    fn an_account_computer_counts_for_ten_minutes_after_the_directory_listed_it_and_another_persons_never() {
+        let state = crate::server::tests::test_state();
+        // The identity store the lists are kept in.
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        let wan = identity(&state).unwrap();
+        let ticked = |id: &str| wan.lan_grant_set(id, true, false, 1).unwrap();
+        ticked("list-account-computer");
+        assert!(!allowed_now(&state, "list-account-computer").watch, "never listed");
+        classify::seed_listing_age_for_test("list-account-computer", 590);
+        assert!(allowed_now(&state, "list-account-computer").watch);
+        classify::seed_listing_age_for_test("list-account-computer", 610);
+        assert!(!allowed_now(&state, "list-account-computer").watch, "the directory has not said so lately");
+
+        ticked("list-persons-computer");
+        wan.lan_pairing_put(&Pairing { install_id: "list-persons-computer".into(), public_key: String::new(), host_hint: "theirs".into(), person_id: "loc:them".into(), person_name: "Them".into(), nickname: "theirs".into(), relation: Relation::Other, made: Made::Hand, paired_at: 1, last_seen_at: 1, seal: String::new() }).unwrap();
+        assert!(!allowed_now(&state, "list-persons-computer").watch, "whatever a stored list says");
+    }
+}

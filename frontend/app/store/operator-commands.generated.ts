@@ -362,6 +362,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "kanban.act",
     "kanban.task",
     "kanban.tokens",
+    "lan.computers.list",
+    "lan.computers.set",
     "lan:firewall:setup",
     "layout.applyIntent",
     "layout.open",

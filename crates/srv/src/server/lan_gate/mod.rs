@@ -41,7 +41,7 @@ pub(crate) mod test_support {
     use crate::backend::storage::wan_identity::WanIdentityStore;
     use crate::server::AppState;
 
-    const SEED: [u8; 32] = [77; 32];
+    pub(crate) const SEED: [u8; 32] = [77; 32];
 
     /// The peer's install id; the machine is given an identity store and the peer is paired as one of its own.
     pub(crate) fn peer_id(state: &AppState) -> String {
