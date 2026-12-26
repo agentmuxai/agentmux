@@ -58,7 +58,7 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
                     }
                 >
                     {(msg) => (
-                        <span classList={{ "files-status-error": msg().tone === "error" }}>
+                        <span class="files-status-message" classList={{ "files-status-error": msg().tone === "error" }}>
                             {msg().text}
                             <Show when={msg().undo}>
                                 <Button tone="quiet" class="files-status-undo" onClick={() => model.undo()}>

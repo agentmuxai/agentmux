@@ -605,6 +605,8 @@ describe("the Files pane: what a copy or a cut says", () => {
         expect(v.model.status()?.text).toBe(`Copied ${entries[0].name}: paste to copy it`);
         v.model.copyToClipboard("cut", entries.slice(0, 1));
         expect(v.model.status()?.text).toBe(`Cut ${entries[0].name}: paste to move it`);
+        // The class files.scss wraps in a narrow pane (files-status.layout.test.ts).
+        await waitFor(() => expect(v.container.querySelector(".files-status-message")?.textContent).toBe(v.model.status()?.text));
     });
 });
 
