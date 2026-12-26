@@ -126,6 +126,16 @@ fn an_initiative_past_its_end_is_not_looked_at() {
 }
 
 #[test]
+fn an_early_look_asked_for_and_not_answered_is_not_asked_at_every_turn_end() {
+    let due = LookClock { last_look_ms: HOUR, again_ms: 2 * HOUR, ..LookClock::default() };
+    assert!(due.busy_due(2 * HOUR, HOUR, 180));
+    let asked = LookClock { asked_ms: 2 * HOUR, ..due.clone() };
+    assert!(!asked.busy_due(2 * HOUR, HOUR, 180), "a verdict that left the aims out");
+    let paused = LookClock { last_look_ms: 2 * HOUR, ..due };
+    assert!(!paused.busy_due(2 * HOUR, HOUR, 180), "a look that could not be taken");
+}
+
+#[test]
 fn the_wait_doubles_to_four_hours_and_a_restart_takes_no_look_at_once() {
     assert_eq!([0, 1, 2, 3].map(|b| idle_wait_ms(60, b)), [HOUR, 2 * HOUR, 4 * HOUR, 4 * HOUR]);
     assert_eq!(idle_wait_ms(600, 3), 10 * HOUR, "a quiet time longer than the cap is kept");

@@ -76,6 +76,13 @@ pub(super) enum Call {
     Verdict { silent: bool },
 }
 
+/// A fingerprint of the initiatives as they are now.
+fn revision(all: &[Initiative]) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&serde_json::to_string(all).unwrap_or_default(), &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
 impl Supervisor {
     /// Look every 30 seconds for idle agents that are due, and keep each pane's summary up to date.
     pub(super) fn spawn_initiative_sweep(self: &Arc<Self>) {
@@ -468,7 +475,7 @@ impl Supervisor {
             // A turn the person stopped, or one that a limit, a lost sign-in or an error cut off, shows nothing about what
             // reminders lead to: it is looked at again when the gap between reminders has passed.
             let cut_off = stopped || failed || agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms).is_some();
-            let work = (!cut_off).then(|| self.read_activity(&block).map_or(0, |a| super::journal::work_calls(&a.text)));
+            let work = (!cut_off).then(|| self.work_since_reminder(&block));
             for one in all.iter().filter(|i| answers(i)) {
                 let mut reminders_stopped = false;
                 initiative::update(&self.mstore, &one.id, |stored| match work {
@@ -484,6 +491,18 @@ impl Supervisor {
             }
         }
         self.show_aims(block_id, &agent_id);
+    }
+
+    /// The work of the turn a reminder started: the tool calls made after it.
+    fn work_since_reminder(&self, block: &Block) -> i64 {
+        let format = obj::meta_get_string(&block.meta, "agentOutputFormat", "");
+        // Another harness's digest has a `[user]` entry for the reminder, where the count already starts.
+        let entries = if crate::ambient::digest_neutral::neutral_format(&format) {
+            self.read_activity(block).map(|a| a.text).unwrap_or_default()
+        } else {
+            crate::ambient::digest::read_entries_since_note(&self.filestore, &self.mstore, &block.oid, initiative::REMINDER_ASKS).join("\n")
+        };
+        super::journal::work_calls(&entries)
     }
 
     /// Two reminders led to no work: the agent's lead is told once, when it has one open here. The chip says it either way.
@@ -540,6 +559,8 @@ impl Supervisor {
             let mut summary = json!({
                 "active": kept.iter().filter(|i| i.live(now_ms)).count(),
                 "slipped": kept.iter().any(|i| i.live(now_ms) && i.slipped_unanswered()),
+                // An open panel reads the list again when the summary moves: a finding or new words must move it.
+                "rev": revision(&all),
             });
             if !clock.paused.is_empty() {
                 summary["paused"] = json!(clock.paused);

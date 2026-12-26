@@ -192,13 +192,16 @@ impl Initiative {
         let why = why.trim_end_matches(['.', ' ']);
         let slipped = if why.is_empty() { "it seems to have slipped" } else { why };
         let text = format!(
-            "An initiative {}: \"{}\". The last look found: {slipped}. If that is still the course, pick it up. If something else comes first, carry on and say so.",
+            "An initiative {}: \"{}\". The last look found: {slipped}. {REMINDER_ASKS} If something else comes first, carry on and say so.",
             self.set_by_words(),
             plain(&self.name)
         );
         format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&text))
     }
 }
+
+/// The sentence every reminder holds, by which its own line is found in the agent's record.
+pub const REMINDER_ASKS: &str = "If that is still the course, pick it up.";
 
 /// One initiative as the app and the Supervisor tool show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -345,8 +348,10 @@ impl LookClock {
     /// Whether an agent that keeps taking turns is due a look at this turn's end: none for `busy_minutes` (0 turns these
     /// off). `since_ms` is when this AgentMux started, or when the first initiative was set if that is later.
     pub fn busy_due(&self, now_ms: u64, since_ms: u64, busy_minutes: u64) -> bool {
-        let from = self.last_look_ms.max(self.asked_ms).max(since_ms);
-        let again = self.again_ms > since_ms && now_ms >= self.again_ms;
+        let asked = self.last_look_ms.max(self.asked_ms);
+        let from = asked.max(since_ms);
+        // The early one after a finding that went unsaid: once, whether or not its call answers.
+        let again = self.again_ms > since_ms.max(asked) && now_ms >= self.again_ms;
         busy_minutes > 0 && (again || now_ms.saturating_sub(from) >= busy_minutes.saturating_mul(MINUTE_MS))
     }
 }

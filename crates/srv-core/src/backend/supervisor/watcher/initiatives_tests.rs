@@ -55,6 +55,13 @@ fn block(store: &Store, pane: &str) -> Block {
     store.get::<Block>(pane).unwrap().unwrap()
 }
 
+/// The pane's summary without its revision, which only says that something moved.
+fn chip(store: &Store, pane: &str) -> serde_json::Value {
+    let mut summary = block(store, pane).meta[META_INITIATIVES].clone();
+    summary.as_object_mut().expect("a summary").remove("rev");
+    summary
+}
+
 fn set_meta(store: &Store, pane: &str, key: &str, value: serde_json::Value) {
     let mut b = block(store, pane);
     b.meta.insert(key.to_string(), value);
@@ -269,6 +276,27 @@ async fn an_overdue_look_at_a_turn_that_asked_the_person_sends_no_reminder() {
     }
 }
 
+#[tokio::test]
+async fn work_done_before_a_reminder_does_not_count_for_its_turn() {
+    for (agent, after, unproductive) in [("agent-idles-after", 0, 1), ("agent-works-after", 3, 0)] {
+        let (store, sup, pane) = idle(agent);
+        aim(&store, agent, "Nightly build");
+        let say = |line: &serde_json::Value| {
+            sup.filestore.append_data(&pane, "output", format!("{line}\n").as_bytes()).unwrap();
+        };
+        let tool = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Bash", "input": {} }] } });
+        (0..3).for_each(|_| say(&tool));
+        let asked = initiative::list(&store, agent);
+        sup.take_findings(&pane, agent, &asked, &slipped(), 10 * HOUR, Call::Alone).await;
+        let note = sup.sent_reminders.lock().unwrap()[0].1.clone();
+        // As srv stores what it delivers: the content is one string.
+        say(&json!({ "type": "user", "message": { "role": "user", "content": note } }));
+        (0..after).for_each(|_| say(&tool));
+        sup.aims_turn_ended(&pane);
+        assert_eq!(initiative::list(&store, agent)[0].unproductive, unproductive, "{agent}");
+    }
+}
+
 #[test]
 fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
     let (store, mut sup, pane) = idle("agent-arrives");
@@ -436,7 +464,7 @@ async fn a_slipped_aim_is_reminded_once_until_the_agent_has_run() {
     sup.take_findings(&pane, "agent-remind", &asked, &slipped(), 20 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 1, "no turn in between");
     assert!(sup.sent_reminders.lock().unwrap()[0].1.contains("An initiative set by your lead, builder: \"Nightly build\". The last look found: nothing has looked at the build."));
-    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": true }));
+    assert_eq!(chip(&store, &pane), json!({ "active": 1, "slipped": true }));
     let log: Vec<String> = store.supervisor_log_list(Some("agent-remind"), 0, 10).unwrap().into_iter().map(|r| r.outcome).collect();
     assert_eq!(log, ["aims", "reminded", "aims"]);
 
@@ -476,7 +504,7 @@ async fn inside_the_gap_a_slip_is_only_noted_and_two_reminders_without_work_stop
     sup.aims_turn_ended(&pane);
     let after = initiative::list(&store, "agent-gap").remove(0);
     assert_eq!((after.unproductive, after.reminders_paused()), (2, true));
-    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false, "stopped": true }));
+    assert_eq!(chip(&store, &pane), json!({ "active": 1, "slipped": false, "stopped": true }));
     sup.take_findings(&pane, "agent-gap", &asked, &slipped(), second + 10 * HOUR, Call::Alone).await;
     assert_eq!(reminders(&sup), 2);
 }
@@ -610,7 +638,7 @@ fn the_chip_is_told_when_reminders_of_one_have_stopped() {
     }
     initiative::keep(&store, &one);
     sup.show_aims(&pane, "agent-unmoved");
-    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false, "stopped": true }));
+    assert_eq!(chip(&store, &pane), json!({ "active": 1, "slipped": false, "stopped": true }));
 }
 
 #[tokio::test]
@@ -630,7 +658,7 @@ fn the_summary_goes_when_the_last_initiative_ends() {
     let (store, sup, pane) = idle("agent-ends");
     let id = aim(&store, "agent-ends", "a");
     sup.show_aims(&pane, "agent-ends");
-    assert_eq!(block(&store, &pane).meta[META_INITIATIVES], json!({ "active": 1, "slipped": false }));
+    assert_eq!(chip(&store, &pane), json!({ "active": 1, "slipped": false }));
     let end = Change { state: Some(InitiativeState::Ended), ..Change::default() };
     initiative::change(&store, "agent-ends", &id, &SetBy { rank: Rank::Person, by: String::new(), at_ms: 2 }, end).unwrap();
     sup.show_aims(&pane, "agent-ends");
