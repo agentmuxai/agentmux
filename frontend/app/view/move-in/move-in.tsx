@@ -370,7 +370,7 @@ function InventoryPanel(props: {
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
             <ImportUndo report={props.report} ready={props.ready} />
-            <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
+            <DomainsPanel domains={props.domains} onEdited={() => { props.team.reset(); props.dreaming.reread(); }} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
                 <ReadyPanel
@@ -635,7 +635,11 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         failures = 0;
         setState(null);
     };
-    return { state, setState, busy, refresh, ensure, start, act, reset };
+    /** A domain edit changes what may be run: build the jobs again, so no row offers what would be refused. */
+    const reread = () => {
+        if (state()) void ensure();
+    };
+    return { state, setState, busy, refresh, ensure, reread, start, act, reset };
 }
 
 /** Load the stores this computer has; every store found is checked to start, a missing one is listed unchecked. */
