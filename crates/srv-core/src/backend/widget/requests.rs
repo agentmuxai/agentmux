@@ -34,6 +34,10 @@ pub struct WidgetInstallRequest {
     pub hash: String,
     pub name: String,
     pub version: String,
+    /// The approved version installed now, when this asks to put another in its place: the request is an update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub installed_version: Option<String>,
     pub description: Option<String>,
     pub author: Option<String>,
     pub kind: WidgetKind,
@@ -59,6 +63,7 @@ impl WidgetInstallRequest {
             hash: pkg.hash.clone(),
             name: pkg.name.clone(),
             version: pkg.version.clone(),
+            installed_version: None,
             description: pkg.description.clone(),
             author: pkg.author.clone(),
             kind: pkg.kind.clone(),
@@ -69,6 +74,12 @@ impl WidgetInstallRequest {
             block_id: block_id.to_string(),
             requested_ms: agentmux_common::time::now_ms_u64(),
         }
+    }
+
+    /// Says which approved version this one would replace (`WidgetPackages::approved_version`).
+    pub fn updating(mut self, installed: Option<String>) -> Self {
+        self.installed_version = installed;
+        self
     }
 
     /// A request no agent made, for the window to ask.
@@ -183,6 +194,7 @@ mod tests {
             hash: hash.into(),
             name: id.into(),
             version: "1.0.0".into(),
+            installed_version: None,
             description: None,
             author: None,
             kind: WidgetKind::Sandboxed,

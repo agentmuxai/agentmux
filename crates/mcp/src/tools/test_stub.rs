@@ -107,6 +107,13 @@ impl Fixture {
         Self { _guard: guard, url: srv.url.clone(), client: reqwest::Client::new(), loops: LoopRegistry::default(), counter: Default::default() }
     }
 
+    /// [`Self::new`] with a client that gives up after `limit`, as the real one does after 10 s.
+    pub(super) fn impatient(srv: &StubSrv, limit: std::time::Duration) -> Self {
+        let mut fixture = Self::new(srv);
+        fixture.client = reqwest::Client::builder().timeout(limit).build().unwrap();
+        fixture
+    }
+
     pub(super) fn cx(&self) -> ToolCtx<'_> {
         ToolCtx { local_url: &self.url, auth_key: "key", block_id: "blk", client: &self.client, loops: &self.loops, loop_counter: &self.counter }
     }

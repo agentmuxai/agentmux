@@ -227,6 +227,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
@@ -306,6 +307,7 @@ impl Store {
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_schema::apply(&conn)?;
+        conn.execute_batch(super::work_done::SCHEMA)?;
         super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;

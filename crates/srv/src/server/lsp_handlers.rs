@@ -9,7 +9,7 @@ use crate::backend::rpc_types::{LspSendReq, LspStartReq, LspStartResult, LspStop
 
 use super::AppState;
 
-pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
+pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
     // ── LSP RPCs ───────────────────────────────────────────────────
     // Three handlers backing the editor pane's LSP integration:
     //   * lspstart — spawn (or attach to) the server for a file
@@ -20,22 +20,30 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // Spec: docs/specs/SPEC_EDITOR_LSP_AND_THEMES_2026-05-26.md
 
     let lsp_supervisor_start = state.lsp_supervisor.clone();
+    let event_bus_start = state.event_bus.clone();
+    let start_conn = conn_id.to_string();
     engine.register_typed(
         "lspstart",
         move |cmd: LspStartReq, _ctx| {
             let supervisor = lsp_supervisor_start.clone();
+            let event_bus = event_bus_start.clone();
+            let conn = start_conn.clone();
             async move {
                 let expanded = expand_home_dir_safe(&cmd.file_path);
                 let workspace_root =
                     crate::backend::lsp::workspace::detect_workspace_root(expanded.as_path());
                 let result = supervisor
-                    .start(crate::backend::lsp::StartArgs {
-                        language: cmd.language,
-                        workspace_root,
-                        file_path: expanded,
-                    })
+                    .start_for(
+                        &conn,
+                        crate::backend::lsp::StartArgs {
+                            language: cmd.language,
+                            workspace_root,
+                            file_path: expanded,
+                        },
+                    )
                     .await
                     .map_err(|e| e.to_wire_string())?;
+                supervisor.release_if_connection_gone(&conn, &event_bus).await;
                 Ok(LspStartResult {
                     server_id: result.server_id,
                     workspace_root: result.workspace_root,
@@ -45,15 +53,17 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 
     let lsp_supervisor_send = state.lsp_supervisor.clone();
+    let send_conn = conn_id.to_string();
     engine.register_typed(
         "lspsend",
         move |cmd: LspSendReq, _ctx| {
             let supervisor = lsp_supervisor_send.clone();
+            let conn = send_conn.clone();
             async move {
                 let message_json = serde_json::to_string(&cmd.message)
                     .map_err(|e| format!("lspsend serialize: {e}"))?;
                 supervisor
-                    .send(&cmd.server_id, &message_json)
+                    .send_for(&conn, &cmd.server_id, &message_json)
                     .await
                     .map_err(|e| e.to_wire_string())?;
                 Ok(())
@@ -62,13 +72,15 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 
     let lsp_supervisor_stop = state.lsp_supervisor.clone();
+    let stop_conn = conn_id.to_string();
     engine.register_typed(
         "lspstop",
         move |cmd: LspStopReq, _ctx| {
             let supervisor = lsp_supervisor_stop.clone();
+            let conn = stop_conn.clone();
             async move {
                 supervisor
-                    .stop(&cmd.server_id)
+                    .stop_for(&conn, &cmd.server_id)
                     .await
                     .map_err(|e| e.to_wire_string())?;
                 Ok(())
@@ -92,7 +104,7 @@ mod tests {
     async fn register_typed_records_the_three_lsp_commands() {
         let state = crate::server::tests::test_state();
         let (engine, _rx) = WshRpcEngine::new();
-        register_lsp_handlers(&engine, &state);
+        register_lsp_handlers(&engine, &state, "test-conn");
         let schema = engine.schema_json();
         let rows = schema.as_array().unwrap();
         let find = |cmd: &str| {
@@ -146,7 +158,7 @@ mod tests {
     async fn a_malformed_request_is_rejected_rather_than_run() {
         let state = crate::server::tests::test_state();
         let (engine, mut rx) = WshRpcEngine::new();
-        register_lsp_handlers(&engine, &state);
+        register_lsp_handlers(&engine, &state, "test-conn");
 
         engine.handle_message(RpcMessage {
             command: "lspstop".to_string(),

@@ -28,7 +28,9 @@ vi.mock("@/store/config-signals", () => ({ settingsAtom: () => ({ "agents:always
 vi.mock("@/store/global", () => ({
     atoms: { client: () => null, muxWindow: () => ({ oid: "win-1" }) },
     openWindowEntriesAtom: () => [{ label: "main", windowId: "win-1" }],
+    openFloatingPaneEntriesAtom: () => [],
     getApi: () => ({
+        getAboutModalDetails: () => ({}),
         closeWindow: async () => {
             if (h.closeFails) throw new Error("the window would not close");
             h.closed += 1;

@@ -11,6 +11,7 @@ import { useOnResize } from "@/app/hook/useDimensions";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
+import { OwnDetailsPin } from "./vault-details-card";
 import { VaultList } from "./vault-list";
 import { VaultBodyActions } from "./vault-body-actions";
 import { VaultPicker } from "./vault-picker";
@@ -217,10 +218,11 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
                     <div class="vault-scroll">
+                    {/* First: an agent's request waits for the person, the intro doesn't. */}
+                    <VaultRequestsList onFill={fill} focused={focused} />
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />
                     </Show>
-                    <VaultRequestsList onFill={fill} focused={focused} />
                     <VaultPicker
                         value={vault()}
                         onChange={(id) => model.setMeta({ "vault:vault": id || null })}
@@ -234,7 +236,9 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     <Show when={model.codes()}>
                         <VaultCodeAdd onDone={() => model.openCodes(false)} />
                     </Show>
-                    <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
+                    <OwnDetailsPin>
+                        <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
+                    </OwnDetailsPin>
                     <Show when={form()}>{(target) => <VaultEntryForm target={target()} onClose={() => setForm(null)} />}</Show>
                     <Show when={model.transfer() === "export"}>
                         <VaultExportDialog onClose={() => model.openTransfer(null)} />

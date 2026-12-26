@@ -127,6 +127,8 @@ pub(super) fn watch(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &st
 }
 
 fn end_exec_for_queue(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str, epoch: u64) {
+    // Before the lock: what it runs asks this controller for its status.
+    crate::backend::reactive::held_notes::before_take(block_id);
     let kill_tx = {
         let mut g = inner.lock().unwrap();
         if !g.pass.over || g.pass.epoch != epoch || g.pending_messages.is_empty() {
@@ -147,7 +149,7 @@ fn end_exec(g: &mut SubprocessControllerInner, block_id: &str, key: &str, note: 
     g.pass.yield_requested = true;
     crate::backend::reactive::held_notes::hold(block_id, key, note);
     if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
-        let (full, attached) = crate::backend::reactive::held_notes::attach(block_id, &first.message);
+        let (full, attached) = crate::backend::reactive::held_notes::attach_under_lock(block_id, &first.message);
         first.message = full;
         attached.delivered();
     }
@@ -199,6 +201,7 @@ fn urgent_wait_left(inner: &Arc<Mutex<SubprocessControllerInner>>, health: &Turn
 }
 
 fn end_exec_for_urgent(inner: &Arc<Mutex<SubprocessControllerInner>>, block_id: &str) {
+    crate::backend::reactive::held_notes::before_take(block_id);
     let kill_tx = {
         let mut g = inner.lock().unwrap();
         if g.pass.over || !g.pending_messages.iter().any(is_urgent) {

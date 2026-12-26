@@ -166,7 +166,7 @@ export function dismissAnchoredPopovers(): void {
     for (const dismiss of [...openDismissers]) dismiss();
 }
 
-/** Dismiss on a press outside the panel (its anchor and what `keepOpenOn` names count as inside) or on Esc. */
+/** Dismiss on a press outside the panel (its anchor and what `keepOpenOn` names count as inside), or on Esc outside them. */
 function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement | undefined): void {
     if (!props.onDismiss) return;
     const dismiss = () => props.onDismiss?.("outside");
@@ -188,6 +188,17 @@ function listenForDismiss(props: AnchoredPopoverProps, shell: () => HTMLElement 
         // Or to a question open inside it (ConfirmPanel): the innermost open thing, whose Escape cancels it alone.
         const asking = e.target instanceof Element ? e.target.closest("[data-takes-escape]") : null;
         if (asking && shell()?.contains(asking)) return;
+        // Or to a menu mounted apart that `keepOpenOn` names and that handles Escape itself (ui/Menu marks its body
+        // data-handles-escape): it closes itself and this panel stays. A target inside this panel's own body
+        // (FlyoutMenu's .menu body, for one) is this panel's to close, not another menu's.
+        if (
+            e.target instanceof Element &&
+            !shell()?.contains(e.target) &&
+            props.keepOpenOn?.(e.target) &&
+            e.target.closest("[data-handles-escape]")
+        ) {
+            return;
+        }
         e.stopPropagation();
         props.onDismiss?.("escape");
     };
@@ -211,6 +222,21 @@ function usePaneScope(props: AnchoredPopoverProps, shell: () => HTMLElement | un
         if (el) stop = carryPaneScope(el, untrack(() => props.scope) ?? untrack(() => props.anchor));
     });
     return () => stop?.();
+}
+
+/**
+ * What autoUpdate does not see, watched so the panel is placed again: a resize of its container, and content arriving in
+ * a capped body, which does not grow with it. Returns the function that stops watching.
+ */
+function watchRoom(container: HTMLElement | undefined, body: HTMLElement | undefined, capped: boolean, update: () => Promise<void>): () => void {
+    const resized = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
+    if (container) resized?.observe(container);
+    const content = capped && body && typeof MutationObserver !== "undefined" ? new MutationObserver(() => void update()) : undefined;
+    if (body) content?.observe(body, { childList: true, subtree: true, characterData: true });
+    return () => {
+        resized?.disconnect();
+        content?.disconnect();
+    };
 }
 
 export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
@@ -266,18 +292,16 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
                     el,
                 );
                 if (disposed) return;
-                setShellStyle(holdBottomEdge(pos, el.getBoundingClientRect().height, window.innerHeight));
+                setShellStyle(holdBottomEdge(pos, pos.height ?? el.getBoundingClientRect().height, window.innerHeight));
                 setRoom(roomFor(pos.maxHeight, container, untrack(() => props.fitHeight), untrack(() => props.fitWidth), (pos.placement ?? placement).startsWith("top") ? reference.getBoundingClientRect().top : undefined));
                 shown();
             };
             stopAutoUpdate?.();
             const stopFloating = autoUpdate(reference, el, update);
-            // autoUpdate watches the anchor and the panel, not the container: a pane resized under an open panel moves it.
-            const observer = container && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => void update()) : undefined;
-            if (container) observer?.observe(container);
+            const stopRoom = watchRoom(container, body, !!(container || untrack(() => props.fitHeight)), update);
             stopAutoUpdate = () => {
                 stopFloating();
-                observer?.disconnect();
+                stopRoom();
             };
         });
     };

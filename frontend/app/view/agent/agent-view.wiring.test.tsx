@@ -249,6 +249,7 @@ function freshFns() {
         resolvePicker: vi.fn(),
         dismissPicker: vi.fn(),
         flushPendingControllerRefresh: spy("commands.flushPendingControllerRefresh"),
+        awaitingIdleForRefresh: spy("commands.awaitingIdleForRefresh"),
         flushHeldMessages: vi.fn(),
         hasHeldMessages: () => false,
     });
@@ -561,6 +562,7 @@ describe("AgentPresentationView callbacks", () => {
         note("windowFocused", R.windowFocused());
         same("trackTurnJustEnded", R.trackTurnJustEnded, F.turn.trackTurnJustEnded);
         R.flushPendingControllerRefresh();
+        R.awaitingIdleForRefresh();
 
         step("activity summary and next-prompt suggestion");
         note("turnPhase", opts("useAgentActivitySummary").turnPhase());
@@ -637,7 +639,7 @@ describe("AgentPresentationView callbacks", () => {
         const AH = opts("useAuthHealth");
         note("agentDefinitionId", AH.agentDefinitionId());
         same("status", AH.status, F.launch);
-        same("refreshLinkedAccountId", AH.refreshLinkedAccountId, F.account.refreshLinkedAccountId);
+        same("account", AH.account, F.account);
 
         step("the failure row and held messages");
         const FR = opts("useFailureRow");

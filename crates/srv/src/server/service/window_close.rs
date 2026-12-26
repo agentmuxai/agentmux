@@ -22,16 +22,29 @@ use super::reducer_helpers::{dispatch_to_reducer, publish_events};
 //      removed from the workspace.
 // Closing is not deleting: SPEC_WORKSPACES_2026_10_23.md §2, §5.
 pub(crate) async fn handle_close_window(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let store = &state.mstore;
     let window_id: String = match service::get_arg(&call.args, 0) {
         Ok(v) => v,
         Err(e) => return WebReturnType::error(e),
     };
+    // Whether AgentMux stays running after this close, by the host's word; `false` when the caller doesn't say.
+    let stays_running: bool = service::get_optional_arg(&call.args, 1).ok().flatten().unwrap_or(false);
+    // Detached: the host waits only 2 s, and when it hangs up this handler is dropped at whatever it is waiting on.
+    // A close cut there left the window's row behind, to open at the next start.
+    let st = state.clone();
+    crate::sagas::agent_teardown::detached(async move { close_window(&st, window_id, stays_running).await })
+        .await
+        .unwrap_or_else(|| WebReturnType::error("CloseWindow: the close task panicked".to_string()))
+}
+
+/// [`handle_close_window`], once it can't be cut short.
+async fn close_window(state: &AppState, window_id: String, stays_running: bool) -> WebReturnType {
+    let store = &state.mstore;
     // Read before the close: the row is gone by then.
-    let (ws_id, closing) = match closing_window(store, &window_id) {
+    let (ws_id, mut closing) = match closing_window(store, &window_id) {
         Ok(found) => found,
         Err(e) => return WebReturnType::error(format!("CloseWindow: window lookup failed: {}", e)),
     };
+    closing.stays_running = stays_running;
     let close_events = dispatch_to_reducer(
         state,
         agentmux_common::ipc::Command::CloseWindowInternal { window_id: window_id.clone() },
@@ -76,6 +89,8 @@ fn closing_window(
                 name: super::session_windows::saved_name(store, &w),
                 appearance: super::session_windows::saved_appearance(store, &w),
                 placement: super::session_closed::placement_of(store, &w),
+                floating: super::session_windows::is_floating_window(store, &w),
+                stays_running: false,
             },
         )),
         Ok(None) => Ok((None, ClosingWindow::default())),
@@ -145,41 +160,68 @@ struct ClosingWindow {
     name: Option<String>,
     appearance: serde_json::Map<String, serde_json::Value>,
     placement: serde_json::Value,
+    /// A floating pane's window (`session_windows::is_floating_window`).
+    floating: bool,
+    /// AgentMux goes on after this close (the host's word).
+    stays_running: bool,
 }
 
 /// `ws_id` lost its last window (`window_id`, now closed).
 ///
-/// The close that empties `Client.windowids` is the end of the session: it
-/// first saves the session record (restore-on-relaunch,
+/// The close that leaves no main window listed (a floating pane's is not one) saves
+/// the session record (restore-on-relaunch,
 /// SPEC_SESSION_RESTORE_AND_SAVED_LAYOUTS_2026_08_13 Feature 1), naming the
 /// kept contents, so the next launch reopens them and rebuilds them from the
 /// record only if they are gone. Asked after this close's own prune and read
-/// fresh: of two concurrent closes that end a session, one sees it empty. Not
+/// fresh: of two concurrent closes that end a session, one sees none left. Not
 /// asked for workspace sharing, which is true of nearly every close.
 ///
 /// The contents are then kept (`session_closed::keep_workspace`), as a closed
 /// window unless this close ended the session, or deleted when the window was
 /// removed from the workspace (`DiscardWorkspaceOnClose`), which saves no
 /// record of it.
+///
+/// Where the host stays running after its windows, the close that saves the
+/// record ends no agent: the record names the window's agents, they are parked,
+/// and the next window puts them back.
 async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: String, closing: ClosingWindow) {
     let store = &state.mstore;
     let discard = super::session_closed::take_discard(window_id);
+    if closing.floating {
+        unfloat_panes(store, &ws_id);
+    }
     let will_empty_windowids = store
         .get_all::<Client>()
         .ok()
         .and_then(|cs| cs.into_iter().next())
         .map(|c| c.windowids.is_empty())
         .unwrap_or(false);
+    // The session is the main windows'. A floating pane's close saves nothing, and its row, still listed, does not
+    // keep a main window's close from being the last one.
+    let ends_session = !closing.floating && !super::session_windows::lists_a_main_window(store);
+    // Where AgentMux goes on without this window, so do its agents. The close lock is taken before the record that
+    // names them is written, so a restore that reads it waits until they are parked.
+    let returns = ends_session && !discard && closing.stays_running && !super::session_closed::quit_under_way(store);
+    let returning = match returns {
+        true => Some(crate::sagas::close_pane::workspace_close_lock(&ws_id).await),
+        false => None,
+    };
+    let mut to_park = if returns { store_block_ids(store, &ws_id) } else { Vec::new() };
+    to_park.retain(|b| crate::sagas::park_agents::keeps_block(state, b));
     // Best-effort: a failure here must never block the close itself.
-    if will_empty_windowids && !discard {
-        super::session_windows::save_on_last_close(store, &ws_id, closing.name.as_deref(), &closing.appearance);
+    if ends_session && !discard {
+        super::session_windows::save_on_last_close(store, &ws_id, closing.name.as_deref(), &closing.appearance, &to_park);
     }
     if discard {
         tracing::info!(workspace_id = %ws_id, "CloseWindow: removed from the workspace; deleting its contents");
         super::session_closed::forget(store, &ws_id);
         close_workspace(state, ws_id).await;
     } else {
-        super::session_closed::keep_workspace(state, ws_id, closing.placement, will_empty_windowids, None).await;
+        // Unlisted: the close that saves the session, so its window is not also a closed one; and, where AgentMux ends
+        // with its windows, the close that leaves none listed at all, which a floating pane's can be. An unlisted
+        // window's agents stop, unless the session's window is one the next window brings back.
+        let unlisted = ends_session || (will_empty_windowids && !closing.stays_running);
+        super::session_closed::keep_workspace(state, ws_id, closing.placement, unlisted, None, returning).await;
     }
 }
 
@@ -236,9 +278,12 @@ pub(crate) async fn close_workspace(state: &AppState, ws_id: String) {
 /// window shows them.
 pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<Option<String>, String> {
     let store = &state.mstore;
-    let Some(ws_id) = store.get::<Window>(window_id).map_err(|e| e.to_string())?.map(|w| w.workspaceid) else {
+    let Some(window) = store.get::<Window>(window_id).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
+    // Asked before the row goes, which is what says it is a floating one.
+    let floating = super::session_windows::is_floating_window(store, &window);
+    let ws_id = window.workspaceid;
     let events = dispatch_to_reducer(
         state,
         agentmux_common::ipc::Command::CloseWindowInternal { window_id: window_id.to_string() },
@@ -256,7 +301,17 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
     }
     publish_events(state, &events);
     let shown = store.get_all::<Window>().map(|ws| ws.iter().any(|w| w.workspaceid == ws_id)).unwrap_or(true);
+    if floating && !shown {
+        unfloat_panes(store, &ws_id);
+    }
     Ok((!shown).then_some(ws_id))
+}
+
+/// A floating pane's window that closed leaves its pane kept, and no floating pane: its opener's cap is for those open.
+fn unfloat_panes(store: &crate::backend::storage::store::Store, ws_id: &str) {
+    for block in store_block_ids(store, ws_id) {
+        crate::server::pane_openers::window_closed(&block);
+    }
 }
 
 /// Every block in a workspace's tabs (regular and pinned), read from the store.

@@ -115,6 +115,11 @@ forgetTemplate ["c1"]
               <strong>
                 "tester"
               "tries the work before it ships."
+            <li>
+              "A"
+              <strong>
+                "steward"
+              "looks after one computer: its disk space, its updates and its agents."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">

@@ -770,6 +770,32 @@ async fn a_one_time_job_due_while_off_runs_late() {
     assert!(rig.runs("j-once").iter().all(|r| r.state != state::SKIPPED));
 }
 
+/// A one-time job whose age limit passed while AgentMux was off does not run late.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_past_its_age_limit_does_not_run_late() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once-old", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    job.max_age_secs = Some(90 * 60);
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.start_at(now_dt).await;
+    // The job's own loop switches it off once the catch-up is settled.
+    for _ in 0..1_000 {
+        if !rig.store.cron_get(&job.id).unwrap().unwrap().enabled {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!rig.store.cron_get(&job.id).unwrap().unwrap().enabled);
+    assert!(rig.seen.lock().unwrap().is_empty(), "nothing sent");
+    let runs = rig.runs("j-once-old");
+    assert!(runs.iter().all(|r| r.state == state::SKIPPED) && !runs.is_empty(), "{runs:?}");
+}
+
 /// At startup no agent is registered yet: the late run of a one-time job waits for its agent, whatever its catch-up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_one_time_job_whose_agent_is_away_is_delivered_when_it_is_back() {
@@ -903,16 +929,16 @@ async fn two_schedulers_count_the_same_downtime_once() {
     let b = RunLedger::new(a.store.clone(), None, Arc::new(Broker::new()));
     let job = a.job("j-down", CATCH_UP_SKIP);
     let first = 1_800_000_000_000;
-    a.ledger.record_missed_while_off(&job, first, 5);
-    b.record_missed_while_off(&job, first, 5);
+    a.ledger.record_missed(&job, first, 5, reason::APP_NOT_RUNNING);
+    b.record_missed(&job, first, 5, reason::APP_NOT_RUNNING);
     let skips = a.runs("j-down");
     assert_eq!(skips.iter().map(|r| r.skip_count).collect::<Vec<_>>(), vec![5]);
 
     // The next downtime folds into that row; the second scheduler still finds
     // its first slot leased and adds nothing.
     let later = first + 10 * HOUR;
-    a.ledger.record_missed_while_off(&job, later, 3);
-    b.record_missed_while_off(&job, later, 3);
+    a.ledger.record_missed(&job, later, 3, reason::APP_NOT_RUNNING);
+    b.record_missed(&job, later, 3, reason::APP_NOT_RUNNING);
     let skips = a.runs("j-down");
     assert_eq!(skips.len(), 1, "consecutive skips show as one row");
     assert_eq!(skips[0].skip_count, 8, "each downtime counted once");

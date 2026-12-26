@@ -676,7 +676,10 @@ jobs:
 
   # The landing live demo bundle, packaged as agentmux-demo-<version>.tar.gz from the
   # same commit as the app. The landing unpacks this asset; it is part of the signed
-  # manifest and the published release like every other package.
+  # manifest and the published release like every other package. Unlike the
+  # others, it never holds the release: `sign-release` and `publish` wait for this
+  # job and do not read its result, so a demo that did not build, a runner that
+  # never came or the time limit means a release without the demo.
   build-demo:
     name: Build — landing demo bundle
     needs: gate
@@ -793,7 +796,6 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
-      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
@@ -1281,7 +1283,6 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
-      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
@@ -1292,7 +1293,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write   # the OIDC token the actions broker checks (landing dispatch)
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
@@ -1481,46 +1481,6 @@ jobs:
           if [ "$publish" = yes ]; then
             gh release edit "$TAG" --draft=false ${latest[@]+"${latest[@]}"} --repo "$GITHUB_REPOSITORY"
           fi
-
-      # Replaces LANDING_DEPLOY_TOKEN, which fingerprinted as an `a5af`
-      # account PAT. The dispatch below is fire-and-forget -- this job stays
-      # green whether or not it lands -- so a dead credential here fails
-      # SILENTLY and the site just goes stale. A per-run token removes the
-      # "expired months ago and nobody noticed" failure mode entirely.
-      # The broker gives this job a token that can only write to agentmux-landing, and only
-      # to this workflow on main for a release tag (entry ci-landing-deploy).
-      - name: Ask the actions broker for a token for the landing repo
-        id: landing_token_grant
-        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
-        with:
-          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
-          entry: ci-landing-deploy
-          mode: grant
-
-      - name: Read the token from the grant
-        id: landing_token
-        shell: bash
-        env:
-          GRANT_FILE: ${{ steps.landing_token_grant.outputs.grant-file }}
-        run: |
-          set -euo pipefail
-          # The broker masked every value it returned; this only moves the token to
-          # an output for the steps below. A grant without one fails the job.
-          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
-          [ -n "$token" ]
-          echo "::add-mask::$token"
-          echo "token=$token" >> "$GITHUB_OUTPUT"
-
-      - name: Trigger landing page deploy
-        env:
-          GH_TOKEN: ${{ steps.landing_token.outputs.token }}
-        run: |
-          gh api \
-            --method POST \
-            -H "Accept: application/vnd.github+json" \
-            /repos/agentmuxai/agentmux-landing/dispatches \
-            -f event_type=release \
-            -F client_payload[version]="${VERSION}"
 
   # After the release is out: the container agent image's shared tags (`latest`, `developer`, `X.Y`) move to this
   # release's images. The image job above pushes only the version tags, so a release that is held, fails or is cancelled
@@ -2108,14 +2068,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$warn" = 1 ]; then echo "::warning title=Microsoft Store::$line"; else echo "$line"; fi
 
-  # The Homebrew tap and the documentation follow the release at once: once it is public, each is asked to run its own workflow
-  # (the tap's bump of the cask, the docs' deploy) with a repository_dispatch, instead of waiting for the tap's schedule or for
-  # someone to deploy the docs (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5).
+  # The website, the Homebrew tap and the documentation follow the release at once: once it is public, each is asked to run its own
+  # workflow (the site's deploy, the tap's bump of the cask, the docs' deploy) with a repository_dispatch, instead of waiting for a
+  # schedule or for someone to deploy by hand (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md items 2 and 5).
   # Each token comes from the actions broker, one per repository, for this file at its main on a version tag, and can only send that
-  # dispatch (the broker's entries ci-tap-dispatch and ci-docs-dispatch). This job holds nothing else, runs nothing the release built,
-  # and a refused or failed dispatch is a warning, never a failed release: the channel check below is what says a channel is behind.
+  # dispatch (the broker's entries ci-landing-deploy, ci-tap-dispatch and ci-docs-dispatch). This job holds nothing else, runs nothing
+  # the release built, and a refused or failed dispatch never stops the release or the other two sends: it is a warning, and the
+  # channel check below is what says a channel is behind. The website is the one of the three that does not catch up on its own, so
+  # when it was not asked this job ends red (the channel check still runs, and release-retry leaves a published release alone).
+  # Keep such a step here, not in `publish`: a red `publish` skips every job that follows a release.
   follow:
-    name: Ask the Homebrew tap and the docs to follow
+    name: Ask the website, the Homebrew tap and the docs to follow
     needs: [gate, publish]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
@@ -2126,6 +2089,31 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # The broker's token for this can only write to the website's repository, and only for this file on main at a release tag.
+      - name: Ask the actions broker for a token for the website
+        id: site_grant
+        continue-on-error: true
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-landing-deploy
+          mode: grant
+
+      - name: Ask the website to deploy
+        id: site_send
+        if: ${{ steps.site_grant.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GRANT_FILE: ${{ steps.site_grant.outputs.grant-file }}
+          TARGET: agentmuxai/agentmux-landing
+        run: |
+          set -euo pipefail
+          token="$(jq -r '.github.token // empty' "$GRANT_FILE")"
+          [ -n "$token" ]
+          echo "::add-mask::$token"
+          GH_TOKEN="$token" gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${TARGET}/dispatches" \
+            -f event_type=release -F client_payload[version]="${VERSION}"
+
       - name: Ask the actions broker for a token for the Homebrew tap
         id: tap_grant
         continue-on-error: true
@@ -2181,6 +2169,7 @@ jobs:
       - name: See that each started its run
         env:
           GH_TOKEN: ${{ github.token }}
+          SITE_SENT: ${{ steps.site_send.outcome }}
           TAP_SENT: ${{ steps.tap_send.outcome }}
           DOCS_SENT: ${{ steps.docs_send.outcome }}
         run: |
@@ -2207,9 +2196,26 @@ jobs:
               echo "- ${label}: asked, no run seen in two minutes" >> "$GITHUB_STEP_SUMMARY"
             fi
           }
-          echo "### The tap and the documentation, for v${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "### The website, the tap and the documentation, for v${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          # The website's run is not looked for: this job's token cannot list it. The channel check reads the site itself.
+          if [ "$SITE_SENT" = success ]; then
+            echo "- Website: asked (the channel check reads what the site serves)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Website: not asked" >> "$GITHUB_STEP_SUMMARY"
+          fi
           check agentmuxai/homebrew-tap bump.yml sent-tap.txt "$TAP_SENT" "Homebrew"
           check agentmuxai/agentmux-docs deploy.yml sent-docs.txt "$DOCS_SENT" "Documentation"
+
+      # Last, so the other two sends and their check have run by then.
+      - name: The website was asked to deploy
+        if: ${{ !cancelled() }}
+        env:
+          SITE_SENT: ${{ steps.site_send.outcome }}
+        run: |
+          if [ "$SITE_SENT" != success ]; then
+            echo "::error::Website: the dispatch was not sent (the broker refused a token, or the request failed): the site stays on the previous release until it is deployed by hand. The release is published: do not rerun this run."
+            exit 1
+          fi
 
   # The last job: every channel a release must reach is read at its public address, and the run is red when one that is on is
   # still behind after 30 minutes (scripts/release-channels.mjs; docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 1).

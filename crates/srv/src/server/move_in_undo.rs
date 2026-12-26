@@ -673,6 +673,7 @@ mod tests {
     use crate::backend::storage::agent_native_memory_versions::content_hash;
     use crate::backend::storage::dreams::{memory_kind, op, trigger, Dream, DreamOp};
     use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl};
+    use crate::server::app_api::dream_target::target_of;
     use crate::server::app_api::{memory_read_impl, memory_write_impl};
 
     const UNDO_AGENT: &str = "agent-undo-1";
@@ -737,6 +738,7 @@ mod tests {
             private: false,
             sessions: Vec::new(),
             missing_sessions: 0,
+            all_left_out: false,
             estimate: dream::Estimate::default(),
             dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
             legacy_dream_id: None,
@@ -866,9 +868,11 @@ mod tests {
         let state = undo_state(tmp.path());
         memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
         ready_pass(&state, "d1", "A", "A2");
-        // The apply wrote its file and stopped before noting it.
+        // The apply wrote its file and stopped before noting it. It writes as the dream, which is what says the text is its own.
         assert!(state.id_store.dream_mark_applying("d1").unwrap());
-        memory_write_impl(&state, UNDO_AGENT, "a.md", "A2", None).unwrap();
+        let dream = state.id_store.dream_get("d1").unwrap().unwrap();
+        let detail = json!({ "dream_id": "d1", "op_id": "d1-op0" }).to_string();
+        target_of(&state, &dream, "test").unwrap().write("a.md", "A2", "dream", &detail).unwrap();
         write_dreaming_with_passes(tmp.path(), &["d1"]);
 
         let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
@@ -876,5 +880,22 @@ mod tests {
         assert!(!failed, "notes: {notes:?}");
         assert_eq!(a_text(&state).as_deref(), Some("A"));
         assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
+    }
+
+    #[tokio::test]
+    async fn undo_leaves_a_file_the_agent_gave_the_proposed_text_of_a_stopped_apply() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
+        ready_pass(&state, "d1", "A", "A2");
+        // The apply began and stopped before writing; the agent then wrote the same text itself.
+        assert!(state.id_store.dream_mark_applying("d1").unwrap());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A2", None).unwrap();
+        write_dreaming_with_passes(tmp.path(), &["d1"]);
+
+        let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
+
+        assert!(!failed, "notes: {notes:?}");
+        assert_eq!(a_text(&state).as_deref(), Some("A2"));
     }
 }

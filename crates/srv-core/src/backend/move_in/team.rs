@@ -124,11 +124,12 @@ where
     F: Fn(&str) -> bool,
 {
     let mut used_names: Vec<String> = taken.iter().map(|n| n.to_lowercase()).collect();
+    let mut used_folders: Vec<String> = Vec::new();
     state
         .domains
         .iter()
         .filter(|domain| !domain.skipped)
-        .map(|domain| proposed(domain, workspace_root, &mut used_names, lines, exists))
+        .map(|domain| proposed(domain, workspace_root, (&mut used_names, &mut used_folders), lines, exists))
         .collect()
 }
 
@@ -239,7 +240,7 @@ pub fn instruction_lines_for(domains: &DomainState) -> BTreeMap<String, Vec<Stri
 fn proposed(
     domain: &Domain,
     workspace_root: &str,
-    used_names: &mut Vec<String>,
+    (used_names, used_folders): (&mut Vec<String>, &mut Vec<String>),
     lines: &BTreeMap<String, Vec<String>>,
     exists: &dyn Fn(&str) -> bool,
 ) -> ProposedAgent {
@@ -265,7 +266,7 @@ fn proposed(
         workspace: if folder {
             domain.key.clone()
         } else {
-            format!("{}/{MOVED_IN}/{}", workspace_root.trim_end_matches('/'), slug(&domain.name))
+            format!("{}/{MOVED_IN}/{}", workspace_root.trim_end_matches('/'), own_folder(domain, used_folders))
         },
         workspace_exists: folder,
         tool,
@@ -275,6 +276,17 @@ fn proposed(
         private: domain.private,
         included: !general,
     }
+}
+
+/// A folder name under `moved-in/` for a domain whose own folder isn't here. Two projects' folders can end in the same
+/// name; each proposal gets a folder of its own.
+fn own_folder(domain: &Domain, used: &mut Vec<String>) -> String {
+    let mut name = slug(&domain.name);
+    if used.iter().any(|u| u.eq_ignore_ascii_case(&name)) {
+        name = format!("{name}-{}", short_hash(&domain.id));
+    }
+    used.push(name.clone());
+    name
 }
 
 /// A proposal kept from an earlier version names new folders under that version's data: name where they are made now.
@@ -478,7 +490,7 @@ mod tests {
     }
 
     fn state(domains: Vec<Domain>) -> DomainState {
-        DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains }
+        DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() }
     }
 
     #[test]
@@ -516,6 +528,16 @@ mod tests {
         assert!(is_existing_dir(&dir.path().to_string_lossy()));
         assert!(!is_existing_dir(&dir.path().join("nope").to_string_lossy()));
         assert!(!is_existing_dir("general"), "a non-path key is never a workspace folder");
+    }
+
+    #[test]
+    fn two_missing_folders_that_end_alike_get_workspaces_of_their_own() {
+        let frontend = |id: &str, key: &str, session_id: &str| domain(id, key, "frontend", vec![session("claude_code", session_id, Some(key))]);
+        let state = state(vec![frontend("d-1", "/old/client-a/frontend", "s1"), frontend("d-2", "/old/client-b/frontend", "s2")]);
+        let proposal = propose_with(&state, "/home/u", &[], &BTreeMap::new(), &|_| false);
+        assert_eq!(proposal[0].workspace, "/home/u/moved-in/frontend");
+        assert_ne!(proposal[1].workspace, proposal[0].workspace);
+        assert!(proposal[1].workspace.starts_with("/home/u/moved-in/frontend-"), "{}", proposal[1].workspace);
     }
 
     #[test]

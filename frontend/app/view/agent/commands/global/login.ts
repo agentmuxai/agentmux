@@ -23,7 +23,9 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
+import { accountToReconnect } from "../../flows/shared-account-relogin";
 import { newLoginId } from "../../flows/login-owner";
+import { shellSignInCommand, signInInShell } from "../../flows/shell-sign-in";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
 
 /**
@@ -90,7 +92,13 @@ export const loginCommand: SlashCommand = {
     // The login's window opens inside the Enter that sent /login (its URL
     // comes later), and is closed on every way out if no URL used it
     // (login-window.ts).
-    handler: (ctx) => withLoginWindow(ctx.provider(), () => runLogin(ctx)),
+    handler: (ctx) => {
+        // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+        const shellCommand = shellSignInCommand(ctx.blockId, ctx.provider(), ctx.canRetry());
+        if (!shellCommand) return withLoginWindow(ctx.provider(), () => runLogin(ctx));
+        void signInInShell(ctx.blockId, shellCommand, ctx.setAuthNotice);
+        return Promise.resolve<SlashResult>({ kind: "ok" });
+    },
 };
 
 function unavailableResult(): SlashResult {
@@ -102,8 +110,13 @@ function unavailableResult(): SlashResult {
 
 /** Never report success for a login that didn't complete
  *  (retro-agent-auth-relogin-noop-2026-07-01 §5.1). */
-function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed"): SlashResult {
+function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged"): SlashResult {
     switch (stage) {
+        case "unchanged":
+            return {
+                kind: "error",
+                message: t("slashCmd.login.noNewSignIn"),
+            };
         case "terminal-closed":
             return {
                 kind: "error",
@@ -134,6 +147,18 @@ function loginAuthEnv(ctx: SlashCommandContext): Record<string, string> {
         }
     }
     return authEnv;
+}
+
+/** Who a /login signs in for: the agent a new account is linked to and, for a sign-in in the Sign in pane, the account it
+ *  reconnects, as "Sign in again" does. Without that account the pane reads no starting sign-in, and the old file passes its
+ *  check at once. An in-app link sign-in is polled here and would accept that file too, so it keeps a folder of its own. */
+async function loginTarget(ctx: SlashCommandContext, prov: NonNullable<ReturnType<SlashCommandContext["provider"]>>) {
+    const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
+    if (!agentDefinitionId) return { linkTarget: undefined, existingAccountId: undefined };
+    return {
+        linkTarget: { blockId: ctx.blockId, agentDefinitionId },
+        existingAccountId: prov.headlessLoginUrlUnsupported ? await accountToReconnect(agentDefinitionId, prov) : undefined,
+    };
 }
 
 async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
@@ -196,7 +221,6 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
         // tier 1 opens the link in the AuthUrlBox, and a tier-1 "opened" is polled and persisted there.
         // linkTarget lets a new account bind to this agent
         // (PLAN_LOGIN_SINGLE_PATH_CONSOLIDATION_2026_07_20.md §7).
-        const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
         const result = await logInAndConfirm({
             provider: prov,
             loginId: newLoginId(ctx.blockId),
@@ -205,7 +229,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             setAuthUrl: ctx.setAuthUrl,
             log: ctx.log,
             isCancelled: ctx.isCancelled,
-            linkTarget: agentDefinitionId ? { blockId: ctx.blockId, agentDefinitionId } : undefined,
+            ...(await loginTarget(ctx, prov)),
             // Behavior-gate only: no catalog provider sets the flag since
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.

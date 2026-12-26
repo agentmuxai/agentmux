@@ -967,6 +967,63 @@
     }
   },
   {
+    "command": "agent:memory:dream_all",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllData",
+    "requestName": "CommandDreamAllData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllData"
+      ],
+      "name": "CommandDreamAllData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_plan",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllPlanData",
+    "requestName": "CommandDreamAllPlanData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllPlanData"
+      ],
+      "name": "CommandDreamAllPlanData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllPlan",
+    "responseName": "DreamAllPlan",
+    "responseTs": {
+      "imports": [
+        "DreamAllPlan"
+      ],
+      "name": "DreamAllPlan"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_stop",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllStopData",
+    "requestName": "CommandDreamAllStopData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllStopData"
+      ],
+      "name": "CommandDreamAllStopData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
     "command": "agent:memory:dream_apply",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamApplyData",
     "requestName": "CommandDreamApplyData",
@@ -2130,6 +2187,25 @@
         "AttachmentsIngestResult"
       ],
       "name": "AttachmentsIngestResult"
+    }
+  },
+  {
+    "command": "attachments.save-as",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsSaveAsData",
+    "requestName": "CommandAttachmentsSaveAsData",
+    "requestTs": {
+      "imports": [
+        "CommandAttachmentsSaveAsData"
+      ],
+      "name": "CommandAttachmentsSaveAsData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {
@@ -3729,6 +3805,120 @@
     }
   },
   {
+    "command": "contacts.accept",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsAcceptData",
+    "requestName": "CommandContactsAcceptData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsAcceptData"
+      ],
+      "name": "CommandContactsAcceptData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.block",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.ignore",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsRequestData",
+    "requestName": "CommandContactsRequestData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsRequestData"
+      ],
+      "name": "CommandContactsRequestData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.unblock",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.view",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsViewData",
+    "requestName": "CommandContactsViewData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsViewData"
+      ],
+      "name": "CommandContactsViewData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
     "command": "containerimagecheck",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",
@@ -4901,6 +5091,25 @@
         "FsEmptyResult"
       ],
       "name": "FsEmptyResult"
+    }
+  },
+  {
+    "command": "fs.op.running",
+    "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningReq",
+    "requestName": "FsOpRunningReq",
+    "requestTs": {
+      "imports": [
+        "FsOpRunningReq"
+      ],
+      "name": "FsOpRunningReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningResult",
+    "responseName": "FsOpRunningResult",
+    "responseTs": {
+      "imports": [
+        "FsOpRunningResult"
+      ],
+      "name": "FsOpRunningResult"
     }
   },
   {
@@ -8045,6 +8254,63 @@
         "OperatorChallengeResult"
       ],
       "name": "OperatorChallengeResult"
+    }
+  },
+  {
+    "command": "packs.list",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv::server::pack_handlers::PackListResult",
+    "responseName": "PackListResult",
+    "responseTs": {
+      "imports": [
+        "PackListResult"
+      ],
+      "name": "PackListResult"
+    }
+  },
+  {
+    "command": "packs.rollback",
+    "request": "agentmux_srv::server::pack_handlers::PackIdReq",
+    "requestName": "PackIdReq",
+    "requestTs": {
+      "imports": [
+        "PackIdReq"
+      ],
+      "name": "PackIdReq"
+    },
+    "response": "agentmux_srv_core::backend::pack::store::types::PackStageResult",
+    "responseName": "PackStageResult",
+    "responseTs": {
+      "imports": [
+        "PackStageResult"
+      ],
+      "name": "PackStageResult"
+    }
+  },
+  {
+    "command": "packs.stage",
+    "request": "agentmux_srv::server::pack_handlers::PackStageReq",
+    "requestName": "PackStageReq",
+    "requestTs": {
+      "imports": [
+        "PackStageReq"
+      ],
+      "name": "PackStageReq"
+    },
+    "response": "agentmux_srv_core::backend::pack::store::types::PackStageResult",
+    "responseName": "PackStageResult",
+    "responseTs": {
+      "imports": [
+        "PackStageResult"
+      ],
+      "name": "PackStageResult"
     }
   },
   {

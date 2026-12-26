@@ -260,7 +260,9 @@ export function isAgentWaitingForYou(blockId: string): boolean {
 const AGENT_WAITS = new Set(["vault"]);
 const AGENT_SOURCE = "srv:agent:";
 
-function whatForKind(kind: string): string {
+function whatForKind(kind: string, about?: string): string {
+    // A password an agent already changed: nothing of the person's is wanted but a yes or no.
+    if (about === "changed-password") return "asks to save a changed password";
     switch (kind) {
         case "browser":
             return BROWSER_WHAT;
@@ -302,7 +304,7 @@ export function applyUserAttention(a: UserAttention, thisWindow: string): void {
     if (a.active && a.kind === "browser" && !browserWaitsShown()) return;
     const agentWaits = AGENT_WAITS.has(a.kind);
     const source = agentWaits ? `${AGENT_SOURCE}${a.key}` : `srv:${a.key}`;
-    if (a.active) startWaitingForYou(blockId, source, a.text, { what: whatForKind(a.kind), kind: a.kind });
+    if (a.active) startWaitingForYou(blockId, source, a.text, { what: whatForKind(a.kind, a.about), kind: a.kind });
     else endWaitingForYou(blockId, source, "submitted");
     if (agentWaits && a.block_id) {
         // Loaded when used: the pane hooks that keep the meta import this registry.
@@ -322,7 +324,7 @@ function noteElsewhere(a: UserAttention, thisWindow: string): void {
         return;
     }
     const known = elsewhere.get(a.key);
-    elsewhere.set(a.key, { blockId: a.block_id, kind: a.kind, what: whatForKind(a.kind), since: known?.since ?? Date.now() });
+    elsewhere.set(a.key, { blockId: a.block_id, kind: a.kind, what: whatForKind(a.kind, a.about), since: known?.since ?? Date.now() });
     if (!known) {
         bump();
         console.info(`[waiting] elsewhere-start window=${thisWindow} key=${a.key} pane=${a.block_id} kind=${a.kind} in=${a.window_ids?.join(",")}`);

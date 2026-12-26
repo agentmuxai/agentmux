@@ -197,6 +197,9 @@ pub struct FileStore {
     waiting: std::sync::atomic::AtomicUsize,
 }
 
+/// How many times a write waits out `busy_timeout` for the write lock before it gives up.
+const BEGIN_ATTEMPTS: u32 = 3;
+
 impl FileStore {
     /// Open a FileStore backed by a file on disk.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -396,6 +399,14 @@ impl FileStore {
         self.checkpointer.as_ref().and_then(|c| c.integrity())
     }
 
+    /// Have `tell` told of a problem that check finds, one already found among them. It may be told of the same one again,
+    /// and is called on the thread that checks, or on this one.
+    pub fn on_damage(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
+        if let Some(checkpointer) = &self.checkpointer {
+            checkpointer.on_damage(std::sync::Arc::new(tell));
+        }
+    }
+
     fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64, durable: bool) -> Result<Self, StoreError> {
         // The global transcript store is opened by every srv instance on the
         // machine, possibly at the same moment. busy_timeout comes first so
@@ -491,7 +502,19 @@ impl FileStore {
             let mut took = [std::time::Duration::ZERO; 3];
             let result = (|| {
                 let began = std::time::Instant::now();
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+                // `busy_timeout` polls, so another srv writing back to back can keep the lock from this one past it.
+                // Nothing has happened yet when the lock isn't had, so wait again rather than lose the write.
+                let mut attempt = 1;
+                let tx = loop {
+                    match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                        Err(rusqlite::Error::SqliteFailure(e, _))
+                            if e.code == rusqlite::ErrorCode::DatabaseBusy && attempt < BEGIN_ATTEMPTS =>
+                        {
+                            attempt += 1;
+                        }
+                        other => break other,
+                    }
+                };
                 took[0] = began.elapsed();
                 let tx = tx?;
                 let ran = std::time::Instant::now();

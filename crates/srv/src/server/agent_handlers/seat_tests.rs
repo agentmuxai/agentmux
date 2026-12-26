@@ -255,7 +255,7 @@ async fn define(h: &Harness, name: &str) -> String {
 }
 
 fn set(h: &Harness, id: &str, role: &str) {
-    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: Some("q".into()), lead: None, also_leads: None, area: None, lane: None }) };
+    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: Some("q".into()), lead: None, also_leads: None, area: None, lane: None, steward: None }) };
     let _seats = h.state.mstore.agent_seat_lock().unwrap();
     let defs = h.state.mstore.agent_def_list().unwrap();
     let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &[]).unwrap();
@@ -269,7 +269,7 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     let h = harness(None);
     h.agent("a-1", "Posa");
     {
-        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), also_leads: None, area: None, lane: None }) };
+        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), also_leads: None, area: None, lane: None, steward: None }) };
         let _seats = h.state.mstore.agent_seat_lock().unwrap();
         let defs = h.state.mstore.agent_def_list().unwrap();
         let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &["AgentY@narko".to_string()]).unwrap();
@@ -277,12 +277,33 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     }
     let edit = |lead: &str| CommandAgentSetSeatData {
         agent_id: "a-1".into(),
-        seat: Some(SeatInput { role: "specialist".into(), qualifier: Some("Area54".into()), lead: Some(lead.into()), also_leads: None, area: Some("builds".into()), lane: None }),
+        seat: Some(SeatInput { role: "specialist".into(), qualifier: Some("Area54".into()), lead: Some(lead.into()), also_leads: None, area: Some("builds".into()), lane: None, steward: None }),
     };
     let result = set_seat(&h.state.mstore, edit("AgentY@narko")).expect("the stored remote lead comes back unchanged");
     assert_eq!(result.seat.unwrap().lead.as_deref(), Some("AgentY@narko"));
     let err = set_seat(&h.state.mstore, edit("AgentX@narko")).unwrap_err();
     assert!(err.contains("is not an agent on this machine"), "{err}");
+}
+
+/// An agent on another machine calls as `remote:slug@machine`, and a seat stores its lead as `slug@machine`: the
+/// primary lead may clear its agent's stale `signed_out` or `limited` state, and nobody else from there may.
+#[tokio::test]
+async fn a_primary_lead_on_another_machine_may_clear_a_stale_state() {
+    use crate::server::account_episodes::clear_stale::may_clear;
+    let h = harness(None);
+    h.agent("a-1", "Posa");
+    {
+        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), also_leads: Some(vec!["AgentX@narko".into()]), area: None, lane: None, steward: None }) };
+        let _seats = h.state.mstore.agent_seat_lock().unwrap();
+        let defs = h.state.mstore.agent_def_list().unwrap();
+        let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &["AgentY@narko".to_string(), "AgentX@narko".to_string()]).unwrap();
+        write_seats(&h.state.mstore, &planned, &SeatActor::Operator).unwrap();
+    }
+    assert!(may_clear(&h.state, "remote:AgentY@narko", "a-1"), "its primary lead");
+    assert!(may_clear(&h.state, "remote:agenty@narko", "a-1"), "a name's case does not count");
+    assert!(!may_clear(&h.state, "remote:AgentX@narko", "a-1"), "a further lead has the work, not the account");
+    assert!(!may_clear(&h.state, "remote:Manoz@narko", "a-1"), "not a lead");
+    assert!(!may_clear(&h.state, "remote:AgentY@area54", "a-1"), "the same name on a third machine");
 }
 
 #[tokio::test]
@@ -328,7 +349,7 @@ async fn setting_the_seat_again_keeps_the_role_to_go_back_to() {
 
 /// The refusal of setting `id` to `role`.
 fn refused(h: &Harness, id: &str, role: &str) -> String {
-    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None }) };
+    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None, steward: None }) };
     let _seats = h.state.mstore.agent_seat_lock().unwrap();
     let defs = h.state.mstore.agent_def_list().unwrap();
     plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &[]).unwrap_err()
@@ -370,11 +391,105 @@ async fn two_super_agents_in_one_call_are_refused_and_nothing_is_written() {
     let h = harness(None);
     h.agent("a-1", "AgentX");
     h.agent("a-2", "AgentY");
-    let input = || Some(SeatInput { role: "super".to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None });
+    let input = || Some(SeatInput { role: "super".to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None, steward: None });
     let changes = [SeatChange { agent_id: "a-1".into(), seat: input() }, SeatChange { agent_id: "a-2".into(), seat: input() }];
     let _seats = h.state.mstore.agent_seat_lock().unwrap();
     let defs = h.state.mstore.agent_def_list().unwrap();
     let err = plan_seats(&h.state.mstore, &defs, &changes, "", &[]).unwrap_err();
     assert!(err.contains("only one agent can be the super agent"), "{err}");
     assert!(h.state.mstore.agent_seat_get("a-1").is_none() && h.state.mstore.agent_seat_get("a-2").is_none());
+}
+
+/// One change of `id`'s seat with the duty as given: what `plan_seats` refuses, or the write.
+fn duty(h: &Harness, changes: &[(&str, &str, Option<bool>)]) -> Result<(), String> {
+    let changes: Vec<SeatChange> = changes
+        .iter()
+        .map(|(id, role, steward)| SeatChange {
+            agent_id: id.to_string(),
+            seat: Some(SeatInput { role: role.to_string(), steward: *steward, ..Default::default() }),
+        })
+        .collect();
+    let _seats = h.state.mstore.agent_seat_lock().unwrap();
+    let defs = h.state.mstore.agent_def_list().unwrap();
+    let planned = plan_seats(&h.state.mstore, &defs, &changes, "", &[])?;
+    write_seats(&h.state.mstore, &planned, &SeatActor::Operator)
+}
+
+fn steward_of(h: &Harness) -> Option<String> {
+    let defs = h.state.mstore.agent_def_list().unwrap();
+    crate::backend::agent_seat::steward_holder(&h.state.mstore, &defs)
+}
+
+#[tokio::test]
+async fn a_second_steward_is_refused_and_told_who_holds_the_duty() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    h.agent("a-2", "Birch");
+    duty(&h, &[("a-1", "specialist", Some(true))]).unwrap();
+    assert_eq!(steward_of(&h).as_deref(), Some("a-1"));
+    assert_eq!(h.listed("a-1").steward, Some(true));
+
+    let err = duty(&h, &[("a-2", "worker", Some(true))]).unwrap_err();
+    assert!(err.contains("Alder is already this computer's steward"), "{err}");
+    assert!(h.state.mstore.agent_seat_get("a-2").is_none(), "nothing written");
+    // An edit of the holder's seat that does not speak of the duty keeps it.
+    duty(&h, &[("a-1", "leader", None)]).unwrap();
+    assert_eq!(steward_of(&h).as_deref(), Some("a-1"));
+    // The same call takes it from one and gives it to the other.
+    duty(&h, &[("a-2", "worker", Some(true)), ("a-1", "leader", Some(false))]).unwrap();
+    assert_eq!(steward_of(&h).as_deref(), Some("a-2"));
+    assert_eq!(h.listed("a-1").steward, None);
+}
+
+#[tokio::test]
+async fn two_stewards_in_one_call_are_refused() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    h.agent("a-2", "Birch");
+    let err = duty(&h, &[("a-1", "worker", Some(true)), ("a-2", "worker", Some(true))]).unwrap_err();
+    assert!(err.contains("one agent"), "{err}");
+    assert_eq!(steward_of(&h), None);
+}
+
+#[tokio::test]
+async fn clearing_a_seat_ends_the_duty() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    duty(&h, &[("a-1", "specialist", Some(true))]).unwrap();
+    set_seat(&h.state.mstore, CommandAgentSetSeatData { agent_id: "a-1".into(), seat: None }).unwrap();
+    assert_eq!(steward_of(&h), None);
+    // And it does not come back with the next seat.
+    duty(&h, &[("a-1", "specialist", None)]).unwrap();
+    assert_eq!(steward_of(&h), None);
+}
+
+#[tokio::test]
+async fn a_flag_left_on_an_agent_with_no_seat_does_not_come_back_beside_the_new_steward() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    h.agent("a-2", "Birch");
+    duty(&h, &[("a-1", "specialist", Some(true))]).unwrap();
+    // As a build that does not know the duty clears a seat: the flag stays.
+    h.state.mstore.agent_seat_set("a-1", None).unwrap();
+    assert!(h.state.mstore.agent_steward_flag("a-1"));
+    duty(&h, &[("a-2", "worker", Some(true))]).unwrap();
+    duty(&h, &[("a-1", "specialist", None)]).unwrap();
+    assert!(!h.state.mstore.agent_steward_flag("a-1"), "the old flag is gone");
+    assert_eq!(steward_of(&h).as_deref(), Some("a-2"));
+    assert_eq!(h.listed("a-1").steward, None);
+}
+
+#[tokio::test]
+async fn a_steward_that_left_this_computer_holds_no_duty_and_another_may_take_it() {
+    let h = harness(None);
+    h.agent("a-1", "Alder");
+    h.agent("a-2", "Birch");
+    duty(&h, &[("a-1", "specialist", Some(true))]).unwrap();
+    let mark = crate::registry::Handover { state: "moved".into(), ..Default::default() };
+    h.state.mstore.agent_handover_set("a-1", Some(&mark)).unwrap();
+    assert_eq!(steward_of(&h), None, "the duty does not travel, and does not stay with one that left");
+    duty(&h, &[("a-2", "worker", Some(true))]).unwrap();
+    h.state.mstore.agent_handover_set("a-1", None).unwrap();
+    assert_eq!(steward_of(&h).as_deref(), Some("a-2"), "brought back, it does not have the duty again");
+    assert_eq!(h.listed("a-1").steward, None);
 }

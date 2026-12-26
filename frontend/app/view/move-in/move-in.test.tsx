@@ -698,11 +698,21 @@ describe("MoveInView dry run", () => {
         fireEvent.click(getByRole("button", { name: "Open" }));
         await settle();
         expect(vi.mocked(openAgentInNewTab)).toHaveBeenCalledWith({ agent_id: "def-1", name: "Webby" });
+        // jsdom has no scrollIntoView: record what the pane brings into view.
+        const inView: { text: string | null; connected: boolean }[] = [];
+        HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+            inView.push({ text: this.textContent, connected: this.isConnected });
+        };
         fireEvent.click(getByRole("button", { name: "Undo this move-in" }));
         await settle();
         fireEvent.click(getByRole("button", { name: "Undo and remove the agents" }));
         await settle();
         await settle();
+        delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+        // The line saying what the Undo did is brought into view, on the start form it left behind.
+        // It has to be in the page when it is asked: a detached element scrolls nothing.
+        expect(inView.at(-1)?.connected).toBe(true);
+        expect(inView.at(-1)?.text).toMatch(/Removed 1 agent and 0 folders/);
         expect(sent?.keepAgents).toBe(false);
         expect(getByText(/Removed 1 agent and 0 folders/)).toBeTruthy();
         // The record was not kept, so the plan is gone: nothing of it is offered any more.
@@ -1107,6 +1117,66 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(container.textContent).not.toContain("none of this agent's sessions are in the import yet");
         expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("reads the pass list again after a domain is left out, so no row still offers its work", async () => {
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: null,
+            state: "idle",
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason: null as string | null,
+            canRun: true,
+            canApply: false,
+            canRevert: false,
+        };
+        const leftOut = { ...job, sessions: 0, reason: "this agent's work is marked private or skipped, or could not be checked", canRun: false };
+        const dreaming = (of: typeof job) => ({ version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [of] });
+        const domains = (skipped: boolean) => ({
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [{ id: "d-1", name: "Site", key: "/work/site", folders: ["/work/site"], sessions: [], firstMs: 1, lastMs: 2, confidence: "clear", private: false, skipped }],
+        });
+        status = { ok: true, inventory: INVENTORY, domains: domains(false), ready: READY, dreaming: dreaming(job) };
+        let skipped = false;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: dreaming(skipped ? leftOut : job) }
+                : u.endsWith("/api/v1/move-in/domains/edit")
+                  ? ((skipped = true), { ok: true, domains: domains(true) })
+                  : u.endsWith("/api/v1/move-in/stores")
+                    ? STORES
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
+        fireEvent.click(getByTestId("move-in-domain-include"));
+        await settle();
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("marked private or skipped");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it("applies and undoes a memory pass from the dreaming panel", async () => {

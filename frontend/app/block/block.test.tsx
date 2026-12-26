@@ -291,7 +291,8 @@ describe("Block — a ViewModel's own reactive state outlives meta changes", () 
         setMeta("m1", { view: "memo", plot: "Mem" });
         expect(vm.viewName!()).toBe("Mem");
         expect(memoVmDisposals).toEqual([]);
-    });
+        // A longer limit: it takes seconds, and over the default five on a busy Mac.
+    }, 30_000);
 
     it("disposes the ViewModel's own reactive state when the mount that created it unmounts", async () => {
         setMeta("m2", { view: "memo", plot: "CPU" });

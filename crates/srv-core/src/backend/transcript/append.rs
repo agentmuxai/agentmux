@@ -364,6 +364,9 @@ pub(crate) fn append_transcript(
             live::Run::Fragments(lines) => {
                 live::append_fragments(block_id, &targets, &lines, global_only);
                 publish_fragments(broker, block_id, owner, &lines);
+                if let Some((_, zone)) = global {
+                    crate::backend::token_ledger::note_fragments(zone, &lines);
+                }
             }
             live::Run::ClearLive => {
                 live::clear(&targets);
@@ -371,6 +374,44 @@ pub(crate) fn append_transcript(
             }
         }
     }
+}
+
+/// A line AgentMux puts into a transcript from a pane that need not be the one running the agent (a turn it refused).
+/// The line is added and nothing else: the reply in progress in the agent's shared live file may be another pane's, or
+/// another AgentMux's, still streaming, so it is neither recovered as cut off nor cleared.
+#[track_caller]
+pub fn append_note_line(
+    broker: &mps::Broker,
+    block_id: &str,
+    line: &str,
+    filestore: Option<&Arc<FileStore>>,
+    global_output_zone: Option<&str>,
+) {
+    let global = global_output_zone
+        .and_then(|zone| crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone)));
+    let data = format!("{line}\n");
+    let data = origin_sig::drop_unsigned_amx(global_output_zone.unwrap_or(block_id), data.as_bytes());
+    append_note(Some(broker), block_id, &data, filestore, global, global_output_zone);
+}
+
+#[track_caller]
+pub(crate) fn append_note(
+    broker: Option<&mps::Broker>,
+    block_id: &str,
+    data: &[u8],
+    filestore: Option<&Arc<FileStore>>,
+    global: Option<(&Arc<FileStore>, &str)>,
+    zone: Option<&str>,
+) {
+    let owner = origin_sig::owner_of_zone(zone.unwrap_or(block_id));
+    let data = withhold::lines(data);
+    let records = crate::backend::storage::filestore::normalized_records(&data);
+    if records.is_empty() {
+        return;
+    }
+    let _order = transcript_order_lock(block_id);
+    live::enter(block_id, filestore, global);
+    append_lines_run(broker, block_id, owner, &records, filestore, global, zone.is_some(), None);
 }
 
 /// Tell the block's panes of fragment lines held in the live file. The event names no position: the

@@ -12,6 +12,7 @@ import { getObjectValue, makeORef } from "@/app/store/mos";
 import { noteToolCall, noteToolResult } from "@/app/store/touched-files";
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { createTranslator } from "./providers/translator-factory";
+import { translateFrame } from "./providers/translate-frame";
 import { writtenInContainer } from "./providers/translator";
 import { modelTurnCommand } from "./model-turn-signal";
 import {
@@ -84,7 +85,7 @@ interface StreamDeps {
     finalizeTurn: ReturnType<typeof useTurnLifecycle>["finalizeTurn"];
 }
 
-interface StreamPipeline {
+export interface StreamPipeline {
     st: StreamState;
     deps: StreamDeps;
     sink: FrameSink;
@@ -151,8 +152,9 @@ function flushStreamedChars({ st, deps }: StreamPipeline): void {
  * A reset of the stream. `truncate` is today's: the reducer decides whether to honor it (late
  * truncates after a socket-reconnect race are suppressed), and the parse state is reset only when it
  * is. `replace` and `delete` (restore, archive) only move the cursor, and the pane keeps what it shows.
+ * `newTranscript`: the truncate is another conversation's arrival, never a late repeat, so it is always honored.
  */
-export function resetStream({ st, deps }: StreamPipeline, fileop: "truncate" | "replace" | "delete"): void {
+export function resetStream({ st, deps }: StreamPipeline, fileop: "truncate" | "replace" | "delete", newTranscript = false): void {
     if (fileop !== "truncate") {
         // Archive and restore swap the conversation under the pane: the meter's reading measured the
         // old one. srv sends no `fresh` outcome for an archive, so this is the only signal. Without
@@ -163,7 +165,7 @@ export function resetStream({ st, deps }: StreamPipeline, fileop: "truncate" | "
     }
     const events = deps.model.dispatchDoc({
         type: "StreamTruncate",
-        reason: "fileop",
+        reason: newTranscript ? "new_transcript" : "fileop",
     });
     const honored = events.some((e) => e.type === "truncate-applied");
     if (!honored) return;
@@ -488,7 +490,7 @@ function processFrame(p: StreamPipeline, rawEvent: any): void {
     // What this record's nodes say about who wrote them; cleared when it is done.
     st.parser.setFromContainer(writtenInContainer(rawEvent));
     try {
-        for (const event of st.translator.translate(rawEvent)) {
+        for (const event of translateFrame(st.translator, rawEvent)) {
             handleStreamEvent(p, event, rawEvent);
         }
     } finally {

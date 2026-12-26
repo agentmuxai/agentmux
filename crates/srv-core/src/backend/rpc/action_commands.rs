@@ -49,6 +49,8 @@ pub const ALWAYS: &[&str] = &[
     "agent.stop",
     "agent.takeover",
     "agent:memory:adopt",
+    "agent:memory:dream_all",
+    "agent:memory:dream_all_stop",
     "agent:memory:dream_apply",
     "agent:memory:dream_now",
     "agent:memory:dream_reject",
@@ -84,6 +86,7 @@ pub const ALWAYS: &[&str] = &[
     "attachments.clean-up-sent-files",
     "attachments.copy-to-workdir",
     "attachments.ingest",
+    "attachments.save-as",
     "auth.cancel",
     "auth.openpane",
     "auth.start",
@@ -117,6 +120,11 @@ pub const ALWAYS: &[&str] = &[
     "conndisconnect",
     "connensure",
     "connsessionend",
+    "contacts.accept",
+    "contacts.block",
+    "contacts.ignore",
+    "contacts.revoke",
+    "contacts.unblock",
     "copyforkhistory",
     "createagent",
     "createagentinstance",
@@ -206,6 +214,8 @@ pub const ALWAYS: &[&str] = &[
     "muxbus.login.begin",
     "muxbus.login.cancel",
     "openinshell",
+    "packs.rollback",
+    "packs.stage",
     "people.atlas_publish",
     "people.grant",
     "people.merge",
@@ -240,6 +250,7 @@ pub const ALWAYS: &[&str] = &[
     "sensitive.seen",
     "services.ask.answer",
     "session:archive",
+    "session:export",
     "session:restore",
     "setagentbundles",
     "setagentcontent",
@@ -418,6 +429,7 @@ pub const READ_ONLY: &[&str] = &[
     "agent:memory:adoption_list",
     "agent:memory:claims",
     "agent:memory:diff",
+    "agent:memory:dream_all_plan",
     "agent:memory:dream_get",
     "agent:memory:dream_groups",
     "agent:memory:dreams_list",
@@ -470,6 +482,7 @@ pub const READ_ONLY: &[&str] = &[
     "connlist",
     "connlistaws",
     "connsessions",
+    "contacts.view",
     "containerimagecheck",
     "containerruntimeavailable",
     "eventreadhistory",
@@ -492,6 +505,7 @@ pub const READ_ONLY: &[&str] = &[
     "fs.git_status",
     "fs.link_file_check",
     "fs.list",
+    "fs.op.running",
     "fs.places",
     "getagentbundles",
     "getagentcontent",
@@ -578,6 +592,7 @@ pub const READ_ONLY: &[&str] = &[
     "notifications.list",
     "notifications.notices",
     "omarchy.detect",
+    "packs.list",
     "people.audit_preview",
     "people.get",
     "people.list",
@@ -599,7 +614,6 @@ pub const READ_ONLY: &[&str] = &[
     "searchagenthistory",
     "services.asks",
     "session:activity_summary",
-    "session:export",
     "session:next_prompt_suggestion",
     "session:resume_preflight",
     "shell.list",
@@ -644,7 +658,7 @@ pub fn policy(command: &str) -> Option<Policy> {
 }
 
 /// Commands that only read unless the request carries the named field.
-const WRITES_ONLY_WITH: &[(&str, &str)] = &[("agentlastruntime", "runtime")];
+const WRITES_ONLY_WITH: &[(&str, &str)] = &[("agentlastruntime", "runtime"), ("session:export", "path")];
 
 /// Whether this request, of a command that can write, only reads.
 pub fn is_a_read(command: &str, data: &serde_json::Value) -> bool {

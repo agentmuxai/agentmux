@@ -26,6 +26,8 @@
  * flow's auto-login phase).
  */
 
+import { refusedSendOf } from "../failure/refused-send";
+import { srvHoldBeforeRestart } from "../offline/own-send";
 import { createMemo, onCleanup, type Accessor } from "solid-js";
 import { withLoginWindow } from "../flows/login-window";
 import { loginBackend } from "../flows/login-backend";
@@ -36,6 +38,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
+import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import {
     checkCliAuth,
     logInAndConfirm,
@@ -61,6 +64,7 @@ import {
     type MountResult,
 } from "@/app/store/launch-phase-state";
 import type { LoginStep } from "@/app/store/launch-phase-state/types";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 
 import type { LogFn } from "../../../agent-model/types";
 import { ensureProviderAuthDir } from "../agent-launch-env";
@@ -90,7 +94,9 @@ export interface UseAgentControllerStatusOptions {
      * succeeds silently and the 401 failure row lingers (the "Login Again does
      * nothing" symptom).
      */
-    onRecovered?: () => void;
+    onRecovered?: (srvRunsIt?: boolean) => void;
+    /** A sign-in made here, before any turn, with a message held while signed out: it is to be sent now. */
+    onSignedInUnsent?: () => void;
     /**
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Forwarded to the launch flow to seed the PTY size at spawn.
@@ -124,6 +130,10 @@ export interface UseAgentControllerStatus {
     agentReady: Accessor<boolean>;
     isLoading: Accessor<boolean>;
     loginWaiting: Accessor<boolean>;
+    /** The pane's own sign-in is under way and nothing has signed the agent in yet. */
+    signInPending: Accessor<boolean>;
+    /** End that sign-in: the agent turned out to be signed in from outside it. */
+    endSignInDoneElsewhere: () => void;
     /** What the flow is doing right now, for a specific footer label instead
      *  of a generic "Working…" — see launch-phase.ts. */
     launchPhase: Accessor<LaunchPhase | null>;
@@ -515,7 +525,8 @@ async function loginCliPath(
         c.dispatch({ type: "LoginFailed", id, failure: { kind: "error", message: resolved.error } });
         return null;
     }
-    return resolved.cliPath;
+    // Finding (or installing) the CLI takes seconds: a sign-in cancelled meanwhile goes no further.
+    return isCancelled(c) ? null : resolved.cliPath;
 }
 
 /** Run the provider's login and confirm it signed in. `choice`: the sign-in picked from a harness's menu, run in place of the catalog's. */
@@ -569,6 +580,7 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
+    const srvRunsIt = srvHoldBeforeRestart(opts.blockId); // Asked before the restart (own-send.ts).
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
     opts.onLoginSuccess?.(email, unconfirmed);
@@ -576,7 +588,10 @@ async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: bo
     // useAgentCommands' fast-fail guard checks it on every send.
     c.dispatch({ type: "LoginRecoveryReleased", id });
     if (retryAfterLogin) {
-        opts.onRecovered?.();
+        opts.onRecovered?.(srvRunsIt());
+    } else if (opts.onSignedInUnsent && refusedSendOf(opts.blockId)) {
+        // Typed while signed out, and this sign-in was made here: it is sent, not left in the box.
+        opts.onSignedInUnsent();
     } else {
         // No turn ever ran: send the startup sequence instead.
         // onReady self-guards on `agent:sessionid`.
@@ -640,6 +655,9 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
 function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
     if (c.store.snapshot().login) return Promise.resolve();
     const prov = c.opts.provider();
+    // A container agent that signs in from its own shell (Claude) never runs this computer's login.
+    const shellCommand = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry);
+    if (shellCommand) return signInInShell(c.opts.blockId, shellCommand, (n) => setAuthNotice(c, n));
     // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
     if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
         chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
@@ -665,8 +683,17 @@ function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: bo
     // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
     // one run in its container, as "Log in" does.
     const prov = c.opts.provider();
-    if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
+    const inContainer = shellSignInCommand(c.opts.blockId, prov, c.store.snapshot().canRetry) !== undefined || (prov !== undefined && runsInContainer(c.opts.blockId, prov));
+    if (inContainer) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
+}
+
+/** The agent turned out to be signed in while this pane's own sign-in was still pending: end that sign-in. */
+function endSignInDoneElsewhere(c: ControllerCtx) {
+    if (!c.store.signInPending()) return;
+    c.opts.log("auth", "Signed in elsewhere; ending the sign-in this pane started");
+    cancelLogin(c);
+    c.dispatch({ type: "SignedInElsewhere" });
 }
 
 /** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. Keyed by the pane, not by the
@@ -827,7 +854,8 @@ export function useAgentControllerStatus(
     const c: ControllerCtx = { opts, store, dispatch: store.dispatch };
 
     // Derived spinner state — caller wires this into the AgentFooter loading prop
-    const isLoading = createMemo(() => store.mountRunning() || !store.agentReady());
+    // A remote pane launches nothing here, so it is never waiting for a launch.
+    const isLoading = createMemo(() => !isRemotePane(opts.blockId) && (store.mountRunning() || !store.agentReady()));
 
     // Pane closed: cancel the sign-in this pane asked for, if it asked for one. Its id is recorded before the CLI
     // starts, so a CLI spawned before loginWaiting() turns true is not orphaned; and the cancel names it, so a sign-in
@@ -849,6 +877,8 @@ export function useAgentControllerStatus(
         agentReady: store.agentReady,
         isLoading,
         loginWaiting: store.loginWaiting,
+        signInPending: store.signInPending,
+        endSignInDoneElsewhere: () => endSignInDoneElsewhere(c),
         launchPhase: store.phase,
         authStatus: store.authStatus,
         startLaunchFlow: () => startLaunchFlow(c),

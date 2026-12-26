@@ -26,6 +26,12 @@ pub(crate) fn fresh_by_choice_line() -> String {
     session_outcome_line_with(persistent_resume::SessionOutcome::Fresh, String::new(), None, false, false)
 }
 
+/// The frame for a session AgentMux found gone (`--resume` named one the provider no longer has) and replaced, for a controller
+/// that doesn't spawn through `persistent`: `fresh`, the id it tried, and whether the new session was given AgentMux's record.
+pub(crate) fn fresh_after_missing_session_line(attempted_sid: String, continued: bool) -> String {
+    session_outcome_line_with(persistent_resume::SessionOutcome::Fresh, attempted_sid, None, continued, false)
+}
+
 /// [`session_outcome_line`], plus whether the fresh session was given
 /// AgentMux's record of the conversation (`continued`, SPEC_DURABLE_
 /// CONVERSATION_MEMORY_2026_09_23.md §4.8). The outcome stays `fresh`: the

@@ -114,7 +114,7 @@ export function NodeAfter(props: { p: TreeNodeProps; row: Accessor<TreeRow> }): 
     const pad = () => ({ "padding-left": `${4 + (row().depth + 1) * 16}px` });
     return (
         <Show when={row().isDir && row().expanded}>
-            <Show when={phase()?.phase === "loading"}>
+            <Show when={phase()?.phase === "loading" && !phase()?.entries}>
                 <div class="file-tree-loading" style={pad()}>
                     {t("editorTree.loading")}
                 </div>

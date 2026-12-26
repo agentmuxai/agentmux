@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "0.1",
+  "name": "Small desk",
+  "stages": [
+    {
+      "id": "backlog",
+      "name": "Backlog",
+      "colour": "muted",
+      "takes": [
+        "backlog",
+        "research",
+        "specd"
+      ]
+    },
+    {
+      "id": "doing",
+      "name": "Doing",
+      "colour": "active",
+      "takes": [
+        "progress",
+        "review"
+      ],
+      "seat": "writer"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "colour": "done",
+      "takes": [
+        "merged",
+        "released"
+      ]
+    }
+  ],
+  "workers": [
+    {
+      "seat": "writer",
+      "harness": "claude",
+      "suggested_model": "mid-size",
+      "instructions": "You draft pages from the idea."
+    }
+  ]
+}

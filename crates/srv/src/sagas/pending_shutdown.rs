@@ -424,6 +424,10 @@ fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
         let (status, error, shown) = match action {
             Action::CloseTabs { block_ids, detail } => batch::run(&state, &v, block_ids, detail).await,
             action => {
+                // An agent asked for this stop: the pane says it was that agent's, not the user's.
+                if matches!(action, Action::Stop { .. }) {
+                    crate::backend::user_stop::note_agent_stop(&v.block_id, &v.by);
+                }
                 let (status, error) = match run_action(&state, &v.block_id, action).await {
                     Ok(()) => ("shut_down", None),
                     // Already gone: the user closed or stopped it meanwhile.
@@ -662,6 +666,12 @@ async fn run_action(state: &AppState, block_id: &str, action: Action) -> Result<
         // The window still shows every tab it was asked to close, whether or not its pane stays: the
         // frontend is told to drop each one (a kept pane just loses that tab; the last takes the pane).
         Action::ClosePane { block_ids } => {
+            // Text typed while the close waited is as much the person's as text typed before it.
+            for id in &block_ids {
+                if let Some((_, why)) = crate::server::unsaved_editor::refusal(state, id, crate::server::unsaved_editor::Act::Close).await {
+                    return Err(why);
+                }
+            }
             let opts = super::close_pane::CloseOpts { frontend_waits: true, ..Default::default() };
             super::close_pane::run_with(state, block_ids, opts).await.map(|_| ())
         }

@@ -339,6 +339,14 @@ fn dispatch_launcher_line(
                 }
             });
         }
+        Ok(HostFrame::Command(Command::QuitHeld)) => {
+            // Files are unsaved and the launcher had no dialog: the windows holding them say why it stayed open.
+            crate::events::emit_event_to_top_level_windows(
+                state,
+                "quit:held",
+                &serde_json::json!({}),
+            );
+        }
         Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
             // Not a saga command: a display-only signal the launcher derives
             // from its srv health probes (analysis §8.2).
@@ -423,7 +431,8 @@ pub(crate) fn apply_shadow_projection(state: &std::sync::Arc<crate::state::AppSt
                 .lock()
                 .insert(label.clone(), *num);
         }
-        Event::WindowOpened { label, kind, parent_label, .. } => {
+        // A floating pane's kind is only the launcher's: the host's own record says how its window was made.
+        Event::WindowOpened { label, kind, parent_label, .. } if *kind != crate::state::WindowKind::FloatingPane => {
             // Phase B.5 (window_meta step b) — shadow projection
             // + drift compare. The wire `WindowKind` IS the host's
             // `crate::state::WindowKind` (a re-export, `state/window_meta.rs`),

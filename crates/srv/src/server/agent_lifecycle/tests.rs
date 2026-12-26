@@ -230,6 +230,38 @@ async fn the_sweep_stops_nothing_with_the_setting_off_and_nothing_that_is_not_ye
     blockcontroller::delete_controller(&block);
 }
 
+/// A worker that ended its turn on a long background command is not stopped as idle: it would never be woken when the
+/// command ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sweep_keeps_an_agent_that_waits_on_its_background_command() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = parked_running(&state, &tabs[0], "ag-background").await;
+    set_limits(&state, 12);
+    let mut row = state.mstore.get::<obj::Block>(&block).unwrap().unwrap();
+    row.meta.insert(META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.000001));
+    state.mstore.update(&mut row).unwrap();
+    let now = agentmux_common::time::now_ms();
+    // Past the 30 minutes a row with no pid is shown for, inside the time it keeps its agent.
+    state.mstore.background_task_observe("call-1", &block, "cargo build", now - 45 * 60_000, now).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(sweep_once(&state).await, 0, "it waits on the command");
+    assert!(!was_stopped(&state, &block));
+    blockcontroller::delete_controller(&block);
+}
+
+/// A dev server left running does not keep its agent for good.
+#[tokio::test]
+async fn a_background_command_keeps_its_agent_only_so_long() {
+    let state = test_state();
+    let now = agentmux_common::time::now_ms();
+    let mut agent = live(true, AgentState::Idle, 0);
+    agent.block_id = "block-server".into();
+    state.mstore.background_task_observe("call-2", "block-server", "npm run dev", now - 5 * 60 * 60_000, now).unwrap();
+    assert_eq!(exempt(&state, &agent), None);
+}
+
 /// Starts admitted a moment apart count each other until the first is seen running, so a burst cannot
 /// each see room that the others are already using.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -531,4 +563,30 @@ fn a_definitions_idle_timeout_is_never_its_own_minutes_or_the_hosts_window() {
     let mut own = live(true, AgentState::Idle, now - 1_800_000);
     own.idle_override = definition_idle_override(30);
     assert!(own.idle_expired(now, Some(7_200_000)), "its 30 minutes, not the host's two hours");
+}
+
+/// The lead of a worker the sweep stops is told, in a note that waits for the lead's next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lead_of_a_worker_stopped_as_idle_is_told() {
+    use crate::registry::{AgentSeat, DefinitionStore};
+    let state = test_state();
+    let definitions = tempfile::tempdir().unwrap();
+    let registry = DefinitionStore::open(definitions.path().join("definitions")).unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(registry));
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let (lead, worker) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let lead_block = seed_agent_block(&state, &tabs[0], &lead).await;
+    let block = parked_running(&state, &tabs[0], &worker).await;
+    let seat = AgentSeat { role: "worker".into(), lead: Some(lead.clone()), ..AgentSeat::default() };
+    state.mstore.agent_seat_set(&worker, Some(&seat)).unwrap();
+    set_limits(&state, 12);
+    let mut row = state.mstore.get::<obj::Block>(&block).unwrap().unwrap();
+    row.meta.insert(META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.000001));
+    state.mstore.update(&mut row).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(sweep_once(&state).await, 1);
+    let key = format!("idle-stop:{worker}");
+    assert!(crate::backend::reactive::held_notes::holds(&lead_block, &key), "held for the lead's next turn");
+    blockcontroller::delete_controller(&block);
 }

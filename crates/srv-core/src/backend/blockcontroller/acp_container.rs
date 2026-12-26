@@ -37,6 +37,8 @@ impl AcpController {
 
     /// Starts the harness of the agent on `meta` in its container. Everything but the container itself is done here: the session is
     /// registered, `initialize` is queued, and what the container needs is handed to a task.
+    // No account step here: a container is given no host sign-in folder (`GROK_HOME` is the agent's own volume), so
+    // a linked account reaches it neither as its folder nor as the shared one. Of these harnesses only Grok takes one.
     pub(super) fn start_in_container(
         &self,
         meta: &crate::backend::obj::MetaMapType,
@@ -63,7 +65,7 @@ impl AcpController {
         let (env, home_config) = self.container_env(&host_env, &provider, &agent_name);
         let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd, &crate::backend::mcp_config_file::agent_of(meta));
         // A harness other than Claude Code has no Claude login or memory to bring in.
-        mount_spec.staged_login_config_dir = None;
+        mount_spec.claude_config_host_dir = None;
         mount_spec.memory_host_dir = None;
         let agent_id = crate::backend::obj::meta_get_string(meta, "agentId", "");
         if let Some(store) = &self.mstore {
@@ -96,6 +98,7 @@ impl AcpController {
         {
             let mut inner = self.inner.lock().unwrap();
             inner.in_container = true;
+            inner.turn_gate = Some(ContainerTurnGate::new(request.container_name.clone(), self.health_monitor.clone()));
             inner.mcp_json = mcp_json;
             inner.mcp_env = env;
         }
@@ -186,6 +189,62 @@ impl AcpController {
         // The start's own rows (the image, the install) say where it stopped; this says why, as an error the person reads.
         error_in_pane(&self.block_id, self.broker.as_ref(), self.filestore.as_ref(), &self.mstore, error, turn_was_active);
         self.publish_status();
+    }
+}
+
+/// How often a held gate looks whether its turn is over.
+const GATE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The update gate of the container a harness runs in (`drift::update_gate`), held shared while a turn runs there, as a
+/// subprocess turn holds it: an update or a cache clear is refused meanwhile, and one asked for runs when the turn ends.
+pub(super) struct ContainerTurnGate {
+    container_name: String,
+    health: Arc<TurnActivityTracker>,
+    held: Arc<Mutex<bool>>,
+}
+
+impl ContainerTurnGate {
+    pub(super) fn new(container_name: String, health: Arc<TurnActivityTracker>) -> Self {
+        Self { container_name, health, held: Arc::new(Mutex::new(false)) }
+    }
+
+    /// A prompt is on its way: call once the turn is marked active. A turn ends in many places (an answer, a stop, the
+    /// harness exiting), all of which mark it idle, so that is what the hold watches.
+    pub(super) fn hold(&self) {
+        let mut held = self.held.lock().unwrap();
+        if *held {
+            return;
+        }
+        let gate = crate::backend::container::drift::update_gate(&self.container_name);
+        // Held exclusively: an update is removing the container, so there is nothing left to hold.
+        let Ok(guard) = gate.clone().try_read_owned() else { return };
+        *held = true;
+        let (held, health, container_name) = (self.held.clone(), self.health.clone(), self.container_name.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(GATE_POLL).await;
+                let mut held = held.lock().unwrap();
+                if !health.is_active_turn() {
+                    *held = false;
+                    break;
+                }
+            }
+            drop(guard);
+            if let Some(action) = crate::backend::container::drift::take_deferred_update(&container_name) {
+                let updating = gate.write_owned().await;
+                action().await;
+                drop(updating);
+            }
+        });
+    }
+}
+
+impl AcpInner {
+    /// Holds the container's update gate for the turn just marked active; nothing for a harness that is not in one.
+    pub(super) fn hold_turn_gate(&self) {
+        if let Some(gate) = &self.turn_gate {
+            gate.hold();
+        }
     }
 }
 

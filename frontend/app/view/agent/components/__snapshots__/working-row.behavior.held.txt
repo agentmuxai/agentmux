@@ -28,7 +28,7 @@
     "\"
   <span class="agent-working-row-left">
     <span class="agent-working-row-primary">
-      "Rate limited — retrying in 1m 27s"
+      "Rate limited — retrying in 1m27s"
   <span class="agent-working-row-operation">
     <div class="activity-animation-tip">
       <span aria-hidden="true" class="activity-animation" data-bucket="hold">
@@ -43,7 +43,7 @@
     "\"
   <span class="agent-working-row-left">
     <span class="agent-working-row-primary">
-      "Rate limited — retrying in 1m 26s"
+      "Rate limited — retrying in 1m26s"
   <span class="agent-working-row-operation">
     <div class="activity-animation-tip">
       <span aria-hidden="true" class="activity-animation" data-bucket="hold">
@@ -113,7 +113,7 @@ cancel clicks: 1
     "/"
   <span class="agent-working-row-left">
     <span class="agent-working-row-primary">
-      "Waiting for you to finish logging in… up to 4m 57s"
+      "Waiting for you to finish logging in… up to 4m57s"
   <div class="agent-working-row-right">
     "28s"
     <button type="button" class="ui-button ui-tone-neutral ui-density-compact agent-working-row-cancel-login">

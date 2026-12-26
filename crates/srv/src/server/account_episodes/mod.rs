@@ -33,6 +33,7 @@
 //! account works clears its panes' "signed out" ([`after_sign_in`]).
 
 mod accounts;
+mod conversations;
 pub(crate) mod clear_stale;
 pub mod failover;
 mod login_expiry;
@@ -150,6 +151,7 @@ pub struct IdentityAccountSignedInResult {
 use failover::IdentityAccountSetFailoverReq;
 use moves::IdentityAccountMoveAgentsReq;
 pub(crate) use accounts::IdentityAccountsResult;
+pub(crate) use conversations::seed as conversation_to_resume;
 pub(crate) use switch_error::{SwitchError, SwitchRefusal};
 pub(crate) use switch::{is_all_limited, AccountSwitchAllResult, AccountSwitchWhen, AgentAccountSwitchReq, AgentAccountSwitchResult};
 
@@ -235,7 +237,8 @@ pub fn install(state: AppState) {
             let _ = tokio::task::spawn_blocking(move || switch::clear_move_after_turn(&state, &block_id, started_at_ms)).await;
         }
     });
-    crate::identity::staged_watch::start(sign_in_watch.0.clone());
+    // The copies of the host's login that an earlier version staged for containers: nothing uses them, so they go.
+    tokio::task::spawn_blocking(crate::backend::container::own_login::remove_old_staging);
     crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
         let Some(rt) = RUNTIME.get() else { return };
@@ -294,6 +297,8 @@ fn blocking_failure(block: &Block) -> Option<agent_state::StoredFailure> {
     // A route out of credits is no account's limit: no account moves or wakes for it (`backend::route_credits`).
     failure_of_block(block)
         .filter(|f| matches!(f.code, FailureClass::UsageLimit | FailureClass::Auth) && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE)
+        // A container agent's own sign-in is no mark against the host's account (`agent_state::counts_against_account`).
+        .filter(|f| agent_state::counts_against_account(block, f))
 }
 
 fn signature(f: &agent_state::StoredFailure) -> String {
@@ -655,6 +660,8 @@ fn after_clearing() {
 /// doesn't call this. Runs off the async workers; does nothing before
 /// [`install`].
 pub fn after_sign_in(account_id: &str) {
+    // The Supervisor tries a sign-in of this account again that a judge call had found unusable.
+    crate::backend::supervisor::runner::sign_in_confirmed(account_id);
     let Some(rt) = RUNTIME.get() else { return };
     let account_id = account_id.to_string();
     let run = move || {
@@ -679,7 +686,7 @@ pub(crate) fn clear_signed_out(mstore: &Arc<Store>, identity: &Store, event_bus:
 fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, account_id: &str) -> Vec<Failed> {
     let mut cleared = Vec::new();
     for block in tab_blocks(mstore) {
-        let Some(failure) = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth) else { continue };
+        let Some(failure) = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth && agent_state::counts_against_account(&block, f)) else { continue };
         if !run_accounts_of_block(identity, &block).iter().any(|a| a == account_id) {
             continue;
         }
@@ -700,9 +707,11 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
 pub(crate) fn restart_panes_of(state: &AppState, def_id: &str) -> (u32, u32, Vec<String>) {
     let (mut restarted, mut next_turn, mut failed) = (0, 0, Vec::new());
     for block in switch::open_panes(state, def_id) {
-        // No controller: the agent is stopped, and a restart would start it. It reads the choice when it is started.
-        let one_shot = crate::backend::blockcontroller::get_controller(&block.oid)
-            .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
+        // No controller, or one that a stop left: the agent is stopped, and a restart would start it. It reads the choice when
+        // it is started.
+        let one_shot = crate::server::app_api::agent_attach::stopped_on_purpose(&block)
+            || crate::backend::blockcontroller::get_controller(&block.oid)
+                .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
         if one_shot {
             next_turn += 1;
             continue;

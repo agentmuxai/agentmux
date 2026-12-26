@@ -84,8 +84,9 @@ pub(crate) async fn queue_target_layout_insert(
     state: &super::super::AppState,
     target_tab_id: &str,
     block_id: &str,
+    focused: bool,
 ) -> Result<(), String> {
-    super::layout_intents::place_block(state, target_tab_id, block_id, Placement::Append { focused: true }).await
+    super::layout_intents::place_block(state, target_tab_id, block_id, Placement::Append { focused }).await
 }
 
 /// Tell the frontend that `block_id` was added — already, in the reducer — as
@@ -257,16 +258,17 @@ pub(super) async fn queue_target_layout_split(
     block_id: &str,
     target_block_id: &str,
     dir: u8,
+    focused: bool,
 ) -> Result<(), String> {
     let Some(split) = crate::backend::layout::drop_split::drop_split(dir) else {
-        return queue_target_layout_insert(state, target_tab_id, block_id).await;
+        return queue_target_layout_insert(state, target_tab_id, block_id, focused).await;
     };
     let placement = Placement::Split {
         target_block_id: target_block_id.to_string(),
         horizontal: split.horizontal,
         position: split.position,
         size_fraction: Some(split.size_fraction),
-        focused: true,
+        focused,
     };
     super::layout_intents::place_block(state, target_tab_id, block_id, placement).await
 }
@@ -275,7 +277,7 @@ pub(super) async fn queue_target_layout_split(
 /// (`sagas::delete_block`, `sagas::close_pane`) out of its source tab's
 /// layout: srv's tree, then a queued `delete` so a window that already shows
 /// the tab drops it too (a window that missed it would show a pane whose block
-/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`).
+/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`).
 pub(crate) async fn queue_source_layout_delete(
     state: &super::super::AppState,
     source_tab_id: &str,
@@ -368,7 +370,7 @@ mod tests {
         let (tab_id, target) = tab_with_one_pane(&state).await;
         let before = (stored_tree(&state, &tab_id).await, pending_actions(&state, &tab_id).len());
 
-        queue_target_layout_insert(&state, &tab_id, &target).await.unwrap();
+        queue_target_layout_insert(&state, &tab_id, &target, true).await.unwrap();
 
         assert_eq!((stored_tree(&state, &tab_id).await, pending_actions(&state, &tab_id).len()), before);
     }
@@ -392,7 +394,7 @@ mod tests {
             let state = test_state();
             let (tab_id, target) = tab_with_one_pane(&state).await;
             let block = new_block(&state, &tab_id).await;
-            queue_target_layout_split(&state, &tab_id, &block, &target, dir).await.unwrap();
+            queue_target_layout_split(&state, &tab_id, &block, &target, dir, true).await.unwrap();
             let action = last_action(&state, &tab_id);
             assert_eq!(action.actiontype, expected_type, "dir={dir}");
             assert_eq!(action.position, expected_pos, "dir={dir}");
@@ -411,7 +413,7 @@ mod tests {
         let (tab_id, target) = tab_with_one_pane(&state).await;
         for (dir, against) in [(8u8, target.as_str()), (200u8, target.as_str()), (1u8, "no-such-block")] {
             let block = new_block(&state, &tab_id).await;
-            queue_target_layout_split(&state, &tab_id, &block, against, dir).await.unwrap();
+            queue_target_layout_split(&state, &tab_id, &block, against, dir, true).await.unwrap();
             let action = last_action(&state, &tab_id);
             assert_eq!(action.actiontype, "insert", "dir={dir}");
             assert_eq!(action.nodesizefraction, None, "dir={dir}");
@@ -425,7 +427,7 @@ mod tests {
         let state = test_state();
         let (tab_id, target) = tab_with_one_pane(&state).await;
         let other = new_block(&state, &tab_id).await;
-        queue_target_layout_insert(&state, &tab_id, &other).await.unwrap();
+        queue_target_layout_insert(&state, &tab_id, &other, true).await.unwrap();
         queue_source_layout_delete(&state, &tab_id, &other).await.unwrap();
         let tree = stored_tree(&state, &tab_id).await;
         assert!(crate::backend::layout::find_leaf_containing_block(&tree, &other).is_none());

@@ -10,6 +10,7 @@
  */
 
 import { __resetDispatchLog, getRecentDispatches } from "@/app/store/command-source";
+import { markRemotePane } from "@/app/store/remote-pane-guard";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loginSubjectOf } from "../flows/login-subject";
@@ -90,6 +91,7 @@ vi.mock("../flows/login-window", () => ({
     },
 }));
 
+import { registerShellDrawer } from "../flows/shell-sign-in";
 import {
     useAgentControllerStatus,
     type UseAgentControllerStatus,
@@ -313,7 +315,20 @@ describe("the launch flow it starts", () => {
             expect(onReady).not.toHaveBeenCalled();
             expect(status.flowRunning()).toBe(false);
             expect(status.canRetry()).toBe(result === "auth_failed");
+            // The launch is over, however it ended: the pane stops showing "Working…".
+            expect(status.isLoading()).toBe(false);
         });
+    });
+
+    it("is not loading in a remote pane, which launches nothing", async () => {
+        markRemotePane(BLOCK, true);
+        try {
+            await inRoot(async () => {
+                expect(mk().status.isLoading()).toBe(false);
+            });
+        } finally {
+            markRemotePane(BLOCK, false);
+        }
     });
 
     it("logs a launch that threw as an error, with the message or the text, and does not mark it signed out", async () => {
@@ -549,6 +564,57 @@ describe("the pane's own login", () => {
             const { status } = mk();
             await status.relogin();
             expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
+    it("a container Claude agent's buttons type `claude auth login` into its Shell drawer, never running this computer's login", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        const typed: string[] = [];
+        let screen: "prompt" | "busy" = "prompt";
+        const unregister = registerShellDrawer(BLOCK, {
+            screen: () => screen,
+            type: (text) => {
+                typed.push(text);
+                screen = "busy";
+                return true;
+            },
+        });
+        try {
+            await inRoot(async () => {
+                const { status } = mk();
+                await status.relogin();
+                screen = "prompt";
+                await status.loginViaTerminal({ retryAfterLogin: false });
+                expect(hub.logInAndConfirm).not.toHaveBeenCalled();
+                expect(hub.resolveProviderCli).not.toHaveBeenCalled();
+                expect(hub.windowCalls).toBe(0);
+                expect(typed).toEqual(["claude auth login\r", "claude auth login\r"]);
+                expect(status.authNotice()).toContain("Finish the sign-in in the Shell drawer");
+                expect(status.signInPending()).toBe(false);
+            });
+        } finally {
+            unregister();
+        }
+        // The same harness on this computer signs in as before.
+        setMeta("agentMode", "host");
+        await inRoot(async () => {
+            await mk().status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
+            expect(loginArgs().containerBlockId).toBeUndefined();
+        });
+    });
+
+    it("a container Claude agent with no account yet signs one in as before: there is no container to run it in", async () => {
+        hub.provider = claude({ containerShellSignIn: "claude auth login" });
+        setMeta("agentMode", "container");
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(status.canRetry()).toBe(true);
+            await status.relogin();
+            expect(hub.logInAndConfirm).toHaveBeenCalledTimes(1);
         });
     });
 

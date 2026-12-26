@@ -8,6 +8,8 @@
  * end. docs/specs/SPEC_FILE_BROWSER_PANE_2026_10_01.md §7.1, §7.2.
  */
 
+import { t } from "@/app/i18n/i18n";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -49,6 +51,8 @@ export function sameVolume(sources: readonly string[], dest: string): boolean {
 // ── Jobs ────────────────────────────────────────────────────────────────
 
 export type OpView = FsOpEvent & {
+    /** It ended while the app was disconnected: how it ended is not known. */
+    unseen?: boolean;
     /** A short name for the status line: the one source, or "3 items". */
     label: string;
     /** What the caller handed to `start` for this op, kept until it ends (the model's undo for a move). */
@@ -67,6 +71,7 @@ export class FilesOps {
     private pendingStarts = 0;
     private readonly early = new Map<string, FsOpEvent>();
     private unsubscribe: (() => void) | null;
+    private readonly unsubscribeReconnect = onReconnectRefresh(() => void this.dropEnded());
     /** Called when an op ends, with what to tell the user. */
     onFinished: ((op: OpView) => void) | null = null;
 
@@ -88,8 +93,19 @@ export class FilesOps {
         this.apply(data);
     }
 
-    private apply(data: FsOpEvent): void {
-        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? "items", tag: this.tags.get(data.op_id) };
+    /** After a reconnect: an op that ended meanwhile sent its last event to nobody, so srv is asked which still run. */
+    private async dropEnded(): Promise<void> {
+        const asked = this.ops().map((o) => o.op_id);
+        if (asked.length === 0) return;
+        const running = await RpcApi.FsOpRunningCommand(TabRpcClient, { op_ids: asked }).then((r) => r.running, () => null);
+        if (!running) return;
+        for (const op of this.ops()) {
+            if (asked.includes(op.op_id) && !running.includes(op.op_id)) this.apply({ ...op, state: "failed", unseen: true });
+        }
+    }
+
+    private apply(data: FsOpEvent & { unseen?: boolean }): void {
+        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? t("files.op.unnamed"), tag: this.tags.get(data.op_id) };
         const finished = isFinal(data.state);
         this.setOps((list) => {
             const rest = list.filter((o) => o.op_id !== data.op_id);
@@ -128,7 +144,7 @@ export class FilesOps {
         } finally {
             this.pendingStarts--;
         }
-        const label = sources.length === 1 ? baseName(sources[0]) : `${sources.length} items`;
+        const label = sources.length === 1 ? baseName(sources[0]) : t("files.op.items", { count: sources.length });
         this.labels.set(res.op_id, label);
         if (tag !== undefined) this.tags.set(res.op_id, tag);
         const held = this.early.get(res.op_id);
@@ -185,6 +201,7 @@ export class FilesOps {
     dispose(): void {
         this.unsubscribe?.();
         this.unsubscribe = null;
+        this.unsubscribeReconnect();
     }
 }
 
@@ -192,25 +209,37 @@ const isFinal = (state: FsOpEvent["state"]): boolean => state === "done" || stat
 
 /** The progress line, "Copying report.pdf · 3 of 10 · 45%", in two parts: "Copying report.pdf", which may be cut short in a narrow pane, and " · 3 of 10 · 45%", which must stay readable. */
 export function opProgressParts(op: OpView): { head: string; tail: string } {
-    const verb = op.kind === "move" ? "Moving" : "Copying";
+    const name = op.label;
     const parts: string[] = [];
-    if (op.total_items > 1) parts.push(`${Math.min(op.done_items + 1, op.total_items)} of ${op.total_items}`);
-    if (op.total_bytes > 0) parts.push(`${Math.floor((op.done_bytes / op.total_bytes) * 100)}%`);
-    return { head: `${verb} ${op.label}`, tail: parts.map((p) => ` · ${p}`).join("") };
+    if (op.total_items > 1) parts.push(t("files.op.progressItems", { current: Math.min(op.done_items + 1, op.total_items), total: op.total_items }));
+    if (op.total_bytes > 0) parts.push(t("files.op.progressPercent", { percent: Math.floor((op.done_bytes / op.total_bytes) * 100) }));
+    const head = op.kind === "move" ? t("files.op.moving", { name }) : t("files.op.copying", { name });
+    return { head, tail: parts.map((p) => ` · ${p}`).join("") };
 }
 
 /** What the status line says when an op ends. */
 export function opFinishedText(op: OpView): { text: string; tone: "info" | "error" } {
-    const verb = op.kind === "move" ? "Moved" : "Copied";
+    const move = op.kind === "move";
+    const name = op.label;
+    if (op.unseen) return { text: move ? t("files.op.moveUnseen", { name }) : t("files.op.copyUnseen", { name }), tone: "info" };
     // srv gives a reason when it stopped the op itself (a conflict nobody
     // answered for an hour): say that, not just "canceled" (ReAgent on #4221).
     if (op.state === "canceled" && op.error) return { text: op.error, tone: "error" };
-    if (op.state === "canceled") return { text: `${op.kind === "move" ? "Move" : "Copy"} canceled after ${op.done_items} of ${op.total_items}`, tone: "info" };
-    if (op.state === "failed") return { text: `Couldn't ${op.kind}: ${op.error ?? "it failed"}`, tone: "error" };
+    if (op.state === "canceled") {
+        const counts = { done: op.done_items, total: op.total_items };
+        return { text: move ? t("files.op.moveCanceled", counts) : t("files.op.copyCanceled", counts), tone: "info" };
+    }
+    if (op.state === "failed") {
+        const reason = op.error ?? t("files.op.itFailed");
+        return { text: move ? t("files.op.moveFailed", { reason }) : t("files.op.copyFailed", { reason }), tone: "error" };
+    }
     const failed = op.failures?.length ?? 0;
     if (failed > 0) {
         const first = op.failures![0];
-        return { text: `${verb} ${op.done_items - failed} of ${op.total_items}; ${baseName(first.path)}: ${first.error ?? "failed"}${failed > 1 ? ` (and ${failed - 1} more)` : ""}`, tone: "error" };
+        const values = { done: op.done_items - failed, total: op.total_items, name: baseName(first.path), reason: first.error ?? t("files.op.failed") };
+        const summary = move ? t("files.op.movedPartly", values) : t("files.op.copiedPartly", values);
+        const more = failed > 1 ? ` ${t("files.op.andMore", { count: failed - 1 })}` : "";
+        return { text: `${summary}${more}`, tone: "error" };
     }
-    return { text: `${verb} ${op.label}`, tone: "info" };
+    return { text: move ? t("files.op.moved", { name }) : t("files.op.copied", { name }), tone: "info" };
 }

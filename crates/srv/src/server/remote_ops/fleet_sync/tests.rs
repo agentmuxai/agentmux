@@ -353,3 +353,22 @@ async fn every_peer_is_synced_in_one_pass_not_one_per_resync() {
     assert_eq!(ids(&a), ids(&mine), "the first peer");
     assert_eq!(ids(&b), ids(&mine), "the second peer, in the same pass");
 }
+
+#[tokio::test]
+async fn the_signer_is_an_agent_the_send_finds_by_the_slug_whatever_case_its_name_is_shown_in() {
+    let state = crate::server::tests::test_state();
+    assert_eq!(signer(&state), None, "no agent runs here");
+    let mut ada = crate::backend::storage::agents::test_agent_def("uid-signer-ada", "Demo Ada", "claude", "host", 1, "");
+    ada.slug = "demo-signer-ada".into();
+    state.mstore.agent_def_insert(&mut ada).unwrap();
+    state.fleet_feed.observe(["Demo-Signer-Ada".to_string()]);
+    let slug = signer(&state).expect("an agent to sign with");
+    assert_eq!(slug, "demo-signer-ada");
+    assert_eq!(resolve_agent_id(&state.mstore, &slug).as_deref(), Ok("uid-signer-ada"));
+
+    // A name first in the list that no agent here answers to does not stand in the way of one that does.
+    state.fleet_feed.observe(["A-Signer-Nobody-Knows", "Demo-Signer-Ada"].map(String::from));
+    assert_eq!(signer(&state).as_deref(), Some("demo-signer-ada"));
+    state.fleet_feed.observe(["A-Signer-Nobody-Knows".to_string()]);
+    assert_eq!(signer(&state), None);
+}

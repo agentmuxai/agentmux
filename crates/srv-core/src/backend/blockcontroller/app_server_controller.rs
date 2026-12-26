@@ -45,11 +45,13 @@ struct QueuedMessage {
     images: Vec<String>,
     /// The person who sent it, when it is another person's: it goes with them if they are removed while it waits.
     person: Option<String>,
+    /// srv's own notes appended to `text`.
+    notes: Vec<String>,
 }
 
 impl From<String> for QueuedMessage {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new(), person: None }
+        Self { text, images: Vec::new(), person: None, notes: Vec::new() }
     }
 }
 
@@ -398,7 +400,8 @@ impl AppServerController {
     pub fn send_message_from(&self, message: String, images: Vec<String>, shown_by_pane: bool, record: Option<&RecordOrigin>) -> Result<(), String> {
         let words = record.map(|_| message.clone());
         let person = record.filter(|r| r.from_other_person()).and_then(|r| r.origin.person.as_ref()).map(|p| p.id.clone());
-        self.queue_or_start_turn(QueuedMessage { text: message, images, person })?;
+        let notes = record.map(|r| r.notes.clone()).unwrap_or_default();
+        self.queue_or_start_turn(QueuedMessage { text: message, images, person, notes })?;
         if let Some(words) = words {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, shown_by_pane, record);
@@ -479,6 +482,12 @@ impl AppServerController {
                 }
             });
         }
+    }
+}
+
+impl super::resync_steps::LeftStopped for AppServerController {
+    fn left_stopped(&self) {
+        self.set_status(STATUS_DONE);
     }
 }
 
@@ -588,6 +597,13 @@ impl Controller for AppServerController {
         self.stop_process();
         self.set_status(new_status);
         Ok(())
+    }
+
+    fn take_waiting_typed(&self) -> Vec<String> {
+        use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
+        let mut words = Vec::new();
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes));
+        words
     }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
@@ -808,7 +824,7 @@ mod tests {
     #[test]
     fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
         let controller = controller();
-        let message = |text: &str, person: Option<&str>| QueuedMessage { text: text.to_string(), images: Vec::new(), person: person.map(String::from) };
+        let message = |text: &str, person: Option<&str>| QueuedMessage { text: text.to_string(), images: Vec::new(), person: person.map(String::from), notes: Vec::new() };
         {
             let mut inner = controller.inner.lock().unwrap();
             inner.pending_messages.push_back(message("theirs", Some("loc:pat")));

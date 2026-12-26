@@ -32,6 +32,8 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 const signInOffered = vi.hoisted(() => ({ now: true }));
 vi.mock("@/app/store/server-caps", () => ({ accountSignInOffered: () => signInOffered.now }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
+const sayIfNotOpened = vi.hoisted(() => vi.fn());
+vi.mock("@/app/element/link-failed", () => ({ sayIfNotOpened }));
 
 import { ACTIVITY_CACHE_MS, ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
@@ -454,6 +456,8 @@ describe("the section", () => {
         expect(link.getAttribute("href")).toBe("agentmux://kanban/board/assistant-ef123456/task/14995");
         fireEvent.click(link);
         expect(openTask).toHaveBeenCalledWith({ number: 14995, board: "assistant-ef123456" }, { floating: false });
+        // Refused or not, what the open answers goes to the notice that says why.
+        expect(sayIfNotOpened).toHaveBeenCalledTimes(1);
         expect(screen.getByText("brief.md")).toBeTruthy();
         expect(screen.getByText("Message send")).toBeTruthy();
         expect(screen.queryByRole("link", { name: /brief/ })).toBeNull();
@@ -907,5 +911,15 @@ describe("which computer answers", () => {
         await waitFor(() => expect(screen.getByText(/^Works from the board/)).toBeTruthy());
         expect(document.querySelector("[data-answers]")).toBeNull();
         expect(button()).toBeNull();
+    });
+});
+
+describe("the name the Claude steps give the connector", () => {
+    const claude = () => ASSISTANT_VENDORS.find((v) => v.id === "claude")!;
+
+    it("is AgentMux, and AgentMux Staging only for a staging address", () => {
+        expect(claude().steps("https://cloud.example.test/api/assistant/mcp")).toContain("Name: AgentMux. ");
+        expect(claude().steps("https://muxbus.staging.agentmux.ai/api/assistant/mcp")).toContain("Name: AgentMux Staging. ");
+        expect(claude().steps()).not.toContain("Staging");
     });
 });

@@ -8,18 +8,32 @@
 use super::*;
 use crate::client::cmd_client;
 
+/// What setup starts from: the kept settings, else a first run's choices (`settings::read_for_setup`). Refused when a damaged
+/// file leaves where secrets were kept unknown and there is nobody to ask (`settings::store_unknown`).
+fn starting_settings(paths: &DataPaths, args: &setup::SetupArgs) -> Result<(settings::Settings, Option<String>), String> {
+    let secrets = paths.state_dir.join("secrets");
+    let ran = !settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &secrets, KEY_FILE_NAME);
+    // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its
+    // store (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own
+    // (`--home`) keeps its secrets in files there, whatever the machine has: the keychain is the person's, one for every server
+    // on the machine.
+    let never_ran = settings::first_run_applies(data_home_override().is_some(), !ran);
+    let damaged = settings::is_damaged(&paths.instance_dir);
+    let files_hold = std::fs::read_dir(&secrets).is_ok_and(|mut entries| entries.next().is_some());
+    let start = settings::read_for_setup(&paths.instance_dir, never_ran, args.secret_store, || {
+        settings::store_to_start_from(files_hold, data_home_override().is_some(), || settings::first_run_store(args.srv_bin.as_deref()))
+    })?;
+    match settings::store_unknown(damaged, ran, files_hold, args.secret_store, setup::asks(args), start.0.secret_store) {
+        Some(why) => Err(why),
+        None => Ok(start),
+    }
+}
+
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if args.check {
         return super::first_run::command(paths, args.json, &args.goal);
     }
-    // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
-    // (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own (`--home`) keeps
-    // its secrets in files there, whatever the machine has: the keychain is the person's, one for every server on the machine.
-    let never_ran = settings::first_run_applies(
-        data_home_override().is_some(),
-        settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.state_dir.join("secrets"), KEY_FILE_NAME),
-    );
-    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
+    let (current, files_because) = match starting_settings(paths, args) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
@@ -51,12 +65,19 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             return 2;
         }
     };
-    if let Err(e) = store_change_allowed(paths, args, current.secret_store, plan.settings.secret_store) {
+    if let Err(e) = answers_allowed(paths, args, current.secret_store, &plan.settings) {
         println!();
         warn!("setup: {e}");
         return 2;
     }
     println!("\nSetting up");
+    // The one step here that can fail on what the person's own files hold comes first, while the server still runs.
+    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
+        if let Err(e) = set_lan(&settings_file, on) {
+            return fail(&format!("cannot change the local network setting: {e}"));
+        }
+        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
+    }
     // The server stops first, so the new choices and the service take effect at its next start. With none running there is
     // nothing to say.
     if plan.start && state::read(&paths.instance_dir).is_some() {
@@ -70,12 +91,6 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&format!("cannot write the settings: {e}"));
     }
     println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
-    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
-        if let Err(e) = set_lan(&settings_file, on) {
-            return fail(&format!("cannot change the local network setting: {e}"));
-        }
-        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
-    }
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
@@ -107,6 +122,20 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     }
 }
 
+/// What setup refuses once the answers are in, before anything is changed or stopped.
+fn answers_allowed(paths: &DataPaths, args: &setup::SetupArgs, from: settings::SecretStore, to: &settings::Settings) -> Result<(), String> {
+    if let Some(refusal) = port_refusal(to.port, running(paths).map(|s| [s.web_port, s.ws_port])) {
+        return Err(refusal);
+    }
+    store_change_allowed(paths, args, from, to.secret_store)
+}
+
+/// The refusal for a port another program holds, asked before setup changes or stops anything: one typed as an answer has
+/// not been looked at yet (#51461). `ours` are the running server's own two ports.
+fn port_refusal(port: u16, ours: Option<[u16; 2]>) -> Option<String> {
+    (doctor::port_free_for(port, ours) == Some(false)).then(|| format!("{}. Nothing was changed.", winsvc_plan::port_taken(port, "agentmux setup --port <port>")))
+}
+
 /// `network:lan_discovery` in the settings file this server reads, set in place: the file's comments and layout stay, and
 /// the desktop app, which reads the same setting, sees the change.
 fn set_lan(file: &Path, on: bool) -> Result<(), agentmux_common::settings_file::UpdateError> {
@@ -134,7 +163,8 @@ fn apply_service(paths: &DataPaths, home: &Path, args: &setup::SetupArgs, plan: 
         match set_up_service(paths, home, asking) {
             Ok(Some(file)) => {
                 println!("  The service is installed ({}): AgentMux starts at every login.", file.display());
-                if cfg!(target_os = "linux") {
+                // A start says it by itself, and only to a person it holds for.
+                if cfg!(target_os = "linux") && !plan.start {
                     println!("  To keep it running with no one logged in: loginctl enable-linger $USER");
                 }
                 // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with
@@ -275,5 +305,15 @@ mod tests {
         std::fs::write(&broken, "{ not json").unwrap();
         assert!(set_lan(&broken, true).is_err());
         assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json", "a file with a mistake in it is not replaced");
+    }
+
+    /// A port typed at setup's question is looked at before anything is stopped or saved (#51461).
+    #[test]
+    fn a_port_another_program_holds_is_refused_and_the_servers_own_are_not() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = held.local_addr().unwrap().port();
+        let words = port_refusal(taken, Some([7380, 7381])).expect("another program holds it");
+        assert!(words.contains(&taken.to_string()) && words.contains("Nothing was changed"), "{words}");
+        assert_eq!(port_refusal(7380, Some([7380, 7381])), None, "the running server's own ports");
     }
 }

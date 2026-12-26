@@ -105,17 +105,29 @@ async fn nobody_hears_of_a_veto_before_it_is_recorded_and_the_windows_show_it_at
     assert_eq!(events(&state, EVENT_SENSITIVE_PENDING, &id).last().expect("an event")["status"], "vetoed", "no window goes on counting");
     assert!(events(&state, EVENT_SENSITIVE_CLEARED, &id).is_empty(), "and none is told that it is over");
     assert_eq!(heard(&uid), 0, "nor is the agent");
-    assert!(state.reactive_handler.get_audit_log(200).iter().all(|e| e.request_id != id));
+    assert!(audit_row(&state, &id).is_none(), "nor is it in the log");
 
     assert_eq!(ended(&id).await, Status::Vetoed);
+    assert_eq!(audit_row_for(&state, &id).await.source_agent.as_deref(), Some("operator"));
     assert_eq!((heard(&uid), events(&state, EVENT_SENSITIVE_CLEARED, &id).len()), (1, 1), "now they are, once");
-    assert_eq!(audit_row_for(&state, &id).source_agent.as_deref(), Some("operator"));
     assert_eq!(ran.load(Ordering::SeqCst), 0);
 }
 
-/// A row of `state.reactive_handler`'s audit log for `request_id`, if the countdown's run wrote one.
-fn audit_row_for(state: &AppState, request_id: &str) -> crate::backend::reactive::types::AuditLogEntry {
-    state.reactive_handler.get_audit_log(200).into_iter().find(|e| e.request_id == request_id).expect("an audit row for the run")
+/// The row about `request_id` in the audit log, all of it, if there is one yet.
+fn audit_row(state: &AppState, request_id: &str) -> Option<crate::backend::reactive::types::AuditLogEntry> {
+    state.reactive_handler.get_audit_log(usize::MAX).into_iter().find(|e| e.request_id == request_id)
+}
+
+/// The same, once it is there. An end that is tried again is recorded on a thread of its own, and only then do the agents, the
+/// windows and last this log hear of it: a test that waited for the record alone ([`ended`]) can look before they have.
+async fn audit_row_for(state: &AppState, request_id: &str) -> crate::backend::reactive::types::AuditLogEntry {
+    for _ in 0..400 {
+        if let Some(row) = audit_row(state, request_id) {
+            return row;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no audit row for {request_id}");
 }
 
 #[tokio::test]
@@ -136,7 +148,7 @@ async fn an_op_with_prompt_answer_and_level_facts_carries_them_into_the_audit_ro
     );
     open(&state, &id, Duration::from_millis(30)).unwrap();
     settled(&id).await;
-    let row = audit_row_for(&state, &id);
+    let row = audit_row_for(&state, &id).await;
     assert!(row.prompt.as_deref().unwrap().contains("wants to use the camera"));
     assert!(row.answer.as_deref().unwrap().contains("allow the camera"));
     assert!(row.level.as_deref().unwrap().contains("medium"), "{:?}", row.level);
@@ -151,7 +163,7 @@ async fn an_op_with_no_prompt_answer_or_level_facts_carries_none_of_the_three() 
     let id = approved("tower_pair", &[("device", "phone")]);
     open(&state, &id, Duration::from_millis(30)).unwrap();
     settled(&id).await;
-    let row = audit_row_for(&state, &id);
+    let row = audit_row_for(&state, &id).await;
     assert_eq!((row.prompt, row.answer, row.level), (None, None, None));
     assert_eq!(row.standing, Some(false));
 }
@@ -311,9 +323,9 @@ async fn a_refusal_that_can_not_be_written_is_tried_again() {
         let id = reg.request("u-asker", "asker", "tower_pair", &facts(&[("device", &device)]), "", now_ms()).unwrap().id;
         reg.fail_next(&id, readings, changes);
         refused_by_person(&state, &id);
-        assert!(state.reactive_handler.get_audit_log(200).iter().all(|e| e.request_id != id), "nothing is said before it is written: {readings:?} {changes:?}");
+        assert!(audit_row(&state, &id).is_none(), "nothing is said before it is written: {readings:?} {changes:?}");
         assert_eq!(ended(&id).await, Status::Vetoed, "{readings:?} {changes:?}");
-        let row = audit_row_for(&state, &id);
+        let row = audit_row_for(&state, &id).await;
         assert_eq!(row.source_agent.as_deref(), Some("operator"), "{readings:?} {changes:?}");
         assert!(row.reason.as_deref().is_some_and(|r| r.ends_with("| vetoed")), "{readings:?} {changes:?}: {:?}", row.reason);
     }
@@ -467,6 +479,7 @@ mod decide {
             assert_eq!(answer.await.unwrap()["outcome"], "vetoed");
         }
         assert_eq!(ended(&id).await, Status::Vetoed);
+        audit_row_for(&state, &id).await;
         assert_eq!((shown(), events(&state, EVENT_SENSITIVE_CLEARED, &id).len()), (1, 1), "one veto");
         assert_eq!(veto(&state, &id), "too_late", "once it is recorded");
     }

@@ -161,7 +161,9 @@ export type JektTrust =
     | "service-verified"
     | "self-declared"
     | "unverified"
-    | "network-claimed";
+    | "network-claimed"
+    /** The pane's own, never a marker's: a `*-verified` claim in a record that carries no origin srv verified. */
+    | "not-checked";
 
 /**
  * A muxbus jekt message, parsed out of the `[JEKT:FROM=... TIER=... ...]` /
@@ -550,6 +552,8 @@ export interface CliNoticeNode {
     percent?: number;
     /** `container_start`: the image being started. */
     image?: string;
+    /** `container_start`: the old container was removed first, with what was installed in it. */
+    rebuilt?: boolean;
     /** `container_image`: the container runs an older agent image (`outdated`), has been removed so
      *  the next message starts it from the current one (`updated`), or was moved to the current one by AgentMux
      *  while the agent was idle (`auto_updated`). `running` and `current` are the

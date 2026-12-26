@@ -43,6 +43,7 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 mod queued_from;
+pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
 pub mod resync_lock;
 pub mod resync_steps;
@@ -355,6 +356,12 @@ pub trait Controller: Send + Sync {
     /// overrides this today.
     fn stop_for_replace(&self, new_status: &str) -> Result<(), String> {
         self.stop(true, new_status)
+    }
+
+    /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
+    /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Stop gracefully because the block is being CLOSED: end any turn in
@@ -942,6 +949,12 @@ pub fn system_note_into_turn_or_hold(block_id: &str, key: &str, text: &str) -> b
     false
 }
 
+/// The one line a pane gets when the conversation it was to resume turned out not to be there.
+pub(crate) fn tell_conversation_gone(block_id: &str) {
+    let text = "[AgentMux] The conversation this pane was in could not be loaded, so this is a new session. The pane still shows it. Read your history and your Personal Memory before you go on.";
+    system_note_into_turn_or_hold(block_id, "account:conversation", text);
+}
+
 /// Is this forced replace merely a runtime-config change (model / effort /
 /// permission) on a controller that stays persistent — i.e. the one case that
 /// may be deferred to the end of an in-flight turn rather than killing it?
@@ -979,6 +992,11 @@ fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id
 /// 2. If the existing controller needs replacing (type changed, conn changed, force), stop it
 /// 3. Create a new controller if needed
 /// 4. Start it if status is init, or done when `respawn_if_done` allows (below)
+///
+/// An agent somebody stopped stays stopped: unless `force`, a block that records such a stop
+/// (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane shown again
+/// (a window reload, a restart, an upgrade) does not run it. A message or a start (always `force`) then does, in the same
+/// session.
 ///
 /// `respawn_if_done`: when the existing controller's status is
 /// `STATUS_DONE` (its process already exited), should this call revive it
@@ -1071,6 +1089,7 @@ pub fn resync_controller(
 
     let ctx = resync_steps::ResyncCtx {
         block,
+        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, force),
         tab_id,
         rt_opts,
         force,

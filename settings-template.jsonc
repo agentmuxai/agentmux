@@ -544,8 +544,8 @@
     // by path only. Bounds the size of Claude Code's own transcript. Default 50.
     // "attachments:claudesessioninlinemb": 50,
 
-    // Days an attachment's files are kept after last use. Images that were never sent are
-    // removed after 7 days (or this, if shorter). Default 30.
+    // A file that was never sent is removed after 7 days, or after this many days if that is
+    // fewer. A file that was sent is not removed by age. Default 30.
     // "attachments:retentiondays": 30,
 
     // -- Agents --
@@ -698,10 +698,6 @@
     // listed first on a tie. Empty: every agent dreams. A dream you queue yourself is not held
     // back by who the groups cover, but it runs on its group's runners.
     // "dreams:groups": [],
-
-    // The most Dreams passes one connected assistant is offered in 24 hours. A pass past that
-    // goes to the next runner of the group. 0 offers none.
-    // "dreams:assistantmaxpasses": 10,
 
     // Agents, by id, that never dream on their own, whatever the groups say.
     // "dreams:never": [],
@@ -1208,10 +1204,15 @@
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.
     // "supervisor:noprogress": 2,
 
-    // Seconds the Supervisor waits between a turn's end and its continuation. A turn that
-    // starts in that time (your message, a jekt, a job, a Schedule injection, a Stop) cancels
-    // it. 0 sends at once. See
-    // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
+    // Minutes an agent has been quiet after a turn before the Supervisor judges it. Most agents
+    // get their next message within minutes, so a turn's end is not judged at once: any new
+    // turn cancels the look. A question asked with the question tool pauses at once. 0 judges
+    // at the turn's end. See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D5.
+    // "supervisor:quiet": 10,
+
+    // The least seconds between a turn's end and its judgement, doubled after each
+    // continuation, for when supervisor:quiet is shorter than this. 0 adds no wait of its own.
+    // See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
     // "supervisor:cooldown": 30,
 
     // The most judge calls and continuations the Supervisor makes across all panes in a rolling
@@ -1223,12 +1224,12 @@
     // The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap
     // nothing is judged until the next day. 0 is no cap. See
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
-    // "supervisor:daily": 400,
+    // "supervisor:daily": 2000,
 
     // The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that
     // agent is not judged until the next day. 0 is no cap. See
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
-    // "supervisor:daily:agent": 60,
+    // "supervisor:daily:agent": 200,
 
     // Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude
     // account's small model, else the route model named in supervisor:judge:route and
@@ -1237,6 +1238,13 @@
     // the pane says so. See
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.
     // "supervisor:judge": "auto",
+
+    // Whether Claude may judge an agent that is not on Claude. The judge reads the end of the
+    // agent's conversation, so while this is off such an agent is judged only by the route
+    // model or the local model server you named; while it is on, a signed-in Claude account
+    // reads it too, and the pane's Supervisor chip names that account and whose sign-in it is.
+    // See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D7a.
+    // "supervisor:judge:othervendors": false,
 
     // Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone
     // set its mode. Leaders, the super agent, analysts, testers and your own agents are never
@@ -1375,9 +1383,9 @@
     // Warns when a disk has less than this percentage free.
     // "buildcache:warn_free_pct": 10,
 
-    // Removes the version folders an upgrade leaves behind, once a day. Off: it only writes
-    // what it would remove to the log. A hosted workspace removes by default.
-    // "oldversions:clean": false,
+    // Removes the version folders an upgrade leaves behind, once a day. Set it to false to keep
+    // them: what would be removed is then only written to the log.
+    // "oldversions:clean": true,
 
     // How many of the newest older versions are kept as the way back. A smaller value is read
     // as 1.
@@ -1483,12 +1491,12 @@
     // "cloud:publishpresence": true,
 
     // Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the
-    // default), staging, or the https address of a gateway someone runs (a bare host name, no
-    // port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to
-    // one gateway: switching signs this install out of the old one and in to the new one's,
-    // never sends one gateway's tokens to another, and switching back finds the old sign-in.
-    // The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this.
-    // Read when AgentMux starts: a change applies the next time it starts.
+    // default) or the https address of a gateway someone runs (a bare host name, no port or
+    // path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one
+    // gateway: switching signs this install out of the old one and in to the new one's, never
+    // sends one gateway's tokens to another, and switching back finds the old sign-in. The
+    // environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read
+    // when AgentMux starts: a change applies the next time it starts.
     // "cloud:gateway": "production",
 
     // Share what my agents are working on: other AgentMux instances on this computer and on the
@@ -1633,8 +1641,11 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
-    // agy:vertex:confirmed_project: The Google Cloud project ID the person confirmed for local
-    // billing guardrails.
+    // dreams:assistantmaxpasses: The most Dreams passes one connected assistant is offered in
+    // 24 hours. Unset: no limit. A pass past a limit goes to the next runner of the group. 0
+    // offers none.
+    // agy:vertex:confirmed_project: The Google Cloud project IDs the person confirmed for local
+    // billing guardrails: a list, or the one ID an earlier version wrote.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity
     // Vertex account.
     // agy:vertex:service_account: The service account (authentication principal) of the

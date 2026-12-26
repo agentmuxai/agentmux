@@ -87,6 +87,18 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
+/// The Secure Lobby: requests from people not accepted, the contacts and the blocked (the window only).
+pub const COMMAND_CONTACTS_VIEW: &str = "contacts.view";
+/// Accept a waiting request (the window only).
+pub const COMMAND_CONTACTS_ACCEPT: &str = "contacts.accept";
+/// Set a waiting request aside (the window only).
+pub const COMMAND_CONTACTS_IGNORE: &str = "contacts.ignore";
+/// Drop everything from a sender from now on (the window only).
+pub const COMMAND_CONTACTS_BLOCK: &str = "contacts.block";
+/// Undo a block (the window only).
+pub const COMMAND_CONTACTS_UNBLOCK: &str = "contacts.unblock";
+/// Take a contact back (the window only).
+pub const COMMAND_CONTACTS_REVOKE: &str = "contacts.revoke";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
@@ -383,7 +395,7 @@ pub const COMMAND_HIDE_NAMED_AGENT: &str = "hidenamedagent";
 /// conversation previews extracted from the filestore `output.state.json`
 /// snapshot. Powers the AgentPicker's "Recent sessions" surface so a
 /// pane crash that orphans a conversation becomes recoverable from
-/// normal UI. See `docs/incident/MAKS_CONVERSATION_2026_05_23.md`.
+/// normal UI.
 pub const COMMAND_LIST_RECENT_SESSIONS: &str = "listrecentsessions";
 
 // Agent definition branching
@@ -504,6 +516,8 @@ pub const COMMAND_ATTACHMENTS_CLEAN_UP_SENT_FILES: &str = "attachments.clean-up-
 /// Copy a stored attachment into a pane's working folder (container panes,
 /// SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §7).
 pub const COMMAND_ATTACHMENTS_COPY_TO_WORKDIR: &str = "attachments.copy-to-workdir";
+/// Write a stored attachment to the path the person chose ("Save file" in Chat).
+pub const COMMAND_ATTACHMENTS_SAVE_AS: &str = "attachments.save-as";
 /// List every block currently tracked (for the swarm aggregate view).
 /// Returns `AgentTrackedBlocksResult`.
 pub const COMMAND_AGENT_TRACKED_BLOCKS: &str = "agent.tracked-blocks";
@@ -1082,6 +1096,9 @@ pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
+pub const COMMAND_DREAM_ALL: &str = "agent:memory:dream_all";
+pub const COMMAND_DREAM_ALL_PLAN: &str = "agent:memory:dream_all_plan";
+pub const COMMAND_DREAM_ALL_STOP: &str = "agent:memory:dream_all_stop";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";

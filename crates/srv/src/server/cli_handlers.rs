@@ -184,7 +184,8 @@ async fn resolve_cli(
     let provider = crate::server::install_handlers::installable_provider(&cmd.provider_id)
         .map_err(|e| format!("resolvecli: {e}"))?;
     if crate::backend::cli_download::is_managed_install(provider.id) {
-        return resolve_by_download(&notices, &broker, &paths, &cmd, provider.id, &pinned_version).await;
+        let download = resolve_by_download(notices, broker, paths, cmd.block_id, provider.id, pinned_version);
+        return outliving_the_caller(download).await;
     }
     tracing::info!(
         provider = %provider.id,
@@ -491,6 +492,7 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
         auth_method,
         raw_output,
         store_problem: None,
+        sign_in_stamp: None,
     })
 }
 
@@ -503,7 +505,14 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
         let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
             .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
         let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
-        return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
+        let sign_in_stamp = crate::backend::agy_signin::sign_in_stamp(std::path::Path::new(dir));
+        return CheckCliAuthResult {
+            authenticated: signed_in,
+            email,
+            auth_method: signed_in.then(|| "Google account".to_string()),
+            sign_in_stamp,
+            ..CheckCliAuthResult::signed_out("")
+        };
     }
     let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
     let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
@@ -1005,19 +1014,18 @@ pub(crate) struct LocatedCli {
 /// package: the pinned file, its hash checked, unpacked under the install lock
 /// and marked complete (`backend::cli_download`).
 async fn resolve_by_download(
-    notices: &CliNotices,
-    broker: &Arc<crate::backend::mps::Broker>,
-    paths: &agentmux_common::DataPaths,
-    cmd: &CommandResolveCliData,
-    provider_id: &str,
-    pinned_version: &str,
+    notices: CliNotices,
+    broker: Arc<crate::backend::mps::Broker>,
+    paths: agentmux_common::DataPaths,
+    block_id: String,
+    provider_id: &'static str,
+    pinned_version: String,
 ) -> Result<ResolveCliResult, String> {
     use crate::backend::cli_install::InstallOutcome;
     use crate::backend::cli_notice::InstallState;
     let install_id = format!("{provider_id}-{pinned_version}-{}", agentmux_common::time::now_ms());
     let started = std::time::Instant::now();
-    notices.install(&install_id, pinned_version, InstallState::Installing, None, None);
-    let (block_id, broker) = (cmd.block_id.clone(), broker.clone());
+    notices.install(&install_id, &pinned_version, InstallState::Installing, None, None);
     let on_line = move |_: &'static str, line: &str| {
         tracing::info!(line = %line, "download output");
         if !block_id.is_empty() {
@@ -1025,10 +1033,10 @@ async fn resolve_by_download(
         }
     };
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let outcome = crate::backend::cli_download::install_managed_cli(paths, provider_id, &on_line, &stop).await;
+    let outcome = crate::backend::cli_download::install_managed_cli(&paths, provider_id, &on_line, &stop).await;
     match &outcome {
-        Ok(_) => notices.install(&install_id, pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
-        Err(e) => notices.install(&install_id, pinned_version, InstallState::Failed, None, Some(&e.to_string())),
+        Ok(_) => notices.install(&install_id, &pinned_version, InstallState::Installed, Some(started.elapsed().as_secs_f64()), None),
+        Err(e) => notices.install(&install_id, &pinned_version, InstallState::Failed, None, Some(&e.to_string())),
     }
     let (bin, source) = match outcome.map_err(|e| e.to_string())? {
         InstallOutcome::Installed(bin) => (bin, "installed"),
@@ -1039,6 +1047,14 @@ async fn resolve_by_download(
     tracing::info!(path = %bin, version = %version, source, "CLI installed (download)");
     notices.observe_version(&version);
     Ok(ResolveCliResult { cli_path: bin, version, source: source.to_string() })
+}
+
+/// Run `work` in a task of its own and wait for it. `resolvecli` has a time limit, and running out of it drops this
+/// wait, not the work: a long download still finishes and says how it went, and the next open finds it.
+async fn outliving_the_caller<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work).await.map_err(|e| format!("resolvecli: {e}"))?
 }
 
 /// The CLI a launch of `provider_id` would run, without installing anything:
