@@ -98,6 +98,8 @@ pub fn at_launch(
 }
 
 pub fn publish_account_details(project: &str, service_account: &str) {
+    #[cfg(test)]
+    PUBLISHED.with(|last| *last.borrow_mut() = Some(project.to_string()));
     let Some(config) = CONFIG.get() else { return };
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
@@ -111,6 +113,17 @@ pub fn publish_account_details(project: &str, service_account: &str) {
     if let Some(event_bus) = EVENT_BUS.get() {
         crate::backend::config_watcher_fs::broadcast_full_config(config, event_bus);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PUBLISHED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The project this test's thread last published for Settings.
+#[cfg(test)]
+pub fn last_published_project() -> Option<String> {
+    PUBLISHED.with(|last| last.borrow().clone())
 }
 
 fn not_started(why: &str) -> String {

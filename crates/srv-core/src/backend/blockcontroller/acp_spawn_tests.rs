@@ -1139,17 +1139,22 @@ fn an_answer_to_something_else_leaves_the_running_turns_numbers_alone() {
 }
 
 /// A controller of an agent billed on Vertex with no service account of its own (this computer's Google Cloud sign-in,
-/// or a hand-set project), on a project its owner has not confirmed.
-fn unconfirmed_cloud_agent() -> (AcpController, mpsc::Receiver<String>) {
-    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+/// or a hand-set project), with its session open.
+fn cloud_agent(block_id: &str, project: &str) -> (AcpController, mpsc::Receiver<String>) {
+    let c = AcpController::new("tab".into(), block_id.into(), None, None, None, None);
     let (tx, rx) = mpsc::channel(32);
     {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
-        inner.vertex_project = Some("proj-unconfirmed".into());
+        inner.vertex_project = Some(project.into());
     }
     (c, rx)
+}
+
+/// [`cloud_agent`] on a project its owner has not confirmed.
+fn unconfirmed_cloud_agent() -> (AcpController, mpsc::Receiver<String>) {
+    cloud_agent("brake-block", "proj-unconfirmed")
 }
 
 #[tokio::test]
@@ -1164,6 +1169,7 @@ async fn a_cloud_agent_without_a_service_account_waits_for_the_projects_confirma
     c.inner.lock().unwrap().session_id = None;
     let why = c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap_err();
     assert!(why.contains("owner confirmation"), "{why}");
+    assert_eq!(crate::backend::agy_vertex::last_published_project().as_deref(), Some("proj-unconfirmed"), "offered in Settings");
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "not queued");
 }
 
@@ -1175,6 +1181,7 @@ async fn a_cloud_agents_queued_message_waits_for_the_confirmation_too() {
     reader_of(&c).handle_line(json!({ "jsonrpc": "2.0", "id": 99, "result": { "stopReason": "end_turn" } }).to_string());
     assert!(rx.try_recv().is_err(), "nothing billed went out");
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"), "kept, not lost");
+    assert_eq!(crate::backend::agy_vertex::last_published_project().as_deref(), Some("proj-unconfirmed"), "offered in Settings");
 }
 
 #[tokio::test]
@@ -1185,29 +1192,52 @@ async fn a_cloud_agents_own_compact_waits_for_the_confirmation_too() {
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
 }
 
-/// What Settings writes when `project`'s owner confirms it, and a store for the spend record. Both are the process's, as
-/// the app's are, so the project is one no other test leaves unconfirmed.
+/// What Settings writes when `project`'s owner confirms it. The settings and the spend record's store are the
+/// process's, as the app's are: each test confirms projects of its own, and earlier confirmations stay.
 fn owner_confirms(project: &str) {
     use crate::backend::agy_vertex::spend;
-    let mut config = crate::backend::wconfig::FullConfigType::default();
+    use crate::backend::wconfig::{ConfigState, FullConfigType};
+    static SETTINGS: std::sync::OnceLock<std::sync::Arc<ConfigState>> = std::sync::OnceLock::new();
+    static CONFIRMED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut confirmed = CONFIRMED.lock().unwrap();
+    confirmed.push(project.to_string());
+    let mut config = FullConfigType::default();
     config.settings.extra.insert(spend::SETTING_OWNER_CONFIRMED.into(), json!(true));
-    config.settings.extra.insert(spend::SETTING_CONFIRMED_PROJECT.into(), json!([project]));
-    spend::install_config(std::sync::Arc::new(crate::backend::wconfig::ConfigState::with_config(config)));
-    spend::install_store(Some(std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap())));
+    config.settings.extra.insert(spend::SETTING_CONFIRMED_PROJECT.into(), json!(*confirmed));
+    let settings = SETTINGS.get_or_init(|| {
+        let settings = std::sync::Arc::new(ConfigState::new());
+        spend::install_config(settings.clone());
+        spend::install_store(Some(std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap())));
+        settings
+    });
+    settings.update_settings(config.settings);
 }
 
 #[tokio::test]
 async fn a_cloud_agent_on_a_confirmed_project_sends_and_the_turn_is_booked() {
     owner_confirms("proj-confirmed");
-    let c = AcpController::new("tab".into(), "vertex-confirmed-block".into(), None, None, None, None);
-    let (tx, mut rx) = mpsc::channel(32);
-    {
-        let mut inner = c.inner.lock().unwrap();
-        inner.stdin_tx = Some(tx);
-        inner.session_id = Some("sess-1".into());
-        inner.vertex_project = Some("proj-confirmed".into());
-    }
+    let (c, mut rx) = cloud_agent("vertex-confirmed-block", "proj-confirmed");
     assert_eq!(c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap(), SendOutcome::Sent);
     assert_eq!(prompt_sent(&mut rx).1, "hello");
     assert_eq!(c.inner.lock().unwrap().vertex_reservations.len(), 1, "booked under the project");
+}
+
+/// Two agents on two projects wait at once. Each refusal puts its own project in Settings, so both can be confirmed
+/// there without starting either again.
+#[tokio::test]
+async fn each_project_that_waits_is_offered_for_confirmation_when_it_is_refused() {
+    let offered = crate::backend::agy_vertex::last_published_project;
+    let (a, mut a_rx) = cloud_agent("vertex-wait-a", "proj-wait-a");
+    let (b, mut b_rx) = cloud_agent("vertex-wait-b", "proj-wait-b");
+    let hello = || BlockInputUnion::data(b"hello".to_vec());
+    assert!(a.submit_input(hello()).is_err());
+    assert!(b.submit_input(hello()).is_err());
+    assert_eq!(offered().as_deref(), Some("proj-wait-b"));
+    owner_confirms("proj-wait-b");
+    assert!(a.submit_input(hello()).is_err(), "b's confirmation is not a's");
+    assert_eq!(offered().as_deref(), Some("proj-wait-a"), "a is offered again, with no new launch");
+    owner_confirms("proj-wait-a");
+    assert_eq!(a.submit_input(hello()).unwrap(), SendOutcome::Sent);
+    assert_eq!(b.submit_input(hello()).unwrap(), SendOutcome::Sent);
+    assert_eq!((prompt_sent(&mut a_rx).1, prompt_sent(&mut b_rx).1), ("hello".to_string(), "hello".to_string()));
 }

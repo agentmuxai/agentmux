@@ -101,4 +101,28 @@ mod tests {
         let why = billed_project("agy", &env(&[("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", " ")]), None).unwrap_err();
         assert!(why.contains("GOOGLE_CLOUD_PROJECT") && why.contains("not started"), "{why}");
     }
+
+    #[test]
+    fn the_harness_is_told_the_booked_project_whatever_srvs_own_environment_holds() {
+        std::env::set_var("GOOGLE_CLOUD_QUOTA_PROJECT", "srv-own-proj");
+        std::env::set_var("GOOGLE_CLOUD_PROJECT", "srv-own-proj");
+        let routes = [
+            env(&[("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", "proj-a")]),
+            env(&[("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_QUOTA_PROJECT", "proj-a")]),
+            env(&[("AGY_ADC_AUTH", "true"), ("GOOGLE_CLOUD_PROJECT", "proj-a"), ("GOOGLE_CLOUD_QUOTA_PROJECT", " ")]),
+        ];
+        let seen: Vec<_> = routes
+            .into_iter()
+            .map(|mut launch| {
+                let (_, booked) = at_launch("agy", "agy", &mut launch, "block-1", None, None).unwrap();
+                // What the harness sees: the launch's own value, else srv's, which it inherits.
+                let child = |name: &str| launch.get(name).cloned().or_else(|| std::env::var(name).ok());
+                (booked, child("GOOGLE_CLOUD_QUOTA_PROJECT"), child("GOOGLE_CLOUD_PROJECT"))
+            })
+            .collect();
+        std::env::remove_var("GOOGLE_CLOUD_QUOTA_PROJECT");
+        std::env::remove_var("GOOGLE_CLOUD_PROJECT");
+        let a = Some("proj-a".to_string());
+        assert_eq!(seen, vec![(a.clone(), a.clone(), a.clone()); 3]);
+    }
 }
