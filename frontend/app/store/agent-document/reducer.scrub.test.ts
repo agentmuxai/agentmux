@@ -429,3 +429,35 @@ describe("a session that ends with a scrub", () => {
         expect((r.state.nodes[0] as { metadata: Record<string, unknown> }).metadata).toMatchObject({ canceled: true });
     });
 });
+
+describe("an open question that messages and notes came after", () => {
+    const later = [
+        { type: "user_message", id: "u", message: "from another agent", timestamp: 1 },
+        { type: "system_note", id: "n", text: "AgentMux was upgraded" },
+        { type: "jekt_message", id: "j", from: "a", to: "b", message: "hi" },
+    ] as unknown as DocumentNode[];
+
+    it("stays open at a reload: none of them is the agent going on", () => {
+        const r = update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [question("q1"), ...later] });
+
+        expect((r.state.nodes[0] as ToolNode).status).toBe("awaiting_answer");
+    });
+
+    it("is answered once the agent's own words follow", () => {
+        const r = update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [question("q1"), ...later, md("reply")] });
+
+        expect((r.state.nodes[0] as ToolNode).status).toBe("success");
+    });
+});
+
+describe("a result that lands after the pane was mounted again mid-call", () => {
+    it("keeps the call's command: the new pane's parser never saw the call, so its row has none", () => {
+        const restored = update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [tool("t1")] });
+
+        const done = tool("t1", { status: "success", params: {}, summary: "🔧 Bash", tool: "Other", toolName: "Unknown" });
+        const r = update(restored.state, { type: "StreamFlush", newNodes: [], updatedNodes: [done] });
+
+        const row = r.state.nodes[0] as ToolNode;
+        expect(row).toMatchObject({ status: "success", params: { command: "echo hi" }, summary: "🔧 Bash echo hi" });
+    });
+});

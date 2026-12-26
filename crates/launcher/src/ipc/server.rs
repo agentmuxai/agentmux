@@ -217,6 +217,7 @@ pub fn run_ipc_server(
     listener: tokio::net::UnixListener,
     ctx: ServerCtx,
 ) -> tokio::task::JoinHandle<()> {
+    crate::fault_stop::STARTED.socket(std::path::Path::new(&socket_path));
     tokio::spawn(async move {
         let ctx = Arc::new(ctx);
         crate::log(&format!("[ipc] server starting on {}", socket_path));
