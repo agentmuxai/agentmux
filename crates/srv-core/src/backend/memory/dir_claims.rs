@@ -177,6 +177,19 @@ pub(crate) fn held_exclusively(fs: &FileStore, uid: &str, dir: &Path) -> Result<
     Ok(claims.uids.contains_key(uid) && claims.uids.len() == 1)
 }
 
+/// Whether `dir`, which `uid` used before from working directory `cwd`, is still its alone: the rules of
+/// [`check_and_claim`], but nothing is claimed.
+pub(crate) fn still_exclusive(
+    fs: &FileStore,
+    mstore: &Store,
+    uid: &str,
+    dir: &Path,
+    cwd: &str,
+    deadline: std::time::Instant,
+) -> Result<bool, StoreError> {
+    Ok(held_exclusively(fs, uid, dir)? && known_shared_or_vetoed(mstore, uid, &dir_id(dir), cwd, deadline).is_none())
+}
+
 /// Whether another agent uses `dir`: it has claimed it (in any channel), or
 /// resolves to it in this channel's store. Read-only. For offering a folder
 /// for adoption (spec §2.1.4), which must exclude folders shared with
