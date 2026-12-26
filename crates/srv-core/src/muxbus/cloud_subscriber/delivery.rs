@@ -211,7 +211,8 @@ pub(super) async fn claim_and_deliver(
         }
         // Not held, and its agent can't work now: injected it would start a turn that ends in an error (HTTP 429).
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
-        if hooks.give_back_for_unavailable(mstore, handler, &req) {
+        if hooks.wake_for_relayed(&req) || hooks.give_back_for_unavailable(mstore, handler, &req) { // the first: it is being started
+            super::live_names::await_start(agent_id);
             delivery_status::left_at_relay(agent_id);
             steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::GivenBack);
             note_flow(&req, MessageFlowOutcome::Queued);

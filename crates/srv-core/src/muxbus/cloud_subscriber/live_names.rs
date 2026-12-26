@@ -104,6 +104,32 @@ impl NameDirectory {
     }
 }
 
+/// Names whose message went back to the relay to wait: for an agent that is being started, or one that can't work now.
+static AWAITED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+pub(super) fn await_start(name: &str) {
+    AWAITED.lock().unwrap().insert(name.to_lowercase());
+}
+
+/// A registration: subscribe what is new. `true` when an awaited agent is up, so the caller pulls now and not at the next
+/// catch-up.
+pub(super) async fn on_registration(handler: &ReactiveHandler) -> bool {
+    subscribe_live(handler).await;
+    take_arrived(handler).await
+}
+
+/// Whether an awaited agent has registered since, forgetting each that has.
+async fn take_arrived(handler: &ReactiveHandler) -> bool {
+    if AWAITED.lock().unwrap().is_empty() {
+        return false;
+    }
+    let (live, dir) = (registered_agents(handler), directory().await);
+    let mut awaited = AWAITED.lock().unwrap();
+    let before = awaited.len();
+    awaited.retain(|name| !is_held(name, &live, &dir));
+    awaited.len() < before
+}
+
 /// Every name the subscription should hold for `live`: each registration's
 /// own names and every name the directory gives its agent. Lowercased, sorted.
 pub(super) fn wanted(live: &[LiveAgent], dir: &NameDirectory) -> Vec<String> {
@@ -190,10 +216,26 @@ fn log_added(added: &[String]) {
     }
 }
 
+/// The agents this host answers for now: the live registrations, and the agents AgentMux stopped by itself, which a
+/// message starts again.
+pub(super) fn live_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+    with_sleeping(registered_agents(handler), crate::muxbus::server_hooks::hooks().sleeping_agents())
+}
+
+/// `live` and an entry for each UID in `sleeping` it lacks. Such an entry has no bound name: the directory gives its names.
+pub(super) fn with_sleeping(mut live: Vec<LiveAgent>, sleeping: Vec<String>) -> Vec<LiveAgent> {
+    for uid in sleeping {
+        if !live.iter().any(|a| a.uid.as_deref() == Some(uid.as_str())) {
+            live.push(LiveAgent { names: Vec::new(), uid: Some(uid) });
+        }
+    }
+    live
+}
+
 /// The registry's live registrations now, by the same liveness the lease
 /// tick has always used (`has_live_name`). Takes the handler's lock once per
 /// call, never while holding the subscriber's.
-pub(super) fn live_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
+fn registered_agents(handler: &ReactiveHandler) -> Vec<LiveAgent> {
     handler
         .list_agents()
         .into_iter()
@@ -292,7 +334,7 @@ static REGISTERED: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLoc
 
 /// A pane registered: a session subscribes its names now rather than at the
 /// next lease tick. No locks taken, so safe under the handler's.
-pub(crate) fn registration_changed() {
+pub fn registration_changed() {
     REGISTERED.notify_one();
 }
 

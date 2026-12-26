@@ -66,6 +66,14 @@ pub trait ServerHooks: Send + Sync {
     /// The relay delivered, or held for its agent, the message `msg` from `source` to `target`: remember it as delivered, so a copy
     /// that comes over the network later is not delivered again.
     fn taken_from_relay(&self, source: &str, target: &str, msg: &str);
+
+    /// UIDs of the agents here that AgentMux stopped by itself (idle, or to make room) and that aren't running. Nobody chose
+    /// that stop, so their names stay subscribed.
+    fn sleeping_agents(&self) -> Vec<String>;
+
+    /// A relayed message for one of [`Self::sleeping_agents`]: start it. `true` when the caller gives the claim back to the
+    /// relay, which offers the message again once the agent is up.
+    fn wake_for_relayed(&self, req: &InjectionRequest) -> bool;
 }
 
 static HOOKS: OnceLock<&'static dyn ServerHooks> = OnceLock::new();
@@ -130,7 +138,17 @@ impl ServerHooks for NotReady {
     }
     fn send_receipt(&self, _: InjectionRequest) {}
     fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
+    fn sleeping_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn wake_for_relayed(&self, _: &InjectionRequest) -> bool {
+        false
+    }
 }
+
+/// The agents a delivery test declares stopped by AgentMux, by the name it sends to: their messages start them.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) static TEST_SLEEPING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// The agents a delivery test declares out of quota: the plain steps give their messages back to the relay.
 #[cfg(any(test, feature = "test-support"))]
@@ -174,6 +192,13 @@ impl ServerHooks for PlainSteps {
     }
     fn send_receipt(&self, _: InjectionRequest) {}
     fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
+    // Empty, so one test's entry never shows in another's live agents; `with_sleeping` is tested by itself.
+    fn sleeping_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn wake_for_relayed(&self, req: &InjectionRequest) -> bool {
+        TEST_SLEEPING.lock().unwrap().contains(&req.target_agent)
+    }
 }
 
 #[cfg(test)]

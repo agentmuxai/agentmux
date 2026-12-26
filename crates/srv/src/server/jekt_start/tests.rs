@@ -430,3 +430,73 @@ async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
     assert_eq!(held["starting"], true, "{held}");
     crate::backend::blockcontroller::delete_controller(&block);
 }
+
+/// A parked agent block stopped by AgentMux itself, or by a person with `by_agentmux` false.
+async fn stopped_agent(state: &AppState, tab: &str, uid: &str, by_agentmux: bool) -> String {
+    use crate::server::app_api::agent_attach::{set_desired, set_stopped_by_agentmux, DESIRED_STOPPED};
+    let block = seed_agent_block(state, tab, uid).await;
+    dispatch_apply(state, Command::ParkBlock { tab_id: tab.to_string(), block_id: block.clone() }).await;
+    if by_agentmux {
+        set_stopped_by_agentmux(&state.mstore, &block, "idle with no view");
+    } else {
+        set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    }
+    block
+}
+
+/// Only what AgentMux stopped by itself stays subscribed at the relay, and nothing when agents do not stay available.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_agent_agentmux_stopped_is_still_listened_for() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-chosen", false).await;
+
+    assert_eq!(sleeping_agents(&state), vec!["ag-asleep".to_string()]);
+
+    set_always_available(&state, false);
+    assert!(sleeping_agents(&state).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proven_lan_peer_starts_only_an_agent_agentmux_stopped() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    stopped_agent(&state, &tabs[0], "ag-lan-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-lan-chosen", false).await;
+    let from_lan = InjectionRequest { delivery_tier: Some("lan".into()), lan_verified: Some(true), source_agent: Some("peer".into()), ..Default::default() };
+
+    assert!(may_start_sleeping(&state, &from_lan, "ag-lan-asleep"));
+    assert!(!may_start_sleeping(&state, &from_lan, "ag-lan-chosen"), "stopped on purpose");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { lan_verified: None, ..from_lan.clone() }, "ag-lan-asleep"), "not proven");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { sig_verified: Some(false), ..from_lan.clone() }, "ag-lan-asleep"), "failed signature");
+    assert!(!may_start_sleeping(&state, &InjectionRequest { unproven: true, ..from_lan }, "ag-lan-asleep"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relayed_message_starts_an_agent_agentmux_stopped_and_waits_at_the_relay() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let asleep = stopped_agent(&state, &tabs[0], "ag-relay-asleep", true).await;
+    stopped_agent(&state, &tabs[0], "ag-relay-chosen", false).await;
+    let notice = |target: &str| InjectionRequest { target_agent: target.into(), delivery_tier: Some("wan".into()), source_agent: Some("review-bot".into()), request_id: Some(format!("relay-{target}")), ..Default::default() };
+
+    assert!(!wake_for_relayed(&state, &notice("ag-relay-chosen")), "stopped on purpose");
+    assert!(!wake_for_relayed(&state, &InjectionRequest { reagent_verified: Some(false), ..notice("ag-relay-asleep") }), "failed signature");
+    assert!(!wake_for_relayed(&state, &notice("ag-nowhere")));
+    assert_eq!(desired_of(&state, &asleep).await.as_deref(), Some("stopped"), "none of those started it");
+
+    assert!(wake_for_relayed(&state, &notice("ag-relay-asleep")));
+    for _ in 0..100 {
+        if state.reactive_handler.has_uid_registration("ag-relay-asleep") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(state.reactive_handler.has_uid_registration("ag-relay-asleep"), "it was started");
+    assert!(!wake_for_relayed(&state, &notice("ag-relay-asleep")), "running now: the message is delivered as any other");
+    crate::backend::blockcontroller::delete_controller(&asleep);
+}

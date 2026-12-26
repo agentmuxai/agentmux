@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     delivery_name, directory_from, in_grace, is_held, live_agents, orphaned_subscriptions, seed, subscribe_missing,
-    wanted, LiveAgent, NameDirectory, FORMER_SLUG_GRACE,
+    wanted, with_sleeping, LiveAgent, NameDirectory, FORMER_SLUG_GRACE,
 };
 use crate::backend::reactive::handler::{LookupOutcome, ReactiveHandler};
 use crate::muxbus::cloud_subscriber::{CloudSubscriber, CtrlMsg};
@@ -207,4 +207,19 @@ fn a_former_display_name_is_held_for_its_grace_period() {
     let after = directory_from(&store, now + FORMER_SLUG_GRACE.as_millis() as i64 + 1).unwrap();
     assert!(!wanted(&live, &after).contains(&"zed-prime".to_string()));
     assert!(!is_held("zed-prime", &live, &after));
+}
+
+#[test]
+fn an_agent_agentmux_stopped_keeps_its_names_subscribed() {
+    let dir = NameDirectory::from_defs([("uid-a", "wren", "Wren"), ("uid-b", "klon", "Klon")]);
+    let live = with_sleeping(Vec::new(), vec!["uid-a".to_string()]);
+
+    assert_eq!(wanted(&live, &dir), ["wren"]);
+    assert!(is_held("Wren", &live, &dir));
+    assert!(orphaned_subscriptions(&["wren".into()], &live, &dir).is_empty());
+    assert_eq!(orphaned_subscriptions(&["klon".into()], &live, &dir), ["klon"]);
+    assert_eq!(delivery_name("wren", &live, &dir), "wren");
+
+    let running = vec![LiveAgent { names: vec!["wren".into()], uid: Some("uid-a".into()) }];
+    assert_eq!(with_sleeping(running.clone(), vec!["uid-a".to_string()]), running, "one entry per agent");
 }

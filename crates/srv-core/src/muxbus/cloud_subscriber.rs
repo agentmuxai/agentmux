@@ -690,7 +690,7 @@ where
             why = watchdog.silent() => return Err(why),
 
             _ = live_names::registrations_changed() => {
-                live_names::subscribe_live(handler).await;
+                if live_names::on_registration(handler).await && catch_up(base, token, http, agents, mstore).await { return Ok(()) }
             }
 
             _ = catch_up_interval.tick() => {

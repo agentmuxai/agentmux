@@ -65,8 +65,8 @@ fn cannot_run_answer(request_id: &str, target: &str, why: &str) -> serde_json::V
 const CANNOT_RUN: &str = "cannot_run";
 
 /// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
-/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
-/// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
+/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer starts it only
+/// when AgentMux stopped it by itself, `jekt_start::may_start_sleeping`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
 fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
     let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
         || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));

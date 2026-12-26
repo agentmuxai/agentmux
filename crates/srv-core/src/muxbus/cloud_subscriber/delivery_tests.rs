@@ -731,3 +731,18 @@ async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
     assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
     assert!(typed.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_message_for_an_agent_agentmux_stopped_goes_back_to_the_relay_while_it_starts() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent_name());
+    crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().push(agent.clone());
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }])), true).await;
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    assert!(typed.lock().unwrap().is_empty());
+    assert!(crate::muxbus::delivery_status::has_left_at_relay(&agent));
+    crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().retain(|a| a != &agent);
+}

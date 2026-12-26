@@ -5,10 +5,12 @@
 //! `agents:always_available` on, a message that finds its agent stopped starts it instead of only
 //! waiting for someone to open it.
 //!
-//! - A held message (`HoldReason::NotRunning`): `hold_with_reason` has already kept the row, and only
-//!   a host-tier, full-key sender gets that far (`hold_applies`), so a LAN or WAN peer or an
-//!   unverified sender never starts an agent. The start runs in the background; the replay delivers
-//!   the row when the agent registers (`jekt_held`).
+//! - A held message (`HoldReason::NotRunning`): `hold_with_reason` has already kept the row, for a
+//!   host-tier, full-key sender (`hold_applies`) or a LAN peer that proved who it is (`peer_waits`).
+//!   The start runs in the background; the replay delivers the row when the agent registers (`jekt_held`).
+//!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
+//! - A message at the cloud relay for an agent AgentMux stopped by itself ([`wake_for_relayed`]): its
+//!   names stay subscribed, and the message is left at the relay until the agent is up.
 //! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
 //!   for it to register and then delivers.
 //!
@@ -126,12 +128,75 @@ pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, regi
     }
 }
 
-/// Whether the sender may start an agent: not one whose signature failed (`sig_verified` is `Some(false)`
-/// only for a sender that has a key and did not prove it). A message from another machine on the LAN never starts one: this
-/// machine holds it (`jekt_hold::peer_waits`), and the agent's own machine decides when it runs.
+/// Whether the sender may start any stopped agent: not one whose signature failed (`sig_verified` is `Some(false)`
+/// only for a sender that has a key and did not prove it), and not a message from another machine on the LAN, which
+/// starts only what AgentMux stopped by itself ([`may_start_sleeping`]).
 fn may_start(req: &InjectionRequest) -> bool {
     // An unproven message never starts or wakes a stopped agent: it waits for the agent's next turn.
     !req.unproven && req.sig_verified != Some(false) && req.delivery_tier.as_deref() != Some("lan")
+}
+
+/// The agents here that AgentMux stopped by itself (idle, or to make room) and that aren't running: nobody chose that
+/// stop, so what is sent to them is still theirs to get, and starts them.
+pub(super) fn sleeping_agents(state: &AppState) -> Vec<String> {
+    if !enabled(state) {
+        return Vec::new();
+    }
+    let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
+        return Vec::new();
+    };
+    let mut uids: Vec<String> = blocks
+        .into_iter()
+        .filter(|(block, _)| super::app_api::agent_attach::stopped_by_agentmux(block))
+        .filter_map(|(block, _)| crate::sagas::park_agents::agent_of_block(state, &block.oid, &block))
+        .map(|agent| agent.id)
+        .filter(|uid| may_be_started(state, uid))
+        .collect();
+    uids.sort();
+    uids.dedup();
+    uids
+}
+
+/// Nothing runs the agent `uid`, and it was not handed to another computer or retired: its names and its relay lease are
+/// still this host's to keep.
+fn may_be_started(state: &AppState, uid: &str) -> bool {
+    !state.reactive_handler.has_uid_registration(uid) && crate::backend::agent_admission::handed_over_check(&state.mstore, uid, "").is_none()
+}
+
+/// Whether AgentMux stopped the agent `uid` by itself and a message may start it: judged on the block that keeps the agent.
+fn is_sleeping(state: &AppState, uid: &str) -> bool {
+    may_be_started(state, uid)
+        && super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
+            .ok()
+            .flatten()
+            .is_some_and(|b| super::app_api::agent_attach::stopped_by_agentmux(&b.block))
+}
+
+/// A LAN peer that proved who it is may start an agent AgentMux stopped by itself, as a message from this machine does.
+fn may_start_sleeping(state: &AppState, req: &InjectionRequest, uid: &str) -> bool {
+    req.delivery_tier.as_deref() == Some("lan")
+        && !req.unproven
+        && req.sig_verified != Some(false)
+        && super::jekt_hold::verified_peer(req)
+        && is_sleeping(state, uid)
+}
+
+/// A message pulled from the cloud relay for an agent AgentMux stopped by itself: start it, unless a signature on the
+/// message failed or its sender's install is revoked. `true` when the message is to wait at the relay for the agent.
+pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool {
+    if req.unproven || req.reagent_verified == Some(false) || req.wan_check().forces_sensitive() {
+        return false;
+    }
+    let Some(target) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else {
+        return false;
+    };
+    let Some((uid, _slug)) = super::reactive::defined_here(&state.mstore, &target) else {
+        return false;
+    };
+    if !enabled(state) || !is_sleeping(state, &uid) {
+        return false;
+    }
+    matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
 }
 
 /// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
@@ -220,7 +285,7 @@ impl HeldStart {
 /// refuse it. The row stays held and the replay delivers it once the agent registers, so a failed start
 /// loses nothing.
 pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_uid: &str) -> HeldStart {
-    if !starts_the_agent(enabled(state) && may_start(req)) {
+    if !starts_the_agent(enabled(state) && (may_start(req) || may_start_sleeping(state, req, target_uid))) {
         return HeldStart::No;
     }
     if wanted_stopped(state, target_uid) && !urgent_from_lead(state, req, target_uid) {

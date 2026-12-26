@@ -59,6 +59,13 @@ pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
 #[track_caller]
 pub(crate) fn set_stopped_by_agentmux(mstore: &Store, block_id: &str, why: &str) {
     record_desired(mstore, block_id, DESIRED_STOPPED, Some(why));
+    // Its process has just unregistered it, which dropped its relay names; they are subscribed again (`jekt_start`).
+    crate::muxbus::cloud_subscriber::live_names::registration_changed();
+}
+
+/// Whether the block records a stop AgentMux decided by itself.
+pub(crate) fn stopped_by_agentmux(block: &Block) -> bool {
+    desired_of(block).as_deref() == Some(DESIRED_STOPPED) && !obj::meta_get_string(&block.meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
 }
 
 /// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
