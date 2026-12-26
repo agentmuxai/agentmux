@@ -669,7 +669,7 @@ impl Store {
         Ok(conn.execute(
             "UPDATE db_job_runs
                 SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.called_off', json('true'))
-              WHERE job_id = ?1 AND state = 'scheduled' AND reason = '' AND ended_at_ms IS NULL AND trigger <> 'manual'",
+              WHERE job_id = ?1 AND state = 'scheduled' AND reason = '' AND ended_at_ms IS NULL AND trigger_kind <> 'manual'",
             params![job_id],
         )?)
     }
