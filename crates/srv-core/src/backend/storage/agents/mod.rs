@@ -332,7 +332,7 @@ pub struct InstanceUpdate {
 /// strings on the wire rather than `Option<String>` to match the
 /// existing schema conventions (`NOT NULL DEFAULT ''`). Callers
 /// that need structured absence can use `.is_empty()`.
-#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AgentInstance {
     pub id: String,

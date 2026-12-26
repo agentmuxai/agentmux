@@ -8,6 +8,7 @@
  */
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createPacedMemo } from "../agent/typing-pace";
 import { KanbanModel } from "../kanban/kanban-model";
 import type { KanbanTask } from "../kanban/kanban-types";
 import { srvList } from "./atlas-srv";
@@ -21,7 +22,8 @@ export function useAtlasTasks(): Accessor<readonly KanbanTask[]> {
     const kanban = new KanbanModel();
     kanban.setVisible(true);
     onCleanup(() => kanban.setVisible(false));
-    return () => kanban.board()?.tasks ?? [];
+    // A new board lays the whole map out again, so it waits for a pause in typing (agent/typing-pace.ts).
+    return createPacedMemo(() => kanban.board()?.tasks ?? []);
 }
 
 /** The work of `agent`, the one whose card is open, or null with no card open or nothing known. */

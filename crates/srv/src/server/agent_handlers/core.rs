@@ -849,8 +849,13 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // A job outliving its agent would keep starting turns nobody wants, and nobody but the dead creator could stop it
     // (wish #139). The jobs' own rows name it, so they are found after the definition is removed.
     crate::server::cron_authority::pause_jobs_of(state, id, &slug, "owner deleted");
+    // One copied here from another channel has the original's id: what the machine keeps under that id is the
+    // original's too.
+    let imported_copy = state.mstore.agent_def_was_imported(id);
     // What the person chose for a pair this agent was in is not kept for the pair it was.
-    crate::backend::folder_overlap::forget_agent(id);
+    if !imported_copy {
+        crate::backend::folder_overlap::forget_agent(id);
+    }
     crate::server::app_api::folder_overlap::forget_asks_of(state, id);
     // A key account's gateway token ends with the agent, before the container's own cleanup (which also ends it) runs.
     crate::backend::model_gateway::token::revoke(id, crate::backend::model_gateway::catalog::KEY_ROUTE_ID);
@@ -858,8 +863,8 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // A container agent's container and volumes (a developer agent's build output is gigabytes) go with it.
     // The container is named by the definition's id, a UUID that no later agent is given, so a new agent
     // created meanwhile cannot meet this cleanup; it runs detached so the delete does not wait out a stop.
-    // One copied here from another channel has the original's id: they are the original's too, and stay.
-    if state.mstore.agent_def_was_imported(id) {
+    // An imported copy's are the original's, and stay.
+    if imported_copy {
         tracing::info!(agent = id, "deleted an agent imported from another channel: its container and volumes are left to the original");
     } else if let Some(cm) = state.container_manager.get().await {
         let name = crate::backend::container::container_name_for_slug(id);

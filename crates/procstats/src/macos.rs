@@ -113,16 +113,31 @@ fn c_name(raw: &[c_char]) -> String {
 /// The executable's file name, from its path (no same-user check), else the
 /// 16-character `comm`.
 fn exe_name(pid: u32, comm: &[c_char]) -> String {
+    match program_path(pid) {
+        Some(path) => base_name(&path.to_string_lossy()).to_string(),
+        None => c_name(comm),
+    }
+}
+
+/// The path of the program `pid` runs, for any user's process. `None` when the system won't say.
+pub fn program_path(pid: u32) -> Option<std::path::PathBuf> {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     let n = unsafe { libc::proc_pidpath(pid as c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if n > 0 {
-        if let Ok(path) = CStr::from_bytes_until_nul(&buf).map(|c| c.to_string_lossy().into_owned()) {
-            if !path.is_empty() {
-                return base_name(&path).to_string();
-            }
-        }
+    if n <= 0 {
+        return None;
     }
-    c_name(comm)
+    let path = CStr::from_bytes_until_nul(&buf).ok()?.to_string_lossy().into_owned();
+    (!path.is_empty()).then(|| path.into())
+}
+
+/// Whether `pid` runs as root; the system answers this for any user's process.
+pub fn is_root(pid: u32) -> Option<bool> {
+    pidinfo::<ProcBsdShortInfo>(pid, PROC_PIDT_SHORTBSDINFO).map(|info| info.pbsi_uid == 0)
+}
+
+/// Whether `pid` has a controlling terminal. Same user only.
+pub fn has_terminal(pid: u32) -> Option<bool> {
+    pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|info| info.e_tdev != 0 && info.e_tdev != u32::MAX)
 }
 
 pub fn snapshot() -> std::io::Result<Vec<ProcInfo>> {

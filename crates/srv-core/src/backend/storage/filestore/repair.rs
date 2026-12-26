@@ -164,6 +164,26 @@ pub fn request(db: &Path, found_by: &str, zone: Option<&str>, now_ms: u64) -> st
     write_json(&paths.marker, &marker)
 }
 
+/// How long the regular check leaves a repair alone that was given up: it finds the same damage at every start.
+const GIVEN_UP_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// [`request`] by the regular check of the store. `Ok(false)`: not asked for, because the last repair failed and was given up
+/// within the last week. A start would otherwise try it, for minutes, every time.
+pub fn request_by_check(db: &Path, now_ms: u64) -> std::io::Result<bool> {
+    let given_up = read_json::<Last>(&Paths::for_db(db).last).is_some_and(|l| l.error.is_some() && now_ms.saturating_sub(l.at_ms) < GIVEN_UP_FOR_MS);
+    if given_up && !requested(db) {
+        return Ok(false);
+    }
+    request(db, "quick_check", None, now_ms).map(|()| true)
+}
+
+/// Whether the store is not known to be whole: a repair is asked for or has not put back yet what other copies hold, or this
+/// process's last check (`sound`) found a problem or has not ended yet (`None`). What else holds a conversation is not removed
+/// meanwhile. In a process whose checks never run that is never, which is the safe side.
+pub fn unfinished(db: &Path, sound: Option<bool>) -> bool {
+    needs_start(db) || sound != Some(true)
+}
+
 /// Whether a repair was asked for.
 pub fn requested(db: &Path) -> bool {
     Paths::for_db(db).marker.exists()

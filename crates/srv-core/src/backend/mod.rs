@@ -88,9 +88,15 @@ pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod factory;
+pub mod factory_reminders;
+pub mod factory_rules;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;
+#[cfg(target_os = "macos")]
+pub mod macos_signature;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub mod ssh_from_here;
 pub mod instance_registry;
 pub mod narrated_events;
 pub mod pending_background_pids;
