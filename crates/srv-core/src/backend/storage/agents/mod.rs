@@ -277,6 +277,19 @@ impl crate::backend::storage::store::Store {
         })
     }
 
+    /// A launch is about to run the agent in `work_dir` and save that on it. When the agent has no folder yet and this is the
+    /// default one of its name, it is recorded as that: another agent of the same name can run there too, and saved without
+    /// the record it would pass for the agent's own at the next launch. Not for a folder that was allocated for this launch.
+    pub fn note_default_folder(&self, agent_id: &str, work_dir: &str) -> Result<(), crate::backend::storage::error::StoreError> {
+        use crate::backend::base::expand_home_dir_safe;
+        let Some(agent) = self.agent_def_get(agent_id)?.filter(|a| a.working_directory.trim().is_empty()) else { return Ok(()) };
+        let default = default_agent_working_dir(&agent.name);
+        if expand_home_dir_safe(work_dir) != expand_home_dir_safe(&default) {
+            return Ok(());
+        }
+        self.record_fallback_folder(agent_id, &default)
+    }
+
     /// Whether `folder` is the fallback folder recorded for the agent, however it is spelled: written out under
     /// `~`, or resolved on disk.
     pub fn is_recorded_fallback_folder(&self, agent_id: &str, folder: &str) -> bool {

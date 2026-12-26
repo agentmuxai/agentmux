@@ -244,7 +244,8 @@ pub(super) fn require_local_agent_row(mstore: &Store, agent_id: &str) -> Result<
 /// user agent the block's `agentId` already names its row.
 pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
     let now = agentmux_common::time::now_ms();
-    note_default_folder(mstore, agent_id, work_dir)
+    mstore
+        .note_default_folder(agent_id, work_dir)
         .map_err(|e| format!("AGENT_ROW_UNAVAILABLE: recording the folder of agent '{agent_id}' failed ({e}) — not started"))?;
     // The whole path, as a launch from the picker saves it.
     let folder = crate::backend::base::expand_home_dir_safe(work_dir);
@@ -272,16 +273,6 @@ pub(super) fn record_agent_open_launch(mstore: &Store, agent_id: &str, block_id:
         }
     }
     Ok(())
-}
-
-/// This launch is about to save the default folder on an agent that had none. Another agent of the same name can run
-/// there too, so it is recorded as the default one: saved without that, it would pass for the agent's own at the next open.
-fn note_default_folder(mstore: &Store, agent_id: &str, work_dir: &str) -> Result<(), crate::backend::storage::error::StoreError> {
-    let Some(agent) = mstore.agent_def_get(agent_id)?.filter(|a| a.working_directory.trim().is_empty()) else { return Ok(()) };
-    if work_dir != crate::backend::storage::agents::default_agent_working_dir(&agent.name) {
-        return Ok(());
-    }
-    mstore.record_fallback_folder(agent_id, work_dir)
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
