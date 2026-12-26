@@ -504,6 +504,20 @@ describe("useAgentFailure — a message that was not sent is not healed by a tur
         });
     });
 
+    // Dismissing "Not sent" says nothing about an earlier turn that failed on the network and waits to be offered.
+    it("leaves the reconnect recovery alone when its row is dismissed", async () => {
+        await createRoot(async (dispose) => {
+            const reconnect = { waitsForReconnect: () => false, reconnectHint: () => null, retry: () => false, retryBusy: () => false, failureDismissed: vi.fn() };
+            const { ui, model } = mkUI(vi.fn(), reconnect);
+            await Promise.resolve();
+            raiseFailure(model, { source: "command", failure: refusedMessageFailure("no controller for block 1"), at: Date.now(), endsTurn: false });
+            ui.row()!.actions.find((a) => a.close)!.onClick();
+            expect(ui.row()).toBeNull();
+            expect(reconnect.failureDismissed).not.toHaveBeenCalled();
+            dispose();
+        });
+    });
+
     // With no answer the message may have arrived, and a turn completing is its answer.
     it("removes the row of a send that got no answer once a turn completes", async () => {
         await createRoot(async (dispose) => {

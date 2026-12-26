@@ -32,7 +32,7 @@ export function isRefusedMessage(f: AgentFailure): f is RefusedMessageFailure {
  *  is no reason to retry, resume or sign in on a turn's behalf. A refused Retry's row is one: its message is there.
  *  `turnAttempted` is left as it is, since false marks the pane's own sign-in row (synthetic-row.ts). */
 export function turnFailure<T extends { data: AgentFailure }>(failure: T | null | undefined): T | null {
-    if (!failure || (isRefusedMessage(failure.data) && !failure.data.refused.retry)) return null;
+    if (!failure || (failure.data && isRefusedMessage(failure.data) && !failure.data.refused.retry)) return null;
     return failure;
 }
 
