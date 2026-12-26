@@ -130,6 +130,12 @@ pub fn meta_string_map(meta: &MetaMapType, key: &str) -> HashMap<String, String>
     map
 }
 
+/// A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
+fn refuse_removed_harness(meta: &MetaMapType) -> Result<(), String> {
+    let provider = super::obj::meta_get_string(meta, "agentProvider", "");
+    super::providers::retired_reason(&provider).map_or(Ok(()), |why| Err(why.to_string()))
+}
+
 /// Stops a launch whose pane environment holds a value the Vault key could not open (it is still sealed text): the
 /// process would run without it, against the provider's defaults. Names the pane and says how to fix it.
 pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
@@ -1072,12 +1078,7 @@ pub fn resync_controller(
     let asked: resync_steps::Force = force.into();
     let force = asked.applies_to(block_id);
 
-    // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
-    let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
-    if let Some(why) = super::providers::retired_reason(&provider) {
-        return Err(why.to_string());
-    }
-
+    refuse_removed_harness(&block.meta)?;
     refuse_sealed_env(block_id, &block.meta)?;
 
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
