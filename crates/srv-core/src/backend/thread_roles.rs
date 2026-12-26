@@ -10,8 +10,9 @@
 //! `on_thread_start` and calls [`settle`] once the runtime is built; anything that never does (a test, a helper
 //! binary) sees no worker.
 //!
-//! The answer can be wrong once a worker has used `tokio::task::block_in_place`: its work moves to a thread started
-//! later, which reads as no worker. So "not on a worker" in a log line does not clear a call.
+//! While a worker blocks inside `tokio::task::block_in_place` it reads as no worker ([`handed_off`]): its other tasks
+//! have moved to a thread started later, which reads as no worker too. So "not on a worker" in a log line does not
+//! clear a call.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -42,6 +43,19 @@ pub fn settle(workers: usize) {
     SETTLED.store(true, Ordering::Release);
 }
 
+/// Run `f` on a thread that has handed its worker's tasks on (`block_in_place`), where a blocking call holds up
+/// only itself: it reads as no worker until `f` returns.
+pub(crate) fn handed_off<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WORKER.with(|w| w.set(self.0));
+        }
+    }
+    let _restore = Restore(WORKER.with(|w| w.replace(false)));
+    f()
+}
+
 /// Whether the calling thread is one of the runtime's workers.
 pub fn on_worker() -> bool {
     WORKER.with(Cell::get)
@@ -56,6 +70,7 @@ mod tests {
         assert!(!on_worker(), "a plain test thread is no worker");
         let worker = std::thread::spawn(|| {
             thread_started();
+            handed_off(|| assert!(!on_worker(), "its tasks have moved on"));
             on_worker()
         })
         .join()

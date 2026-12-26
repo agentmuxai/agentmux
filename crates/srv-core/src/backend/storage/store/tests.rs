@@ -261,6 +261,29 @@
         assert_eq!(tab.name, "Tab 1");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_change_made_on_a_runtime_worker_is_stored_before_the_caller_can_tell_anyone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("objects.db");
+        let store = std::sync::Arc::new(Store::open(&path).unwrap());
+        let (told, hears) = std::sync::mpsc::channel();
+        let writer = tokio::spawn(async move {
+            store
+                .with_tx(|tx| {
+                    let mut client = Client { oid: "client-told".to_string(), meta: MetaMapType::new(), ..Default::default() };
+                    tx.insert(&mut client)
+                })
+                .unwrap();
+            // Where a handler publishes its event.
+            told.send(()).unwrap();
+        });
+        hears.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // Another connection sees only what is committed.
+        let other = Store::open(&path).unwrap();
+        assert!(other.must_get::<Client>("client-told").is_ok());
+        writer.await.unwrap();
+    }
+
     #[test]
     fn test_with_tx_rollbacks_on_error() {
         let store = make_store();
