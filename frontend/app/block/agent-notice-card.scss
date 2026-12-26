@@ -178,7 +178,17 @@
         }
     }
 
+    // In a very low narrow pane the card holds little more than the countdown and Stop: the countdown comes first,
+    // above the headline, so it is what shows with Stop. (With a question open the card keeps its order, below.)
+    .agent-notice-deadline {
+        order: -1;
+    }
+
     .agent-request-stack:has(.agent-question-panel) .agent-notice-card {
+        > .agent-notice-deadline {
+            order: 0;
+        }
+
         // With a question open too the card is very short. Two lines of the headline at most: a longer one (a long
         // name, a wider font) pushed the countdown's line under Stop's row.
         > .agent-notice-title {

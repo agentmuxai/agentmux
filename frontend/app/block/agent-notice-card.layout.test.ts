@@ -70,6 +70,9 @@ const CASES = [
     // The two short ones as the app has them: the working line, the status rows and the composer under the card.
     { id: "wide-short-rows", width: 345, height: 260, longName: true, below: 98 },
     { id: "narrow-low-rows", width: 237, height: 240, longName: true, below: 98 },
+    // So low (the context row wraps, and there is a finished turn's row) that the card holds the countdown and Stop, not
+    // the headline too.
+    { id: "narrow-very-low", width: 237, height: 206, longName: true, below: 122, countdownOnly: true },
 ];
 
 const button = (label: string) => `<button type="button" class="ui-button"><span>${label}</span></button>`;
@@ -136,6 +139,7 @@ for (const view of document.querySelectorAll('.view')) {
     underRow: card.getBoundingClientRect().bottom - card.clientTop - q('.agent-notice-stop').getBoundingClientRect().bottom,
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
     titleCovered: over(buttons[0], title),
+    countdownCovered: over(buttons[0], deadline),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
     composerBelowPane: q('.composer').getBoundingClientRect().bottom - view.getBoundingClientRect().bottom,
   };
@@ -150,6 +154,7 @@ interface Measured {
     body: number;
     buttons: number[];
     covered: number;
+    countdownCovered: number;
     titleCovered: number;
     above: string;
     below: string;
@@ -183,7 +188,7 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
         expect(of("wide").fontLoaded, JSON.stringify(of("wide"))).toBe(true);
     });
 
-    for (const c of CASES) {
+    for (const c of CASES.filter((c) => !c.countdownOnly)) {
         it(`${c.id}: the headline, the countdown and Stop are on screen before any scrolling, uncovered`, () => {
             const m = of(c.id);
             const seen = JSON.stringify(m);
@@ -196,6 +201,15 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
             expect([m.above, m.below], seen).toEqual(["clear", "clear"]);
         });
     }
+
+    it("narrow-very-low: the whole countdown and Stop are on screen before any scrolling", () => {
+        const m = of("narrow-very-low");
+        const seen = JSON.stringify(m);
+        expect(m.deadline, seen).toBeGreaterThan(0.99);
+        expect(m.buttons[0], seen).toBeGreaterThan(0.99);
+        expect(m.countdownCovered, seen).toBeLessThanOrEqual(1);
+        expect(m.composerBelowPane, seen).toBeLessThanOrEqual(1);
+    });
 
     it("with a question open beside it, Stop is still on screen and the headline uncovered", () => {
         const m = of("with-question");
