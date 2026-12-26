@@ -86,6 +86,7 @@ describe("logInAndConfirm — outcomes that settle inside runProviderLogin", () 
         ["inapp-timeout", undefined, { kind: "not-detected", stage: "inapp" }],
         ["terminal-timeout", undefined, { kind: "not-detected", stage: "terminal" }],
         ["terminal-closed", undefined, { kind: "not-detected", stage: "terminal-closed" }],
+        ["terminal-unchanged", undefined, { kind: "not-detected", stage: "unchanged" }],
         ["terminal-unavailable", undefined, { kind: "unavailable" }],
         [
             "browser-unavailable",

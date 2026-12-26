@@ -500,6 +500,13 @@ describe("agent-pane-state reducer", () => {
     });
 
     describe("Pending message expiry (gap 2)", () => {
+        it("PendingMessageExpired leaves a message srv holds behind the agent's process", () => {
+            let s = update(mk(), { type: "PendingMessageQueued", enqueuedWhileBusy: false, id: "x", text: "hi", at: 100 }).state;
+            s = update(s, { type: "PendingMessageWaiting", id: "x", ahead: 0 }).state;
+            const r = update(s, { type: "PendingMessageExpired", id: "x" }, 31_000);
+            expect(r.state).toBe(s);
+            expect(r.events).toEqual([]);
+        });
         it("PendingMessageExpired removes the entry by id", () => {
             const s0 = update(mk(), {
                 type: "PendingMessageQueued", enqueuedWhileBusy: false,

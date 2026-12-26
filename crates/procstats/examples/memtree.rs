@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // memtree: sample the memory of one app's whole process tree, the way
-// PLAN_PERFORMANCE_CLAIMS_VERIFICATION_2026_10_11.md §4.1 defines it.
+// PLAN_PERFORMANCE_CLAIMS_VERIFICATION_2026_10_11 §4.1 defines it.
 //
 //   cargo run --release -p agentmux-procstats --example memtree -- --list agentmux
 //   cargo run --release -p agentmux-procstats --example memtree -- --pid 1234 --samples 60 --json out.jsonl

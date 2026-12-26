@@ -23,7 +23,7 @@
  */
 import { API_MARK } from "../failure/key-accounts";
 
-/** The agent's role tag. It is not in `COMPACT_ORDER`: it never shrinks another slot (`chooseForms`). */
+/** The agent's role tag. It is not in `COMPACT_ORDER`: beside it another slot is shortened only to save a line (`chooseForms`). */
 export const SEAT_KEY = "seat";
 
 
@@ -48,18 +48,6 @@ export function foldLabelWidth(widths: Record<string, number>, labelWidth: numbe
     const add = labelWidth > 0 && host > 0 ? labelWidth + gap : 0;
     if (add === 0 && widths[LABEL_KEY] === undefined) return widths;
     return { ...widths, [LABEL_KEY]: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
-}
-
-/** The slots whose text ticks while a turn runs: the context reading, and the CPU and memory figures. */
-const TICKING = new Set(["ctx", "stats"]);
-
-/**
- * A slot's measured width as the layout takes it, in whole pixels, never less than measured. A ticking slot goes up
- * to the next 8 px, so a figure gaining a few pixels can't flip the forms or the rows. The others change only when
- * what they say does, and rounding them too cost a pane room it had (#52347).
- */
-export function slotWidthBucket(key: string, px: number): number {
-    return TICKING.has(key) ? Math.ceil(px / 8) * 8 : Math.ceil(px);
 }
 
 /**
@@ -139,7 +127,8 @@ function holding(keep: ReadonlySet<string>, compact: Record<string, number>, ran
 
 /**
  * The words the strip keeps at this width: the tag's and the account's name where two lines can hold them, and
- * where no form of anything does better than the lines they take. Else they are given up one at a time.
+ * where no form of anything does better than the lines they take. Else they are given up one at a time, the tag's
+ * first: it still reads short ("N", "C"), where one letter of an account says nothing.
  */
 function keptWords(
     order: readonly string[],
@@ -150,7 +139,7 @@ function keptWords(
 ): ReadonlySet<string> {
     const name = ranked?.middle[ACCOUNT_NAME_BUDGET] === undefined ? [] : [ranked.key];
     const allowed = Math.max(2, lines(order, full, compact, rowCount));
-    const choices = [[LABEL_KEY, ...name], [LABEL_KEY], name, []].map((words) => new Set(words));
+    const choices = [[LABEL_KEY, ...name], name, [LABEL_KEY], []].map((words) => new Set(words));
     return choices.find((keep) => lines(order, full, holding(keep, compact, ranked), rowCount) <= allowed) ?? new Set();
 }
 
@@ -171,15 +160,50 @@ export function chooseForms(
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
     if (!((full[SEAT_KEY] ?? 0) > 0)) return chooseRest(order, full, compact, rowCount, ranked);
-    // The seat is fitted into what the others leave: they take the forms they would have without it, and it drops
-    // its area only where that saves a row. With no room beside them it has a row of its own.
-    const forms = chooseRest(order, { ...full, [SEAT_KEY]: 0 }, compact, rowCount, ranked);
+    // The seat is fitted into what the others leave: they take the forms they would have without it. Only where it
+    // would then cost a line are they chosen again beside its short form: that saves the line, or keeps them from
+    // shortening for a line count the seat takes away anyway.
+    const without = { ...full, [SEAT_KEY]: 0 };
+    const spare = chooseRest(order, without, compact, rowCount, ranked);
+    const fitted = withSeat(spare, full, compact, rowCount, ranked);
+    const alone = Math.ceil(rowCount(applied(spare, without, compact, ranked)) - 1e-9);
+    if (Math.ceil(fitted.rows - 1e-9) <= alone) return fitted.forms;
+    const beside = { ...full, [SEAT_KEY]: compact[SEAT_KEY] ?? full[SEAT_KEY] };
+    const made = withSeat(chooseRest(order, beside, compact, rowCount, ranked), full, compact, rowCount, ranked);
+    return Math.ceil(made.rows - 1e-9) <= Math.ceil(fitted.rows - 1e-9) ? made.forms : fitted.forms;
+}
+
+type Forms = { keys: Set<string>; budget: number | undefined };
+
+/** The widths the slots have in these forms. */
+function applied(forms: Forms, full: Record<string, number>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
     const widths = { ...full };
-    for (const k of forms.keys) widths[k] = compact[k] ?? full[k];
+    for (const k of forms.keys) if (widths[k] > 0) widths[k] = compact[k] ?? full[k];
     if (ranked && forms.budget !== undefined) widths[ranked.key] = ranked.middle[forms.budget]!;
+    return widths;
+}
+
+/** The seat beside the others' forms: it drops its area only where that saves a row. */
+function withSeat(
+    others: Forms,
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): { forms: Forms; rows: number } {
+    const keys = new Set(others.keys);
+    keys.delete(SEAT_KEY);
+    const widths = applied({ keys, budget: others.budget }, full, compact, ranked);
     const narrow = compact[SEAT_KEY];
-    if (narrow !== undefined && rowCount({ ...widths, [SEAT_KEY]: narrow }) < rowCount(widths)) forms.keys.add(SEAT_KEY);
-    return forms;
+    let rows = rowCount(widths);
+    if (narrow !== undefined) {
+        const short = rowCount({ ...widths, [SEAT_KEY]: narrow });
+        if (short < rows) {
+            keys.add(SEAT_KEY);
+            rows = short;
+        }
+    }
+    return { forms: { keys, budget: others.budget }, rows };
 }
 
 /** `chooseForms` for every slot but the seat. */

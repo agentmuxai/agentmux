@@ -141,6 +141,17 @@ fn the_listener_counts_only_the_persons_own_sign_ins() {
     }
 }
 
+#[test]
+fn a_change_sent_after_an_agents_input_is_the_agents_for_as_long_as_the_listener_takes_it() {
+    let window = SCRIPT
+        .split_once("const PERSON_MS = ")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .and_then(|(ms, _)| ms.parse::<u64>().ok())
+        .expect("the listener's window");
+    // The report reaches the host a moment after the submit: the half second is for that.
+    assert!(crate::browser_pane::agent_input::CHANGE_GRACE >= std::time::Duration::from_millis(window + 500));
+}
+
 #[tokio::test]
 async fn a_panes_notices_reach_srv_in_the_order_they_were_seen() {
     let seen = Arc::new(Mutex::new(Vec::new()));

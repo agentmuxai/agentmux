@@ -139,6 +139,16 @@ impl HeldNotes {
 
 static HELD: LazyLock<Mutex<HeldNotes>> = LazyLock::new(Default::default);
 
+type BeforeTake = Box<dyn Fn(&str) + Send + Sync>;
+static BEFORE_TAKE: std::sync::OnceLock<BeforeTake> = std::sync::OnceLock::new();
+
+/// Run for a pane each time its notes are about to be taken for a message, so that a note which is due only now (the
+/// factory rules) goes with that message. The first one set stays. It may ask the pane's controller for its status, so
+/// no caller of [`attach`] may hold that controller's lock: one that does uses [`before_take`] and [`attach_under_lock`].
+pub fn set_before_take(run: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = BEFORE_TAKE.set(Box::new(run));
+}
+
 fn held() -> MutexGuard<'static, HeldNotes> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -317,6 +327,15 @@ impl Drop for Attached {
     }
 }
 
+/// [`attach`], except that a slash command goes as written: a note after it would become part of it, and Codex compacts
+/// only on exactly `/compact`. The notes wait for the next message.
+pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached) {
+    if message.trim_start().starts_with('/') {
+        return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
+    }
+    attach(block_id, message)
+}
+
 /// `message` with the notes held for `block_id` after it, and the guard that
 /// holds them again if the message doesn't go.
 ///
@@ -325,6 +344,19 @@ impl Drop for Attached {
 /// only on exactly `/compact`
 /// (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.3).
 pub fn attach(block_id: &str, message: &str) -> (String, Attached) {
+    before_take(block_id);
+    attach_under_lock(block_id, message)
+}
+
+/// Run what [`set_before_take`] set for the pane: for a caller of [`attach_under_lock`], before it locks.
+pub fn before_take(block_id: &str) {
+    if let Some(run) = BEFORE_TAKE.get() {
+        run(block_id);
+    }
+}
+
+/// [`attach`] without [`before_take`], which the caller has run before taking its controller's lock.
+pub fn attach_under_lock(block_id: &str, message: &str) -> (String, Attached) {
     if crate::backend::message_origin::is_cli_command(message) {
         return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
     }

@@ -17,8 +17,9 @@ use super::{TrackedProcess, TrackerHandle, TrackingConfidence};
 
 const CGROUP_FS: &str = "/sys/fs/cgroup";
 
-/// srv's delegated scope directory, or `None` when it couldn't get one (no
-/// cgroup v2, no systemd user manager): trackers then fall back.
+/// srv's delegated scope directory, or `None` when it has none (no cgroup v2,
+/// no systemd user manager, or one that ends at the logout): trackers then
+/// fall back.
 static ROOT: tokio::sync::OnceCell<Option<PathBuf>> = tokio::sync::OnceCell::const_new();
 
 /// Whether an agent's cgroup carries `memory.max` (the memory controller was
@@ -38,8 +39,9 @@ pub fn memory_limit_available() -> bool {
 }
 
 /// Move srv into its own delegated systemd user scope
-/// (`agentmux-srv-<pid>.scope`). Call once at startup, before any agent
-/// spawns. Idempotent; never fails startup.
+/// (`agentmux-srv-<pid>.scope`), unless a logout would then end it
+/// ([`super::logout_linux`]). Call once at startup, before any agent spawns.
+/// Idempotent; never fails startup.
 pub async fn init() {
     ROOT.get_or_init(|| async {
         match setup().await {
@@ -61,7 +63,11 @@ async fn setup() -> Result<PathBuf, String> {
         return Err("cgroup v2 is not mounted at /sys/fs/cgroup".into());
     }
     let unit = format!("agentmux-srv-{}.scope", std::process::id());
-    if !own_cgroup()?.ends_with(&format!("/{unit}")) {
+    let cgroup = own_cgroup()?;
+    if !cgroup.ends_with(&format!("/{unit}")) {
+        if !super::logout_linux::may_join_user_manager(crate::backend::pane_env::is_headless_server(), &cgroup) {
+            return Err("this user does not linger, so a scope of their service manager would end the server at their logout".into());
+        }
         start_transient_scope(&unit).await?;
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while !own_cgroup()?.ends_with(&format!("/{unit}")) {
