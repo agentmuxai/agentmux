@@ -606,7 +606,7 @@ impl Controller for AppServerController {
     fn take_waiting_typed(&self) -> Vec<String> {
         use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
         let mut words = Vec::new();
-        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes));
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes, None));
         words
     }
 

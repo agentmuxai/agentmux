@@ -2099,10 +2099,10 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
 }
 
 #[tokio::test]
-async fn maop_probe_starting_over_leaves_a_command_first() {
+async fn starting_over_leaves_a_command_first_and_gives_the_record_next() {
     const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
     let fake = FakeDocker::start().await;
-    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0)]);
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
     // A stored Claude pane: its messages are written to its transcript, which the record is built from.
     let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
     let oid = uuid::Uuid::new_v4().to_string();
@@ -2119,8 +2119,12 @@ async fn maop_probe_starting_over_leaves_a_command_first() {
     ctrl.spawn_container_turn(cm, name, cli(), config("/compact keep the plan")).unwrap();
     wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
 
-    let retried = &uploaded(&fake)[2];
+    let retried = uploaded(&fake)[2].clone();
     assert!(retried.starts_with("/compact"), "the command is first: {retried}");
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("three")).unwrap();
+    wait_for("the next turn", || fake.execs(Kind::Turn).len() == 4 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let next = uploaded(&fake)[3].clone();
+    assert!(next.ends_with("three") && next.len() > "three".len() && next.contains("one"), "the record goes with the next message: {next}");
 }
 
 /// A container whose first start fails and whose later ones work.

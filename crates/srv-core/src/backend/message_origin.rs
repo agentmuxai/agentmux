@@ -337,10 +337,10 @@ pub enum HarnessCommands {
     /// It takes each stdin line as a message of its own, so one written right after a command is not read as its
     /// arguments, in a turn or out of one (checked on 2.1.354).
     Claude,
-    /// Muse, and an ACP harness whose `compact` takes input: what `acp::is_compact_command` accepts, sent alone.
+    /// An ACP harness whose `compact` takes input: what `acp::is_compact_command` accepts, sent alone.
     Compact,
-    /// Codex, and an ACP harness whose `compact` takes none: exactly `/compact`. With words after it, it is an ordinary
-    /// message.
+    /// Codex, Muse (its `session/compact` takes no focus), and an ACP harness whose `compact` takes none: exactly
+    /// `/compact`. With words after it, it is an ordinary message.
     BareCompact,
     /// None of the person's.
     NoCommands,
@@ -365,7 +365,7 @@ impl HarnessCommands {
         use crate::backend::blockcontroller::{BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
         match (controller_type, provider) {
             (BLOCK_CONTROLLER_PERSISTENT, _) | (BLOCK_CONTROLLER_SUBPROCESS, "claude") => Self::Claude,
-            (BLOCK_CONTROLLER_MSP, _) => Self::Compact,
+            (BLOCK_CONTROLLER_MSP, _) => Self::BareCompact,
             (BLOCK_CONTROLLER_SUBPROCESS, "codex") => Self::BareCompact,
             _ => Self::NoCommands,
         }
@@ -662,7 +662,7 @@ mod tests {
             ("subprocess", "gemini", NoCommands),
             ("app-server", "codex", NoCommands),
             ("acp", "copilot", NoCommands),
-            ("msp", "muse", Compact),
+            ("msp", "muse", BareCompact),
             ("cmd", "claude", NoCommands),
         ] {
             assert_eq!(HarnessCommands::of(controller, provider), commands, "{controller} {provider}");

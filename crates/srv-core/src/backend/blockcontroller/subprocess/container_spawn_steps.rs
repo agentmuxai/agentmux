@@ -313,8 +313,13 @@ impl Turn {
         let packet = persistent::resume_retry::continuation_packet_for(self.mstore.as_deref(), self.filestore.as_deref(), None, &self.block_id);
         let continued = packet.is_some();
         if let Some(packet) = packet {
-            self.turn_message = crate::backend::continuity::prefix_user_message(&self.turn_message, &packet)
-                .unwrap_or_else(|| format!("{packet}\n\n{}", self.turn_message));
+            // A command goes alone: behind the record it would be read as words. The record waits for the next message.
+            let command = crate::backend::message_origin::is_cli_command(&self.turn_message);
+            self.inner_arc.lock().unwrap().owed_history = command.then(|| packet.clone());
+            if !command {
+                self.turn_message = crate::backend::continuity::prefix_user_message(&self.turn_message, &packet)
+                    .unwrap_or_else(|| format!("{packet}\n\n{}", self.turn_message));
+            }
         }
         if let Some(broker) = &self.broker {
             let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
@@ -449,11 +454,14 @@ impl Turn {
         self.drop_reply_of_another_model(&cmd);
         let (cm, container_name, turn_id, turn_message) = (&self.cm, &self.container_name, &self.turn_id, &self.turn_message);
         let (container_env, user_record) = (&self.container_env, &self.user_record);
+        // History a command went without goes with this message; the transcript keeps the message as sent.
+        let owed = self.inner_arc.lock().unwrap().owed_history.clone().filter(|_| !crate::backend::message_origin::is_cli_command(turn_message));
+        let with_owed = owed.as_ref().map(|packet| format!("{packet}\n\n{turn_message}"));
         if startup_failed {
             Err(None)
         } else {
             match cm
-                .upload_turn_prompt(container_name, turn_id, turn_message)
+                .upload_turn_prompt(container_name, turn_id, with_owed.as_deref().unwrap_or(turn_message))
                 .await
             {
                 Ok(prompt_path) => {
@@ -467,6 +475,9 @@ impl Turn {
                             // The exec started with the prompt as its stdin:
                             // now the transcript may say so (Codex review).
                             user_record.write(turn_message);
+                            if owed.is_some() {
+                                self.inner_arc.lock().unwrap().owed_history = None;
+                            }
                             Ok(session)
                         }
                         Err(e) => {
