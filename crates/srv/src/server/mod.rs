@@ -271,6 +271,7 @@ pub(crate) mod pane_openers;
 pub(crate) mod pane_measure;
 pub(crate) mod pane_place;
 pub(crate) mod pane_dock;
+pub(crate) mod unsaved_editor;
 pub(crate) mod pane_pin;
 pub(crate) mod browser_pane_records;
 pub(crate) mod browser_scroll;
