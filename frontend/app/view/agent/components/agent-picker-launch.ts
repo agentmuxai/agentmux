@@ -38,11 +38,15 @@ import {
 } from "../shared-folder-ask";
 
 /**
- * The folder a My agents row opens in: its saved one, else srv's default. A row with none was only ever opened by
- * agents (`agent.open`), there, and would otherwise start in a new, empty folder.
+ * The folder a My agents row opens in: its saved one, else srv's default. A row with none that has run was only ever opened
+ * by agents (`agent.open`), there, and would otherwise start in a new, empty folder. One that never ran has no folder yet:
+ * `undefined` lets the launch give it a free one, not what a deleted agent of the same name left in the default.
  */
-function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string {
-    return row.working_directory?.trim() || `~/.agentmux/agents/${pathSlug(def.name)}`;
+function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | undefined {
+    const saved = row.working_directory?.trim();
+    if (saved) return saved;
+    const hasRun = !!row.block_id_hint || !!row.session_id || row.has_snapshot;
+    return hasRun ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
 }
 
 /**

@@ -237,6 +237,9 @@ vi.mock("./MyAgentsList", () => {
                 <button data-testid="reattach-trigger" onClick={() => props.onReattach?.(forkSourceRow)}>
                     reattach
                 </button>
+                <button data-testid="reattach-trigger-never-ran" onClick={() => props.onReattach?.(forkSourceRowNoSession)}>
+                    reattach (never ran)
+                </button>
                 <button
                     data-testid="fork-trigger-no-session"
                     onClick={() => props.onFork?.(forkSourceRowNoSession, "X #2")}
@@ -761,6 +764,14 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         fireEvent.click(await screen.findByTestId("fork-trigger"));
         await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(2));
         expect(model.launchAgentDefinition.mock.calls[1][1].workDirOverride).toBeUndefined();
+    });
+
+    it("handleReattach lets an agent that never ran get a folder of its own", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger-never-ran"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        expect(model.launchAgentDefinition.mock.calls[0][1].workDirOverride).toBeUndefined();
     });
 
     // #2594 — AgentPicker's install-check/prereq-probe/cache-invalidation
