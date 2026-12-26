@@ -46,6 +46,7 @@ use super::signing_key_seal::{self, WAN_TABLES};
 
 use crate::backend::vault::seal;
 
+pub mod computers;
 pub mod pairings;
 pub mod pins;
 pub mod revocations;
@@ -60,7 +61,9 @@ pub mod revocations;
 /// v6: `lan_pairings` and `lan_pairing_revoked` (the installs this machine paired with, `pairings.rs`).
 /// v7: `sealed` on `wan_instance` and `wan_agent_keys` — their private keys are sealed with the Vault key
 /// (`signing_key_seal.rs`, AAD `wan-instance:1` / `wan-agent:<agent_id>`), and the marker table of the pass.
-const SCHEMA_VERSION: i64 = 7;
+/// v8: `lan_computer_grants`, `lan_computer_devices` and `lan_offer_counters` (what each of my computers may do here,
+/// `computers.rs`).
+const SCHEMA_VERSION: i64 = 8;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -203,6 +206,23 @@ const SCHEMA: &str = "
         public_key TEXT    NOT NULL,
         since      INTEGER NOT NULL,
         PRIMARY KEY (install_id, agent)
+    );
+    -- v8: what each of my other computers may do on this one, and which paired device is which of them
+    -- (computers.rs). A binary that predates this ignores all three.
+    CREATE TABLE IF NOT EXISTS lan_computer_grants (
+        install_id TEXT    PRIMARY KEY,
+        watch      INTEGER NOT NULL DEFAULT 0,
+        drive      INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS lan_computer_devices (
+        device_id  TEXT PRIMARY KEY,
+        install_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS lan_offer_counters (
+        install_id TEXT    PRIMARY KEY,
+        sent       INTEGER NOT NULL DEFAULT 0,
+        seen       INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS lan_pairing_revoked (
         install_id TEXT    PRIMARY KEY,
