@@ -8,6 +8,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import type { JumpPhase } from "./hooks/walk-back";
 
 export interface MessageJumpControls {
     /** Jump to the person message before the one marked. */
@@ -22,6 +23,10 @@ export interface MessageJumpControls {
     atOldest: () => boolean;
     /** The message with the yellow border: the current jump target. */
     markedId: Accessor<string | null>;
+    /** What the last Up is doing when it could not land at once: waiting for earlier messages, failed, or at the end. */
+    phase: Accessor<JumpPhase>;
+    /** The person moved on: a waiting Up no longer lands, and nothing is said about it. */
+    leave: () => void;
 }
 
 const [registry, setRegistry] = createSignal<Record<string, MessageJumpControls>>({});

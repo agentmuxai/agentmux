@@ -178,8 +178,26 @@ message looks further back, and the button stays enabled.
   tab is reused.
 - **Going back:** the History tab of a pane has **Back to conversation**, and Down past the newest message
   shown returns there when the tab was opened by Up.
-- A read that fails changes nothing; the next press tries again. A press that is already looking ignores
-  another one.
+- **While earlier messages are being read,** whoever asked for them (this press, a scroll near the top, the
+  pane's first read), a press waits for that read and goes on when it ends. In the frame of the press the
+  button's arrow becomes a spinner and a line over the top of the transcript says **Loading earlier
+  messages**. Nothing in the transcript or the strip moves for either. When the message is there, the view
+  lands on it.
+- **Each press made meanwhile counts** as one message more. When a page holds fewer messages than were asked
+  for, the view lands on the earliest and the search goes on.
+- **The person moving on calls the wait off:** Down (which also goes down as always), typing, a new scroll, a
+  press in the transcript, going back to the bottom, or a newer message of theirs. The read ends by itself and
+  moves nothing. The rest of a scroll that was already running at the press is not a new one.
+- **A read that fails says so,** over the transcript's bottom, right above the strip that has the button, and
+  in the button's own label. The next press tries again. In History a page that could not be read is read again
+  first, before anything earlier is looked for.
+- **At the real start** a press says **No earlier message** over the top of the transcript for a few seconds.
+  An unread history is not a start: with the pane's first read under way the press waits for it, and when that
+  read failed, Up opens Agent History at the newest message.
+- **Read ahead.** After an Up that leaves fewer than three loaded messages before the marked one, the next
+  older page is read in the background, one at a time, with the reader's place kept, so most presses land at
+  once. Nothing is shown for it, and nothing is read for a pane nobody walks. It stops where the live pane has
+  no room for older pages.
 - An **Earlier message** (a record written before messages were signed) is a stop like a message from the
   person: it is how their older words are shown.
 
@@ -196,11 +214,15 @@ message looks further back, and the button stays enabled.
   re-engage and pin), not a top-aligned message target; it logs its own reason (e.g.
   `message-next-bottom`) distinct from typing/sending.
 - Immediate response: the action updates the pane's cursor and starts the scroll synchronously in the press
-  handler / key dispatch; the first aim is written in the same frame (no timeout, debounce, async history
-  load, spinner or modal). On a normally measured layout the target lands on that first write. When rows
+  handler / key dispatch; for a message that is loaded the first aim is written in the same frame (no timeout,
+  debounce, spinner or modal). For one that is not loaded yet, the same frame says that earlier messages are
+  loading, and the scroll follows by itself when they are there (section 4.6): a press never does nothing.
+  On a normally measured layout the target lands on that first write. When rows
   above the target have not been measured yet (a far jump in a cold virtualised pane), the existing jump
   settler re-aims at the top as rows measure; it keeps the same stop rules (user input, newer jump,
   timeout), and the initial write is still immediate.
+- A jump replaces whatever place the transcript was still being held at. An older page that a scroll asked for
+  is followed by a restore of the reader's row, and that restore must not put the view back after the jump.
 - Implementation shape: extend the jump command with an alignment option (e.g.
   `ScrollCommand.align?: "top"` or a second argument on `useScrollToNode.jumpTo`) and make
   `scrollToNode` / `createJumpSettler` use a **top** aim instead of the centre aim when requested. The top

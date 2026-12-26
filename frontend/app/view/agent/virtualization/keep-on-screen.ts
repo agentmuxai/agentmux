@@ -172,6 +172,11 @@ interface RestoreOnScreen {
     following?: () => boolean;
 }
 
+/** A jump goes somewhere else: whatever a change to the rows is still being held in place for `blockId` is let go. */
+export function stopKeepingOnScreen(blockId: string): void {
+    settling.get(blockId)?.();
+}
+
 /** One restore: put the rows back where they were. True when nothing needed moving. */
 function restoreOnce(o: RestoreOnScreen): boolean {
     // Nothing on screen to hold (a pane at the bottom, which the follow flow keeps): there is nothing to put back, and

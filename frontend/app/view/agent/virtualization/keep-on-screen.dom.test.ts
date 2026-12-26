@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
-import { captureDomAnchor, restoreOnScreen, successorIds } from "./keep-on-screen";
+import { captureDomAnchor, restoreOnScreen, stopKeepingOnScreen, successorIds } from "./keep-on-screen";
 
 vi.mock("@/app/store/agent-pane-layout-store", () => ({
     dispatchIfRegistered: vi.fn(),
@@ -112,5 +112,21 @@ describe("keep-on-screen for rows outside the layout slice (SPEC_AGENT_PANE_VERB
         following = true;
         frames.shift()?.();
         expect(frames).toHaveLength(0);
+    });
+
+    it("lets the rows go when a jump goes elsewhere, so the next frame doesn't put the pane back", () => {
+        const frames = new Map<number, () => void>();
+        let n = 0;
+        vi.stubGlobal("requestAnimationFrame", (fn: () => void) => (frames.set(++n, fn), n));
+        vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+        const scroller = pane({ b: { top: 160, height: 80 } });
+        scroller.scrollTop = 500;
+        restoreOnScreen({ blockId: "p", rows: [], dom: { nodeId: "b", offsetPx: 40 }, latest: () => null, scroller });
+        expect(frames.size).toBe(1);
+        stopKeepingOnScreen("another pane");
+        expect(frames.size).toBe(1);
+        stopKeepingOnScreen("p");
+        expect(frames.size).toBe(0);
+        expect(scroller.scrollTop).toBe(500);
     });
 });

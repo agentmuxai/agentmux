@@ -1285,6 +1285,8 @@
     "agentJump.previous": "Jump to your last message",
     "agentJump.previousTip": "Jump to your last message ({{key}})",
     "agentJump.noEarlier": "No earlier message",
+    "agentJump.looking": "Loading earlier messages…",
+    "agentJump.failed": "Couldn't load earlier messages. Press again to retry.",
     "agentViewCommands.previousMessage": "Jump to previous message",
     "agentViewCommands.nextMessage": "Go to next message",
     "agentViewCommands.open": "Agent view…",

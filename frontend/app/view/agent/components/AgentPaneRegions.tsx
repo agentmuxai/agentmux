@@ -6,12 +6,14 @@
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
+import type { JumpPhase } from "../hooks/walk-back";
 import type { useAgentCommands } from "../hooks/useAgentCommands";
 import type { useOfflineInput } from "../offline/useOfflineInput";
 import { AgentDocumentView } from "./AgentDocumentView";
 import { AgentFooter } from "./AgentFooter";
 import { AgentViewPopover } from "./AgentViewPopover";
-import { HistoryLoadingRow } from "./HistoryLoadingRow";
+import { EarlierMessagesStatus } from "./EarlierMessagesStatus";
+import { HistoryLoadingRow, historyStillLoading } from "./HistoryLoadingRow";
 import { NewActivityPill } from "./NewActivityPill";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { SlashHelpPanel } from "./SlashHelpPanel";
@@ -35,6 +37,7 @@ export function AgentTranscriptRegion(
         | "newActivityRef"
         | "scrollCommand"
         | "scrollToBottomRef"
+        | "pageOlderRef"
         | "highlightNodeId"
         | "jumpTargetId"
         | "registerHistoryReadyCallback"
@@ -45,11 +48,17 @@ export function AgentTranscriptRegion(
         readiness: ComponentProps<typeof HistoryLoadingRow>["readiness"];
         newActivityVisible: Accessor<boolean>;
         onJumpToNewActivity: () => void;
+        /** What the last Up is waiting for or stopped at (hooks/walk-back.ts). */
+        jumpPhase: Accessor<JumpPhase>;
     },
 ): JSX.Element {
     return (
         <div class="agent-document-scroll-region">
             <HistoryLoadingRow readiness={props.readiness} />
+            {/* Where the earlier messages will come in. The loading row above already says it for the first read. */}
+            <Show when={!historyStillLoading(props.readiness)}>
+                <EarlierMessagesStatus phase={props.jumpPhase} only={["looking", "end"]} />
+            </Show>
             <AgentDocumentView
                 documentNodes={props.documentNodes}
                 documentStateAtom={props.documentStateAtom}
@@ -63,6 +72,7 @@ export function AgentTranscriptRegion(
                 newActivityRef={props.newActivityRef}
                 scrollCommand={props.scrollCommand}
                 scrollToBottomRef={props.scrollToBottomRef}
+                pageOlderRef={props.pageOlderRef}
                 highlightNodeId={props.highlightNodeId}
                 jumpTargetId={props.jumpTargetId}
                 registerHistoryReadyCallback={props.registerHistoryReadyCallback}
@@ -71,6 +81,8 @@ export function AgentTranscriptRegion(
                 layoutView={props.layoutView}
             />
             <div class="agent-transcript-actions">
+                {/* Right above the strip that has the jump button. */}
+                <EarlierMessagesStatus phase={props.jumpPhase} only={["failed"]} />
                 <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
             </div>
         </div>

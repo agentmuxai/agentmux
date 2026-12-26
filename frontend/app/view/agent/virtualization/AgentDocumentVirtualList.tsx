@@ -58,7 +58,7 @@ import {
     type RowPosition,
 } from "@/app/store/agent-pane-layout-store";
 import { computeLayoutView } from "@/app/store/agent-pane-layout/reducer";
-import { captureDomAnchor, captureOnScreen, restoreOnScreen, type DomAnchor } from "./keep-on-screen";
+import { captureDomAnchor, captureOnScreen, restoreOnScreen, stopKeepingOnScreen, type DomAnchor } from "./keep-on-screen";
 import { agentViewControls } from "../agent-view-controls";
 import { SWITCH_KEYS } from "./verbosity";
 import { useSettleOnShow } from "../scroll/settle-on-show";
@@ -111,6 +111,9 @@ export interface AgentDocumentVirtualListProps {
     /** Wire-up callback so the parent (AgentFooter via AgentDocumentView)
      *  can invoke jumpToBottom on user keystroke. */
     scrollToBottomRef?: (fn: (reason?: string) => void) => void;
+    /** Hands the parent a way to read the next older page with the reader's place kept. It returns false, and reads
+     *  nothing, while the list is still busy with the last page. */
+    pageOlderRef?: (fn: () => boolean) => void;
     onToggleCollapse: (id: string) => void;
     onTogglePin: (id: string) => void;
     /** Hold a tool expanded after it completes live on screen (ToolBlock calls
@@ -826,6 +829,10 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
         s.settleNode?.cancel(); // a newer jump replaces the one still landing
+        // The place a page of older rows was to be restored to is not where the person is going: a restore still to
+        // come would put the pane back after the jump has landed.
+        props.viewState.clearHeadAnchor();
+        if (props.blockId) stopKeepingOnScreen(props.blockId);
         // Detach first, so no pin can pull the pane back while it scrolls there.
         s.follow?.jumpToNode(nodeId);
         const p = s.partition();
@@ -1052,6 +1059,13 @@ function useScrollHandling(props: AgentDocumentVirtualListProps, s: ListState): 
     const handleScrollNow = createHandleScrollNow(props, s);
     defineLoadOlder(props, s);
     defineFillOlder(props, s);
+    props.pageOlderRef?.(() => {
+        if (!s.scrollRef || s.disposed || s.loadingOlderInFlight || props.loadingOlder?.()) return false;
+        // A following pane stays at the bottom; a reader scrolled up keeps their row.
+        if (props.viewState.stickToBottom()) s.fillOlder();
+        else s.loadOlderFrom(s.scrollRef.scrollTop); // perf:allow-layout-read — once per older page
+        return true;
+    });
 
     // One-way-flow recorder (opt-in, `__agentmuxOneWay.enable()`): checks every
     // painted frame for content moving down or blank space taken back while
