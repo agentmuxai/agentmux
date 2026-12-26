@@ -1522,6 +1522,8 @@ fn two_later_changes_made_apart_that_count_again_leave_the_value_made_here_as_a_
 #[test]
 fn a_change_taken_here_then_voided_edited_over_and_counted_again_is_kept_beside_the_entry_once() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // b writes while the epoch is ended.
+    b.ring.insert(1, Zeroizing::new([8u8; 32]));
     let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
     a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 100);
     a.capture(VAULT, NOW + 100);
@@ -1552,6 +1554,8 @@ fn a_change_taken_here_then_voided_edited_over_and_counted_again_is_kept_beside_
 #[test]
 fn an_earlier_change_taken_here_that_alone_counts_again_is_kept_beside_the_entry() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // b writes while the epoch is ended.
+    b.ring.insert(1, Zeroizing::new([8u8; 32]));
     let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
     a.edit("entry-a", "sk_test_invented_from_a_1", "[\"prod\"]", NOW + 100);
     a.capture(VAULT, NOW + 100);
