@@ -36,11 +36,11 @@ fn started(store: &Arc<Store>) -> Requests {
 }
 
 /// The request's id, and the call that waits for its answer.
-fn asked(r: &Requests, req: VaultRequest) -> (String, oneshot::Receiver<Answer>) {
+fn asked(r: &Requests, req: VaultRequest) -> (String, ForCall<'_>) {
     match r.ask_kept(req, "uid-1").unwrap() {
-        Asked::Waiting { request_id, stays, answer, .. } => {
+        Asked::Waiting { request_id, stays, call, .. } => {
             assert!(stays);
-            (request_id, answer)
+            (request_id, call)
         }
         other => panic!("expected a wait, got {other:?}"),
     }
@@ -68,12 +68,13 @@ fn a_request_is_there_after_a_restart_with_what_the_person_saw() {
 }
 
 #[tokio::test]
-async fn a_call_that_waits_hears_the_answer_and_no_note_is_owed() {
+async fn a_call_whose_reply_went_out_leaves_nothing_owed() {
     let store = store();
     let r = started(&store);
-    let (id, call) = asked(&r, req("q1", "Staging admin"));
+    let (id, mut call) = asked(&r, req("q1", "Staging admin"));
     assert!(r.answer(&id, Answer::Created("login-staging-admin".into())));
-    assert_eq!(call.await.unwrap(), Answer::Created("login-staging-admin".into()));
+    assert_eq!(call.answer().await, Some(Answer::Created("login-staging-admin".into())));
+    call.told();
     assert!(ended(&r).is_empty());
     assert!(!r.any_kept());
     assert!(started(&store).list().is_empty(), "nor does it come back");
@@ -107,10 +108,13 @@ fn an_agent_that_asks_again_hears_the_answer_there_and_is_not_told_twice() {
     let r = started(&store);
     r.answer("q1", Answer::Declined);
     match r.ask_kept(req("q2", "Staging admin"), "uid-1").unwrap() {
-        Asked::Answered { request_id, answer } => assert_eq!((request_id.as_str(), answer), ("q1", Answer::Declined)),
+        Asked::Answered { request_id, answer, call } => {
+            assert_eq!((request_id.as_str(), answer), ("q1", Answer::Declined));
+            call.told();
+        }
         other => panic!("expected the person's answer, got {other:?}"),
     }
-    assert!(ended(&r).is_empty());
+    assert!(ended(&r).is_empty() && ended(&started(&store)).is_empty());
     assert_eq!(asked(&r, req("q3", "Staging admin")).0, "q3", "it may ask the person once more");
 }
 
@@ -188,7 +192,7 @@ fn a_new_agent_of_the_same_name_neither_joins_a_request_nor_hears_its_answer() {
     // One whose agent heard the answer, and one whose agent still has to.
     let (_, call) = asked(&r, req("q2", "Heard"));
     r.answer("q2", Answer::Created("login-heard".into()));
-    drop(call);
+    call.told();
     assert_eq!(of_the_new_one("n2", "Heard"), its_own("n2"));
     drop(asked(&r, req("q3", "Untold")));
     r.answer("q3", Answer::Created("login-untold".into()));
@@ -214,5 +218,87 @@ fn before_the_store_is_there_a_request_lives_in_memory() {
     match r.ask_kept(req("q1", "Early"), "uid-1").unwrap() {
         Asked::Waiting { stays, new, .. } => assert!(new && !stays),
         other => panic!("expected a wait, got {other:?}"),
+    };
+}
+
+fn declined(ids: &[&str]) -> Vec<(String, Ended)> {
+    ids.iter().map(|id| (id.to_string(), Ended::Answered(Answer::Declined))).collect()
+}
+
+#[test]
+fn a_call_that_ends_before_its_reply_went_out_leaves_the_answer_owed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static OWED: AtomicUsize = AtomicUsize::new(0);
+    let store = store();
+    let r = Requests::default();
+    r.keep_in(store.clone(), "stable".into(), |_| true, |_| {
+        OWED.fetch_add(1, Ordering::SeqCst);
+    });
+    // One was waiting when the person answered, one asks after it.
+    let (_, call) = asked(&r, req("q1", "Waiting"));
+    assert!(r.answer("q1", Answer::Declined));
+    assert_eq!(OWED.load(Ordering::SeqCst), 0, "its call has it");
+    drop(call);
+    assert_eq!(OWED.load(Ordering::SeqCst), 1, "now a note tells it");
+    drop(asked(&r, req("q2", "Asks after")));
+    assert!(r.answer("q2", Answer::Declined));
+    drop(r.ask_kept(req("again", "Asks after"), "uid-1").unwrap());
+    assert_eq!(OWED.load(Ordering::SeqCst), 3);
+    assert_eq!((ended(&r), ended(&started(&store))), (declined(&["q1", "q2"]), declined(&["q1", "q2"])));
+    assert_eq!(r.for_note("uid-1").unwrap().untold.len(), 2);
+}
+
+#[test]
+fn an_answer_a_call_has_is_owed_after_a_restart() {
+    let store = store();
+    let r = started(&store);
+    let (_, _waiting) = asked(&r, req("q1", "Waiting"));
+    assert!(r.answer("q1", Answer::Declined));
+    drop(asked(&r, req("q2", "Asks after")));
+    assert!(r.answer("q2", Answer::Declined));
+    let _asks = r.ask_kept(req("again", "Asks after"), "uid-1").unwrap();
+    let after_the_stop = started(&store);
+    assert!(after_the_stop.list().is_empty(), "the person isn't asked again");
+    assert_eq!(ended(&after_the_stop), declined(&["q1", "q2"]));
+}
+
+#[test]
+fn while_a_call_has_the_answer_no_note_does_and_one_reply_of_several_is_enough() {
+    let store = store();
+    let r = started(&store);
+    let (_, one) = asked(&r, req("q1", "Mail"));
+    let (_, two) = asked(&r, req("q2", "Mail"));
+    assert!(r.answer("q1", Answer::Declined));
+    let Asked::Answered { request_id, call: three, .. } = r.ask_kept(req("q3", "Mail"), "uid-1").unwrap() else { panic!("it gets the answer too") };
+    assert_eq!(request_id, "q1");
+    let note_has = || r.for_note("uid-1").map(|n| n.untold.len());
+    drop(one);
+    assert_eq!(note_has(), Some(0), "two calls still have it");
+    two.told();
+    assert_eq!(note_has(), None, "told");
+    drop(three);
+    assert!(ended(&r).is_empty() && ended(&started(&store)).is_empty(), "a later end of another call brings nothing back");
+}
+
+#[test]
+fn a_call_that_stopped_waiting_never_has_the_answer() {
+    let r = started(&store());
+    let (_, gave_up) = asked(&r, req("q1", "Mail"));
+    drop(gave_up);
+    assert!(r.answer("q1", Answer::Declined));
+    assert_eq!(r.for_note("uid-1").unwrap().untold.len(), 1, "a note has it at once");
+}
+
+#[test]
+fn a_refused_ask_keeps_what_the_agent_was_not_told() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, VaultRequest { requested_ms: now() - 7 * DAY_MS, ..req("old", "Old one") }));
+    r.close_old();
+    for i in 0..MAX_KEPT_PER_AGENT {
+        drop(asked(&r, req(&format!("q{i}"), &format!("Entry {i}"))));
     }
+    assert!(r.ask_kept(req("more", "Old one"), "uid-1").is_err());
+    let owed = vec![("old".to_string(), Ended::Expired)];
+    assert_eq!((ended(&r), ended(&started(&store))), (owed.clone(), owed));
 }
