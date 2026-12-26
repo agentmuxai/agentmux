@@ -82,6 +82,8 @@ pub(crate) use object_helpers::{schedule_agent_zoom_mirror, update_object_meta};
 pub(crate) use reducer_helpers::{create_block_in_tab, create_via_reducer, dispatch_to_reducer, publish_events};
 pub(crate) use tab_lifecycle::handle_create_tab;
 pub(crate) use tear_off::{handle_redock_floating_pane, handle_tear_off_block};
+#[cfg(test)]
+pub(crate) use tear_off::SOURCE_WINDOW_CLOSES;
 
 pub(super) async fn handle_service(
     State(state): State<AppState>,
