@@ -626,16 +626,17 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
         }
     });
 
-    // Answer when tmux asks, then once more, as the doubled console does.
+    // Answer once tmux has asked, then once more, as the doubled console does. Not every tmux asks
+    // `ESC [ c`, so after a while answer a client that has drawn anyway.
     let mut output = Vec::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !output.windows(3).any(|w| w == b"\x1b[c") {
-        assert!(tokio::time::Instant::now() < deadline, "tmux never asked");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !output.windows(3).any(|w| w == b"\x1b[c") && tokio::time::Instant::now() < deadline {
         while let Ok(bytes) = rx.try_recv() {
             output.extend(bytes);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(!output.is_empty(), "the client drew nothing");
     for typed in [&b"\x1b[?1;0c"[..], b"\x1b[?1;0c", b"done\r"] {
         writer.write_all(typed).expect("the client takes input");
         writer.flush().expect("flush");

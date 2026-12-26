@@ -41,8 +41,8 @@ pub const PREFIX2_MIN: (u32, u32) = (3, 1);
 
 /// What Windows' console answers when tmux asks what the terminal is (`ESC [ c`). Windows' ssh can
 /// hand the console tmux's opening output twice, so one question gets this answer twice. tmux takes
-/// the first; a second one would be typed into the pane's program. Naming the sequence a user key,
-/// with nothing bound to it, makes tmux drop it instead.
+/// the first; from 3.3 on it types a second one into the pane's program. Naming the sequence a user
+/// key, with nothing bound to it, makes tmux drop it instead.
 pub const CONSOLE_DA_ANSWER: &str = "\x1b[?1;0c";
 
 /// The oldest tmux given that user key. `user-keys` is older, but a server that cannot set it would
