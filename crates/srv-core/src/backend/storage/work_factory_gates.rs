@@ -280,6 +280,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![mark.board, mark.gate, mark.work_id, mark.state, mark.by, mark.at, mark.note, mark.evidence, mark.quote_at.is_some()],
         )?;
+        super::work_done::mark_card_changed(&tx, &mark.work_id)?;
         tx.commit()?;
         Ok(mark)
     }
@@ -320,6 +321,7 @@ impl Store {
                  VALUES (?1, ?2, ?3, 'cleared', ?4, ?5, '', '', 0)",
                 params![board, gate, work_id, by, now_ms],
             )?;
+            super::work_done::mark_card_changed(&tx, work_id)?;
         }
         tx.commit()?;
         Ok(n > 0)
@@ -347,6 +349,7 @@ impl Store {
                 params![board, gate, work_id, now_ms],
             )?;
         }
+        super::work_done::mark_card_changed(&tx, work_id)?;
         tx.commit()?;
         Ok(gone.len())
     }

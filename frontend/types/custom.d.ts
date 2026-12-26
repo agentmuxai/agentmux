@@ -180,6 +180,10 @@ declare global {
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
         /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
         decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
+        /** Answer a pack's question: install exactly the version (`hash`) and signer the person was shown, or cancel. */
+        decidePack(id: string, question: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** Remove an installed pack, keeping or deleting what its panes saved. */
+        removePack(id: string, deleteData: boolean): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -724,10 +728,14 @@ declare global {
         onQuicklook: (filePath: string) => void;
         /** Opens a folder in the file manager, or shows a file in its folder. Rejects with the host's reason. */
         revealInFileExplorer(filePath: string): Promise<void>;
+        /** Lets a window another process opens next come to the front (Windows; nothing elsewhere). */
+        allowForeground(): Promise<void>;
         /** Native "open file" dialog. Resolves to the chosen absolute path,
          *  or null if the user cancelled. See
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */
         showOpenFileDialog(): Promise<string | null>;
+        /** Native "choose a folder" dialog: the folder's path, or null when cancelled. */
+        showOpenFolderDialog(title?: string): Promise<string | null>;
         /** Native "open file" dialog filtered to `.abf` (Armory Bundle
          *  Format) files. Resolves to the chosen absolute path, or null if
          *  the user cancelled. See

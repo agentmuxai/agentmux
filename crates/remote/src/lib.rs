@@ -7,6 +7,7 @@
 
 pub mod frame;
 pub mod fsproto;
+pub mod locale;
 pub mod procs;
 pub mod rename;
 pub mod ring;

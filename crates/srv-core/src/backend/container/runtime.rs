@@ -589,8 +589,15 @@ impl ContainerRuntimeHandle {
         }
     }
 
+    /// Test-only: a handle on the daemon at `url`, a stand-in that another crate's test listens on.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_daemon(url: &str) -> Self {
+        let docker = bollard::Docker::connect_with_http(url, 30, bollard::API_DEFAULT_VERSION).expect("a client for the test daemon");
+        Self::connected_for_test(ContainerManager::with_docker(docker, None))
+    }
+
     /// Test-only: a handle that already holds `mgr`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn connected_for_test(mgr: ContainerManager) -> Self {
         Self {
             slot: tokio::sync::RwLock::new(RuntimeSlot::Connected(mgr)),

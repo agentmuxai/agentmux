@@ -103,10 +103,11 @@ impl Store {
         Ok(out)
     }
 
-    /// Deletes for good, from this machine, every entry archived before `before_ms`, returning their ids and labels.
-    pub fn vault_purge_archived(&self, before_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
+    /// Deletes for good, from this machine, every entry archived before `before_ms` but those `spare` names, returning their
+    /// ids and labels.
+    pub fn vault_purge_archived(&self, before_ms: i64, spare: impl Fn(&str) -> bool) -> Result<Vec<(String, String)>, StoreError> {
         let mut gone = Vec::new();
-        for id in self.archived_before(before_ms)? {
+        for id in self.archived_before(before_ms)?.into_iter().filter(|id| !spare(id)) {
             let label = self.vault_get_any(&id)?.map(|r| r.label).unwrap_or_default();
             if self.vault_delete_cleaned_up(&id)? {
                 gone.push((id, label));

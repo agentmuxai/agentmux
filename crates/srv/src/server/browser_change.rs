@@ -67,8 +67,9 @@ enum Of {
     /// `filled`: the form named no account and the name was filled in here, so the person is asked before anything is
     /// written, and only once the site has taken the change.
     Person { username: Zeroizing<String>, filled: bool, saved: Option<signins::Saved> },
-    /// One `agent` typed itself: the person is asked, as before one is made for an agent.
-    Agent { username: Zeroizing<String>, agent: String },
+    /// One `agent` typed itself: the person is asked, as before one is made for an agent. `question`: the id of the
+    /// Vault question this change put up.
+    Agent { username: Zeroizing<String>, agent: String, question: Option<String> },
 }
 
 /// A change a form was sent with, not yet known to be taken.
@@ -86,8 +87,24 @@ struct Waiting {
 static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
 /// Changes taken because their form went, while it can still come back, by pane.
 static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
-/// The Vault question up about a password an agent typed, by profile and origin: its request's id.
-static ASKING: LazyLock<Mutex<HashMap<(String, String), String>>> = LazyLock::new(Default::default);
+/// The Vault question up about a password an agent typed, by profile, origin and account (empty when the form named
+/// none): its request's id, and the pane its card is in.
+static ASKING: LazyLock<Mutex<HashMap<Account, (String, String)>>> = LazyLock::new(Default::default);
+/// The account each of those questions is about, by the request's id. Kept apart from the request, which goes out on the
+/// `vault` event an agent may read: only the app window's own list carries it.
+static ACCOUNTS: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+/// A profile, an origin and a user name.
+type Account = (String, String, String);
+/// Changes that only may have happened, not asked about while an earlier one of the account still is: the pane that
+/// sent it, and what it sent.
+static LATER: LazyLock<Mutex<HashMap<Account, (String, Waiting)>>> = LazyLock::new(Default::default);
+/// How often a held change looks whether its question can be asked.
+#[cfg(not(test))]
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// What the Activity line is called when a held change is let go.
+const NOT_ASKED: &str = "a password change was not asked about";
 /// The Activity action when nobody is asked to keep a password an agent typed.
 const UNTOLD: &str = "couldn't tell whether the site took a new password";
 /// What the Activity line is called when the person was asked, and when the password was typed.
@@ -291,7 +308,7 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         return tracing::info!(block_id, "[change] a password change named no account, and the site has several sign-ins: nothing kept");
     }
     let change = match agent {
-        Some(agent) => Of::Agent { username, agent },
+        Some(agent) => Of::Agent { username, agent, question: None },
         None => Of::Person { username, filled, saved: None },
     };
     wait(state, block_id, origin, change, password);
@@ -362,10 +379,12 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
     let Some(w) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= TAKE_BACK_FOR) else { return };
     let taken_back = match &w.change {
         // Nothing is written without the person's yes; the question that said the site took it goes.
-        Of::Agent { username, agent } => {
-            // With no question up any more the person has answered it, and there is nothing to add.
+        Of::Agent { username, agent, question } => {
+            // Only this change's question: with it no longer up the person has answered it, or another change of the
+            // site has its own up, and there is nothing to add.
             let profile = super::browser_signin_offer::profile_of(state, block_id);
-            if profile.is_some_and(|p| withdraw(state, &(p, w.origin.clone()))) {
+            let asked = |p: String| (p, w.origin.clone(), username.to_string());
+            if profile.zip(question.as_deref()).is_some_and(|(p, id)| withdraw_one(state, &asked(p), id)) {
                 untold(state, block_id, &w.origin, username, agent);
             }
             Ok(false)
@@ -407,8 +426,8 @@ pub(crate) fn give_up(state: &AppState, block_id: &str) {
 
 /// The site took the change: its password becomes the saved one.
 fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
-    // A question about an earlier password of this site is out of date.
-    one_question(state, block_id, &w.origin);
+    // A question about an earlier password of this account is out of date.
+    one_question(state, block_id, &w.origin, account_of(&w.change));
     match &mut w.change {
         Of::Made(change) => match changes::taken(&state.identity_store, change) {
             Ok(Some(_)) => super::vault_handlers::publish(state),
@@ -418,7 +437,9 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
         Of::Person { username, filled, saved } => {
             *saved = super::browser_signin_offer::changed(state, block_id, &w.origin, username.clone(), w.password.clone(), *filled);
         }
-        Of::Agent { username, agent } => ask_agent(state, block_id, &w.origin, username.clone(), w.password.clone(), agent.clone()),
+        Of::Agent { username, agent, question } => {
+            *question = ask_agent(state, block_id, &w.origin, username.clone(), w.password.clone(), agent.clone());
+        }
     }
 }
 
@@ -427,36 +448,129 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
 fn ask(state: &AppState, block_id: &str, w: Waiting) {
     let username = match &w.change {
         // The question about a password an agent typed says the site took it, so there is none here.
-        Of::Agent { username, agent } => return untold(state, block_id, &w.origin, username, agent),
+        Of::Agent { username, agent, .. } => return untold(state, block_id, &w.origin, username, agent),
         Of::Made(change) => Zeroizing::new(change.username().to_string()),
         // Nothing to ask where the Vault has this very password, or is to keep none for the site.
         Of::Person { username, .. } if !super::browser_signin_offer::worth_asking(state, block_id, &w.origin, username, &w.password) => return,
         Of::Person { username, .. } => username.clone(),
     };
-    one_question(state, block_id, &w.origin);
+    // A change the site took is still to be answered: one that only may have happened waits for that.
+    if took_one_asked(state, block_id, &w.origin, &username) {
+        return hold_back(state, block_id, &username, w);
+    }
+    one_question(state, block_id, &w.origin, &username);
     super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password);
 }
 
-/// One question about a password change of a site is up at a time: those before this one go, in any pane.
-fn one_question(state: &AppState, block_id: &str, origin: &str) {
-    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
-    super::browser_signin_offer::drop_change_questions(state, &profile, origin);
-    withdraw(state, &(profile, origin.to_string()));
+/// The account a sent change names; empty when its form named none.
+fn account_of(change: &Of) -> &str {
+    match change {
+        Of::Made(sent) => sent.username(),
+        Of::Person { username, .. } | Of::Agent { username, .. } => username,
+    }
 }
 
-/// Takes down the Vault question about a password an agent typed on `site` (profile and origin). Whether one was up.
-fn withdraw(state: &AppState, site: &(String, String)) -> bool {
-    let asked = ASKING.lock().remove(site);
-    let Some(id) = asked else { return false };
-    uses::uses().forget(&id);
+/// Whether the person still has to answer about a change of `username`'s password that the site took.
+fn took_one_asked(state: &AppState, block_id: &str, origin: &str, username: &str) -> bool {
+    use super::browser_signin_offer::{same_account, took_change_asked};
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return false };
+    took_change_asked(state, &profile, origin, username)
+        || ASKING.lock().iter().any(|((p, o, u), (_, pane))| *p == profile && o == origin && same_account(u, username) && pane_is_there(state, pane))
+}
+
+fn pane_is_there(state: &AppState, block_id: &str) -> bool {
+    state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().is_some()
+}
+
+/// Holds the change `w` that pane `block_id` sent until the earlier question about its account is answered or gone, and
+/// asks about it then. Held no longer than a question is ([`ANSWER_WAIT`]); Activity says when one is let go unasked.
+fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+    let account = (profile, w.origin.clone(), username.to_string());
+    let (at, since) = (w.at, Instant::now());
+    LATER.lock().insert(account.clone(), (block_id.to_string(), w));
+    let (state, block_id) = (state.clone(), block_id.to_string());
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(LOOK_AGAIN).await;
+            // A newer change of the account took its place, or made it out of date.
+            if !LATER.lock().get(&account).is_some_and(|(_, w)| w.at == at) {
+                return;
+            }
+            let there = pane_is_there(&state, &block_id);
+            let free = there && !took_one_asked(&state, &block_id, &account.1, &account.2);
+            if there && !free && since.elapsed() < ANSWER_WAIT {
+                continue;
+            }
+            let held = {
+                let mut later = LATER.lock();
+                match later.get(&account) {
+                    Some((_, w)) if w.at == at => later.remove(&account),
+                    _ => None,
+                }
+            };
+            match held {
+                Some((_, w)) if free => ask(&state, &block_id, w),
+                Some(_) => not_asked(&state, &account),
+                None => {}
+            }
+            return;
+        }
+    });
+}
+
+/// Activity says the person was never asked about a change of this account.
+fn not_asked(state: &AppState, (profile, origin, username): &Account) {
+    let listed = signins::offered_to_person(&state.identity_store, profile, std::slice::from_ref(origin)).unwrap_or_default();
+    let of_account = listed.iter().find(|l| super::browser_signin_offer::same_account(&l.user, username));
+    let Some(row) = of_account.and_then(|l| state.identity_store.vault_get(&l.entry).ok().flatten()) else {
+        return tracing::info!("[change] a password change was not asked about, and no sign-in of its account is kept");
+    };
+    let actor = crate::backend::vault::PERSON;
+    let l = Line { entry_id: &row.id, label: &row.label, actor, action: NOT_ASKED, target: origin, outcome: "not kept", reason: "" };
+    crate::backend::vault::record_line(&state.identity_store, l);
+    super::vault_handlers::publish(state);
+}
+
+/// One question about a password change of an account is up at a time: those before this one go, in any pane.
+fn one_question(state: &AppState, block_id: &str, origin: &str, username: &str) {
+    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+    super::browser_signin_offer::drop_change_questions(state, &profile, origin, username);
+    withdraw(state, &profile, origin, username);
+    LATER.lock().retain(|(p, o, u), _| !(*p == profile && o == origin && super::browser_signin_offer::same_account(u, username)));
+}
+
+/// Takes down the Vault questions about a password an agent typed for `username` on `origin`.
+fn withdraw(state: &AppState, profile: &str, origin: &str, username: &str) {
+    let gone: Vec<String> = {
+        let mut asking = ASKING.lock();
+        let of = |(p, o, u): &Account| p == profile && o == origin && super::browser_signin_offer::same_account(u, username);
+        let keys: Vec<Account> = asking.keys().filter(|k| of(k)).cloned().collect();
+        keys.iter().filter_map(|k| asking.remove(k)).map(|(id, _)| id).collect()
+    };
+    if gone.is_empty() {
+        return;
+    }
+    for id in gone {
+        uses::uses().forget(&id);
+    }
+    super::vault_handlers::publish(state);
+}
+
+/// Takes down the question `id`, if it is still the one up for `site`. Whether it was.
+fn withdraw_one(state: &AppState, site: &Account, id: &str) -> bool {
+    if !settle(site, id) {
+        return false;
+    }
+    uses::uses().forget(id);
     super::vault_handlers::publish(state);
     true
 }
 
 /// Whether the question `id` is still the one up for `site`; it is not up any more then.
-fn settle(site: &(String, String), id: &str) -> bool {
+fn settle(site: &Account, id: &str) -> bool {
     let mut asking = ASKING.lock();
-    let current = asking.get(site).is_some_and(|i| i == id);
+    let current = asking.get(site).is_some_and(|(i, _)| i == id);
     if current {
         asking.remove(site);
     }
@@ -478,17 +592,24 @@ fn untold(state: &AppState, block_id: &str, origin: &str, username: &str, agent:
     }
 }
 
+/// For the app window only: the account each waiting question about a typed password is about, by its request's id.
+pub(crate) fn asked_accounts() -> HashMap<String, String> {
+    ACCOUNTS.lock().clone()
+}
+
 /// A password `agent` typed into a change form itself: the person is asked, as before one is made for an agent, and only
-/// a yes keeps it, in the agent's name. A sign-in the agent may not use is left alone.
-fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, agent: String) {
-    let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
+/// a yes keeps it, in the agent's name. A sign-in the agent may not use is left alone. The question's id.
+fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, agent: String) -> Option<String> {
+    let profile = super::browser_signin_offer::profile_of(state, block_id)?;
     let (state, block_id, origin) = (state.clone(), block_id.to_string(), origin.to_string());
     let agent_pane = state.reactive_handler.get_agent(&agent).map(|a| a.block_id).unwrap_or_default();
     // No words of the agent's: it asked for nothing. It typed the password itself and the site has it.
-    let mut request = use_request(&agent, agent_pane, &origin, "");
+    let mut request = use_request(&agent, agent_pane.clone(), &origin, "");
     request.agent_typed = true;
-    let (site, id) = ((profile.clone(), origin.clone()), request.id.clone());
-    ASKING.lock().insert(site.clone(), id.clone());
+    let (site, id) = ((profile.clone(), origin.clone(), username.to_string()), request.id.clone());
+    let card_in = if agent_pane.is_empty() { block_id.clone() } else { agent_pane.clone() };
+    ASKING.lock().insert(site.clone(), (id.clone(), card_in));
+    let asked = id.clone();
     tokio::spawn(async move {
         let space = Space { profile, origin: origin.clone(), realm: String::new(), proxy: false };
         let row = match changes::saved_login(&state.identity_store, &space, &username, &agent) {
@@ -499,11 +620,14 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
             }
         };
         // Taken down before it was asked.
-        if ASKING.lock().get(&site) != Some(&id) {
+        if !ASKING.lock().get(&site).is_some_and(|(i, _)| *i == id) {
             return;
         }
         let headline = format!("{agent} changed your password on {origin}, save the new one");
+        // There before the question is, so the list read for it has it.
+        ACCOUNTS.lock().insert(id.clone(), signins::fields_of(&row).get("username").cloned().unwrap_or_default());
         let (ended, _) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
+        ACCOUNTS.lock().remove(&id);
         // Taken down for a newer change or a form that came back: this one has no answer to record.
         if !settle(&site, &id) {
             return;
@@ -516,6 +640,7 @@ fn ask_agent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing
         }
         super::vault_handlers::publish(&state);
     });
+    Some(asked)
 }
 
 /// Pane `block_id`'s page closed or another change starts: what was sent before is not what comes next.

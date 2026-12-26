@@ -35,6 +35,14 @@ pub fn has_own_account(env: &HashMap<String, String>) -> bool {
 /// The file agy keeps an account's sign-in in, inside the account's folder (with [`FILE_STORAGE_VAR`] set).
 const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
 
+/// When agy last wrote the sign-in in an account's folder, and how long that file is. A rejected sign-in's file is still
+/// there, so only a different answer shows that a reconnect wrote a new one. `None` when the folder holds none.
+pub fn sign_in_stamp(dir: &Path) -> Option<String> {
+    let file = std::fs::metadata(dir.join(TOKEN_FILE[0]).join(TOKEN_FILE[1])).ok()?;
+    let written = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", written.as_nanos(), file.len()))
+}
+
 /// An agy agent whose account folder (`AGENTMUX_AGY_HOME`) holds a sign-in runs on it: the launch sets [`FILE_STORAGE_VAR`] (the
 /// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
 /// [`has_own_account`] holds and `agy_home` names the folder as agy's home. Without this a launch on an agent whose own
@@ -267,6 +275,19 @@ mod tests {
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn the_sign_in_stamp_changes_only_when_the_file_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(sign_in_stamp(dir.path()), None, "no sign-in yet");
+        std::fs::create_dir_all(dir.path().join(TOKEN_FILE[0])).unwrap();
+        let token = dir.path().join(TOKEN_FILE[0]).join(TOKEN_FILE[1]);
+        std::fs::write(&token, "old").unwrap();
+        let old = sign_in_stamp(dir.path()).expect("a sign-in");
+        assert_eq!(sign_in_stamp(dir.path()).as_deref(), Some(old.as_str()), "read again, unchanged");
+        std::fs::write(&token, "a new one").unwrap();
+        assert_ne!(sign_in_stamp(dir.path()), Some(old));
     }
 
     fn gcloud_folder(active: Option<&str>, config: &str, config_text: &str, adc: bool) -> tempfile::TempDir {

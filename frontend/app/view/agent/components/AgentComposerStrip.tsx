@@ -2,33 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * AgentComposerStrip — status row that sits directly above the textarea in
- * the agent pane composer region. As of Rev 7 (2026-08-26): a stats zone
- * (center, always true-centered) plus a list of ROWS, each with its own
- * left-anchored and right-anchored half — see `computeComposerRows` and
- * docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md. The strip
- * grows from 1 row up to however many it actually needs as the pane
- * narrows, based on real rendered slot widths, not a guessed magic number
- * — but (unlike Rev 1-6) deciding HOW MANY rows are needed now also needs
- * the strip's own real available width (a `ResizeObserver`, see `stripWidth`
- * below), not purely CSS `@container` queries — see Rev 7's own paragraph
- * further down for why.
- *
- * Misc elements (everything except the centered stats zone) are pooled
- * into an ordered list of "slots" (see `slots` below), each carrying a
- * fixed semantic `side` — left is "what agent, what mode, how much context
- * is left" (the runtime trigger + the context group); right is "status
- * indicators + the one real action" (process badge, auth tag, then
- * NATIVE/CONTAINER+Shell, Shell always outermost) — used ONLY as the fallback
- * ordering when real measurement isn't available yet (see Rev 6/7's own
- * paragraphs). Once real widths ARE available, `rows()` computes the
- * actual left/right split and row grouping fresh, which can and does
- * override this fixed `side` pairing when real widths call for it.
- *
- * The row-layout logic and its history (Revs 4 to 9) are in composer-row-layout.ts.
- *
- * Stats zone (center, unaffected by the above): tokens (↑in ↓out) ·
- * elapsed.
+ * AgentComposerStrip — the status lines that sit directly above the textarea in the agent pane composer region:
+ * the model button, the seat tag, the account, the context reading, the CPU and memory readout, and Shell with the
+ * NATIVE / CONTAINER tag, the jump arrow and the eye. Which item goes on which line, from their measured widths,
+ * is composer-lines.ts; putting them there is composer-lines-view.tsx; which of them take their short form is
+ * composer-forms.ts.
  *
  * The strip bar itself is not clickable. "Shell" is the sole toggle for
  * the details drawer (the AgentShellSubblock terminal — "system"-tagged
@@ -47,7 +25,7 @@ import type { ContextCompactedNode } from "../../../agent-model/types";
 import { compactionOnlyTitle, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
 import { AgentSessionStats } from "./AgentSessionStats";
 import type { SessionStats } from "../../../agent-model/types";
@@ -56,15 +34,15 @@ import { harnessOffersChoice } from "../harness-options";
 import { RuntimeBadge } from "./RuntimeBadge";
 import { shortenEmail } from "@/app/view/identity/identity-model";
 import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
-import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
+import { lineCost, type StripLine } from "./composer-lines";
+import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./composer-lines-view";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText, slotWidthBucket } from "./composer-forms";
+import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
+import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
-import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
-import { useStatsZone } from "./composer-stats-zone";
 import { isContainerAgentMode, runtimeKindOfAgentMode } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
@@ -194,16 +172,13 @@ interface AgentComposerStripProps {
     onJumpPrevious?: () => void;
 }
 
-type Side = "left" | "right";
-/** `compact`: the slot has a compact form, which `render` draws while its second argument says so (composer-forms.ts). */
+/** `compact`: the slot has a compact form, which `render` draws while its first argument says so (composer-forms.ts). */
 type Slot = {
     key: string;
-    side: Side;
-    interactive: boolean;
     compact?: boolean;
     /** Character budgets between the full and compact forms, widest first (composer-forms.ts `ACCOUNT_BUDGETS`). */
     budgets?: readonly number[];
-    render: (rowSide: Side, compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
+    render: (compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 };
 
 /** The pieces of the props the slots and the layout both read. */
@@ -279,8 +254,8 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
         const t = props.contextTokens;
         const w = props.contextWindow;
         if (t == null || t <= 0) return null;
-        if (w == null) return `${formatCompactNumber(t)} ctx`;
-        return `${formatCompactNumber(t)} / ${formatCompactNumber(w)}`;
+        if (w == null) return `${formatTokenFigure(t)} ctx`;
+        return `${formatTokenFigure(t)} / ${formatCompactNumber(w)}`;
     };
 
     // Tier 3 — explicit countdown, visible inline (not hover-gated) once
@@ -325,10 +300,8 @@ const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?
 function seatSlot(props: AgentComposerStripProps): Slot {
     return {
         key: SEAT_KEY,
-        side: "left",
-        interactive: false,
         compact: true,
-        render: (_rowSide, compact) => (
+        render: (compact) => (
             <Show when={seatOf(props)}>
                 {(seat) => (
                     <SeatTag
@@ -346,8 +319,6 @@ function seatSlot(props: AgentComposerStripProps): Slot {
 function runtimeSlot(props: AgentComposerStripProps): Slot {
     return {
         key: "runtime",
-        side: "left",
-        interactive: true,
         render: () => (
             <AgentRuntimeDropup
                 blockId={props.blockId ?? ""}
@@ -370,24 +341,9 @@ const accountKnown = (props: AgentComposerStripProps): boolean =>
 function authSlot(props: AgentComposerStripProps): Slot {
     return {
         key: "auth",
-        // "right" until Rev 9 (2026-09-16); flipped to match the
-        // pinned auth=left/ctx=right invariant `pinnedPairs`
-        // establishes in the measured path — this `side` field is
-        // the UNMEASURED fallback (first paint, JSDOM, or a shed
-        // zero-width slot's fallback row), and leaving it at the
-        // old value would have reintroduced exactly the swap this
-        // revision fixes, just at the mount-time boundary instead
-        // of the resize one (reagent P2, PR #3282). See
-        // docs/specs/SPEC_COMPOSER_STRIP_AUTH_COMPACT_SIDE_STABILITY_2026_09_16.md.
-        side: "left",
-        // Interactive whenever the chip CAN be a "switch account"
-        // link. Static, not tied to whether it is one right now (idle,
-        // has candidates): the flag feeds edge-priority ordering, and
-        // flipping it with every turn would reorder the strip.
-        interactive: true,
         compact: true,
         budgets: ACCOUNT_BUDGETS,
-        render: (_rowSide, compact, budget) => {
+        render: (compact, budget) => {
             const authed = () => props.authStatus === "authenticated";
             const hasOthers = () => !!props.canSwitchAccount && !!props.onSwitchAccount;
             // srv holds a switch asked for in a turn until it ends (agent.account.switch).
@@ -410,12 +366,14 @@ function authSlot(props: AgentComposerStripProps): Slot {
             // is the tooltip, and a click ends the window (the picker would only change a choice already made).
             const remaining = () => props.prepCountdown?.split(" · ").pop();
             const preparing = () => !!props.prepCountdown && !!props.onSwitchNow;
+            // Whether there is a time to show. It ticks inside its box, so the label around it is not made again.
+            const counting = createMemo(() => !!remaining());
             // Tight: the dot and one letter, the whole label in the tooltip and the accessible name. Signed out
             // keeps a mark of its own, as "N" for "Not logged in" would read as a name.
             // With room to spare it shows the address cut in the middle instead ("taylo…@mail.dev"), by the budget
             // the strip gives it; a switch pending ("a@x → b@y") has no middle form and keeps the letter.
             const shown = () => {
-                if (!compact()) return remaining() ? `${label()} · ${remaining()}` : label();
+                if (!compact()) return counting() ? <CountdownLabel label={label()} left={remaining()!} /> : label();
                 if (props.authStatus === "unauthenticated") return "!";
                 const room = props.pendingAccountLabel ? undefined : budget?.();
                 return room === undefined ? accountInitial(label()) : fitChipLabel(labelWith((email) => email), room, props.providerId);
@@ -467,40 +425,42 @@ function authSlot(props: AgentComposerStripProps): Slot {
     };
 }
 
+/** The context reading, its used part in a box of fixed width ("9k / 1.0m" takes the room of "999k / 1.0m"). */
+function CtxLabel(props: { text: string | null; short: boolean }): JSX.Element {
+    const parts = createMemo((): [string, string] | null => {
+        if (props.text == null) return null;
+        const shown = props.short ? shortContextText(props.text) : props.text;
+        const end = shown.search(/[\s/]/);
+        return [shown.slice(0, end), shown.slice(end)];
+    });
+    return (
+        <Show when={parts() != null} fallback={t("composerStrip.session")}>
+            <span>
+                <span {...figureBox(FIGURE_CH.tokens)}>{parts()?.[0]}</span>
+                {parts()?.[1]}
+            </span>
+        </Show>
+    );
+}
+
+/** The widest the countdown to auto-compact shows. */
+const COUNTDOWN_CH = "~10.0k to auto-compact".length;
+
+/** The account with the time left before it switches. */
+function CountdownLabel(props: { label: string; left: string }): JSX.Element {
+    return (
+        <span>
+            {props.label} · <span {...figureBox(FIGURE_CH.time)}>{props.left}</span>
+        </span>
+    );
+}
+
 function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
     return {
         key: "ctx",
-        // ctx text + countdown (conditional) + Compact button
-        // (conditional) render together as one unit — this slot
-        // can't be split across zones, since Compact must stay
-        // immediately adjacent to the context text (on the OUTER
-        // side of it — see render(rowSide) below). Grouped with the
-        // runtime trigger on the LEFT (2026-08-25, Rev 5) — this
-        // slot alone can render 3 sub-elements, more than
-        // everything else in the pool combined in the common
-        // case, so pairing it with badge/auth/hostShell on the
-        // right (as Rev 4 first shipped) put most of the strip's
-        // visual weight on one side every time a Claude agent had
-        // context tracking active. "Mode + context awareness"
-        // (left) / "status indicators + the action button"
-        // (right) is the resulting split — see
-        // docs/specs/SPEC_COMPOSER_STRIP_DYNAMIC_BALANCE_2026_08_24.md
-        // Rev 5. Flipped to "right" as of Rev 9 (2026-09-16) — see
-        // the `auth` slot's own comment above; this is the
-        // matching other half of the same fallback-side fix.
-        side: "right",
-        // Always interactive: the context reading itself is a button
-        // that opens the session-stats popover (AgentSessionStats),
-        // so this slot has something clickable even when the Compact
-        // button doesn't render. It was gated on Compact back when
-        // the reading was inert text.
-        interactive: true,
         compact: true,
-        // Compact sits on the OUTER end of whichever side this
-        // slot renders on (edge priority): first on the left,
-        // last on the right. The text + countdown stay adjacent
-        // in reading order either way.
-        render: (rowSide, compact) => {
+        // Compact sits on the outer end of whichever side the slot is on: the stylesheet orders it there.
+        render: (compact) => {
             const compactBtn = () => (
                 <Show when={d.offersCompact()}>
                     <Button
@@ -525,7 +485,6 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
             );
             return (
                 <>
-                    {rowSide === "left" && compactBtn()}
                     <AgentSessionStats
                         blockId={props.blockId ?? ""}
                         blockAtom={props.blockAtom ?? (() => undefined)}
@@ -549,7 +508,7 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                                   (compact() && d.ctxCountdownText() ? ` ${d.ctxCountdownText()}` : "")
                                 : compactionOnlyTitle(compactionHistoryOf(props))
                         }
-                        label={compact() ? shortContextText(d.ctxText() ?? t("composerStrip.session")) : (d.ctxText() ?? t("composerStrip.session"))}
+                        label={<CtxLabel text={d.ctxText()} short={compact()} />}
                     />
                     <Show when={!compact() && d.ctxCountdownText()}>
                         <span
@@ -557,10 +516,10 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
                             classList={{ "agent-composer-strip-ctx-countdown--critical": d.ctxClass().endsWith("critical") }}
                             {...tip(t("composerStrip.countdownTip"))}
                         >
-                            {d.ctxCountdownText()}
+                            <span {...figureBox(COUNTDOWN_CH)}>{d.ctxCountdownText()}</span>
                         </span>
                     </Show>
-                    {rowSide === "right" && compactBtn()}
+                    {compactBtn()}
                 </>
             );
         },
@@ -575,10 +534,8 @@ function ctxSlot(props: AgentComposerStripProps, d: StripDerived): Slot {
 function statsSlot(props: AgentComposerStripProps): Slot {
     return {
         key: "stats",
-        side: "right",
-        interactive: false,
         compact: true,
-        render: (_rowSide, compact) => (
+        render: (compact) => (
             <BlockStatsBadge blockId={props.blockId ?? ""} placement="inline" form={compact() ? "compact" : "full"} />
         ),
     };
@@ -631,35 +588,18 @@ function runtimeTag(props: AgentComposerStripProps, short: Accessor<boolean>): J
 function labelProbeSlot(props: AgentComposerStripProps): Slot {
     return {
         key: LABEL_KEY,
-        side: "right",
-        interactive: false,
         compact: true,
-        render: (_rowSide, compact, _budget, forProbe) => (forProbe ? runtimeTag(props, compact) : null),
+        render: (compact, _budget, forProbe) => (forProbe ? runtimeTag(props, compact) : null),
     };
 }
 
 function hostShellSlot(props: AgentComposerStripProps, labelShort: Accessor<boolean>): Slot {
     return {
         key: "hostShell",
-        side: "right",
-        interactive: true,
         compact: true,
-        // Shell (the button) on the OUTER end, NATIVE badge (passive)
-        // inward — mirrored by side the same way ctx's Compact is.
-        // On the right this is the existing "Shell always outermost"
-        // order, unchanged; the flip only shows in the degenerate
-        // case where this slot is the line's sole (left) occupant.
-        //
-        // No wrapper span (element-level edge priority, 2026-08-26):
-        // badge and button render as direct siblings in the slot's
-        // measure wrapper — same shape as the ctx slot's elements —
-        // so the SCSS edge-priority `order` rules can place the
-        // passive badge inward past a NEIGHBORING slot's interactive
-        // element (Compact), which a single wrapping flex item never
-        // allowed. The user explicitly chose this over the older
-        // "NATIVE just left of Shell" pairing when the two directives
-        // collided (see _composer-strip.scss's removal note).
-        render: (rowSide, compact, _budget, forProbe) => {
+        // Shell (the button) on the outer end, the NATIVE tag (passive) inward, whichever side the slot is on: the
+        // stylesheet orders them. No wrapper span: the parts are direct children of the slot's element.
+        render: (compact, _budget, forProbe) => {
             // A probe of Shell leaves the tag out: the tag has probes of its own (`labelProbeSlot`).
             const hostBadge = () => (forProbe ? null : runtimeTag(props, labelShort));
             const shellBtn = () => (
@@ -680,26 +620,21 @@ function hostShellSlot(props: AgentComposerStripProps, labelShort: Accessor<bool
             // the strip: the label only shortens to its initial (composer-forms.ts).
             return (
                 <>
-                    {rowSide === "left" && shellBtn()}
                     {hostBadge()}
                     {jumpInStrip(props)}
                     {viewEye(props)}
-                    {rowSide === "right" && shellBtn()}
+                    {shellBtn()}
                 </>
             );
         },
     };
 }
 
-// Rev 7 — the strip's own real available width, needed to decide
-// single-row vs. multi-row (see `createLayout` below and
-// docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md §3.3).
-// A genuinely new capability this file didn't need before Rev 7 —
-// every prior revision relied purely on CSS `@container` queries.
+// The strip's own real available width, which the lines are chosen for.
 // Guarded (`typeof ResizeObserver === "undefined"`) the same way
 // every other ResizeObserver use in this codebase is (JSDOM, this
 // file's own unit-test environment, has no ResizeObserver at all) —
-// `rows()` below already falls back to a single fixed-side row
+// the lines fall back to a single one
 // whenever `stripWidth()` is still 0, so skipping the observer
 // entirely in that environment is correct, not just tolerated.
 //
@@ -770,21 +705,17 @@ const zoomRatio = (refs: StripRefs): number => {
 const stripGap = (refs: StripRefs): number =>
     refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-2")) || 8) * zoomRatio(refs) : 8;
 
-/** The flex gap between a row's right-hand children (`--space-1-5`), which the tag adds one of inside Shell, zoomed like the widths. */
-const shellChildGap = (refs: StripRefs): number =>
-    refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-1-5")) || 6) * zoomRatio(refs) : 6;
-
 // Re-measures every current slot whenever the pool changes shape OR
-// any slot's own content changes width (both flow through `slots()`
-// recomputing — e.g. ctx text ticking with token counts). Each
+// any slot's own content changes width (`slots()` recomputing, or the
+// watcher below; a figure ticking inside its box does neither). Each
 // child's OWN width is zone-independent (neither -controls nor
 // -right applies any width-affecting rule to children beyond
 // flex-wrap), but the GAP BETWEEN a multi-child slot's own children
 // (e.g. ctx's 3 sub-elements, hostShell's 2) is not — reagent P2 on
 // PR #2808: summing only `getBoundingClientRect().width` ignored the
 // real `gap` the current zone applies between them, systematically
-// under-measuring multi-child slots by ~1-2 gaps' worth of pixels,
-// comparable in size to the 8px rounding bucket below. Reading the
+// under-measuring multi-child slots by ~1-2 gaps' worth of pixels.
+// Reading the
 // wrapper's own PARENT's computed `column-gap` (not a hardcoded
 // `--space-1`/`--space-1-5` constant, which would silently drift if
 // the SCSS values ever change) gets the real value for whichever
@@ -804,18 +735,37 @@ const shellChildGap = (refs: StripRefs): number =>
 // some unrelated prop happened to retrigger a remeasurement. The
 // Codex P1 shed-slot fix (which excludes zero-width slots from
 // pairing) never even ran for a slot that measurement never told it
-// was zero — the exact same "stale measurement crosses a structural
-// transition" failure mode already fixed for `statsWidth` above, one
-// more measurement path where it had gone unnoticed.
+// was zero.
 function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, refs: StripRefs): Accessor<Record<string, number>> {
-    const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({});
+    const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({}, { equals: sameWidths });
+    // What a slot says can change with nothing the slots are built from changing (the model button's warning
+    // arriving after its pane was drawn): it is measured again when its content is, once a frame at most. A figure
+    // ticking inside its box moves nothing, and reading widths for it would force a layout on every tick.
+    const [edited, noteEdit] = createSignal(undefined, { equals: false });
+    let frame: number | undefined;
+    const remeasure = () => {
+        frame = undefined;
+        noteEdit(undefined);
+    };
+    const changed = (records: MutationRecord[]) => {
+        if (!onlyFiguresChanged(records)) frame ??= requestAnimationFrame(remeasure);
+    };
+    const watcher = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(changed);
+    onCleanup(() => {
+        watcher?.disconnect();
+        if (frame !== undefined) cancelAnimationFrame(frame);
+    });
     createEffect(() => {
         stripWidth();
+        edited();
+        watcher?.disconnect();
         const keys = slots().map((s) => s.key);
         const widths: Record<string, number> = {};
         for (const key of keys) {
             const el = refs.measureRefs[key];
             if (!el) continue;
+            watcher?.observe(el, { childList: true, characterData: true, characterDataOldValue: true, subtree: true });
+            parkSlot(refs.rowsRef, el);
             const children = Array.from(el.children);
             let total = 0;
             for (const child of children) {
@@ -835,13 +785,16 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
             const cut = key === "runtime" && keys.includes(SEAT_KEY) ? labelCutOff(el) * zoomRatio(refs) : 0;
             if (cut > 0) total = Math.min(total + cut, stripWidth() || Infinity);
             // Rounded up, never to the nearest: a width reported short makes the fit check optimistic, and the row's
-            // own CSS wrap then breaks a few px before the JS split does (composer-forms.ts `slotWidthBucket`).
-            widths[key] = slotWidthBucket(key, total);
+            // own CSS wrap then breaks a few px before the JS split does.
+            widths[key] = Math.ceil(total);
         }
         setSlotWidths(widths);
     });
     return slotWidths;
 }
+
+const sameWidths = (a: Record<string, number>, b: Record<string, number>): boolean =>
+    Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
 
 /** How much of the model button's label a squeezed row is cutting off, in the label's own px. */
 const labelCutOff = (slot: HTMLElement): number => {
@@ -849,32 +802,7 @@ const labelCutOff = (slot: HTMLElement): number => {
     return label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0;
 };
 
-// reagent P1 on PR #2808: `<For>` (below) reconciles by referential
-// identity of each item in its `each` array — passing `slots()`
-// entries directly gives every one a brand-new `{key, side, render}`
-// object on EVERY recompute (any authStatus/ctxText
-// change, which ticks every second during an active turn). With no
-// stable identity to compare against, `<For>` would treat that as
-// "every slot removed and re-added," remounting `AgentRuntimeDropup`
-// — which owns its own `open`/`selectedOptIndex` signals — and
-// silently collapsing an open Mode/Model/Effort dropdown on a
-// completely unrelated slot's change. Plain string keys compare by
-// VALUE, not reference, so `<For>` over row-derived key arrays (see
-// `rows` below) correctly preserves DOM/component identity for any
-// slot whose row/side didn't change. `slotByKey` is read once inside
-// each `<For>` item's own template callback via `untrack` — Solid
-// only re-invokes that callback when the KEY ITSELF changes, not on
-// every parent recompute, and `untrack` stops the LOOKUP itself from
-// being a tracked dependency of that position (a bare
-// `{slotByKey().get(key)?.render()}` would still re-invoke `render()`
-// on every `slots()` change even with a stable key, defeating the
-// whole point) — so the returned JSX stays reactive to that slot's
-// OWN signal reads regardless (the standard `<For>` idiom). A slot
-// that genuinely changes row or side (a real rebalance decision, not
-// an unrelated prop change) still gets destroyed in one `<For>` and
-// recreated in the other — an inherent limit of separate `<For>`
-// blocks, not something a key can paper over, but a real row/side
-// change is a far rarer event than "any slot's content changed."
+// The slots are rebuilt as their props change; their elements are made once, by key (`createSlotNodes`).
 function createSlotMap(slots: Accessor<Slot[]>): Accessor<Map<string, Slot>> {
     return createMemo(() => {
         const map = new Map<string, Slot>();
@@ -883,195 +811,27 @@ function createSlotMap(slots: Accessor<Slot[]>): Accessor<Map<string, Slot>> {
     });
 }
 
-// Rev 7 — replaces `zones()`/`leftKeys()`/`rightKeys()`. Builds an
-// explicit list of ROWS (see `computeComposerRows`'s own doc comment
-// and docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md)
-// instead of two independently-wrapping zones, so every rendered line
-// has content on both sides — the actual requirement six prior
-// revisions all missed (docs/retro/retro-composer-strip-one-sided-lines-misdiagnosis-2026-08-26.md).
-//
-// Falls back to a SINGLE row via the fixed `side` field (Rev 5/6's
-// own fallback, unchanged) whenever real measurement isn't available:
-// first paint (before the effect above has run once), any layout
-// engine that reports 0-width elements (this file's own JSDOM-based
-// unit tests), or the ResizeObserver above hasn't delivered its first
-// callback yet (`stripWidth() === 0`) — never an arbitrary/empty
-// split, and never a spurious multi-row flash before the real width
-// is known.
-// Returns BOTH the row list and `statsInline` — whether the stats
-// zone shares the single row's line (true only when slots-plus-stats
-// genuinely fit together). Separated from row membership
-// (user-reported regression, 2026-08-26): feeding `statsWidth` into
-// `computeComposerRows`'s fit check made a too-wide stats zone split
-// the SLOTS — the strip jumped from 1 visual line straight to 3
-// (2 slot rows + the stats' own dedicated line), skipping the
-// strictly-better middle tier this decision now creates: slots stay
-// on one line and only the stats move to their own line (2 lines).
-function createLayout(
-    slots: Accessor<Slot[]>,
-    slotWidths: Accessor<Record<string, number>>,
-    stripWidth: Accessor<number>,
-    statsWidth: Accessor<number>,
-    refs: StripRefs,
-): Accessor<{ rows: ComposerRow[]; statsInline: boolean }> {
-    // The strip's row latch (composer-row-latch.ts): not reactive state, only what the last measured layout was, so
-    // a readout that changes width by a character cannot flip the strip between line counts at one pane width.
-    // Kept across the stretches with no measurement (a hidden pane reports no width), so the same width coming back
-    // comes back to the same layout.
-    let latch: Latch | undefined;
-    // Open after a release and kept open while the measuring that a new width sets off is still going (the compact
-    // forms measure a frame or more later): each pass inside it opens it again, and it closes once SETTLE_MS pass
-    // with no pass. It only ever lengthens the start of a latch, it never ends one.
-    let settling = false;
-    let settleId = 0;
-    const openSettle = (): void => {
-        const mine = ++settleId;
-        settling = true;
-        setTimeout(() => {
-            if (mine === settleId) settling = false;
-        }, SETTLE_MS);
-    };
-    return createMemo((): { rows: ComposerRow[]; statsInline: boolean } => {
-        const list = slots();
-        const widths = slotWidths();
-        const allMeasured = list.every((s) => widths[s.key] !== undefined);
-        const totalMeasured = Object.values(widths).reduce((sum, w) => sum + w, 0);
-        const width = stripWidth();
-
-        // Edge priority (see `orderKeysForEdgePriority`) — applied to
-        // EVERY return path below, fallback included, as the final step:
-        // pure reordering within a side, after all row-membership and
-        // shed decisions are made, so it can't interact with any of them.
-        const edgeOrdered = edgeOrderer(list);
-
-        if (!allMeasured || totalMeasured === 0 || width === 0) return fallbackLayout(list, edgeOrdered);
-        // The row's real column gap, read and not a constant so it cannot drift from the stylesheet, and in the
-        // same zoomed pixels as the widths (`stripGap`): a gap too large under a zoom split the widest tier in two.
-        const gapPx = stripGap(refs);
-        const fresh = measuredLayout(list, widths, width, statsWidth(), gapPx, edgeOrdered);
-        const before = latch;
-        const wasSettling = settling;
-        latch = latchLayout(latch, fresh, {
-            settling,
-            widths,
-            statsWidth: statsWidth(),
-            gapPx,
-            width,
-            // A zoom, a font size or a changed gap changes every width at once: a release, like a resize.
-            metrics: `${zoomRatio(refs).toFixed(3)}|${gapPx.toFixed(1)}|${refs.rowsRef ? getComputedStyle(refs.rowsRef).fontSize : ""}`,
-            content: `${list.map((s) => s.key).join(",")}|${statsWidth() > 0}`,
-        });
-        const began = !before || latch.width !== before.width || latch.metrics !== before.metrics || latch.content !== before.content;
-        if (began || wasSettling) openSettle();
-        return latch.layout;
-    });
-}
-
-function createSlotRenderer(
-    slotByKey: Accessor<Map<string, Slot>>,
-    refs: StripRefs,
-    compactKeys: Accessor<Set<string>>,
-    budgets: Accessor<Record<string, number>>,
-    unseen: (key: string) => boolean
-): (key: string, rowSide: Side) => JSX.Element {
-    const renderSlot = (key: string, rowSide: Side) => {
-        // untrack: see `slotByKey`'s own doc comment above — without
-        // this, a bare `{slotByKey().get(key)?.render(...)}` would read
-        // the reactive `slotByKey()` memo and re-invoke `.render()` (so
-        // reconstructing e.g. AgentRuntimeDropup, resetting its own
-        // open/selectedOptIndex signals) on every `slots()` recompute,
-        // defeating the point of keying by string at all.
-        const rendered = untrack(() => slotByKey().get(key)?.render(rowSide, () => compactKeys().has(key), () => budgets()[key]));
-        return (
-            // `display: contents` (agent-composer-strip-slot-measure,
-            // _composer-strip.scss) — invisible to layout, so this
-            // wrapper changes nothing about how the slot's own children
-            // flex/wrap; it exists only to give the measurement effect
-            // above a stable per-slot anchor.
-            <span
-                class="agent-composer-strip-slot-measure"
-                classList={{ "agent-composer-strip-slot-measure--unseen": unseen(key) }}
-                ref={(el) => (refs.measureRefs[key] = el)}
-            >
-                {rendered}
-            </span>
-        );
-    };
-    return renderSlot;
-}
-
-interface StripViewParts {
+function StripView(view: {
     props: AgentComposerStripProps;
     refs: StripRefs;
-    rows: () => ComposerRow[];
-    statsInline: () => boolean;
-    statsZone: (variant: "single" | "multi") => JSX.Element;
-    precedingRowIndices: Accessor<number[]>;
-    lastRowIndex: Accessor<number>;
-    renderSlot: (key: string, rowSide: Side) => JSX.Element;
+    lines: Accessor<StripLine[]>;
+    nodes: Accessor<ReadonlyMap<string, HTMLElement>>;
     probes: () => JSX.Element;
-}
-
-function StripView(view: StripViewParts): JSX.Element {
-    const { props, refs, rows, statsInline, statsZone, precedingRowIndices, lastRowIndex, renderSlot, probes } = view;
+    onPointed: (on: boolean) => void;
+}): JSX.Element {
     return (
         <div
             class="agent-composer-strip"
-            classList={{ "agent-composer-strip--expanded": props.logOpen }}
-            ref={(el) => { refs.stripRef = el; }}
+            classList={{ "agent-composer-strip--expanded": view.props.logOpen }}
+            ref={(el) => {
+                view.refs.stripRef = el;
+                // Listeners, not JSX handlers: the pointer's arrival is not delegated.
+                el.addEventListener("pointerenter", () => view.onPointed(true));
+                el.addEventListener("pointerleave", () => view.onPointed(false));
+            }}
         >
-            {/* Rev 7 — one <div class="agent-composer-strip-row"> per entry
-                in `rows()`, each with its own left- and right-anchored
-                span, so every rendered line has content on both sides
-                (see `computeComposerRows`'s own doc comment and
-                docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md).
-                Replaces the old fixed `-controls`/`-right` zone spans,
-                which independently decided when to wrap onto their own
-                dedicated one-sided lines — the actual bug this revision
-                answers (docs/retro/retro-composer-strip-one-sided-lines-misdiagnosis-2026-08-26.md). */}
-            {/* Evicted stats render ABOVE the rows (user-directed,
-                2026-08-26): as the pane narrows, the centered token
-                stats float UP off the shared line, keeping the
-                interactive slot rows anchored at the bottom next to the
-                composer instead of being pushed down by a stats line. */}
-            <Show when={!statsInline()}>{statsZone("multi")}</Show>
-
-            <div class="agent-composer-strip-rows" ref={(el) => { refs.rowsRef = el; }}>
-                <For each={precedingRowIndices()}>
-                    {(rowIndex) => (
-                        <div class="agent-composer-strip-row">
-                            <span class="agent-composer-strip-row-left">
-                                <For each={rows()[rowIndex]?.left ?? []}>{(key) => renderSlot(key, "left")}</For>
-                            </span>
-                            <span class="agent-composer-strip-row-right">
-                                <For each={rows()[rowIndex]?.right ?? []}>{(key) => renderSlot(key, "right")}</For>
-                            </span>
-                        </div>
-                    )}
-                </For>
-                {/* The anchors' row, rendered from its own fixed element
-                    rather than as the `<For>`'s last entry — see
-                    `precedingRowIndices`'s doc comment (Codex P2, PR
-                    #2839). This is the row `runtime`/`hostShell` always
-                    occupy (the sole row when single-row, the bottom row
-                    when multi-row), so keeping it one stable subtree is
-                    what preserves `AgentRuntimeDropup`'s open state across
-                    a resize that changes the row count. The inline stats
-                    zone lives here too: `statsInline()` is only ever true
-                    at one row, and at one row this IS that row. */}
-                <Show when={rows().length > 0}>
-                    <div class="agent-composer-strip-row">
-                        <span class="agent-composer-strip-row-left">
-                            <For each={rows()[lastRowIndex()]?.left ?? []}>{(key) => renderSlot(key, "left")}</For>
-                        </span>
-                        <Show when={statsInline()}>{statsZone("single")}</Show>
-                        <span class="agent-composer-strip-row-right">
-                            <For each={rows()[lastRowIndex()]?.right ?? []}>{(key) => renderSlot(key, "right")}</For>
-                        </span>
-                    </div>
-                </Show>
-            </div>
-            {probes()}
+            <StripLines lines={view.lines} nodes={view.nodes} ref={(el) => (view.refs.rowsRef = el)} />
+            {view.probes()}
         </div>
     );
 }
@@ -1084,36 +844,14 @@ function createSlots(
     labelShort: Accessor<boolean>,
     account: ReturnType<typeof useHeldAccount<AgentComposerStripProps>>,
 ): Accessor<Slot[]> {
-    // Dynamic left/right pooling — see the file-header comment for why a
-    // static per-item zone assignment left the controls zone empty for
-    // non-Claude/no-process/unknown-auth panes. Each slot's `render`
-    // reproduces exactly what that element rendered under its old fixed
-    // zone (same classes/handlers/titles) — only WHICH zone renders it,
-    // computed fresh here every time, changed. `side` is a fixed semantic
-    // preference (left = state/config, right = counters + the one real
-    // action) — see `createLayout` for how the "left must never be
-    // completely empty" override works, and
-    // docs/specs/SPEC_COMPOSER_STRIP_DYNAMIC_BALANCE_2026_08_24.md Rev 4
-    // for why this replaced two earlier attempts at balancing by a
-    // computed integer "weight" (count-based, then weight-based subset
-    // partition) — both were solving the wrong layer: the actual dead-
-    // space bug was the CSS forcing both zones to equal width regardless
-    // of content (see _composer-strip.scss), not which slot goes where.
-    // `interactive` — feeds the edge-priority ordering (see
-    // `orderKeysForEdgePriority`): true for slots whose primary content
-    // is something you CLICK (buttons/dropdowns), false for passive
-    // status/info. `render` receives the side of the row it is being
-    // mounted into, so composite slots (ctx, hostShell) can mirror their
-    // own internal order to keep their interactive element on the outer
-    // end — the side is fixed for the lifetime of one render() call
-    // (a slot changing sides leaves one <For> and enters the other,
-    // re-invoking render with the new side), so it is deliberately a
-    // plain parameter, not a reactive read.
     // Whether the readout has figures yet: the memo changes once, so the slots are not rebuilt by its ticks.
     const stats = props.blockId ? useBlockStats(props.blockId) : () => null;
     const hasStats = createMemo(() => stats() != null);
     // The same for the seat: a change of role redraws the tag, not the strip.
     const hasSeat = createMemo(() => seatOf(props) != null);
+    // And for the context reading, whose figures tick. A provider that reports none still gets the popover (cost and
+    // processed tokens) once a turn has reported totals.
+    const hasContext = createMemo(() => d.ctxText() != null || d.hasSessionToManage() || props.sessionTotals != null);
     const slots = createMemo((): Slot[] => {
         const out: Slot[] = [];
 
@@ -1124,10 +862,7 @@ function createSlots(
         // `account.props` are the pane's own, but for the moment after a reload (composer-first-draw.ts).
         if (account.props.authStatus === "authenticated" || account.props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(account.props));
 
-        // A pane whose provider reports no context reading (codex, gemini, …)
-        // still gets the popover — cost and processed tokens — once a turn
-        // has reported totals.
-        if (d.ctxText() != null || d.hasSessionToManage() || props.sessionTotals != null) out.push(ctxSlot(props, d));
+        if (hasContext()) out.push(ctxSlot(props, d));
 
         // The CPU and memory readout, after the context reading.
         if (hasStats()) out.push(statsSlot(props));
@@ -1138,9 +873,7 @@ function createSlots(
         // Read so the slots are measured again when the arrow comes or goes: it is part of Shell's width.
         void props.showJumpPrevious?.();
 
-        // Always present (Shell has no visibility gate) and always last
-        // in pool order — see `createLayout` for why that keeps it on the
-        // right except in the fully degenerate one-slot-total case.
+        // Always present (Shell has no visibility gate).
         out.push(hostShellSlot(props, labelShort));
 
         return out;
@@ -1166,49 +899,39 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
         slots,
         stripWidth,
         slotWidths,
-        (widths) => rowCountFor(layoutSlots(), foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, shellChildGap(refs)), stripWidth(), stripGap(refs)),
-        () => shellChildGap(refs),
+        (widths) => {
+            const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, stripGap(refs));
+            const items = layoutSlots().map((s) => ({ key: s.key, width: folded[s.key] ?? 0 }));
+            return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), stripWidth(), stripGap(refs));
+        },
+        () => stripGap(refs),
     );
     labelShort.current = () => forms.compactKeys().has(LABEL_KEY);
-    // The stats zone and its measured footprint (composer-stats-zone.tsx).
-    const { statsWidth, statsZone } = useStatsZone(stripWidth, slotWidths);
     const slotByKey = createSlotMap(slots);
-    const layout = createLayout(layoutSlots, forms.layoutWidths, stripWidth, statsWidth, refs);
-
-    const rows = (): ComposerRow[] => layout().rows;
-    const statsInline = (): boolean => layout().statsInline;
-
-    // Row COUNT rarely changes across recomputes — plain number primitives
-    // compare by value, so `<For>` over indices preserves each row's own
-    // subtree (and everything under it) across recomputes that don't
-    // change how many rows exist. Iterating `rows()` objects directly
-    // would repeat the exact reagent-P1 identity bug the slot-level fix
-    // above already fixed, one level up.
-    //
-    // The LAST row is deliberately NOT part of this list — it renders from
-    // its own fixed element below (Codex P2, PR #2839). `<For>` over
-    // indices only preserves a subtree while the row COUNT is unchanged:
-    // crossing 1 row -> 2 rows makes index 1 a brand-new subtree, so any
-    // slot moving into it is destroyed and rebuilt. That is exactly what
-    // the Rev 8 anchor constraint forces on `runtime`/`hostShell` (they're
-    // in the sole row at index 0 when single-row, the last row at index
-    // N-1 when multi-row), and `AgentRuntimeDropup` keeps its open/
-    // selectedOptIndex state in component-local signals — so resizing a
-    // pane across that boundary with the model menu open silently closed
-    // it and lost keyboard selection. Verified live over CDP: pre-change
-    // the trigger node survived the crossing, with the anchor constraint
-    // it did not. Hoisting the anchors' row out of the `<For>` gives them
-    // one stable home for every row count, which is the DOM expression of
-    // the same "these two never travel" requirement the constraint states
-    // at the layout level.
-    const precedingRowIndices = createMemo(() => rows().slice(0, -1).map((_, i) => i));
-    const lastRowIndex = createMemo(() => rows().length - 1);
-
-    const renderSlot = createSlotRenderer(slotByKey, refs, forms.compactKeys, forms.budgets, (key) => key === "auth" && account.holding());
-
-    return (
-        <StripView props={props} refs={refs} rows={rows} statsInline={statsInline} statsZone={statsZone} precedingRowIndices={precedingRowIndices} lastRowIndex={lastRowIndex} renderSlot={renderSlot} probes={forms.probes} />
+    const keys = createMemo(() => layoutSlots().map((s) => s.key));
+    const [pointed, setPointed] = createSignal(false);
+    const lines = createShownLines({
+        keys,
+        widths: forms.layoutWidths,
+        stripWidth,
+        // A zoom, a font size or a changed gap changes every width at once: a fresh choice, like a resize.
+        metrics: () => {
+            const gap = stripGap(refs);
+            const font = refs.rowsRef ? getComputedStyle(refs.rowsRef).fontSize : "";
+            return { gap, key: `${zoomRatio(refs).toFixed(3)}|${gap.toFixed(1)}|${font}` };
+        },
+        busy: () => !!props.loading,
+        pointed,
+        strip: () => refs.stripRef,
+    });
+    const nodes = createSlotNodes(
+        keys,
+        (key) => slotByKey().get(key)?.render(() => forms.compactKeys().has(key), () => forms.budgets()[key]),
+        (key, el) => (refs.measureRefs[key] = el),
+        (key) => key === "auth" && account.holding(),
     );
+
+    return <StripView props={props} refs={refs} lines={lines} nodes={nodes} probes={forms.probes} onPointed={setPointed} />;
 };
 
 AgentComposerStrip.displayName = "AgentComposerStrip";

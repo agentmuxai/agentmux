@@ -98,7 +98,7 @@ describe("the seeded answers", () => {
             "agentanswer",
             "seed",
             {
-                blockid: "demo-agent-endpoint-tests",
+                blockid: "demo-agent-foreman",
                 tool_use_id: "demo-tool-ask",
                 answers: { "Which payment provider should the tests stub?": "Stripe" },
             },
@@ -114,7 +114,7 @@ describe("the seeded answers", () => {
         expect(testsCard.state).toBe("claimed");
         expect(testsCard.card.question).toBe("");
         expect(testsCard.card.note).toContain("Stripe");
-        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 20 }, store).data as { lines: string[] };
+        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-foreman", offset: 0, limit: 20 }, store).data as { lines: string[] };
         expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
 
         // A waiting card dropped on another agent's group stays there; dropped on an agent's name, it starts.
@@ -198,12 +198,25 @@ describe("the seeded answers", () => {
         expect(grown.children.map((c) => c.id)).toEqual(["n-first", "n-second"]);
     });
 
-    it("shows the pending question only in the endpoint-tests transcript", () => {
+    it("shows the pending question only in the foreman's transcript", () => {
         const store = createStore("seed");
         const other = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-web-frontend", offset: 0, limit: 50 }, store).data as { lines: string[] };
         expect(other.lines.join("\n")).not.toMatch(/AskUserQuestion/);
-        const tests = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 50 }, store).data as { lines: string[] };
-        expect(tests.lines.join("\n")).toMatch(/AskUserQuestion/);
+        const front = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-foreman", offset: 0, limit: 50 }, store).data as { lines: string[] };
+        expect(front.lines.join("\n")).toMatch(/AskUserQuestion/);
+    });
+
+    it("seats the crew under one foreman, and the work goes down the chain", () => {
+        const store = createStore("seed");
+        const seat = (slug: string) => (store.get(`block:demo-agent-${slug}`)?.meta as Record<string, unknown>)["agent:seat"] as { role: string; lead: { id: string } | null };
+        expect([seat("foreman").role, seat("foreman").lead]).toEqual(["foreman", null]);
+        expect([seat("delivery-lead").role, seat("delivery-lead").lead?.id]).toEqual(["leader", "foreman"]);
+        const crew = ["web-frontend", "totals-service", "endpoint-tests", "readme-writer"];
+        expect(crew.map((slug) => seat(slug).role)).toEqual(["worker", "worker", "platform_tester", "specialist"]);
+        expect(crew.map((slug) => seat(slug).lead?.id)).toEqual(crew.map(() => "delivery-lead"));
+        const said = (slug: string) => (answerRpc("blockfile:read_range", "seed", { block_id: `demo-agent-${slug}`, offset: 0, limit: 50 }, store).data as { lines: string[] }).lines.join("\n");
+        expect(said("delivery-lead")).toContain("FROM=foreman TO=delivery-lead");
+        for (const slug of crew) expect(said(slug)).toContain(`FROM=delivery-lead TO=${slug}`);
     });
 
     it("does not pick a payment provider from unmatched Kanban answer text", () => {
@@ -231,7 +244,7 @@ describe("the seeded answers", () => {
             tasks: Array<{ title: string; card: { pr_url: string; question: string } }>;
             agents: Array<{ name: string }>;
         };
-        expect(board.agents.map((a) => a.name)).toEqual(["web-frontend", "totals-service", "endpoint-tests", "readme-writer", "delivery-lead"]);
+        expect(board.agents.map((a) => a.name)).toEqual(["foreman", "web-frontend", "totals-service", "endpoint-tests", "readme-writer", "delivery-lead"]);
         expect(board.tasks.some((t) => t.title.includes("Cart total in the header"))).toBe(true);
         expect(board.tasks.filter((t) => t.card.pr_url)).toHaveLength(3);
         for (const task of board.tasks.filter((t) => t.card.pr_url)) {
@@ -249,14 +262,14 @@ describe("the seeded answers", () => {
     it("seeds Fleet, Kanban, one agent's transcript, and a read-only editor file", () => {
         const tracked = answerRpc("agent.tracked-blocks", "seed");
         expect(tracked.answer).toBe("seed");
-        expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(5);
+        expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(6);
 
         const board = answerRpc("kanban.list", "seed").data as {
             tasks: Array<{ state: string; question?: string; card: { question: string } }>;
             agents: unknown[];
         };
         expect(board.tasks).toHaveLength(8);
-        expect(board.agents).toHaveLength(5);
+        expect(board.agents).toHaveLength(6);
         expect(board.tasks.filter((t) => t.state === "blocked" && t.card.question)).toHaveLength(1);
 
         const store = createStore("seed");
@@ -329,7 +342,7 @@ describe("the fake transport", () => {
 });
 
 describe("what the open panes are told", () => {
-    const tests = "demo-agent-endpoint-tests";
+    const tests = "demo-agent-foreman";
     const answer = (store: ReturnType<typeof createStore>, provider: string) =>
         answerRpc("agentanswer", "seed", { blockid: tests, tool_use_id: "demo-tool-ask", answers: { q: provider } }, store);
     const read = (store: ReturnType<typeof createStore>) =>
@@ -367,20 +380,36 @@ describe("what the open panes are told", () => {
         expect(said).toContain("npm test -- cart");
         expect(said).toContain("Pull request #143");
         expect(JSON.parse(said.trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
-        expect(read(store).length).toBeGreaterThan(before + 6);
+        expect(read(store).length).toBeGreaterThanOrEqual(before + 6);
         expect(events.map((e) => e.event)).toContain("workqueue:changed");
         const card = (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; card: { pr_url: string } }> }).tasks.find((t) => t.id === "demo-task-5")!;
         expect(card.card.pr_url).toBe("https://demo.example/acme-web/pull/143");
         const detail = answerRpc("kanban.task", "seed", { id: "demo-task-5" }, store).data as { events: Array<{ kind: string }> };
         expect(detail.events.map((e) => e.kind)).toEqual(["created", "claimed", "asked", "answered", "submitted"]);
     });
-    it("lists every agent as running, the tests agent waiting until it is answered", () => {
+    it("appends to the tester's pane as well, never rewriting what it already showed", () => {
+        const store = createStore("seed");
+        const tester = () => (answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 50 }, store).data as { lines: string[] }).lines;
+        const kinds = () => tester().map((line) => JSON.parse(line).type);
+        const before = kinds();
+        const { events, later } = answer(store, "Stripe");
+        const scopes = (events as Array<{ scopes?: string[] }>).flatMap((e) => e.scopes ?? []);
+        expect(scopes).toEqual([`block:${tests}`, "block:demo-agent-endpoint-tests"]);
+        later!.forEach((step) => step.make());
+        expect(kinds().slice(0, before.length)).toEqual(before);
+        expect(tester().join("\n")).toContain("npm test -- cart");
+    });
+
+    it("lists every agent as running, the foreman waiting until it is answered", () => {
         const store = createStore("seed");
         const rows = () => answerRpc("agentruntime.list", "seed", {}, store).data as Array<{ name: string; state: string; block_id: string }>;
-        expect(rows()).toHaveLength(5);
-        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("waiting_on_user");
-        answer(store, "Stripe").later!.forEach((step) => step.make());
-        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("idle");
+        const state = (name: string) => rows().find((r) => r.name === name)?.state;
+        expect(rows()).toHaveLength(6);
+        expect([state("foreman"), state("endpoint-tests")]).toEqual(["waiting_on_user", "idle"]);
+        const { later } = answer(store, "Stripe");
+        expect([state("foreman"), state("endpoint-tests")]).toEqual(["working", "working"]);
+        later!.forEach((step) => step.make());
+        expect([state("foreman"), state("endpoint-tests")]).toEqual(["idle", "idle"]);
     });
     it("counts the seeded tasks under each stage", () => {
         const store = createStore("seed");
@@ -417,7 +446,7 @@ describe("what the open panes are told", () => {
             expect(frames[0].data.data?.event).toBe("srvinfo");
             socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
             await vi.advanceTimersByTimeAsync(1000);
-            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-endpoint-tests"]);
+            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-foreman", "agentruntime:changed:demo-uid-endpoint-tests"]);
         } finally {
             vi.useRealTimers();
         }

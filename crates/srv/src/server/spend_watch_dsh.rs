@@ -7,6 +7,7 @@
 //! turn in flight interrupted and the leader told. What it cannot do is refuse the harness's next request, which the
 //! gateway does for a route agent: the stop card says so.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::backend::{dsh_balance, dsh_spend};
@@ -47,6 +48,42 @@ fn logs_of(state: &AppState, def_id: &str) -> Logs {
     logs
 }
 
+/// The sessions recorded as the agent's: the one each of its blocks holds now, and every one its record kept.
+fn sessions_of(state: &AppState, def_id: &str) -> HashSet<String> {
+    let held = spend_watch::blocks_of(state, def_id).into_iter().filter_map(|block_id| {
+        let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
+        Some(obj::meta_get_string(&block.meta, "agent:sessionid", ""))
+    });
+    let mut ids: HashSet<String> = held.filter(|id| !id.is_empty()).collect();
+    if let Some(fs) = state.global_transcript_store.as_deref() {
+        ids.extend(crate::backend::continuity_segments::segments(fs, def_id).into_iter().filter_map(|s| s.start.provider_session_id));
+    }
+    ids
+}
+
+/// Which logs of each host folder in `logs` are the agent's, against what every other agent on the harness holds.
+fn owners_of(state: &AppState, def_id: &str, logs: &Logs) -> Vec<dsh_spend::Sessions> {
+    if logs.host.is_empty() {
+        return Vec::new();
+    }
+    let own = sessions_of(state, def_id);
+    let (mut folders, mut others) = (Vec::new(), HashSet::new());
+    for other in state.mstore.agent_def_list().unwrap_or_default() {
+        if other.id != def_id && spend_watch::on_harness_log(&state.mstore, &other.id) {
+            folders.extend(logs_of(state, &other.id).host);
+            others.extend(sessions_of(state, &other.id));
+        }
+    }
+    logs.host
+        .iter()
+        .map(|(home, folder)| dsh_spend::Sessions {
+            own: own.clone(),
+            others: others.clone(),
+            shared_folder: folders.iter().any(|(h, f)| h == home && dsh_spend::same_folder(f, folder)),
+        })
+        .collect()
+}
+
 /// What the agent's sessions have logged today.
 struct Day {
     read: spend::Spend,
@@ -55,12 +92,12 @@ struct Day {
 }
 
 /// Reads the agent's day from everywhere its blocks name. `tally`: the calls are wanted too. Blocking.
-fn read_day(def_id: &str, logs: &Logs, now: i64, tally: bool) -> Day {
+fn read_day(def_id: &str, logs: &Logs, owners: &[dsh_spend::Sessions], now: i64, tally: bool) -> Day {
     let mut day = Day { read: Default::default(), found: Vec::new() };
-    for (home, folder) in &logs.host {
-        dsh_spend::add(&mut day.read, &dsh_spend::today(Path::new(home), folder, now));
+    for ((home, folder), sessions) in logs.host.iter().zip(owners) {
+        dsh_spend::add(&mut day.read, &dsh_spend::today_of(Path::new(home), folder, now, sessions));
         if tally {
-            day.found.extend(dsh_spend::found_today(Path::new(home), folder, now));
+            day.found.extend(dsh_spend::found_today_of(Path::new(home), folder, now, sessions));
         }
     }
     if !logs.containers.is_empty() {
@@ -103,7 +140,8 @@ pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefi
     }
     // Nothing counts this harness's calls as they pass through the transcript, so this is where they enter the token tally;
     // a call read twice is counted once. Read only once the ledger's store is open, so that no call is handed out and lost.
-    let Day { read, found } = read_day(&def.id, &logs, now, crate::backend::work_store_handle::get().is_some());
+    let owners = owners_of(state, &def.id, &logs);
+    let Day { read, found } = read_day(&def.id, &logs, &owners, now, crate::backend::work_store_handle::get().is_some());
     if !found.is_empty() {
         crate::backend::token_ledger::note_found(&crate::backend::agent_session::agent_current_zone(&def.id), &found);
     }
@@ -198,6 +236,47 @@ mod tests {
         assert_eq!(logs.host.len(), 2, "one folder written two ways is one: {logs:?}");
         assert!(logs.host.iter().all(|(home, _)| home == "/home/x/.dsh"));
         assert_eq!(logs_of(&state, "someone-else"), Logs::default());
+    }
+
+    /// Two agents on the harness in one folder: each is charged for its own session, not for the other's.
+    #[tokio::test]
+    async fn an_agent_is_not_charged_for_another_agents_session_in_its_folder() {
+        let state = crate::server::tests::test_state();
+        let home = tempfile::tempdir().unwrap();
+        let now = agentmux_common::time::now_ms();
+        for (id, slug, session) in [("dsh-pair-a", "pair-a", "sess-a"), ("dsh-pair-b", "pair-b", "sess-b")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(id, slug, "dsh", "host", 1, "");
+            def.slug = slug.into();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+            let mut meta = obj::MetaMapType::new();
+            meta.insert("agentId".into(), serde_json::json!(id));
+            meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+            meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": home.path().to_string_lossy() }));
+            meta.insert("cmd:cwd".into(), serde_json::json!("/work/pair"));
+            meta.insert("agent:sessionid".into(), serde_json::json!(session));
+            let mut block = obj::Block { oid: format!("{id}-block"), meta, ..Default::default() };
+            state.mstore.insert(&mut block).unwrap();
+        }
+        // Only A's session has called the model. The log names the folder as the pane's resolves.
+        let cwd = serde_json::Value::String(folder_of("/work/pair").unwrap());
+        let log = format!(
+            "{{\"type\":\"session\",\"cwd\":{cwd}}}\n{{\"type\":\"assistant/message\",\"time\":{now},\"data\":{{\"usage\":{{\"inputTokens\":1000,\"outputTokens\":10}},\"message\":{{\"source\":{{\"model\":\"deepseek-v4-flash\"}}}}}}}}\n"
+        );
+        let dir = home.path().join("sessions").join("--pair--").join("sess-a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session.v4.jsonl.zstd"), zstd::encode_all(log.as_bytes(), 3).unwrap()).unwrap();
+
+        let defs = state.mstore.agent_def_list().unwrap();
+        tokio::task::spawn_blocking(move || {
+            for def in defs.iter().filter(|d| d.id.starts_with("dsh-pair-")) {
+                refresh(&state, def, now);
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(spend::today_on("pair-a", dsh_spend::ROUTE, now).tokens.input, 1000);
+        assert_eq!(spend::today_on("pair-b", dsh_spend::ROUTE, now).requests, 0);
     }
 
     /// A container agent's sessions are in its container's volume: what was read of them is counted like a host agent's,

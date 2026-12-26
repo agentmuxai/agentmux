@@ -115,6 +115,35 @@ describe("agents' widget install requests", () => {
         }
     });
 
+    it("says an approved widget is being updated, naming both versions, however the request came", async () => {
+        const update = { ...REQUEST, version: "2.0.0", installed_version: "1.0.0" };
+        for (const [source, said] of [
+            ["", "QTest wants to update Clock (1.0.0 → 2.0.0)"],
+            ["catalog", "Clock has an update from the widget catalog (1.0.0 → 2.0.0)"],
+            ["waiting", "An update of Clock is waiting for your approval (1.0.0 → 2.0.0)"],
+        ]) {
+            onEvent!({ requests: [{ ...update, id: `acme.up-${source}`, agent: source ? "" : "QTest", source: source || undefined }] });
+            await Promise.resolve();
+            const card = cardOf()!;
+            expect(card.summary).toBe(source ? said : "QTest: update Clock");
+            const Card = card.Component;
+            render(() => <Card {...card.props} close={vi.fn()} />);
+            expect(screen.getByLabelText(said)).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Don't update" })).toBeTruthy();
+            cleanup();
+        }
+    });
+
+    it("says new files when an update keeps the version number", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "acme.same", installed_version: "1.0.0" }] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        expect(screen.getByLabelText("QTest wants to update Clock (1.0.0, new files)")).toBeTruthy();
+    });
+
     it("says so in the window prompt too, when the waiting update names no pane", async () => {
         onEvent!({ requests: [{ ...REQUEST, id: "acme.window", agent: "", block_id: "", source: "waiting" }] });
         await Promise.resolve();

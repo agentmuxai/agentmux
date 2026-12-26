@@ -171,3 +171,110 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
+
+/// What the updates a window got for `block` say the agent is wanted to be, oldest first.
+fn desired_told(rx: &mut crate::backend::eventbus::WsReceivers, block: &str) -> Vec<String> {
+    let oref = format!("block:{block}");
+    let mut told = Vec::new();
+    while let Ok(frame) = rx.priority.try_recv() {
+        if frame["oref"] == oref.as_str() {
+            told.extend(frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string));
+        }
+    }
+    told
+}
+
+/// A pane reads `agent:desired` from its window's copy of the block: a start that only wrote the store
+/// left it saying the agent was stopped while the agent ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_start_of_a_stopped_agent_tells_open_windows_it_is_wanted_running() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, tabs) = parked_agent(&state, "ag-tell").await;
+    let mut rx = state.event_bus.register_ws("attach-tells", "");
+    let stop = || agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    let running = Some("running".to_string());
+
+    stop();
+    agent_attach::start_agent(&state, "ag-tell").await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "a start with no pane");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open that attaches the parked block");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open where the pane already is");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[0]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open from another tab");
+}
+
+/// Give the block an environment value that can't be opened here, as after the Vault key is lost: its process is never started.
+fn seal_env_shut(state: &AppState, block: &str) {
+    let mut stored = state.mstore.must_get::<Block>(block).unwrap();
+    stored.meta.insert("cmd:env".to_string(), serde_json::json!({ "MY_TOKEN": "agentmux-sealed-block-env:1:00" }));
+    state.mstore.update(&mut stored).unwrap();
+}
+
+/// A start whose process was refused answered "started" and wanted the agent running, so nobody learned why it did nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_is_refused_says_why_and_does_not_want_the_agent_running() {
+    let state = crate::server::tests::test_state();
+    let (block, _tabs) = parked_agent(&state, "ag-shut").await;
+    seal_env_shut(&state, &block);
+
+    let err = agent_attach::start_agent(&state, "ag-shut").await.expect_err("the refusal is the answer");
+
+    assert!(err.contains("MY_TOKEN") && err.contains("Vault key"), "{err}");
+    let stored = state.mstore.get::<Block>(&block).unwrap().unwrap();
+    assert_eq!(agent_attach::desired_of(&stored), None, "it is not recorded as wanted running");
+    assert!(blockcontroller::get_controller(&block).is_none());
+    let reachable = crate::backend::reactive::get_global_handler().list_agents().iter().any(|a| a.block_id == block);
+    assert!(!reachable, "a message to it must not count as delivered");
+    // Asked again, it says so again.
+    assert!(agent_attach::start_agent(&state, "ag-shut").await.is_err());
+}
+
+/// The same for an open: the agent's pane is shown where it was asked for, and the answer says why it does not run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_that_is_refused_says_why_wherever_the_agents_pane_is() {
+    let state = crate::server::tests::test_state();
+    let (parked, tabs) = parked_agent(&state, "ag-shut-parked").await;
+    let shown = seed_agent_block(&state, &tabs[0], "ag-shut-shown").await;
+    for block in [&parked, &shown] {
+        seal_env_shut(&state, block);
+    }
+
+    // Parked, shown in the tab it is opened in, and shown in another tab.
+    for (agent, tab) in [("ag-shut-parked", &tabs[1]), ("ag-shut-shown", &tabs[0]), ("ag-shut-shown", &tabs[1])] {
+        let err = open_agent_impl(&state, open_cmd(agent, Some(tab))).await.err().unwrap_or_else(|| panic!("{agent} in {tab}: opened"));
+        assert!(err.contains("MY_TOKEN"), "{agent}: {err}");
+    }
+
+    assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(tabs[1].as_str()), "the parked pane is shown where it was opened");
+    for block in [&parked, &shown] {
+        let stored = state.mstore.get::<Block>(block).unwrap().unwrap();
+        assert_eq!(agent_attach::desired_of(&stored), None);
+    }
+}
+
+/// A refused start sends no window a "running": an open pane goes on saying the agent is stopped, which it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_start_of_a_stopped_agent_leaves_open_windows_saying_stopped() {
+    let state = crate::server::tests::test_state();
+    let (block, tabs) = parked_agent(&state, "ag-still").await;
+    agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    seal_env_shut(&state, &block);
+    let mut rx = state.event_bus.register_ws("attach-refused", "");
+
+    assert!(agent_attach::start_agent(&state, "ag-still").await.is_err());
+    assert!(open_agent_impl(&state, open_cmd("ag-still", Some(&tabs[1]))).await.is_err());
+
+    let told = desired_told(&mut rx, &block);
+    assert!(told.iter().all(|d| d == "stopped"), "{told:?}");
+    let stored = state.mstore.get::<Block>(&block).unwrap().unwrap();
+    assert_eq!(agent_attach::desired_of(&stored).as_deref(), Some("stopped"));
+}

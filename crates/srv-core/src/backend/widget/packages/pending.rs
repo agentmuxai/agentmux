@@ -73,6 +73,12 @@ impl WidgetPackages {
         Some(describe(&found, &inner.approvals, &inner.pins, &self.secret, None))
     }
 
+    /// The version of `id` installed and approved, if one is: a version waiting beside it is an update of it.
+    pub fn approved_version(&self, id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.packages.iter().find(|p| p.id == id && p.state == WidgetState::Approved).map(|p| p.version.clone())
+    }
+
     /// Asks the person again about each update still waiting. The request is kept in memory only, and the list shows
     /// just the installed version, so after a restart nothing else says one is there.
     pub fn ask_again_for_waiting(&self) {
@@ -84,7 +90,8 @@ impl WidgetPackages {
             let waiting = self.waiting(&id).filter(|w| !matches!(w.state, WidgetState::Approved | WidgetState::Invalid));
             if let Some(pkg) = waiting {
                 // Nobody waits on the answer: the prompt is the person's.
-                drop(requests().ask(WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting)));
+                let ask = WidgetInstallRequest::from_source(&pkg, WidgetAskSource::Waiting);
+                drop(requests().ask(ask.updating(self.approved_version(&id))));
             }
         }
     }

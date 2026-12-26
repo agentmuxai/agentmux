@@ -306,6 +306,7 @@ pub(crate) fn spawn_host_unix(
         Ok(c) => {
             let pid = c.id().unwrap_or(0);
             log(&format!("spawned CEF host pid={} (unix)", pid));
+            crate::fault_stop::STARTED.window(pid);
             Some(c)
         }
         Err(e) => {

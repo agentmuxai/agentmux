@@ -62,7 +62,8 @@
 
 .identity-detail-value {
     font-size: var(--text-sm);
-    word-break: break-all;
+    word-break: normal;
+    overflow-wrap: anywhere;
 }
 
 // A GitHub organization's name can be 39 characters: in a narrow pane its row wraps, so the text beside the name is never
@@ -79,8 +80,11 @@
     .identity-detail-value {
         flex: 1 1 10em;
         min-width: 0;
-        word-break: normal;
-        overflow-wrap: anywhere;
+    }
+
+    > button {
+        flex-shrink: 0;
+        margin-left: auto;
     }
 }
 

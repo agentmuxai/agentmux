@@ -11,6 +11,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -58,8 +59,8 @@ export function parseCountdown(data: unknown): SensitiveCountdown | null {
         request_id: d.request_id,
         op: typeof d.op === "string" ? d.op : "",
         summary: typeof d.summary === "string" ? d.summary : "",
-        cancel_label: typeof d.cancel_label === "string" && d.cancel_label ? d.cancel_label : "Veto",
-        now_label: typeof d.now_label === "string" && d.now_label ? d.now_label : "Approve now",
+        cancel_label: typeof d.cancel_label === "string" && d.cancel_label ? d.cancel_label : t("sensitiveBanner.veto"),
+        now_label: typeof d.now_label === "string" && d.now_label ? d.now_label : t("sensitiveBanner.approveNow"),
         requester: typeof d.requester === "string" ? d.requester : "",
         approver: typeof d.approver === "string" ? d.approver : "",
         deadline_ms: d.deadline_ms,
@@ -104,10 +105,10 @@ export function secondsLeft(c: SensitiveCountdown, now: number): number {
 
 /** "Parlo asked: install a widget (…). Approved by Y. Starts in 12 s." A vetoed one says that first. The words come from srv. */
 export function countdownText(c: SensitiveCountdown, seconds: number): string {
-    if (c.recording) return `Vetoed by you, being recorded: ${c.summary}`;
-    const who = c.requester || "An agent";
-    const review = c.approver ? `Approved by ${c.approver}.` : "No super agent reviewed this.";
-    return `${who} asked: ${c.summary}. ${review} Starts in ${seconds} s.`;
+    if (c.recording) return t("sensitiveBanner.recording", { summary: c.summary });
+    const who = c.requester || t("sensitiveBanner.anAgent");
+    const review = c.approver ? t("sensitiveBanner.approvedBy", { approver: c.approver }) : t("sensitiveBanner.notReviewed");
+    return t("sensitiveBanner.asked", { who, summary: c.summary, review, seconds });
 }
 
 const [open, setOpen] = createSignal<SensitiveCountdown[]>([]);

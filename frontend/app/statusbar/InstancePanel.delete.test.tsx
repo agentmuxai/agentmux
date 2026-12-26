@@ -273,4 +273,15 @@ describe("a trash on every window line", () => {
         fireEvent.mouseDown(document.body);
         expect(onClose).toHaveBeenCalledTimes(1);
     });
+
+    it("closes only the row's right-click menu on Escape, not the panel", async () => {
+        h.closed = [closedWindow("ws-2", "Scratch")];
+        await renderPanel();
+        fireEvent.contextMenu(row("Scratch"));
+        const menu = await screen.findByRole("menu");
+        fireEvent.keyDown(menu, { key: "Escape" });
+        await flush();
+        expect(screen.queryByRole("menu")).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+    });
 });

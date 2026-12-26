@@ -76,6 +76,22 @@ describe("AgentSpendPanel", () => {
         expect(calls("get")).toHaveLength(1);
     });
 
+    it.each(["claude", "dsh"])("says what a cap does for a %s agent, before and after saving", async (provider) => {
+        spend.mockResolvedValue(answer());
+        render(() => <AgentSpendPanel agentId="uid-x" agentName="AgentY" provider={provider} />);
+        await waitFor(() => expect(box().value).toBe("50"));
+        const panel = () => screen.getByTestId("agent-spend-panel").textContent;
+        fireEvent.click(button("Set cap"));
+        const saved = (await screen.findByTestId("agent-spend-saved")).textContent;
+        if (provider === "dsh") {
+            expect(panel()).toContain("AgentMux can't refuse the DeepSeek Harness's requests");
+            expect(saved).toBe("Saved. At the cap a running turn is interrupted, but new ones still run.");
+        } else {
+            expect(panel()).not.toContain("can't refuse");
+            expect(saved).toBe("Saved. The agent's next request sees it.");
+        }
+    });
+
     it("says in one line each of the four ways a cap can stand", () => {
         const line = (r: Parameters<typeof capLine>[0]) => capLine(r);
         expect(line(answer({ own_cap: true, cap_usd: 100 }))).toBe("Used today: $4.5. Its cap is $100 a day, set for it.");

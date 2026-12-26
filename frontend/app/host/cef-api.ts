@@ -213,8 +213,14 @@ function fileApi() {
         revealInFileExplorer: (filePath: string) => {
             return invokeCommand<void>("reveal_in_file_explorer", { filePath });
         },
+        allowForeground: () => {
+            return invokeCommand<void>("allow_foreground");
+        },
         showOpenFileDialog: () => {
             return invokeCommand<string | null>("show_open_file_dialog");
+        },
+        showOpenFolderDialog: (title?: string) => {
+            return invokeCommand<string | null>("show_open_file_dialog", { folder: true, title });
         },
         showOpenBundleDialog: () => {
             return invokeCommand<string | null>("show_open_bundle_dialog");

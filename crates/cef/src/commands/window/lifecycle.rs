@@ -262,6 +262,8 @@ pub fn close_window_by_label(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "missing label".to_string())?
         .to_string();
+    // Decided: a floating pane's `WM_CLOSE` below is not asked about.
+    super::close_ask::approve(&label);
 
     // task #29 round 2 (Client.windowids leak): a `window-*` label with a
     // registered browser MUST take `CloseWindowTask`, the same routing

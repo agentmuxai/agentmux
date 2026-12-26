@@ -37,7 +37,9 @@ pub fn register_all() {
         "vault_route_bind",
         Arc::new(|state, request| Box::pin(async move { crate::server::vault_place_hold::run_after_countdown(&state, &request.id).await })),
     );
-    window::register_default_runner("widget_install", Arc::new(|state, request| Box::pin(widget_install(state, request))));
+    for op in crate::server::widget_agent_handlers::INSTALL_OPS {
+        window::register_default_runner(op, Arc::new(|state, request| Box::pin(widget_install(state, request))));
+    }
     window::register_default_runner(
         "resume_agent_browsing",
         Arc::new(|state, request| {
@@ -117,7 +119,10 @@ async fn widget_install(state: AppState, request: Request) -> Result<(), String>
     }
     let svc = service.clone();
     let t = target.clone();
-    tokio::task::spawn_blocking(move || svc.approve(&t.id, &t.hash, &t.signer)).await.map_err(|e| e.to_string())??;
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || crate::server::widget_handlers::approve_widget(&st, &svc, &t.id, &t.hash, &t.signer))
+        .await
+        .map_err(|e| e.to_string())??;
     tracing::info!(id = %target.id, requester = %request.requester_slug, approver = ?request.decided_by, "widget package approved through a sensitive request");
     crate::backend::widget::packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
     if crate::backend::widget::requests::requests().answer(&target.id, &target.hash, crate::backend::widget::requests::Answer::Approved) {
@@ -137,7 +142,7 @@ mod tests {
     #[test]
     fn the_runners_come_from_start_up_not_from_a_connection() {
         register_all();
-        for op in ["upgrade", "rollback", "disk_cleanup", "widget_install"] {
+        for op in ["upgrade", "rollback", "disk_cleanup", "widget_install", "widget_update"] {
             assert!(window::has_runner(op), "{op} has no runner after register_all");
         }
         // Registering again (every connection does) leaves the first registration in place.
@@ -174,11 +179,15 @@ mod tests {
 
     /// A request to install `pkg` as it was when its content's hash was `hash`.
     fn filed_for(pkg: &crate::backend::widget::packages::WidgetPackageInfo, hash: &str) -> Request {
+        filed_as("widget_install", pkg, hash)
+    }
+
+    fn filed_as(op: &str, pkg: &crate::backend::widget::packages::WidgetPackageInfo, hash: &str) -> Request {
         let reg = crate::backend::sensitive_requests::registry();
-        let mut facts = crate::server::widget_agent_handlers::install_facts(pkg);
+        let mut facts = crate::server::widget_agent_handlers::install_facts(pkg, None);
         facts.insert("widget".into(), format!("{} {}", facts["widget"], uuid::Uuid::new_v4().simple()));
         let target = InstallTarget { hash: hash.into(), ..InstallTarget::for_package(pkg) }.to_map();
-        let id = reg.request_for(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", "widget_install", &facts, &target, "", agentmux_common::time::now_ms()).unwrap().id;
+        let id = reg.request_for(&format!("u-{}", uuid::Uuid::new_v4().simple()), "asker", op, &facts, &target, "", agentmux_common::time::now_ms()).unwrap().id;
         reg.get(&id).unwrap()
     }
 
@@ -241,6 +250,7 @@ mod tests {
         let pkg = installed(&state, "acme.runner-cancel", "sandboxed", json!([])).await;
         let refused = filed(&pkg);
         let other_version = filed_for(&pkg, "another-version");
+        let update = filed_as("widget_update", &pkg, &pkg.hash);
 
         *state.host_ipc.lock().await = Some(crate::server::HostIpc { port: 1, token: "host-ipc-token".into() });
         let cancel = HttpRequest::builder()
@@ -257,6 +267,7 @@ mod tests {
         let reg = crate::backend::sensitive_requests::registry();
         assert_eq!(reg.get(&refused.id).unwrap().status, crate::backend::sensitive_requests::Status::Vetoed);
         assert!(reg.get(&other_version.id).unwrap().status.is_open(), "another version's request is left open");
+        assert_eq!(reg.get(&update.id).unwrap().status, crate::backend::sensitive_requests::Status::Vetoed, "an update too");
         assert!(widget_install(state, reg.get(&refused.id).unwrap()).await.is_err());
         let after = crate::backend::widget::packages::service().unwrap().list().into_iter().find(|p| p.id == pkg.id).unwrap();
         assert_ne!(after.state, crate::backend::widget::packages::WidgetState::Approved);
@@ -291,15 +302,25 @@ mod tests {
     async fn what_the_person_is_shown_names_every_permission_and_says_when_it_is_trusted() {
         let state = crate::server::tests::test_state();
         let plain = installed(&state, "acme.facts-plain", "sandboxed", json!(["storage", "net:https://a.example"])).await;
-        let facts = crate::server::widget_agent_handlers::install_facts(&plain);
+        let facts = crate::server::widget_agent_handlers::install_facts(&plain, None);
         assert_eq!(facts["permissions"], "storage, net:https://a.example");
         assert!(facts["widget"].contains("acme.facts-plain 1.0.0, content ") && facts["publisher"].contains("unsigned"), "{facts:?}");
         assert!(facts["widget"].contains(&plain.hash[..12]), "different files are a different request: {facts:?}");
         assert!(crate::backend::sensitive_ops::spec("widget_install").unwrap().check_facts(&facts).is_ok(), "the table takes them as they are");
         let none = installed(&state, "acme.facts-none", "sandboxed", json!([])).await;
-        assert_eq!(crate::server::widget_agent_handlers::install_facts(&none)["permissions"], "none");
+        assert_eq!(crate::server::widget_agent_handlers::install_facts(&none, None)["permissions"], "none");
         let trusted = installed(&state, "acme.facts-trusted", "trusted", json!([])).await;
-        assert_eq!(crate::server::widget_agent_handlers::install_facts(&trusted)["permissions"], "TRUSTED: full access to AgentMux");
+        assert_eq!(crate::server::widget_agent_handlers::install_facts(&trusted, None)["permissions"], "TRUSTED: full access to AgentMux");
+    }
+
+    #[tokio::test]
+    async fn an_update_says_both_versions_or_that_the_files_are_new() {
+        let state = crate::server::tests::test_state();
+        let pkg = installed(&state, "acme.facts-update", "sandboxed", json!([])).await;
+        let newer = crate::server::widget_agent_handlers::install_facts(&pkg, Some("0.9.0"));
+        assert!(newer["widget"].contains("acme.facts-update update from 0.9.0 to 1.0.0, content "), "{newer:?}");
+        let same = crate::server::widget_agent_handlers::install_facts(&pkg, Some("1.0.0"));
+        assert!(same["widget"].contains("acme.facts-update update of 1.0.0, new files, content "), "{same:?}");
     }
 
     #[test]

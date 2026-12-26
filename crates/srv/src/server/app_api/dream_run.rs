@@ -250,6 +250,18 @@ pub(crate) fn queue_dream_scoped(
     scope: &str,
     now_ms: i64,
 ) -> Result<String, String> {
+    queue_dream_by(state, agent_id, trigger_kind, scope, "", now_ms)
+}
+
+/// [`queue_dream_scoped`], recording who asked (`requested_by`; "All agents" marks its passes so they are counted together).
+pub(crate) fn queue_dream_by(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    requested_by: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -275,6 +287,7 @@ pub(crate) fn queue_dream_scoped(
     let id = uuid::Uuid::new_v4().to_string();
     let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
     dream.scope = scope.to_string();
+    dream.requested_by = requested_by.to_string();
     state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }
@@ -463,6 +476,16 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
         return ScopedSessions::Held(
             "this domain is private: its memory runs only on a local model, and this build has none".to_string(),
         );
+    }
+    // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
+    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), &scope) {
+        Ok(false) => {}
+        Ok(true) => {
+            return ScopedSessions::Held(
+                "some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string(),
+            )
+        }
+        Err(e) => return ScopedSessions::Held(format!("whether this work is marked private could not be read: {e}")),
     }
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let trusted = move_in_dream::read_trusted(&fs, &scope);

@@ -58,6 +58,7 @@ pub mod argv;
 pub mod codex_compact;
 pub mod codex_context;
 pub mod codex_usage;
+mod codex_turn_key;
 pub mod codex_mcp;
 mod codex_route;
 pub mod codex_fresh;
@@ -76,6 +77,9 @@ mod unsent;
 mod tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+#[path = "container_fake_docker.rs"]
+pub(crate) mod fake_docker;
 
 /// MPS file subject name for subprocess output (replaces "term" from PTY).
 pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";
@@ -611,6 +615,13 @@ impl SubprocessController {
     /// waiting, and the next turn is theirs.
     pub fn queued_len(&self) -> usize {
         self.inner.lock().unwrap().pending_messages.len()
+    }
+}
+
+impl super::resync_steps::LeftStopped for SubprocessController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), super::STATUS_DONE);
+        self.publish_status();
     }
 }
 

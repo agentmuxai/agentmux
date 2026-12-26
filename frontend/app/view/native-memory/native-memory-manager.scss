@@ -288,10 +288,17 @@
 
 .native-memory-manager-header {
     align-items: center;
+    flex-wrap: wrap;
 }
 
+// In a narrow pane at a high zoom the back button gets the row's width and wraps its words inside it instead of
+// running past the pane's right edge; the crumbs move below when they no longer fit beside it.
 .native-memory-manager-back {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
 }
 
 .native-memory-manager-agent-name {

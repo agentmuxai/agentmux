@@ -4,7 +4,7 @@
 **Author:** Agent1
 **Date:** 2026-07-27
 **Triggered by:** a user question about whether an agent's Armory-sourced workspace rules (Bundles/Skills/MCP) are "always available," which surfaced that reopening a pane goes through a resume (`--resume <sid>`) whose success is unverified end-to-end. Investigating that led to two real, evidenced gaps below.
-**Related:** [`docs/retro/retro-cross-channel-conversation-continuity-regression-2026-06-16.md`](../retro/retro-cross-channel-conversation-continuity-regression-2026-06-16.md), [`docs/plans/PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md`](../plans/PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md) (commit `3e720422`, #2059 — closed the *cross-channel* half of the June retro), [`docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md`](SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md) (the banner mechanism this spec extends), commit `c39911c2` (#2224 — the silent resume-poison recovery this spec makes visible).
+**Related:** [`docs/retro/retro-cross-channel-conversation-continuity-regression-2026-06-16.md`](../retro/retro-cross-channel-conversation-continuity-regression-2026-06-16.md), `PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md` (commit `3e720422`, #2059 — closed the *cross-channel* half of the June retro), [`docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md`](SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md) (the banner mechanism this spec extends), commit `c39911c2` (#2224 — the silent resume-poison recovery this spec makes visible).
 
 ---
 

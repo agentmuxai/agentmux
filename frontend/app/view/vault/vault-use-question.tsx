@@ -13,11 +13,11 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
+import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
-import { answerUse, holdUse, vaultUses, type UseDecision } from "./vault-store";
+import { answerUse, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
 // The question's styles, loaded with it: a card in an agent's pane is drawn
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -80,9 +80,9 @@ function alwaysLabel(u: UseRequest): string {
     const agent = clip(u.agent, CLIP.name);
     // The agent's own standing grant (one agent, this entry, this site for a fill): the card names both.
     if (u.agent_grant) {
-        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     }
-    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: hostShown(siteOf(u.origin)) });
     // A field in another site's frame is granted as that frame on that page.
     if (u.page) return t("vault.use.always.frame", { page: siteOf(u.page), origin: siteOf(u.origin) });
     return u.command ? t("vault.use.always.agent", { agent }) : t("vault.use.always.site", { site: siteOf(u.origin) });
@@ -92,7 +92,7 @@ function alwaysLabel(u: UseRequest): string {
 function alwaysNote(u: UseRequest): string | undefined {
     if (!u.agent_grant || !u.offer_always || u.signin || u.account || u.share) return undefined;
     const agent = clip(u.agent, CLIP.name);
-    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: hostShown(siteOf(u.origin)) });
 }
 
 /** Where a fill or a sign-in goes, for a use that runs no command. */
@@ -133,6 +133,16 @@ function UseTarget(props: { use: UseRequest }): JSX.Element {
                 </p>
             }
         >
+            {/* Two accounts on one site look alike without it. The person's only: agents' page queries and screenshots
+                leave the box out, and it has no tooltip, which would be drawn outside it. */}
+            <Show when={u.agent_typed && vaultUseAccounts()[u.id]}>
+                <p class="vault-use-account">
+                    {t("vault.use.typed.account")}{" "}
+                    <strong data-operator-only="" data-agent-hidden="vault-account">
+                        {vaultUseAccounts()[u.id]}
+                    </strong>
+                </p>
+            </Show>
             <p>
                 <Show when={u.account} fallback={<>{t("vault.use.target.signin")}</>}>
                     <Show when={u.change} fallback={<>{t("vault.use.target.signup")}</>}>
@@ -454,7 +464,7 @@ function UseSubject(props: { use: UseRequest; answer: UseAnswerState }): JSX.Ele
 /** The question and its answers, laid out by `Body` and `Actions`: the Vault pane's item, or the card in the
  *  agent's pane. A typed value's field never takes the focus: a question does not pull it from where the
  *  person is typing (spec §4.4). */
-export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }> }): JSX.Element {
+export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }>; warnedAbove?: boolean }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     const held = holdOnActivity(u);
@@ -465,6 +475,10 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                     when={u.import}
                     fallback={
                         <>
+                            {/* What a no costs comes first: in a narrow pane the rest can be below the fold. */}
+                            <Show when={u.agent_typed && !props.warnedAbove}>
+                                <p>{t("vault.use.typed.warning")}</p>
+                            </Show>
                             <UseDeadline use={u} />
                             <UseSays use={u} />
                             <UseSubject use={u} answer={a} />

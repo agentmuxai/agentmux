@@ -16,6 +16,7 @@ import { t } from "@/app/i18n/i18n";
 import { formatAgoPrecise } from "@/util/format-time";
 import type { UnavailableReason } from "@/app/store/agent-status";
 import type { AgentDisplayStatus } from "./swarm-view";
+import { sameValue } from "./swarm-node-identity";
 import type { RuntimeKind } from "@/types/rpc/RuntimeKind";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
 
@@ -79,6 +80,19 @@ export interface SwarmOtherInstances {
     /** How srv's read of the account's other installs went: `off` (signed out, or the relay has no list), `ok`, or
      *  `unavailable` (the last read failed). Absent from an older srv. */
     cloud?: "off" | "ok" | "unavailable";
+}
+
+const withoutSeen = (data: SwarmOtherInstances): unknown => ({
+    ...data,
+    hosts: data.hosts.map((host) => ({ ...host, channels: host.channels.map((ch) => ({ ...ch, seen_at_ms: 0 })) })),
+});
+
+/** Whether `next` shows the same as `previous`: equal but for last-seen times, which move with every answer. Never while
+ *  anything in it is stale: that row says how long ago it was seen, as of when it was drawn. */
+export function sameAnswer(previous: SwarmOtherInstances | null, next: SwarmOtherInstances | null): boolean {
+    if (previous === next) return true;
+    if (!previous || !next || next.hosts.some((host) => host.channels.some((ch) => ch.stale))) return false;
+    return sameValue(withoutSeen(previous), withoutSeen(next));
 }
 
 /** One section the view renders. */

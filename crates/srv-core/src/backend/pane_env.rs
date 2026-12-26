@@ -351,11 +351,28 @@ pub fn apply_no_local_browser_pty(c: &mut portable_pty::CommandBuilder) {
     }
 }
 
-/// [`apply_no_local_browser_pty`] for a block whose meta asks for it (`META_KEY_NO_LOCAL_BROWSER`, a sign-in terminal made by a
-/// browser page); any other block is left as it is.
+/// What Hermes's sign-in terminal is given as `BROWSER` on a Linux desktop: the system's opener with everything the browser
+/// prints thrown away. Hermes starts the browser through Python's `webbrowser`, and a browser started from the terminal
+/// writes its own log lines there, over the link and the code the person may need. `%s` is the address, passed as an
+/// argument and never read by the shell; `&` keeps Hermes from waiting for the browser.
+const QUIET_BROWSER: &str = "sh -c 'unset BROWSER; exec xdg-open \"$0\" >/dev/null 2>&1' %s &";
+
+/// The `BROWSER` a sign-in terminal running `program` gets: [`QUIET_BROWSER`] for Hermes on a Linux desktop whose person
+/// has named no browser of their own (`named`). Hermes only: another CLI may take `BROWSER` for the name of one program.
+pub fn quiet_sign_in_browser(program: &str, linux: bool, hostless: bool, named: bool) -> Option<&'static str> {
+    (linux && !hostless && !named && provider_of_program(program) == "hermes").then_some(QUIET_BROWSER)
+}
+
+/// A sign-in terminal (a block whose meta asks for `META_KEY_NO_LOCAL_BROWSER`): [`apply_no_local_browser_pty`], and on a
+/// desktop [`quiet_sign_in_browser`]. Any other block is left as it is.
 pub fn apply_no_local_browser_for_block(c: &mut portable_pty::CommandBuilder, block_meta: &crate::backend::obj::MetaMapType) {
     if crate::backend::obj::meta_get_bool(block_meta, META_KEY_NO_LOCAL_BROWSER, false) {
         apply_no_local_browser_pty(c);
+        let program = crate::backend::obj::meta_get_string(block_meta, "cmd", "");
+        let named = c.get_env("BROWSER").is_some();
+        if let Some(browser) = quiet_sign_in_browser(&program, cfg!(target_os = "linux"), is_headless_server(), named) {
+            c.env("BROWSER", browser);
+        }
     }
 }
 
@@ -948,5 +965,18 @@ mod no_local_browser_tests {
         assert_eq!(set, vec![("BROWSER", "C:\\data\\agentmuxw.exe".to_string())]);
         assert!(remove.is_empty(), "Windows has no display variable to remove");
         assert_eq!(no_local_browser(true, true, None), (Vec::new(), Vec::new()), "no program, no change");
+    }
+
+    #[test]
+    fn hermes_on_a_linux_desktop_starts_the_browser_with_its_output_thrown_away() {
+        use super::quiet_sign_in_browser;
+        let set = quiet_sign_in_browser("/home/u/.local/bin/hermes", true, false, false).expect("Hermes on a Linux desktop");
+        assert!(set.contains("xdg-open \"$0\" >/dev/null 2>&1") && set.ends_with("%s &"), "{set}");
+        assert!(set.contains("unset BROWSER"), "xdg-open must not come back to this command");
+        assert!(!set.contains(':'), "Python reads a colon as the next browser in the list");
+        assert_eq!(quiet_sign_in_browser("claude", true, false, false), None, "another CLI may run BROWSER as one program");
+        assert_eq!(quiet_sign_in_browser("hermes", false, false, false), None, "macOS and Windows show the link as it is");
+        assert_eq!(quiet_sign_in_browser("hermes", true, true, false), None, "a headless server opens none");
+        assert_eq!(quiet_sign_in_browser("hermes", true, false, true), None, "the person's own browser is left");
     }
 }

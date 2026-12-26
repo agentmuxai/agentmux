@@ -339,6 +339,14 @@ fn dispatch_launcher_line(
                 }
             });
         }
+        Ok(HostFrame::Command(Command::QuitHeld)) => {
+            // Files are unsaved and the launcher had no dialog: the windows holding them say why it stayed open.
+            crate::events::emit_event_to_top_level_windows(
+                state,
+                "quit:held",
+                &serde_json::json!({}),
+            );
+        }
         Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
             // Not a saga command: a display-only signal the launcher derives
             // from its srv health probes (analysis §8.2).

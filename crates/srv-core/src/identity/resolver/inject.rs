@@ -564,9 +564,9 @@ pub fn inject_identity_env_for_spawn(
     steps::recheck_agent_not_deleted(&mstore, &instance)
 }
 
-#[path = "inject_steps.rs"]
-pub mod steps;
+#[path = "inject_steps.rs"] pub mod steps;
 #[path = "inject_sole_login.rs"] mod sole_login;
+#[path = "inject_linked.rs"] pub mod linked;
 
 #[cfg(test)]
 mod tests {

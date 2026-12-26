@@ -163,7 +163,8 @@ fn apply_service(paths: &DataPaths, home: &Path, args: &setup::SetupArgs, plan: 
         match set_up_service(paths, home, asking) {
             Ok(Some(file)) => {
                 println!("  The service is installed ({}): AgentMux starts at every login.", file.display());
-                if cfg!(target_os = "linux") {
+                // A start says it by itself, and only to a person it holds for.
+                if cfg!(target_os = "linux") && !plan.start {
                     println!("  To keep it running with no one logged in: loginctl enable-linger $USER");
                 }
                 // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with

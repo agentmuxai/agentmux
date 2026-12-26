@@ -964,11 +964,7 @@ pub(super) fn with_question_controller<T>(
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
         Some(persistent_ctrl) => f(persistent_ctrl),
-        None => Err(format!(
-            "{command}: UNSUPPORTED_CONTROLLER: {action} AskUserQuestion \
-             requires a persistent (host) agent; container/one-shot agents are \
-             not yet supported (Phase 2)"
-        )),
+        None => Err(one_shot::refusal(command, action, block_id)),
     }
 }
 
@@ -1484,6 +1480,9 @@ mod tests {
         assert!(ev["data"]["data"]["data"].is_array());
     }
 }
+
+#[path = "websocket_one_shot.rs"]
+mod one_shot;
 
 #[cfg(test)]
 #[path = "websocket_stall_tests.rs"]

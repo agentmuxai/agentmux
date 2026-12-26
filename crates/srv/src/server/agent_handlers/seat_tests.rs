@@ -285,6 +285,27 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     assert!(err.contains("is not an agent on this machine"), "{err}");
 }
 
+/// An agent on another machine calls as `remote:slug@machine`, and a seat stores its lead as `slug@machine`: the
+/// primary lead may clear its agent's stale `signed_out` or `limited` state, and nobody else from there may.
+#[tokio::test]
+async fn a_primary_lead_on_another_machine_may_clear_a_stale_state() {
+    use crate::server::account_episodes::clear_stale::may_clear;
+    let h = harness(None);
+    h.agent("a-1", "Posa");
+    {
+        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), also_leads: Some(vec!["AgentX@narko".into()]), area: None, lane: None, steward: None }) };
+        let _seats = h.state.mstore.agent_seat_lock().unwrap();
+        let defs = h.state.mstore.agent_def_list().unwrap();
+        let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &["AgentY@narko".to_string(), "AgentX@narko".to_string()]).unwrap();
+        write_seats(&h.state.mstore, &planned, &SeatActor::Operator).unwrap();
+    }
+    assert!(may_clear(&h.state, "remote:AgentY@narko", "a-1"), "its primary lead");
+    assert!(may_clear(&h.state, "remote:agenty@narko", "a-1"), "a name's case does not count");
+    assert!(!may_clear(&h.state, "remote:AgentX@narko", "a-1"), "a further lead has the work, not the account");
+    assert!(!may_clear(&h.state, "remote:Manoz@narko", "a-1"), "not a lead");
+    assert!(!may_clear(&h.state, "remote:AgentY@area54", "a-1"), "the same name on a third machine");
+}
+
 #[tokio::test]
 async fn a_second_super_agent_takes_the_seat_and_the_first_goes_back() {
     let h = harness(None);

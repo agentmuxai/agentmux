@@ -284,6 +284,7 @@ pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
     conn.execute_batch("DROP TABLE IF EXISTS db_vault_leases;")?; // Leases are gone: a use goes ahead on the agent's reason.
     conn.execute_batch(super::connector_tokens::SCHEMA)?; // Connector OAuth tokens, sealed: storage/connector_tokens.rs.
+    conn.execute_batch(super::contact_lobby::SCHEMA)?; // The Secure Lobby, for the person only: storage/contact_lobby.rs.
     conn.execute_batch(super::github_unlinked::SCHEMA)?; // Installations the person unlinked: storage/github_unlinked.rs.
     apply_additive_columns(conn, super::vault_changes::COLUMNS)?;
     store_schema::seed_identity_blank_bundle(conn)?;

@@ -37,7 +37,7 @@ useAgentCommands({askSideQuestion,backToPicker,beginRecoveryFlow,block,blockId,c
 useOfflineInput({agentId,blockId,paneModel,provider,send,stop})
 useSyntheticAuthRow({canRetry,paneModel})
 useAgentAccountBinding({bindExistingAccount,blockId,busy,onLogin,providerId,signedOut})
-useAuthHealth({agentDefinitionId,blockId,paneModel,refreshLinkedAccountId,status})
+useAuthHealth({account,agentDefinitionId,blockId,paneModel,status})
 useFailureRow({account,log,model,offline,paneModel,retryLastTurn,send,status})
 useHeldMessageDelivery({flushHeldMessages,flushPendingControllerRefresh,hasHeldMessages,paneModel})
 useScrollToNode()

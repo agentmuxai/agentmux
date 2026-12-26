@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
     writes: [] as { path: string; content: string }[],
     readGate: null as Promise<void> | null,
     writeGate: null as Promise<void> | null,
+    writeError: null as string | null,
     /** What runs when the app has reconnected, and the files asked to be watched. */
     reconnect: [] as (() => void)[],
     watched: [] as string[],
@@ -47,6 +48,7 @@ vi.mock("@/app/store/rpc-api", () => {
             h.notifyWriteStarted?.();
             h.notifyWriteStarted = null;
             await h.writeGate;
+            if (h.writeError) throw new Error(h.writeError);
             h.files.set(req.path, req.content);
             return {};
         },
@@ -115,6 +117,7 @@ beforeEach(() => {
     h.writes.length = 0;
     h.readGate = null;
     h.writeGate = null;
+    h.writeError = null;
     h.notifyReadStarted = null;
     h.notifyWriteStarted = null;
 });
@@ -319,6 +322,19 @@ describe("a save that was in flight while the person typed", () => {
         expect(tabOf(model).filePath).toContain("kept.txt");
         expect(buffer(model)).toBe("saved text and newer");
         expect(tabOf(model).dirty).toBe(true);
+    });
+});
+
+describe("a save the server refuses", () => {
+    it("says why without the command's name, and keeps the text unsaved", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        model.onContentChange("one and typed");
+        h.writeError = "writeeditorfile: Permission denied (os error 13)";
+        await model.saveFile();
+        expect(tabOf(model).loadError).toBe("Save failed: Permission denied (os error 13)");
+        expect(tabOf(model).dirty).toBe(true);
+        expect(buffer(model)).toBe("one and typed");
     });
 });
 

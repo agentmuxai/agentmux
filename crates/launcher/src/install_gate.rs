@@ -124,7 +124,24 @@ pub(crate) fn refuse_missing_program(real_exe: &Path, exe_dir: &Path, runtime_di
 /// it covers the box (the Windows box takes its own down).
 pub(crate) fn show_start_failure(title: &str, body: &str) {
     dismiss_start_window();
-    show_repair_notice(title, body);
+    show_repair_notice(title, &plain(body));
+}
+
+/// What a box shows of a failure: the system's words without its error number, which the log keeps.
+fn plain(body: &str) -> String {
+    const OPEN: &str = " (os error ";
+    let mut parts = body.split(OPEN);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match part.split_once(')') {
+            Some((number, after)) if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit() || b == b'-') => out.push_str(after),
+            _ => {
+                out.push_str(OPEN);
+                out.push_str(part);
+            }
+        }
+    }
+    out
 }
 
 /// End a start that cannot go on, saying why and where the log is: nothing printed is seen from a desktop launch.
@@ -270,6 +287,13 @@ pub(crate) mod box_probe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_box_leaves_out_the_systems_error_number() {
+        assert_eq!(super::plain("Error: Permission denied (os error 13)\n\nLog"), "Error: Permission denied\n\nLog");
+        assert_eq!(super::plain("a (os error 111) b (os error 5)"), "a b");
+        assert_eq!(super::plain("kept (os error unknown) and (os error "), "kept (os error unknown) and (os error ");
+    }
+
     /// Shows a box in a process of its own, with programs that stand in for `zenity`, `kdialog` and `notify-send`, and
     /// says whether the notification was sent. `dialog` is what each of the two dialog programs runs.
     #[cfg(target_os = "linux")]

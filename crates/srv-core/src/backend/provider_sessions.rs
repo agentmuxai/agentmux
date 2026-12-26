@@ -32,7 +32,8 @@ use crate::backend::attachments::store::{text_cache_ids, Store};
 use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
-use crate::backend::storage::filestore::FileStore;
+use crate::backend::storage::filestore::{repair, FileStore};
+use crate::backend::transcript::damage;
 use crate::backend::transcript::provider_end::{end_session_as, measure, newest_modified_ms, prove_session, FsZone, Hold, Proof, SessionFiles, Zone};
 
 /// The sweep's switch: on unless set to false.
@@ -325,6 +326,7 @@ fn ended_of(harness: Harness, uid: &str, segments: &[Segment], roots: &Roots, po
 
 /// Why a removal was left for later: not a failure.
 const RUNNING: &str = "the agent is running or starting";
+const DAMAGED: &str = "the agent's saved history is damaged";
 
 /// What a sweep did, in counts.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -336,7 +338,7 @@ pub struct Report {
     pub imported_files: usize,
     /// Extracted-text files of attachments that the ended sessions told their agents of.
     pub removed_text_caches: usize,
-    /// Left for later: the agent is running or starting.
+    /// Left for later: the agent is running or starting, or its saved history is damaged.
     pub skipped: usize,
     pub failed: usize,
     /// Session files no segment log names.
@@ -374,9 +376,14 @@ fn conversation_zones(fs: &FileStore, def: &str) -> Vec<String> {
     archives.into_iter().map(|(_, z)| z).chain([format!("agent:{def}:current")]).collect()
 }
 
+/// Whether a session of `provider` is imported as its whole file, not as the line records History reads.
+pub(crate) fn imports_whole(provider: &str) -> bool {
+    [Harness::Claude, Harness::Codex].into_iter().any(|h| h.provider() == provider && h.proof() == Proof::Whole)
+}
+
 /// Where what the store lacks is imported: a zone of the agent's own, not its transcript zone, so a new conversation
 /// (which clears that) never erases it.
-fn provider_zone(uid: &str) -> Option<String> {
+pub(crate) fn provider_zone(uid: &str) -> Option<String> {
     crate::backend::agent_session::is_valid_definition_id(uid).then(|| format!("agent-uid:{uid}:provider"))
 }
 
@@ -405,6 +412,13 @@ fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admissio
     let (Some(write_zone), files) = (provider_zone(uid), &e.files) else { return };
     // A whole-file proof matches nothing against the store, so it reads none of its zones.
     let zone_names = if e.harness.proof() == Proof::Records { conversation_zones(fs, &e.definition_id) } else { Vec::new() };
+    // The session's file may be the only other place that holds what the damaged pages held.
+    let damaged = || zone_names.iter().any(|z| damage::is_damaged(z));
+    if damaged() {
+        report.skipped += 1;
+        tracing::info!(agent = %uid, session = %e.sid, "provider session sweep: kept, the agent's saved history is damaged");
+        return;
+    }
     let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
     let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
     // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
@@ -413,6 +427,9 @@ fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admissio
         let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
         if !still_ended() {
             return Err("the session is in use again".to_string());
+        }
+        if damaged() {
+            return Err(DAMAGED.to_string());
         }
         Ok(Box::new(held))
     };
@@ -429,6 +446,10 @@ fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admissio
         Err(err) if err == RUNNING => {
             report.skipped += 1;
             tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
+        }
+        Err(err) if err == DAMAGED => {
+            report.skipped += 1;
+            tracing::info!(agent = %uid, session = %e.sid, "provider session sweep: kept, damage to the agent's saved history was found meanwhile");
         }
         Err(err) => {
             report.failed += 1;
@@ -529,6 +550,12 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
 /// zone live (the per-channel store holds none of them). `None` when there is no global store: nothing is swept then.
 pub fn sweep_global(roots: &Roots, policy: &Policy, now_ms: i64, registry: Option<Arc<crate::registry::Registry>>) -> Option<Report> {
     let global = crate::backend::agent_session::global_transcript_store()?;
+    // A session's file may be the only other place that holds what a damaged page held, so nothing goes before the first check.
+    let sound = global.integrity().map(|i| i.problem.is_none());
+    if crate::registry::resolve_shared_transcripts_dir().is_some_and(|d| repair::unfinished(&d.join("filestore.db"), sound)) {
+        tracing::info!("provider session sweep: left for later, the history store is damaged, not repaired yet or not checked yet");
+        return None;
+    }
     let admit = Admission::new(registry)?;
     let mut report = sweep(global, roots, policy, now_ms, &admit);
     report.absorb(orphans::sweep_orphans(global, roots, policy, now_ms, &admit, global_records()));

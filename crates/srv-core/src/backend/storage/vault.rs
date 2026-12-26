@@ -438,6 +438,10 @@ impl Store {
         tx.execute("DELETE FROM db_vault_link_aliases WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_link_ids WHERE entry_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM db_vault_entries WHERE id = ?1", params![id])?;
+        // What sync noted of tags still to send for this entry has nothing left to send.
+        if super::seal_probe::table_exists(&tx, "db_sync_vault_merged_tags")? {
+            tx.execute("DELETE FROM db_sync_vault_merged_tags WHERE entry_id = ?1", params![id])?;
+        }
         for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
             if cleaned_up && super::seal_probe::table_exists(&tx, table)? {
                 tx.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![id])?;

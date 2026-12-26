@@ -126,8 +126,8 @@ const FAILURE_BEFORE_END_MS = 2000;
 /** A usage limit's automatic resend comes this long after the reset, like srv's wake (`limit_wake.rs`), plus jitter. */
 export const RESEND_AFTER_RESET_MS = 60_000;
 export const RESEND_JITTER_MS = 120_000;
-/** How often the quota line's "in N min" is refreshed. */
-const QUOTA_LINE_TICK_MS = 60_000;
+/** How often a row that counts minutes is redrawn: a quota line's "in N min", a lapsed note's "N min ago". */
+const MINUTES_TICK_MS = 60_000;
 
 export interface UseAgentFailureOptions {
     blockId: string;
@@ -687,11 +687,20 @@ function watchUsageReset(s: FailureHookState) {
         if (wait <= 0 || wait > 2 ** 31 - 1) return;
         const timer = setTimeout(() => s.setClockTick((n) => n + 1), wait + 1000);
         // A usage limit's row says how long is left, so it is redrawn as the minutes go.
-        const tick = failure?.code === "usage_limit" ? setInterval(() => s.setClockTick((n) => n + 1), QUOTA_LINE_TICK_MS) : undefined;
+        const tick = failure?.code === "usage_limit" ? setInterval(() => s.setClockTick((n) => n + 1), MINUTES_TICK_MS) : undefined;
         onCleanup(() => {
             clearTimeout(timer);
             clearInterval(tick);
         });
+    });
+}
+
+// A lapsed note says how long ago it failed, and nothing else happens to it: redraw it as the minutes go.
+function watchLapsedAge(s: FailureHookState, verdict: Accessor<FailureVerdict | null>) {
+    createEffect(() => {
+        if (verdict() !== "lapsed") return;
+        const tick = setInterval(() => s.setClockTick((n) => n + 1), MINUTES_TICK_MS);
+        onCleanup(() => clearInterval(tick));
     });
 }
 
@@ -848,6 +857,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
     createEffect(() => {
         if (verdict() === "healed") endEpisode(s);
     });
+    watchLapsedAge(s, verdict);
 
     const row = (): FailureRow | null => {
         const pf = opts.failure();

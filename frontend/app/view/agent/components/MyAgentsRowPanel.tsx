@@ -173,7 +173,7 @@ function PanelBody({ s }: { s: PanelState }) {
             </Match>
             <Match when={view() === "spend"}>
                 <div class="agent-row-panel-embed">
-                    <AgentSpendPanel agentId={id} agentName={name} onClose={toActions} />
+                    <AgentSpendPanel agentId={id} agentName={name} provider={s.row.provider} onClose={toActions} />
                 </div>
             </Match>
             <Match when={view() === "move"}>

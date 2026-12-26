@@ -342,22 +342,23 @@ function boardChanged(): Obj {
     return { event: "workqueue:changed", data: null };
 }
 
-/** The tests agent's row, so the status bar and Fleet follow what it is doing. */
-function runtimeChanged(story: DemoStoryState): Obj {
-    const row = seedRuntime(story).find((r) => r.name === "endpoint-tests")!;
-    return { event: `agentruntime:changed:${String(row.agent_id)}`, data: row };
+/** The foreman's and the tester's rows, so the status bar and Fleet follow what they are doing. */
+function runtimeChanged(story: DemoStoryState): Obj[] {
+    return seedRuntime(story)
+        .filter((r) => r.name === "foreman" || r.name === "endpoint-tests")
+        .map((row) => ({ event: `agentruntime:changed:${String(row.agent_id)}`, data: row }));
 }
 
 /**
- * The transcript append the open agent pane needs to show the lines added since `from`: the pane reads its
+ * The transcript append an open agent pane needs to show the lines added since `from`: the pane reads its
  * history once, so without a live event the agent's reply would only show after a reload.
  */
-function appended(story: DemoStoryState, from: number): Obj {
+function appended(story: DemoStoryState, from: number, block: string): Obj {
     const now = Date.now();
-    const before = seedAgentLines(now, { ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
-    const lines = seedAgentLines(now, story);
+    const read = (at: DemoStoryState) => (block === DEMO.agentBlock ? seedAgentLines(now, at) : seedNeutralAgentLines(now, block, at));
+    const before = read({ ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
+    const lines = read(story);
     const text = lines.slice(before).map((line) => `${line}\n`).join("");
-    const block = DEMO.agentBlock;
     return {
         event: "blockfile",
         scopes: [`block:${block}`],
@@ -369,6 +370,11 @@ function appended(story: DemoStoryState, from: number): Obj {
             pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
         },
     };
+}
+
+/** The panes the story writes in after the answer: the foreman's, and the tester's who does the work. */
+function told(story: DemoStoryState, from: number): Obj[] {
+    return [DEMO.agentBlock, "demo-agent-endpoint-tests"].map((block) => appended(story, from, block));
 }
 
 /** When each later step of the story happens after the answer, in milliseconds. */
@@ -385,12 +391,12 @@ function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; d
         make: () => {
             const from = store.story.phase ?? 1;
             store.story.phase = i + 2;
-            const events = [appended(store.story, from)];
-            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), runtimeChanged(store.story));
+            const events = told(store.story, from);
+            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), ...runtimeChanged(store.story));
             return events;
         },
     }));
-    const events = [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)];
+    const events = [...told(store.story, 0), boardChanged(), ...runtimeChanged(store.story)];
     return { events, delay: REPLY_DELAY_MS, later };
 }
 
@@ -634,7 +640,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     if (command === "blockfile:line_count" || command === "blockfile:read_range") {
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
         const lines =
-            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now());
+            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now(), blockId, store?.story);
         if (command === "blockfile:line_count") {
             return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
         }

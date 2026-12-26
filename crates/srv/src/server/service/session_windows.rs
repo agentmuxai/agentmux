@@ -144,6 +144,12 @@ pub(crate) fn is_floating_window(store: &Store, w: &Window) -> bool {
         })
 }
 
+/// The panes a window shows, by the store.
+pub(crate) fn shown_block_ids(store: &Store) -> std::collections::HashSet<String> {
+    let windows = store.get_all::<Window>().unwrap_or_default();
+    windows.iter().flat_map(|w| super::window_close::store_block_ids(store, &w.workspaceid)).collect()
+}
+
 /// Whether a window other than a floating pane's is listed; `true` when the list can't be read.
 pub(crate) fn lists_a_main_window(store: &Store) -> bool {
     let Some(client) = store.get_all::<Client>().ok().and_then(|cs| cs.into_iter().next()) else {

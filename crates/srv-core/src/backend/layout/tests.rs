@@ -511,7 +511,7 @@ fn find_node_by_id_does_not_mutate() {
 
 // ── pruneDanglingBlockRefs ────────────────────────────────────────────────────
 // Reducer-write-path self-healing added after
-// docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md —
+// INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08 —
 // "no layout leaf ever references a nonexistent block" as an unconditional
 // invariant of the write path, not something individual callers must
 // remember to uphold correctly.
