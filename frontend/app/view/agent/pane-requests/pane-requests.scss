@@ -29,7 +29,7 @@
     min-height: min(40%, 6rem);
 
     @container agent-pane (max-width: 280px) {
-        max-height: 60%;
+        max-height: max(60%, 11rem);
         flex-shrink: 1000;
         min-height: min(40%, 6rem);
     }
