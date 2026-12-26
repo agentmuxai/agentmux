@@ -793,7 +793,7 @@ function useAnimateEnabled(props: AgentDocumentVirtualListProps, s: ListState): 
  */
 function createFromLastSeen(props: AgentDocumentVirtualListProps, s: ListState): (scrollHeight: number) => number {
     let seen: string | null = null;
-    let last = { value: 0, scrollHeight: 0 };
+    let last = { value: 0, whole: 0 };
     const topOf = (id: string): number | undefined => {
         const at = props.viewState.indexOf(id);
         if (at < 0) return undefined;
@@ -804,7 +804,7 @@ function createFromLastSeen(props: AgentDocumentVirtualListProps, s: ListState):
         untrack(() => {
             if (seen === null || props.viewState.stickToBottom()) seen = props.viewState.nodes().at(-1)?.id ?? null;
             const top = seen === null ? undefined : topOf(seen);
-            last = { value: top === undefined ? last.value + scrollHeight - last.scrollHeight : scrollHeight - top, scrollHeight };
+            last = { value: top === undefined ? last.value + scrollHeight - last.whole : scrollHeight - top, whole: scrollHeight };
             return last.value;
         });
 }

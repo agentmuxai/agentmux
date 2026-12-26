@@ -106,7 +106,8 @@ export function createWalkBack(p: {
             untrack(takeSteps);
             if (wanted <= 0) return end("idle");
             if (wanted < before) tries = 0;
-            const result = await p.earlier.reach(tries, stopped);
+            // A step that breaks is a read that failed: the next press tries again.
+            const result = await p.earlier.reach(tries, stopped).catch((): Reach => "failed");
             if (stopped()) return;
             if (result === "left") return end("idle");
             if (result === "failed") return end("failed");
