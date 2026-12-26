@@ -44,7 +44,7 @@ use super::AppState;
 
 #[path = "cron_agent_checks.rs"]
 mod agent_checks;
-use agent_checks::{check_agent_drone_job, check_agents_edit};
+use agent_checks::{check_agent_drone_job, check_agents_edit, check_turn_on};
 
 #[derive(Debug, Deserialize)]
 pub struct CronCreateRequest {
@@ -1259,12 +1259,8 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
             if let Err(stop) = super::drone_turn_on::allowed(state, &def, origin, true) {
                 return stop.answer();
             }
-            if !super::job_actions::operator_made(job) && matches!(def.action, Action::Drone { .. }) {
-                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                // The person's own Resume is the yes an agent's trigger on such a provider waits for.
-                if let Err(why) = check_agent_drone_job(state, who, &def, job.enabled || origin.from_host) {
-                    return bad_request(why);
-                }
+            if let Err(why) = check_turn_on(state, job, &def, origin) {
+                return bad_request(why);
             }
         }
     }

@@ -334,7 +334,7 @@ async fn an_agent_cannot_resume_a_drone_trigger_that_messages_a_provider_with_no
 #[tokio::test(flavor = "multi_thread")]
 async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agents_edit() {
     let (state, owner) = state();
-    let saved_off = |target: &str, name: &str| {
+    let saved_off = |target: &str, name: &str, by: &str| {
         let graph = crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob {
             target: target.to_string(),
             prompt: "go".to_string(),
@@ -351,21 +351,26 @@ async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agen
             created_at: 0,
             updated_at: 0,
         };
-        crate::server::drone_handlers::upsert_drone_as(&state, drone, "agent:caps-owner").unwrap().triggers()[0].id.clone()
+        crate::server::drone_handlers::upsert_drone_as(&state, drone, by).unwrap().triggers()[0].id.clone()
     };
 
     for (target, expected) in [("uid-caps-codex", StatusCode::FORBIDDEN), ("uid-caps-claude", StatusCode::OK)] {
-        let id = saved_off(target, &format!("Edit {target}"));
+        let id = saved_off(target, &format!("Edit {target}"), "agent:caps-owner");
         let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "enabled": true }))).await;
         assert_eq!(status, expected, "{target}: {v}");
         state.cron_scheduler.cancel_job(&id);
     }
 
-    let id = saved_off("uid-caps-codex", "Person");
     let person = crate::server::job_caps::Origin { from_host: true, confirm_turn_on: true, ..Default::default() };
-    let (status, v) = crate::server::cron::patch_job(&state, None, &id, json!({ "action": "resume" }), person);
-    assert_eq!(status, StatusCode::OK, "{}", v.0);
-    state.cron_scheduler.cancel_job(&id);
+    // Whoever saved it off, an agent's Resume is refused and the person's is not.
+    for (name, by) in [("Person", "agent:caps-owner"), ("Own", crate::backend::jobs::BY_OPERATOR)] {
+        let id = saved_off("uid-caps-codex", name, by);
+        let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "action": "resume" }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{by}: {v}");
+        let (status, v) = crate::server::cron::patch_job(&state, None, &id, json!({ "action": "resume" }), person);
+        assert_eq!(status, StatusCode::OK, "{by}: {}", v.0);
+        state.cron_scheduler.cancel_job(&id);
+    }
 }
 
 /// A scheduled prompt is stored as a one-step drone. It is weighed as the message it sends: its target's account, and

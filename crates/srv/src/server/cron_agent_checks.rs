@@ -30,6 +30,26 @@ pub(super) fn check_agent_drone_job(state: &AppState, who: (&str, &str), def: &J
     }
 }
 
+/// What a Resume of `job` has to pass. An agent-made drone job passes the whole of [`check_agent_drone_job`]. For a drone
+/// job anyone else made, an agent turning on one that is off is still asked what its agents cost. The person's own Resume
+/// is the yes a trigger on such a provider waits for.
+pub(super) fn check_turn_on(state: &AppState, job: &CronJob, def: &JobDefinition, origin: Origin) -> Result<(), String> {
+    use crate::backend::storage::drone_store::DroneStore;
+    let answered = job.enabled || origin.from_host;
+    if !crate::server::job_actions::operator_made(job) {
+        return check_agent_drone_job(state, (job.created_by_uid.as_str(), job.created_by.as_str()), def, answered);
+    }
+    let Action::Drone { drone_id, .. } = &def.action else { return Ok(()) };
+    if answered {
+        return Ok(());
+    }
+    let drone = state.id_store.drone_get(drone_id).map_err(|e| format!("the drone could not be read: {e}"))?;
+    match drone.and_then(|d| job_caps::no_cost_refusal(state, def, &d.graph, None)) {
+        Some(why) => Err(format!("{why}. Or leave it off")),
+        None => Ok(()),
+    }
+}
+
 /// What an agent's edit of `job` into `def` has to pass when it changes what the job does or turns it on.
 pub(super) fn check_agents_edit(
     state: &AppState,
