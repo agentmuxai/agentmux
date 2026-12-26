@@ -97,8 +97,11 @@ mod tests {
 
     /// An `agy` agent on a pane, linked to an account for `linked_for` (or to none). `account_here`: whether this
     /// channel's store has the account's row. `recorded`: whether the agent has its definition and launch records.
-    fn agent(linked_for: Option<&str>, account_here: bool, recorded: bool) -> (Arc<Store>, Arc<Store>, String) {
-        let (mstore, identity_store) = (store(), store());
+    fn agent(linked_for: Option<&str>, account_here: bool, recorded: bool) -> (tempfile::TempDir, Arc<Store>, Arc<Store>, String) {
+        let home = tempfile::tempdir().unwrap();
+        // The identity store has its own schema: its links name agents it keeps no row for.
+        let identity_store = Arc::new(Store::open_identity_store(&home.path().join("identity-store.db")).unwrap());
+        let mstore = store();
         let mut block = Block { oid: "block-linked".to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta: pane(), subblockids: None };
         mstore.insert(&mut block).unwrap();
         if recorded {
@@ -106,7 +109,7 @@ mod tests {
             mstore.agent_def_insert(&mut def).unwrap();
             mstore.instance_create(&test_agent_instance("inst-linked", "def-linked", "block-linked", 0)).unwrap();
         }
-        let dir = std::env::temp_dir().join(format!("agentmux-linked-{}", std::process::id())).to_string_lossy().into_owned();
+        let dir = home.path().join("account").to_string_lossy().into_owned();
         if let Some(provider) = linked_for {
             let account = IdentityAccount {
                 id: "acct-linked".to_string(),
@@ -126,7 +129,7 @@ mod tests {
                 mstore.identity_upsert(&account).unwrap();
             }
         }
-        (mstore, identity_store, dir)
+        (home, mstore, identity_store, dir)
     }
 
     fn start_env(mstore: &Arc<Store>, identity_store: &Arc<Store>) -> (Result<(), SpawnGateError>, HashMap<String, String>) {
@@ -138,7 +141,7 @@ mod tests {
     #[test]
     fn a_linked_account_takes_the_place_of_the_folder_the_pane_was_opened_with() {
         for recorded in [true, false] {
-            let (mstore, identity_store, dir) = agent(Some("agy"), true, recorded);
+            let (_home, mstore, identity_store, dir) = agent(Some("agy"), true, recorded);
             let (result, env) = start_env(&mstore, &identity_store);
             assert_eq!(result, Ok(()), "recorded={recorded}");
             assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir), "recorded={recorded}");
@@ -149,7 +152,7 @@ mod tests {
     #[test]
     fn a_linked_account_that_does_not_resolve_refuses_the_start() {
         for recorded in [true, false] {
-            let (mstore, identity_store, _) = agent(Some("agy"), false, recorded);
+            let (_home, mstore, identity_store, _) = agent(Some("agy"), false, recorded);
             let (result, _) = start_env(&mstore, &identity_store);
             assert_eq!(result, Err(SpawnGateError::MissingCredentials { provider: "agy".to_string(), linked: true }), "recorded={recorded}");
         }
@@ -158,7 +161,7 @@ mod tests {
     #[test]
     fn an_agent_with_no_account_for_its_harness_is_left_as_it_is() {
         for linked_for in [None, Some("grok")] {
-            let (mstore, identity_store, _) = agent(linked_for, true, true);
+            let (_home, mstore, identity_store, _) = agent(linked_for, true, true);
             let (result, env) = start_env(&mstore, &identity_store);
             assert_eq!(result, Ok(()), "{linked_for:?}");
             assert_eq!(env, HashMap::from([("AGENTMUX_AGY_HOME".to_string(), SHARED.to_string())]), "{linked_for:?}");
