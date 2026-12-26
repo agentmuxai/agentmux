@@ -16,6 +16,8 @@ export type RefusedMessageFailure = AgentFailure & {
     refused: {
         /** The fix is in Settings › Advanced (Google Cloud billing), so the row offers to open it. */
         settings: boolean;
+        /** The refused send was a Retry: its message is in the conversation, not in the box, so the row offers Retry. */
+        retry: boolean;
     };
 };
 
@@ -75,13 +77,13 @@ export function refersToEarlierFailure(error: string): boolean {
 }
 
 /** The row for a send that came back with `error`. */
-export function refusedMessageFailure(error: string): RefusedMessageFailure {
+export function refusedMessageFailure(error: string, retry = false): RefusedMessageFailure {
     const { reason, settings = false, detail = "" } = explain(error);
     return {
         code: "unknown_non_zero",
         title: t("failureRow.refused.title", { reason }),
         detail,
         retryable: false,
-        refused: { settings },
+        refused: { settings, retry },
     };
 }

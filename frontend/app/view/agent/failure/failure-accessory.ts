@@ -242,11 +242,15 @@ export function rowCanSendKept(code: AgentFailure["code"]): boolean {
     return code !== "spawn_failure" && code !== "context_exceeded" && code !== "agent_deleted";
 }
 
-/** A message that was not sent: the reason, the way to its fix, and Dismiss. It has no Retry: the message is in the box. */
+/** A message that was not sent: the reason, the way to its fix, and Dismiss. Retry only after a refused Retry: any other
+ *  message is back in the box. */
 function refusedRow(f: RefusedMessageFailure, view: FailureViewState, on: FailureActions): FailureRow {
     const actions: PaneRowAction[] = [];
     if (f.refused.settings) {
         actions.push({ icon: "gear", label: t("failureRow.openSettings"), title: t("failureRow.openSettingsTitle"), primary: true, onClick: on.openSettings });
+    }
+    if (f.refused.retry) {
+        actions.push({ glyph: "↻", label: t("myAgentsList.retry"), title: t("failureRow.rerunTitle"), primary: !f.refused.settings, disabled: view.retrying, onClick: on.retry });
     }
     if (f.detail) {
         actions.push({

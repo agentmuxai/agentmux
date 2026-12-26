@@ -28,6 +28,14 @@ describe("the row for a message that was not sent", () => {
         expect(labels("no controller for block 1")).toEqual(["close"]);
     });
 
+    it("offers Retry after a refused Retry, next to the way to the fix", () => {
+        const on = actions();
+        const row = failureToRow(refusedMessageFailure(billing, true), view, on);
+        expect(row.actions.map((a) => a.label ?? "close")).toEqual(["Open Settings", "Retry", "close"]);
+        row.actions[1].onClick?.(undefined as unknown as MouseEvent);
+        expect(on.retry).toHaveBeenCalledOnce();
+    });
+
     it("offers Details for an error it does not know", () => {
         expect(labels("something odd")).toEqual(["Details", "close"]);
     });

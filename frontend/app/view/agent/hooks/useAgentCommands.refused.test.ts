@@ -17,7 +17,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { useAgentCommands } from "./useAgentCommands";
-import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
+import { forgetOwedDocument, forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { raiseFailure } from "../failure/failure-writer";
 import { isRefusedMessage } from "../failure/refused-message";
 import { getComposerDraft, setComposerDraft } from "../reload-persistence";
@@ -35,8 +35,8 @@ function pane(): AgentPaneModel {
     return model;
 }
 
-/** Type "see this" and send it, then let the wait for srv's own row pass. `busy`: a turn is running, so it is held. */
-async function send(model: AgentPaneModel, busy = false): Promise<void> {
+/** Send "see this" (or `text`), then let the wait for srv's own row pass. `busy`: a turn is running, so it is held. */
+async function send(model: AgentPaneModel, { busy = false, text = "see this", system = false, resend = false } = {}): Promise<void> {
     await createRoot(async (dispose) => {
         const commands = useAgentCommands({
             blockId: BLOCK_ID,
@@ -60,7 +60,7 @@ async function send(model: AgentPaneModel, busy = false): Promise<void> {
             backToPicker: async () => {},
         });
         // As the composer does: `TurnStart` clears the row before srv is asked.
-        await commands.sendWithState("see this");
+        await commands.sendWithState(text, [], system, resend);
         if (busy) await commands.flushHeldMessages();
         dispose();
     });
@@ -76,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.useRealTimers();
     forgetRefusedSend(BLOCK_ID);
+    forgetOwedDocument(BLOCK_ID);
     setComposerDraft(BLOCK_ID, "");
     unregisterPane(BLOCK_ID);
     resetDocSlots();
@@ -138,6 +139,7 @@ describe("a refused message", () => {
         const failure = shown();
         expect(failure?.title).toBe(title);
         expect(failure && isRefusedMessage(failure) && failure.refused.settings).toBe(settings);
+        expect(failure && isRefusedMessage(failure) && failure.refused.retry).toBe(false);
         expect(failure?.detail).toBe("");
         expect(getComposerDraft(BLOCK_ID)).toBe("see this");
     });
@@ -208,10 +210,42 @@ describe("a refused message", () => {
         raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now(), endsTurn: false });
         await vi.advanceTimersByTimeAsync(5_000);
         hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
-        await send(model, true);
+        await send(model, { busy: true });
         expect(hub.agentInput).toHaveBeenCalledOnce();
         expect(shown()).toBe(LIMIT);
         expect(refusedSendOf(BLOCK_ID)?.text).toBe("see this");
+    });
+
+    const STARTUP = "# Session Context\n\nWho you are.";
+    const sent = () => hub.agentInput.mock.calls.map(([, m]) => [m.message, !!m.system]);
+
+    // AgentMux's own document is neither shown nor put in the box, so the pane's row must not be what it waits on.
+    it("sends a refused start-up document ahead of the next message", async () => {
+        const model = pane();
+        hub.agentInput.mockRejectedValueOnce(new Error(KINDS[0][1])).mockResolvedValue(undefined);
+        await send(model, { text: STARTUP, system: true });
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+        await send(model);
+        expect(sent()).toEqual([[STARTUP, true], [STARTUP, true], ["see this", false]]);
+    });
+
+    it("keeps a refused start-up document behind srv's row, whose Retry sends it", async () => {
+        const model = pane();
+        hub.agentInput.mockImplementation(async () => {
+            raiseFailure(model, { source: "live", failure: SIGN_IN, at: Date.now() });
+            throw new Error("refused at the gate");
+        });
+        await send(model, { text: STARTUP, system: true });
+        expect(refusedSendOf(BLOCK_ID)?.text).toBe(STARTUP);
+    });
+
+    // The message of a refused Retry is still in the conversation, so there is nothing to type again.
+    it("offers Retry again for a refused Retry", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
+        await send(pane(), { resend: true });
+        const failure = shown();
+        expect(failure && isRefusedMessage(failure) && failure.refused.retry).toBe(true);
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
     });
 
     it("loses the row with the next message that gets through", async () => {
