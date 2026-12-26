@@ -247,7 +247,9 @@ fn a_session_opened_elsewhere_is_seen_in_what_windows_really_sends() {
         let recorded = recorded(short);
         assert!(client_was_detached(&recorded, TAKEN), "{columns} columns");
         assert!(!client_was_detached(&recorded, "amx-other"), "{columns} columns: another session's line is not this one's");
-        let ended = recorded.replace("[detached (from session ", "[exited] (");
+        // Up to where the narrowest pane wraps it.
+        let ended = recorded.replace("[detached (from sess", "[exited] (");
+        assert_ne!(ended, recorded, "{columns} columns");
         assert!(!client_was_detached(&ended, TAKEN), "{columns} columns: the session's own end");
     }
 }
