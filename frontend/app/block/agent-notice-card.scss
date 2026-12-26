@@ -42,6 +42,13 @@
     }
 }
 
+.agent-notice-error {
+    flex-shrink: 0;
+    // Scrolled into view in a short card, it stops above the pinned row and not under it.
+    scroll-margin-bottom: calc(var(--ui-height) + var(--space-4));
+    overflow-wrap: anywhere;
+}
+
 .agent-notice-quote {
     color: var(--secondary-text-color);
     // A long brief is cut at four lines (srv has already clipped it); a scroll area of its own in a
@@ -284,10 +291,6 @@
     .agent-notice-now {
         flex-shrink: 0;
         order: 2;
-    }
-
-    .agent-notice-now {
-        order: 3;
     }
 }
 

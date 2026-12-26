@@ -93,12 +93,13 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>
                 <Quote text={n.quote} />
-                <Show when={error()}>
-                    <div class="settings-config-error" role="alert">
-                        {error()}
-                    </div>
-                </Show>
             </div>
+            {/* Not in the text, which scrolls: the reason an answer failed has to be seen, in a short card too. */}
+            <Show when={error()}>
+                <div class="agent-notice-error settings-config-error" role="alert" ref={(el) => requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest" }))}>
+                    {error()}
+                </div>
+            </Show>
             <div class="agent-notice-actions">
                 <div class="agent-notice-pinned">
                     <div class="agent-notice-stop">

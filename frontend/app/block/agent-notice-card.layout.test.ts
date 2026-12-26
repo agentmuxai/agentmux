@@ -82,12 +82,15 @@ const CASES = [
     { id: "middling-low", width: 420, height: 400, always: "web-frontend", allButtons: true },
     { id: "middling-widest", width: 580, height: 400, always: "web-frontend", allButtons: true },
     { id: "middling-long-name", width: 420, height: 741, longName: true, always: "web-frontend-for-the-preview-docs-site", allButtons: true },
+    // An answer that srv refused: why is on screen too, however little of the text is.
+    { id: "middling-error", width: 420, height: 440, always: "web-frontend", error: true },
+    { id: "narrow-error", width: 237, height: 741, error: true },
     { id: "middling-question", width: 420, height: 741, question: true, allButtons: true },
 ];
 
 const button = (label: string, cls = "") => `<button type="button" class="ui-button ${cls}"><span>${label}</span></button>`;
 
-function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60, zoom = 1, always = "opener"): string {
+function pane(font: string, id: string, width: number, height: number, question = false, longName = question, below = 60, zoom = 1, always = "opener", error = false): string {
     // A question open beside it shares the stack; its own layout is AgentQuestionPanel.layout.test.ts's.
     const asking = question ? `<div class="agent-question-panel" style="flex:0 0 121px;overflow:hidden"></div>` : "";
     return `<div class="case" style="width:${width}px;height:${height}px"><div id="${font}-${id}" class="view ${font}" style="width:${width}px;height:${height}px;display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:agent-pane">
@@ -99,7 +102,7 @@ function pane(font: string, id: string, width: number, height: number, question 
 <p class="agent-notice-deadline"><b>Starts in 0:22</b> unless you stop it.</p>
 <div class="agent-notice-bar"><div class="agent-notice-bar-fill" style="width:70%"></div></div>
 <div class="agent-notice-body"><p>Camper starts in a new tab with the folder and account it had last time, and reads the task below first.</p><p>It runs as its own agent, with its own tools and its own sign-in, until you stop it or it finishes. You can watch it in the new tab.</p><p class="agent-notice-quote">"Finish the toolchain pane's pack list and send me the head when it is pushed."</p></div>
-<div class="agent-notice-actions"><div class="agent-notice-pinned"><div class="agent-notice-stop">${button('Stop it <span class="agent-notice-stop-time" aria-hidden="true">0:22</span>')}</div>${button("Start now", "agent-notice-now")}</div>${button(`Always allow ${always} to start agents`, "agent-notice-always")}</div>
+${error ? `<div class="agent-notice-error settings-config-error" role="alert">The request was answered in another window.</div>` : ""}<div class="agent-notice-actions"><div class="agent-notice-pinned"><div class="agent-notice-stop">${button('Stop it <span class="agent-notice-stop-time" aria-hidden="true">0:22</span>')}</div>${button("Start now", "agent-notice-now")}</div>${button(`Always allow ${always} to start agents`, "agent-notice-always")}</div>
 </section></div></div>
 <div style="flex:none;height:${question ? 78 : 0}px"></div><div class="composer" style="flex:none;height:${below}px"></div></div></div>`;
 }
@@ -161,6 +164,9 @@ for (const view of document.querySelectorAll('.view')) {
     covered: Math.max(...buttons.flatMap((b) => [over(b, title), over(b, deadline)])),
     titleCovered: over(buttons[0], title),
     countdownCovered: over(buttons[0], deadline),
+    error: q('[role=alert]') ? Math.min(shown(q('[role=alert]')), over(buttons[0], q('[role=alert]')) > 0 ? 0 : 1) : null,
+    // The buttons as they are drawn, row by row: the order Tab should go in where the card is one column of them.
+    drawn: [...buttons].sort((a, b) => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.top - y.top) > 4 ? x.top - y.top : x.left - y.left; }).map((b) => buttons.indexOf(b)).join(''),
     pastRight: Math.max(...buttons.map((b) => b.getBoundingClientRect().right)) - card.getBoundingClientRect().right,
     composerBelowPane: q('.composer').getBoundingClientRect().bottom - view.getBoundingClientRect().bottom,
   };
@@ -185,6 +191,8 @@ interface Measured {
     nameAboveStop: number;
     firstLineAboveStop: number;
     underRow: number;
+    error: number | null;
+    drawn: string;
     pastRight: number;
     composerBelowPane: number;
 }
@@ -193,7 +201,7 @@ let measured: Record<string, Measured> = {};
 
 if (BROWSER) beforeAll(async () => {
     const html = FONTS.map(
-        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, c.question, c.longName, c.below, c.zoom, c.always)).join("") + pane(f.key, "with-question", 237, 361, true)
+        (f) => CASES.map((c) => pane(f.key, c.id, c.width, c.height, c.question, c.longName, c.below, c.zoom, c.always, c.error)).join("") + pane(f.key, "with-question", 237, 361, true)
     ).join("");
     // Measured once the fonts are in, and each says whether it is: a fallback would measure the machine's font.
     const load = JSON.stringify(FONTS.flatMap((f) => [`15px "${f.family}"`, `bold 15px "${f.family}"`]));
@@ -245,6 +253,19 @@ describe.skipIf(!BROWSER).each(FONTS)("the notice card with a countdown, in $fam
             expect(Math.min(...m.buttons), seen).toBeGreaterThan(0.99);
             expect(m.stopOverButtons, seen).toBeLessThanOrEqual(0);
             expect(m.body, seen).toBeGreaterThan(0.3);
+        });
+    }
+
+    for (const c of CASES.filter((c) => c.error)) {
+        it(`${c.id}: why an answer was refused is on screen before any scrolling`, () => {
+            const m = of(c.id);
+            expect(m.error, JSON.stringify(m)).toBeGreaterThan(0.99);
+        });
+    }
+
+    for (const id of ["narrow-tall", "middling"]) {
+        it(`${id}: the buttons are drawn in the order Tab goes through them`, () => {
+            expect(of(id).drawn).toBe("012");
         });
     }
 
