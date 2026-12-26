@@ -95,3 +95,20 @@ A warm agent that is between turns still pays a turn for each status that asked 
 **What is kept.** The held row (`hold_reason` `digest`): sender, proof, words, send time, and for a message that came in an envelope its kind. It survives a stop, a restart and an upgrade; an older build delivers it at once. The sender's expiry drops it, never AgentMux's own 24 h limit. A row delivered just before a stop is recorded by message id and not delivered again. Switching the setting off delivers what waits; a closed agent gets it as other held messages.
 
 **The sender.** `held: true, held_reason: "digest"`, with the latest time it goes. The tool text says to mark a failure, a stop or a changed head urgent: AgentMux does not read those from the words.
+
+## 11. A message never starts what it should not
+
+One rule, asked of an agent's message sent live (with files or without), relayed, sent ahead or replayed, whatever its age, after a restart too:
+
+- **An agent somebody stopped** is started by `Agents start`, the person's own message, or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
+- **Any other agent with no process** (a persistent, ACP or MSP harness that crashed or was never started) is not started by a message that asks nothing (`reply: none`, not urgent). Work and urgent messages start it, and what was waiting then follows. Held work goes with what was sent before it, oldest first; a message delivered live arrives ahead of older waiting ones, which go on the next replay pass (its sender's own digest goes ahead of it, §10). Only what is ready to go counts: a waiting status is not sent ahead of work that is still held back.
+- **A job's run** (a scheduled prompt is one) that messages an agent somebody stopped, and that runs nowhere else, is a missed run, `target_stopped`: nothing is kept, so the runs do not pile up and arrive together. A job's message is not a note: an agent nobody stopped, with its pane open and no process, is started by it whether or not it asks for a reply.
+- **Waiting rows** are not let go by their 24-hour mark or a due digest. An agent that was just started and waits for its first message gets them.
+
+The agent stays registered for delivery meanwhile: the registration is its address, and a never-run agent is registered so that work can start it.
+
+**Files** ask the rule before a byte is read: a verified peer's message is held with its files, any other is refused.
+
+**By harness.** A persistent, ACP or MSP agent with no process is started by a delivery, so both rules apply. A harness that runs a process per turn starts one for every message and has none between turns in the ordinary way: only the stopped rule applies. A Codex App Server or a terminal is never started by a delivery.
+
+**Not asked yet:** the widget's send, the chat bridges, the message bus, service notices and an outside assistant's message to its leader.

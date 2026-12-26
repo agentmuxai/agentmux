@@ -236,6 +236,39 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 /// reason, not a delivered one counted at start and not a held copy per slot.
 #[tokio::test]
 async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
+    assert_missed_and_not_held(fire_a_prompt_at(None).await);
+}
+
+/// The same while the stopped agent's pane is still registered for delivery.
+#[tokio::test]
+async fn a_scheduled_prompt_to_a_stopped_agent_with_its_pane_open_is_missed_and_not_held() {
+    assert_missed_and_not_held(fire_a_prompt_at(Some(true)).await);
+}
+
+/// An agent that only has no process is started by a scheduled prompt: it is delivered.
+#[tokio::test]
+async fn a_scheduled_prompt_to_an_agent_never_started_is_delivered() {
+    let fired = fire_a_prompt_at(Some(false)).await;
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{:?}", fired.outcome);
+    assert!(fired.held.is_empty());
+}
+
+struct FiredPrompt {
+    outcome: Option<crate::backend::cron::FireOutcome>,
+    job: crate::backend::storage::cron::CronJob,
+    held: Vec<crate::backend::storage::jekt_held::HeldJekt>,
+}
+
+fn assert_missed_and_not_held(fired: FiredPrompt) {
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Missed { .. })), "{:?}", fired.outcome);
+    let job = fired.job;
+    assert_eq!((job.fire_count, job.missed_count, job.last_miss_reason.as_str()), (0, 1, "target_stopped"));
+    assert!(fired.held.is_empty(), "a scheduled prompt is never held");
+}
+
+/// Fires one scheduled prompt at `stopped-target`. `registered` puts it on a pane registered for delivery with no process,
+/// stopped on purpose or never started; `None` leaves it with no pane.
+async fn fire_a_prompt_at(registered: Option<bool>) -> FiredPrompt {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
     // The scheduler persists fires/misses to db_jobs; test_state's scheduler has no store.
@@ -246,7 +279,17 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
         "test-secret-key".to_string(),
         state.broker.clone(),
     );
-    for (uid, slug) in [("uid-stopped-owner", "stopped-owner"), ("uid-stopped-target", "stopped-target")] {
+    // A registered agent's definition comes with its pane, under the one id.
+    let target_uid = if registered.is_some() { "stopped-target" } else { "uid-stopped-target" };
+    let mut agents = vec![("uid-stopped-owner", "stopped-owner")];
+    match registered {
+        Some(stopped) => {
+            crate::server::jekt_start::waits_tests::registered_without_process(&state, "stopped-target", stopped).await;
+            state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
+        }
+        None => agents.push((target_uid, "stopped-target")),
+    }
+    for (uid, slug) in agents {
         let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
         def.slug = slug.to_string();
         state.mstore.agent_def_insert(&mut def).unwrap();
@@ -262,27 +305,19 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
         &state,
         &owner,
         json!({
-            "name": "stopped prompt", "target": "stopped-target", "target_uid": "uid-stopped-target",
+            "name": "stopped prompt", "target": "stopped-target", "target_uid": target_uid,
             "created_by": "stopped-owner",
         }),
     )
     .await;
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     state.cron_scheduler.cancel_job(&id);
-    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
-    assert!(
-        matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Missed { .. })),
-        "{fired:?}"
-    );
-    let stored = state.mstore.cron_get(&id).unwrap().unwrap();
-    assert_eq!(
-        (stored.fire_count, stored.missed_count, stored.last_miss_reason.as_str()),
-        (0, 1, "target_stopped")
-    );
-    assert!(
-        state.mstore.jekt_held_for_target("uid-stopped-target", 10).unwrap().is_empty(),
-        "a scheduled prompt is never held"
-    );
+    let outcome = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await.outcome;
+    FiredPrompt {
+        outcome,
+        job: state.mstore.cron_get(&id).unwrap().unwrap(),
+        held: state.mstore.jekt_held_for_target(target_uid, 10).unwrap(),
+    }
 }
 
 /// The prompt a scheduled one-step Message sends carries its run id (the

@@ -1,0 +1,231 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tests of the one rule of `jekt_start::waits_for_a_start`: which messages start an agent with no process, on every path.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
+use crate::backend::reactive::held_request::request_from_held;
+use crate::backend::reactive::types::InjectionRequest;
+use crate::sagas::park_agents_tests::{dispatch_apply, seed_agent_block, seed_workspace};
+use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
+use crate::server::tests::test_state;
+use crate::server::ReactiveAuthVia::FullAuthKey;
+
+/// `agent`, registered for delivery, on a persistent harness with no process: how an open pane is left by a stop or a crash.
+pub(crate) async fn registered_without_process(state: &AppState, agent: &str, stopped: bool) -> (String, String) {
+    let (_ws, tabs) = seed_workspace(state, 1).await;
+    let block = seed_agent_block(state, &tabs[0], agent).await;
+    let controller = PersistentSubprocessController::new("tab".into(), block.clone(), None, None, None, None);
+    blockcontroller::register_controller(&block, Arc::new(controller));
+    state.reactive_handler.register_agent_full(agent, &block, None, 0, Some(agent), Some(agent), "registration.start").unwrap();
+    if stopped {
+        set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    }
+    (tabs[0].clone(), block)
+}
+
+fn message(to: &str, id: &str, reply: Option<&str>, priority: Option<&str>) -> InjectionRequest {
+    InjectionRequest {
+        target_agent: to.to_string(),
+        source_agent: Some("sender".to_string()),
+        request_id: Some(id.to_string()),
+        message: format!("text {id}"),
+        reply: reply.map(str::to_string),
+        priority: priority.map(str::to_string),
+        delivery_tier: Some("host".to_string()),
+        ..Default::default()
+    }
+}
+
+async fn send(state: &AppState, req: InjectionRequest) -> serde_json::Value {
+    crate::server::reactive::deliver(state, FullAuthKey, "", req).await
+}
+
+/// Keeps `req` as a held row for `uid`, sent `age_ms` ago.
+fn keep(state: &AppState, uid: &str, req: &InjectionRequest, age_ms: i64, reason: &str) {
+    let now = agentmux_common::time::now_ms();
+    let id = req.request_id.clone().unwrap();
+    let mut row = crate::server::jekt_hold::held_row(req, id, now - age_ms);
+    row.target_uid = uid.to_string();
+    row.hold_reason = reason.to_string();
+    state.mstore.jekt_held_insert(&row).unwrap();
+}
+
+/// The ids one replay pass tried to deliver.
+async fn replayed(state: &AppState) -> Vec<String> {
+    crate::server::jekt_held::replay_pass(state).await.into_iter().map(|(id, _)| id).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_message_but_a_leads_urgent_one_is_delivered_to_an_agent_the_person_stopped() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-stopped", true).await;
+    for (id, reply, priority) in [("w-status", Some("none"), None), ("w-work", None, None), ("w-urgent", None, Some("urgent"))] {
+        let answer = send(&state, message("ag-w-stopped", id, reply, priority)).await;
+        assert_eq!(answer["held"], true, "{id}: {answer}");
+        assert_eq!(answer["held_reason"], "not_running", "{id}: {answer}");
+        assert!(answer["error"].as_str().unwrap().contains("stopped on purpose"), "{id}: {answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_does_not_start_an_agent_with_no_process_and_work_still_does() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-down", false).await;
+    let status = send(&state, message("ag-w-down", "d-status", Some("none"), None)).await;
+    assert_eq!((&status["held"], &status["held_reason"]), (&serde_json::json!(true), &serde_json::json!("not_running")), "{status}");
+    let work = send(&state, message("ag-w-down", "d-work", None, None)).await;
+    assert!(work.get("held").is_none(), "work is delivered as before: {work}");
+}
+
+/// An ACP or MSP agent whose process is gone is started by a delivery as well, so the same rule covers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_does_not_start_a_session_agent_with_no_process() {
+    use crate::backend::blockcontroller::{acp::AcpController, msp::MspController, Controller};
+    for agent in ["ag-w-acp", "ag-w-msp"] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let block = seed_agent_block(&state, &tabs[0], agent).await;
+        let controller: Arc<dyn Controller> = match agent {
+            "ag-w-acp" => Arc::new(AcpController::new("tab".into(), block.clone(), None, None, None, None)),
+            _ => Arc::new(MspController::new(block.clone(), None, None, None, None)),
+        };
+        blockcontroller::register_controller(&block, controller);
+        state.reactive_handler.register_agent_full(agent, &block, None, 0, Some(agent), Some(agent), "registration.start").unwrap();
+        let work = message(agent, "sa-work", None, None);
+        assert!(!waits_for_a_start(&state.mstore, &work, &block, agent), "{agent}: work starts it");
+        let status = send(&state, message(agent, &format!("{agent}-status"), Some("none"), None)).await;
+        assert_eq!(status["held_reason"], "not_running", "{agent}: {status}");
+    }
+}
+
+/// What was held for a stopped agent is not replayed into it because it is still registered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_replay_leaves_a_stopped_agents_messages_waiting() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-replay", true).await;
+    keep(&state, "ag-w-replay", &message("ag-w-replay", "r-work", None, None), 1_000, "");
+    assert!(replayed(&state).await.is_empty());
+    assert_eq!(state.mstore.jekt_held_for_target("ag-w-replay", 10).unwrap().len(), 1, "kept, not dropped");
+}
+
+/// A message held for an idle session is let go at 24 hours; that is not a reason to start a stopped agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_24_hours_a_waiting_status_still_does_not_start_a_stopped_agent() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-day", true).await;
+    let age = agentmux_common::jekt_windows::HELD_TTL_MS + 1_000;
+    keep(&state, "ag-w-day", &message("ag-w-day", "h-idle", Some("none"), None), age, crate::backend::cold_hold::REASON_IDLE);
+    assert!(replayed(&state).await.is_empty());
+}
+
+/// After AgentMux restarts, an agent is registered and was never started: a due digest does not start it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_due_digest_does_not_start_a_never_started_agent() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-digest", false).await;
+    let age = 11 * 60_000;
+    keep(&state, "ag-w-digest", &message("ag-w-digest", "g-status", Some("none"), None), age, crate::backend::message_digest::REASON_DIGEST);
+    assert!(replayed(&state).await.is_empty());
+}
+
+/// Work starts the agent, and what waited before it goes along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_statuses_go_with_work_that_starts_the_agent() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-along", false).await;
+    keep(&state, "ag-w-along", &message("ag-w-along", "a-status", Some("none"), None), 2_000, "");
+    keep(&state, "ag-w-along", &message("ag-w-along", "a-work", None, None), 1_000, "");
+    assert_eq!(replayed(&state).await.first().map(String::as_str), Some("a-status"));
+}
+
+/// The held row keeps that no reply was wanted, so the answer is the same after srv restarted.
+#[test]
+fn a_held_status_is_still_a_status_after_a_restart() {
+    let now = agentmux_common::time::now_ms();
+    let status = message("ag-w-row", "k-status", Some("none"), None);
+    let back = request_from_held(&crate::server::jekt_hold::held_row(&status, "k-status".into(), now));
+    assert_eq!(back.reply.as_deref(), Some("none"));
+    let work = message("ag-w-row", "k-work", None, None);
+    assert_eq!(request_from_held(&crate::server::jekt_hold::held_row(&work, "k-work".into(), now)).reply, None);
+}
+
+/// `Agents start` leaves an agent that waits for its first message: what was held for it goes, and starts that turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_held_goes_to_an_agent_that_was_just_started() {
+    let state = test_state();
+    let (tab_id, block) = registered_without_process(&state, "ag-w-started", true).await;
+    keep(&state, "ag-w-started", &message("ag-w-started", "s-status", Some("none"), None), 1_000, "");
+    state.reactive_handler.unregister_block(&block);
+    blockcontroller::delete_controller(&block);
+    dispatch_apply(&state, agentmux_common::ipc::Command::ParkBlock { tab_id, block_id: block }).await;
+    crate::server::app_api::agent_attach::start_agent(&state, "ag-w-started").await.unwrap();
+    assert_eq!(replayed(&state).await, ["s-status"]);
+}
+
+/// A message of a several-step job's run.
+fn from_a_job(to: &str, id: &str, reply: Option<&str>) -> InjectionRequest {
+    InjectionRequest {
+        source_agent: Some("drone".to_string()),
+        drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
+            drone_id: "several-steps".to_string(),
+            run_id: "dr-1".to_string(),
+            job_run_id: id.to_string(),
+            ..Default::default()
+        })),
+        ..message(to, id, reply, None)
+    }
+}
+
+/// A job's message asks for no reply unless its step says otherwise. It is no status for all that: it still starts an agent
+/// that nobody stopped and that has no process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_that_wants_no_reply_is_not_held_for_an_agent_with_no_process() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-job-down", false).await;
+    let answer = send(&state, from_a_job("ag-w-job-down", "j-down", Some("none"))).await;
+    assert!(answer.get("held").is_none(), "{answer}");
+}
+
+/// Only what may go now counts: work that is still held back is no reason for a status to start the agent ahead of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_does_not_go_ahead_of_work_that_is_still_held_back() {
+    let state = test_state();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "fleet:quota_mode": "tight" })).unwrap());
+    registered_without_process(&state, "ag-w-notyet", false).await;
+    keep(&state, "ag-w-notyet", &message("ag-w-notyet", "n-status", Some("none"), None), 2_000, "");
+    keep(&state, "ag-w-notyet", &message("ag-w-notyet", "n-work", None, None), 1_000, crate::backend::cold_hold::REASON_QUOTA);
+    assert!(replayed(&state).await.is_empty());
+    assert_eq!(state.mstore.jekt_held_for_target("ag-w-notyet", 10).unwrap().len(), 2, "both kept");
+}
+
+/// An agent stopped here that runs on another computer misses no run: the message goes to it there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_to_an_agent_that_runs_elsewhere_is_not_a_missed_run() {
+    let state = test_state();
+    let (_tab, block) = registered_without_process(&state, "ag-w-away", true).await;
+    state.reactive_handler.unregister_block(&block);
+    let req = from_a_job("ag-w-away", "j-away", None);
+    assert!(misses_a_stopped_agent(&state, &req), "stopped here and running nowhere");
+    crate::muxbus::wan_lease::note_not_holder("ag-w-away", &serde_json::json!({ "held_by": { "host": "elsewhere-test", "channel": "stable" } }));
+    assert!(!misses_a_stopped_agent(&state, &req));
+}
+
+/// A run of a job that messages a stopped agent leaves no copy behind, whether its pane is still registered or not: every fire would
+/// otherwise arrive together when it is started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
+    let state = test_state();
+    let (_tab, block) = registered_without_process(&state, "ag-w-job", true).await;
+    let registered = send(&state, from_a_job("ag-w-job", "j-registered", None)).await;
+    state.reactive_handler.unregister_block(&block);
+    let unregistered = send(&state, from_a_job("ag-w-job", "j-unregistered", None)).await;
+    for answer in [registered, unregistered] {
+        assert!(answer.get("held").is_none(), "{answer}");
+        assert!(answer["error"].as_str().unwrap().starts_with("agent not found"), "{answer}");
+    }
+    assert!(state.mstore.jekt_held_for_target("ag-w-job", 10).unwrap().is_empty());
+}
