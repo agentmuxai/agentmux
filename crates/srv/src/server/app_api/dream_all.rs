@@ -190,16 +190,27 @@ enum Proposer {
     Paid,
 }
 
-/// How one agent's pass would be run: who proposes, and whether any call of it is paid.
+/// How one agent's pass would be run: who proposes, and where money comes in.
 struct How {
     proposer: Proposer,
-    paid: bool,
+    /// A paid model is among those that may propose: the listed order, or one that fails, can put it first.
+    paid_proposer: bool,
+    /// Nothing without a price proposes it, or a paid model checks it: what the limits are likely to stop.
+    needs_money: bool,
+}
+
+impl How {
+    /// Whether any call of the pass can be paid, which is what the person is told a cost for.
+    fn may_cost(&self) -> bool {
+        self.paid_proposer || self.needs_money
+    }
 }
 
 fn how(group: Option<&Group>, settings: &Settings) -> How {
     let Some(g) = group else {
         let proposer = if settings.via == Via::Bedrock { Proposer::Paid } else { Proposer::Plan };
-        return How { proposer, paid: proposer == Proposer::Paid || settings.mode.is_some() };
+        let paid_proposer = proposer == Proposer::Paid;
+        return How { proposer, paid_proposer, needs_money: paid_proposer || settings.mode.is_some() };
     };
     let has = |kind: Kind| g.proposers.iter().any(|r| r.kind == kind);
     let proposer = if has(Kind::Harness) {
@@ -210,7 +221,8 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
         Proposer::Paid
     };
     let paid_check = g.checkers.iter().any(|r| r.kind == Kind::Route);
-    How { proposer, paid: paid_check || matches!(proposer, Proposer::Paid | Proposer::Assistant { then_paid: true }) }
+    let needs_money = paid_check || matches!(proposer, Proposer::Paid | Proposer::Assistant { then_paid: true });
+    How { proposer, paid_proposer: has(Kind::Route), needs_money }
 }
 
 /// What the passes of the past week that had a price cost, on average; `None` with none to go by.
@@ -263,7 +275,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
 
     // What the paid calls can cost: under the pass cap, the day's cap for all agents and, when every paid runner has one,
     // the runners' own night caps.
-    let paid = hows.iter().filter(|h| h.paid).count();
+    let paid = hows.iter().filter(|h| h.may_cost()).count();
     let spend = Spend::read(state, now_ms, std::iter::empty()).map_err(|e| format!("dream.all: store: {e}"))?;
     let usd = |micro: u64| micro as f64 / 1_000_000.0;
     let mut room = usd(dream_budget::FLEET_DAY_MICRO_USD.saturating_sub(spend.fleet));
@@ -295,7 +307,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
     let mut likely = queue.len() - without_assistant;
     if paid > 0 {
         if let Some(cost) = usual_cost_usd(state, now_ms) {
-            let free = hows.iter().filter(|h| !h.paid).count();
+            let free = hows.iter().filter(|h| !h.needs_money).count();
             let paid_fit = (room / cost).floor() as usize;
             likely = likely.min(free + paid_fit);
         }
@@ -304,7 +316,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
         assistant_takes: !live.is_empty(),
         assistant_left: left.map(|l| l as u32),
         assistant_max: cap.map(|max| (max * live.len() as u64) as u32),
-        paid_proposals: hows.iter().any(|h| matches!(h.proposer, Proposer::Paid | Proposer::Assistant { then_paid: true })),
+        paid_proposals: hows.iter().any(|h| h.paid_proposer),
         max_cost_usd,
         likely: (likely < queue.len()).then_some(likely as u32),
     })

@@ -39,7 +39,7 @@ function leftOutPhrase(item: DreamLeftOut): string {
     }
 }
 
-/** A sum of money as the panel shows it, rounded up so it is never less than the most. */
+/** A sum of money as the panel shows it, rounded up to the cent. */
 export const dollars = (usd: number): string => `$${(Math.ceil(usd * 100 - 1e-6) / 100).toFixed(2)}`;
 
 /** The plan and the running batch, read at mount and again while passes are still open. */

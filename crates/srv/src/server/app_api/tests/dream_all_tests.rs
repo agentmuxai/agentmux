@@ -74,6 +74,21 @@ async fn all_agents_queues_only_agents_with_something_new_and_says_why_the_rest_
     assert_eq!((batch.total, batch.open, batch.queued, batch.stopped), (2, 2, 2, 0));
 }
 
+/// A paid model listed after a harness can still be called, so a cost is said; a group of harnesses alone has none.
+#[tokio::test]
+async fn a_group_with_a_harness_and_a_paid_proposer_says_what_it_can_cost() {
+    let (_dirs, state) = seeded(&["a1"]);
+    let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().default_model;
+    let harness = serde_json::json!({ "id": "own", "kind": "harness", "harness": "claude", "model": "claude-sonnet-5-5" });
+    let route = serde_json::json!({ "id": "paid", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" } });
+    for (proposers, costs) in [(vec![harness.clone()], false), (vec![harness, route], true)] {
+        let groups = serde_json::json!([{ "id": "all", "selector": { "include": [{ "all": true }] }, "proposers": proposers }]);
+        state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:groups": groups })).unwrap());
+        let plan = plan(&state, NOW).unwrap();
+        assert_eq!((plan.will_dream, plan.max_cost_usd.is_some(), plan.paid_proposals), (1, costs, costs), "{plan:?}");
+    }
+}
+
 #[tokio::test]
 async fn stop_holds_the_passes_that_have_not_started() {
     let (_dirs, state) = seeded(&["a1", "a2"]);
