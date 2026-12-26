@@ -99,7 +99,7 @@ pub(crate) fn run_here(spec: &DialogSpec) -> Outcome {
 }
 
 /// The X11 window a dialog belongs to, as `rfd` takes it: the desktop portal gets its number. (`rfd` hands `zenity`
-/// none; the helper's `WINDOWID` does, see `file_dialog_helper`.)
+/// none; the helper sets it on zenity's window, see `file_dialog_owner`.)
 #[cfg(target_os = "linux")]
 mod owner {
     use raw_window_handle::{
