@@ -6,8 +6,11 @@
 //! shared folder. So the linked account is looked up at the start itself, whatever asked for the start.
 
 use super::*;
+use crate::backend::obj::{block_meta_agent_id, meta_get_string, MetaMapType};
+use crate::backend::storage::store::AgentInstance;
 
-/// Puts the account linked for `harness` into `env_vars`, as the spawn gate does for every other harness.
+/// Puts the account linked for the pane's harness into `env_vars`, as the spawn gate does for every other harness.
+/// `block_meta` is the pane being started: it names the harness and the agent.
 ///
 /// An agent with no account linked for it is left as it is. One that has an account linked gets that account's
 /// folder or is refused: a link that can't be read, or an account that doesn't resolve, never falls back to
@@ -18,15 +21,25 @@ pub fn inject_linked_account(
     identity_store: &Arc<Store>,
     broker: Option<&Arc<Broker>>,
     block_id: &str,
-    harness: &str,
+    block_meta: &MetaMapType,
     env_vars: &mut HashMap<String, String>,
 ) -> Result<(), SpawnGateError> {
     let unreadable = |e: StoreError| SpawnGateError::InjectionUnavailable { detail: e.to_string() };
-    let Some(instance) = mstore.instance_get_active_for_block(block_id).map_err(unreadable)? else {
-        return steps::check_row_less_block(mstore, block_id);
+    let instance = match mstore.instance_get_active_for_block(block_id).map_err(unreadable)? {
+        Some(instance) => instance,
+        // No record to read (none written yet, or none here): what is linked to the agent the pane names still applies.
+        None => {
+            let Some(agent) = block_meta_agent_id(block_meta).map(str::trim).filter(|a| !a.is_empty()) else { return Ok(()) };
+            AgentInstance { id: agent.to_string(), definition_id: agent.to_string(), block_id: block_id.to_string(), ..Default::default() }
+        }
     };
+    // A deleted agent's pane starts nothing (#3577).
+    steps::recheck_agent_not_deleted(mstore, &instance)?;
+    // The lookups below read a definition or a link that fails as "none", so both are asked here first.
+    mstore.agent_def_get(&instance.definition_id).map_err(unreadable)?;
     let (def_provider, parent_template_id) = steps::definition_provider(mstore, id_store, &instance);
-    let harness = canonical(if harness.is_empty() { def_provider.as_deref().unwrap_or_default() } else { harness });
+    let named = meta_get_string(block_meta, "agentProvider", "");
+    let harness = canonical(if named.is_empty() { def_provider.as_deref().unwrap_or_default() } else { named.as_str() });
     // A harness that takes no account, a model route, and Omarchy's own copy of a harness have nothing to add.
     if !matches!(provider_class(&harness), Some(ProviderClass::OAuth { .. }))
         || steps::on_model_route(mstore, id_store, &instance)?
@@ -34,7 +47,6 @@ pub fn inject_linked_account(
     {
         return Ok(());
     }
-    // Asked here first: the binding resolver below reads a store that fails as "nothing linked".
     for agent in [instance.definition_id.as_str(), parent_template_id.as_str()].into_iter().filter(|a| !a.is_empty()) {
         identity_store.agent_identity_list_for_agent(agent).map_err(unreadable)?;
     }
@@ -67,7 +79,7 @@ fn canonical(provider: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::obj::{Block, MetaMapType};
+    use crate::backend::obj::Block;
     use crate::backend::storage::agents::{test_agent_def, test_agent_instance};
 
     const SHARED: &str = "/shared/providers/agy";
@@ -76,18 +88,24 @@ mod tests {
         Arc::new(Store::open_in_memory().unwrap())
     }
 
+    fn pane() -> MetaMapType {
+        [("view", "agent"), ("agentId", "def-linked"), ("agentProvider", "agy")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), serde_json::json!(v)))
+            .collect()
+    }
+
     /// An `agy` agent on a pane, linked to an account for `linked_for` (or to none). `account_here`: whether this
-    /// channel's store has the account's row.
-    fn agent(linked_for: Option<&str>, account_here: bool) -> (Arc<Store>, Arc<Store>, String) {
+    /// channel's store has the account's row. `recorded`: whether the agent has its definition and launch records.
+    fn agent(linked_for: Option<&str>, account_here: bool, recorded: bool) -> (Arc<Store>, Arc<Store>, String) {
         let (mstore, identity_store) = (store(), store());
-        let mut def = test_agent_def("def-linked", "Linked", "agy", "host", 1, "");
-        mstore.agent_def_insert(&mut def).unwrap();
-        let mut meta = MetaMapType::new();
-        meta.insert("view".to_string(), serde_json::json!("agent"));
-        meta.insert("agentId".to_string(), serde_json::json!("def-linked"));
-        let mut block = Block { oid: "block-linked".to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+        let mut block = Block { oid: "block-linked".to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta: pane(), subblockids: None };
         mstore.insert(&mut block).unwrap();
-        mstore.instance_create(&test_agent_instance("inst-linked", "def-linked", "block-linked", 0)).unwrap();
+        if recorded {
+            let mut def = test_agent_def("def-linked", "Linked", "agy", "host", 1, "");
+            mstore.agent_def_insert(&mut def).unwrap();
+            mstore.instance_create(&test_agent_instance("inst-linked", "def-linked", "block-linked", 0)).unwrap();
+        }
         let dir = std::env::temp_dir().join(format!("agentmux-linked-{}", std::process::id())).to_string_lossy().into_owned();
         if let Some(provider) = linked_for {
             let account = IdentityAccount {
@@ -113,30 +131,34 @@ mod tests {
 
     fn start_env(mstore: &Arc<Store>, identity_store: &Arc<Store>) -> (Result<(), SpawnGateError>, HashMap<String, String>) {
         let mut env = HashMap::from([("AGENTMUX_AGY_HOME".to_string(), SHARED.to_string())]);
-        let result = inject_linked_account(mstore, mstore, identity_store, None, "block-linked", "agy", &mut env);
+        let result = inject_linked_account(mstore, mstore, identity_store, None, "block-linked", &pane(), &mut env);
         (result, env)
     }
 
     #[test]
     fn a_linked_account_takes_the_place_of_the_folder_the_pane_was_opened_with() {
-        let (mstore, identity_store, dir) = agent(Some("agy"), true);
-        let (result, env) = start_env(&mstore, &identity_store);
-        assert_eq!(result, Ok(()));
-        assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir));
-        assert_eq!(env.get(crate::backend::agy_signin::FILE_STORAGE_VAR).map(String::as_str), Some("1"));
+        for recorded in [true, false] {
+            let (mstore, identity_store, dir) = agent(Some("agy"), true, recorded);
+            let (result, env) = start_env(&mstore, &identity_store);
+            assert_eq!(result, Ok(()), "recorded={recorded}");
+            assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir), "recorded={recorded}");
+            assert_eq!(env.get(crate::backend::agy_signin::FILE_STORAGE_VAR).map(String::as_str), Some("1"), "recorded={recorded}");
+        }
     }
 
     #[test]
     fn a_linked_account_that_does_not_resolve_refuses_the_start() {
-        let (mstore, identity_store, _) = agent(Some("agy"), false);
-        let (result, _) = start_env(&mstore, &identity_store);
-        assert_eq!(result, Err(SpawnGateError::MissingCredentials { provider: "agy".to_string(), linked: true }));
+        for recorded in [true, false] {
+            let (mstore, identity_store, _) = agent(Some("agy"), false, recorded);
+            let (result, _) = start_env(&mstore, &identity_store);
+            assert_eq!(result, Err(SpawnGateError::MissingCredentials { provider: "agy".to_string(), linked: true }), "recorded={recorded}");
+        }
     }
 
     #[test]
     fn an_agent_with_no_account_for_its_harness_is_left_as_it_is() {
         for linked_for in [None, Some("grok")] {
-            let (mstore, identity_store, _) = agent(linked_for, true);
+            let (mstore, identity_store, _) = agent(linked_for, true, true);
             let (result, env) = start_env(&mstore, &identity_store);
             assert_eq!(result, Ok(()), "{linked_for:?}");
             assert_eq!(env, HashMap::from([("AGENTMUX_AGY_HOME".to_string(), SHARED.to_string())]), "{linked_for:?}");

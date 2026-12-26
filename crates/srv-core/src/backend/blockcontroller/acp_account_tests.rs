@@ -14,13 +14,12 @@ use crate::backend::storage::agents::{test_agent_def, test_agent_instance};
 use crate::backend::storage::store::{IdentityAccount, SecretRef, Store};
 
 /// A pane as `agent.open` writes it, for an agent linked to an account: `cmd:env` names the harness's shared
-/// folder. `account_here`: whether this channel has the account's row. Returns the account's folder too.
-fn opened(provider: &str, controller: &str, block_id: &str, account_here: bool) -> (Arc<Store>, Arc<Store>, Block, String) {
+/// folder. `account_here`: whether this channel has the account's row. `recorded`: whether the agent has its
+/// definition and launch records (without, only the pane names it). Returns the account's folder too.
+fn opened(provider: &str, controller: &str, block_id: &str, account_here: bool, recorded: bool) -> (Arc<Store>, Arc<Store>, Block, String) {
     let mstore = Arc::new(Store::open_in_memory().unwrap());
     let identity_store = Arc::new(Store::open_in_memory().unwrap());
     let var = crate::backend::providers::get_provider(provider).unwrap().auth_config_dir_env_var;
-    let mut def = test_agent_def(block_id, "Linked", provider, "host", 1, "");
-    mstore.agent_def_insert(&mut def).unwrap();
     let mut meta = MetaMapType::new();
     for (key, value) in [("view", "agent"), ("agentId", block_id), ("agentProvider", provider), ("controller", controller), ("cmd", "/nonexistent/harness")] {
         meta.insert(key.to_string(), serde_json::json!(value));
@@ -28,7 +27,11 @@ fn opened(provider: &str, controller: &str, block_id: &str, account_here: bool) 
     meta.insert("cmd:env".to_string(), serde_json::json!({ var: "/shared/providers/made-up" }));
     let mut block = Block { oid: block_id.to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
     mstore.insert(&mut block).unwrap();
-    mstore.instance_create(&test_agent_instance(&format!("inst-{block_id}"), block_id, block_id, 0)).unwrap();
+    if recorded {
+        let mut def = test_agent_def(block_id, "Linked", provider, "host", 1, "");
+        mstore.agent_def_insert(&mut def).unwrap();
+        mstore.instance_create(&test_agent_instance(&format!("inst-{block_id}"), block_id, block_id, 0)).unwrap();
+    }
     let dir = std::env::temp_dir().join(format!("agentmux-{block_id}-{}", std::process::id())).to_string_lossy().into_owned();
     let account = IdentityAccount {
         id: format!("acct-{block_id}"),
@@ -65,22 +68,24 @@ fn resync(block: &Block, mstore: &Arc<Store>, identity_store: &Arc<Store>, force
 
 #[test]
 fn a_start_runs_on_the_linked_folder_not_on_the_one_the_pane_was_opened_with() {
-    let (mstore, identity_store, block, dir) = opened("agy", "acp", "linked-folder", true);
-    let env = controller(&mstore, &identity_store, "linked-folder").start_env(&block.meta, "agy").unwrap();
-    assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir));
-    assert_eq!(env.get(crate::backend::agy_signin::FILE_STORAGE_VAR).map(String::as_str), Some("1"));
+    for (recorded, block_id) in [(true, "linked-folder"), (false, "linked-folder-unrecorded")] {
+        let (mstore, identity_store, block, dir) = opened("agy", "acp", block_id, true, recorded);
+        let env = controller(&mstore, &identity_store, block_id).start_env(&block.meta).unwrap();
+        assert_eq!(env.get("AGENTMUX_AGY_HOME"), Some(&dir), "recorded={recorded}");
+        assert_eq!(env.get(crate::backend::agy_signin::FILE_STORAGE_VAR).map(String::as_str), Some("1"), "recorded={recorded}");
+    }
 }
 
 #[test]
 fn no_way_of_starting_runs_an_agent_whose_linked_account_does_not_resolve() {
-    for (provider, session) in [("agy", "acp"), ("muse", "msp")] {
-        let block_id = format!("unresolved-{provider}");
-        let (mstore, identity_store, block, _) = opened(provider, session, &block_id, false);
+    for (provider, session, recorded) in [("agy", "acp", true), ("agy", "acp", false), ("muse", "msp", true), ("muse", "msp", false)] {
+        let block_id = format!("unresolved-{provider}-{recorded}");
+        let (mstore, identity_store, block, _) = opened(provider, session, &block_id, false, recorded);
         let refused = format!("no credentials for {provider}");
         // `agent.open`, a click and a reconnect (`force` false), then a restart (`force` true).
         for force in [false, true] {
             let why = resync(&block, &mstore, &identity_store, force).unwrap_err();
-            assert!(why.contains(&refused), "{provider} force={force}: {why}");
+            assert!(why.contains(&refused), "{block_id} force={force}: {why}");
             delete_controller(&block_id);
         }
         // A message that finds the agent not running.

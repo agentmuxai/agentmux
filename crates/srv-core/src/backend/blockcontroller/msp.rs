@@ -732,7 +732,7 @@ impl Controller for MspController {
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
         let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
         // A linked account that does not resolve stops the start here, before any folder is chosen for it.
-        super::acp::add_linked_account(&mut env_vars, &meta_get_string(&block_meta, "agentProvider", ""), &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        super::acp::add_linked_account(&mut env_vars, &block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
         // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
         // before a new login or a switch, and a process starts on the folder it is given.
         let launch_dir = self.auth_dir_now(&block_meta);
