@@ -33,10 +33,10 @@ fn waiting_for(num: i64, name: &str) -> Row {
     r
 }
 
-/// The computer "lab" at `address`, where nothing answers.
+/// A computer called "lab" at `address`, where nothing answers. Its key is its own: two with one key are one computer.
 fn lab(address: &str, install_id: &str) -> LanInstance {
     serde_json::from_value(json!({
-        "instance_id": format!("v0-{address}"), "hostname": "lab", "channel": "stable", "version": "0.60.97", "address": address, "port": 1, "auth_key": "k",
+        "instance_id": format!("v0-{address}"), "hostname": "lab", "channel": "stable", "version": "0.60.97", "address": address, "port": 1, "auth_key": format!("key-of-{address}"),
         "agents": ["Ann"], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
     }))
     .unwrap()
