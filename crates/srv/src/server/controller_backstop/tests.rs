@@ -20,7 +20,7 @@ async fn an_agent_pane_with_no_controller_is_registered_and_the_rest_are_left_al
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let wanted = seed_agent_block(&state, &tabs[0], "ag-wanted").await;
     let stopped = seed_agent_block(&state, &tabs[0], "ag-stopped").await;
-    set_desired(&state.mstore, &stopped, DESIRED_STOPPED);
+    set_desired(&state, &stopped, DESIRED_STOPPED);
     let signed_out = seed_agent_block(&state, &tabs[0], "ag-signed-out").await;
     set_meta(
         &state,

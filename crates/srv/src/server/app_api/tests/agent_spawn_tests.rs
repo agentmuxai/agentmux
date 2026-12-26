@@ -334,7 +334,7 @@ async fn a_leader_that_is_stopped_while_the_card_counts_starts_nothing() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    super::super::agent_attach::set_desired(&state.mstore, &block_id, super::super::agent_attach::DESIRED_STOPPED);
+    super::super::agent_attach::set_desired(&state, &block_id, super::super::agent_attach::DESIRED_STOPPED);
     let (status, body) = task.await.unwrap();
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().starts_with("NOT_AN_AGENT_PANE"), "{body}");

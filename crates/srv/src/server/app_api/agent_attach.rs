@@ -46,16 +46,20 @@ static DESIRED_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Record the agent's desired state on its block. Best effort: a failed write costs a restart's
 /// resume, not the start or stop itself. A `stopped` is logged with the caller that decided it: an
 /// agent that comes back from a restart stopped has to be traceable to the code that stopped it.
+/// The open windows are told: a Fleet row says "stopped" from this meta, and a stop often ends in no other
+/// change of the block.
 #[track_caller]
-pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
-    record_desired(mstore, block_id, desired, None);
+pub(crate) fn set_desired(state: &AppState, block_id: &str, desired: &str) {
+    record_desired(&state.mstore, block_id, desired, None);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Record a `stopped` that AgentMux decided by itself, with `why`, in one write. Nobody chose it, so a
 /// message may start the agent again ([`stopped_on_purpose`]).
 #[track_caller]
-pub(crate) fn set_stopped_by_agentmux(mstore: &Store, block_id: &str, why: &str) {
-    record_desired(mstore, block_id, DESIRED_STOPPED, Some(why));
+pub(crate) fn set_stopped_by_agentmux(state: &AppState, block_id: &str, why: &str) {
+    record_desired(&state.mstore, block_id, DESIRED_STOPPED, Some(why));
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Whether the block records a stop that somebody chose: `stopped`, and not decided by AgentMux itself.
@@ -63,8 +67,9 @@ pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
     desired_of(block).as_deref() == Some(DESIRED_STOPPED) && obj::meta_get_string(&block.meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
 }
 
+/// The write behind [`set_desired`] and [`set_stopped_by_agentmux`], which also tell the open windows.
 #[track_caller]
-fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
+pub(crate) fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());
@@ -278,7 +283,7 @@ pub(super) async fn reuse_existing_pane(
     match found.tab_id {
         Some(shown_in) if !tab_id.is_empty() && shown_in == tab_id => {
             ensure_controller(state, agent, provider, &block_id, tab_id, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            set_desired(state, &block_id, DESIRED_RUNNING);
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         // A layout import fills a placeholder; it does not move or start an agent that is somewhere else.
@@ -294,7 +299,7 @@ pub(super) async fn reuse_existing_pane(
         None => {
             if headless {
                 ensure_controller(state, agent, provider, &block_id, "", true)?;
-                set_desired(mstore, &block_id, DESIRED_RUNNING);
+                set_desired(state, &block_id, DESIRED_RUNNING);
                 return Ok(Some(result(&block_id, "", &agent.provider)));
             }
             dispatch_all(state, Command::AttachBlock { block_id: block_id.clone(), dst_tab_id: tab_id.to_string(), dst_index: u32::MAX })
@@ -309,13 +314,13 @@ pub(super) async fn reuse_existing_pane(
                 tracing::warn!("agent.open: placing the attached pane failed: {e}");
             }
             ensure_controller(state, agent, provider, &block_id, tab_id, true)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            set_desired(state, &block_id, DESIRED_RUNNING);
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         Some(shown_in) => {
             tracing::info!(agent = %agent.id, block_id = %block_id, tab_id = %shown_in, "agent.open: the agent already has a pane in another tab: reusing it");
             ensure_controller(state, agent, provider, &block_id, &shown_in, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            set_desired(state, &block_id, DESIRED_RUNNING);
             if !headless && cmd.focus.unwrap_or(true) {
                 focus_shown(state, &shown_in, &block_id).await;
             }

@@ -97,7 +97,7 @@ pub(crate) fn install(broker: Arc<Broker>, mstore: Arc<Store>, event_bus: Arc<Ev
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::app_api::agent_attach::{set_desired, stopped_at_ms};
+    use super::super::app_api::agent_attach::{record_desired, stopped_at_ms};
     use serde_json::json;
 
     fn block_with(store: &Store, desired: Option<&str>) -> String {
@@ -147,14 +147,14 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
 
         let stopped = block_with(&store, Some("running"));
-        set_desired(&store, &stopped, DESIRED_STOPPED);
+        record_desired(&store, &stopped, DESIRED_STOPPED, None);
         let at = stopped_at_ms(&stopped).unwrap();
         assert!(wake(&store, &stopped, at + 1), "a turn began after the stop");
         assert_eq!(desired(&store, &stopped).as_deref(), Some("running"));
         assert!(stopped_at_ms(&stopped).is_none(), "the stop is no longer in force");
 
         let quit_mid_turn = block_with(&store, Some("running"));
-        set_desired(&store, &quit_mid_turn, DESIRED_STOPPED);
+        record_desired(&store, &quit_mid_turn, DESIRED_STOPPED, None);
         let at = stopped_at_ms(&quit_mid_turn).unwrap();
         assert!(!wake(&store, &quit_mid_turn, at.saturating_sub(5_000)), "the turn began before the stop was decided");
         assert!(!wake(&store, &quit_mid_turn, at), "or as it was");
