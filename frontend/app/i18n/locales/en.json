@@ -6177,6 +6177,7 @@
     "moveIn.domains.include": "Include",
     "moveIn.domains.private": "Private",
     "moveIn.domains.heldByPrivate": "New sessions here are held: {{folder}} is private",
+    "moveIn.domains.skipped": "Skipped",
     "moveIn.domains.evidenceSessions.one": "{{count}} session",
     "moveIn.domains.evidenceSessions.other": "{{count}} sessions",
     "moveIn.domains.evidenceFolders.one": "{{count}} folder",

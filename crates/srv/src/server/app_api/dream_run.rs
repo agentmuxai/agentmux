@@ -449,7 +449,7 @@ fn not_to_be_sent(scope: &move_in_dream::Scope) -> Option<String> {
     }
     match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), scope) {
         Ok(false) => None,
-        Ok(true) => Some("some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string()),
+        Ok(true) => Some("some of this work was marked private or skipped, so this pass was not sent; run it again once the work is unmarked, or leave it".to_string()),
         Err(e) => Some(format!("whether this work is marked private could not be read: {e}")),
     }
 }
@@ -474,16 +474,6 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
     // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
     if let Some(why) = not_to_be_sent(&scope) {
         return ScopedSessions::Held(why);
-    }
-    // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
-    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), &scope) {
-        Ok(false) => {}
-        Ok(true) => {
-            return ScopedSessions::Held(
-                "some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string(),
-            )
-        }
-        Err(e) => return ScopedSessions::Held(format!("whether this work is marked private could not be read: {e}")),
     }
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let trusted = move_in_dream::read_trusted(&fs, &scope);
