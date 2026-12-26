@@ -97,6 +97,17 @@ describe("LanPeerList", () => {
         expect(screen.getByText("198.51.100.2:4100")).toBeTruthy();
     });
 
+    it("opens one host only, though every host on a release has the same instance_id", () => {
+        const peers = [
+            inst({ instance_id: "v0.60.97", hostname: "alpha", address: "198.51.100.1" }),
+            inst({ instance_id: "v0.60.97", hostname: "beta", address: "198.51.100.2" }),
+        ];
+        render(() => <LanPeerList peers={peers} />);
+        fireEvent.click(screen.getByRole("button", { name: /alpha/ }));
+        expect(screen.getByText("198.51.100.1:4100")).toBeTruthy();
+        expect(screen.queryByText("198.51.100.2:4100")).toBeNull();
+    });
+
     it("opens Fleet from an open row with agents", async () => {
         render(() => <LanPeerList peers={[inst()]} />);
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
