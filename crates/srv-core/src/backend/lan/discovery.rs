@@ -1184,7 +1184,7 @@ impl LanDiscovery {
                     other_ttl_secs,
                 });
                 entry.last_seen = now;
-                entry.address = self_check::next_address(&entry.address, address.clone(), &crate::backend::lan::listeners::cached_local_addresses());
+                entry.address = reach::next_address(&fullname_for_log, &entry.address, address.clone());
                 entry.port = info.get_port();
                 // A record TTL, not TXT content — always present on a real
                 // resolution (unlike hostname/version/auth_key below), so it's
