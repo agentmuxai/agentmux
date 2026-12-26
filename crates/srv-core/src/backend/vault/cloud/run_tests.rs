@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::backend::storage::vault::{VaultInfoRow, VaultRow};
+use crate::backend::user_sync::members::{Change, Subject};
+use crate::backend::user_sync::ops;
 use crate::backend::vault::cloud::canon;
 use crate::backend::vault::cloud::store::{Kept, Unread};
 use crate::backend::vault::seal::{self, Parts};
@@ -174,6 +176,8 @@ struct Computer {
     marks: Mem,
     base: String,
     service: Arc<Mutex<Service>>,
+    /// What the sync loop says may be written.
+    writable: RefCell<BTreeSet<String>>,
 }
 
 fn entry(id: &str, label: &str) -> VaultRow {
@@ -199,7 +203,7 @@ async fn computer() -> Computer {
     store.vault_insert(&entry("entry-1", "Invoice provider key")).unwrap();
     let (public, private) = generate_lan_keypair([4; 32]);
     let (base, service) = serve().await;
-    Computer { store, public, private, marks: Mem::default(), base, service }
+    Computer { store, public, private, marks: Mem::default(), base, service, writable: RefCell::default() }
 }
 
 impl Computer {
@@ -211,7 +215,8 @@ impl Computer {
         let me = Identity { instance_id, public_key: self.public, private_key: self.private };
         let key = seal::test_key();
         let profiles = Known(&[]);
-        let run = Run { store: &self.store, me: &me, host_label: "Desk", key: &key, marks: &self.marks, profiles: &profiles, vault_id: VAULT, now_ms: NOW };
+        let writable = self.writable.borrow().clone();
+        let run = Run { store: &self.store, me: &me, host_label: "Desk", key: &key, marks: &self.marks, profiles: &profiles, vault_id: VAULT, now_ms: NOW, writable: &writable };
         let client = Client::stand_in(&self.base, &self.private, ISSUER);
         let token = format!("e30.{}.sig", canon::b64u(json!({ "iss": ISSUER }).to_string().as_bytes()));
         let sign_in = SignIn { access_token: Zeroizing::new(token), sub: account.into() };
@@ -271,6 +276,24 @@ async fn a_computer_the_vault_s_members_do_not_name_sends_nothing() {
     // A member goes by the id its key gives it, and this is not that.
     assert_eq!(a.run_by("computer-a", "account-a").await, Outcome::NotAMember);
     assert_eq!((a.heads(), a.pending()), (0, false));
+}
+
+#[tokio::test]
+async fn a_vault_other_computers_hold_waits_until_this_one_may_write() {
+    let a = computer().await;
+    let other = Subject::machine(&[9; 32], &crate::backend::jekt_seal::box_public(&[9; 32]).unwrap(), "Laptop").unwrap();
+    let id = wan_instance_id(&a.public);
+    let me = Identity { instance_id: &id, public_key: a.public, private_key: a.private };
+    let collection = within_keyed(&a.store, &me, false, NOW, Some(seal::test_key()), |ctx| {
+        let collection = sharing::turn_on_cloud(ctx, VAULT, "Desk").unwrap();
+        ops::change(ctx, &collection, Change::Add { member: other }).unwrap();
+        collection
+    })
+    .unwrap();
+    assert_eq!(a.run().await, Outcome::Held);
+    assert_eq!((a.heads(), a.pending()), (0, false));
+    a.writable.borrow_mut().insert(collection);
+    assert_eq!(a.run().await, SENT);
 }
 
 #[tokio::test]

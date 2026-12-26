@@ -40,6 +40,9 @@ pub struct Run<'a> {
     pub profiles: &'a dyn Profiles,
     pub vault_id: &'a str,
     pub now_ms: i64,
+    /// The collections the sync loop says may be written into now (`sync_rewind`). One that lists no other computer
+    /// needs no word from it: the read of its cloud copy comes first.
+    pub writable: &'a BTreeSet<String>,
 }
 
 /// How a run ended.
@@ -70,8 +73,8 @@ pub enum Outcome {
     NotChecked,
     /// A change made apart has to be merged first.
     MergeFirst,
-    /// This computer's own changes cannot be written yet: it is catching up with its own records, or waits for the
-    /// Vault's newest key.
+    /// This computer's own changes cannot be written yet: it is catching up with its own records, has not heard the
+    /// Vault's other computers since it started, or waits for the Vault's newest key.
     Held,
     /// This computer is not among the Vault's members, so what it holds is not sent.
     NotAMember,
@@ -128,17 +131,26 @@ impl Run<'_> {
             sharing::turn_on_cloud(ctx, self.vault_id, self.host_label)
         })?
         .map_err(|e| e.to_string())?;
+        let stop = within_keyed(self.store, self.me, false, self.now_ms, Some(self.key.clone()), |ctx| {
+            // The pass writes nothing for a computer the member list does not name.
+            let state = ctx.chains.get(&collection).and_then(|chain| chain.state(&collection).ok());
+            let Some(state) = state.filter(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine)) else {
+                return Some(Outcome::NotAMember);
+            };
+            // Other computers hold this one's records by their sequence numbers: a computer restored from a backup
+            // would write over them, so the loop's word is waited for.
+            let others = state.members.values().any(|m| m.kind == Kind::Machine && m.id != ctx.me.id);
+            (others && !self.writable.contains(&collection)).then_some(Outcome::Held)
+        })?;
+        if let Some(outcome) = stop {
+            return Err(Stop::Told(outcome));
+        }
         let one = BTreeSet::from([collection.clone()]);
         let pass = sync_pass::run(self.store, self.me, self.key, self.profiles, self.now_ms, false, Some(&one))?;
         let records = within_keyed(self.store, self.me, false, self.now_ms, Some(self.key.clone()), |ctx| {
-            // The pass writes nothing for a computer the member list does not name, and nothing it cannot seal: the log
-            // is then not what the Vault holds.
-            let state = ctx.chains.get(&collection).and_then(|chain| chain.state(&collection).ok());
-            if !state.is_some_and(|st| st.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine)) {
-                return Ok::<_, String>(Err(Outcome::NotAMember));
-            }
+            // What the pass could not write is not in the log, which is then not what the Vault holds.
             if log::is_held(ctx.conn, &collection).map_err(|e| e.to_string())? || sync_capture::waits_for_key(ctx.conn, &collection) {
-                return Ok(Err(Outcome::Held));
+                return Ok::<_, String>(Err(Outcome::Held));
             }
             let ring = ctx.keys.ring(&collection);
             local::records(ctx.conn, &ring, &collection).map(Ok)
