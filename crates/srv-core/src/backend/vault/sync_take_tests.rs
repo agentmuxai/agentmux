@@ -1406,6 +1406,13 @@ fn recheck_and_take(to: &Machine, at: i64) -> usize {
     taker.take_arrived(VAULT, at).unwrap().len()
 }
 
+/// The values kept beside the entry as the losing side of a conflict.
+fn kept_values(to: &Machine, entry_id: &str) -> Vec<Option<String>> {
+    let row = to.store.vault_get(entry_id).unwrap().unwrap();
+    let versions = to.store.vault_versions(entry_id, row.created_at).unwrap();
+    versions.into_iter().filter(|v| v.state.starts_with(KEPT_PREFIX)).map(|v| seal::open(&key(), entry_id, &v.sealed).unwrap().get("value").map(str::to_string)).collect()
+}
+
 /// `to` now holds that each machine had written `ended` records at the first key epoch, or (with none) that the epoch never ended.
 fn ends(to: &Machine, ended: Option<&Vector>) {
     let conn = to.store.conn().lock().unwrap();
@@ -1478,12 +1485,7 @@ fn a_change_that_was_void_when_it_arrived_and_loses_once_it_counts_is_kept_besid
     ends(&b, None);
     assert_eq!(recheck_and_take(&b, NOW + 400), 1);
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"), "what stands is b's later change");
-    let kept = |b: &Machine| -> Vec<Option<String>> {
-        let row = b.store.vault_get(&on_b).unwrap().unwrap();
-        let versions = b.store.vault_versions(&on_b, row.created_at).unwrap();
-        versions.into_iter().filter(|v| v.state.starts_with(KEPT_PREFIX)).map(|v| seal::open(&key(), &on_b, &v.sealed).unwrap().get("value").map(str::to_string)).collect()
-    };
-    assert_eq!(kept(&b), [Some("sk_test_invented_from_a".to_string())]);
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_a".to_string())]);
 
     // Nothing more, however often its standing moves again.
     assert_eq!(recheck_and_take(&b, NOW + 500), 0);
@@ -1491,7 +1493,7 @@ fn a_change_that_was_void_when_it_arrived_and_loses_once_it_counts_is_kept_besid
     assert_eq!(recheck_and_take(&b, NOW + 600), 0);
     ends(&b, None);
     assert_eq!(recheck_and_take(&b, NOW + 700), 0);
-    assert_eq!(kept(&b), [Some("sk_test_invented_from_a".to_string())]);
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_a".to_string())]);
 }
 
 #[test]
@@ -1514,10 +1516,59 @@ fn two_later_changes_made_apart_that_count_again_leave_the_value_made_here_as_a_
     ends(&b, None);
     assert_eq!(recheck_and_take(&b, NOW + 500), 1);
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a_2"));
-    let row = b.store.vault_get(&on_b).unwrap().unwrap();
-    let kept: Vec<Option<String>> = b.store.vault_versions(&on_b, row.created_at).unwrap().into_iter()
-        .filter(|v| v.state.starts_with(KEPT_PREFIX))
-        .map(|v| seal::open(&key(), &on_b, &v.sealed).unwrap().get("value").map(str::to_string))
-        .collect();
-    assert_eq!(kept, [Some("sk_test_invented_from_b".to_string())], "no later change was built on it");
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_b".to_string())], "no later change was built on it");
+}
+
+#[test]
+fn a_change_taken_here_then_voided_edited_over_and_counted_again_is_kept_beside_the_entry_once() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 100);
+    a.capture(VAULT, NOW + 100);
+    ship(&a, &mut b, &p, NOW + 200);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a"));
+
+    ends(&b, Some(&first));
+    recheck_and_take(&b, NOW + 300);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0001"), "a's change no longer counts");
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 400);
+    b.capture(VAULT, NOW + 400);
+
+    ends(&b, None);
+    recheck_and_take(&b, NOW + 500);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_a".to_string())]);
+
+    // Nothing more, however often its standing moves again.
+    assert_eq!(recheck_and_take(&b, NOW + 600), 0);
+    ends(&b, Some(&first));
+    recheck_and_take(&b, NOW + 700);
+    ends(&b, None);
+    recheck_and_take(&b, NOW + 800);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_a".to_string())]);
+}
+
+#[test]
+fn an_earlier_change_taken_here_that_alone_counts_again_is_kept_beside_the_entry() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    a.edit("entry-a", "sk_test_invented_from_a_1", "[\"prod\"]", NOW + 100);
+    a.capture(VAULT, NOW + 100);
+    ship(&a, &mut b, &p, NOW + 150);
+    let after_one: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    a.edit("entry-a", "sk_test_invented_from_a_2", "[\"prod\"]", NOW + 200);
+    a.capture(VAULT, NOW + 200);
+    ship(&a, &mut b, &p, NOW + 250);
+
+    ends(&b, Some(&first));
+    recheck_and_take(&b, NOW + 300);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0001"), "neither change counts");
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 400);
+    b.capture(VAULT, NOW + 400);
+
+    ends(&b, Some(&after_one));
+    recheck_and_take(&b, NOW + 500);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
+    assert_eq!(kept_values(&b, &on_b), [Some("sk_test_invented_from_a_1".to_string())], "the later one still does not count");
 }
