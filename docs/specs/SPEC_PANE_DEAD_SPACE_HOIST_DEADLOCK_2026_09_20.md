@@ -74,7 +74,7 @@ the original §3.1 text.
 > doesn't repeat that in the other direction (closing on an *unproven*
 > theory instead of a disproven one).
 **Related:**
-[`docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`](../investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+`INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`
 (same symptom class — dead layout space — different mechanism; its systemic write-path
 findings are re-verified as STILL OPEN in §7),
 [`docs/specs/SPEC_AGENT_SYSTEM_MANAGEMENT_API_2026_07_04.md`](SPEC_AGENT_SYSTEM_MANAGEMENT_API_2026_07_04.md) §8 (the 2026-07-04 incident
