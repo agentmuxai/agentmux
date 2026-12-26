@@ -24,6 +24,10 @@
 #[path = "person_run.rs"]
 mod person_run;
 
+#[cfg(target_os = "linux")]
+#[path = "own_run.rs"]
+pub(crate) mod own_run;
+
 #[cfg(any(target_os = "macos", test))]
 #[path = "person_run_macos.rs"]
 mod person_run_macos;
@@ -129,13 +133,14 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
     #[cfg(target_os = "linux")]
     {
+        let here = person_run::Here::of_this_server();
         let from_here = std::cell::Cell::new(false);
         let client_of = |client: &[u32]| {
             let how = whose(state, registry, client);
             from_here.set(from_here.get() || how == Some(ConfirmHow::SshFromHere));
             how
         };
-        if attached_by_the_person(chain, person_run::tmux_server, person_run::clients_of, client_of) {
+        if attached_by_the_person(chain, |chain| person_run::tmux_server(chain, &here), person_run::clients_of, client_of) {
             return ConfirmHow::Outside(Proof::Tmux);
         }
         if from_here.get() {
@@ -216,7 +221,7 @@ fn shown(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Op
         return Some(ConfirmHow::Outside(Proof::Tray));
     }
     #[cfg(target_os = "linux")]
-    if let Some(proof) = person_run::shown(chain) {
+    if let Some(proof) = person_run::shown(chain, &person_run::Here::of_this_server()) {
         let through_ssh = person_run::through_ssh(chain);
         return Some(unless_from_here(proof, through_ssh, agentmux_srv_core::backend::ssh_from_here::open));
     }
