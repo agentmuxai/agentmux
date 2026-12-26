@@ -14,6 +14,7 @@ import { labelFromId } from "@/app/agent-model/model-tag";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
 import { PROVIDERS, resolveEffectiveVendor, resolveProviderAlias } from "./providers/catalog";
+import { usesOwnModelServer } from "./providers/vendor-env";
 import { makerLogoForModelId, modelMakerLogo, readRouteModel, routeModelText, type RouteModel } from "./route-model";
 
 export interface PaneIconInput {
@@ -47,6 +48,19 @@ function paneHarness(meta: Record<string, unknown>, liveProvider?: string | null
     if (typeof provider === "string" && provider.length > 0) return resolveProviderAlias(provider);
     const agentId = meta["agentId"];
     return typeof agentId === "string" && PROVIDERS[agentId] ? agentId : null;
+}
+
+/**
+ * The server of its own that the pane's environment points the harness at, if it does: what the pane runs with, so a row
+ * drawn with no definition at hand (the Swarm, the tab) knows it too.
+ */
+function paneServer(meta: Record<string, unknown>, harness: string): string | undefined {
+    const env = meta["cmd:env"];
+    if (!env || typeof env !== "object") return undefined;
+    const vars: Record<string, string> = {};
+    for (const [name, value] of Object.entries(env)) if (typeof value === "string") vars[name] = value;
+    const name = PROVIDERS[harness]?.baseUrlEnvVar;
+    return name && usesOwnModelServer(name, vars) ? vars[name] : undefined;
 }
 
 /** The model's own name, or a label built from its id; "" when neither says anything. */
@@ -100,9 +114,11 @@ export function paneIconInput(
     if (!harness) return null;
     const routed = readRouteModel(meta);
     const definition = definitions.find((d) => d.id === meta["agentId"]);
-    if (facts) return inputFromFacts(harness, facts, routed, definition?.model_vendor_base_url);
+    // A routed pane's address is the route's gateway, which is not a server of the agent's own.
+    const baseUrl = definition?.model_vendor_base_url || (routed ? undefined : paneServer(meta, harness));
+    if (facts) return inputFromFacts(harness, facts, routed, baseUrl);
     if (routed) return { harness, vendor: modelMakerLogo(routed) ?? "", modelText: routeModelText(routed) };
-    return { harness, vendor: badgeVendor(harness, definition?.model_vendor_base_url) };
+    return { harness, vendor: badgeVendor(harness, baseUrl) };
 }
 
 /**
