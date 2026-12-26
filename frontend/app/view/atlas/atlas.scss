@@ -666,12 +666,14 @@
         color: var(--secondary-text-color);
     }
 
-    // The task and its pull request are links (Button's `link` variant), cut to the line.
+    // The task and its pull request are links (Button's `link` variant), cut to the line. Without the kit button's line of
+    // 1 px: it leaves the text 12 of the 14 px, and the underline and the tails of the letters are cut off.
     .ui-button.ui-button--link {
         --ui-link-font-size: var(--text-2xs);
         min-width: 0;
         height: 14px;
         padding: 0;
+        border: 0;
         line-height: 14px;
     }
 }
@@ -699,14 +701,12 @@
     text-overflow: ellipsis;
 }
 
-// A task on another computer's board: text, in the colour and the box of the link (the kit button has a line of 1 px), and cut
-// to the line as the link is.
+// A task on another computer's board: text, in the colour and the box of the link, and cut to the line as the link is. The
+// link's underline is what tells the two apart.
 span.atlas-node__task {
     flex: 1 1 auto;
-    box-sizing: border-box;
     min-width: 0;
     height: 14px;
-    border: 1px solid transparent;
     color: var(--secondary-text-color);
     font-weight: var(--ui-font-weight);
     overflow: hidden;

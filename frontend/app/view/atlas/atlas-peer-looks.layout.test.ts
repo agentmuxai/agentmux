@@ -41,8 +41,12 @@ const result = { lines: {}, keys: {} };
 for (const li of document.querySelectorAll('.atlas-node__task-line')) {
   const task = li.querySelector('.atlas-node__task');
   const range = document.createRange(); range.selectNodeContents(task);
-  const words = range.getBoundingClientRect(), box = li.getBoundingClientRect();
-  result.lines[li.id] = { color: getComputedStyle(task).color, weight: getComputedStyle(task).fontWeight, left: words.left - box.left, top: words.top - box.top, height: box.height };
+  const words = range.getBoundingClientRect(), box = li.getBoundingClientRect(), style = getComputedStyle(task);
+  // Where the underline ends (its offset under the baseline, and 1 px for the line), and where the box cuts what is in it.
+  const mark = task.appendChild(document.createElement('span')); mark.style.cssText = 'display:inline-block;width:0;height:0';
+  const underlineEnds = mark.getBoundingClientRect().bottom + parseFloat(style.textUnderlineOffset) + 1; mark.remove();
+  const cutAt = task.getBoundingClientRect().top + task.clientTop + task.clientHeight;
+  result.lines[li.id] = { color: getComputedStyle(task).color, weight: getComputedStyle(task).fontWeight, left: words.left - box.left, top: words.top - box.top, height: box.height, underlined: style.textDecorationLine === "underline", underlineRoom: cutAt - underlineEnds };
 }
 for (const key of document.querySelectorAll('.atlas-legend')) {
   const detail = key.querySelector('.atlas-legend__detail'), name = key.querySelector('.atlas-legend__name');
@@ -58,7 +62,7 @@ for (const key of document.querySelectorAll('.atlas-legend')) {
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
-    lines: Record<string, { color: string; weight: string; left: number; top: number; height: number }>;
+    lines: Record<string, { color: string; weight: string; left: number; top: number; height: number; underlined: boolean; underlineRoom: number }>;
     keys: Record<string, { cut: boolean; wide: number; nameLines: number; height: number }>;
 }
 
@@ -80,6 +84,14 @@ describe.skipIf(!BROWSER)("the tasks of an agent on another computer", () => {
             expect(text.left).toBeCloseTo(link.left, 1);
             expect(text.top).toBeCloseTo(link.top, 1);
             expect(text.height).toBe(link.height);
+        }
+    });
+
+    it("are told from a local task by its underline, which the line does not cut off", () => {
+        for (const kind of ["", "-waiting"]) {
+            const [link, text] = [measured.lines[`link${kind}`], measured.lines[`text${kind}`]];
+            expect([link.underlined, text.underlined]).toEqual([true, false]);
+            expect(link.underlineRoom).toBeGreaterThanOrEqual(0);
         }
     });
 
