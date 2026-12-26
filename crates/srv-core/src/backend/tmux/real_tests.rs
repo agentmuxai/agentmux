@@ -561,3 +561,90 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
         "the session outlived its program"
     );
 }
+
+/// Windows' ssh can hand the console tmux's opening output twice, so tmux's `ESC [ c` is answered
+/// twice. The first answer is tmux's; the second must not reach the program in the pane as typing.
+#[tokio::test]
+async fn a_second_console_answer_is_not_typed_into_the_pane() {
+    use std::io::{Read as _, Write as _};
+
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+
+    use super::session::{attach_argv, SessionName, PANE_TERM};
+
+    let _version = require_tmux!();
+    let server = TmuxServer::start();
+    let socket = test_socket(&server);
+    std::fs::create_dir_all(
+        std::path::Path::new(&socket_path(&server)).parent().expect("a socket directory"),
+    )
+    .expect("the socket directory");
+    let probe = test_probe().await;
+    let name = SessionName::from_id("amx-second-answer").expect("a session name");
+
+    // The pane's client, with a program that shows whatever is typed to it.
+    let mut words = socket.options();
+    words.extend(attach_argv(&name, PANE_TERM, probe.version()));
+    let new_session = words.iter().position(|w| w == "new-session").expect("new-session");
+    let next = words[new_session..].iter().position(|w| w == ";").expect("more commands");
+    words.insert(new_session + next, "cat".to_string());
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("a pty");
+    let mut command = CommandBuilder::new(&tmux_bin());
+    command.args(&words);
+    command.env("TERM", PANE_TERM);
+    command.env("SHELL", "/bin/sh");
+    command.env_remove("TMUX");
+    let mut child = pair.slave.spawn_command(command).expect("the tmux client starts");
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().expect("the client's output");
+    let mut writer = pair.master.take_writer().expect("the client's input");
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+
+    // Answer when tmux asks, then once more, as the doubled console does.
+    let mut output = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !output.windows(3).any(|w| w == b"\x1b[c") {
+        assert!(tokio::time::Instant::now() < deadline, "tmux never asked");
+        while let Ok(bytes) = rx.try_recv() {
+            output.extend(bytes);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for typed in [&b"\x1b[?1;0c"[..], b"\x1b[?1;0c", b"done\r"] {
+        writer.write_all(typed).expect("the client takes input");
+        writer.flush().expect("flush");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Input is handled in order: once the marker shows, whatever came before it shows too.
+    let mut pane = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !pane.contains("done") {
+        assert!(tokio::time::Instant::now() < deadline, "the marker never showed: {pane:?}");
+        while rx.try_recv().is_ok() {}
+        if let Ok(out) = probe
+            .run(&socket, &["capture-pane", "-p", "-t", name.as_str()])
+            .await
+        {
+            pane = out.stdout_lossy().into_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = child.kill();
+    assert!(!pane.contains("1;0c"), "the second answer was typed: {pane:?}");
+}
