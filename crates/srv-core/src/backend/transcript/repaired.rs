@@ -24,20 +24,24 @@ const NAMED: usize = 3;
 
 /// At a start, once a repair that was asked for has had its turn (`ran`, if there was one) and before the store opens.
 pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
-    let Some(last) = last_good(db, ran, now_ms) else { return };
     if let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) {
-        settle(Path::new(&dir), &last);
+        for did in settling(db, ran, now_ms) {
+            settle(Path::new(&dir), &did);
+        }
     }
 }
 
-/// The last repair, when it worked and is finished.
-fn last_good(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Option<Last> {
-    let last = match ran {
-        // The store passed its check as it is: that leaves no record, but settles a notice just the same.
-        Some(Outcome::NotNeeded) => Last { at_ms: now_ms, ..Default::default() },
-        _ => repair::status(db).1?,
-    };
-    (last.error.is_none() && !last.restore_pending).then_some(last)
+/// What settles the notices older than it, in order: the last repair, when it worked and is finished, and this start's check
+/// that found the store sound, which leaves no record.
+fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
+    let (asked, last) = repair::status(db);
+    // The record is written before the rebuilt store is moved in. While the repair is still asked for, that may have failed.
+    if asked.is_some() {
+        return Vec::new();
+    }
+    let repaired = last.filter(|l| l.error.is_none() && !l.restore_pending);
+    let sound = matches!(ran, Some(Outcome::NotNeeded)).then(|| Last { at_ms: now_ms, ..Default::default() });
+    repaired.into_iter().chain(sound).collect()
 }
 
 /// Close the open notices of damage in `dir` that are older than `last`, and record what it did. `None`: none was open.
@@ -66,7 +70,8 @@ fn settle(dir: &Path, last: &Last) -> Option<Incident> {
 }
 
 fn notice(last: &Last) -> Incident {
-    let rebuilt = last.after_bytes > 0;
+    // Known before the rebuilt store is moved in, so a repair that was cut off right after it has it too.
+    let rebuilt = last.before_bytes > 0;
     let (what, did) = if rebuilt {
         ("The shared history database was repaired", "AgentMux rebuilt it from everything it could still read, and the rebuilt database passed its check.")
     } else {
@@ -84,13 +89,15 @@ fn notice(last: &Last) -> Incident {
     i.did.push("You need not do anything.".to_string());
     if last.rows_lost > 0 {
         i.lost.push(lost(last));
+    } else if rebuilt && !last.original_verified {
+        i.lost.push("Perhaps nothing. AgentMux couldn't make sure that the damaged file holds nothing more.".to_string());
     }
     i
 }
 
-/// What could not be read, and whose it was.
+/// What could not be read, and whose it was. "At least": what the damaged index no longer lists is not counted.
 fn lost(last: &Last) -> String {
-    let pieces = if last.rows_lost == 1 { "1 piece of saved data".to_string() } else { format!("{} pieces of saved data", last.rows_lost) };
+    let pieces = if last.rows_lost == 1 { "At least 1 piece of saved data".to_string() } else { format!("At least {} pieces of saved data", last.rows_lost) };
     let whose: BTreeSet<String> = last.damaged_zones.iter().map(|z| damage::owner_of(z)).collect();
     let mut names: Vec<String> = whose.iter().take(NAMED).cloned().collect();
     if whose.len() > NAMED {

@@ -7,7 +7,7 @@ use damage::{incident_for, write_incident, CHECK_ZONE};
 const ELM: &str = "agent:4d2a2b8c-1111:current";
 
 fn rebuilt(at_ms: u64) -> Last {
-    Last { at_ms, before_bytes: 9, after_bytes: 8, rows_copied: 48, ..Default::default() }
+    Last { at_ms, before_bytes: 9, after_bytes: 8, rows_copied: 48, original_verified: true, ..Default::default() }
 }
 
 fn open(dir: &Path) -> Vec<Incident> {
@@ -29,7 +29,7 @@ fn a_repair_that_worked_closes_the_notices_of_the_damage_and_says_what_came_of_i
     let did = left[0].did.join(" ");
     assert!(did.contains("rebuilt") && did.contains("filestore.db.damaged-7") && !did.contains("quit every"), "no restart is asked for: {did}");
     assert!(did.contains("put back any it found"), "nothing says that a copy was found: {did}");
-    assert_eq!(left[0].lost, vec!["1 piece of saved data on the damaged pages, from the saved history of agent 4d2a2b8c.".to_string()]);
+    assert_eq!(left[0].lost, vec!["At least 1 piece of saved data on the damaged pages, from the saved history of agent 4d2a2b8c.".to_string()]);
 
     assert!(settle(dir.path(), &last).is_none(), "the next start tells nothing new");
     assert_eq!(open(dir.path()).len(), 2);
@@ -48,21 +48,30 @@ fn only_a_repair_that_worked_and_is_finished_settles_a_notice() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("filestore.db");
     let record = |last: &Last| std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(last).unwrap()).unwrap();
-    assert!(last_good(&db, None, 5).is_none(), "never repaired");
-    assert_eq!(last_good(&db, Some(&Outcome::NotNeeded), 5).map(|l| l.at_ms), Some(5), "the store passed its check as it is");
+    let settling = |ran: Option<&Outcome>| settling(&db, ran, 5).iter().map(|l| l.at_ms).collect::<Vec<_>>();
+    assert!(settling(None).is_empty(), "never repaired");
+    assert_eq!(settling(Some(&Outcome::NotNeeded)), vec![5], "the store passed its check as it is");
     record(&Last { error: Some("no space".into()), ..rebuilt(3) });
-    assert!(last_good(&db, None, 5).is_none(), "it was given up");
+    assert!(settling(None).is_empty(), "it was given up");
     record(&Last { restore_pending: true, ..rebuilt(3) });
-    assert!(last_good(&db, None, 5).is_none(), "conversations are still to be put back");
+    assert!(settling(None).is_empty(), "conversations are still to be put back");
     // Another version ran the repair: this start has nothing to do, and still knows of it.
     record(&rebuilt(3));
-    assert_eq!(last_good(&db, None, 5).map(|l| l.at_ms), Some(3));
+    assert_eq!(settling(None), vec![3]);
+    // Cut off after the rebuilt store was moved in: the next start finds it sound, and the record says it was rebuilt.
+    assert_eq!(settling(Some(&Outcome::NotNeeded)), vec![3, 5]);
+    repair::request(&db, "quick_check", None, 4).unwrap();
+    assert!(settling(Some(&Outcome::Failed("no swap".into()))).is_empty(), "the record is written before the swap, which may fail");
 }
 
 #[test]
 fn the_notice_claims_no_loss_and_no_rebuild_that_was_not_there() {
     let whole = notice(&rebuilt(1));
     assert!(whole.lost.is_empty() && !whole.did.join(" ").contains("kept as"), "{whole:?}");
+    let cut_off = notice(&Last { after_bytes: 0, ..rebuilt(1) });
+    assert_eq!(cut_off.what, "The shared history database was repaired", "the record of a repair that was cut off after its swap");
+    let unsure = notice(&Last { original_verified: false, ..rebuilt(1) });
+    assert!(unsure.lost.len() == 1 && unsure.lost[0].starts_with("Perhaps nothing."), "{unsure:?}");
     let sound = notice(&Last { at_ms: 1, ..Default::default() });
     assert_eq!(sound.what, "The shared history database is sound again");
     assert!(sound.lost.is_empty() && sound.did.join(" ").contains("not rebuilt"), "{sound:?}");
@@ -72,8 +81,8 @@ fn the_notice_claims_no_loss_and_no_rebuild_that_was_not_there() {
 fn a_long_list_of_agents_is_cut_short() {
     let zones = |ids: &[&str]| ids.iter().flat_map(|id| [format!("agent:{id}:current"), format!("agent:{id}:archive:1")]).collect::<Vec<_>>();
     let two = lost(&Last { rows_lost: 2, damaged_zones: zones(&["aa", "bb"]), ..rebuilt(1) });
-    assert_eq!(two, "2 pieces of saved data on the damaged pages, from the saved history of agent aa and the saved history of agent bb.");
+    assert_eq!(two, "At least 2 pieces of saved data on the damaged pages, from the saved history of agent aa and the saved history of agent bb.");
     let five = lost(&Last { rows_lost: 9, damaged_zones: zones(&["aa", "bb", "cc", "dd", "ee"]), ..rebuilt(1) });
     assert!(five.ends_with("the saved history of agent cc and 2 more."), "{five}");
-    assert_eq!(lost(&Last { rows_lost: 1, ..rebuilt(1) }), "1 piece of saved data on the damaged pages.");
+    assert_eq!(lost(&Last { rows_lost: 1, ..rebuilt(1) }), "At least 1 piece of saved data on the damaged pages.");
 }
