@@ -233,13 +233,54 @@ async fn write_archive(
     Ok((file, report, bytes))
 }
 
+/// How the name of a file still being written ends.
+const PART_END: &str = ".amux-export.part";
+/// A part younger than this may be between its writer's steps: made and not locked yet, or closed and not renamed yet.
+const PART_SETTLED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether `name` is one `write_new_whole` gives a file it is writing: `.<name>.<32 hex>.amux-export.part`.
+fn is_export_part(name: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_suffix(PART_END))
+        .and_then(|n| n.rsplit_once('.'))
+        .is_some_and(|(_, id)| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Removes what a cut export left in `folder`: it holds an agent's memory and conversation. A part that is being written
+/// is locked by its writer, here or in another AgentMux, and stays.
+fn remove_cut_exports(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        if !is_export_part(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        // Not following a link: only a file of our own making is removed.
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+        if !meta.is_file() || age.is_none_or(|age| age < PART_SETTLED) {
+            continue;
+        }
+        let Ok(file) = std::fs::OpenOptions::new().write(true).open(entry.path()) else { continue };
+        if file.try_lock().is_ok() {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                tracing::warn!(path = %entry.path().display(), error = %e, "agent export: an unfinished file could not be removed");
+            }
+        }
+    }
+}
+
 /// Makes a new file at `path`, whole or not at all: `fill` writes it under a temporary name beside it, and it takes its
 /// own name only once it is on disk. Never over a file that is there. Returns what `fill` returned and the file's size.
 fn write_new_whole<T>(path: &Path, fill: impl FnOnce(std::fs::File) -> Result<(T, std::fs::File), String>) -> Result<(T, u64), String> {
     let cannot = |e: std::io::Error| format!("cannot create {}: {e}", path.display());
     let name: String = path.file_name().map(|n| n.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
-    let part = path.with_file_name(format!(".{name}.{}.part", uuid::Uuid::new_v4().simple()));
+    if let Some(folder) = path.parent() {
+        remove_cut_exports(folder);
+    }
+    let part = path.with_file_name(format!(".{name}.{}{PART_END}", uuid::Uuid::new_v4().simple()));
     let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(cannot)?;
+    // Held until the file is closed. A disk without locks refuses the sweep's too, so nothing is removed there.
+    let _ = handle.try_lock();
     let placed = fill(handle).and_then(|(value, file)| {
         file.sync_all().map_err(cannot)?;
         let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);

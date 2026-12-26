@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Quitting while an agent is being exported or imported now waits for it, and an export that is cut off leaves no half-written file
+Quitting while an agent is being exported or imported now waits for it, and a cut export never leaves a half-written file under its own name
