@@ -102,8 +102,12 @@ pub fn install(event_bus: Arc<EventBus>, broker: Arc<Broker>) {
 /// Takes note of what the last read of the sign-in said about the keyring. While it is locked the lock is looked at
 /// again here, without unlocking anything, so that an unlock made anywhere is picked up.
 fn look_at_keyring() {
+    look_at_keyring_with(reload_the_subscriber);
+}
+
+fn look_at_keyring_with(reload: impl FnOnce()) {
     if crate::identity::linux_keyring::seen_locked() && crate::identity::linux_keyring::refuse_while_locked().is_ok() {
-        keyring_unlocked();
+        keyring_unlocked_with(reload);
         return;
     }
     set_keyring_locked(crate::identity::linux_keyring::seen_locked());
@@ -117,10 +121,17 @@ fn set_keyring_locked(locked: bool) {
 
 /// The keyring is unlocked again: the status says so, and a subscriber that is not connected reads the sign-in now.
 pub fn keyring_unlocked() {
+    keyring_unlocked_with(reload_the_subscriber);
+}
+
+fn keyring_unlocked_with(reload: impl FnOnce()) {
     set_keyring_locked(false);
-    if status().state == MuxBusDeliveryState::Connected {
-        return;
+    if status().state != MuxBusDeliveryState::Connected {
+        reload();
     }
+}
+
+fn reload_the_subscriber() {
     if let Some(subscriber) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
         subscriber.reload_token();
     }
@@ -340,6 +351,26 @@ mod tests {
 
     fn note(agent: &str, text: &str, kind: NoteKind) -> Note {
         Note { agent: agent.to_string(), text: text.to_string(), kind }
+    }
+
+    /// Any read of the sign-in looks at the keyring, so one between two ticks can be the first to find it unlocked.
+    /// The subscriber is told all the same.
+    #[test]
+    fn an_unlock_another_read_saw_first_still_reaches_the_subscriber() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        let told = std::cell::Cell::new(0);
+        let tick = || look_at_keyring_with(|| told.set(told.get() + 1));
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        // What the tick that found it locked left behind.
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        refuse_while_locked().expect("unlocked");
+        tick();
+        assert_eq!(told.get(), 1);
+        tick();
+        assert_eq!(told.get(), 1, "told once");
     }
 
     /// The notes are held, never sent: the global handler here has no sender

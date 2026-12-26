@@ -365,3 +365,45 @@ fn a_locked_keyring_is_not_read_and_the_sign_in_is_back_once_it_is_unlocked() {
     assert_eq!(fake::dialogs(), 1);
     assert!(same(&got(&rig.load()), &tokens("kept", "user-1")));
 }
+
+/// Tokens left in the row's columns don't make a locked keyring safe to read: a keyring entry beside them is read
+/// first. Nor are they used instead: they may be an already replaced sign-in.
+#[test]
+fn a_locked_keyring_is_not_read_when_old_tokens_are_left_beside_its_entry() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("new", "user-1"));
+    rig.set_sql_plaintext(&tokens("old", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert!(!rig.store.muxbus_is_fresh());
+    assert_eq!(fake::dialogs(), 0, "a background read opens no dialog");
+    assert_eq!(rig.sql_plaintext().0, "access-old", "the columns are left as they were");
+
+    fake::set_locked(false);
+    assert!(same(&got(&rig.load()), &tokens("new", "user-1")));
+}
+
+/// A row with its tokens only in the columns is moved into the keyring as it is read, and that write asks to unlock
+/// too.
+#[test]
+fn a_row_with_only_columns_is_not_moved_into_a_locked_keyring() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("replaced", "user-1"));
+    rig.remove_blob();
+    rig.set_sql_plaintext(&tokens("columns", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert_eq!(fake::dialogs(), 0);
+    assert!(rig.blob().is_none(), "nothing was written to the keyring");
+    assert_eq!(rig.sql_plaintext().0, "access-columns", "the columns are left as they were");
+
+    fake::set_locked(false);
+    assert!(same(&got(&rig.load()), &tokens("columns", "user-1")));
+    assert!(same(&rig.blob().expect("moved after the unlock"), &tokens("columns", "user-1")));
+}
