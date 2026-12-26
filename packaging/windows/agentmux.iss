@@ -60,7 +60,7 @@ SolidCompression=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
-; Two firewall rules by port, which no later update or build at another path needs again (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.1, 4.5).
+; Two firewall rules by port, which no later update or build at another path needs again (SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.1, 4.5).
 ; Left unticked or declined, the first time LAN is turned on does it instead.
 Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 

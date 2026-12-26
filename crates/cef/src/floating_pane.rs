@@ -80,6 +80,33 @@ pub(crate) mod reveal;
 static ACTIVE_FLOATER_HWNDS: LazyLock<Mutex<HashMap<String, (isize, isize)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// What a floater's window procedure asks its page with: the procedure is handed no state.
+static CLOSE_ASK_STATE: std::sync::OnceLock<Arc<AppState>> = std::sync::OnceLock::new();
+
+fn floater_label_for_hwnd(hwnd: isize) -> Option<String> {
+    let m = ACTIVE_FLOATER_HWNDS.lock().ok()?;
+    m.iter().find(|(_, (fh, _))| *fh == hwnd).map(|(l, _)| l.clone())
+}
+
+/// The floater class's window procedure. A close from the system (Alt+F4) is held while the page is asked
+/// about what it holds unsaved (`commands::window::close_ask`); the rest is [`floating_pane_wndproc`].
+unsafe extern "system" fn floater_wndproc(
+    hwnd: *mut std::ffi::c_void,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    use crate::commands::window::close_ask::{os_close, OsClose};
+    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_CLOSE {
+        if let (Some(label), Some(state)) = (floater_label_for_hwnd(hwnd as isize), CLOSE_ASK_STATE.get()) {
+            if os_close(state, &label) == OsClose::Ask {
+                return 0;
+            }
+        }
+    }
+    floating_pane_wndproc(hwnd, msg, wparam, lparam)
+}
+
 /// Register a floater. `parent_hwnd` is the HWND of the FullInstance main
 /// window that spawned this floater — used by the cascade hook to restrict
 /// min/restore/destroy operations to only that window's floaters.
@@ -971,6 +998,7 @@ pub(crate) fn post_create_pane_pool_window_win32(
     label: &str,
     url: &str,
 ) {
+    let _ = CLOSE_ASK_STATE.set(state.clone());
     let mut task = CreatePanePoolWindowWin32Task::new(
         state.clone(),
         label.to_string(),
@@ -1020,7 +1048,7 @@ fn escape_query_value(s: &str) -> String {
 /// into a second floating window — the "double tear-off" bug). Same
 /// pattern as the main window's `useWindowDrag` hook.
 ///
-/// See `docs/analysis/ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27.md`.
+/// See `ANALYSIS_FLOATING_PANE_HEADER_DRAG_2026-05-27`.
 #[cfg(target_os = "windows")]
 unsafe extern "system" fn floating_pane_wndproc(
     hwnd: *mut std::ffi::c_void,
@@ -1238,6 +1266,8 @@ fn adopt_floater_window(
         crate::client::wndproc::note_unasked(outer_hwnd);
     }
 
+    let _ = CLOSE_ASK_STATE.set(state.clone());
+
     // Bind the outer HWND in the reducer's `window_hwnds` under the floater's label. Without this,
     // `resolve_window_hwnd(label)` falls through to the reducer-registry path which goes host.window_handle()
     // (returns the CEF inner WS_CHILD) → GetAncestor(GA_ROOT), and in our setup GA_ROOT lands on MAIN's HWND (not
@@ -1315,7 +1345,7 @@ fn create_popup(
         let wnd_class = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
-            lpfnWndProc: Some(floating_pane_wndproc),
+            lpfnWndProc: Some(floater_wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
             hInstance: h_instance,

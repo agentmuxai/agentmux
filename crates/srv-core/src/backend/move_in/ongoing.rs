@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::FileStore;
 
 use super::ingest;
@@ -39,6 +40,40 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 /// toggle is never overwritten by a poll that read the state earlier.
 pub fn lock_state() -> MutexGuard<'static, ()> {
     STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where "turned off" is noted in the transcript store, which every installed version reads. The record above
+/// is one version's own, so going back a version would otherwise find ongoing mode still on there.
+const OFF_ZONE: &str = "move-in-ongoing";
+const OFF_FILE: &str = "off";
+
+/// Note for every installed version that the person turned ongoing mode off.
+pub fn note_off(fs: &FileStore) -> Result<(), String> {
+    match fs.make_file(OFF_ZONE, OFF_FILE, Default::default(), Default::default()) {
+        Ok(()) | Err(StoreError::AlreadyExists) => Ok(()),
+        Err(e) => Err(format!("turning ongoing mode off could not be noted: {e}")),
+    }
+}
+
+/// Take the note back: the person turned ongoing mode on.
+pub fn note_on(fs: &FileStore) -> Result<(), String> {
+    match fs.delete_file(OFF_ZONE, OFF_FILE) {
+        Ok(()) | Err(StoreError::NotFound) => Ok(()),
+        Err(e) => Err(format!("turning ongoing mode on could not be noted: {e}")),
+    }
+}
+
+/// Whether another version noted a turn off that this version's record doesn't have; the record takes it.
+fn turned_off_elsewhere(fs: &FileStore, data_dir: &Path) -> Result<bool, String> {
+    if fs.stat(OFF_ZONE, OFF_FILE).map_err(|e| format!("the ongoing mode note could not be read: {e}"))?.is_none() {
+        return Ok(false);
+    }
+    let _state = lock_state();
+    if let Some(mut current) = read(data_dir)? {
+        stop_polling(&mut current);
+        write(data_dir, &current)?;
+    }
+    Ok(true)
 }
 
 /// The ongoing-mode state kept across restarts.
@@ -279,6 +314,9 @@ fn poll_after_scan(
         } else {
             "ongoing mode is off".to_string()
         });
+    }
+    if turned_off_elsewhere(fs, data_dir)? {
+        return Ok(PollOutcome::default());
     }
     if state.tools.is_empty() {
         record_progress(data_dir, &state, now_ms, None)?;
@@ -524,6 +562,20 @@ mod tests {
                 map.domains.push(other);
             }
         };
+        // A folder above that was marked: a private one covers this folder too, a skipped one does not.
+        let above = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-above".into();
+                other.private = private;
+                other.skipped = !private;
+                other.sessions[0].session_id = "s0".into();
+                other.sessions[0].cwd = Some("/work".into());
+                map.domains.push(other);
+            }
+        };
+        assert_eq!(held_after_a_new_session(above(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(above(false)), ["s1", "s2"]);
         assert_eq!(held_after_a_new_session(shared(true)), ["s1"]);
         assert_eq!(held_after_a_new_session(shared(false)), ["s1"]);
         assert_eq!(held_after_a_new_session(|map| map.domains[0].private = true), ["s1"]);
@@ -549,6 +601,27 @@ mod tests {
         assert!(current.last_stamp.is_none(), "a failed session is retried on the next poll");
         record_progress(&data, &started, 2_100, Some((3, 0, "clean".into()))).unwrap();
         assert_eq!(read(&data).unwrap().unwrap().last_stamp.as_deref(), Some("clean"));
+    }
+
+    #[test]
+    fn a_turn_off_noted_by_another_version_stops_this_one() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        note_off(&fs).unwrap();
+        note_off(&fs).unwrap();
+        let out = poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
+        assert!(!out.checked);
+        assert!(!read(&data).unwrap().unwrap().enabled, "the panel shows it off");
+        assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
+
+        note_on(&fs).unwrap();
+        note_on(&fs).unwrap();
+        start(&data, &inv.plan_id, 3_000, vec!["claude_code".into()]).unwrap();
+        assert_eq!(poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 4_000).unwrap().imported, 1);
     }
 
     #[test]

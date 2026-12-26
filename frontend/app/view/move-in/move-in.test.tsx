@@ -187,6 +187,25 @@ describe("MoveInView dry run", () => {
         expect(container.querySelector(".move-in-table-wrap")).not.toBeNull();
     });
 
+    it("gives only the start day for sessions whose reader records no end", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, tools: [{ ...INVENTORY.tools[0], endedMs: null }] } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const cells = [...container.querySelectorAll(".move-in-table td")].map((td) => td.textContent);
+        expect(cells).toContain("2025-12-06");
+    });
+
+    it("says 0, not \"not found\", for a store that is there with no session to show", async () => {
+        const empty = { ...INVENTORY.tools[0], tool: "codex", label: "Codex", sessions: 0, parsed: 0, projects: [] };
+        status = { ok: true, inventory: { ...INVENTORY, tools: [...INVENTORY.tools, empty] } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const row = [...container.querySelectorAll(".move-in-table tbody tr")].find((r) => r.textContent?.startsWith("Codex"));
+        expect([...(row?.querySelectorAll("td") ?? [])].map((c) => c.textContent)).toEqual(["0", "—", "—"]);
+    });
+
     it("shows a run from before when the pane opens after one", async () => {
         status = { ok: true, inventory: INVENTORY };
         const { getByText } = render(() => <MoveInView ctx={ctx()} />);
@@ -1119,6 +1138,102 @@ describe("MoveInView dry run", () => {
         expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
+    it("says why a row can't run also after an earlier pass, but not beside a pass in flight", async () => {
+        const job = (proposedId: string, state: string, reason: string) => ({
+            proposedId,
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: "d-7",
+            state,
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason,
+            canRun: false,
+            canApply: false,
+            canRevert: false,
+        });
+        const jobs = [job("a-1", "applied", "this agent's work is marked private or skipped"), job("a-2", "queued", "a pass is already queued")];
+        status = { ok: true, inventory: INVENTORY, ready: READY, dreaming: { version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "m", priced: false }, jobs } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("this agent's work is marked private or skipped");
+        expect(container.textContent).not.toContain("a pass is already queued");
+    });
+
+    it("reads the pass list again after a domain is left out, so no row still offers its work", async () => {
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 1,
+            missingSessions: 0,
+            estimate: { sessions: 1, sessionsFound: 1, messages: 1, trustedBytes: 100, tokens: 50, passes: 1, costLowUsd: null, costHighUsd: null },
+            dreamId: null,
+            state: "idle",
+            holdReason: "",
+            error: "",
+            model: "",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            capsHit: [],
+            ops: [],
+            checks: {},
+            reason: null as string | null,
+            canRun: true,
+            canApply: false,
+            canRevert: false,
+        };
+        const leftOut = { ...job, sessions: 0, reason: "this agent's work is marked private or skipped, or could not be checked", canRun: false };
+        const dreaming = (of: typeof job) => ({ version: 1, planId: "1-2", updatedMs: 5, route: { via: "cli", model: "claude-sonnet-5-5", priced: false }, jobs: [of] });
+        const domains = (skipped: boolean) => ({
+            version: 1,
+            planId: "1-2",
+            updatedMs: 1,
+            domains: [{ id: "d-1", name: "Site", key: "/work/site", folders: ["/work/site"], sessions: [], firstMs: 1, lastMs: 2, confidence: "clear", private: false, skipped }],
+        });
+        status = { ok: true, inventory: INVENTORY, domains: domains(false), ready: READY, dreaming: dreaming(job) };
+        let skipped = false;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/dreams")
+                ? { ok: true, planId: "1-2", dreaming: dreaming(skipped ? leftOut : job) }
+                : u.endsWith("/api/v1/move-in/domains/edit")
+                  ? ((skipped = true), { ok: true, domains: domains(true) })
+                  : u.endsWith("/api/v1/move-in/stores")
+                    ? STORES
+                    : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(false);
+        fireEvent.click(getByTestId("move-in-domain-include"));
+        await settle();
+        await settle();
+        await settle();
+        expect(container.textContent).toContain("marked private or skipped");
+        expect((getByRole("button", { name: "Dream now" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
     it("applies and undoes a memory pass from the dreaming panel", async () => {
         const baseJob = {
             proposedId: "a-1",
@@ -1321,6 +1436,8 @@ describe("MoveInView dry run", () => {
         expect(queryByText(/and imported sessions\./)).toBeNull();
         fireEvent.click(getByTestId("move-in-remove-kept"));
         await settle();
+        // Removing them deletes data, so the confirm is the destructive one.
+        expect(getByRole("button", { name: "Remove the imported sessions" }).closest(".ui-confirm-panel--destructive")).not.toBeNull();
         fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
         await settle();
         await settle();

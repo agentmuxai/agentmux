@@ -150,9 +150,9 @@ mod tests {
             number,
             board: "work".into(),
             board_id: board_id.into(),
-            host: "charlie".into(),
-            by: Some(MessageFlowEnd { agent: "agenty".into(), host: Some("narko".into()) }),
-            to: Some(MessageFlowEnd { agent: "maricon-2".into(), host: Some("charlie".into()) }),
+            host: "chamber".into(),
+            by: Some(MessageFlowEnd { agent: "agenty".into(), host: Some("niche".into()) }),
+            to: Some(MessageFlowEnd { agent: "maricon-2".into(), host: Some("chamber".into()) }),
             kind,
         }
     }
@@ -167,10 +167,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&e).unwrap(),
             serde_json::json!({
-                "task": { "number": 614, "board": "work", "host": "charlie" },
+                "task": { "number": 614, "board": "work", "host": "chamber" },
                 "at_ms": 7,
-                "by": { "agent": "agenty", "host": "narko" },
-                "to": { "agent": "maricon-2", "host": "charlie" },
+                "by": { "agent": "agenty", "host": "niche" },
+                "to": { "agent": "maricon-2", "host": "chamber" },
                 "kind": "handed_back",
             })
         );

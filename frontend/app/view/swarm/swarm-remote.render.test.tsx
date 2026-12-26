@@ -40,12 +40,12 @@ function modelWith() {
 }
 
 const data: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "host:narko",
-            display_name: "narko",
+            host_id: "host:niche",
+            display_name: "niche",
             tier: "host",
             channels: [
                 { channel: "dev-fix-lan", seen_at_ms: Date.now(), stale: false, os: "windows", agents: [{ name: "Loap", block_id: "b1", status: "working", line: "Fixing the login race", provider: "claude" }, { name: "Korp", block_id: "b2", status: "waiting" }] },
@@ -53,8 +53,8 @@ const data: SwarmOtherInstances = {
             ],
         },
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [{ channel: "stable", seen_at_ms: Date.now(), stale: false, os: "macos", agents: [{ name: "Manoz", block_id: "", status: "stopped" }, { name: "Opaz", block_id: "" }] }],
         },
@@ -81,11 +81,11 @@ describe("RemoteAgentRows", () => {
     it("lists every remote agent as a row: this machine's channels, then the LAN, by machine, by name", () => {
         const { container } = setup();
         expect(rows(container).map((r) => [text(r, ".swarm-remote-agent-name"), text(r, ".swarm-remote-title")])).toEqual([
-            ["Korp", "narko · dev-fix-lan"],
-            ["Loap", "narko · dev-fix-lan"],
-            ["Opaz", "narko · old"],
-            ["Manoz", "Area54"],
-            ["Opaz", "Area54"],
+            ["Korp", "niche · dev-fix-lan"],
+            ["Loap", "niche · dev-fix-lan"],
+            ["Opaz", "niche · old"],
+            ["Manoz", "Atrium"],
+            ["Opaz", "Atrium"],
             ["Zed", "legacy"],
         ]);
     });
@@ -186,7 +186,7 @@ describe("RemoteAgentRows", () => {
     it("selects an agent on another machine by where it is and its name, and one on this machine by its block id", () => {
         const { container, model } = setup();
         fireEvent.click(box(rows(container)[3]));
-        expect([...model.selectedBlockIdsAtom()]).toEqual(["remote:lan:area54#1/stable/Manoz"]);
+        expect([...model.selectedBlockIdsAtom()]).toEqual(["remote:lan:atrium#1/stable/Manoz"]);
         fireEvent.click(box(rows(container)[0]));
         expect(model.isSelected("b2")).toBe(true);
     });

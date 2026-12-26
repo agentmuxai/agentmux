@@ -7,7 +7,7 @@
  * stack but several blocks in the floater's tab; redocking those one block at
  * a time would land each as a pane of its own.
  *
- * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md
+ * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19
  */
 
 import { WorkspaceService } from "@/app/store/services";

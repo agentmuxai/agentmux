@@ -36,4 +36,11 @@ describe("origin container styles", () => {
     it("the jekt variant's body keeps the preview-box cap", () => {
         expect(rule(".agent-view .agent-origin-body")).toMatch(/max-height:/);
     });
+
+    it("a jekt's header wraps in a narrow pane, so its tags stay inside it", () => {
+        expect(rule(".agent-view .agent-origin-summary")).toMatch(/flex-wrap:\s*wrap/);
+        const sender = rule(".agent-view .agent-origin__peer");
+        expect(sender).toMatch(/min-width:\s*0/);
+        expect(sender).toMatch(/white-space:\s*normal/);
+    });
 });

@@ -218,4 +218,4 @@ Recommend **props** for now — avoids context machinery for a single value.
 
 - `SPEC_STREAMING_BASH_RUNNER_2026_05_11.md` — tool chunk delivery
 - `SPEC_PERSISTENT_SHELL_NODE_2026_06_11.md` — shell node log rendering (same log body, same fix applies)
-- [`docs/analysis/AGENT_PANE_REDUCER_AUDIT_2026_05_12.md`](../analysis/AGENT_PANE_REDUCER_AUDIT_2026_05_12.md) — zoom/layout invariants (INV-2)
+- `AGENT_PANE_REDUCER_AUDIT_2026_05_12.md` — zoom/layout invariants (INV-2)

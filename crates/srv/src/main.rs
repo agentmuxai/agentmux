@@ -3,6 +3,7 @@
 
 mod bootstrap;
 mod config;
+mod dev_home;
 mod headless;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod malloc_arenas;
@@ -107,6 +108,7 @@ fn exit_if_helper_child() {
 
 /// Prepares the process for headless or launcher-owned running; true when headless.
 fn prepare_process_mode() -> bool {
+    dev_home::refuse_or_continue(); // a dev build by hand has no isolated home; before the first write (headless: its key file)
     // The kind is decided here, once, from how srv was launched; a request that contradicts itself is refused.
     let kind = match headless::launch_kind() {
         Ok(kind) => kind,

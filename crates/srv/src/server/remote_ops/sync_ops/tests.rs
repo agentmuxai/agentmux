@@ -42,7 +42,7 @@ fn caller(instance: &str) -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-claimed".into(),
         slug: "loap".into(),
-        machine: "charlie".into(),
+        machine: "chamber".into(),
         instance_id: instance.into(),
         install_trusted: true,
         verification: Verification::Lan,

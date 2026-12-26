@@ -206,7 +206,7 @@ security-framework = "3.7"
 windows-native-keyring-store = "1"
 # Read-only COM access to Windows Defender Firewall and the network list, to
 # tell whether LAN peers can reach us (backend/lan/firewall_windows.rs,
-# SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2). Already in the tree at this
+# SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2). Already in the tree at this
 # version via sysinfo, so declaring it adds no new supply-chain surface.
 windows = { version = "0.61", features = [
     "Win32_Foundation",

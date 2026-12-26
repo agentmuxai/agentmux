@@ -640,7 +640,7 @@ impl AcpController {
     fn begin_process(&self) -> u64 {
         self.outstanding_prompt_ids.lock().unwrap().clear();
         self.srv_cancelled_prompts.lock().unwrap().clear();
-        self.health_monitor.set_active_turn(false);
+        self.health_monitor.cut_off_turn();
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_model_choice = None;
@@ -1030,6 +1030,29 @@ impl AcpController {
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
         session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
+
+    /// [`Self::spawn_env`] for a start, with the agent's linked account put over the folder the pane names.
+    fn start_env(&self, block_meta: &super::super::obj::MetaMapType) -> Result<HashMap<String, String>, String> {
+        let mut env_vars = self.spawn_env(block_meta);
+        add_linked_account(&mut env_vars, block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        Ok(env_vars)
+    }
+}
+
+/// Puts the pane's linked account over `env_vars`, at a session agent's start: see `inject_linked_account`.
+pub(super) fn add_linked_account(
+    env_vars: &mut HashMap<String, String>,
+    block_meta: &super::super::obj::MetaMapType,
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
+    identity_store: &Option<Arc<Store>>,
+) -> Result<(), String> {
+    // A controller built without the stores (a test) has no account to look up.
+    let (Some(mstore), Some(id_store), Some(identity_store)) = (mstore, id_store, identity_store) else { return Ok(()) };
+    crate::identity::resolver::inject_linked_account(mstore, id_store, identity_store, broker, block_id, block_meta, env_vars)
+        .map_err(|e| e.to_string())
 }
 
 /// The env a session agent's process (ACP or MSP) is spawned with: see
@@ -1073,6 +1096,13 @@ pub(super) fn session_agent_env(
     crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     env_vars
+}
+
+impl super::resync_steps::LeftStopped for AcpController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
 }
 
 impl Controller for AcpController {
@@ -1135,7 +1165,7 @@ impl Controller for AcpController {
         if in_container {
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
-        let mut env_vars = self.spawn_env(&block_meta);
+        let mut env_vars = self.start_env(&block_meta)?;
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
@@ -1189,6 +1219,7 @@ impl Controller for AcpController {
         }
 
         // Kill the process
+        self.health_monitor.note_turn_cut_off();
         let (kill_tx, vertex_reservations, vertex_usage) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
@@ -1262,6 +1293,10 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "acp_account_tests.rs"]
+mod account_tests;
 
 #[cfg(all(test, unix))]
 #[path = "acp_killed_tests.rs"]

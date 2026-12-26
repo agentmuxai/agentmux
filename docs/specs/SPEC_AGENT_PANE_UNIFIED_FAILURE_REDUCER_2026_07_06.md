@@ -2,14 +2,14 @@
 
 **Date:** 2026-07-06
 **Author:** Agent2
-**Status:** implemented — #1987 moved failure state into the pane reducer. Deliberate change: the auto-retry countdown and budget stay in `hooks/useAgentFailure.ts`; `AutoRetryElapsed` was not built. Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** implemented — #1987 moved failure state into the pane reducer. Deliberate change: the auto-retry countdown and budget stay in `hooks/useAgentFailure.ts`; `AutoRetryElapsed` was not built. Verified against code 2026-10-14 (triage).
 **Scope:** [`frontend/app/store/agent-pane-state/`](../../frontend/app/store/agent-pane-state) (the turn-phase reducer), [`frontend/app/view/agent/hooks/useAgentFailure.ts`](../../frontend/app/view/agent/hooks/useAgentFailure.ts), [`frontend/app/view/agent/useAgentStream.ts`](../../frontend/app/view/agent/useAgentStream.ts), [`frontend/app/view/agent/hooks/useControllerStatusEvents.ts`](../../frontend/app/view/agent/hooks/useControllerStatusEvents.ts). This spec **builds on** existing work — it is not a green-field design.
 **Related (must-read first):**
 [`docs/specs/SPEC_AGENT_PANE_STATE_MACHINE_2026_05_23.md`](SPEC_AGENT_PANE_STATE_MACHINE_2026_05_23.md) (the `TurnPhase` discriminated union this spec extends),
 [`docs/specs/SPEC_WORKING_STATE_LIVENESS_MODEL_2026_06_29.md`](SPEC_WORKING_STATE_LIVENESS_MODEL_2026_06_29.md) (the liveness-recovery watchdog this spec's fix intersects with),
 [`docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md`](SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md) (the failure-recovery banner UI this spec's hook currently drives — kept presentation-only by design at the time),
 [`docs/specs/SPEC_AGENT_FAILURE_DIAGNOSTICS_2026_06_11.md`](SPEC_AGENT_FAILURE_DIAGNOSTICS_2026_06_11.md) (the backend `AgentFailure` classifier),
-[`docs/analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md`](../analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md) (the bug report that motivated this spec — read first for the concrete symptom).
+`ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md` (the bug report that motivated this spec — read first for the concrete symptom).
 
 ---
 

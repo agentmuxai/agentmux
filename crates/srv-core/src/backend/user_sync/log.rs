@@ -9,7 +9,7 @@
 //!
 //! Functions take a `&Connection` so the whole layer is tested against in-memory stores of fake machines.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,14 @@ pub(crate) const SCHEMA: &str = "
         origin     TEXT NOT NULL,
         seq        INTEGER NOT NULL,
         PRIMARY KEY (collection, record)
+    );
+    -- Records to keep if they count and lose: stored void as they arrived (no adapter has been shown them), or held
+    -- by one until they stopped counting.
+    CREATE TABLE IF NOT EXISTS db_sync_untaken (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
     );
     CREATE TABLE IF NOT EXISTS db_sync_recheck (
         collection TEXT NOT NULL,
@@ -231,6 +239,10 @@ pub fn set_epoch(conn: &Connection, id: &str, epoch: u32, ended: &Vector) -> rus
 /// for each epoch left, what each remaining member had written at it. Several statements: the caller makes them one
 /// (`ops::sync_epoch` and `ops::store_chain` do), so a failure part-way leaves nothing changed.
 pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vector)]) -> rusqlite::Result<()> {
+    // Most calls change nothing, and telling which rows a change moves reads the whole log twice.
+    if epochs_are(conn, id, epoch, cuts)? {
+        return Ok(());
+    }
     let before = standing(conn, id)?;
     conn.execute("DELETE FROM db_sync_epoch_cut WHERE collection = ?1", params![id])?;
     for (left, ended) in cuts {
@@ -256,6 +268,18 @@ pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vect
     Ok(())
 }
 
+/// Whether the log already holds exactly this key epoch and these ends.
+fn epochs_are(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vector)]) -> rusqlite::Result<bool> {
+    if collection_epoch(conn, id)? != Some(epoch) {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare("SELECT epoch, origin, last_seq FROM db_sync_epoch_cut WHERE collection = ?1")?;
+    let rows = stmt.query_map(params![id], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+    let held: BTreeSet<(u32, String, i64)> = rows.collect::<Result<_, _>>()?;
+    let wanted = cuts.iter().flat_map(|(left, ended)| ended.iter().map(move |(origin, last)| (*left, origin.clone(), *last as i64)));
+    Ok(held == wanted.collect())
+}
+
 /// Whether each row of the collection counts: it is at the collection's epoch, or within the end its origin had at its
 /// own epoch, and it was not set aside for its date (`aside`). (A row that does not count is kept so its origin's sequence
 /// is unbroken, and changes nothing.)
@@ -278,7 +302,9 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
 /// stored as void under a removal that then lost a fork counts now and is merged as it would have been, and one that
 /// no longer counts stops being its record's state. What counts is merged oldest version first, as the adapter would
 /// have taken the records in; what `me` wrote is kept whether or not it counts (it is written again at the current
-/// epoch, which supersedes it). Answers how many records' state moved.
+/// epoch, which supersedes it). An adapter may read the log, so a record's rows are put back one at a time as they are
+/// replayed: what a void row, or one still to come, says it replaced is not held yet. Answers how many records' state
+/// moved.
 pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
     let moved = settle_noted(&tx, collection, me, adapter)?;
@@ -301,36 +327,102 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
     let set_aside = super::aside::all(tx, collection)?;
     let mut moved = 0;
     for record in records {
-        let mut counted: Vec<Record> = {
+        let rows: Vec<Record> = {
             let mut stmt = tx.prepare(&format!("SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND record = ?2"))?;
             let rows = stmt.query_map(params![collection, record], record_of)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        counted.retain(|r| {
+        let (mut counted, void): (Vec<Record>, Vec<Record>) = rows.into_iter().partition(|r| {
             let row = (r.header.origin.clone(), r.header.seq);
             !set_aside.contains(&row) && (r.header.origin == me || standing.get(&row).copied().unwrap_or(false))
         });
         counted.sort_by(|a, b| a.header.version.cmp(&b.header.version));
+        let mut untaken = untaken_of(tx, collection, &record)?;
+        move_out(tx, collection, &record)?;
         let mut state: Option<&Header> = None;
         for r in &counted {
-            match adapter.merge(state, &r.header) {
+            put_back(tx, &r.header)?;
+            match adapter.replay(state, &r.header) {
                 Merge::Applied | Merge::Conflict { current: Side::Incoming } => state = Some(&r.header),
                 Merge::KeptLocal | Merge::Conflict { current: Side::Local } => {}
             }
         }
-        let was = current(tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
-        if was != state.map(|h| (h.origin.clone(), h.seq)) {
+        put_back_rest(tx)?;
+        let was = current(tx, collection, &record)?.map(|r| r.header);
+        // The values the adapter held that count no longer: the one that stood, and those it was made on. One that counts
+        // again and loses is kept beside what stands, as one never taken is. A row set aside for its date is not.
+        let mut held = was.as_ref().map(|h| h.version.clone());
+        while let Some(h) = held.and_then(|v| void.iter().map(|r| &r.header).find(|h| h.version == v)) {
+            if !set_aside.contains(&(h.origin.clone(), h.seq)) {
+                mark_untaken(tx, h)?;
+            }
+            held = h.base.clone().filter(|base| *base < h.version);
+        }
+        // Whether a counted version was made on top of `v`.
+        let followed = |v: &Version| counted.iter().any(|r| r.header.base.as_ref() == Some(v));
+        if was.as_ref().map(|h| (&h.origin, h.seq)) != state.map(|h| (&h.origin, h.seq)) {
             moved += 1;
             match state {
-                Some(h) => point_state(tx, h)?,
+                Some(h) => {
+                    point_state(tx, h)?;
+                    // What stood before, when `h` was made apart from it and is the later of the two.
+                    let passed = was.as_ref().filter(|w| {
+                        w.version < h.version && !followed(&w.version) && counted.iter().any(|r| r.header.origin == w.origin && r.header.seq == w.seq)
+                    });
+                    adapter.settled(passed, h);
+                }
                 None => {
                     tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
                 }
             }
         }
+        for r in &counted {
+            let Header { origin, seq, .. } = &r.header;
+            if untaken.remove(&(origin.clone(), *seq)) {
+                if let Some(h) = state.filter(|h| (&h.origin, h.seq) != (origin, *seq) && !followed(&r.header.version)) {
+                    adapter.lost(h, &r.header);
+                }
+                tx.execute("DELETE FROM db_sync_untaken WHERE collection = ?1 AND origin = ?2 AND seq = ?3", params![collection, origin, *seq as i64])?;
+            }
+        }
     }
     tx.execute("DELETE FROM db_sync_recheck WHERE collection = ?1", params![collection])?;
     Ok(moved)
+}
+
+/// Notes that the row headed `h` is to be kept if it counts and loses.
+fn mark_untaken(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    conn.execute("INSERT OR IGNORE INTO db_sync_untaken (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+    Ok(())
+}
+
+/// The rows of `record` to keep if they count and lose ([`mark_untaken`]), by origin and sequence.
+fn untaken_of(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<BTreeSet<(String, u64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT u.origin, u.seq FROM db_sync_untaken u
+         JOIN db_sync_log l ON l.collection = u.collection AND l.origin = u.origin AND l.seq = u.seq
+         WHERE u.collection = ?1 AND l.record = ?2",
+    )?;
+    let rows = stmt.query_map(params![collection, record], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+    rows.collect()
+}
+
+/// Moves the rows of `record` out of the log, into a table of this connection's own.
+fn move_out(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TEMP TABLE IF NOT EXISTS sync_aside AS SELECT * FROM db_sync_log WHERE 0")?;
+    conn.execute("INSERT INTO temp.sync_aside SELECT * FROM db_sync_log WHERE collection = ?1 AND record = ?2", params![collection, record])?;
+    conn.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND record = ?2", params![collection, record])?;
+    Ok(())
+}
+
+fn put_back(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO db_sync_log SELECT * FROM temp.sync_aside WHERE origin = ?1 AND seq = ?2", params![h.origin, h.seq as i64])?;
+    Ok(())
+}
+
+/// Puts back the rows [`move_out`] moved and [`put_back`] did not.
+fn put_back_rest(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("INSERT OR IGNORE INTO db_sync_log SELECT * FROM temp.sync_aside; DELETE FROM temp.sync_aside")
 }
 
 /// The last sequence its origin had written at the epoch `h` is at, as the membership change that ended the epoch
@@ -803,6 +895,7 @@ pub fn apply_remote_floored(
         let tx = conn.unchecked_transaction()?;
         give_up_earlier(&tx, h, clock, now_ms, adapter)?;
         insert_log(&tx, rec)?;
+        mark_untaken(&tx, h)?;
         tx.commit()?;
         return Ok(Outcome::Void);
     }

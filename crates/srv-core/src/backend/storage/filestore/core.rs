@@ -115,7 +115,7 @@ pub(super) fn slowest_phase(begin: std::time::Duration, body: std::time::Duratio
 /// SQLite (3.45.0), whose WAL-reset bug can corrupt a database several processes
 /// write. Such a build runs on without the global store, as it does when that
 /// store can't be opened (`bootstrap/stores.rs`).
-/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md section 6.
+/// RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 section 6.
 pub const GLOBAL_TRANSCRIPT_STORE_VERSION: i64 = 2;
 
 /// `user_version` of a GLOBAL transcript store that may hold compressed frames
@@ -397,6 +397,14 @@ impl FileStore {
     /// in-memory store and before the first check has finished.
     pub fn integrity(&self) -> Option<super::checkpointer::Integrity> {
         self.checkpointer.as_ref().and_then(|c| c.integrity())
+    }
+
+    /// Have `tell` told of a problem that check finds, one already found among them. It may be told of the same one again,
+    /// and is called on the thread that checks, or on this one.
+    pub fn on_damage(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
+        if let Some(checkpointer) = &self.checkpointer {
+            checkpointer.on_damage(std::sync::Arc::new(tell));
+        }
     }
 
     fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64, durable: bool) -> Result<Self, StoreError> {
@@ -1138,6 +1146,19 @@ impl FileStore {
 
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(StoreError::Sqlite)
+    }
+
+    /// The names of a zone's files that start with `prefix`: a range scan on the primary key.
+    #[track_caller]
+    pub fn names_with_prefix(&self, zone_id: &str, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let upper = format!("{prefix}\u{10FFFF}");
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT name FROM db_wave_file WHERE zoneid = ?1 AND name >= ?2 AND name < ?3",
+            )?;
+            let rows = stmt.query_map(params![zone_id, prefix, upper], |row| row.get(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
     }
 
     /// Zone IDs that start with `prefix`, in no particular order. A range scan

@@ -49,6 +49,23 @@
     }
 }
 
+// On Windows the page is fitted to what the window shows, inside the border Windows draws over its edges
+// (floater-ring-fit.ts), so the pane's ring has all four of its sides. A margin, so the page needs no position.
+.floating-pane-workspace[data-floater-fit] {
+    flex: none;
+    width: var(--floater-fit-w);
+    height: var(--floater-fit-h);
+    margin: var(--floater-fit-edge);
+    // The tile layout rounds a pane's size up to a whole CSS px: never past the page.
+    .tile-node {
+        max-width: 100%;
+        max-height: 100%;
+    }
+    .pane-stack {
+        --pane-ring-width: var(--floater-fit-ring);
+    }
+}
+
 // While an edge of the floater is dragged the page keeps the size it had at the press (floater-edge-hold.ts): it is
 // pinned to the sides that do not move on screen and the window clips it, so a new window size lays nothing out until
 // the release. `fixed` is relative to the window's viewport, which is the window.

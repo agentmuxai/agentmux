@@ -37,6 +37,8 @@ impl AcpController {
 
     /// Starts the harness of the agent on `meta` in its container. Everything but the container itself is done here: the session is
     /// registered, `initialize` is queued, and what the container needs is handed to a task.
+    // No account step here: a container is given no host sign-in folder (`GROK_HOME` is the agent's own volume), so
+    // a linked account reaches it neither as its folder nor as the shared one. Of these harnesses only Grok takes one.
     pub(super) fn start_in_container(
         &self,
         meta: &crate::backend::obj::MetaMapType,
@@ -183,6 +185,9 @@ impl AcpController {
             Self::set_status(&mut inner, STATUS_DONE);
         }
         let turn_was_active = self.health_monitor.is_active_turn();
+        if turn_was_active {
+            self.health_monitor.note_turn_failed();
+        }
         self.health_monitor.set_active_turn(false);
         // The start's own rows (the image, the install) say where it stopped; this says why, as an error the person reads.
         error_in_pane(&self.block_id, self.broker.as_ref(), self.filestore.as_ref(), &self.mstore, error, turn_was_active);

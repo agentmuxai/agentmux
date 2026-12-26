@@ -394,7 +394,7 @@ async fn run_prepare(
     };
     // Wait for the process, not for stderr's EOF: a grandchild that inherited
     // stderr would hold it open after migrate exits and leave the splash on
-    // "Updating data" forever (docs/analysis/ANALYSIS_MIGRATE_STDOUT_HANG_2026_06_26.md).
+    // "Updating data" forever (ANALYSIS_MIGRATE_STDOUT_HANG_2026_06_26).
     // The process itself gets no deadline: it may wait up to 30 minutes for
     // another instance's migration lock, and the splash shows that wait.
     let mut stderr = child.stderr.take().map(|s| BufReader::new(s).lines());

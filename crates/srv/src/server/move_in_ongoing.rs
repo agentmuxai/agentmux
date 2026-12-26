@@ -67,6 +67,8 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
     let enabled = body.enabled;
     let days = body.days;
     let kick_after = matches!(action.as_str(), "start" | "extend" | "toggleStore");
+    // Turning it on or off is noted here too, for the other installed versions.
+    let shared = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let now = agentmux_common::time::now_ms();
         let _state = matches!(action.as_str(), "start" | "extend" | "stop" | "toggleStore").then(ongoing::lock_state);
@@ -81,6 +83,7 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
                 let plan_id = plan_id_of(&data_dir, &some_plan)?;
                 let inventory = crate::backend::move_in::plan::read(&data_dir, &plan_id).ok_or("the plan could not be read")?;
                 let tools = ongoing::tools_for_plan(&inventory);
+                ongoing::note_on(&shared)?;
                 let started = ongoing::start(&data_dir, &plan_id, now, tools)?;
                 let status = ongoing::status_of(&started, now);
                 return Ok(json!({ "ok": true, "ongoing": status, "stores": store_toggles(&started.tools) }));
@@ -88,6 +91,7 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
             "extend" => {
                 let mut current = ongoing::read(&data_dir)?.ok_or("ongoing mode is not on")?;
                 ongoing::extend(&mut current, now, days)?;
+                ongoing::note_on(&shared)?;
                 ongoing::write(&data_dir, &current)?;
                 let status = ongoing::status_of(&current, now);
                 return Ok(json!({ "ok": true, "ongoing": status, "stores": store_toggles(&current.tools) }));
@@ -110,6 +114,7 @@ pub(crate) async fn handle_ongoing(State(state): State<AppState>, Json(body): Js
                     }
                 });
                 ongoing::stop_polling(&mut current);
+                ongoing::note_off(&shared)?;
                 ongoing::write(&data_dir, &current)?;
                 let status = ongoing::status_of(&current, now);
                 return Ok(json!({ "ok": true, "ongoing": status, "stores": store_toggles(&current.tools) }));

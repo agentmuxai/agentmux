@@ -172,6 +172,127 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
 
+/// A controller of the agent's own kind that counts what is asked of it. `status` is its process's.
+struct Counting {
+    block: String,
+    status: &'static str,
+    started: std::sync::atomic::AtomicUsize,
+    stopped: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    /// Registered for `block`, as a window's resync leaves one.
+    fn there(block: &str, status: &'static str) -> std::sync::Arc<Self> {
+        let ctrl = std::sync::Arc::new(Self { block: block.to_string(), status, started: Default::default(), stopped: Default::default() });
+        blockcontroller::register_controller(block, ctrl.clone());
+        ctrl
+    }
+
+    /// How often it was started and stopped.
+    fn asked(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering::SeqCst;
+        (self.started.load(SeqCst), self.stopped.load(SeqCst))
+    }
+}
+
+impl blockcontroller::Controller for Counting {
+    fn start(&self, _: obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+        self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        self.stopped.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus {
+            blockid: self.block.clone(),
+            shellprocstatus: self.status.to_string(),
+            shellprocconnname: "local".to_string(),
+            ..Default::default()
+        }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "persistent"
+    }
+    fn block_id(&self) -> &str {
+        &self.block
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A window made or restarted the controller before the start got its turn: its process is kept, not killed and started
+/// again. One whose process has ended by then is replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_keeps_the_process_a_window_started_meanwhile_and_replaces_one_that_had_ended() {
+    let state = crate::server::tests::test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let provider = providers::get_provider("claude").unwrap();
+    assert_eq!(provider.controller_type_str(), "persistent", "the kind `Counting` says it is");
+    let is_there = |block: &str| blockcontroller::get_controller(block).is_some_and(|c| c.as_any().is::<Counting>());
+
+    let block = seed_agent_block(&state, &tabs[0], "ag-meanwhile").await;
+    let agent = state.mstore.agent_def_get("ag-meanwhile").unwrap().unwrap();
+    let start = || agent_attach::start_controller(&state, &agent, provider, &block, "").unwrap();
+
+    let running = Counting::there(&block, blockcontroller::STATUS_RUNNING);
+    start();
+    assert_eq!(running.asked(), (0, 0), "the window's process is neither killed nor started again");
+    assert!(is_there(&block));
+    blockcontroller::delete_controller(&block);
+
+    let ended = Counting::there(&block, blockcontroller::STATUS_DONE);
+    start();
+    assert_eq!(ended.asked(), (0, 1), "one that had ended is replaced");
+    assert!(!is_there(&block));
+    blockcontroller::delete_controller(&block);
+}
+
+/// What the updates a window got for `block` say the agent is wanted to be, oldest first.
+fn desired_told(rx: &mut crate::backend::eventbus::WsReceivers, block: &str) -> Vec<String> {
+    let oref = format!("block:{block}");
+    let mut told = Vec::new();
+    while let Ok(frame) = rx.priority.try_recv() {
+        if frame["oref"] == oref.as_str() {
+            told.extend(frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string));
+        }
+    }
+    told
+}
+
+/// A pane reads `agent:desired` from its window's copy of the block: a start that only wrote the store
+/// left it saying the agent was stopped while the agent ran.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_start_of_a_stopped_agent_tells_open_windows_it_is_wanted_running() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, tabs) = parked_agent(&state, "ag-tell").await;
+    let mut rx = state.event_bus.register_ws("attach-tells", "");
+    let stop = || agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    let running = Some("running".to_string());
+
+    stop();
+    agent_attach::start_agent(&state, "ag-tell").await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "a start with no pane");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open that attaches the parked block");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[1]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open where the pane already is");
+
+    stop();
+    open_agent_impl(&state, open_cmd("ag-tell", Some(&tabs[0]))).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), running, "an open from another tab");
+}
+
 /// Give the block an environment value that can't be opened here, as after the Vault key is lost: its process is never started.
 fn seal_env_shut(state: &AppState, block: &str) {
     let mut stored = state.mstore.must_get::<Block>(block).unwrap();
@@ -219,4 +340,40 @@ async fn an_open_that_is_refused_says_why_wherever_the_agents_pane_is() {
         let stored = state.mstore.get::<Block>(block).unwrap().unwrap();
         assert_eq!(agent_attach::desired_of(&stored), None);
     }
+}
+
+/// A refused start sends no window a "running": an open pane goes on saying the agent is stopped, which it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_start_of_a_stopped_agent_leaves_open_windows_saying_stopped() {
+    let state = crate::server::tests::test_state();
+    let (block, tabs) = parked_agent(&state, "ag-still").await;
+    agent_attach::set_desired(&state.mstore, &block, agent_attach::DESIRED_STOPPED);
+    seal_env_shut(&state, &block);
+    let mut rx = state.event_bus.register_ws("attach-refused", "");
+
+    assert!(agent_attach::start_agent(&state, "ag-still").await.is_err());
+    assert!(open_agent_impl(&state, open_cmd("ag-still", Some(&tabs[1]))).await.is_err());
+
+    let told = desired_told(&mut rx, &block);
+    assert!(told.iter().all(|d| d == "stopped"), "{told:?}");
+    let stored = state.mstore.get::<Block>(&block).unwrap().unwrap();
+    assert_eq!(agent_attach::desired_of(&stored).as_deref(), Some("stopped"));
+}
+
+/// The same for a stop: the write alone left an open pane with no "Stopped" panel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_tells_open_windows_the_agent_is_wanted_stopped() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, _tabs) = parked_agent(&state, "ag-halt").await;
+    agent_attach::start_agent(&state, "ag-halt").await.unwrap();
+    let mut rx = state.event_bus.register_ws("stop-tells", "");
+    let stopped = Some("stopped".to_string());
+
+    crate::sagas::agent_teardown::stop(&state, &block, true, Some(false)).await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), stopped, "a stop someone asked for");
+
+    agent_attach::start_agent(&state, "ag-halt").await.unwrap();
+    crate::sagas::agent_teardown::stop_by_agentmux(&state, &block, "a test").await.unwrap();
+    assert_eq!(desired_told(&mut rx, &block).pop(), stopped, "a stop AgentMux decided");
 }

@@ -321,7 +321,7 @@ pub(super) fn let_go(conn: &Connection, collection: &str, rows: &[(String, u64)]
         }
     }
     for (origin, seq) in rows {
-        for table in ["db_sync_log", "db_sync_state", "db_sync_aside", "db_sync_recheck", "db_sync_waiting"] {
+        for table in ["db_sync_log", "db_sync_state", "db_sync_aside", "db_sync_recheck", "db_sync_waiting", "db_sync_untaken"] {
             conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1 AND origin = ?2 AND seq = ?3"), params![collection, origin, *seq as i64])?;
         }
     }

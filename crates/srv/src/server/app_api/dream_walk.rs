@@ -341,6 +341,11 @@ async fn try_runners(
     let steps = plan(&runners, selecting, &need, Order::Fixed).steps;
     let mut last: Option<CallFailed> = None;
     for (n, step) in steps.iter().enumerate() {
+        // Stopped while it waited for an assistant: the next runner must not take it up.
+        if crate::server::assistant::dream_inflight::stop_requested(&ctx.dream_id) {
+            let reason = crate::server::assistant::dream_pass::STOPPED.to_string();
+            return Err(CallFailed { reason, spent: None, skip: true });
+        }
         let attempt = n as u32 + 1;
         let (Some(cfg), Some(runner)) = (cfgs.iter().find(|c| c.id == step.runner_id), runners.iter().find(|r| r.id == step.runner_id)) else { continue };
         if let Some(code) = step.refused {
@@ -403,7 +408,10 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
     // From here the pass is in an assistant's hands, which the sweep of dead passes leaves alone until it ends.
     crate::server::assistant::dream_inflight::note_pass(&ctx.dream_id);
     let work_id = crate::server::assistant::dream_pass::task_in(state, &ctx.assistant, &entry).await?;
-    crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt).await
+    use crate::server::assistant::dream_pass::{CLAIM_WAIT, CLAIM_WAIT_FIRST};
+    let first = ctx.proposers.first().is_some_and(|r| r.kind == Kind::Assistant && r.connection == cfg.connection);
+    let wait = if first { CLAIM_WAIT_FIRST } else { CLAIM_WAIT };
+    crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt, wait).await
 }
 
 /// A pass whose task panics or is aborted never reaches `finish_assistant`: the walk going away finishes it, so the assistant's tasks

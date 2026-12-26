@@ -139,22 +139,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         assert!(
-            !always_allowed_in(home, "korp", "area54"),
+            !always_allowed_in(home, "korp", "atrium"),
             "nothing until the user says so"
         );
-        remember_in(home, "Korp", "area54").unwrap();
-        remember_in(home, "korp", "area54").unwrap();
-        assert!(always_allowed_in(home, "korp", "area54"));
+        remember_in(home, "Korp", "atrium").unwrap();
+        remember_in(home, "korp", "atrium").unwrap();
+        assert!(always_allowed_in(home, "korp", "atrium"));
         assert!(
-            always_allowed_in(home, "KORP", " area54 "),
+            always_allowed_in(home, "KORP", " atrium "),
             "agent ids ignore case"
         );
         assert!(
-            !always_allowed_in(home, "korp", "Area54"),
+            !always_allowed_in(home, "korp", "Atrium"),
             "host names are exact"
         );
         assert!(
-            !always_allowed_in(home, "agentx", "area54"),
+            !always_allowed_in(home, "agentx", "atrium"),
             "another agent is asked"
         );
         assert!(
@@ -162,44 +162,44 @@ mod tests {
             "another host is asked"
         );
         let text = std::fs::read_to_string(home.join(FILE_NAME)).unwrap();
-        assert_eq!(text.matches("area54").count(), 1, "stored once: {text}");
+        assert_eq!(text.matches("atrium").count(), 1, "stored once: {text}");
     }
 
     #[test]
     fn revoking_asks_again_and_leaves_the_others() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        remember_in(home, "korp", "area54").unwrap();
+        remember_in(home, "korp", "atrium").unwrap();
         remember_in(home, "korp", "nas").unwrap();
-        remember_in(home, "agentx", "area54").unwrap();
-        assert!(revoke_in(home, "KORP", " area54 ").unwrap());
-        assert!(!always_allowed_in(home, "korp", "area54"));
+        remember_in(home, "agentx", "atrium").unwrap();
+        assert!(revoke_in(home, "KORP", " atrium ").unwrap());
+        assert!(!always_allowed_in(home, "korp", "atrium"));
         assert!(always_allowed_in(home, "korp", "nas"), "another host keeps its grant");
-        assert!(always_allowed_in(home, "agentx", "area54"), "another agent keeps its grant");
-        assert!(!revoke_in(home, "korp", "area54").unwrap(), "nothing left to revoke");
+        assert!(always_allowed_in(home, "agentx", "atrium"), "another agent keeps its grant");
+        assert!(!revoke_in(home, "korp", "atrium").unwrap(), "nothing left to revoke");
     }
 
     #[test]
     fn an_unreadable_file_grants_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FILE_NAME), "not json").unwrap();
-        assert!(!always_allowed_in(dir.path(), "korp", "area54"));
+        assert!(!always_allowed_in(dir.path(), "korp", "atrium"));
     }
 
     #[test]
     fn a_file_that_cannot_be_read_is_never_saved_over() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
-        remember_in(home, "korp", "area54").unwrap();
+        remember_in(home, "korp", "atrium").unwrap();
         remember_in(home, "korp", "nas").unwrap();
         let path = home.join(FILE_NAME);
         // Damaged: the grants in it are lost to the reader, but not to the person who can repair the file.
         std::fs::write(&path, b"{\"always\": [ {\"agent\": \"korp\", ").unwrap();
         let before = std::fs::read(&path).unwrap();
-        assert!(remember_in(home, "agentx", "area54").is_err(), "a grant is not saved on top of a file that can't be read");
+        assert!(remember_in(home, "agentx", "atrium").is_err(), "a grant is not saved on top of a file that can't be read");
         assert!(revoke_in(home, "korp", "nas").is_err(), "and nothing is revoked or reported as absent");
         assert_eq!(std::fs::read(&path).unwrap(), before, "the original bytes survive");
-        assert!(!always_allowed_in(home, "korp", "area54") && all_in(home).is_empty(), "nothing is honoured while it is unreadable");
+        assert!(!always_allowed_in(home, "korp", "atrium") && all_in(home).is_empty(), "nothing is honoured while it is unreadable");
         assert!(!path.with_extension("json.tmp").exists(), "no temporary file is left");
     }
 
@@ -207,8 +207,8 @@ mod tests {
     fn a_missing_file_is_an_empty_list_and_the_first_grant_creates_it() {
         let dir = tempfile::tempdir().unwrap();
         assert!(all_in(dir.path()).is_empty());
-        assert!(!revoke_in(dir.path(), "korp", "area54").unwrap());
-        remember_in(dir.path(), "korp", "area54").unwrap();
-        assert!(always_allowed_in(dir.path(), "korp", "area54"));
+        assert!(!revoke_in(dir.path(), "korp", "atrium").unwrap());
+        remember_in(dir.path(), "korp", "atrium").unwrap();
+        assert!(always_allowed_in(dir.path(), "korp", "atrium"));
     }
 }

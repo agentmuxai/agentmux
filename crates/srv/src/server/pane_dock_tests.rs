@@ -434,3 +434,126 @@ async fn a_float_is_announced_through_the_callers_window_and_a_dock_answers_wher
     assert_eq!(body["tab_id"], json!(other_tab), "{body}");
     pane_openers::forget(&pane);
 }
+
+/// Whether `tab`'s layout has a place for `block`: without one, no screen shows it.
+async fn has_a_place(state: &AppState, tab: &str, block: &str) -> bool {
+    let s = state.srv_state.lock().await;
+    s.tabs[tab].rootnode.as_ref().is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, block).is_some())
+}
+
+/// A floating pane of `agent`'s, floated out of the tab of `own`: its tab and workspace.
+async fn floated(state: &AppState, agent: &str, own: &str, pane: &str) -> (String, String) {
+    let (status, body) = said(float(state, agent, &request("float", pane, Some(own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    home_of(state, pane).await.unwrap()
+}
+
+/// The floating window closes itself as soon as its tab is empty, which can be before the move has taken the pane out of
+/// that tab's layout: the pane still lands in the agent's tab, with a place there.
+#[tokio::test]
+async fn a_dock_keeps_the_pane_on_screen_when_the_floating_window_closes_mid_move() {
+    let state = test_state();
+    let (tab, _, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    watch(&state, rect());
+    let (floater_tab, _) = floated(&state, &agent, &own, &pane).await;
+
+    let ask = request("dock", &pane, Some(&own));
+    let docked = crate::server::service::SOURCE_WINDOW_CLOSES.scope((), dock(&state, &agent, &ask)).await;
+
+    let (status, body) = said(docked).await;
+    assert!(!state.srv_state.lock().await.tabs.contains_key(&floater_tab), "the window did close mid-move");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab);
+    assert!(has_a_place(&state, &tab, &pane).await, "on screen");
+    pane_openers::forget(&pane);
+}
+
+#[tokio::test]
+async fn a_stops_docking_keeps_the_pane_on_screen_when_the_floating_window_closes_mid_move() {
+    let state = test_state();
+    let (tab, _, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    watch(&state, rect());
+    let (floater_tab, _) = floated(&state, &agent, &own, &pane).await;
+
+    let docked = crate::server::service::SOURCE_WINDOW_CLOSES.scope((), dock_all(&state, &agent, &own)).await;
+
+    assert!(!state.srv_state.lock().await.tabs.contains_key(&floater_tab), "the window did close mid-move");
+    assert_eq!(docked, 1);
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab);
+    assert!(has_a_place(&state, &tab, &pane).await, "on screen");
+    pane_openers::forget(&pane);
+}
+
+/// The undo of a failed placement has no tab to go back to either: the pane keeps a place where it was moved.
+#[tokio::test]
+async fn a_failed_placement_after_the_floating_window_closed_still_leaves_the_pane_on_screen() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    watch(&state, rect());
+    let (floater_tab, floater_ws) = floated(&state, &agent, &own, &pane).await;
+
+    // As a tab of a pane the target does not have: the placement fails.
+    let args = vec![json!(pane), json!(floater_tab), json!(floater_ws), json!(tab), json!(ws), json!("no-such-pane"), json!(null), json!(true)];
+    let call = service_call("RedockFloatingPane", args);
+    let ret = crate::server::service::SOURCE_WINDOW_CLOSES.scope((), crate::server::service::handle_redock_floating_pane(&state, &call)).await;
+
+    assert!(ret.error.is_some_and(|e| e.starts_with("redock layout action failed")));
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab);
+    assert!(has_a_place(&state, &tab, &pane).await, "on screen");
+    pane_openers::forget(&pane);
+}
+
+/// What the window `win-{ws}` records of its Editor panes holding unsaved text.
+fn says_unsaved(state: &AppState, ws: &str, panes: &[&str]) {
+    let mut row = state.mstore.get::<crate::backend::obj::Window>(&format!("win-{ws}")).unwrap().expect("the window's row");
+    row.meta.insert("window:unsavedpanes".to_string(), json!(panes));
+    state.mstore.update(&mut row).unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_does_not_move_an_editor_that_holds_unsaved_text() {
+    let state = test_state();
+    let (tab, ws, own, pane) = a_tab_with_two_panes(&state, "editor").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    let float_it = || request("float", &pane, Some(&own));
+    let refused_with = |body: &serde_json::Value, code: &str| assert!(body["error"].as_str().unwrap().starts_with(code), "{body}");
+
+    // The window has not said what it holds, then says this pane holds unsaved text: it stays where it is.
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED_UNKNOWN:");
+    says_unsaved(&state, &ws, &[pane.as_str()]);
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED:");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, tab, "nothing moved");
+
+    // Another pane's unsaved text is not this one's: it floats.
+    says_unsaved(&state, &ws, &[own.as_str()]);
+    watch(&state, rect());
+    let (status, body) = said(float(&state, &agent, &float_it()).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Floating, in a window of its own: neither a dock nor the agent's stop brings it back while it holds text.
+    let (floated_tab, floated_ws) = home_of(&state, &pane).await.unwrap();
+    dispatch_apply(&state, Command::CreateWindow { window_id: format!("win-{floated_ws}"), workspace_id: floated_ws.clone() }).await;
+    says_unsaved(&state, &floated_ws, &[pane.as_str()]);
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    refused_with(&body, "UNSAVED:");
+    assert_eq!(dock_all(&state, &agent, &own).await, 0);
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, floated_tab, "still floating");
+
+    // Saved: it docks.
+    says_unsaved(&state, &floated_ws, &[]);
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    pane_openers::forget(&pane);
+}
