@@ -989,3 +989,17 @@ fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_
         assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lease_extended_on_a_runtime_worker_is_stored_when_the_call_returns() {
+    let (s, dir) = store();
+    s.work_queue_enqueue(&item("t", 1000)).unwrap();
+    let c = claim(&s, "Loap-3", "").unwrap();
+    let s = std::sync::Arc::new(s);
+    let writer = s.clone();
+    let extended = tokio::spawn(async move { writer.work_extend_lease("t", c.attempts, 100_000, 60_000).unwrap() });
+    assert!(extended.await.unwrap());
+    // Another connection sees only what is committed.
+    let other = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    assert_eq!(other.work_queue_get("t").unwrap().unwrap().claim_expires, Some(160_000));
+}

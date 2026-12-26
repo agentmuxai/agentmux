@@ -151,7 +151,7 @@ every pane.
 CSS isn't testable in jsdom, so this is checked in a running app, like the
 pane "+" fix (#4933). A dev build is driven over CDP with a forced
 `--active` class; the method is the one in
-[`RCA_PANE_TAB_PLUS_OFF_CENTER_2026_10_14.md`](../investigations/RCA_PANE_TAB_PLUS_OFF_CENTER_2026_10_14.md) §6.
+`RCA_PANE_TAB_PLUS_OFF_CENTER_2026_10_14.md` §6.
 
 1. **No teeth.** On each edge, sample the 4 device rows or columns inward
    from the pane's outer edge over a full period of animation frames. Only the

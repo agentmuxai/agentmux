@@ -434,6 +434,10 @@ fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
                     Err(e) if e.contains("block not found") || e.starts_with("NOT_RUNNING") => ("superseded", None),
                     Err(e) => ("failed", Some(e)),
                 };
+                // The banner went when the close began: say that it did not close, so the pane can say why it stayed.
+                if status == "failed" {
+                    cleared(&state, &v, "failed");
+                }
                 (status, error, status.to_string())
             }
         };

@@ -348,7 +348,7 @@ export function dispatch(
     if (slot.state.nodes !== prevNodes) {
         const nodes = slot.state.nodes;
         slot.setNodes(() => nodes);
-        // Cascade detection: docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md.
+        // Cascade detection: LIFECYCLE_DISPATCH_LEAK_2026_05_15.
         // A `nodes` subscriber can unmount the pane synchronously during
         // this publish; the slot then vanishes mid-dispatch and the
         // caller's next dispatch (often dispatchPane on a sibling store)
@@ -386,7 +386,7 @@ export function dispatch(
  * (RAF / setTimeout / setInterval / await continuations / subscription
  * handlers) where a normal dispatch can race against the pane's
  * onCleanup unregistering the slot — see
- * docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md §6.1 option B.
+ * LIFECYCLE_DISPATCH_LEAK_2026_05_15 §6.1 option B.
  *
  * Synchronous component-body dispatches MUST continue to use `dispatch`
  * — a missing slot there is a registration-order bug and the throw is

@@ -289,6 +289,7 @@ pub mod upgrade_request;
 pub mod storage;
 pub mod subagent_watcher;
 pub mod supervisor;
+pub mod turn_failed;
 pub mod user_stop;
 pub mod viewer;
 pub mod text_encoding;
@@ -379,6 +380,8 @@ pub mod quota_mode;
 pub mod bulletin;
 /// Holding a routine message for an agent whose session has gone cold (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md).
 pub mod cold_hold;
+/// The message digest: statuses that need no answer wait for a warm, idle agent and go together.
+pub mod message_digest;
 /// Google connectors: Calendar, Drive and Gmail for agents, called by srv.
 pub mod google;
 /// A model route out of credits (HTTP 402): every agent on it is stopped, and each lead is told once.

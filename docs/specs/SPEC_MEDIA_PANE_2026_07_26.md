@@ -9,7 +9,7 @@ see "Post-implementation corrections" for what changed once real review
 **Related:** [`docs/specs/SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md`](SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md) (the
 closest existing precedent — this design explicitly reuses and generalizes
 its watcher pattern), [`docs/specs/ARCHITECTURE_ARMORY_2026_07_20.md`](ARCHITECTURE_ARMORY_2026_07_20.md),
-[`docs/analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md`](../analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md)
+`ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md`
 (a UI-transition pitfall this design should not repeat), `CLAUDE.md`'s
 Widgets table (`agentmux-srv/src/config/widgets.json` is the canonical,
 closed widget list — adding this pane means adding a real entry there, not
@@ -98,7 +98,7 @@ tested, but a Media pane needs its own content-rendering path (`<img>`/
 
 **One pitfall to explicitly avoid, already paid for elsewhere in the
 codebase:** the still-open "tool-preview running→completed jerk" bug
-([`docs/analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md`](../analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md))
+(`ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md`)
 is caused by two independent UI signals (a status leaving `"running"`, and
 a content-shape change from log-tail to result-view) flipping in the same
 render tick with no transition, producing a visible snap. A Media pane's
@@ -196,7 +196,7 @@ Everything live flows over one shared per-tab WebSocket
    color per existing convention (something distinct from Editor/Browser —
    e.g. a picture/film icon).
 2. **`MediaViewModel` + `MediaView` component**
-   ([`frontend/app/view/media/`](../../frontend/app/view/media), mirroring the Editor/Terminal pane file
+   (`frontend/app/view/media/`, mirroring the Editor/Terminal pane file
    layout). Pane state: a target path (file or directory), set via a
    header input or a "pick file" action (reuse the Editor pane's existing
    file-tree/picker component rather than building a new one, if it's
@@ -388,5 +388,5 @@ the path string itself changed.
 | `frontend/app/store/wps.ts` | `waveEventSubscribe`, `getFileSubject` — the two push mechanisms considered (subscribe-and-reload chosen; byte-stream explicitly not used, see Non-goals) |
 | [`frontend/app/view/term/termsticker.tsx`](../../frontend/app/view/term/termsticker.tsx), [`frontend/app/element/markdown-util.ts`](../../frontend/app/element/markdown-util.ts), `frontend/util/waveutil.ts` | Existing dead code already assuming `stream-local-file`/`stream-file` work — fixed as a side effect of Phase 1 |
 | [`frontend/app/view/agent/components/ToolBlock.tsx`](../../frontend/app/view/agent/components/ToolBlock.tsx), `ToolOverlayLog.tsx` | Tool-preview precedent for live-updating pane content; also the source of the running→completed jerk lesson to avoid repeating |
-| [`docs/analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md`](../analysis/ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md) | UI-transition pitfall this design should design around from the start |
+| `ANALYSIS_TOOL_PREVIEW_RUNNING_TO_COMPLETED_JERK_2026_07_05.md` | UI-transition pitfall this design should design around from the start |
 | [`docs/specs/SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md`](SPEC_EDITOR_LIVE_FILE_RELOAD_2026_07_18.md) | Closest existing precedent; Phase 2 directly generalizes its watcher/event/subscribe pattern |

@@ -5,7 +5,7 @@
 **Author:** AgentO-asaf
 **Status:** proposed — Spec ready to implement
 **Closes:** [#1138](https://github.com/agentmuxai/agentmux/issues/1138)
-**Source report:** [`docs/analysis/REPORT_MACOS_TEAROFF_DRAG_CRASH_2026_05_29.md`](../analysis/REPORT_MACOS_TEAROFF_DRAG_CRASH_2026_05_29.md)
+**Source report:** `REPORT_MACOS_TEAROFF_DRAG_CRASH_2026_05_29.md`
 **Prior art:** [PR #403](https://github.com/agentmuxai/agentmux/pull/403) — `fix(macos): patch NSApplication for macOS 26 Tahoe drag crash` (open since 2026-04-15, mixed scope, can't merge as-is)
 **Related (not in scope):** [`SPEC_FLOATING_PANE_TEAROFF_CROSS_PLATFORM_2026-05-26.md`](./SPEC_FLOATING_PANE_TEAROFF_CROSS_PLATFORM_2026-05-26.md) §3.2 (C1 work block — real macOS tear-off implementation, deferred)
 

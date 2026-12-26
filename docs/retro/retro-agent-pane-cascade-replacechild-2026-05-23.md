@@ -52,7 +52,7 @@ boundary.
 ## 3. The cascade source (covered by separate PRs)
 
 The exact root cause was the cascade-during-dispatch class documented in
-[`docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md`](../analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md) and partially fixed in
+`LIFECYCLE_DISPATCH_LEAK_2026_05_15.md` and partially fixed in
 PR #878 (soft-dispatch variant for async sites). The remaining work to fully
 prevent the cascade is tracked separately as cascade follow-ups PR-3 + PR-4.
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-18
 **Scope:** How AgentMux tracks token usage today, why the numbers look the way they do, whether compaction can be user-triggered, and what a more reliable accounting layer should look like.
-**Builds on:** [`docs/analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md`](../analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md), [`docs/analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md`](../analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md) (prior empirical work on the same subsystem — this report doesn't repeat their findings, it extends them toward the accounting/compaction-control questions those docs flagged but didn't resolve).
+**Builds on:** `TOKEN_TAX_ANALYSIS_2026_06_19.md`, `TOKEN_TAX_FOLLOWUP_2026_07_04.md` (prior empirical work on the same subsystem — this report doesn't repeat their findings, it extends them toward the accounting/compaction-control questions those docs flagged but didn't resolve).
 
 ---
 
@@ -11,7 +11,7 @@
 - **Yes, Claude's API always separates input and output tokens** (plus two more fields — see §1). AgentMux's frontend *receives* all four fields off the wire but **collapses three of them into one number in two separate places** before anything is stored. That's the single biggest fixable gap.
 - **"600 down but 100k up" is not a bug — it's the Messages API's stateless design working as intended.** Every turn resends the *entire* conversation as input; only the new reply is output. See §1 for the mechanics and §1.1 for why the *bigger* question is whether that 100k was billed at full price or served from cache.
 - **Compaction today is 100% passive.** AgentMux detects and displays a compaction Claude Code's CLI decided to run on its own — it has no way to request one. The existing architecture doc that ruled this out (`SPEC_SLASH_COMMAND_ARCHITECTURE_2026_04_14.md`) predates the persistent-controller work that may make it feasible now. See §3.
-- **No historical token telemetry exists anywhere.** [`docs/analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md`](../analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md) already flagged this in July; it's still true in August. Everything described below is live-only, in-memory, gone on reload.
+- **No historical token telemetry exists anywhere.** `TOKEN_TAX_FOLLOWUP_2026_07_04.md` already flagged this in July; it's still true in August. Everything described below is live-only, in-memory, gone on reload.
 - There are currently **two parallel, drifting implementations** of token accounting in this codebase — a collapsed 2-field one driving the UI, and a correct 4-field one (`agentmux-srv/src/agents/types.rs`) that isn't wired to the interactive pane. Reconciling these is the highest-leverage structural fix (§5.1).
 
 ---
@@ -188,6 +188,6 @@ Pulling the above into one target architecture:
 
 ## Sources
 
-- [`docs/analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md`](../analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md), [`docs/analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md`](../analysis/TOKEN_TAX_FOLLOWUP_2026_07_04.md) — prior empirical investigation of this same subsystem; this report extends rather than repeats their findings.
+- `TOKEN_TAX_ANALYSIS_2026_06_19.md`, `TOKEN_TAX_FOLLOWUP_2026_07_04.md` — prior empirical investigation of this same subsystem; this report extends rather than repeats their findings.
 - Code investigation (this report): `frontend/app/statusbar/{TokenUsageIndicator,TokenBreakdownPopover}.tsx`, `frontend/app/store/agent-pane-state/{reducer,context-window,types}.ts`, [`frontend/app/store/token-usage.ts`](../../frontend/app/store/token-usage.ts), [`frontend/app/view/agent/hooks/useTurnLifecycle.ts`](../../frontend/app/view/agent/hooks/useTurnLifecycle.ts), [`frontend/app/view/agent/parseHistoryLines.ts`](../../frontend/app/view/agent/parseHistoryLines.ts), [`frontend/app/view/agent/providers/claude-translator.ts`](../../frontend/app/view/agent/providers/claude-translator.ts), [`frontend/app/view/agent/useAgentStream.ts`](../../frontend/app/view/agent/useAgentStream.ts), [`frontend/app/view/agent/compact-boundary.ts`](../../frontend/app/view/agent/compact-boundary.ts), [`frontend/app/view/agent/virtualization/DocumentRow.tsx`](../../frontend/app/view/agent/virtualization/DocumentRow.tsx), `agentmux-bashwrap/src/precompact.rs`, `agentmux-srv/src/agents/{runner.rs,types.rs,translator/claude.rs}`, `agentmux-srv/src/backend/blockcontroller/persistent.rs`, [`docs/specs/SPEC_SLASH_COMMAND_ARCHITECTURE_2026_04_14.md`](../specs/SPEC_SLASH_COMMAND_ARCHITECTURE_2026_04_14.md).
 - Anthropic Messages API `usage` schema and prompt-caching pricing/mechanics (input/output/cache-creation/cache-read token separation, cache TTL economics, stateless-request behavior).

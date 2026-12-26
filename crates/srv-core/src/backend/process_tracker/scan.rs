@@ -19,7 +19,7 @@
 //!
 //! A process that cleared its environment after leaving the tree is missed;
 //! hence `BestEffort`. See
-//! `docs/analysis/agent-spawned-process-tracking-2026-10-07.md` §6.3.
+//! `agent-spawned-process-tracking-2026-10-07` §6.3.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;

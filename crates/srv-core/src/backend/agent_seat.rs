@@ -413,7 +413,7 @@ pub fn apply_effective_seats(mstore: &Store, defs: &mut [AgentDefinition]) {
 
 /// A seat as shown, with its lead's name from `name_of` (§4).
 pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> SeatSummary {
-    // A lead on another machine is named as it was set: "AgentY@narko".
+    // A lead on another machine is named as it was set: "AgentY@niche".
     let lead_of = |id: &String| SeatLead { id: id.clone(), name: name_of(id).or_else(|| is_remote_lead(id).then(|| id.clone())) };
     SeatSummary {
         role: seat.role.clone(),

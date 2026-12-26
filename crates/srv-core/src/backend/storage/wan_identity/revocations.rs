@@ -199,7 +199,7 @@ mod tests {
     }
 
     fn revocation_for(store: &WanIdentityStore, agent: &str, fp: &str) -> WanKeyRevocation {
-        let instance = store.instance_ensure("narko").unwrap();
+        let instance = store.instance_ensure("niche").unwrap();
         WanKeyRevocation::sign(&instance.private_key, agent, "stable", fp, 1_790_000_000).unwrap()
     }
 
@@ -293,7 +293,7 @@ mod tests {
         assert!(!store.revoked_key_exists(&good.instance_id, "camper", "stable", &fp).unwrap());
 
         assert!(store.revoked_key_put(&good, 5).unwrap());
-        let instance = store.instance_ensure("narko").unwrap();
+        let instance = store.instance_ensure("niche").unwrap();
         let later = WanKeyRevocation::sign(&instance.private_key, "camper", "stable", &fp, good.revoked_at + 100).unwrap();
         assert!(store.revoked_key_put(&later, 9).unwrap());
         assert!(store.revoked_key_exists(&good.instance_id.to_uppercase(), "CAMPER", "stable", &fp).unwrap());
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn a_revocation_drops_the_cached_record_of_that_key_only() {
         let (_dir, store) = temp_store();
-        let instance = store.instance_ensure("narko").unwrap();
+        let instance = store.instance_ensure("niche").unwrap();
         let (_other_dir, other) = temp_store();
         let key = other.agent_key_ensure("camper", None).unwrap();
         let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();

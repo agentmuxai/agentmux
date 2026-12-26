@@ -14,10 +14,10 @@
 1875 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs
 2273 crates/srv-core/src/backend/history/index.rs
 1696 crates/srv-core/src/backend/history/mod.rs
-3076 crates/srv-core/src/backend/lan/discovery.rs
+2980 crates/srv-core/src/backend/lan/discovery.rs
 2444 crates/srv-core/src/identity/resolver/inject.rs
-2073 crates/srv-core/src/muxbus/cloud_subscriber.rs
+2056 crates/srv-core/src/muxbus/cloud_subscriber.rs
 1955 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
 1800 crates/srv/src/server/muxspect_handlers.rs
-1719 frontend/app/view/swarm/swarm-model.ts
+1698 frontend/app/view/swarm/swarm-model.ts

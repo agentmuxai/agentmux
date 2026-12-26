@@ -30,8 +30,12 @@ interface Note {
 const settle = () =>
     settleHeldForClose(keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]));
 
-/** Listen, as the page of window `label`, for another page about to close it. Returns what stops listening. */
-export function answerCloses(label: string): () => void {
+/**
+ * Listen, as the page of this window, for another page about to close it. `label` is read at each close, not once: a
+ * floating pane from the warm pool listens under its pool name and is renamed when it is promoted (app/init/pool.ts).
+ * Returns what stops listening.
+ */
+export function answerCloses(label: () => string): () => void {
     const channel = new BroadcastChannel(CHANNEL);
     const undo = new Map<string, () => Promise<void>>();
     channel.onmessage = async ({ data }: MessageEvent<Note>) => {
@@ -39,7 +43,7 @@ export function answerCloses(label: string): () => void {
             await undo.get(data.id)?.();
             undo.delete(data.id);
         }
-        if (data.kind !== "close" || data.label !== label) return;
+        if (data.kind !== "close" || data.label !== label()) return;
         channel.postMessage({ kind: "heard", id: data.id } satisfies Note);
         undo.set(data.id, await settle());
         channel.postMessage({ kind: "done", id: data.id } satisfies Note);

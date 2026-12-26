@@ -20,12 +20,13 @@ use super::agent_lifecycle::{actor_of, audit, refuse, target_of, Actor, Refusal}
 use crate::backend::obj::Block;
 use crate::backend::quiet_watch;
 use crate::backend::supervisor::control::{self, AgentLimits, Rank, SetBy};
+use crate::backend::supervisor::initiative::{self, Change, InitiativeState};
 use crate::backend::supervisor::{caps, settings, task_facts, watcher, SupervisorMode};
 use crate::server::agent_runtime::AgentRuntime;
 use crate::server::caller::Caller;
 use crate::server::state::AppState;
 
-const ACTIONS: &str = "status, set_mode, decisions, mute, limits, health";
+const ACTIONS: &str = "status, set_mode, decisions, mute, limits, health, initiatives, initiative_add, initiative_set";
 /// The window `health` counts over, and the share of turns with no verdict a normal day stays under.
 const HEALTH_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 const HEALTH_TARGET_RATE: f64 = 0.05;
@@ -88,6 +89,8 @@ fn supervisor() -> Result<std::sync::Arc<watcher::Supervisor>, Refusal> {
 fn refused_by_supervisor(why: String) -> Refusal {
     let status = if why.starts_with("SET_BY_HIGHER") || why.starts_with("MUTED_BY_HIGHER") {
         StatusCode::FORBIDDEN
+    } else if why.starts_with("NOT_FOUND") {
+        StatusCode::NOT_FOUND
     } else if why == settings::SWITCHED_OFF {
         StatusCode::CONFLICT
     } else {
@@ -246,6 +249,43 @@ fn limits(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, bo
     Ok(Done { body: json!({ "agent": target.name, "agent_id": target.agent_id, "limits": next, "words": next.words() }), note: next.words() })
 }
 
+/// `initiatives`: the agent's lasting aims that have not ended.
+fn initiatives(state: &AppState, target: &AgentRuntime) -> Value {
+    let view = initiative::view(&state.mstore, &target.agent_id, agentmux_common::time::now_ms_u64());
+    json!({ "agent": target.name, "agent_id": target.agent_id, "initiatives": view.initiatives, "looks_paused": view.paused })
+}
+
+/// The fields of an `initiative_add` or `initiative_set`.
+fn change_of(body: &Value) -> Result<Change, Refusal> {
+    let word = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_string);
+    let state = match word("state").as_deref() {
+        None => None,
+        Some("active") => Some(InitiativeState::Active),
+        Some("paused") => Some(InitiativeState::Paused),
+        Some("ended") => Some(InitiativeState::Ended),
+        Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: state {other:?} is not active, paused or ended"))),
+    };
+    Ok(Change { name: word("name"), aim: word("aim"), signs: word("signs"), until_ms: body.get("until_ms").and_then(Value::as_u64), state })
+}
+
+/// `initiative_add` and `initiative_set` (change, pause, resume, end), recorded as the caller at its rank.
+fn write_initiative(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, action: &str, body: &Value) -> Result<Done, Refusal> {
+    let change = change_of(body)?;
+    let by = set_by(actor, rank);
+    let done = if action == "initiative_add" {
+        initiative::add(&state.mstore, &target.agent_id, by, change)
+    } else {
+        initiative::change(&state.mstore, &target.agent_id, text(body, "id"), &by, change)
+    };
+    let done = done.map_err(refused_by_supervisor)?;
+    if let (Some(supervisor), Some(block_id)) = (watcher::instance(), target.block_id.as_deref()) {
+        supervisor.show_aims(block_id, &target.agent_id);
+    }
+    let note = format!("{:?} (as {})", done.name, rank.name());
+    let body = json!({ "agent": target.name, "agent_id": target.agent_id, "initiative": initiative::SupervisorInitiative::from(done) });
+    Ok(Done { body, note })
+}
+
 /// Every call of an identified agent leaves one entry in the audit log, as that agent: the outcome of a read, a change or a
 /// refusal alike (an early one included), recorded here and nowhere else.
 async fn run(state: &AppState, caller: Option<&Caller>, body: Value) -> Result<Value, Refusal> {
@@ -287,6 +327,8 @@ async fn dispatch(state: &AppState, actor: &Actor, action: &str, body: &Value, s
         }
         "set_mode" => set_mode(state, actor, &target, rank, body).await,
         "decisions" => decisions(state, &target, body),
+        "initiatives" => Ok(read(initiatives(state, &target))),
+        "initiative_add" | "initiative_set" => write_initiative(state, actor, &target, rank, action, body),
         "mute" => mute(state, actor, &target, rank, body),
         _ => limits(state, actor, &target, rank, body),
     }

@@ -8,7 +8,7 @@
  * `useNodePeek`'s PeekOverlay gate: a text-selection drag sweeping the
  * cursor across a tooltip-wrapped anchor must not mount/unmount this
  * Portal under the cursor mid-drag. See
- * docs/plans/PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.md.
+ * PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.
  *
  * `isOpen` (which mounts the `<Show>`/Portal) flips synchronously inside
  * the effect driven by `isHovering()` — it does not itself wait on

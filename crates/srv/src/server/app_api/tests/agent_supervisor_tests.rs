@@ -223,3 +223,31 @@ async fn an_agent_with_no_lead_does_not_turn_on_its_own_supervisor_but_may_turn_
     let (_, body) = call(&state, Some(&worker), json!({ "action": "set_mode", "mode": "steady" })).await;
     assert!(!error_of(&body).contains("NO_LEAD"), "{body}");
 }
+
+#[tokio::test]
+async fn an_initiative_is_written_at_the_callers_rank_and_a_lower_rank_cannot_change_it() {
+    let state = test_state();
+    let (lead, worker, other) = team(&state, "aims").await;
+    let add = |name: &str| json!({ "action": "initiative_add", "name": name, "aim": "It stays green." });
+
+    let (status, body) = call(&state, Some(&worker), add("Own aim")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["initiative"]["set_by"], "self", "{body}");
+    let id = body["initiative"]["id"].as_str().unwrap().to_string();
+
+    let change = |to: &str| json!({ "action": "initiative_set", "agent": worker, "id": id, "state": to });
+    let (status, body) = call(&state, Some(&lead), change("paused")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, Some(&worker), change("ended")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(error_of(&body).contains("SET_BY_HIGHER"), "{body}");
+
+    let (status, body) = call(&state, Some(&other), json!({ "action": "initiatives", "agent": worker })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(error_of(&body).contains("NOT_ITS_LEAD"), "{body}");
+    let (status, body) = call(&state, Some(&worker), json!({ "action": "initiative_set", "id": "none", "state": "ended" })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = call(&state, Some(&lead), json!({ "action": "initiatives", "agent": worker })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["initiatives"][0]["state"], "paused", "{body}");
+}

@@ -15,6 +15,7 @@
 import { takeFloatRequest } from "@/app/store/float-modifier";
 import { RpcApi } from "@/app/store/rpc-api";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
+import { letNextWindowComeForward } from "@/app/util/let-window-come-forward";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { addWidgetAsPaneTab } from "@/layout/lib/layoutStack";
@@ -102,6 +103,7 @@ export async function openWithOs(path: string, blockId?: string, confirmed?: boo
 }
 
 export async function revealInOs(path: string, blockId?: string): Promise<void> {
+    await letNextWindowComeForward();
     await RpcApi.FsRevealCommand(TabRpcClient, { path, block_id: blockId });
 }
 
