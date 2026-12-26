@@ -22,7 +22,7 @@
 //! Such a request is its agent's by the agent's permanent id, not only by its name: a new agent that takes a deleted one's name
 //! neither joins its request nor hears its answer. It goes when its agent is deleted ([`Requests::agent_gone`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
@@ -108,6 +108,8 @@ pub enum Asked {
     /// `stays`: it waits for the person also after this call and a restart, and the agent is told how it ended.
     Waiting { request_id: String, new: bool, stays: bool, answer: oneshot::Receiver<Answer> },
     Answered { request_id: String, answer: Answer },
+    /// It ended, and a note that says how is being handed to the agent at this moment ([`Requests::for_note`]).
+    OnItsWay { request_id: String },
 }
 
 struct Pending {
@@ -192,7 +194,33 @@ impl Answered {
 struct Lists {
     pending: Vec<Pending>,
     answered: Vec<Answered>,
+    /// Each is told by a call of its agent or by a note, never by both: a call takes it out, unless a note has it.
     untold: Vec<Untold>,
+    /// The ids of the ones a note has, for the length of one try to hand it over.
+    with_note: HashSet<String>,
+}
+
+/// What one try of a note has to tell ([`Requests::for_note`]). No call and no other note tells any of it meanwhile. Dropped, it
+/// gives back what the agent wasn't told; that is on disk all along, so AgentMux stopping in the middle loses none.
+pub struct ForNote<'a> {
+    requests: &'a Requests,
+    pub untold: Vec<Untold>,
+}
+
+impl ForNote<'_> {
+    /// The agent got the note.
+    pub fn told(self) {
+        self.untold.iter().for_each(|u| self.requests.told(&u.req.id));
+    }
+}
+
+impl Drop for ForNote<'_> {
+    fn drop(&mut self) {
+        let mut lists = self.requests.lists();
+        for u in &self.untold {
+            lists.with_note.remove(&u.req.id);
+        }
+    }
 }
 
 /// Where the requests that stay are kept, and who is told that an agent has something to hear.
@@ -315,7 +343,7 @@ impl Requests {
     }
 
     /// Asks the person for `req`, for the verified agent `uid`: the request stays until it is answered. Refused, in words for
-    /// the agent, when it has too many open.
+    /// the agent, when it has too many open. An answer the agent hasn't heard is told here, unless a note has it.
     pub fn ask_kept(&self, req: VaultRequest, uid: &str) -> Result<Asked, String> {
         if self.disk.get().is_none() {
             return Ok(self.ask_as(req, true, Some(uid), false));
@@ -325,6 +353,9 @@ impl Requests {
         let heard = {
             let mut lists = self.lists();
             let at = lists.untold.iter().position(|u| u.uid == uid && same(&u.req, &req));
+            if let Some(id) = at.map(|i| &lists.untold[i].req.id).filter(|id| lists.with_note.contains(*id)) {
+                return Ok(Asked::OnItsWay { request_id: id.clone() });
+            }
             at.map(|i| lists.untold.remove(i))
         };
         if let Some(u) = heard {
@@ -419,8 +450,20 @@ impl Requests {
         changed
     }
 
+    /// Takes what the agent `uid` still has to hear for one try of a note. None when it has heard everything; empty when
+    /// another note has all of it now.
+    pub fn for_note(&self, uid: &str) -> Option<ForNote<'_>> {
+        let mut lists = self.lists();
+        let Lists { untold, with_note, .. } = &mut *lists;
+        let mut owed = untold.iter().filter(|u| u.uid == uid).peekable();
+        owed.peek()?;
+        let untold = owed.filter(|u| with_note.insert(u.req.id.clone())).cloned().collect();
+        Some(ForNote { requests: self, untold })
+    }
+
     /// What the agent `uid` still has to hear.
-    pub fn untold(&self, uid: &str) -> Vec<Untold> {
+    #[cfg(test)]
+    pub(super) fn untold(&self, uid: &str) -> Vec<Untold> {
         self.lists().untold.iter().filter(|u| u.uid == uid).cloned().collect()
     }
 
