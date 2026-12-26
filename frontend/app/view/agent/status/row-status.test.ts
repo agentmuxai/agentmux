@@ -20,7 +20,7 @@ describe("rowStatusWords", () => {
         expect(words({ stopping: true })).toEqual(held("Stopping…"));
         expect(words({ waitingReason: "rate_limited" })).toEqual(held("Rate limited — retrying…"));
         expect(words({ waitingReason: "rate_limited", retryAfterMs: 11_200 })).toEqual(held("Rate limited — retrying in 12s"));
-        expect(words({ waitingReason: "rate_limited", retryAfterMs: 75_000 })).toEqual(held("Rate limited — retrying in 1m 15s"));
+        expect(words({ waitingReason: "rate_limited", retryAfterMs: 75_000 })).toEqual(held("Rate limited — retrying in 1m15s"));
         expect(words({ launchPhase: { kind: "checking-auth" } })).toEqual(held("Checking authentication"));
     });
 

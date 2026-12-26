@@ -2,7 +2,7 @@
 
 **Date:** 2026-03-08
 **Status:** Proposed (superseded — see note below)
-**Related:** [`docs/investigations/terminal-black-screen-race-condition.md`](../investigations/terminal-black-screen-race-condition.md)
+**Related:** `terminal-black-screen-race-condition.md`
 
 > **2026-08-07 audit note:** Superseded — the terminal subsystem has been
 > substantially reworked since (`SPEC_BULLETPROOF_TERMINALS_2026_05_21.md`,
