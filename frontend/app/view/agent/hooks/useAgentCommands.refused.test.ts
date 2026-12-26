@@ -28,7 +28,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { DocumentNode } from "../../../agent-model/types";
 import { createFailedTurnRecovery, type RetryMark } from "../offline/failed-turn";
 import { keyedLock } from "../offline/offline-input";
-import { refusalUnsaid } from "../failure/refusal-rows";
+import { lastAccepted, refusalUnsaid } from "../failure/refusal-rows";
 import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 
 const BLOCK_ID = "block-refused";
@@ -227,6 +227,19 @@ describe("a refused message", () => {
         expect(refusedSendOf(BLOCK_ID)?.text).toBe("see this");
     });
 
+    // What a failed turn's held Retry is dropped on.
+    it("records the person's message srv took, and neither the pane's own nor a refused one", async () => {
+        const model = pane();
+        hub.agentInput.mockResolvedValue(undefined);
+        await send(model, { text: "taken" });
+        const taken = lastAccepted(BLOCK_ID);
+        expect(taken?.text).toBe("taken");
+        await send(model, { text: "the pane's own", system: true });
+        hub.agentInput.mockRejectedValue(new Error("a turn is running"));
+        await send(model, { text: "refused" });
+        expect(lastAccepted(BLOCK_ID)).toBe(taken);
+    });
+
     const STARTUP = "# Session Context\n\nWho you are.";
     const sent = () => hub.agentInput.mock.calls.map(([, m]) => [m.message, !!m.system]);
 
@@ -310,7 +323,8 @@ describe("a refused message", () => {
 
     // With the failed turn's Retry waiting behind the first refusal's row, the second send takes that row down, and the
     // pane is idle again before the second refusal is said: the old turn's row must not slip in and stand for it.
-    it("says a second message was not sent while a failed turn's Retry waits to come back", async () => {
+    /** A failed turn whose Retry is on its way, behind the real refusal rows; `reject` answers it. */
+    function retryOnItsWay() {
         const model = pane();
         let answer!: (outcome: "rejected") => void;
         const { recovery, dispose } = createRoot((dispose) => {
@@ -324,6 +338,7 @@ describe("a refused message", () => {
                 ready: () => true,
                 working: () => workingFromPhase(model.state.turnPhase),
                 refusalUnsaid: () => refusalUnsaid(BLOCK_ID),
+                accepted: () => lastAccepted(BLOCK_ID),
                 held: () => 0,
                 document: () => [{ type: "user_message", id: "u", message: "build it" } as DocumentNode],
                 ownSend: () => ({ rowId: "u", text: "build it" }),
@@ -344,14 +359,36 @@ describe("a refused message", () => {
         const network = { code: "network", title: "Can't reach the API", detail: "", retryable: true } as AgentFailure;
         raiseFailure(model, { source: "live", failure: network, at: Date.now() });
         expect(recovery.retry()).toBe(true);
+        return { model, recovery, dispose, reject: () => answer("rejected") };
+    }
+
+    it("says a second message was not sent while a failed turn's Retry waits to come back", async () => {
+        const { model, dispose, reject } = retryOnItsWay();
         hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
         await send(model, { text: "first" });
-        answer("rejected");
+        reject();
         await vi.advanceTimersByTimeAsync(0);
         setComposerDraft(BLOCK_ID, "");
         await send(model, { text: "second" });
         expect(shown()?.title).toContain("Not sent.");
         expect(getComposerDraft(BLOCK_ID)).toBe("second");
+        dispose();
+    });
+
+    // Stopped, the second message's turn never completes, and the older Retry must not come back after it.
+    it("drops the waiting Retry once a later message is taken", async () => {
+        const { model, recovery, dispose, reject } = retryOnItsWay();
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
+        await send(model, { text: "first" });
+        reject();
+        await vi.advanceTimersByTimeAsync(0);
+        setComposerDraft(BLOCK_ID, "");
+        await send(model, { text: "second" });
+        // The turn ends without completing.
+        model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(shown()).toBeUndefined();
+        expect(recovery.retry()).toBe(false);
         dispose();
     });
 
