@@ -240,13 +240,13 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
 }
 
 /// The same while the stopped agent's pane is still registered for delivery.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_scheduled_prompt_to_a_stopped_agent_with_its_pane_open_is_missed_and_not_held() {
     assert_missed_and_not_held(fire_a_prompt_at(Some(true)).await);
 }
 
 /// An agent that only has no process is started by a scheduled prompt: it is delivered.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_scheduled_prompt_to_an_agent_never_started_is_delivered() {
     let fired = fire_a_prompt_at(Some(false)).await;
     assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{:?}", fired.outcome);
