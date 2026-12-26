@@ -45,9 +45,8 @@ impl Store {
                 "SELECT pairing_id FROM db_away_offers WHERE pairing_id NOT IN (SELECT pairing_id FROM db_away_ended)
                  AND pairing_id NOT IN (SELECT pairing_id FROM db_away_compared)",
             )?;
-            let rows = stmt.query_map([], |row| row.get(0))?;
-            let ids = rows.collect::<Result<Vec<String>, rusqlite::Error>>()?;
-            ids
+            let ids: Result<Vec<String>, rusqlite::Error> = stmt.query_map([], |row| row.get(0))?.collect();
+            ids?
         };
         for id in &earlier {
             tx.execute("INSERT OR IGNORE INTO db_away_ended (pairing_id, ended_ms) VALUES (?1, ?2)", params![id, now_ms])?;

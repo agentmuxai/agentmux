@@ -11,7 +11,7 @@
 
 use serde::Serialize;
 
-use crate::backend::agent_runtime::AgentRuntimeEvent;
+use crate::backend::agent_runtime::{is_claude_model, AgentRuntimeEvent, OwnServer};
 use crate::backend::model_label::{label_of, same_model};
 
 /// Where a model answer came from.
@@ -96,6 +96,26 @@ pub struct Inputs<'a> {
     pub running: bool,
 }
 
+/// For an agent on a server of its own: what was asked for, from the pane's `meta_model`, with the process's `event` put
+/// right to match. A launch passes the model the environment names, whatever the pane picked, so that is the answer.
+/// Where the environment names none, the CLI fills in a Claude model of its own, which says nothing about what the server
+/// runs: that name is dropped, unless the definition's `--model` (`pinned`) chose it. The model a reply came from is the
+/// server's own word and is not looked at here.
+pub(super) fn asked_of_own_server(server: &OwnServer, pinned: Option<&str>, meta_model: Option<&str>, event: Option<&mut AgentRuntimeEvent>) -> Option<String> {
+    if let Some(named) = &server.model {
+        if let Some(e) = event.filter(|e| e.model.is_some()) {
+            e.model = Some(named.clone());
+        }
+        return Some(named.clone());
+    }
+    let chosen = |m: &str| !is_claude_model(m) || pinned.is_some_and(|p| same_model(m, p));
+    if let Some(e) = event {
+        e.model = e.model.take().filter(|m| chosen(m));
+        e.effective_model = e.effective_model.take().filter(|m| chosen(m));
+    }
+    meta_model.filter(|m| chosen(m)).map(str::to_string)
+}
+
 /// The model and effort of an agent, and where they came from.
 pub fn resolve(i: &Inputs) -> ModelFacts {
     let live = i.event.filter(|e| e.running);
@@ -160,6 +180,35 @@ mod tests {
         e.model = model.map(str::to_string);
         e.effective_model = effective.map(str::to_string);
         e
+    }
+
+    #[test]
+    fn an_agent_on_its_own_server_is_asked_for_the_model_its_environment_names() {
+        let server = OwnServer { model: Some("m:20b".to_string()) };
+        let stopped = asked_of_own_server(&server, None, Some("sonnet"), None);
+        let m = resolve(&Inputs { meta_model: stopped.as_deref(), ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.source), (Some("m:20b"), ModelSource::Requested));
+        let mut e = event(true, Some("sonnet"), None, false);
+        let meta = asked_of_own_server(&server, None, Some("sonnet"), Some(&mut e));
+        let m = resolve(&Inputs { event: Some(&e), meta_model: meta.as_deref(), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.source), (Some("m:20b"), ModelSource::Requested));
+    }
+
+    #[test]
+    fn a_claude_name_nobody_chose_is_no_model_of_a_custom_server() {
+        let server = OwnServer { model: None };
+        let mut e = event(true, Some("sonnet"), Some("claude-sonnet-5-6"), false);
+        let meta = asked_of_own_server(&server, None, Some("sonnet"), Some(&mut e));
+        let m = resolve(&Inputs { event: Some(&e), meta_model: meta.as_deref(), running: true, ..Default::default() });
+        assert_eq!((m.id, m.label, m.source), (None, None, ModelSource::Unknown));
+        // What the server answers with is what runs.
+        let m = resolve(&Inputs { event: Some(&e), observed: Some("m:20b"), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.source), (Some("m:20b"), ModelSource::Observed));
+        // The definition's own choice is asked of the server, so it stands.
+        let mut pinned = event(true, Some("opus"), Some("claude-opus-5-6"), false);
+        asked_of_own_server(&server, Some("opus"), None, Some(&mut pinned));
+        let m = resolve(&Inputs { event: Some(&pinned), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.source), (Some("claude-opus-5-6"), ModelSource::Effective));
     }
 
     #[test]
