@@ -1400,6 +1400,71 @@ async fn a_change_given_up_on_late_leaves_a_sign_in_made_after_it() {
 }
 
 #[tokio::test]
+async fn a_sign_in_takes_the_place_of_one_not_shown_yet_while_a_question_waits() {
+    use super::super::browser_signin_offer::{self as offers, Answer};
+    let s = setup(None).await;
+    change_form(&s, "sam@example.com", "sam's");
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    offers::offer(&s.state, &s.block, &s.site, text("zoe"), Some(text("a mistyped name")));
+    unclear_change_in(&s, &s.block, "sam@example.com", "sam's new one");
+    signs_in(&s, &s.block, &s.site, "alex@example.com", "the right one");
+    let first = strip_of(&s);
+    assert_eq!((first["user"].as_str(), first["saved"].as_bool()), (Some("al***"), Some(true)), "{first}");
+    let users: Vec<String> = accounts(&s).into_iter().map(|(user, _)| user).collect();
+    assert_eq!(users, ["alex@example.com", "sam@example.com"]);
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["unconfirmed"].as_bool()), (Some("sa***"), Some(true)), "{second}");
+}
+
+#[tokio::test]
+async fn a_second_try_at_a_sign_in_that_waits_is_the_one_that_comes_up() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    let alex = change_form(&s, "alex@example.com", "the saved one");
+    change_form(&s, "sam@example.com", "sam's");
+    unclear_change_in(&s, &s.block, "sam@example.com", "sam's new one");
+    let first = strip_of(&s);
+    signs_in(&s, &s.block, &s.site, "alex@example.com", "a first try");
+    signs_in(&s, &s.block, &s.site, "alex@example.com", "the right one");
+    assert_eq!(strip_of(&s), first);
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["saved"].as_bool()), (Some("al***"), Some(true)), "{second}");
+    assert_eq!(password_of(&s, &alex), "the right one");
+}
+
+#[tokio::test]
+async fn a_sign_in_that_stood_for_a_waiting_question_and_goes_is_said_in_activity() {
+    const SAID: &str = "a password change was not asked about";
+    // Its tab closes, or another sign-in there follows before its page moved on.
+    for closes in [true, false] {
+        let s = setup(None).await;
+        change_form(&s, "alex@example.com", "the saved one");
+        change_form(&s, "sam@example.com", "sam's");
+        unclear_change_in(&s, &s.block, "sam@example.com", "sam's new one");
+        unclear_change_in(&s, &s.block, "alex@example.com", "the changed one");
+        if closes {
+            signs_in(&s, &s.block, &s.site, "alex@example.com", "the changed one");
+            assert!(!activity(&s).contains(SAID), "{}", activity(&s));
+            s.state.mstore.delete::<Block>(&s.block).unwrap();
+        } else {
+            let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+            super::super::browser_signin_offer::offer(&s.state, &s.block, &s.site, text("alex@example.com"), Some(text("the changed one")));
+            assert!(!activity(&s).contains(SAID), "{}", activity(&s));
+            signs_in(&s, &s.block, &site(), "kim", "kim's");
+        }
+        for _ in 0..100 {
+            if activity(&s).contains(SAID) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(activity(&s).contains(SAID), "closes {closes}: {}", activity(&s));
+    }
+}
+
+#[tokio::test]
 async fn an_unclear_change_never_asked_about_is_said_in_activity() {
     let s = setup(None).await;
     let other = taken_then_unclear(&s);
