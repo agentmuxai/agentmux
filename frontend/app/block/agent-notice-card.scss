@@ -100,7 +100,7 @@
     }
 }
 
-// Stop's own row: one with the others, except in a very narrow card (below).
+// Stop's own row: one with the others, except where the three don't fit on one row (below).
 .agent-notice-stop {
     display: contents;
 }
@@ -167,6 +167,43 @@
         line-clamp: 2;
     }
 
+    // In a narrow pane the headline and the countdown wrap, and a short one (or a question open beside the card)
+    // has no room for them, the class row and Stop: the class row gives its place. The card's coloured edge still
+    // says what kind it is.
+    .agent-notice-card {
+        padding-top: var(--space-1);
+
+        > .prompt-frame__head {
+            display: none;
+        }
+    }
+
+    // In a very low narrow pane the card holds little more than the countdown and Stop: the countdown comes first,
+    // above the headline, so it is what shows with Stop. (With a question open the card keeps its order, below.)
+    .agent-notice-deadline {
+        order: -1;
+    }
+
+    .agent-request-stack:has(.agent-question-panel) .agent-notice-card {
+        > .agent-notice-deadline {
+            order: 0;
+        }
+
+        // With a question open too the card is very short. Two lines of the headline at most: a longer one (a long
+        // name, a wider font) pushed the countdown's line under Stop's row.
+        > .agent-notice-title {
+            flex-shrink: 0;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow: hidden;
+        }
+    }
+}
+
+// Below this width the three buttons don't fit on one row (a long agent name in the third makes it wider still).
+@container (max-width: 480px) {
     // Stacked buttons are tall: pinned at the bottom they would cover the headline and text of a short card
     // (a high app zoom), and left at the end they are all out of sight in a tall one. So the first button
     // (Stop) comes right after the countdown that names it and the others after the text.
@@ -197,26 +234,5 @@
 
     .agent-notice-body {
         order: 1;
-    }
-
-    // With a question open too the card is very short: the class row gives its place to the headline and the
-    // countdown. The card's coloured edge still says what kind it is.
-    .agent-request-stack:has(.agent-question-panel) .agent-notice-card {
-        padding-top: var(--space-1);
-
-        > .prompt-frame__head {
-            display: none;
-        }
-
-        // Two lines of the headline at most: a longer one (a long name, a wider font) pushed the countdown's line
-        // under Stop's row.
-        > .agent-notice-title {
-            flex-shrink: 0;
-            display: -webkit-box;
-            -webkit-box-orient: vertical;
-            -webkit-line-clamp: 2;
-            line-clamp: 2;
-            overflow: hidden;
-        }
     }
 }
