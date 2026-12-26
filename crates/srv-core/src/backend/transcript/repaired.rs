@@ -22,6 +22,10 @@ pub const REPAIRED_KIND: &str = "transcript_repaired";
 /// The `kind` of the notice that says conversations are still to be put back.
 pub const WAITING_KIND: &str = "transcript_restore_waiting";
 
+/// What that notice says, while a start can still put them back and after a repair was given up.
+const TRIED_AGAIN: &str = "AgentMux couldn't put the damaged conversations back from other copies at this start. It tries again the next time it starts.";
+const AFTER_A_REPAIR: &str = "AgentMux couldn't repair the database, so damaged conversations from an earlier repair are not put back yet. It puts them back after a repair that works.";
+
 /// Agents named in the notice; the rest are counted.
 const NAMED: usize = 3;
 
@@ -53,7 +57,7 @@ fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
 
 /// Whether conversations of the last repair are still to be put back.
 fn owed(last: Option<&Last>) -> bool {
-    last.is_some_and(|l| l.restore_pending && l.error.is_none())
+    last.is_some_and(|l| l.restore_pending)
 }
 
 /// A start that tried a repair and left conversations to be put back says so, once, beside the notices of the damage,
@@ -66,15 +70,22 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
     }
     let path = dir.join(incidents::FILE_NAME);
     let open: Vec<Incident> = incidents::read(&path, usize::MAX).into_iter().filter(|i| i.acknowledged_at_ms.is_none()).collect();
-    let mut said = open.iter().filter(|i| i.kind == WAITING_KIND).peekable();
-    let written = if !owed(last.as_ref()) {
-        said.try_for_each(|i| incidents::append_ack(&path, &i.id, now_ms))
-    } else if tried && said.peek().is_none() && open.iter().any(|i| i.kind == INCIDENT_KIND) {
-        let mut i = Incident::new(WAITING_KIND, "Some saved conversations are not put back yet", "srv");
-        i.did.push("AgentMux couldn't put the damaged conversations back from other copies at this start. It tries again the next time it starts.".to_string());
-        incidents::append(&path, &i)
-    } else {
-        Ok(())
+    let said = || open.iter().filter(|i| i.kind == WAITING_KIND);
+    let close = || said().try_for_each(|i| incidents::append_ack(&path, &i.id, now_ms));
+    let written = match last.filter(|l| owed(Some(l))) {
+        None => close(),
+        Some(last) if tried && open.iter().any(|i| i.kind == INCIDENT_KIND) => {
+            let line = if last.error.is_some() { AFTER_A_REPAIR } else { TRIED_AGAIN };
+            if said().any(|i| i.did.iter().any(|d| d == line)) {
+                Ok(())
+            } else {
+                let mut i = Incident::new(WAITING_KIND, "Some saved conversations are not put back yet", "srv");
+                i.did.push(line.to_string());
+                // The new one first: if it can't be written, one that says otherwise stays.
+                incidents::append(&path, &i).and_then(|()| close())
+            }
+        }
+        Some(_) => Ok(()),
     };
     if let Err(e) = written {
         tracing::warn!(error = %e, "history repair: couldn't update the notice of what is still to be put back");

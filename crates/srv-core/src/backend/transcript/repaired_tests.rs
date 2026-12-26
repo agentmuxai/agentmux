@@ -164,3 +164,26 @@ fn a_repair_that_was_given_up_is_said_by_every_notice_that_asked_for_a_restart()
     let whats: BTreeSet<&str> = left.iter().map(|i| i.what.as_str()).collect();
     assert_eq!(whats, BTreeSet::from([agents.what.as_str(), checks.what.as_str()]));
 }
+
+#[test]
+fn what_a_given_up_repair_owes_keeps_a_notice_open_that_says_when_it_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let record = |restore_pending: bool, error: Option<&str>| {
+        let last = Last { at_ms: 3, restore_pending, error: error.map(String::from), damaged_zones: vec![ELM.into()], ..Default::default() };
+        std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&last).unwrap()).unwrap();
+    };
+    let said = || open(dir.path()).into_iter().filter(|i| i.kind == WAITING_KIND).map(|i| i.did.join(" ")).collect::<Vec<_>>();
+    write_incident(dir.path(), ELM, incident_for(ELM, "read")).unwrap();
+    record(true, None);
+    say_if_owed(dir.path(), &db, true, 5);
+    record(true, Some("no space"));
+    say_if_owed(dir.path(), &db, true, 6);
+    say_if_owed(dir.path(), &db, false, 7);
+    let now = said();
+    assert!(now.len() == 1 && now[0].contains("after a repair that works") && !now[0].contains("next time it starts"), "{now:?}");
+    assert!(settling(&db, None, 8).is_empty(), "nothing is closed while something is owed");
+    record(false, Some("no space"));
+    say_if_owed(dir.path(), &db, true, 9);
+    assert!(said().is_empty());
+}
