@@ -32,9 +32,7 @@ const NAMED: usize = 3;
 /// At a start, once a repair that was asked for has had its turn (`ran`, if there was one) and before the store opens.
 pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
     if let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) {
-        for did in settling(db, ran, now_ms) {
-            settle(Path::new(&dir), &did);
-        }
+        settle(Path::new(&dir), &settling(db, ran, now_ms));
         say_if_given_up(Path::new(&dir), db);
         say_if_owed(Path::new(&dir), db, ran.is_some(), now_ms);
     }
@@ -112,29 +110,39 @@ fn say_if_given_up(dir: &Path, db: &Path) {
     }
 }
 
-/// Close the open notices of damage in `dir` that are older than `last`, and record what it did. `None`: none was open.
-fn settle(dir: &Path, last: &Last) -> Option<Incident> {
+/// Close the open notices of damage in `dir` that are older than what was done since, and record what was done: `done`,
+/// oldest first. Returns the new notices; none when no notice of damage was open.
+fn settle(dir: &Path, done: &[Last]) -> Vec<Incident> {
     let path = dir.join(incidents::FILE_NAME);
-    let settled: Vec<Incident> = incidents::read(&path, usize::MAX)
+    let open: Vec<Incident> = incidents::read(&path, usize::MAX)
         .into_iter()
-        .filter(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.at_ms < last.at_ms)
+        .filter(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none())
         .collect();
-    if settled.is_empty() {
-        return None;
+    let mut left: Vec<&Incident> = open.iter().collect();
+    let mut told = Vec::new();
+    for last in done {
+        let covers = |i: &Incident| i.at_ms < last.at_ms;
+        // A rebuild is told even when an older one covers the same notices: it has its own losses and kept copy. A check
+        // that rebuilt nothing is told only for damage no rebuild covers.
+        let news = if last.before_bytes > 0 { open.iter().any(covers) } else { left.iter().any(|i| covers(i)) };
+        if news {
+            told.push(notice(last));
+            left.retain(|i| !covers(i));
+        }
     }
-    // The new notice first: if it can't be written, the old ones stay.
-    let told = notice(last);
-    if let Err(e) = incidents::append(&path, &told) {
+    // The new notices first: if one can't be written, the old ones stay.
+    if let Err(e) = told.iter().try_for_each(|i| incidents::append(&path, i)) {
         tracing::warn!(error = %e, "history repair: couldn't record what it did as a notice");
-        return None;
+        return Vec::new();
     }
-    for i in &settled {
-        if let Err(e) = incidents::append_ack(&path, &i.id, told.at_ms) {
+    let Some(at_ms) = told.first().map(|i| i.at_ms) else { return told };
+    for i in open.iter().filter(|i| !left.iter().any(|l| l.id == i.id)) {
+        if let Err(e) = incidents::append_ack(&path, &i.id, at_ms) {
             tracing::warn!(error = %e, id = %i.id, "history repair: couldn't close the notice of the damage");
         }
     }
-    tracing::info!(closed = settled.len(), "history repair: the notices of the damage are closed");
-    Some(told)
+    tracing::info!(closed = open.len() - left.len(), "history repair: the notices of the damage are closed");
+    told
 }
 
 fn notice(last: &Last) -> Incident {

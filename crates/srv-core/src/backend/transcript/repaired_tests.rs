@@ -22,7 +22,7 @@ fn a_repair_that_worked_closes_the_notices_of_the_damage_and_says_what_came_of_i
     incidents::append(&dir.path().join(incidents::FILE_NAME), &Incident::new("renderer_crashed", "A window crashed", "host")).unwrap();
 
     let last = Last { rows_lost: 1, damaged_zones: vec![ELM.into()], kept_as: "/h/shared/agents/transcripts/filestore.db.damaged-7".into(), ..rebuilt(agents.at_ms + 1) };
-    settle(dir.path(), &last).expect("told");
+    assert_eq!(settle(dir.path(), std::slice::from_ref(&last)).len(), 1);
 
     let left = open(dir.path());
     assert_eq!(left.iter().map(|i| i.kind.as_str()).collect::<Vec<_>>(), vec![REPAIRED_KIND, "renderer_crashed"], "another kind of notice is left alone");
@@ -31,7 +31,7 @@ fn a_repair_that_worked_closes_the_notices_of_the_damage_and_says_what_came_of_i
     assert!(did.contains("put back any it found"), "nothing says that a copy was found: {did}");
     assert_eq!(left[0].lost, vec!["At least 1 piece of saved data on the damaged pages, from the saved history of agent 4d2a2b8c.".to_string()]);
 
-    assert!(settle(dir.path(), &last).is_none(), "the next start tells nothing new");
+    assert!(settle(dir.path(), &[last]).is_empty(), "the next start tells nothing new");
     assert_eq!(open(dir.path()).len(), 2);
 }
 
@@ -39,7 +39,7 @@ fn a_repair_that_worked_closes_the_notices_of_the_damage_and_says_what_came_of_i
 fn damage_found_after_the_repair_keeps_its_notice() {
     let dir = tempfile::tempdir().unwrap();
     let i = write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).unwrap();
-    assert!(settle(dir.path(), &rebuilt(i.at_ms - 1)).is_none());
+    assert!(settle(dir.path(), &[rebuilt(i.at_ms - 1)]).is_empty());
     assert_eq!(open(dir.path()), vec![i]);
 }
 
@@ -127,9 +127,7 @@ fn a_later_start_that_rebuilds_nothing_still_tells_what_the_rebuild_lost() {
     // Later a conversation does not decode: the store passes its check and that one is put back.
     repair::request(&db, "read", Some(ELM), damaged.at_ms + 2).unwrap();
     let ran = repair::run_at_start(&db, || None, |_, _| {}, damaged.at_ms + 3);
-    for did in settling(&db, Some(&ran), damaged.at_ms + 3) {
-        settle(dir.path(), &did);
-    }
+    settle(dir.path(), &settling(&db, Some(&ran), damaged.at_ms + 3));
     let left = open(dir.path());
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0].did.join(" ").contains("filestore.db.damaged-7"), "the kept copy is named: {left:?}");
@@ -186,4 +184,28 @@ fn what_a_given_up_repair_owes_keeps_a_notice_open_that_says_when_it_comes_back(
     record(false, Some("no space"));
     say_if_owed(dir.path(), &db, true, 9);
     assert!(said().is_empty());
+}
+
+#[test]
+fn every_rebuild_since_the_damage_was_noticed_is_told_and_a_check_only_for_what_is_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let damaged = write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).unwrap();
+    let after = |ms: u64, rows_lost: u64, name: &str| Last { rows_lost, kept_as: name.into(), ..rebuilt(damaged.at_ms + ms) };
+    let sound = Last { at_ms: damaged.at_ms + 3, ..Default::default() };
+    let told = settle(dir.path(), &[after(1, 5, "filestore.db.damaged-7"), after(2, 3, "filestore.db.damaged-9"), sound]);
+    let said = told.iter().map(|i| format!("{} {}", i.did.join(" "), i.lost.join(" "))).collect::<Vec<_>>();
+    assert_eq!(said.len(), 2, "each rebuild, and no word of a check that had nothing left to close: {said:?}");
+    assert!(said[0].contains("damaged-7") && said[0].contains("At least 5"), "{said:?}");
+    assert!(said[1].contains("damaged-9") && said[1].contains("At least 3"), "{said:?}");
+    assert!(open(dir.path()).iter().all(|i| i.kind == REPAIRED_KIND), "the damage notice is closed");
+
+    // Damage found after the last rebuild is left to the check that found the store sound.
+    let dir = tempfile::tempdir().unwrap();
+    for (zone, at_ms) in [(CHECK_ZONE, 10), (ELM, 30)] {
+        let notice = Incident { at_ms, ..incident_for(zone, "read") };
+        incidents::append(&dir.path().join(incidents::FILE_NAME), &notice).unwrap();
+    }
+    let told = settle(dir.path(), &[rebuilt(20), Last { at_ms: 40, ..Default::default() }]);
+    let whats = told.iter().map(|i| i.what.as_str()).collect::<Vec<_>>();
+    assert_eq!(whats, ["The shared history database was repaired", "The shared history database is sound again"]);
 }
