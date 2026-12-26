@@ -500,8 +500,28 @@ function showTheAddress(url: string, why: string | null): void {
     });
 }
 
-/** The sign-in, started from outside a panel (a notice's button): the same flow, with its address and a failure said as notifications. */
+// One sign-in from a notice at a time, the newest click's.
+let latestClick = 0;
+let waitingSignIn: Promise<void> | null = null;
+
+/**
+ * The sign-in, started from outside a panel (a notice's button): the same flow, with its address and a failure said as
+ * notifications. A click while one waits (its browser tab was closed, say) ends that one quietly and starts again.
+ */
 export async function signInToAgentMuxCloud(): Promise<void> {
+    const click = ++latestClick;
+    while (waitingSignIn) {
+        await cancelMuxBusLogin();
+        await waitingSignIn;
+    }
+    if (click !== latestClick) return;
+    waitingSignIn = signInFromANotice(() => click === latestClick).finally(() => {
+        waitingSignIn = null;
+    });
+    await waitingSignIn;
+}
+
+async function signInFromANotice(stillWanted: () => boolean): Promise<void> {
     await createRoot(async (dispose) => {
         const muxbus = useMuxBusStatus();
         createEffect(
@@ -514,7 +534,7 @@ export async function signInToAgentMuxCloud(): Promise<void> {
         try {
             await muxbus.connect();
             const why = muxbus.error();
-            if (why) {
+            if (why && stillWanted()) {
                 pushNotification({
                     icon: "triangle-exclamation",
                     type: "error",

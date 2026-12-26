@@ -352,3 +352,34 @@ describe("signInToAgentMuxCloud through the address", () => {
         expect(notifications()).toEqual([]);
     }, 15_000);
 });
+
+describe("signInToAgentMuxCloud clicked again", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("ends the waiting attempt without reporting it, and starts again", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        (await import("@/util/platformutil")).setPlatform("win32");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        const ends: ((result: { success: boolean; email: string; error?: string }) => void)[] = [];
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        rpc.MuxBusLoginCommand.mockImplementation(() => new Promise((resolve) => ends.push(resolve)));
+        rpc.MuxBusLoginCancelCommand.mockImplementation(async () => {
+            ends[0]({ success: false, email: "", error: "this login attempt was superseded by a newer one" });
+            return { cancelled: true };
+        });
+
+        const first = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(1));
+        const second = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(2));
+        ends[1]({ success: true, email: "person@example.test" });
+        await Promise.all([first, second]);
+        expect(notifications()).toEqual([]);
+    });
+});
