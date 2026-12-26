@@ -63,7 +63,7 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: var(--space-1-5);
+    gap: var(--space-2);
 }
 
 .agent-composer-strip-rows {
@@ -103,12 +103,14 @@
     min-width: 0;
 }
 
+// One gap between everything on a line, within a half and between the two: the line arithmetic adds it
+// (composer-lines.ts), and a slot with several parts is measured with it in whichever half it is at the time.
 .agent-composer-strip-row-left {
-    gap: var(--space-1);
+    gap: var(--space-2);
 }
 
 .agent-composer-strip-row-right {
-    gap: var(--space-1-5);
+    gap: var(--space-2);
     justify-content: flex-end;
     // A right half on its own, or wrapped under its left half, stays on the right.
     margin-left: auto;

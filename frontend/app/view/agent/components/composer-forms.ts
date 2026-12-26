@@ -127,7 +127,8 @@ function holding(keep: ReadonlySet<string>, compact: Record<string, number>, ran
 
 /**
  * The words the strip keeps at this width: the tag's and the account's name where two lines can hold them, and
- * where no form of anything does better than the lines they take. Else they are given up one at a time.
+ * where no form of anything does better than the lines they take. Else they are given up one at a time, the tag's
+ * first: it still reads short ("N", "C"), where one letter of an account says nothing.
  */
 function keptWords(
     order: readonly string[],
@@ -138,7 +139,7 @@ function keptWords(
 ): ReadonlySet<string> {
     const name = ranked?.middle[ACCOUNT_NAME_BUDGET] === undefined ? [] : [ranked.key];
     const allowed = Math.max(2, lines(order, full, compact, rowCount));
-    const choices = [[LABEL_KEY, ...name], [LABEL_KEY], name, []].map((words) => new Set(words));
+    const choices = [[LABEL_KEY, ...name], name, [LABEL_KEY], []].map((words) => new Set(words));
     return choices.find((keep) => lines(order, full, holding(keep, compact, ranked), rowCount) <= allowed) ?? new Set();
 }
 

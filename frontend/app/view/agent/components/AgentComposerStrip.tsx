@@ -698,10 +698,6 @@ const zoomRatio = (refs: StripRefs): number => {
 const stripGap = (refs: StripRefs): number =>
     refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-2")) || 8) * zoomRatio(refs) : 8;
 
-/** The flex gap between a row's right-hand children (`--space-1-5`), which the tag adds one of inside Shell, zoomed like the widths. */
-const shellChildGap = (refs: StripRefs): number =>
-    refs.rowsRef ? (parseFloat(getComputedStyle(refs.rowsRef).getPropertyValue("--space-1-5")) || 6) * zoomRatio(refs) : 6;
-
 // Re-measures every current slot whenever the pool changes shape OR
 // any slot's own content changes width (both flow through `slots()`
 // recomputing — e.g. ctx text ticking with token counts). Each
@@ -736,14 +732,22 @@ const shellChildGap = (refs: StripRefs): number =>
 // transition" failure mode already fixed for `statsWidth` above, one
 // more measurement path where it had gone unnoticed.
 function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, refs: StripRefs): Accessor<Record<string, number>> {
-    const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({});
+    const [slotWidths, setSlotWidths] = createSignal<Record<string, number>>({}, { equals: sameWidths });
+    // What a slot says can change with nothing the slots are built from changing (the model button's warning
+    // arriving after its pane was drawn): it is measured again when its content is.
+    const [edited, noteEdit] = createSignal(undefined, { equals: false });
+    const watcher = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(() => noteEdit(undefined));
+    onCleanup(() => watcher?.disconnect());
     createEffect(() => {
         stripWidth();
+        edited();
+        watcher?.disconnect();
         const keys = slots().map((s) => s.key);
         const widths: Record<string, number> = {};
         for (const key of keys) {
             const el = refs.measureRefs[key];
             if (!el) continue;
+            watcher?.observe(el, { childList: true, characterData: true, subtree: true });
             parkSlot(refs.rowsRef, el);
             const children = Array.from(el.children);
             let total = 0;
@@ -771,6 +775,9 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
     });
     return slotWidths;
 }
+
+const sameWidths = (a: Record<string, number>, b: Record<string, number>): boolean =>
+    Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
 
 /** How much of the model button's label a squeezed row is cutting off, in the label's own px. */
 const labelCutOff = (slot: HTMLElement): number => {
@@ -876,11 +883,11 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
         stripWidth,
         slotWidths,
         (widths) => {
-            const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, shellChildGap(refs));
+            const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, stripGap(refs));
             const items = layoutSlots().map((s) => ({ key: s.key, width: folded[s.key] ?? 0 }));
             return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), stripWidth(), stripGap(refs));
         },
-        () => shellChildGap(refs),
+        () => stripGap(refs),
     );
     labelShort.current = () => forms.compactKeys().has(LABEL_KEY);
     const slotByKey = createSlotMap(slots);

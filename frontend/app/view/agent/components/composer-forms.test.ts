@@ -453,14 +453,11 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
         ["a short role tag", 50, 50],
     ] as const;
 
-    // The one exception: the NATIVE / CONTAINER tag's full word comes before the account's name (`keptWords`), so at
-    // the width where the word first fits, and the name no longer fits beside it, the name gives way.
     it.each(seats)("never shows a shorter name in a wider strip of as many lines, with %s", (_, seat, seatShort) => {
         let before = strip(seat, seatShort, 184);
         for (let available = 185; available <= 884; available++) {
             const now = strip(seat, seatShort, available);
-            const tagReturns = before.keys.has("label") && !now.keys.has("label");
-            if (now.lines.length === before.lines.length && !tagReturns)
+            if (now.lines.length === before.lines.length)
                 expect(now.account, `${available} px`).toBeGreaterThanOrEqual(before.account);
             before = now;
         }

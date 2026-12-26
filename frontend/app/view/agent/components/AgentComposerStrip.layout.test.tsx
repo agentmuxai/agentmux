@@ -11,6 +11,9 @@
  * fallback and the slots' content are in AgentComposerStrip.test.tsx.
  */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -241,6 +244,24 @@ describe("AgentComposerStrip — measured row layout", () => {
         const { container } = renderStrip();
         // 120 + 100 + (160 + 20) + (110 + 20) = 530, plus 3 gaps of 8 x 2.
         expect(narrowestOneRow(container)).toBe(578);
+    });
+
+    it("measures a slot again when only what it says changes (the model button gaining a warning)", async () => {
+        const { container } = renderStrip();
+        resizeTo(container, 520);
+        expect(layout(container)).toEqual(ONE_ROW);
+        widths.runtime = 134;
+        container.querySelector(".agent-runtime-dropup-trigger")!.append(" \u26a0");
+        await Promise.resolve();
+        expect(layout(container)).toEqual(TWO_ROWS);
+    });
+
+    it("draws everything on a line one gap apart, the gap the line arithmetic adds", () => {
+        const scss = readFileSync(resolve(__dirname, "../styles/_composer-strip.scss"), "utf8");
+        for (const rule of [".agent-composer-strip-row-left", ".agent-composer-strip-row-right", ".agent-composer-strip-probe", ".agent-composer-strip-row"]) {
+            const body = scss.split(`\n${rule} {`).at(-1)?.split("\n}")[0];
+            expect(body, rule).toMatch(/\bgap: var\(--space-2\);/);
+        }
     });
 
     it("reads the gap between a row's children from --space-2, 8 px when it can't", () => {
