@@ -656,7 +656,7 @@ async fn a_second_console_answer_is_not_typed_into_the_pane() {
             .run(&socket, &["capture-pane", "-p", "-t", name.as_str()])
             .await
         {
-            pane = out.stdout_lossy().into_owned();
+            pane = out.stdout_lossy();
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
