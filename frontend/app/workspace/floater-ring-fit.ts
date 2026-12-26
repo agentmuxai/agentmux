@@ -8,6 +8,8 @@
  * on each side, and the ring is a whole number of device pixels wide, so every side of it paints the same.
  */
 
+import { HOLD_ATTR } from "./floater-edge-hold";
+
 /** Set on the floater's page root while it is fitted; floating-pane-workspace.scss sizes it by the variables. */
 export const FIT_ATTR = "data-floater-fit";
 export const FIT_EDGE_VAR = "--floater-fit-edge";
@@ -24,10 +26,10 @@ const ROOT_SELECTOR = ".floating-pane-workspace";
  * A window event that asks for the fit again. A window a device pixel wider or narrower can keep the page's CSS size,
  * which fires no `resize`, so an edge drag asks when it has ended.
  */
-export const REFIT_EVENT = "agentmux-floater-refit";
+export const REFIT_REQUEST = "agentmux-floater-refit";
 
 export function refitFloater(): void {
-    window.dispatchEvent(new Event(REFIT_EVENT));
+    window.dispatchEvent(new Event(REFIT_REQUEST));
 }
 
 /** A window as the host measures it, in device pixels. `border` is what Windows draws over each of its edges. */
@@ -53,13 +55,16 @@ export function fitFloaterRoot(root: HTMLElement, size: FloaterWindowSize, dpr: 
 
 /**
  * Keeps the floater's page fitted as its window changes size or scale. One question to the host is out at a time: a
- * resize heard meanwhile asks once more when it is answered. Returns what stops it.
+ * resize heard meanwhile asks once more when it is answered. Nothing is asked or written while an edge drag holds the
+ * page at its own size: the release asks. Returns what stops it.
  */
 export function installFloaterRingFit(windowSize: () => Promise<FloaterWindowSize>): () => void {
     let asking = false;
     let again = false;
     let stopped = false;
+    const held = (): boolean => document.querySelector(ROOT_SELECTOR)?.hasAttribute(HOLD_ATTR) === true;
     const fit = async (): Promise<void> => {
+        if (held()) return;
         if (asking) {
             again = true;
             return;
@@ -69,12 +74,12 @@ export function installFloaterRingFit(windowSize: () => Promise<FloaterWindowSiz
             again = false;
             const size = await windowSize().catch(() => null);
             const root = document.querySelector<HTMLElement>(ROOT_SELECTOR);
-            if (!stopped && size && root) fitFloaterRoot(root, size, window.devicePixelRatio || 1);
+            if (!stopped && size && root && !held()) fitFloaterRoot(root, size, window.devicePixelRatio || 1);
         } while (again && !stopped);
         asking = false;
     };
     const onChange = (): void => void fit();
-    const events = ["resize", REFIT_EVENT];
+    const events = ["resize", REFIT_REQUEST];
     for (const type of events) window.addEventListener(type, onChange);
     onChange();
     return () => {
