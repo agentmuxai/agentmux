@@ -4,11 +4,15 @@
 /** The Vault's strip while the keyring that holds its key is locked (Linux). */
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const load = vi.hoisted(() => vi.fn(async () => ({ keyring_locked: true })));
 const unlock = vi.hoisted(() => vi.fn(async () => ({ asked: true })));
-vi.mock("./vault-store", () => ({ loadVaultKeyring: load }));
+vi.mock("./vault-store", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    loadVaultKeyring: load,
+}));
 vi.mock("@/app/view/accounts/muxbus-keyring-unlock", () => ({ unlockMuxBusKeyring: unlock }));
 
 import { t } from "@/app/i18n/i18n";
@@ -45,6 +49,17 @@ describe("the Vault's locked keyring strip", () => {
         load.mockClear();
         await vi.advanceTimersByTimeAsync(30_000);
         expect(load).not.toHaveBeenCalled();
+    });
+
+    it("isn't looked at again for a tab switched away and back", async () => {
+        load.mockImplementation(async () => ({ keyring_locked: false }));
+        const [shown, setShown] = createSignal(true);
+        render(() => <VaultKeyringLocked shown={shown()} />);
+        await settle();
+        setShown(false);
+        setShown(true);
+        await settle();
+        expect(load).toHaveBeenCalledTimes(1);
     });
 
     it("shows nothing and asks nothing while the pane is hidden", async () => {

@@ -7,27 +7,36 @@
  * looked at again while it is locked.
  */
 
-import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
-import { loadVaultKeyring } from "./vault-store";
+import { loadVaultKeyring, vaultReadMemo } from "./vault-store";
 
 const LOOK_AGAIN_MS = 3000;
 
 export function VaultKeyringLocked(props: { shown: boolean }): JSX.Element {
     const [locked, setLocked] = createSignal(false);
     const [error, setError] = createSignal("");
-    // A look that fails leaves what was last seen.
+    // Read again when it is shown, but not for a tab switched away and back with nothing changed (as the other
+    // sections do). A look that fails leaves what was last seen.
+    const readMemo = vaultReadMemo();
     const look = () =>
         loadVaultKeyring().then(
             (r) => setLocked(r.keyring_locked),
-            () => {}
+            () => readMemo.failed()
         );
-    createEffect(() => {
-        if (props.shown) void look();
-    });
+    createEffect(
+        on(
+            () => props.shown,
+            (shown) => {
+                if (!shown || readMemo.fresh()) return;
+                readMemo.start();
+                void look();
+            }
+        )
+    );
     createEffect(() => {
         if (!props.shown || !locked()) return;
         const timer = setInterval(() => void look(), LOOK_AGAIN_MS);
