@@ -942,6 +942,28 @@ mod external_url_tests {
     }
 }
 
+/// The two file manager commands: show a path, or let the one srv is about to start come forward.
+pub fn file_manager(cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if cmd == "allow_foreground" {
+        allow_foreground()
+    } else {
+        reveal_in_file_explorer(args)
+    }
+}
+
+/// Lets the next window another process opens come to the front. Windows lets only the process in front hand that
+/// on: this one is, after a click in its window, and srv, which starts the file manager for the Editor and Files, is
+/// not. A refusal only leaves the window behind, so it is not an error. Elsewhere there is nothing to do.
+fn allow_foreground() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        // SAFETY: it takes a process id, or ASFW_ANY, and touches no memory.
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+    Ok(serde_json::Value::Null)
+}
+
 /// Open the system file manager at the given path.
 /// Directories are opened directly; files are revealed (selected) in their
 /// parent directory.
@@ -971,6 +993,8 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
             // with a space) makes Explorer open its default folder instead.
             explorer.raw_arg(select_argument(&native));
         }
+        // The new explorer.exe hands the folder to the running shell, which may come forward only if let.
+        allow_foreground()?;
         let _ = explorer.spawn().map_err(|e| format!("Failed to open in Explorer: {}", e))?;
     }
     #[cfg(target_os = "macos")]
