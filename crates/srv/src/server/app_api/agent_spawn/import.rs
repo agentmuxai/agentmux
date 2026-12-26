@@ -143,7 +143,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let body = card_body(&plan, &loaded);
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
     // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
-    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
+    let asked_twice = !plan.route_line.is_empty() || !plan.origin.verified();
+    announce_card(crate::sagas::agent_notice::Kind::Import, state, &leader, &req.user_instruction, asked_twice, headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
