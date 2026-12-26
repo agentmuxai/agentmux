@@ -8598,6 +8598,8 @@
     "bgSessions.failed": "Could not show the page: {{why}}",
     "memory.dreams.all.reach.one": "Today's limits are likely to reach about {{count}} of them.",
     "memory.dreams.all.reach.other": "Today's limits are likely to reach about {{count}} of them.",
+    "memory.dreams.all.noAssistant.one": "{{count}} needs a connected assistant, and none is available now.",
+    "memory.dreams.all.noAssistant.other": "{{count}} need a connected assistant, and none is available now.",
     "memory.dreams.all.assistantNoLimit": "Your connected assistant takes them, with no limit.",
     "memory.dreams.all.assistantThenPaid": "Your connected assistant takes them, with no limit. If it doesn't, paid models do, up to about {{cost}} a day; the rest wait for another day.",
     "memory.dreams.all.checkCost": "The second check costs up to about {{cost}}.",
