@@ -29,7 +29,7 @@ export function EditorCloseRefused(props: { blockId: string }): JSX.Element {
     onCleanup(onEditorSlotsChanged(() => names().length > 0 && setNames(unsavedNames(props.blockId))));
     return (
         <Show when={names().length > 0}>
-            <Notice tone="warning" onDismiss={() => setNames([])}>
+            <Notice tone="warning" class="editor-close-refused" onDismiss={() => setNames([])}>
                 {t("editor.closeRefused.message", { names: names().join(", ") })}
             </Notice>
         </Show>
