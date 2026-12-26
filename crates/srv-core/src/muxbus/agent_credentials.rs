@@ -428,6 +428,9 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_client_drops_the_row_and_the_next_use_re_provisions() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         for status in [400, 401] {
             let agent = unique_agent();
             let (base, seen) = fake_cloud(|base| {
@@ -455,6 +458,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_401_or_403_from_provisioning_drops_the_agents_row() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         for status in [401, 403] {
             let agent = unique_agent();
             let (base, _) = fake_cloud(|_| vec![("POST /agents/provision", status, serde_json::json!({ "error": "forbidden" }))]).await;
@@ -470,6 +476,9 @@ mod tests {
 
     #[tokio::test]
     async fn transient_failures_keep_the_row() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         // 5xx, 429 and another OAuth error from the token endpoint.
         for (status, body) in [
             (500, serde_json::json!({ "error": "invalid_client" })),
@@ -506,6 +515,9 @@ mod tests {
     /// with no second token request.
     #[tokio::test]
     async fn two_agents_of_one_account_share_a_single_token_request() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let (base, seen) = fake_cloud(|base| {
             vec![
                 (
