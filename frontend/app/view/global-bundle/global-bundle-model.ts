@@ -61,6 +61,15 @@ export type GlobalMemoryView =
 /** Where a Global Memory entry goes. */
 export type GlobalMemoryReach = "fleet" | "machine";
 
+/** What the name of every entry AgentMux ships starts with. */
+const BUILT_IN_PREFIX = "AgentMux Operator Config: ";
+
+/** The name a tile and the entry's heading show. An AgentMux rule's badge already says whose it is, so its name is
+ *  shown without the shared start; the stored name, and the startup file's heading, keep it. */
+export function shownName(entry: { name: string; is_system?: boolean }): string {
+    return entry.is_system && entry.name.startsWith(BUILT_IN_PREFIX) ? entry.name.slice(BUILT_IN_PREFIX.length) : entry.name;
+}
+
 /** The app setting that holds the ids of the entries shared with limited providers (see `global_recipient.rs`). */
 const SHARED_SETTING = "memory:share_with_limited";
 

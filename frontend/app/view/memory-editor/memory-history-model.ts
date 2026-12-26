@@ -69,6 +69,7 @@ export function sourceLabel(source: string): string {
         case "jekt": return "Jekt";
         case "external_fs_write": return "Detected outside AgentMux";
         case "revert": return "Revert";
+        case "agentmux_operator_config_seed": return "AgentMux";
         default: return source;
     }
 }

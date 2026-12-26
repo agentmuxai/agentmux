@@ -36,11 +36,13 @@ function formatTimestamp(ms: number): string {
     });
 }
 
+/** Writers a version's source already names: the Memory pane ("Human") and AgentMux's own seeding ("AgentMux"). */
+const NAMED_BY_SOURCE = ["armory-ui", "agentmux-operator-config-seed"];
+
 /** "by <writer>" for Global Memory versions — the trusted writer, which an
- *  agent can't fake the way it can `source`. The Memory pane itself is implied by
- *  a "Human" source, so it isn't repeated. */
+ *  agent can't fake the way it can `source`. */
 function writerLabel(v: MemoryVersionMeta): string | null {
-    if (!v.written_by || v.written_by === "armory-ui") return null;
+    if (!v.written_by || NAMED_BY_SOURCE.includes(v.written_by)) return null;
     return t("memoryHistory.by", { name: v.written_by });
 }
 

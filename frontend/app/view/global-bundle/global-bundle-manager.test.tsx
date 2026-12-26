@@ -616,6 +616,20 @@ describe("GlobalBundleManager — full view: pinned editor, base-carrying save, 
         expect(textarea()).toBeNull();
     });
 
+    test("an AgentMux rule shows its own words as its name, and its shipped versions as AgentMux's", async () => {
+        listMemoriesMock.mockResolvedValue([bundle("sys-1", "AgentMux Operator Config: MuxAPI", "p1", { is_system: true })]);
+        historyMock.mockResolvedValue({
+            versions: [{ id: "v1", created_at: 1, source: "agentmux_operator_config_seed", written_by: "agentmux-operator-config-seed" }],
+        });
+        render(() => <GlobalBundleManager />);
+        await waitFor(() => expect(tileTitles()).toContain("MuxAPI"));
+        await openTile("MuxAPI");
+        const history = await screen.findByTestId("memory-history");
+        await waitFor(() => expect(history.textContent).toContain("AgentMux"));
+        expect(history.textContent).not.toMatch(/seed/i);
+        expect(document.body.textContent).not.toContain("Operator Config");
+    });
+
     test("an AgentMux rule's history offers to compare, never to revert", async () => {
         listMemoriesMock.mockResolvedValue([bundle("sys-1", "Policy", "p2", { is_system: true })]);
         historyMock.mockResolvedValue({

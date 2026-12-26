@@ -14,7 +14,7 @@ import { formatFileAge } from "@/app/view/native-memory/MemoryFileCard";
 import { tokensTitle } from "@/app/view/native-memory/memory-tokens";
 import { estimateTokenCount } from "@/util/format-count";
 import { Button } from "@/element/button";
-import { agentKindLabel, removedByLabel, utf8Bytes, type GlobalBundleViewModel, type GlobalMemoryView } from "./global-bundle-model";
+import { agentKindLabel, removedByLabel, shownName, utf8Bytes, type GlobalBundleViewModel, type GlobalMemoryView } from "./global-bundle-model";
 import { GlobalMemoryFullView } from "./GlobalMemoryFullView";
 import { GlobalMemoryImportBanner } from "./GlobalMemoryImportBanner";
 import { GlobalMemoryTokenStrip } from "./GlobalMemoryTokenStrip";
@@ -28,8 +28,10 @@ function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView): string
             return "CLAUDE.md";
         case "preview":
             return t("globalMemory.grid.delivered", { kind: agentKindLabel(model.agentKindAtom()) });
-        case "entry":
-            return model.openEntryAtom()?.name ?? "";
+        case "entry": {
+            const entry = model.openEntryAtom();
+            return entry ? shownName(entry) : "";
+        }
     }
 }
 
@@ -42,7 +44,7 @@ function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
             {(entry) => (
                 <MemoryTile
                     icon={entry.is_system ? "fa-shield-halved" : "fa-file-lines"}
-                    title={entry.name}
+                    title={shownName(entry)}
                     monoTitle={false}
                     badges={
                         entry.is_system
