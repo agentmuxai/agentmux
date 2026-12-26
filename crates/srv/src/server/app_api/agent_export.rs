@@ -25,6 +25,7 @@ use super::agent_lifecycle::{actor_of, refuse, Actor, Refusal};
 use crate::backend::agent_archive::build::{self, Inputs, Options};
 use crate::backend::agent_archive::Limits;
 use crate::server::caller::Caller;
+use crate::server::quit_holds::QUIT_HOLDS;
 use crate::server::state::AppState;
 
 /// The audit entry's action.
@@ -151,6 +152,8 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     }
     // Before anything is stopped or marked.
     route_to_copy(state, &target, "export or move it")?;
+    // A quit waits for it: a cut move would leave the agent marked as handed over with no file.
+    let _quit = QUIT_HOLDS.hold("agent export");
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
@@ -230,6 +233,26 @@ async fn write_archive(
     Ok((file, report, bytes))
 }
 
+/// Makes a new file at `path`, whole or not at all: `fill` writes it under a temporary name beside it, and it takes its
+/// own name only once it is on disk. Never over a file that is there. Returns what `fill` returned and the file's size.
+fn write_new_whole<T>(path: &Path, fill: impl FnOnce(std::fs::File) -> Result<(T, std::fs::File), String>) -> Result<(T, u64), String> {
+    let cannot = |e: std::io::Error| format!("cannot create {}: {e}", path.display());
+    let name: String = path.file_name().map(|n| n.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
+    let part = path.with_file_name(format!(".{name}.{}.part", uuid::Uuid::new_v4().simple()));
+    let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(cannot)?;
+    let placed = fill(handle).and_then(|(value, file)| {
+        file.sync_all().map_err(cannot)?;
+        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        drop(file);
+        crate::backend::fs_ops::platform::rename_no_replace(&part, path).map_err(cannot)?;
+        Ok((value, bytes))
+    });
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    placed
+}
+
 /// Builds the archive of `target` into `file` (a new file: never over one) from a frozen read of its stores. The place is the
 /// caller's to choose and check: an agent's export writes under its own working folder, a retirement into the retired store.
 pub(super) async fn write_archive_file(
@@ -250,8 +273,10 @@ pub(super) async fn write_archive_file(
     let transcripts = state.global_transcript_store.clone();
     let out_path = file.to_path_buf();
     let build_target = target.clone();
+    // Held by the job itself too: the retirement comes here without `run_as`, and a caller may stop waiting.
+    let quit = QUIT_HOLDS.hold("agent export");
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
+        let _quit = quit;
         let inputs = Inputs { mstore: &mstore, id_store: &id_store, transcripts: transcripts.as_deref() };
         let sign = move |bytes: &[u8]| -> Option<([u8; 32], [u8; 64])> {
             let seed = key?;
@@ -259,19 +284,10 @@ pub(super) async fn write_archive_file(
             Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()))
         };
         let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);
-        let built = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer);
-        match built {
-            Ok((report, out)) => {
-                let file = out.into_inner().map_err(|e| e.to_string())?;
-                file.sync_all().map_err(|e| e.to_string())?;
-                let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-                Ok((report, bytes))
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&out_path);
-                Err(e.to_string())
-            }
-        }
+        write_new_whole(&out_path, |handle| {
+            let (report, out) = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer).map_err(|e| e.to_string())?;
+            Ok((report, out.into_inner().map_err(|e| e.to_string())?))
+        })
     })
     .await
     .map_err(|e| internal(e.to_string()))?
@@ -514,6 +530,31 @@ fn plain(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_has_its_name_only_once_it_is_whole() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.abf");
+        let names = || std::fs::read_dir(dir.path()).unwrap().count();
+
+        let written = write_new_whole(&path, |mut file| {
+            file.write_all(b"half").unwrap();
+            assert!(!path.exists(), "a quit here must leave nothing under the file's own name");
+            file.write_all(b" and whole").unwrap();
+            Ok(((), file))
+        });
+        assert_eq!(written.unwrap().1, 14);
+        assert_eq!(std::fs::read(&path).unwrap(), b"half and whole");
+        assert_eq!(names(), 1);
+
+        // Never over a file that is there, and a failure leaves nothing of its own.
+        assert!(write_new_whole(&path, |file| Ok(((), file))).is_err());
+        let failed: Result<((), u64), String> = write_new_whole(&dir.path().join("b.abf"), |_file| Err("no".to_string()));
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"half and whole");
+        assert_eq!(names(), 1);
+    }
 
     #[test]
     fn a_container_names_the_file_by_where_its_working_folder_is_bound_however_the_folder_is_spelled() {
