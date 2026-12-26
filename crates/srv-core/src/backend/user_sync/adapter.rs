@@ -38,8 +38,13 @@ pub trait Adapter {
         self.merge(local, incoming)
     }
 
-    /// A recheck made `state` its record's current state, which it was not. `was` is what was current before, if anything.
-    fn settled(&self, _was: Option<&Header>, _state: &Header) {}
+    /// A recheck made `state` its record's current state, which it was not. `passed` is what was current before, when
+    /// `state` was made apart from it and not on top of it: it is the losing side.
+    fn settled(&self, _passed: Option<&Header>, _state: &Header) {}
+
+    /// A recheck counted `lost`, which no adapter has been shown, and it does not stand: nothing was made on top of it
+    /// and `state` is current. What the kind keeps of a losing side, it keeps now.
+    fn lost(&self, _state: &Header, _lost: &Header) {}
 
     /// Whether a person can be asked to keep or delete `record` (`away`): it is something they see here, such as a Vault's
     /// entry. Not unless a kind says so.

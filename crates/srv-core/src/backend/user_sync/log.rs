@@ -61,6 +61,13 @@ pub(crate) const SCHEMA: &str = "
         seq        INTEGER NOT NULL,
         PRIMARY KEY (collection, record)
     );
+    -- Records stored void as they arrived: no adapter has been shown them.
+    CREATE TABLE IF NOT EXISTS db_sync_untaken (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
+    );
     CREATE TABLE IF NOT EXISTS db_sync_recheck (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
@@ -329,6 +336,7 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
             !set_aside.contains(&row) && (r.header.origin == me || standing.get(&row).copied().unwrap_or(false))
         });
         counted.sort_by(|a, b| a.header.version.cmp(&b.header.version));
+        let mut untaken = untaken_of(tx, collection, &record)?;
         move_out(tx, collection, &record)?;
         let mut state: Option<&Header> = None;
         for r in &counted {
@@ -340,21 +348,47 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
         }
         put_back_rest(tx)?;
         let was = current(tx, collection, &record)?.map(|r| r.header);
+        // Whether a counted version was made on top of `v`.
+        let followed = |v: &Version| counted.iter().any(|r| r.header.base.as_ref() == Some(v));
         if was.as_ref().map(|h| (&h.origin, h.seq)) != state.map(|h| (&h.origin, h.seq)) {
             moved += 1;
             match state {
                 Some(h) => {
                     point_state(tx, h)?;
-                    adapter.settled(was.as_ref(), h);
+                    // What stood before, when `h` was made apart from it and is the later of the two.
+                    let passed = was.as_ref().filter(|w| {
+                        w.version < h.version && !followed(&w.version) && counted.iter().any(|r| r.header.origin == w.origin && r.header.seq == w.seq)
+                    });
+                    adapter.settled(passed, h);
                 }
                 None => {
                     tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
                 }
             }
         }
+        for r in &counted {
+            let Header { origin, seq, .. } = &r.header;
+            if untaken.remove(&(origin.clone(), *seq)) {
+                if let Some(h) = state.filter(|h| (&h.origin, h.seq) != (origin, *seq) && !followed(&r.header.version)) {
+                    adapter.lost(h, &r.header);
+                }
+                tx.execute("DELETE FROM db_sync_untaken WHERE collection = ?1 AND origin = ?2 AND seq = ?3", params![collection, origin, *seq as i64])?;
+            }
+        }
     }
     tx.execute("DELETE FROM db_sync_recheck WHERE collection = ?1", params![collection])?;
     Ok(moved)
+}
+
+/// The rows of `record` that no adapter has been shown, by origin and sequence.
+fn untaken_of(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<BTreeSet<(String, u64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT u.origin, u.seq FROM db_sync_untaken u
+         JOIN db_sync_log l ON l.collection = u.collection AND l.origin = u.origin AND l.seq = u.seq
+         WHERE u.collection = ?1 AND l.record = ?2",
+    )?;
+    let rows = stmt.query_map(params![collection, record], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+    rows.collect()
 }
 
 /// Moves the rows of `record` out of the log, into a table of this connection's own.
@@ -845,6 +879,7 @@ pub fn apply_remote_floored(
         let tx = conn.unchecked_transaction()?;
         give_up_earlier(&tx, h, clock, now_ms, adapter)?;
         insert_log(&tx, rec)?;
+        tx.execute("INSERT OR IGNORE INTO db_sync_untaken (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
         tx.commit()?;
         return Ok(Outcome::Void);
     }

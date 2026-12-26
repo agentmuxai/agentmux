@@ -10,14 +10,11 @@
 //! The record's other versions are read from the layer's own log, so a late record that this machine already has an
 //! ancestor of is not taken for a change made apart.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
 use rusqlite::{params, Connection};
 
 use super::sync_activity;
 use super::sync_grant;
-use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
+use super::sync_merge::{self, Change, Decision, Held, Kept, Side as Chose};
 use super::sync_seal::Version;
 use super::sync_tags;
 use super::versions::PENDING;
@@ -87,45 +84,57 @@ pub struct VaultSource;
 
 impl AdapterSource for VaultSource {
     fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
-        f(&Noting { vault: VaultAdapter { conn, rotations: &SqlRotations(conn) }, replayed: Default::default() })
+        f(&Noting(VaultAdapter { conn, rotations: &SqlRotations(conn) }))
     }
 }
 
 /// The Vault's adapter in a round: what it decides about a record that is applied is noted, in the same step, for the store to
 /// take ([`super::sync_take::Taker::take_arrived`]), because the layer is told only `Merge` and a record it holds is never
 /// sent again.
-struct Noting<'a> {
-    vault: VaultAdapter<'a>,
-    /// What a recheck decided of each version it replayed, by origin and sequence, until it says which one stands.
-    replayed: RefCell<BTreeMap<(String, u64), Decision>>,
-}
+struct Noting<'a>(VaultAdapter<'a>);
 
 impl Adapter for Noting<'_> {
     fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge {
-        let decision = self.vault.decide(local, incoming);
-        super::sync_capture::arrived_mark(self.vault.conn, incoming, &decision);
+        let decision = self.0.decide(local, incoming);
+        super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
         merge_of(&decision)
     }
 
     fn replay(&self, local: Option<&Header>, incoming: &Header) -> Merge {
-        let decision = self.vault.decide(local, incoming);
-        let merge = merge_of(&decision);
-        self.replayed.borrow_mut().insert((incoming.origin.clone(), incoming.seq), decision);
-        merge
+        self.0.merge(local, incoming)
     }
 
-    // A later version than the one that stood brings the conflict it won, if it won one. An earlier one, back because the
-    // later is void, is taken as it is: what it once won was settled by what came after.
-    fn settled(&self, was: Option<&Header>, state: &Header) {
-        let later = was.is_some_and(|w| w.version < state.version);
-        let replayed = self.replayed.borrow_mut().remove(&(state.origin.clone(), state.seq));
-        let decision = replayed.filter(|d| later && !matches!(d, Decision::KeptLocal)).unwrap_or(Decision::Applied);
-        super::sync_capture::arrived_mark(self.vault.conn, state, &decision);
+    fn settled(&self, passed: Option<&Header>, state: &Header) {
+        let decision = match passed {
+            Some(passed) => Decision::Conflict { current: Chose::Incoming, kept: kept_of(passed, state), tags: Vec::new() },
+            None => Decision::Applied,
+        };
+        super::sync_capture::arrived_mark(self.0.conn, state, &decision);
+    }
+
+    // Lines, grants and tags keep no losing side.
+    fn lost(&self, state: &Header, lost: &Header) {
+        if Kind::of(&lost.record) == Kind::Entry {
+            let decision = Decision::Conflict { current: Chose::Local, kept: kept_of(lost, state), tags: Vec::new() };
+            super::sync_capture::arrived_mark(self.0.conn, lost, &decision);
+        }
     }
 
     // An entry that is here, which its person can keep or delete. Lines and site grants go with their entry.
     fn asks_about(&self, record: &str) -> bool {
-        super::sharing_review::is_entry_here(self.vault.conn, record)
+        super::sharing_review::is_entry_here(self.0.conn, record)
+    }
+}
+
+/// How the side `other`, made apart from the current `stands`, is named where it is kept.
+fn kept_of(other: &Header, stands: &Header) -> Kept {
+    let machine = other.version.machine.clone();
+    if other.tombstone {
+        Kept::Deleted { machine }
+    } else if stands.tombstone {
+        Kept::ChangedWhileDeleted { machine }
+    } else {
+        Kept::SameTime { machine }
     }
 }
 
