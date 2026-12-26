@@ -99,7 +99,7 @@ describe("the view of a memory just added", () => {
         expect(view.container.textContent).not.toContain(gone);
 
         // Removed elsewhere while it is open: it can come back, and the view says where.
-        h.rows.splice(h.rows.findIndex((r) => r.id === "g-late"), 1);
+        h.rows.splice(h.rows.findIndex((r) => (r as { id: string }).id === "g-late"), 1);
         await model.refresh();
         await waitFor(() => expect(view.container.textContent).toContain(t("globalMemory.full.removedElsewhere")));
         expect(view.container.textContent).not.toContain(gone);

@@ -129,9 +129,14 @@ function EditorBar(props: { model: GlobalBundleViewModel; isNew: boolean; confir
 }
 
 /** Asks in the pane whether to remove the entry, and removes it on a yes. The button that calls it waits for a person's
- *  answer, so it is `pending={false}`. */
-async function removeAfterConfirm(confirm: PaneConfirm, name: string, remove: () => void): Promise<void> {
-    if (!(await confirm.ask({ title: t("globalMemory.full.removeTitle", { name }), confirmLabel: t("globalMemory.full.remove") }))) return;
+ *  answer, so it is `pending={false}`. An AgentMux entry is not kept to be restored. */
+async function removeAfterConfirm(confirm: PaneConfirm, name: string, restorable: boolean, remove: () => void): Promise<void> {
+    const question = {
+        title: t("globalMemory.full.removeTitle", { name }),
+        description: restorable ? t("globalMemory.full.removeRestorable") : undefined,
+        confirmLabel: t("globalMemory.full.remove"),
+    };
+    if (!(await confirm.ask(question))) return;
     remove();
 }
 
@@ -206,7 +211,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                             title={t("globalMemory.full.removeThis")}
                             pending={false}
                             onClick={() =>
-                                removeAfterConfirm(props.confirm, entry().name, () => void (isSystem() ? model.removeSystem(id) : model.remove(id)))
+                                removeAfterConfirm(props.confirm, entry().name, !isSystem(), () => void (isSystem() ? model.removeSystem(id) : model.remove(id)))
                             }
                         >
                             {t("globalMemory.full.remove")}
@@ -221,7 +226,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
             </Show>
             <MemoryConflictBanner model={draft} toText={draftText} noun={t("globalMemory.full.noun")} canRecreate={false} />
             <Show when={!liveEntry() && !draft.editingAtom()}>
-                <div class="memory-editor-error">{t("globalMemory.full.gone")}</div>
+                <div class="memory-editor-error">{isSystem() ? t("globalMemory.full.gone") : t("globalMemory.full.removedElsewhere")}</div>
             </Show>
             <Show when={isSystem()}>
                 <p class="global-bundle-intro">
