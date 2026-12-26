@@ -17,6 +17,7 @@
     padding-inline: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-group {
@@ -40,6 +41,9 @@
     font-weight: 600;
     min-width: 0;
     overflow-wrap: anywhere;
+    // The kit's button keeps its words on one line; a group's name wraps rather than widen a narrow page.
+    white-space: normal;
+    text-align: start;
 }
 
 .dreams-group-count {
@@ -284,6 +288,7 @@
 .dreams-control-note {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 // What the checks said of one operation, and the controls for it. The pane's own tokens; no new colours.
