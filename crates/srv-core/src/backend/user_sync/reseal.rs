@@ -309,12 +309,14 @@ pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> 
     if !state.members.contains_key(ctx.me.id) || ring.get(state.epoch).is_none() {
         return Ok(0);
     }
+    // A removal of this machine's that is still held beside the chain can win again: its key stays.
+    let mine: Vec<String> = chain.side().filter(|e| e.signer == ctx.me.id).map(|e| e.hash()).collect();
     let (conn, me, clock, now_ms) = (ctx.conn, &ctx.me, &mut *ctx.clock, ctx.now_ms);
     let written = ops::atomically(conn, |c| Ok(write_again(c, me, clock, &ring, collection, state.epoch, now_ms)?))?;
     // The machines are out: new writes are no longer held, whether or not every held row could be opened.
     conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1", params![collection])?;
     if !any_waiting(conn, collection)? {
-        ctx.keys.drop_parked(collection);
+        ctx.keys.drop_parked(collection, &mine);
     }
     Ok(written)
 }
