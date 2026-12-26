@@ -157,7 +157,7 @@ fn test_run(state: &crate::test_support::CoreParts, block: &str, conn: &str, ses
 pub(crate) fn stored_pane(state: &crate::test_support::CoreParts, id: &str, let_go: bool) {
     let mut block = obj::Block { oid: id.into(), ..Default::default() };
     if let_go {
-        block.meta.insert(META_KEY_LET_GO.into(), serde_json::json!(true));
+        block.meta.insert(META_KEY_LET_GO.into(), serde_json::json!("some-host"));
     }
     state.mstore.insert(&mut block).unwrap();
 }
@@ -1074,4 +1074,44 @@ async fn a_pane_that_let_its_session_go_waits_when_its_window_comes_back() {
     tokio::time::timeout(Duration::from_secs(5), task).await.expect("the run ends").unwrap();
     assert!(!marker.exists(), "nothing was asked of the host");
     assert!(marked_let_go(&state, block));
+}
+
+/// The pane let its session go on one host and was then switched to another: it connects there, and doesn't say that a
+/// session was opened somewhere else.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pane_switched_to_another_host_does_not_wait_for_the_session_it_let_go() {
+    let state = crate::test_support::core_parts();
+    let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0006";
+    stored_pane(&state, block, false);
+    note_let_go(&Some(state.mstore.clone()), &None, block, Some("me@first"));
+    let on = |conn: &str| {
+        let mut meta = state.mstore.must_get::<obj::Block>(block).unwrap().meta;
+        meta.insert(crate::backend::blockcontroller::META_KEY_CONNECTION.into(), serde_json::json!(conn));
+        let_its_session_go(&meta)
+    };
+    assert!(on("me@first"), "on the host where it is open somewhere else, the pane waits");
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("ran");
+    let ssh = dir.path().join("ssh-that-tells");
+    std::fs::write(&ssh, format!("#!/bin/sh\ntouch '{}'\nexit 255\n", marker.display())).unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut run = test_run(&state, block, "me@second", "amx-moved", ssh);
+    run.waits = on("me@second");
+    let (_input_tx, input_rx) = mpsc::unbounded_channel();
+    let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+    let task = tokio::spawn(run.begin(input_rx, leave_rx, Box::new(|_| {})));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("it connects to the new host");
+    leave_tx.send(Leave::Detach).unwrap();
+    tokio::time::timeout(Duration::from_secs(15), task).await.expect("the run ends").unwrap();
+    let term = state.filestore.read_file(block, "term").ok().flatten().unwrap_or_default();
+    assert!(!String::from_utf8_lossy(&term).contains("opened somewhere else"));
+    note_let_go(&Some(state.mstore.clone()), &None, block, None);
+    assert!(!on("me@first"), "once it has attached, the mark is gone");
 }

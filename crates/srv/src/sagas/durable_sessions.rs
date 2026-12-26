@@ -4,7 +4,7 @@
 //! The remote session of a durable SSH pane that is deleted while nothing runs in it. A window that closes and is kept
 //! leaves its panes' sessions running on their hosts, so deleting that window later finds no controller to end them.
 
-use crate::backend::blockcontroller::durable_ssh::{valid_session_id, META_KEY_LET_GO, META_KEY_SESSION_ID};
+use crate::backend::blockcontroller::durable_ssh::{let_its_session_go, valid_session_id, META_KEY_SESSION_ID};
 use crate::backend::blockcontroller::META_KEY_CONNECTION;
 use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::remote::conn::same_connection;
@@ -20,7 +20,7 @@ fn left_behind(store: &Store, block_id: &str) -> Option<(String, String)> {
         (!conn.is_empty() && valid_session_id(&id)).then_some((conn, id))
     };
     let block = store.get::<Block>(block_id).ok().flatten()?;
-    if block.meta.contains_key(META_KEY_LET_GO) {
+    if let_its_session_go(&block.meta) {
         return None;
     }
     let (conn, id) = held(&block)?;
@@ -51,6 +51,7 @@ pub(crate) fn end_left_behind(state: &AppState, block_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::blockcontroller::durable_ssh::META_KEY_LET_GO;
 
     #[tokio::test]
     async fn a_session_is_left_behind_by_the_one_pane_that_holds_it() {
@@ -68,9 +69,14 @@ mod tests {
         pane("damaged", "me@host", "x; rm -rf ~");
         // Opened on another computer since: deleting the pane here must not end what runs there.
         pane("let-go", "me@host", "amx-4");
-        let mut gone = state.mstore.must_get::<Block>("let-go").unwrap();
-        gone.meta.insert(META_KEY_LET_GO.into(), serde_json::json!(true));
-        state.mstore.update(&mut gone).unwrap();
+        // That was on the host the pane had before: what it holds on this one is its own.
+        pane("moved", "me@host", "amx-5");
+        for (id, on) in [("let-go", "me@host"), ("moved", "me@before")] {
+            let mut gone = state.mstore.must_get::<Block>(id).unwrap();
+            gone.meta.insert(META_KEY_LET_GO.into(), serde_json::json!(on));
+            state.mstore.update(&mut gone).unwrap();
+        }
+        assert_eq!(left_behind(&state.mstore, "moved"), Some(("me@host".to_string(), "amx-5".to_string())));
         assert_eq!(left_behind(&state.mstore, "ends"), Some(("me@host".to_string(), "amx-1".to_string())));
         for id in ["shared-a", "local", "damaged", "let-go", "no-such-pane"] {
             assert_eq!(left_behind(&state.mstore, id), None, "{id}");

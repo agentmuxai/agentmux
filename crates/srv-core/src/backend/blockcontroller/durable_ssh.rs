@@ -56,9 +56,17 @@ use super::durable_mode::{mode, tmux_fallback_on, wants, Backend, Mode};
 pub const META_KEY_DURABLE: &str = "term:durable";
 /// Block meta: the session this pane attaches to (the helper's, or the tmux session's, §4.3).
 pub const META_KEY_SESSION_ID: &str = "remote:session_id";
-/// Block meta: true while this pane's session is open somewhere else ([`let_go_note`]). It is not the pane's to end then,
-/// also when its window was closed and kept and nothing runs in the pane any more.
+/// Block meta: the connection on which this pane's session is open somewhere else ([`let_go_note`]). It is not the pane's to
+/// end then, also when its window was closed and kept and nothing runs in the pane any more. Read it with [`let_its_session_go`].
 pub const META_KEY_LET_GO: &str = "remote:let_go";
+
+/// Whether the pane let its session go on the connection it has now. A pane moved to another host has nothing to wait for there.
+pub fn let_its_session_go(meta: &MetaMapType) -> bool {
+    let on = obj::meta_get_string(meta, META_KEY_LET_GO, "");
+    let conn = obj::meta_get_string(meta, super::META_KEY_CONNECTION, "");
+    !on.is_empty() && crate::backend::remote::conn::same_connection(&on, &conn)
+}
+
 /// Block meta: which backend holds this pane's session (§4.5): `helper`, `tmux` or `plain`.
 pub const META_KEY_BACKEND: &str = "remote:backend";
 /// `term` file meta: the next offset of the remote session's output.
@@ -400,7 +408,7 @@ impl Controller for DurableSshController {
         rt_opts: Option<serde_json::Value>,
         force: bool,
     ) -> Result<(), String> {
-        let waits = !force && block_meta.contains_key(META_KEY_LET_GO);
+        let waits = !force && let_its_session_go(&block_meta);
         let conn = obj::meta_get_string(&block_meta, super::META_KEY_CONNECTION, "");
         let mut host = HostSsh::for_connection(&conn)?;
         {
@@ -975,14 +983,14 @@ impl Run {
     /// decides, and closing this pane doesn't end what is open there.
     async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Box<dyn FnOnce(Done) + Send>) -> Option<Done> {
         let line = let_go_note(&self.conn);
-        note_let_go(&self.mstore, &self.event_bus, &self.block_id, true);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, Some(&self.conn));
         self.wait_for_user(&line, leave_rx, stopped, false).await
     }
 
     /// The helper answered: it holds this pane's session, and the pane has it.
     fn note_attached(&self) {
         note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
-        note_let_go(&self.mstore, &self.event_bus, &self.block_id, false);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, None);
     }
 
     /// Say `line`, show the pane done without ending the session (a restart
@@ -1446,12 +1454,13 @@ pub(super) fn note_backend(
     note_meta(store, event_bus.as_deref(), block_id, &meta);
 }
 
-/// Record that the pane let its session go to someone else (`remote:let_go`), or, once it has attached, holds it again.
-pub(super) fn note_let_go(mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, block_id: &str, let_go: bool) {
+/// Record that the pane let its session on `conn` go to someone else (`remote:let_go`), or, once it has attached (`None`),
+/// holds it again.
+pub(super) fn note_let_go(mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, block_id: &str, conn: Option<&str>) {
     let Some(store) = mstore else { return };
-    let marked = store.get::<obj::Block>(block_id).ok().flatten().is_some_and(|b| b.meta.contains_key(META_KEY_LET_GO));
-    if marked != let_go {
-        let value = if let_go { serde_json::json!(true) } else { serde_json::Value::Null };
+    let marked = store.get::<obj::Block>(block_id).ok().flatten().and_then(|b| b.meta.get(META_KEY_LET_GO).cloned());
+    let value = conn.map_or(serde_json::Value::Null, |conn| serde_json::json!(conn));
+    if marked.unwrap_or_default() != value {
         note_meta(store, event_bus.as_deref(), block_id, &MetaMapType::from([(META_KEY_LET_GO.to_string(), value)]));
     }
 }

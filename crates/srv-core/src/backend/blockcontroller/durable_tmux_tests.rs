@@ -83,6 +83,7 @@ fn backlogged_client() -> Client {
         writer,
         rx,
         read_task,
+        drew_screen: true,
     }
 }
 
@@ -620,6 +621,45 @@ os.execvp(argv[0], argv)
         let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
         let ends: Vec<&str> = log.lines().filter(|l| l.contains("kill-session")).collect();
         assert!(matches!(ends[..], [one] if one.contains("if-shell") && one.contains("session_attached")), "{ends:?}");
+    }
+
+    /// The pane is closed while its `ssh` is still on the way (silent, or asking for a password under the host's greeting): it
+    /// never had the session, which may be open on another computer. The host is asked again, as the client it still sees may
+    /// be this pane's own.
+    #[tokio::test]
+    async fn closing_a_pane_whose_ssh_is_still_connecting_ends_its_session_only_when_nobody_is_attached() {
+        for (name, says, wait) in [("silent", "", 1), ("greeting", "Welcome to host. Password:", 4)] {
+            let dir = tempfile::tempdir().unwrap();
+            let ssh = dir.path().join("connecting_ssh");
+            let script = format!(
+                "#!/bin/sh\nfor last; do :; done\necho \"$last\" >> '{}'\ncase \"$last\" in *new-session*) printf '{says}'; exec sleep 60;; *) echo {};; esac\n",
+                dir.path().join("log").display(),
+                tmux::STILL_ATTACHED,
+            );
+            std::fs::write(&ssh, script).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let state = core_parts();
+            let block = format!("tmux-closed-while-connecting-{name}");
+            let client = e2e_client(&state, &block, "amx-connecting-host", "amx-connecting", ssh, Vec::new(), any_version());
+            let (_input_tx, input_rx) = mpsc::unbounded_channel();
+            let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+            let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while logged(dir.path(), "new-session") == 0 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("it connects");
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            leave_tx.send(Leave::End).unwrap();
+            tokio::time::timeout(Duration::from_secs(20), run).await.expect("closing leaves").unwrap();
+            let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+            let ends: Vec<&str> = log.lines().filter(|l| l.contains("kill-session")).collect();
+            assert_eq!(ends.len(), 2, "{name}: {ends:?}");
+            assert!(ends.iter().all(|end| end.contains("if-shell") && end.contains("session_attached")), "{name}: {ends:?}");
+        }
     }
 
     /// The same words against a real tmux: a session with a client stays, and one without ends.

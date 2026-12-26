@@ -127,6 +127,7 @@ fn client_on_a_pty(program: &str, args: &[String]) -> Client {
         writer,
         rx,
         read_task,
+        drew_screen: false,
     }
 }
 
