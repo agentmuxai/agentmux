@@ -554,6 +554,20 @@ pub(crate) fn version_shas(fs: &FileStore, agent_uid: &str) -> Result<std::colle
         .collect())
 }
 
+/// Every text each file ever had, as `(file, content hash)`, read once.
+pub(crate) fn texts_by_file(fs: &FileStore, agent_uid: &str) -> Result<std::collections::HashSet<(String, String)>, StoreError> {
+    let zone = zone_or_err(agent_uid)?;
+    let log = fs.read_files_consistent(&zone, &[LOG_FILE])?.pop().flatten().unwrap_or_default();
+    Ok(log
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Event>(line).ok())
+        .filter_map(|e| match e {
+            Event::Version(v) => Some((v.file, v.sha256?)),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Every version of `file`, oldest first — by time, since imported history
 /// is logged after the versions it predates.
 #[cfg(test)]
