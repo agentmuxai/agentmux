@@ -399,6 +399,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
         }
         "vault_delete" => {
             vault::vaults::remove_by_person(store, &s("id"))?;
+            super::remote_ops::vault_cloud::vault_deleted(state, &s("id"));
             Ok((json!({}), true))
         }
         "move_entry" => {
@@ -568,6 +569,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_keep_machine" | "sync_answer" | "sync_rejoin" | "sync_only_here" | "sync_stop_preview" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
+        // A Vault's copy in AgentMux Cloud: the person's own acts (developer build, staging).
+        "cloud_status" | "cloud_once" | "cloud_keep" | "cloud_stop" | "cloud_forget" => super::remote_ops::vault_cloud::op(state, op, &text_arg(&body, "id")),
         "requests" => {
             crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
             let accounts = super::browser_change::asked_accounts();

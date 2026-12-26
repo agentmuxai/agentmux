@@ -89,7 +89,7 @@ fn maker_still_shares(state: &AppState, me: &Identity, vault_id: &str) -> bool {
 }
 
 /// This machine's browser profiles, which a sign-in's entry names by name.
-fn person_profiles() -> Vec<crate::backend::browser_profiles_store::BrowserProfile> {
+pub(super) fn person_profiles() -> Vec<crate::backend::browser_profiles_store::BrowserProfile> {
     crate::backend::browser_profiles_store::profiles_file_path().and_then(|p| crate::backend::browser_profiles_store::read_profiles(&p).ok()).unwrap_or_default()
 }
 

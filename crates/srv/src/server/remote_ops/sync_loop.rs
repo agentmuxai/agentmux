@@ -24,6 +24,7 @@ use super::op::{OpStatus, RemoteOpResult};
 use super::sync_ops::{self, HelloAns, OffersAns};
 use super::sync_rejoin;
 use super::sync_rewind;
+use super::vault_cloud;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
@@ -197,9 +198,6 @@ pub(crate) fn install(state: AppState) {
         // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
-        // What stands for a round where a collection is served to no machine: the collections whose cloud copy this run has
-        // read. Nothing reads one yet.
-        let cloud_read: BTreeSet<String> = BTreeSet::new();
         let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
         // What this machine last kept of its own records, outside the data folder (`user_sync::rewind`): a collection whose log is not
         // behind it may be written to without every member having been heard.
@@ -220,6 +218,9 @@ pub(crate) fn install(state: AppState) {
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
                 let heard: BTreeSet<String> = contacted.iter().map(|(collection, _)| collection.clone()).collect();
+                // What stands for a round where a collection is served to no machine: the collections whose cloud copy this
+                // run has read.
+                let cloud_read = vault_cloud::read_collections();
                 let (clean, unserved) = sync_rewind::clean(&state, &stores, &verified, &heard, &cloud_read, &mut marks).await;
                 // A round finished before a collection stopped being served says nothing once it is served again.
                 contacted.retain(|(collection, _)| !unserved.contains(collection));
@@ -248,6 +249,10 @@ pub(crate) fn install(state: AppState) {
                     sync_rejoin::tell_removed(&state, &mut removals).await;
                     sync_rejoin::ask_rejoins(&state, &mut removals).await;
                 }
+                vault_cloud::run_due(&state, &verified.union(&clean).cloned().collect());
+            } else {
+                // A cloud copy needs no other computer. A Vault that other computers hold waits for the rounds.
+                vault_cloud::run_due(&state, &BTreeSet::new());
             }
         }
     });
