@@ -1157,6 +1157,26 @@ fn a_folder_that_is_not_the_agents_own_gives_no_notes() {
     assert_eq!((read(&dir, "a.md"), f.head_body("a.md")), (None, None));
 }
 
+/// An old folder that can't be listed doesn't keep the agent's memory from the folder it starts in.
+#[cfg(unix)]
+#[test]
+fn an_old_folder_that_cannot_be_listed_is_passed_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.run();
+    let set = |mode| std::fs::set_permissions(f.dir(), std::fs::Permissions::from_mode(mode)).unwrap();
+    set(0o000);
+    // Root reads it anyway.
+    let unlisted = std::fs::read_dir(f.dir()).is_err();
+    let (_config, cfg, dir) = other_account();
+    let r = f.run_in(&cfg);
+    set(0o755);
+    if unlisted {
+        assert_eq!((r.skipped, read(&dir, "MEMORY.md").as_deref()), (None, Some("idx")));
+    }
+}
+
 /// Another agent's record holds the text already: held for the adoption list, as at any first sighting.
 #[test]
 fn a_note_left_behind_that_another_agents_record_has_is_not_taken() {

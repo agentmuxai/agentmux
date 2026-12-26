@@ -572,6 +572,17 @@ before its deletions, so a note that was renamed or merged keeps its text;
 one changed there and elsewhere is recorded as a conflict copy. A file that
 can't be read or is over the size cap stays in that folder, as always.
 
+**Notes in the folder used before.** The same look at the agent's other
+folders records what it wrote there, deletion or not: a new or changed file
+becomes the head, or a conflict copy when the record has another text of
+that name. Drift capture covers a folder only once a pass has reconciled
+it, so a pass that finds an empty folder records that it was there; a new
+agent's first notes are then captured like any later ones. Builds before
+that left no such trace. A folder the agent's segments name, that no pass
+has met and that passes the checks of §2.1.2 without a new claim, is taken
+in once as at first sighting (§2.1.2). A file whose name the record already
+has never replaces that head. A folder that can't be listed is passed over.
+
 #### 2.1.4 Adopting memory from earlier accounts
 
 **Why segments alone aren't enough.** They exist only since #3676, and
