@@ -4,7 +4,7 @@
 // Window lifecycle commands + HWND resolution helpers for the CEF host.
 //
 // First carve of the `commands::window` modularization
-// (docs/analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md,
+// (ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28,
 // Plan 1). Holds the close path, the per-label top-level-HWND resolver,
 // the EnumWindows fallbacks, and the per-label HWND cache capture —
 // everything that answers "which OS window does this label map to, and
@@ -262,6 +262,8 @@ pub fn close_window_by_label(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "missing label".to_string())?
         .to_string();
+    // Decided: a floating pane's `WM_CLOSE` below is not asked about.
+    super::close_ask::approve(&label);
 
     // task #29 round 2 (Client.windowids leak): a `window-*` label with a
     // registered browser MUST take `CloseWindowTask`, the same routing

@@ -12,6 +12,7 @@
 //! refused with that reason by the runner before any call is made (§10.2, §11; Decisions 3).
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,7 +22,7 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::provider_end::{FsZone, Zone};
 
 use super::create::{CreatedAgent, ReadyState};
-use super::domains::{DomainState, SessionRef};
+use super::domains::{normalise, DomainState, SessionRef};
 use super::ingest::CheckpointBook;
 
 /// The dreaming record's format. A reader that finds another one refuses it rather than guessing.
@@ -122,6 +123,9 @@ pub struct Job {
     pub sessions: Vec<StoredSession>,
     /// Domain sessions not yet in the imported store, which cannot be read by a pass.
     pub missing_sessions: usize,
+    /// Every session the agent has was left out: marked private or skipped, or not one the map can clear.
+    #[serde(default)]
+    pub all_left_out: bool,
     pub estimate: Estimate,
     /// Every pass queued or run for this job, oldest first. Undo needs all of them: an applied pass may be
     /// followed by another, and reverting only the latest would leave earlier passes' changes in place (#50157).
@@ -432,22 +436,109 @@ pub fn build_state(
     let private_of: HashMap<&str, bool> = domains
         .map(|state| state.domains.iter().map(|d| (d.id.as_str(), d.private)).collect())
         .unwrap_or_default();
+    let marked = domains.map(Marked::of);
     let mut jobs: Vec<Job> = ready
         .agents
         .iter()
         .map(|agent| {
             let private = private_of.get(agent.domain_id.as_str()).copied().unwrap_or(false);
+            // A private job is never sent; any other takes only what the map now leaves open.
+            let open = match &marked {
+                Some(marked) if !private => CreatedAgent { sessions: marked.leave_open(&agent.sessions), ..agent.clone() },
+                _ => agent.clone(),
+            };
+            let all_left_out = open.sessions.is_empty() && !agent.sessions.is_empty();
+            let agent = open;
             let previous = existing
                 .and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id))
                 .map(|job| job.pass_ids())
                 .unwrap_or_default();
-            job_for(plan_id, agent, private, checkpoint, fs, if private { None } else { price }, max_input_tokens, now_ms, previous)
+            let price = if private { None } else { price };
+            Job { all_left_out, ..job_for(plan_id, &agent, private, checkpoint, fs, price, max_input_tokens, now_ms, previous) }
         })
         .collect();
     if let Some(state) = existing {
         jobs.extend(without_removed(state, ready).jobs.into_iter().filter(|job| job.agent_removed));
     }
     State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs }
+}
+
+/// The work a domain map marks private or skipped. The person can mark it at any time, so it is read from the map
+/// as it is when asked. A session the map holds goes by its domain. One it does not hold goes by its folder:
+/// inside a private folder it is marked; in a folder that has its own row, it goes by that row; in a folder
+/// without one, by whether it is inside a skipped folder.
+struct Marked<'a> {
+    held: HashMap<(&'a str, &'a str), bool>,
+    private: Vec<String>,
+    /// Each folder the map has work in: whether any domain holding it is private or skipped.
+    own: HashMap<String, bool>,
+}
+
+impl<'a> Marked<'a> {
+    fn of(map: &'a DomainState) -> Self {
+        let mut marked = Marked { held: HashMap::new(), private: map.private_folders(), own: HashMap::new() };
+        for domain in &map.domains {
+            let closed = domain.private || domain.skipped;
+            for session in &domain.sessions {
+                // In two domains, a marked one wins whichever comes first.
+                *marked.held.entry((session.tool.as_str(), session.session_id.as_str())).or_insert(false) |= closed;
+                if let Some(folder) = session.cwd.as_deref().map(normalise).filter(|f| !f.is_empty()) {
+                    *marked.own.entry(folder).or_insert(false) |= closed;
+                }
+            }
+        }
+        marked
+    }
+
+    /// Whether this work is marked. `None` where that cannot be told: the map does not hold the session and its
+    /// folder is not known. Folders are compared by whole path parts.
+    fn covers(&self, tool: &str, session_id: &str, cwd: Option<&str>) -> Option<bool> {
+        if let Some(closed) = self.held.get(&(tool, session_id)) {
+            return Some(*closed);
+        }
+        let folder = cwd.map(normalise).filter(|f| !f.is_empty())?;
+        let at = Path::new(&folder);
+        if self.private.iter().any(|private| at.starts_with(private)) {
+            return Some(true);
+        }
+        if let Some(closed) = self.own.get(&folder) {
+            return Some(*closed);
+        }
+        Some(self.own.iter().any(|(above, closed)| *closed && at.starts_with(above)))
+    }
+
+    fn leave_open(&self, sessions: &[SessionRef]) -> Vec<SessionRef> {
+        let open = |s: &&SessionRef| self.covers(&s.tool, &s.session_id, s.cwd.as_deref()) == Some(false);
+        sessions.iter().filter(open).cloned().collect()
+    }
+}
+
+/// Whether sending a pass under `scope` would send work marked private or skipped. Asked at the moment of sending,
+/// of the plan's records as they are then, not of the job the pass was queued with. Where that cannot be told (no
+/// map, or a session the map does not hold and whose folder is unknown) it is an error.
+pub fn sends_marked_work(data_dir: &Path, scope: &Scope) -> Result<bool, String> {
+    let Some(map) = super::plan::read_domains(data_dir, &scope.plan_id)? else {
+        return Err("the plan's domain map is missing".to_string());
+    };
+    let ready = super::plan::read_ready(data_dir, &scope.plan_id)?;
+    let made = ready.as_ref().and_then(|ready| ready.agents.iter().find(|agent| agent.proposed_id == scope.proposed_id));
+    let marked = Marked::of(&map);
+    let answers: Vec<Option<bool>> = scope
+        .sessions
+        .iter()
+        .map(|session| {
+            let same = |s: &&SessionRef| s.tool == session.tool && s.session_id == session.session_id;
+            let cwd = made.and_then(|agent| agent.sessions.iter().find(same)).and_then(|s| s.cwd.as_deref());
+            marked.covers(&session.tool, &session.session_id, cwd)
+        })
+        .collect();
+    if answers.contains(&Some(true)) {
+        return Ok(true);
+    }
+    if answers.contains(&None) {
+        return Err("a session is not in the plan's domain map and its folder is unknown".to_string());
+    }
+    Ok(false)
 }
 
 /// `existing` after Undo removed the agents in `ready.removed`: a removed agent's job stays only when it ran a
@@ -500,6 +591,7 @@ fn job_for(
         private,
         sessions,
         missing_sessions,
+        all_left_out: false,
         estimate,
         dream_ids,
         legacy_dream_id: None,
@@ -671,7 +763,8 @@ mod tests {
         assert_eq!((empty.tokens, empty.passes, empty.cost_low_usd), (0, 0, Some(0.0)));
     }
 
-    fn sample_build(fs: &FileStore, domains: Option<&DomainState>, existing: Option<&State>) -> State {
+    /// The plan's one created agent, of `d-1`, holding `session`.
+    fn sample_ready(session: SessionRef) -> ReadyState {
         let created = CreatedAgent {
             proposed_id: "a-1".into(),
             domain_id: "d-1".into(),
@@ -683,10 +776,14 @@ mod tests {
             workspace: "/w/site".into(),
             workspace_created: false,
             instance_stub_id: None,
-            sessions: vec![domain_session("s1", "claude_code")],
+            sessions: vec![session],
             created_ms: 5,
         };
-        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created], removed: Vec::new() };
+        ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created], removed: Vec::new() }
+    }
+
+    fn sample_build(fs: &FileStore, domains: Option<&DomainState>, existing: Option<&State>) -> State {
+        let ready = sample_ready(domain_session("s1", "claude_code"));
         let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
         build_state(
             "p1",
@@ -723,6 +820,7 @@ mod tests {
                 private: false,
                 sessions: vec![],
                 missing_sessions: 0,
+                all_left_out: false,
                 estimate: Estimate::default(),
                 dream_ids: vec!["dream-0".into(), "dream-1".into()],
                 legacy_dream_id: None,
@@ -799,6 +897,7 @@ mod tests {
             version: 1,
             plan_id: "p1".into(),
             updated_ms: 1,
+            privacy: Default::default(),
             domains: vec![Domain {
                 id: "d-1".into(),
                 name: "Site".into(),
@@ -817,6 +916,129 @@ mod tests {
         assert!(state.jobs[0].private);
         assert_eq!(state.jobs[0].estimate.sessions_found, 1);
         assert_eq!((state.jobs[0].estimate.cost_low_usd, state.jobs[0].estimate.cost_high_usd), (None, None));
+    }
+
+    #[test]
+    fn work_marked_private_or_skipped_is_left_out_of_a_new_job() {
+        use crate::backend::move_in::domains::{Confidence, Domain};
+        let fs = FileStore::open_in_memory().unwrap();
+        store_session(&fs);
+        let domain = |id: &str, sessions: Vec<SessionRef>, private: bool, skipped: bool| Domain {
+            id: id.into(),
+            name: "Site".into(),
+            key: "/w/site".into(),
+            folders: vec!["/w/site".into()],
+            sessions,
+            first_ms: Some(1),
+            last_ms: Some(2),
+            confidence: Confidence::Clear,
+            private,
+            skipped,
+        };
+        // The agent is of d-1 and holds s1.
+        let read = |domains: Vec<Domain>| {
+            let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() };
+            let job = sample_build(&fs, Some(&map), None).jobs.remove(0);
+            (job.sessions.len(), job.estimate.sessions_found, job.all_left_out)
+        };
+        let s1 = || vec![domain_session("s1", "claude_code")];
+        let none = (0, 0, true);
+        assert_eq!(read(vec![domain("d-1", s1(), false, false)]), (1, 1, false));
+        assert_eq!(read(vec![domain("d-1", Vec::new(), false, false), domain("d-2", s1(), true, false)]), none);
+        assert_eq!(read(vec![domain("d-1", s1(), false, true)]), none);
+        assert_eq!(read(vec![domain("d-2", s1(), true, false)]), none);
+        // In an open domain and a private one, in either order.
+        assert_eq!(read(vec![domain("d-1", s1(), false, false), domain("d-2", s1(), true, false)]), none);
+        assert_eq!(read(vec![domain("d-2", s1(), true, false), domain("d-1", s1(), false, false)]), none);
+        // A session the map does not hold, from a folder a private domain has.
+        assert_eq!(read(vec![domain("d-2", vec![domain_session("s0", "claude_code")], true, false)]), none);
+    }
+
+    /// What a pass makes of a session the map does not hold, run in `cwd`, while a private domain has `/w/site`: how
+    /// many sessions a new job takes, and what asking at the moment of sending answers.
+    fn not_in_the_map(cwd: Option<&str>) -> (usize, Result<bool, String>) {
+        off_map(vec![domain_at("s0", "/w/site", true, false)], cwd)
+    }
+
+    /// A domain whose one session ran in `folder`.
+    fn domain_at(session_id: &str, folder: &str, private: bool, skipped: bool) -> crate::backend::move_in::domains::Domain {
+        use crate::backend::move_in::domains::{Confidence, Domain};
+        let mut session = domain_session(session_id, "claude_code");
+        session.cwd = Some(folder.to_string());
+        Domain {
+            id: format!("d-{session_id}"),
+            name: "Site".into(),
+            key: folder.into(),
+            folders: vec![folder.into()],
+            sessions: vec![session],
+            first_ms: Some(1),
+            last_ms: Some(2),
+            confidence: Confidence::Clear,
+            private,
+            skipped,
+        }
+    }
+
+    /// How many of an agent's sessions a new job takes and whether its queued pass would send marked work, for a
+    /// session the map of `domains` does not hold.
+    fn off_map(domains: Vec<crate::backend::move_in::domains::Domain>, cwd: Option<&str>) -> (usize, Result<bool, String>) {
+        use crate::backend::move_in::plan::{write_domains, write_ready};
+        let fs = FileStore::open_in_memory().unwrap();
+        store_session(&fs);
+        let data = tempfile::tempdir().unwrap();
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains, privacy: Default::default() };
+        let mut session = domain_session("s1", "claude_code");
+        session.cwd = cwd.map(str::to_string);
+        let ready = sample_ready(session);
+        write_domains(data.path(), &map).unwrap();
+        write_ready(data.path(), &ready).unwrap();
+        let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
+        let mut job = build_state("p1", &ready, Some(&map), &checkpoint, &fs, None, 120_000, 9, None).jobs.remove(0);
+        let taken = job.sessions.len();
+        // The scope of a pass queued before the mark: it still names the session.
+        job.sessions = sample_build(&fs, None, None).jobs.remove(0).sessions;
+        let scope = Scope {
+            plan_id: "p1".into(),
+            proposed_id: job.proposed_id,
+            domain_id: job.domain_id,
+            agent_id: job.agent_id,
+            private: false,
+            sessions: job.sessions,
+            before_source: None,
+        };
+        (taken, sends_marked_work(data.path(), &scope))
+    }
+
+    #[test]
+    fn a_session_off_the_map_with_no_known_folder_is_not_sent() {
+        assert_eq!(not_in_the_map(Some("/w/other")), (1, Ok(false)));
+        let (taken, asked) = not_in_the_map(None);
+        assert_eq!(taken, 0);
+        assert!(asked.as_ref().is_err_and(|why| why.contains("folder is unknown")), "{asked:?}");
+    }
+
+    #[test]
+    fn a_session_off_the_map_from_inside_a_marked_folder_is_not_sent() {
+        assert_eq!(not_in_the_map(Some("/w/site/sub")), (0, Ok(true)));
+        assert_eq!(not_in_the_map(Some("/w/site2")), (1, Ok(false)));
+    }
+
+    #[test]
+    fn a_new_session_in_a_folder_with_its_own_open_row_goes_by_that_row_inside_a_skipped_one() {
+        let rows = || vec![domain_at("s0", "/w", false, true), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(rows(), Some("/w/open")), (1, Ok(false)));
+        // No row of its own: the skipped folder above decides.
+        assert_eq!(off_map(rows(), Some("/w/other")), (0, Ok(true)));
+        assert_eq!(off_map(rows(), Some("/w/open/sub")), (0, Ok(true)));
+        // One folder in an open and a skipped row stays skipped.
+        let tie = vec![domain_at("s0", "/w/open", false, true), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(tie, Some("/w/open")), (0, Ok(true)));
+    }
+
+    #[test]
+    fn a_private_folder_covers_an_open_row_inside_it() {
+        let rows = vec![domain_at("s0", "/w", true, false), domain_at("s9", "/w/open", false, false)];
+        assert_eq!(off_map(rows, Some("/w/open")), (0, Ok(true)));
     }
 
     fn source(name: &str, text: &str) -> Source {

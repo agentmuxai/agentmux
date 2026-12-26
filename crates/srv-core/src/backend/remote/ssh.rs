@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_plain_pane_is_the_login_shell_with_keepalives() {
-        let args = launch(&dest("asaf@area54", None), "", &[], "", None);
+        let args = launch(&dest("asaf@atrium", None), "", &[], "", None);
         assert_eq!(
             args,
             [
@@ -484,7 +484,7 @@ mod tests {
                 "-o",
                 build_set_env().as_str(),
                 "--",
-                "asaf@area54"
+                "asaf@atrium"
             ]
         );
     }
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn the_build_rides_along_without_touching_the_remote_command() {
-        let args = launch(&dest("area54", None), "claude", &[], "", None);
+        let args = launch(&dest("atrium", None), "claude", &[], "", None);
         let set_env = args.iter().find(|a| a.starts_with("SetEnv=")).unwrap();
         assert!(set_env.starts_with("SetEnv=TERM_PROGRAM=agentmux "));
         assert!(set_env.contains(&format!("AGENTMUX_VERSION={}", env!("CARGO_PKG_VERSION"))));
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_plain_pane_names_itself_in_set_env() {
-        let mut args = launch(&dest("area54", None), "", &[], "", None);
+        let mut args = launch(&dest("atrium", None), "", &[], "", None);
         let before = args.clone();
         set_pane_env(&mut args, "6f1c2b9e-0a4d-4c3e-9b1a-2f5e7d8c9a01");
         let set_env = args.iter().find(|a| a.starts_with("SetEnv=")).unwrap();
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn a_port_and_connection_sharing_come_before_the_destination() {
         let args = launch(
-            &dest("area54", Some(2222)),
+            &dest("atrium", Some(2222)),
             "",
             &[],
             "",
@@ -534,8 +534,8 @@ mod tests {
             .iter()
             .any(|a| a.starts_with("ControlPath=") && a.ends_with("%C")));
         assert_eq!(args[at("-p") + 1], "2222");
-        assert!(at("-p") < at("--") && at("--") + 1 == at("area54"));
-        assert_eq!(args.last().unwrap(), "area54");
+        assert!(at("-p") < at("--") && at("--") + 1 == at("atrium"));
+        assert_eq!(args.last().unwrap(), "atrium");
     }
 
     fn control_path_opt(args: &[String]) -> &str {
@@ -564,13 +564,13 @@ mod tests {
     #[test]
     fn control_asks_the_connection_a_pane_shares() {
         let dir = Path::new("/tmp/agentmux-501/ssh-1a2b3c4d");
-        let d = dest("tester@area54", Some(2222));
+        let d = dest("tester@atrium", Some(2222));
         let pane = launch(&d, "", &[], "", Some(dir));
         let check = control(&d, dir, Control::Check);
         assert_eq!(control_path_opt(&check), control_path_opt(&pane));
-        assert_eq!(&check[check.len() - 6..], ["-O", "check", "-p", "2222", "--", "tester@area54"]);
+        assert_eq!(&check[check.len() - 6..], ["-O", "check", "-p", "2222", "--", "tester@atrium"]);
         let exit = control(&d, dir, Control::Exit);
-        assert_eq!(&exit[exit.len() - 6..], ["-O", "exit", "-p", "2222", "--", "tester@area54"]);
+        assert_eq!(&exit[exit.len() - 6..], ["-O", "exit", "-p", "2222", "--", "tester@atrium"]);
     }
 
     /// Exit 255 is ssh's own failure (no connection, or it dropped: also a
@@ -582,8 +582,8 @@ mod tests {
         for code in [0, 1, 2, 127, 130] {
             assert!(!connection_lost(code), "{code}");
         }
-        let note = lost_note("area54");
-        assert!(note.contains("area54") && note.contains("Press Enter"), "{note}");
+        let note = lost_note("atrium");
+        assert!(note.contains("atrium") && note.contains("Press Enter"), "{note}");
     }
 
     /// The longest socket path ssh binds in `dir`: `/`, the connection's 8-hex
@@ -685,18 +685,18 @@ mod tests {
 
     #[test]
     fn a_command_without_a_terminal_is_dash_capital_t() {
-        let args = launch_exec(&dest("area54", Some(22)), "make test", "~/proj", None);
+        let args = launch_exec(&dest("atrium", Some(22)), "make test", "~/proj", None);
         assert_eq!(args[0], "-T");
         assert!(!args.iter().any(|a| a == "-tt"));
         assert_eq!(
             &args[args.len() - 3..],
-            ["--", "area54", "cd ~/proj; make test"]
+            ["--", "atrium", "cd ~/proj; make test"]
         );
     }
 
     #[test]
     fn only_a_connection_failure_is_an_error() {
-        assert!(lost_message("area54").contains("could not connect to area54"));
+        assert!(lost_message("atrium").contains("could not connect to atrium"));
         assert!(pane_lost_connection(Some(255), false));
         for code in [Some(0), Some(1), Some(130), None] {
             assert!(!pane_lost_connection(code, false), "{code:?}");

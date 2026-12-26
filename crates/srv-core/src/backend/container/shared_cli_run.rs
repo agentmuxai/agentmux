@@ -12,8 +12,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use bollard::container::{AttachContainerOptions, CreateContainerOptions, LogOutput, StartContainerOptions, UploadToContainerOptions};
-use bollard::volume::{CreateVolumeOptions, RemoveVolumeOptions};
+use bollard::container::{AttachContainerOptions, CreateContainerOptions, ListContainersOptions, LogOutput, StartContainerOptions, UploadToContainerOptions};
+use bollard::volume::{CreateVolumeOptions, ListVolumesOptions, RemoveVolumeOptions};
 use futures_util::StreamExt as _;
 use tokio::sync::Mutex;
 
@@ -29,7 +29,7 @@ const TAIL_BYTES: usize = 16 * 1024;
 /// The check that a volume is complete runs `test -f`: a minute is far more than it needs.
 const CHECK_LIMIT: Duration = Duration::from_secs(60);
 
-/// Volumes known complete in this process, so a second agent asks Docker nothing.
+/// Volumes known complete in this process, so a second agent runs no check of one that is still there.
 static READY: LazyLock<std::sync::Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 /// One install at a time per volume: a second agent that wants the same CLI waits for the first and then finds it done.
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
@@ -60,12 +60,12 @@ impl ContainerManager {
         on_install_start: impl FnOnce(),
     ) -> Result<CliProvision, ContainerError> {
         let volume = cli.volume_name();
-        if is_ready(&volume) {
+        if self.still_ready(&volume).await {
             return Ok(CliProvision::Present);
         }
         let lock = LOCKS.lock().await.entry(volume.clone()).or_default().clone();
         let _held = lock.lock().await;
-        if is_ready(&volume) {
+        if self.still_ready(&volume).await {
             return Ok(CliProvision::Present);
         }
         let fail = |detail: String| ContainerError::CliInstall { command: cli.command.clone(), detail };
@@ -73,6 +73,7 @@ impl ContainerManager {
         let image = if self.has_image_locally(image).await { image.to_string() } else { self.pull_with_fallback(image, &|_| {}).await? };
         if self.shared_cli_complete(&image, cli).await? {
             mark_ready(&volume);
+            self.remove_old_shared_volumes(cli).await;
             return Ok(CliProvision::Present);
         }
 
@@ -113,12 +114,42 @@ impl ContainerManager {
         };
         if run.exit == 0 && !run.timed_out {
             mark_ready(&volume);
+            self.remove_old_shared_volumes(cli).await;
             return Ok(CliProvision::Installed { seconds: started.elapsed().as_secs_f64() });
         }
         self.drop_shared_volume(&volume).await;
         let detail = install_failure_detail(Some(run.exit), run.timed_out, run.timed_out.then_some(true), &run.output);
         tracing::warn!(volume = %volume, command = %cli.command, detail = %detail, "the shared provider CLI install failed");
         Err(fail(detail))
+    }
+
+    /// Known complete, and still there: another AgentMux on the same Docker may have removed it as an older one, and a
+    /// container that mounts a name that is gone gets a new, empty volume.
+    async fn still_ready(&self, volume: &str) -> bool {
+        is_ready(volume) && self.inner.docker.inspect_volume(volume).await.is_ok()
+    }
+
+    /// Removes this provider's volumes for other versions and architectures. Docker refuses one a container still uses,
+    /// a stopped one too: that one is tried again the next time AgentMux first needs this CLI.
+    async fn remove_old_shared_volumes(&self, cli: &SharedCli) {
+        let filters = HashMap::from([("label".to_string(), vec![format!("{VOLUME_LABEL}={}", cli.provider_id)])]);
+        let list = match self.inner.docker.list_volumes(Some(ListVolumesOptions { filters })).await {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!(provider = %cli.provider_id, error = %e, "can't list old shared CLI volumes");
+                return;
+            }
+        };
+        let current = cli.volume_name();
+        for volume in list.volumes.unwrap_or_default().into_iter().map(|v| v.name).filter(|n| *n != current) {
+            forget_ready(&volume);
+            // Not forced: a volume in use stays.
+            match self.inner.docker.remove_volume(&volume, None::<RemoveVolumeOptions>).await {
+                Ok(()) => tracing::info!(volume = %volume, "removed an old shared CLI volume"),
+                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404 | 409, .. }) => {}
+                Err(e) => tracing::warn!(volume = %volume, error = %e, "could not remove an old shared CLI volume"),
+            }
+        }
     }
 
     /// Whether the volume exists and holds a complete install.
@@ -131,14 +162,36 @@ impl ContainerManager {
         Ok(run.exit == 0 && !run.timed_out)
     }
 
-    /// Removes the volume if there is one. A volume in use by a container stays, with a warning.
+    /// Removes the volume if there is one, after any stopped install helper that holds it (a Docker restart leaves one). A
+    /// volume in use by any other container stays, with a warning.
     async fn drop_shared_volume(&self, volume: &str) {
         forget_ready(volume);
         if self.inner.docker.inspect_volume(volume).await.is_err() {
             return;
         }
+        self.remove_stopped_helpers(volume).await;
         if let Err(e) = self.inner.docker.remove_volume(volume, Some(RemoveVolumeOptions { force: true })).await {
             tracing::warn!(volume = %volume, error = %e, "could not remove a shared CLI volume");
+        }
+    }
+
+    /// Removes the install helpers that hold `volume` and are not running: another AgentMux on this computer may be
+    /// installing into it right now, and its helper stays.
+    async fn remove_stopped_helpers(&self, volume: &str) {
+        let filters = HashMap::from([
+            ("label".to_string(), vec![shared_cli::HELPER_LABEL.to_string()]),
+            ("volume".to_string(), vec![volume.to_string()]),
+            ("status".to_string(), ["created", "exited", "dead"].map(String::from).to_vec()),
+        ]);
+        let options = ListContainersOptions { all: true, filters, ..Default::default() };
+        let helpers = match self.inner.docker.list_containers(Some(options)).await {
+            Ok(list) => list,
+            Err(e) => return tracing::warn!(volume = %volume, error = %e, "could not look for leftover install helpers"),
+        };
+        for id in helpers.into_iter().filter_map(|c| c.id) {
+            if let Err(e) = self.inner.docker.remove_container(&id, None).await {
+                tracing::warn!(volume = %volume, helper = %id, error = %e, "could not remove a leftover install helper");
+            }
         }
     }
 
@@ -227,5 +280,61 @@ async fn collect(
                 on_line(line);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backend::blockcontroller::subprocess::fake_docker::FakeDocker;
+
+    /// A Docker restart during a first install leaves the helper stopped and still holding the half-made volume.
+    #[tokio::test]
+    async fn a_stopped_install_helper_does_not_keep_the_half_made_volume() {
+        let fake = FakeDocker::start().await;
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.volumes.push("agentmux-test-cli".to_string());
+            state.holders.push(("left-over".to_string(), "agentmux-test-cli".to_string()));
+        }
+        fake.manager().drop_shared_volume("agentmux-test-cli").await;
+        let state = fake.state.lock().unwrap();
+        assert!(state.volumes.is_empty(), "the volume is gone");
+        let query = &state.list_queries[0];
+        for asked in ["agentmux.cli-helper", "agentmux-test-cli", "exited"] {
+            assert!(query.contains(asked), "only stopped helpers of this volume: {query}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod itests {
+    use super::*;
+
+    /// Needs Docker: `cargo test -p agentmux-srv-core -- --ignored itest_old_shared_cli`
+    #[tokio::test]
+    #[ignore]
+    async fn itest_old_shared_cli_volumes_go_and_the_current_and_other_providers_stay() {
+        let cm = ContainerManager::connect().expect("connect to docker (set DOCKER_HOST)");
+        cm.check_available().await.expect("docker daemon must be reachable");
+        let mut cli = SharedCli::for_provider("grok", "grok", Arch::X86_64).expect("grok has a shared copy");
+        // Not a real provider's label: the test removes every unused volume that carries it.
+        cli.provider_id = "itest-sweep".to_string();
+        let current = cli.volume_name();
+        let old = "agentmux-itest-sweep-old".to_string();
+        let other = "agentmux-itest-sweep-other".to_string();
+        for (name, provider) in [(&current, "itest-sweep"), (&old, "itest-sweep"), (&other, "itest-sweep-other")] {
+            let labels = HashMap::from([(VOLUME_LABEL.to_string(), provider.to_string())]);
+            let options = CreateVolumeOptions::<String> { name: name.clone(), labels, ..Default::default() };
+            cm.inner.docker.create_volume(options).await.expect("create a volume");
+        }
+
+        cm.remove_old_shared_volumes(&cli).await;
+
+        let mut there = Vec::new();
+        for name in [&current, &old, &other] {
+            there.push(cm.inner.docker.inspect_volume(name).await.is_ok());
+            let _ = cm.inner.docker.remove_volume(name, None::<RemoveVolumeOptions>).await;
+        }
+        assert_eq!(there, [true, false, true]);
     }
 }

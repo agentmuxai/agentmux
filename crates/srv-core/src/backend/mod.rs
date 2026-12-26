@@ -57,6 +57,7 @@ pub mod user_widgets;
 pub mod user_attention;
 pub mod user_sync;
 pub mod widget;
+pub mod pack;
 pub mod workspace_copy;
 pub mod job_templates;
 pub mod vault;
@@ -87,9 +88,15 @@ pub mod background_task_sweep;
 pub mod desktop_gate;
 pub mod dock_snapshot;
 pub mod factory;
+pub mod factory_reminders;
+pub mod factory_rules;
 pub mod fleet_feed;
 pub mod fleet_source;
 pub mod conn_info;
+#[cfg(target_os = "macos")]
+pub mod macos_signature;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub mod ssh_from_here;
 pub mod instance_registry;
 pub mod narrated_events;
 pub mod pending_background_pids;
@@ -122,6 +129,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
@@ -281,6 +289,7 @@ pub mod upgrade_request;
 pub mod storage;
 pub mod subagent_watcher;
 pub mod supervisor;
+pub mod turn_failed;
 pub mod user_stop;
 pub mod viewer;
 pub mod text_encoding;
@@ -363,6 +372,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;
@@ -370,6 +380,8 @@ pub mod quota_mode;
 pub mod bulletin;
 /// Holding a routine message for an agent whose session has gone cold (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md).
 pub mod cold_hold;
+/// The message digest: statuses that need no answer wait for a warm, idle agent and go together.
+pub mod message_digest;
 /// Google connectors: Calendar, Drive and Gmail for agents, called by srv.
 pub mod google;
 /// A model route out of credits (HTTP 402): every agent on it is stopped, and each lead is told once.

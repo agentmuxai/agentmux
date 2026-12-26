@@ -4,7 +4,7 @@
 **Owner:** AgentA
 **Date:** 2026-05-11
 **Replaces:** Phase 2 of [SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md](./SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md) ("Connect stdout/stderr line streaming on the host side"), which was unimplementable as written.
-**Companion:** [docs/analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md](../analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md) — option analysis that ruled in this approach.
+**Companion:** TOOL_OUTPUT_STREAMING_2026_05_11.md — option analysis that ruled in this approach.
 
 **Implementation update (2026-05-11):** Renamed the wrapper from `agentmux-mcp` (the originally-assumed pre-existing crate that turns out NOT to exist in this workspace) to `agentmux-bashwrap` — a new Rust binary in this workspace. Subcommands renamed from `bash-wrap` / `hook-pretooluse-bash` to `exec` / `hook` for cleaner UX. The wrapper crate landed in PR β.A; wire-up (HTTP publish endpoint, env re-injection, hook auto-injection, frontend bridge) will follow in PR β.B.
 
@@ -544,7 +544,7 @@ When the whole result lands, split it by line and dispatch fake chunks at 50ms i
 
 ### 11.5 Replace `claude` CLI with embedded Agent SDK or direct Anthropic API
 
-Strongest perf + UX path. **Out of scope for this spec.** Requires losing OAuth-via-Claude-Code-subscription as a deployment model unless Anthropic offers third-party OAuth client registration. Tracked in [docs/analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md](../analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md) as a long-horizon discussion.
+Strongest perf + UX path. **Out of scope for this spec.** Requires losing OAuth-via-Claude-Code-subscription as a deployment model unless Anthropic offers third-party OAuth client registration. Tracked in TOOL_OUTPUT_STREAMING_2026_05_11.md as a long-horizon discussion.
 
 ---
 
@@ -598,7 +598,7 @@ Strongest perf + UX path. **Out of scope for this spec.** Requires losing OAuth-
 
 - Live-log frontend reducer + UI: [SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md](./SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md)
 - Phase 1 implementation (data shape + reducer): [PR #800](https://github.com/agentmuxai/agentmux/pull/800)
-- Option analysis: [docs/analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md](../analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md)
+- Option analysis: TOOL_OUTPUT_STREAMING_2026_05_11.md
 - Auth middleware that the wrapper threads through: [PR #801](https://github.com/agentmuxai/agentmux/pull/801)
 - Permission gating (interacts if/when re-enabled): [SPEC_DECISION_PROMPT_2026_04_24.md](./SPEC_DECISION_PROMPT_2026_04_24.md)
 - MCP server injection: `agentmux-srv/src/backend/agent_config.rs:230-293`

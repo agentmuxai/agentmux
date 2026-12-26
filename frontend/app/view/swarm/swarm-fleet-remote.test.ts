@@ -44,23 +44,23 @@ import { SwarmViewModel } from "./swarm-model";
 import type { SwarmOtherInstances } from "./swarm-remote";
 
 const LOAP = "blk-loap"; // another channel on this machine: has a block id
-const MANOZ = "remote:lan:area54#1/stable/Manoz";
-const OPAZ = "remote:lan:area54#1/stable/Opaz";
+const MANOZ = "remote:lan:atrium#1/stable/Manoz";
+const OPAZ = "remote:lan:atrium#1/stable/Opaz";
 const ROOK = "remote:cloud:home#3/stable/Rook"; // a cloud install: nothing reaches it yet
 
 const both: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "host:narko",
-            display_name: "narko",
+            host_id: "host:niche",
+            display_name: "niche",
             tier: "host",
             channels: [{ channel: "dev", seen_at_ms: 1, stale: false, os: "windows", agents: [{ name: "Loap", block_id: LOAP }] }],
         },
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [
                 { channel: "stable", seen_at_ms: 1, stale: false, os: "macos", agents: [{ name: "Manoz", block_id: "" }, { name: "Opaz", block_id: "" }] },
@@ -102,6 +102,24 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
+describe("a refresh of the other instances", () => {
+    it("keeps the answer it had when the new one says the same, and takes one that doesn't", async () => {
+        const vm = await modelWith(both);
+        const had = vm.otherInstancesAtom();
+        const again = structuredClone(both);
+        for (const ch of again.hosts.flatMap((h) => h.channels)) ch.seen_at_ms += 5000;
+        rpc.other.mockResolvedValue(again);
+        await vm.loadOtherInstances();
+        expect(vm.otherInstancesAtom()).toBe(had);
+
+        const changed = structuredClone(again);
+        changed.hosts[1].channels[0].agents[0].status = "working";
+        rpc.other.mockResolvedValue(changed);
+        await vm.loadOtherInstances();
+        expect(vm.otherInstancesAtom()).toBe(changed);
+    });
+});
+
 describe("broadcast to a mixed selection", () => {
     // A LAN peer's agents get the broadcast as a message signed by this
     // AgentMux (docs/specs/SPEC_SWARM_REFINEMENTS_2026_10_17.md §4.2).
@@ -122,8 +140,8 @@ describe("broadcast to a mixed selection", () => {
         vm.setManySelected([LOAP, MANOZ], true);
         await vm.broadcastToSelection("hi");
         expect(vm.lastFleetResultAtom()!.labels).toEqual({
-            [LOAP]: "Loap · narko · dev",
-            [MANOZ]: "Manoz · Area54",
+            [LOAP]: "Loap · niche · dev",
+            [MANOZ]: "Manoz · Atrium",
         });
     });
 

@@ -14,7 +14,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
 
-export type SummaryDomain = { id: string; name: string; sessions: number; isPrivate: boolean };
+export type SummaryDomain = { id: string; name: string; sessions: number; isPrivate: boolean; isSkipped: boolean };
 export type SummaryAgent = {
     proposedId: string;
     definitionId: string;
@@ -23,7 +23,7 @@ export type SummaryAgent = {
     sessions: number;
     tabId: string | null;
 };
-export type SummaryMemory = { ran: number; refused: number; waiting: number; costUsd: number | null };
+export type SummaryMemory = { ran: number; refused: number; held: number; waiting: number; costUsd: number | null };
 export type SummaryBoard = { slug: string; name: string; tasks: number };
 export type SummaryVaultRequest = {
     id: string;
@@ -79,6 +79,7 @@ function formatWhen(ms: number): string {
 
 function memoryText(memory: SummaryMemory): string {
     const parts = [t("moveIn.summary.memoryRan", { count: String(memory.ran) }), t("moveIn.summary.memoryRefused", { count: String(memory.refused) })];
+    if (memory.held > 0) parts.push(t("moveIn.summary.memoryHeld", { count: String(memory.held) }));
     if (memory.waiting > 0) parts.push(t("moveIn.summary.memoryWaiting", { count: String(memory.waiting) }));
     if (memory.costUsd != null) parts.push(t("moveIn.summary.cost", { cost: memory.costUsd.toFixed(2) }));
     return parts.join(" · ");
@@ -254,7 +255,7 @@ type SummarySourceAgent = {
     sessions: unknown[];
 };
 type SummarySourceProps = {
-    domains: { id: string; name: string; sessions: unknown[]; private: boolean }[] | null;
+    domains: { id: string; name: string; sessions: unknown[]; private: boolean; skipped: boolean }[] | null;
     agents: SummarySourceAgent[];
     environment: { tabs: { proposedId: string; tabId: string }[]; board: { slug: string; name: string; tasks: unknown[] } | null } | null;
     dreaming: {
@@ -278,12 +279,11 @@ export type SummaryMemoryJob = { dreamId: string | null; state: string; checks?:
 export function summarizeMemory(jobs: SummaryMemoryJob[]): SummaryMemory {
     const withDream = jobs.filter((j) => !!j.dreamId);
     const ran = withDream.filter((j) => ["applied", "partly_applied", "rejected"].includes(j.state)).length;
-    const refused = withDream.filter(
-        (j) => ["held", "failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0,
-    ).length;
+    const held = withDream.filter((j) => j.state === "held").length;
+    const refused = withDream.filter((j) => ["failed", "refused"].includes(j.state) || (j.checks?.refused ?? 0) > 0).length;
     const waiting = withDream.filter((j) => ["ready", "queued", "running", "checking"].includes(j.state)).length;
     const costs = jobs.map((j) => j.costUsd).filter((c): c is number => c != null);
-    return { ran, refused, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
+    return { ran, refused, held, waiting, costUsd: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null };
 }
 
 /** Build the summary's numbers from the plan's records and render it. */
@@ -298,7 +298,7 @@ export function MoveInSummaryFromSource(props: SummarySourceProps): JSX.Element 
         }));
     return (
         <MoveInSummary
-            domains={(props.domains ?? []).map((d) => ({ id: d.id, name: d.name, sessions: d.sessions.length, isPrivate: d.private }))}
+            domains={(props.domains ?? []).map((d) => ({ id: d.id, name: d.name, sessions: d.sessions.length, isPrivate: d.private, isSkipped: d.skipped }))}
             agents={agents()}
             memory={memory()}
             board={props.environment?.board ? { slug: props.environment.board.slug, name: props.environment.board.name, tasks: props.environment.board.tasks.length } : null}
@@ -366,6 +366,9 @@ export function MoveInSummary(props: SummaryProps): JSX.Element {
                                     </span>
                                     <Show when={domain.isPrivate}>
                                         <Tag tone="warn">{t("moveIn.domains.private")}</Tag>
+                                    </Show>
+                                    <Show when={domain.isSkipped}>
+                                        <Tag tone="warn">{t("moveIn.domains.skipped")}</Tag>
                                     </Show>
                                 </li>
                             )}

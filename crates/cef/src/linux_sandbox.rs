@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn profile_does_not_cover_other_builds() {
         let covered = |p: &str| exe_covered_by_profile(std::path::Path::new(p));
-        // A dev build, which looped the dialog on charlie.
+        // A dev build, which looped the dialog on chamber.
         assert!(!covered("/home/parlo/.agentmux/agents/parlo/agentmux/dist/cef-dev/agentmux-cef"));
         // The portable tarball, anywhere.
         assert!(!covered("/home/parlo/Downloads/AgentMux/usr/bin/agentmux-cef"));

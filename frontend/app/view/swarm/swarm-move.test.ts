@@ -78,12 +78,12 @@ describe("runMoves", () => {
 
     it("stops at a move that fails, names the failure, and says the rest were not started", async () => {
         const move = vi.fn(async (t: MoveTarget) => {
-            if (t.agentId === "a2") throw new Error("charlie refused: the person there said no");
+            if (t.agentId === "a2") throw new Error("chamber refused: the person there said no");
             return "ok";
         });
         const rows = await runMoves([target(1), target(2), target(3), target(4)], move, () => {});
         expect(rows.map((r) => r.state)).toEqual(["moved", "failed", "not-started", "not-started"]);
-        expect(rows[1].line).toBe("charlie refused: the person there said no");
+        expect(rows[1].line).toBe("chamber refused: the person there said no");
         expect(rows[2].line).toBe("not started: an earlier move failed");
         expect(move).toHaveBeenCalledTimes(2);
     });

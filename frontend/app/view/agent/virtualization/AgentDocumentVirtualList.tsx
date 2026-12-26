@@ -1087,7 +1087,7 @@ function createMeasureObserver(
     // Every height is read first, then all of them go in one RowsMeasured: a RowMeasured after each
     // read re-laid out the rows, so the next read forced a layout, and each dispatch rebuilt the
     // whole prefix sum, per row, every frame of a window drag
-    // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §13).
+    // (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §13).
     const measureRO = typeof ResizeObserver !== "undefined"
         ? new ResizeObserver((entries) => {
             const blockId = props.blockId;

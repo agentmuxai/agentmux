@@ -51,9 +51,9 @@ describe("a restored tab that has not mounted", () => {
     });
 
     it("leaves a remote Tower to the name it last showed, which the meta does not hold", () => {
-        const meta = { "tower:connection": "peer:area54", "pane:label": "Tower · Area54" };
-        expect(describePaneTab(restored("tower", meta)).label).toBe("Tower · Area54");
-        expect(describePaneTab(restored("tower", { "tower:connection": "peer:area54" })).label).toBe("Tower");
+        const meta = { "tower:connection": "peer:atrium", "pane:label": "Tower · Atrium" };
+        expect(describePaneTab(restored("tower", meta)).label).toBe("Tower · Atrium");
+        expect(describePaneTab(restored("tower", { "tower:connection": "peer:atrium" })).label).toBe("Tower");
     });
 
     it("follows the meta over a name kept from before the section changed", () => {
@@ -72,8 +72,8 @@ describe("a restored tab that has not mounted", () => {
     });
 
     it("lets the mounted view refine it (a remote Tower's host), and the user's own title win", () => {
-        const live = { viewName: () => "Tower · Area54" } as unknown as ViewModel;
-        expect(describePaneTab(restored("tower", { "tower:view": "panes" }, { liveViewModel: live })).label).toBe("Tower · Area54");
+        const live = { viewName: () => "Tower · Atrium" } as unknown as ViewModel;
+        expect(describePaneTab(restored("tower", { "tower:view": "panes" }, { liveViewModel: live })).label).toBe("Tower · Atrium");
         expect(describePaneTab(restored("settings", { "settings:section": "devices", "frame:title": "Mine" })).label).toBe("Mine");
     });
 

@@ -24,7 +24,7 @@
 //! The frontend's swarm panel surfaces the confidence level so users know
 //! when tracking may miss escaped descendants.
 //!
-//! See `docs/analysis/agent-spawned-process-tracking-2026-10-07.md`.
+//! See `agent-spawned-process-tracking-2026-10-07`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -38,6 +38,9 @@ pub mod windows;
 
 #[cfg(target_os = "linux")]
 pub mod cgroup_linux;
+
+#[cfg(target_os = "linux")]
+pub mod logout_linux;
 
 #[cfg(unix)]
 pub mod roots_file;
@@ -181,7 +184,7 @@ pub trait TrackerHandle: Send + Sync {
     /// Windows only (a Job Object priority-class limit); a no-op elsewhere: on
     /// Linux and macOS the priority is set at spawn instead
     /// (`registry::place_spawn`, nice `AGENT_NICE_LEVEL`), where it is inherited too.
-    /// See `docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md` §8.3.
+    /// See `ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26` §8.3.
     fn set_below_normal_priority(&self, _on: bool) -> Result<(), String> {
         Ok(())
     }
@@ -221,6 +224,12 @@ pub trait TrackerHandle: Send + Sync {
     /// (SPEC_TOWER_TASK_MANAGER_PANE_2026_10_08.md §5).
     fn member_pids(&self) -> Vec<u32> {
         self.list_members().into_iter().map(|p| p.pid).collect()
+    }
+
+    /// [`member_pids`](Self::member_pids) from a read made no earlier than `asked`, for a decision about one process that may
+    /// have started a moment ago. A tracker that asks the system each time answers with that.
+    fn member_pids_since(&self, _asked: std::time::Instant) -> Vec<u32> {
+        self.member_pids()
     }
 
     /// Whether this tree holds any process of `chain` (a process and its ancestors) because of how it was started: the tree's

@@ -232,7 +232,8 @@ pub fn created(proposed: &ProposedAgent, prepared: &Prepared, result: AgentDefin
 
 /// Gives an agent made from this plan the new sessions of a folder that is wholly its own, so that a memory pass
 /// reads what "keep importing" brings in: the agent's domain is the only one with sessions in that folder, and it is
-/// neither private nor skipped. A session the map already holds elsewhere is never added. How many were added.
+/// neither private nor skipped, and the folder is not inside a private one. A session the map already holds
+/// elsewhere is never added. How many were added.
 pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[super::inventory::SessionRow]) -> usize {
     if ready.undone_ms.is_some() {
         return 0;
@@ -250,11 +251,14 @@ pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[sup
             }
         }
     }
+    let private = map.private_folders();
     let mut added = 0;
     for row in found {
-        let Some(&Some(domain)) = row.cwd.as_deref().and_then(|cwd| owners.get(&normalise(cwd))) else { continue };
+        let Some(folder) = row.cwd.as_deref().map(normalise) else { continue };
+        let Some(&Some(domain)) = owners.get(&folder) else { continue };
+        let held = private.iter().any(|above| Path::new(&folder).starts_with(above));
         let elsewhere = listed.get(&(row.tool.as_str(), row.session_id.as_str())).is_some_and(|id| *id != domain.id);
-        if domain.private || domain.skipped || elsewhere {
+        if domain.private || domain.skipped || held || elsewhere {
             continue;
         }
         let holds = |s: &SessionRef| s.tool == row.tool && s.session_id == row.session_id;
@@ -600,7 +604,7 @@ mod tests {
             private: false,
             skipped: false,
         };
-        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain] };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain], privacy: Default::default() };
         let found = [SessionRow {
             tool: "claude_code".into(),
             session_id: "s1".into(),

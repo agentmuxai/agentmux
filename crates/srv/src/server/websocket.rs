@@ -257,7 +257,7 @@ impl WsConn {
     /// immediately-available events and round-robining them by pane (see
     /// `fair_drain_priority`) bounds that delay to one "round" per distinct
     /// active pane instead of the length of the noisy pane's backlog. See
-    /// docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md.
+    /// ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.
     ///
     /// Only called when `pending_priority` is empty: while it is still being flushed (one per
     /// iteration), the lane stays unread so we don't pull more out of `priority_rx` than we have
@@ -964,11 +964,7 @@ pub(super) fn with_question_controller<T>(
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
         Some(persistent_ctrl) => f(persistent_ctrl),
-        None => Err(format!(
-            "{command}: UNSUPPORTED_CONTROLLER: {action} AskUserQuestion \
-             requires a persistent (host) agent; container/one-shot agents are \
-             not yet supported (Phase 2)"
-        )),
+        None => Err(one_shot::refusal(command, action, block_id)),
     }
 }
 
@@ -1484,6 +1480,9 @@ mod tests {
         assert!(ev["data"]["data"]["data"].is_array());
     }
 }
+
+#[path = "websocket_one_shot.rs"]
+mod one_shot;
 
 #[cfg(test)]
 #[path = "websocket_stall_tests.rs"]

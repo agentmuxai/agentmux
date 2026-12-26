@@ -124,6 +124,7 @@ export function RemoveKept(props: { busy: boolean; onRemove: () => void }): JSX.
             }
         >
             <ConfirmPanel
+                destructive
                 title={t("moveIn.ready.removeKeptTitle")}
                 confirmLabel={t("moveIn.import.undoRemove")}
                 cancelLabel={t("moveIn.ready.cancel")}

@@ -62,7 +62,7 @@ real files today.**
   literally resolves to `~/.claude/`).
 - **No `--system-prompt`/`--append-system-prompt` flag is used anywhere in
   this codebase today.** It's a real Claude Code CLI flag
-  ([`docs/research/claude-code-presentation-layer.md`](../research/claude-code-presentation-layer.md) confirms it exists),
+  (`claude-code-presentation-layer.md` confirms it exists),
   but introducing it here would be new integration work, not reuse of an
   existing path — and its compatibility with AgentMux's actual persistent
   launch mode (`--input-format stream-json --output-format stream-json

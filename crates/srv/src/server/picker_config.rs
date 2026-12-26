@@ -51,6 +51,9 @@ pub(crate) fn picker_files(
         .filter(|id| !id.is_empty())
         .map(|id| crate::backend::global_recipient::Recipient::for_agent_id(mstore, id))
         .unwrap_or_default();
+    // The factory rules for the agent's seat, between Global Memory and its picks, as `agent.open` puts them.
+    let rules = agent_id.filter(|id| !id.is_empty()).map(|id| crate::backend::factory_rules::block_for(mstore, id, !recipient.is_limited()));
+    let agent_block = crate::backend::storage::join_startup_blocks(&rules.unwrap_or_default(), &agent_block);
     for file in &mut files {
         if file.path == "CLAUDE.md" || crate::backend::providers::is_known_startup_instructions_filename(&file.path) {
             file.content = inject_global_bundles(&file.content, id_store, agent_mode, &agent_block, &recipient);
@@ -62,8 +65,8 @@ pub(crate) fn picker_files(
 /// The files the window's Launch writes for `agent_id` into `work_dir`, rendered in Rust exactly as `agent.open`
 /// renders them ([`render_agent_config_files`]), so the window sends no file content of its own. `instance_name`
 /// is the launch's name for the agent (a modal-supplied one), `None` for the agent's own. The launch's folder is
-/// its own (allocated or named by the caller), never the fallback folder every same-name launch shares. Whether
-/// the agent is a container agent is the definition's (`agent_type`), as in `agent.open`.
+/// its own (allocated or named by the caller), unless it is recorded as the fallback folder of a name the agent has or
+/// had. Whether the agent is a container agent is the definition's (`agent_type`), as in `agent.open`.
 pub(crate) fn launch_files(
     mstore: &Store,
     id_store: &Store,
@@ -81,7 +84,8 @@ pub(crate) fn launch_files(
     agent.provider = id_store.resolve_effective_provider_id(&agent);
     let display_name = instance_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&agent.name);
     let slug = if agent.slug.is_empty() { agentmux_common::slug::definition_slug(&agent.name) } else { agent.slug.clone() };
-    let files = render_agent_config_files(mstore, id_store, identity_store, &agent, display_name, &slug, work_dir, false);
+    let shared = mstore.is_recorded_fallback_folder(&agent.id, work_dir);
+    let files = render_agent_config_files(mstore, id_store, identity_store, &agent, display_name, &slug, work_dir, shared);
     Ok(files.into_iter().map(|f| AgentConfigFile { path: f.filename, content: f.content }).collect())
 }
 
@@ -102,6 +106,10 @@ pub(crate) fn files_to_write(
         return Ok(picker_files(sent, mstore, id_store, identity_store, cmd.agent_id.as_deref(), agent_mode, hands_out_keys));
     }
     let agent_id = render_request_agent(mstore, cmd, hands_out_keys)?;
+    // An agent that has run and has no folder on record goes on in the default one of its name. The launch saves it next.
+    if !cmd.auto_allocate {
+        mstore.note_default_folder(&agent_id, work_dir).map_err(|e| format!("failed to record the folder of agent {agent_id}: {e}"))?;
+    }
     launch_files(mstore, id_store, identity_store, &agent_id, cmd.instance_name.as_deref(), work_dir)
 }
 
@@ -165,6 +173,60 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let err = files_to_write(Vec::new(), &store, &store, &store, &cmd("no-such-agent"), "host", true, "w").unwrap_err();
         assert!(err.contains("unknown agent"), "{err}");
+    }
+
+    #[test]
+    fn a_launch_into_the_fallback_folder_a_rename_recorded_turns_automatic_memory_off() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut agent = crate::backend::storage::agents::test_agent_def("a1", "Winny", "claude", "host", 1, "");
+        // What a rename stores: the name's fallback folder written out.
+        agent.working_directory = "~/.agentmux/agents/winny".into();
+        store.agent_def_insert(&mut agent).unwrap();
+        let record = crate::backend::storage::store::AgentContent {
+            agent_id: "a1".into(),
+            content_type: crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT.into(),
+            content: agent.working_directory.clone(),
+            updated_at: 1,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let memory_off = |folder: &str| {
+            let dir = root.path().join("agents").join(folder);
+            let files = launch_files(&store, &store, &store, "a1", None, &dir.to_string_lossy()).unwrap();
+            files.iter().any(|f| f.path.contains("settings") && f.content.contains("autoMemoryEnabled"))
+        };
+        assert!(!memory_off("winny"), "the same folder without a rename's record is the agent's own");
+        store.agent_content_set(&record).unwrap();
+        assert!(memory_off("winny"), "every launch under the name writes here");
+        assert!(!memory_off("winny-2"), "a folder a launch allocated is its own");
+    }
+
+    /// An agent of an earlier version ran in the default folder and has none on record. Opened from My Agents it goes on there,
+    /// and the launch saves that folder: it still is the one that every agent of the name shares.
+    #[test]
+    fn the_default_folder_the_window_opens_an_agent_in_is_known_as_the_default_one() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let folder = crate::backend::base::expand_home_dir_safe("~/.agentmux/agents/winny").to_string_lossy().to_string();
+        let stored = |id: &str, own: &str| {
+            let mut agent = crate::backend::storage::agents::test_agent_def(id, "Winny", "claude", "host", 1, "");
+            agent.working_directory = own.to_string();
+            store.agent_def_insert(&mut agent).unwrap();
+        };
+        stored("has-run", "");
+        stored("first-open", "");
+        stored("own-folder", &folder);
+        let memory_off = |id: &str, allocated: bool| {
+            let mut c = cmd(id);
+            c.auto_allocate = allocated;
+            let files = files_to_write(Vec::new(), &store, &store, &store, &c, "host", true, &folder).unwrap();
+            files.iter().any(|f| f.path.contains("settings") && f.content.contains("autoMemoryEnabled"))
+        };
+
+        assert!(memory_off("has-run", false), "the launch that saves the folder");
+        assert!(store.instance_record_launch("has-run", "block-1", 1, &folder).unwrap());
+        assert_eq!(store.agent_def_get("has-run").unwrap().unwrap().working_directory, folder);
+        assert!(memory_off("has-run", false), "and the ones after it");
+        assert!(!memory_off("first-open", true), "a folder allocated for the launch is the agent's own");
+        assert!(!memory_off("own-folder", false), "so is one the agent already had on record");
     }
 
     #[test]

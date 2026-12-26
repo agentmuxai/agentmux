@@ -12,6 +12,8 @@ use crate::backend::attachments;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let svc = attachments::init(state.broker.clone(), state.config_watcher.clone());
+    let drafts = state.mstore.clone();
+    svc.keep_draft_files(move || drafts.input_draft_file_ids().ok());
 
     let ingest_svc = svc.clone();
     engine.register_typed(

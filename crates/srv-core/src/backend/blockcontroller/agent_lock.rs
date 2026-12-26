@@ -29,7 +29,7 @@
 //! an async WS handler, inline on a Tokio worker thread with no
 //! `block_in_place`/`spawn_blocking`. That is the same failure class the
 //! sysinfo incident already cost this repo once (commit `0f34704a8`, #1782).
-//! See `docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md`.
+//! See `ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15`.
 //!
 //! The lease is short-lived (`AGENT_LOCK_WINDOW_MS`, 4s), process-local, and
 //! recreated on every agent write. None of that needs durability — so it

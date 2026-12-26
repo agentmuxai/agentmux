@@ -5,7 +5,6 @@ recent or canonical spec is listed first; earlier specs are shown when they
 document a different decision or design phase.
 
 See also:
-- [`docs/analysis/`](../analysis/) — root-cause analyses and investigations
 - [`docs/retro/`](../retro/) — incident retrospectives
 - [`docs/architecture/`](../architecture/) — long-lived architecture docs
 
@@ -144,7 +143,6 @@ See also:
 | [SPEC_OBJ_UPDATE_BRIDGE_2026-05-14](SPEC_OBJ_UPDATE_BRIDGE_2026-05-14.md) | Obj-update bridge (sidecar↔renderer) |
 | [SPEC_CROSS_PROCESS_DISPATCH_2026-05-01](SPEC_CROSS_PROCESS_DISPATCH_2026-05-01.md) | Cross-process dispatch architecture |
 | [SPEC_AGENT_PANE_CROSS_CHANNEL_LAN_WAN_SYNC_2026_08_21](SPEC_AGENT_PANE_CROSS_CHANNEL_LAN_WAN_SYNC_2026_08_21.md) | Mirrored agent panes across channels/LAN/WAN — reuses the jekt trust model for input authorization |
-| [SPEC_LAN_FIREWALL_SETUP_2026_10_01](SPEC_LAN_FIREWALL_SETUP_2026_10_01.md) | LAN that works on a fresh install: one stable firewall rule via an elevated one-time helper, rule before listeners, a truthful LAN indicator (research + design) |
 
 ## Packaging / Build
 
@@ -238,6 +236,7 @@ partial list.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23`](SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md) | Spec: AgentMux keeps conversation history in one lossless compact form | active | 2026-11-23 | replaces part of [`SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21`](SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md) |
+| [`SPEC_TRANSCRIPT_RECOVERY_JOURNAL_2026_11_19`](SPEC_TRANSCRIPT_RECOVERY_JOURNAL_2026_11_19.md) | Spec: getting a conversation back after the history store is damaged | proposed | 2026-11-19 |  |
 | [`SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23`](SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23.md) | SPEC: give disk space back after history compression | active | 2026-10-23 |  |
 | [`SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21`](SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md) | Spec: the shared transcript store gets smaller: compressed frames, and the streaming deltas cleaned out | active | 2026-10-21 | partly replaced by [`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23`](SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md) |
 | [`SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19`](SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19.md) | Spec: an agent's transcript is written once, to the agent's own zone | active | 2026-10-19 |  |
@@ -288,6 +287,9 @@ than none. Add the line when you touch one and know which area it belongs to.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
+| [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
+| [`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24`](SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md) | Spec: Supervisor initiatives | active | 2026-12-24 |  |
+| [`SPEC_PACK_FILE_2026_12_23`](SPEC_PACK_FILE_2026_12_23.md) | The pack file: read, check, sign and install | active | 2026-12-23 |  |
 | [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
 | [`SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22`](SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md) | Spec: the Supervisor, refined from what it has actually done | active | 2026-12-22 |  |
 | [`SPEC_VAULT_KEY_RESET_2026_12_22`](SPEC_VAULT_KEY_RESET_2026_12_22.md) | SPEC: A person can reset a lost Vault key | active | 2026-12-22 |  |
@@ -714,7 +716,6 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_CROSS_HOST_AGENT_ACCESS_2026_10_01`](SPEC_CROSS_HOST_AGENT_ACCESS_2026_10_01.md) | SPEC: Cross-host agent access — any agent can work on any AgentMux host, with gated privilege | proposed | 2026-10-01 |  |
 | [`SPEC_FILE_BROWSER_PANE_2026_10_01`](SPEC_FILE_BROWSER_PANE_2026_10_01.md) | SPEC: A rich file browser pane (the Files pane) | active | 2026-10-01 |  |
 | [`SPEC_JEKT_DELIVERY_STATES_AND_MAILBOX_2026_10_01`](SPEC_JEKT_DELIVERY_STATES_AND_MAILBOX_2026_10_01.md) | SPEC: jekt delivery that tells the truth — receiver state, one mailbox, receipts | active | 2026-10-01 |  |
-| [`SPEC_LAN_FIREWALL_SETUP_2026_10_01`](SPEC_LAN_FIREWALL_SETUP_2026_10_01.md) | SPEC: LAN that works on a fresh install, with no manual firewall steps | active | 2026-10-01 |  |
 | [`SPEC_LIGHT_THEME_RULES_AND_CONTRAST_ENFORCEMENT_2026_10_01`](SPEC_LIGHT_THEME_RULES_AND_CONTRAST_ENFORCEMENT_2026_10_01.md) | Spec: rules for light themes, enforced across every light theme | proposed | 2026-10-01 |  |
 | [`SPEC_NO_WINDOW_SPAWN_AND_META_ROW_TYPE_SCALE_DRY_2026_10_01`](SPEC_NO_WINDOW_SPAWN_AND_META_ROW_TYPE_SCALE_DRY_2026_10_01.md) | Spec: DRY the no-window spawn flag, and the meta-row type scale | active | 2026-10-01 |  |
 | [`SPEC_RUNTIME_MENU_REMAINING_GAPS_2026_10_01`](SPEC_RUNTIME_MENU_REMAINING_GAPS_2026_10_01.md) | SPEC: Finishing the runtime menu — approval prompts, a remembered runtime, the resolved model, and install cleanup | proposed | 2026-10-01 |  |
@@ -999,7 +1000,6 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_STATUS_BAR_POPOVER_AIRSPACE_CLIP_2026_08_17`](SPEC_STATUS_BAR_POPOVER_AIRSPACE_CLIP_2026_08_17.md) | SPEC — Status bar popovers: fix native browser-pane airspace occlusion | draft | 2026-08-17 |  |
 | [`REPORT_JEKT_SIGNING_KEY_INJECTION_GAP_2026_08_16`](REPORT_JEKT_SIGNING_KEY_INJECTION_GAP_2026_08_16.md) | Jekt Signing-Key Injection Gap — Normal-Launch Agents Never Got a Verified Identity | analysis | 2026-08-16 |  |
 | [`SPEC_CI_COMPLETION_NOTIFICATIONS_2026_08_16`](SPEC_CI_COMPLETION_NOTIFICATIONS_2026_08_16.md) | SPEC: jekt notification when a PR's CI run completes (pass or fail) | implemented | 2026-08-16 |  |
-| [`SPEC_LAN_DISCOVERY_TXT_CLOBBER_FIX_2026_08_16`](SPEC_LAN_DISCOVERY_TXT_CLOBBER_FIX_2026_08_16.md) | SPEC: LAN discovery peer metadata gets clobbered blank by TXT-less mDNS re-resolutions | implemented | 2026-08-16 |  |
 | [`SPEC_BROWSER_PANE_CLICK_DISMISSES_MENUS_2026_08_15`](SPEC_BROWSER_PANE_CLICK_DISMISSES_MENUS_2026_08_15.md) | SPEC — Browser pane: clicking inside it should dismiss open menus/popovers | draft | 2026-08-15 |  |
 | [`SPEC_BROWSER_PANE_UNIFIED_CONTEXT_MENU_2026_08_15`](SPEC_BROWSER_PANE_UNIFIED_CONTEXT_MENU_2026_08_15.md) | SPEC — Browser pane: replace Chromium's native right-click menu with the app's own | implemented | 2026-08-15 |  |
 | [`SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15`](SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md) | SPEC: LAN-tier Ed25519 jekt signing | implemented | 2026-08-15 |  |
@@ -1130,7 +1130,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_ARMORY_MCP_SERVER_DEFAULT_SEED_CATALOG_2026_07_13`](SPEC_ARMORY_MCP_SERVER_DEFAULT_SEED_CATALOG_2026_07_13.md) | Spec: Default Seed Catalog for the Armory's MCP Servers Tab | none | 2026-07-13 |  |
 | [`SPEC_ARMORY_PHASE5_CONSOLIDATION_AND_SKILL_SEEDING_2026_07_13`](SPEC_ARMORY_PHASE5_CONSOLIDATION_AND_SKILL_SEEDING_2026_07_13.md) | SPEC — Armory Phase 5: drop Identities, rename/reorder tabs, seed a starter Skill catalog | draft | 2026-07-13 |  |
 | [`SPEC_LIGHT_THEME_DEPTH_AND_MORE_THEMES_2026_07_13`](SPEC_LIGHT_THEME_DEPTH_AND_MORE_THEMES_2026_07_13.md) | Spec: Light Theme — Header/Status-Bar Depth Fixes + 3 New Light Themes | implemented | 2026-07-13 |  |
-| [`SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13`](SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13.md) | Spec: Tab / Window / Pane Drag — Consolidated Status & Roadmap | consolidation | 2026-07-13 |  |
+| [`SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13`](SPEC_TAB_WINDOW_DRAG_CONSOLIDATION_2026_07_13.md) | Spec: Tab / Window / Pane Drag — Consolidated Status & Roadmap | analysis | 2026-07-13 |  |
 | [`SPEC_ARMORY_PHASE4_STORAGE_RENAME_COMPLETION_2026_07_12`](SPEC_ARMORY_PHASE4_STORAGE_RENAME_COMPLETION_2026_07_12.md) | Spec: Completing Armory Phase 4 — the Storage Rename | none | 2026-07-12 |  |
 | [`SPEC_EDITOR_FILE_TREE_OPEN_ACTIONS_2026_07_12`](SPEC_EDITOR_FILE_TREE_OPEN_ACTIONS_2026_07_12.md) | SPEC: Editor File-Tree "Open" Actions (Open to the Side / Open in New Tab) | draft | 2026-07-12 |  |
 | [`SPEC_SUBAGENT_LIFECYCLE_RECONCILIATION_2026_07_12`](SPEC_SUBAGENT_LIFECYCLE_RECONCILIATION_2026_07_12.md) | SPEC — subagent lifecycle: no reducer, no liveness, "working" forever | implemented | 2026-07-12 |  |
@@ -1404,7 +1404,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_BULLETPROOF_TERMINALS_2026_05_21`](SPEC_BULLETPROOF_TERMINALS_2026_05_21.md) | SPEC_BULLETPROOF_TERMINALS_2026_05_21.md | none | 2026-05-21 |  |
 | [`SPEC_DEV_VERSION_BADGE_2026_05_21`](SPEC_DEV_VERSION_BADGE_2026_05_21.md) | SPEC — Build identification in the status bar | draft | 2026-05-21 |  |
 | [`SPEC_UNIFIED_MODAL_SYSTEM_2026_05_21`](SPEC_UNIFIED_MODAL_SYSTEM_2026_05_21.md) | SPEC — Unified modal system (scope-based) | draft | 2026-05-21 |  |
-| [`SPEC_WINDOW_OPACITY_GPU_2026_05_21`](SPEC_WINDOW_OPACITY_GPU_2026_05_21.md) | SPEC — Window transparency: one cross-platform problem (GPU-composited Chromium) | diagnosis | 2026-05-21 |  |
+| [`SPEC_WINDOW_OPACITY_GPU_2026_05_21`](SPEC_WINDOW_OPACITY_GPU_2026_05_21.md) | SPEC — Window transparency: one cross-platform problem (GPU-composited Chromium) | analysis | 2026-05-21 |  |
 | [`SPEC_BENCHMARK_PORTABLE_DISCOVERY_2026_05_20`](SPEC_BENCHMARK_PORTABLE_DISCOVERY_2026_05_20.md) | SPEC: Benchmark Auth-File Discovery — Dev and Portable Instances | implemented | 2026-05-20 |  |
 | [`SPEC_MENU_PAINTABLE_AREA_GUARD_2026_05_20`](SPEC_MENU_PAINTABLE_AREA_GUARD_2026_05_20.md) | SPEC: Menu positioning framework — offset every menu into the paintable area | draft | 2026-05-20 |  |
 | [`SPEC_SERVICE_SUPERVISION_AND_RECOVERY_2026_05_20`](SPEC_SERVICE_SUPERVISION_AND_RECOVERY_2026_05_20.md) | SPEC — Service Supervision & Recovery | draft | 2026-05-20 |  |

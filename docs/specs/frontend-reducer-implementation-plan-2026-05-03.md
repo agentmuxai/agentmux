@@ -1,7 +1,7 @@
 # Frontend Reducer Implementation Plan
 
 **Date:** 2026-05-03
-**Status:** superseded — the plan's slices shipped or were absorbed elsewhere (see the architecture doc's status). Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** superseded — the plan's slices shipped or were absorbed elsewhere (see the architecture doc's status). Verified against code 2026-10-14 (triage).
 **Superseded-by:** [`frontend-reducer-conventions-2026-05-03.md`](./frontend-reducer-conventions-2026-05-03.md)
 **Reads-this-first:**
 - `frontend-reducer-architecture-2026-05-03.md` — the spec roadmap (slices #1–#8)
@@ -62,7 +62,7 @@ Each section below specifies what the PR ships. Effort estimates assume contiguo
 | [`frontend/app/store/agent-pane-state/reducer.ts`](../../frontend/app/store/agent-pane-state/reducer.ts) | NEW — pure update() |
 | `frontend/app/store/agent-pane-state/reducer.test.ts` | NEW — table-driven tests |
 | [`frontend/app/store/agent-pane-state-store.ts`](../../frontend/app/store/agent-pane-state-store.ts) | NEW — slot map + dispatch (mirrors agent-document-store) |
-| [`frontend/app/view/agent/state.ts`](../../frontend/app/view/agent/state.ts) | Atoms become projections; factory still creates them but readers don't change |
+| `frontend/app/view/agent/state.ts` | Atoms become projections; factory still creates them but readers don't change |
 | [`frontend/app/view/agent/agent-view.tsx`](../../frontend/app/view/agent/agent-view.tsx) | Register slot synchronously alongside agent-document slot |
 | [`frontend/app/view/agent/useAgentStream.ts`](../../frontend/app/view/agent/useAgentStream.ts) | All `setStreaming`, `setSessionStats`, `setCurrentTool`, `setTurnTokens`, `setTurnActive` → dispatch |
 | [`frontend/app/view/agent/agent-model.ts`](../../frontend/app/view/agent/agent-model.ts) | All composer/decision-flow writes to these atoms → dispatch |
@@ -95,7 +95,7 @@ Each section below specifies what the PR ships. Effort estimates assume contiguo
 
 ### PR-B — Slice #6: launcher-event-reducer convergence
 
-**Goal:** harmonize the existing [`frontend/app/store/launcher-event-reducer.ts`](../../frontend/app/store/launcher-event-reducer.ts) into the conventions established in spec #2.
+**Goal:** harmonize the existing `frontend/app/store/launcher-event-reducer.ts` into the conventions established in spec #2.
 
 **Why now:** Validates the conventions retroactively. If something in the conventions doesn't fit the launcher reducer, that's a sign the conventions need a tweak — better to learn this with a small known-good reducer than mid-way through a bigger slice.
 
@@ -103,7 +103,7 @@ Each section below specifies what the PR ships. Effort estimates assume contiguo
 
 | File | Change |
 |---|---|
-| [`frontend/app/store/launcher-event-reducer.ts`](../../frontend/app/store/launcher-event-reducer.ts) | Extract pure `update()` to `launcher-event/reducer.ts`; current file becomes the dispatch + slot layer |
+| `frontend/app/store/launcher-event-reducer.ts` | Extract pure `update()` to `launcher-event/reducer.ts`; current file becomes the dispatch + slot layer |
 | [`frontend/app/store/launcher-event/types.ts`](../../frontend/app/store/launcher-event/types.ts) | NEW — extracted Command/Event types (from existing inline types) |
 | [`frontend/app/store/launcher-event/reducer.test.ts`](../../frontend/app/store/launcher-event/reducer.test.ts) | NEW — backfill table-driven tests for the existing arms |
 | [`frontend/util/launcher-events.ts`](../../frontend/util/launcher-events.ts) | Wire to the new dispatch (no logic change) |
@@ -138,7 +138,7 @@ Per conventions Q1+Q4, there's no command bus chokepoint to build. The chokepoin
 | [`frontend/app/store/command-source.ts`](../../frontend/app/store/command-source.ts) | NEW — `CommandSource` type + global event log + helpers |
 | [`frontend/app/store/agent-document-store.ts`](../../frontend/app/store/agent-document-store.ts) | Accept optional `source` parameter on dispatch; record to global log |
 | [`frontend/app/store/agent-pane-state-store.ts`](../../frontend/app/store/agent-pane-state-store.ts) | Same |
-| [`frontend/app/store/launcher-event-reducer.ts`](../../frontend/app/store/launcher-event-reducer.ts) | Same |
+| `frontend/app/store/launcher-event-reducer.ts` | Same |
 | All dispatch callsites | Pass `source` where known; default unchanged |
 
 **Effort:** 1 day.

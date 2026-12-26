@@ -429,7 +429,7 @@ pub(crate) async fn release(
 /// allows that only within one account). A holder older than #3899 answers
 /// the release but keeps renewing the lease for as long as it runs, so
 /// without this the new pane is fenced seconds after it starts
-/// (`docs/investigations/INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27.md`).
+/// (`INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27`).
 /// Another computer is never taken from: Take over only works on this one.
 pub(crate) async fn take_over(base: &str, agent_id: &str, token: &str, http: &reqwest::Client) -> Outcome {
     let op = op_lock(agent_id);
@@ -460,7 +460,7 @@ pub(crate) async fn take_over(base: &str, agent_id: &str, token: &str, http: &re
 
 /// The relay's answer to "which install holds `agent`'s lease?" —
 /// `GET /agents/lease/:agent_id`
-/// (`docs/plans/PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md` §7.1). Asked by
+/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02` §7.1). Asked by
 /// a *sender* about a message's target, so it never touches this
 /// instance's own lease state ([`record`], admission): a read only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(describe_holder(&serde_json::Value::Null), "");
     }
 
-    // Charlie 2026-09-26: 0.57.6 and a 0.57.7 build on the same computer;
+    // Chamber 2026-09-26: 0.57.6 and a 0.57.7 build on the same computer;
     // the refusal said "on another computer" about its own host.
     #[test]
     fn a_holder_on_this_computer_is_described_as_this_computer() {
@@ -868,7 +868,7 @@ mod tests {
         serde_json::json!({ "error": "held_by_other", "held_by": { "host": here, "channel": channel, "version": "0.57.6" } })
     }
 
-    // narko 2026-09-27: a 0.57.6 holder answered the release but kept
+    // niche 2026-09-27: a 0.57.6 holder answered the release but kept
     // renewing the relay lease; Take over has to move it itself.
     #[tokio::test]
     async fn take_over_takes_a_lease_an_instance_on_this_computer_kept() {

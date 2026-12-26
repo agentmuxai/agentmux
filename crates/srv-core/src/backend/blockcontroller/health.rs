@@ -536,6 +536,7 @@ impl TurnActivityTrackerInner {
     /// A pass starts (idle→active): join the current turn or open a new one
     /// (turn-model spec §4.3).
     fn begin_pass(&mut self, start: PassStart, trigger: Option<TurnTrigger>, now: u64) {
+        crate::backend::message_digest::turn_started(); // what waits in a digest joins this turn
         self.pass_started_ms = now;
         self.input_during_pass = false;
         self.cli_wake_pending = false;
@@ -969,6 +970,25 @@ impl TurnActivityTracker {
         if let Some(ledger) = inner.ledger.as_mut().filter(|l| l.active) {
             ledger.cancelled = true;
         }
+    }
+
+    /// The turn that is about to be published as ended failed ([`crate::backend::turn_failed`]). Said before the end is.
+    pub fn note_turn_failed(&self) {
+        crate::backend::turn_failed::note(&self.block_id);
+    }
+
+    /// srv is about to end the pane's process. A turn that is running then did not finish, though the process kill that
+    /// follows publishes it like one that did.
+    pub fn note_turn_cut_off(&self) {
+        if self.is_active_turn() {
+            self.note_turn_failed();
+        }
+    }
+
+    /// Ends the turn of a process that is being replaced, as one that did not finish.
+    pub fn cut_off_turn(&self) {
+        self.note_turn_cut_off();
+        self.set_active_turn(false);
     }
 
     /// Why the last turn ended, if one has ended and no later one has started.

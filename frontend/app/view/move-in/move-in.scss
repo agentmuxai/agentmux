@@ -298,6 +298,12 @@
     white-space: normal;
 }
 
+// The line names a folder: a long path has to break, or it holds a narrow pane open sideways.
+.move-in-domain-held {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+}
+
 .move-in-domain-flag {
     display: inline-flex;
     gap: var(--space-1);

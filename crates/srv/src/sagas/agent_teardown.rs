@@ -37,6 +37,8 @@ use serde::Serialize;
 
 use crate::backend::blockcontroller;
 pub(crate) use crate::backend::work_claims::release_claims;
+use crate::backend::storage::work_queue::work_state;
+use crate::backend::work_claims::claims_held_by;
 use crate::server::agent_resources::{self, AgentIdentity, AgentResources};
 use crate::server::AppState;
 
@@ -232,6 +234,8 @@ pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_backgro
     // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
     use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
     set_desired(&state.mstore, block_id, DESIRED_STOPPED);
+    // The write alone reaches the store, not a pane, which showed no "Stopped" panel.
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
     Ok(report)
 }
 
@@ -248,6 +252,7 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
         }
     })?;
     crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state.mstore, block_id, why);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
     Ok(report)
 }
 
@@ -289,6 +294,19 @@ pub fn discard(block_id: &str) {
 pub fn replace_now(ctrl: &dyn blockcontroller::Controller) -> Result<(), String> {
     debug_assert!(matches!(Policy::replace().cli, CliStop::Replace));
     ctrl.stop_for_replace(blockcontroller::STATUS_DONE)
+}
+
+/// Take out the controller of an agent that left a pane, before another agent is given it: its own process is asked to
+/// exit, and this resolves once it has. What it left running stays, as on a replace: the process tracker is kept.
+pub async fn end_left_behind(block_id: &str) {
+    let Some(ctrl) = blockcontroller::take_controller(block_id) else { return };
+    // A shell's stop takes its whole process tree; its replace ends only the shell's own process.
+    if matches!(ctrl.controller_type(), blockcontroller::BLOCK_CONTROLLER_SHELL | blockcontroller::BLOCK_CONTROLLER_CMD) {
+        let _ = replace_now(ctrl.as_ref());
+        return;
+    }
+    let deadline = std::time::Instant::now() + blockcontroller::SHUTDOWN_GRACE;
+    detached(async move { ctrl.shutdown(deadline).await }).await;
 }
 
 /// App exit (`main.rs`, after the servers stop): tear down every live agent
@@ -440,7 +458,8 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     // Step 3: non-process resources, so nothing new reaches a dying agent.
     if policy.release_claims {
         let reason = if matches!(policy.cli, CliStop::StopOnly { .. }) { "agent stopped" } else { "agent quit" };
-        let (released, crons) = release_claims_and_list_crons(state, &who, reason).await;
+        let (released, crons, given_up) = release_claims_and_list_crons(state, &who, reason).await;
+        crate::server::agent_status_handlers::claims_given_up(state, block_id, &given_up).await;
         report.released_claims = released;
         report.crons_targeting = crons;
     }
@@ -835,17 +854,21 @@ async fn wait_gone(mut procs: Vec<agent_resources::ProcessEntry>) -> Vec<agent_r
 /// rather than when the 120 s lease expires, and list the crons that target
 /// it (kept: a cron is a deliberate schedule that resumes when the agent is
 /// reopened). SQLite reads and writes, off the async workers.
-async fn release_claims_and_list_crons(state: &AppState, who: &AgentIdentity, reason: &'static str) -> (usize, Vec<String>) {
+async fn release_claims_and_list_crons(state: &AppState, who: &AgentIdentity, reason: &'static str) -> (usize, Vec<String>, Vec<String>) {
     let (identity_store, jobs_store) = (state.work_store.clone(), crate::server::cron::jobs_store(state));
     let mstore = state.mstore.clone();
     let (a, u) = (who.agent_id.clone(), who.uid.clone());
     let result = tokio::task::spawn_blocking(move || {
+        let claimed = identity_store.work_queue_claimed_by(&a, u.as_deref().unwrap_or("")).unwrap_or_default();
+        let held: Vec<String> = claims_held_by(&claimed, &a, u.as_deref()).iter().map(|w| w.id.clone()).collect();
         let released = release_claims(&identity_store, &mstore, &a, u.as_deref(), reason, agentmux_common::time::now_ms());
+        let still = |id: &String| identity_store.work_queue_get(id).ok().flatten().is_some_and(|i| i.state == work_state::CLAIMED);
+        let given_up: Vec<String> = held.into_iter().filter(|id| !still(id)).collect();
         let crons = jobs_store
             .and_then(|s| s.cron_list().ok())
             .map(|jobs| agent_resources::crons_targeting(&jobs, &a, u.as_deref()))
             .unwrap_or_default();
-        (released, crons)
+        (released, crons, given_up)
     })
     .await
     .unwrap_or_default();

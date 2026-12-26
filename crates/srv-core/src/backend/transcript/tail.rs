@@ -8,7 +8,7 @@
 //! session) under the store's one connection, on a tokio worker, to return at
 //! most 500 lines. On a busy machine that parked workers and the connection long
 //! enough for every other call to queue behind them: a `GetControllerStatus`
-//! that does no work of its own took 38 s (narko, 2026-10-29, CPU ~96%). This
+//! that does no work of its own took 38 s (niche, 2026-10-29, CPU ~96%). This
 //! reads a bounded tail instead, and [`off_worker`] keeps what is left off the
 //! async workers.
 

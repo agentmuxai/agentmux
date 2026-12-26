@@ -234,6 +234,44 @@ impl Pane {
     }
 }
 
+/// The harness's answer to a switch it took: its model select, now on `current`.
+fn on_the_model(current: &str) -> Value {
+    let options: Vec<Value> = ["gemini-4-neon", "gemini-4-carbon"].iter().map(|m| json!({ "value": m, "name": format!("Name of {m}") })).collect();
+    json!({ "jsonrpc": "2.0", "result": { "configOptions": [{ "id": "model", "category": "model", "type": "select", "currentValue": current, "options": options }] } })
+}
+
+impl Pane {
+    /// The pool stays busy and every switch gets `switch_answer`, until srv stops sending. With `moves_back`, the harness is
+    /// on its first model again before each busy answer. Returns how many prompts and switches were sent.
+    async fn stays_busy(&mut self, switch_answer: Value, moves_back: bool) -> (usize, usize) {
+        let (mut prompts, mut switches) = (0, 0);
+        let mut next = self.sent.try_recv().ok();
+        while let Some(line) = next {
+            let sent: Value = serde_json::from_str(&line).unwrap();
+            if sent["method"] == "session/prompt" {
+                prompts += 1;
+                assert!(prompts <= 2 * busy::MAX_ATTEMPTS, "it must stop sending");
+                if moves_back {
+                    self.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+                }
+                self.answer_line(&line, VERTEX_BUSY);
+            } else {
+                switches += 1;
+                let mut answer = switch_answer.clone();
+                answer["id"] = sent["id"].clone();
+                self.reader.handle_line(answer.to_string());
+            }
+            // What is sent at once (a switch) is answered before the clock moves, or it times out unanswered.
+            next = self.sent.try_recv().ok();
+            if next.is_none() {
+                self.past_the_wait().await;
+                next = self.sent.try_recv().ok();
+            }
+        }
+        (prompts, switches)
+    }
+}
+
 /// A pool that stays busy through the first sends: the agent is moved to its fallback model (one `session/set_config_option`),
 /// the turn goes again a moment later, and a turn that works there ends well with no failure stored.
 #[tokio::test(start_paused = true)]
@@ -249,12 +287,50 @@ async fn a_pool_that_stays_busy_moves_the_agent_to_its_fallback_model_and_sends_
     let switch: Value = serde_json::from_str(&p.sent.try_recv().expect("the switch to the fallback model")).unwrap();
     assert_eq!(switch["method"], "session/set_config_option");
     assert_eq!((switch["params"]["configId"].as_str(), switch["params"]["value"].as_str()), (Some("model"), Some("gemini-4-carbon")));
-    assert!(p.sent.try_recv().is_err(), "the turn waits a moment for the switch to land");
+    assert!(p.sent.try_recv().is_err(), "the turn waits for the harness to take the switch");
 
+    let mut taken = on_the_model("gemini-4-carbon");
+    taken["id"] = switch["id"].clone();
+    p.reader.handle_line(taken.to_string());
     p.past_the_wait().await;
     assert_eq!(p.answer_sent("done"), first, "the same prompt, now on the fallback model");
     assert!(p.sent.try_recv().is_err());
     assert_eq!(p.failure(), None);
+}
+
+/// A harness that refuses the switch leaves the agent on its own model: the ladder is not started again, so a pool that
+/// stays busy still ends in the held busy failure.
+#[tokio::test(start_paused = true)]
+async fn a_refused_fallback_switch_keeps_the_ladder_and_ends_in_the_busy_failure() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (prompts, switches) = p.stays_busy(json!({ "jsonrpc": "2.0", "error": { "code": -32603, "message": "not allowed" } }), false).await;
+    assert_eq!(prompts, busy::MAX_ATTEMPTS + 1, "the ladder must not start again");
+    assert!(switches > 1, "it is asked again at each later busy answer");
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
+}
+
+/// A success that does not show the new model is not a move: the ladder goes on to its end and is not started again.
+#[tokio::test(start_paused = true)]
+async fn a_switch_answered_with_no_change_of_model_does_not_start_the_ladder_again() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (prompts, _) = p.stays_busy(json!({ "jsonrpc": "2.0", "result": {} }), false).await;
+    assert_eq!(prompts, busy::MAX_ATTEMPTS + 1);
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
+}
+
+/// A turn is moved to the fallback model once, even by a harness that says it moved and is on its first model again.
+#[tokio::test(start_paused = true)]
+async fn a_turn_is_moved_to_the_fallback_model_only_once() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let (_, switches) = p.stays_busy(on_the_model("gemini-4-carbon"), true).await;
+    assert_eq!(switches, 1);
+    assert_eq!(p.failure().map(|f| f.title), Some(crate::agents::failure::PROVIDER_BUSY_TITLE.to_string()));
 }
 
 /// An agent already on the fallback model, or on one with none, keeps waiting on its own: the ladder is not cut short and no
@@ -390,4 +466,16 @@ async fn the_reply_of_one_turn_is_not_the_next_ones() {
     p.say_then_end("HTTP 401: the model gateway needs the agent's gateway token, not another credential");
     p.say_then_end("fine");
     assert_eq!(p.failure(), None);
+}
+
+/// An error answer, and a warning said as an ordinary answer, mark the pane before the turn is published as ended; a turn
+/// that works does not.
+#[tokio::test]
+async fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let mut p = pane("agy");
+    let marked = crate::backend::turn_failed::marks_at_end(&p.controller.health_monitor, &p.block_id);
+    p.turn(("error", json!({ "code": -32603, "message": "boom" })));
+    p.say_then_end("\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 51h25m18s.");
+    p.say_then_end("done");
+    assert_eq!(*marked.lock().unwrap(), [true, true, false]);
 }

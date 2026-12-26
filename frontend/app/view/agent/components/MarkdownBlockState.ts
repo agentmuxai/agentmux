@@ -27,7 +27,7 @@ export type StreamedView = { text: string; streaming: boolean };
 
 // During streaming the message content grows ~60x/s. Re-parsing the whole
 // document (including syntax highlighting) on every frame is O(n^2) and
-// starves keystrokes (see ANALYSIS_AGENT_PANE_TYPING_LATENCY_2026_05_30.md).
+// starves keystrokes (see ANALYSIS_AGENT_PANE_TYPING_LATENCY_2026_05_30).
 // Coalesce: commit at most one intermediate render per window while content
 // keeps arriving, marked `streaming` so <Markdown> renders the open trailing
 // block without syntax highlighting, then one settled render once updates
@@ -61,7 +61,7 @@ export function createStreamedView(props: MarkdownBlockProps): Accessor<Streamed
     // backgrounded-but-streaming pane keeps parsing markdown on the same main
     // thread as the pane being typed into: four busy agents, four panes' worth
     // of work, one thread. See
-    // `docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md` §4.
+    // `ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22` §4.
     //
     // Deferred, not dropped. Only the render is skipped — the document store
     // behind `props.node` stays current, so nothing is lost and off-pane
