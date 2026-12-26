@@ -19,6 +19,7 @@ import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { turnFailure } from "../failure/refused-message";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -652,7 +653,12 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
     const acts: UnavailableActs = {
-        dismissedWrite: (d) => writeDismissal(opts, d),
+        // The panel stands in for the failure row, so with it gone nothing offers a refused message: it goes back
+        // to the composer, as the row's own Dismiss does.
+        dismissedWrite: (d) => {
+            writeDismissal(opts, d);
+            void restoreRefusedSend(opts.blockId);
+        },
         startAgent: () => void startAgent(opts, startBusy, setStartBusy, setRefused),
         copyDetails: (d) => {
             clearTimeout(copyTimer);
