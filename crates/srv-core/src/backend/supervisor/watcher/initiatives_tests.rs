@@ -239,6 +239,36 @@ async fn a_busy_agent_is_looked_at_when_a_turn_that_needs_no_verdict_ends() {
     }
 }
 
+#[tokio::test]
+async fn an_overdue_look_at_a_turn_that_asked_the_person_sends_no_reminder() {
+    for (agent, words, sent) in [
+        ("agent-busy-asks", "Shall I change the second part too?", 0),
+        ("agent-busy-risky", "Next I will delete the old folder.", 0),
+        ("agent-busy-states", "I fixed the second part.", 1),
+    ] {
+        let (store, mut sup, pane) = idle(agent);
+        // Running since long before, and no mode set: the look is taken as the turn ends.
+        Arc::get_mut(&mut sup).unwrap().started_ms = 1;
+        aim(&store, agent, "Nightly build");
+        sup.note_present(&pane, agent, 1);
+        let line = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": words }] } });
+        sup.filestore.append_data(&pane, "output", format!("{line}\n").as_bytes()).unwrap();
+        judge_that(async {}).await;
+        sup.aims_turn_ended(&pane);
+        sup.evaluate(&pane, Some(TriggerKind::User), 2, true, false).await;
+        // The finding is written last, after the reminder went or did not.
+        let mut found = None;
+        for _ in 0..300 {
+            found = initiative::list(&store, agent)[0].finding;
+            if found.is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!((found, reminders(&sup)), (Some(Finding::Slipped), sent), "{words}");
+    }
+}
+
 #[test]
 fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
     let (store, mut sup, pane) = idle("agent-arrives");

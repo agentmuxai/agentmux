@@ -268,7 +268,7 @@ impl Supervisor {
         let said = judged.map(|j| j.aims).unwrap_or_default();
         // A look speaks to one, the agent or the person (spec I4). Where the person would be asked about an agent that
         // asked them nothing, a reminder goes first and takes the stop's place; with none gone, they are asked as ever.
-        let may_follow = self.may_remind_after_turn(block_id, state, facts.ending, policy::last_words(digest), tripped);
+        let may_follow = self.may_remind_after_turn(block_id, &state.asked, facts.ending, policy::last_words(digest), tripped);
         if may_follow && matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser))) {
             let action = match self.take_beside(block, &aims, &said, true).await {
                 Some(name) => Action::Reminded(policy::reminded(&name)),

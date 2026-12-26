@@ -267,6 +267,12 @@ impl Supervisor {
             return self.pause_looks(block_id, &agent_id, PAUSED_DAY, now_ms);
         }
         let Some(activity) = self.read_activity(&block) else { return };
+        // A busy look is taken as a turn ends: where that turn asked the person, or its next step is theirs, it sends
+        // nothing and the next look does (spec I4). An ask left on a pane that is no longer supervised is not read.
+        let last_words = policy::last_words(&activity.text);
+        let asked = run.as_ref().filter(|s| s.mode != SupervisorMode::Off).map_or("", |s| s.asked.as_str());
+        let tripped = policy::held_step(last_words, "", "").is_some();
+        let call = if busy && !self.may_remind_after_turn(block_id, asked, activity.ending, last_words, tripped) { Call::AtAsk } else { call };
         let (target, ticket) = match self.judge_target(&block, now_ms).await {
             Ok(admitted) => admitted,
             Err((refused, _)) => return self.pause_looks(block_id, &agent_id, &refused.why, now_ms),
@@ -310,10 +316,10 @@ impl Supervisor {
     /// Whether a reminder may follow the turn just judged, beside its verdict or in place of the stop it asks for. After a
     /// question or a request, a next step that is the person's, an ask the pane already holds, or a turn that was a
     /// reminder's own, the reminder waits for the next look.
-    pub(super) fn may_remind_after_turn(&self, block_id: &str, state: &SupervisorState, ending: TurnEnding, last_words: &str, tripped: bool) -> bool {
-        ending != TurnEnding::AssistantAsked
+    pub(super) fn may_remind_after_turn(&self, block_id: &str, asked: &str, ending: TurnEnding, last_words: &str, tripped: bool) -> bool {
+        !matches!(ending, TurnEnding::AssistantAsked | TurnEnding::AskedUser)
             && !tripped
-            && state.asked.is_empty()
+            && asked.is_empty()
             && !policy::asks_in_words(last_words)
             && !self.after_reminder.lock().unwrap_or_else(|e| e.into_inner()).contains(block_id)
     }

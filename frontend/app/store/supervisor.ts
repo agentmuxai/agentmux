@@ -53,7 +53,7 @@ export function supervisorOffByPerson(meta: Meta): boolean {
     return readSupervisorMode(meta) === "off" && setBy?.rank === "person";
 }
 
-/** The run state srv wrote, or null. */
+/** What srv says of the agent's initiatives for its chip, or null when it says nothing. */
 export function readInitiativeSummary(meta: Meta): { active: number; slipped: boolean; stopped: boolean; paused?: string } | null {
     const v = meta?.["supervisor:aims"] as { active?: unknown; slipped?: unknown; stopped?: unknown; paused?: unknown } | null | undefined;
     if (!v || typeof v !== "object" || typeof v.active !== "number") return null;
@@ -61,6 +61,7 @@ export function readInitiativeSummary(meta: Meta): { active: number; slipped: bo
     return { active: v.active, slipped: v.slipped === true, stopped: v.stopped === true, ...paused };
 }
 
+/** The run state srv wrote, or null. */
 export function readSupervisorState(meta: Meta): SupervisorState | null {
     const v = meta?.[META_SUPERVISOR_STATE];
     if (!v || typeof v !== "object" || !Array.isArray((v as SupervisorState).history)) return null;
