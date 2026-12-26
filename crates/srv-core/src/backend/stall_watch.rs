@@ -35,6 +35,21 @@
 //! ```
 //!
 //! A probe that took about as long as the stall (or says `pending`) is the resource that was frozen.
+//!
+//! Tokio's worker that wakes for a timer runs that task without waking another to watch timers and I/O, so while the
+//! task blocks, nothing else that waits on either need run. So when the beat is [`Config::wake_after`] late, the
+//! watching thread spawns one empty task, which wakes a second worker to take them over, and once the beat is back it
+//! writes what came of it:
+//!
+//! ```text
+//! runtime-stall: woke late_ms=612 task_ran_ms=1 beat_back_ms=140
+//! ```
+//!
+//! `late_ms` is how late the beat was when the task was sent; the other two count from then. A task that ran at once
+//! with the beat back just after says a second worker was all it took. A task that ran long before the beat came back
+//! says a worker was free while the beat stayed held. A task that ran only as the beat came back, or `pending`, says
+//! no worker was free. One task is sent per stall, stalls merged by [`Config::merge_gap`] included, and none once the
+//! process has been asked to stop ([`shutting_down`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -55,6 +70,8 @@ pub struct Config {
     pub stall_after: Duration,
     /// How long beats stay on time before the stall is over.
     pub merge_gap: Duration,
+    /// How far behind a beat has to be for a second worker to be woken.
+    pub wake_after: Duration,
 }
 
 impl Default for Config {
@@ -64,6 +81,7 @@ impl Default for Config {
             poll_every: Duration::from_millis(250),
             stall_after: Duration::from_secs(1),
             merge_gap: Duration::from_secs(5),
+            wake_after: Duration::from_millis(500),
         }
     }
 }
@@ -84,6 +102,9 @@ pub struct Snapshot {
 pub enum Event {
     Start { late_ms: u64, machine: bool, snapshot: Snapshot },
     End { lasted_ms: u64, worst_late_ms: u64, stalls: u32 },
+    /// The beat is back after a second worker was woken: how late it was then, and, counted from then, when the empty
+    /// task ran (if it has) and when the beat was seen again.
+    Woke { late_ms: u64, ran_ms: Option<u64>, back_ms: u64 },
 }
 
 impl Event {
@@ -101,6 +122,10 @@ impl Event {
             }
             Event::End { lasted_ms, worst_late_ms, stalls } => {
                 format!("{PREFIX} end lasted_ms={lasted_ms} worst_late_ms={worst_late_ms} stalls={stalls}")
+            }
+            Event::Woke { late_ms, ran_ms, back_ms } => {
+                let ran = ran_ms.map_or("pending".to_string(), |ms| ms.to_string());
+                format!("{PREFIX} woke late_ms={late_ms} task_ran_ms={ran} beat_back_ms={back_ms}")
             }
         }
     }
@@ -185,6 +210,69 @@ impl Tracker {
     }
 }
 
+/// The empty task has not run.
+const NOT_RUN: u64 = u64::MAX;
+
+/// Set once the process has been asked to stop.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Say that the process has been asked to stop: no worker is woken from now on.
+pub fn shutting_down() {
+    SHUTTING_DOWN.store(true, Ordering::Relaxed);
+}
+
+/// The one empty task sent while the beat is late, and whether this stall has had it. Pure over the times it is given.
+#[derive(Debug, Default)]
+struct SecondWorker {
+    sent: Option<Sent>,
+    used: bool,
+}
+
+#[derive(Debug)]
+struct Sent {
+    at_ms: u64,
+    late_ms: u64,
+    /// Where the task writes when it ran; [`NOT_RUN`] until then.
+    ran_at_ms: Arc<AtomicU64>,
+}
+
+impl SecondWorker {
+    /// One look, after the tracker's (`in_stall` is what it now says). `send` spawns the task.
+    #[allow(clippy::too_many_arguments)]
+    fn look(
+        &mut self,
+        cfg: &Config,
+        now_ms: u64,
+        last_beat_ms: u64,
+        watcher_late_ms: u64,
+        in_stall: bool,
+        leaving: bool,
+        send: impl FnOnce() -> Arc<AtomicU64>,
+    ) -> Option<Event> {
+        let after_ms = cfg.wake_after.as_millis() as u64;
+        let late_ms = now_ms.saturating_sub(last_beat_ms).saturating_sub(cfg.beat_every.as_millis() as u64);
+        if late_ms >= after_ms {
+            // A watching thread that is late too means the machine, which another worker would not help.
+            if !self.used && !leaving && watcher_late_ms < after_ms {
+                self.used = true;
+                self.sent = Some(Sent { at_ms: now_ms, late_ms, ran_at_ms: send() });
+            }
+            return None;
+        }
+        let Some(sent) = self.sent.take() else {
+            self.used &= in_stall;
+            return None;
+        };
+        self.used = in_stall;
+        let ran_at = sent.ran_at_ms.load(Ordering::Relaxed);
+        Some(Event::Woke {
+            late_ms: sent.late_ms,
+            ran_ms: (ran_at != NOT_RUN).then(|| ran_at.saturating_sub(sent.at_ms)),
+            back_ms: last_beat_ms.saturating_sub(sent.at_ms),
+        })
+    }
+}
+
 /// Stops the watching thread when the beat task is dropped with its runtime.
 struct StopOnDrop(Arc<AtomicBool>);
 
@@ -210,9 +298,11 @@ pub fn watch(runtime: tokio::runtime::Handle, cfg: Config, on_event: impl Fn(Eve
         });
     }
     let metrics = runtime.clone();
+    let spare = runtime.clone();
     let spawned = std::thread::Builder::new().name("runtime-stall-watch".into()).spawn(move || {
         let mut tracker = Tracker::new(cfg);
         let mut history = stall_load::History::default();
+        let mut second = SecondWorker::default();
         loop {
             let slept = Instant::now();
             std::thread::sleep(cfg.poll_every);
@@ -234,7 +324,18 @@ pub fn watch(runtime: tokio::runtime::Handle, cfg: Config, on_event: impl Fn(Eve
                     load: history.load_over(stall_load::REPORT_OVER_MS, stall_load::mem_load_pct()),
                 }
             };
-            if let Some(ev) = tracker.look(now_ms, beat.load(Ordering::Relaxed), watcher_late_ms, snapshot) {
+            let last_beat_ms = beat.load(Ordering::Relaxed);
+            if let Some(ev) = tracker.look(now_ms, last_beat_ms, watcher_late_ms, snapshot) {
+                on_event(ev);
+            }
+            let send = || {
+                let ran_at = Arc::new(AtomicU64::new(NOT_RUN));
+                let mark = ran_at.clone();
+                drop(spare.spawn(async move { mark.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed) }));
+                ran_at
+            };
+            let leaving = SHUTTING_DOWN.load(Ordering::Relaxed) || stop.load(Ordering::Relaxed);
+            if let Some(ev) = second.look(&cfg, now_ms, last_beat_ms, watcher_late_ms, tracker.stall.is_some(), leaving, send) {
                 on_event(ev);
             }
         }
@@ -264,6 +365,7 @@ pub fn start() {
         }
         tracing::warn!("{}", ev.line());
         match ev {
+            Event::Woke { .. } => {}
             Event::Start { machine: m, .. } => machine.store(m, Ordering::Relaxed),
             Event::End { lasted_ms, worst_late_ms, stalls } => {
                 if let Some(p) = probes.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -421,6 +523,7 @@ mod tests {
             poll_every: Duration::from_millis(10),
             stall_after: Duration::from_millis(150),
             merge_gap: Duration::from_millis(100),
+            wake_after: Duration::from_millis(100),
         }
     }
 
@@ -432,17 +535,120 @@ mod tests {
             let _ = tx.send(ev);
         });
         tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(rx.try_recv().is_err(), "an idle runtime is not a stall");
+        assert!(rx.try_iter().all(|e| !matches!(e, Event::Start { .. })), "an idle runtime is not a stall");
         tokio::spawn(async { std::thread::sleep(Duration::from_millis(400)) });
         let wait = Duration::from_secs(10);
-        let start = rx.recv_timeout(wait).expect("start");
+        let start = loop {
+            match rx.recv_timeout(wait).expect("start") {
+                Event::Woke { .. } => continue,
+                ev => break ev,
+            }
+        };
         // Not `machine: false`: on a loaded runner the watching thread can itself be late, which is rightly said to be the
         // machine (the classification has its own tests above).
         assert!(matches!(start, Event::Start { snapshot: Snapshot { workers: 1, .. }, .. }), "{start:?}");
-        let end = rx.recv_timeout(wait).expect("end");
+        let end = loop {
+            match rx.recv_timeout(wait).expect("end") {
+                Event::Woke { .. } => continue,
+                ev => break ev,
+            }
+        };
         match end {
             Event::End { lasted_ms, stalls, .. } => assert!((200..3_000).contains(&lasted_ms) && stalls == 1, "{end:?}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The look at `now` of a [`SecondWorker`], the last beat at `beat`; `ran` is where a sent task would write.
+    fn second(s: &mut SecondWorker, now: u64, beat: u64, in_stall: bool, ran: &Arc<AtomicU64>) -> Option<Event> {
+        s.look(&Config::default(), now, beat, 0, in_stall, false, || ran.clone())
+    }
+
+    #[test]
+    fn a_late_beat_sends_one_task_and_says_what_came_of_it() {
+        let (mut s, ran) = (SecondWorker::default(), Arc::new(AtomicU64::new(NOT_RUN)));
+        assert_eq!(second(&mut s, 1_500, 1_000, false, &ran), None);
+        assert!(s.sent.is_none(), "400 ms late is under the line");
+        assert_eq!(second(&mut s, 1_750, 1_000, false, &ran), None);
+        assert_eq!(s.sent.as_ref().map(|x| (x.at_ms, x.late_ms)), Some((1_750, 650)));
+        ran.store(1_751, Ordering::Relaxed);
+        assert_eq!(second(&mut s, 2_000, 1_900, false, &ran), Some(Event::Woke { late_ms: 650, ran_ms: Some(1), back_ms: 150 }));
+        assert_eq!(second(&mut s, 2_250, 2_200, false, &ran), None, "said once");
+    }
+
+    #[test]
+    fn a_stall_gets_one_task_however_often_it_returns() {
+        let (mut s, ran) = (SecondWorker::default(), Arc::new(AtomicU64::new(NOT_RUN)));
+        second(&mut s, 2_000, 1_000, true, &ran);
+        assert!(matches!(second(&mut s, 3_000, 2_950, true, &ran), Some(Event::Woke { ran_ms: None, .. })));
+        // Late again inside the same stall.
+        second(&mut s, 4_500, 3_000, true, &ran);
+        assert!(s.sent.is_none());
+        // The stall is over; the next one gets its own.
+        second(&mut s, 10_000, 9_950, false, &ran);
+        second(&mut s, 11_000, 10_000, false, &ran);
+        assert!(s.sent.is_some());
+    }
+
+    #[test]
+    fn nothing_is_sent_for_a_late_machine_or_to_a_process_that_is_leaving() {
+        let cfg = Config::default();
+        let mut s = SecondWorker::default();
+        let never = || -> Arc<AtomicU64> { panic!("sent") };
+        assert_eq!(s.look(&cfg, 5_000, 1_000, 3_000, false, false, never), None);
+        assert_eq!(s.look(&cfg, 5_000, 1_000, 0, false, true, never), None);
+    }
+
+    #[test]
+    fn the_line_for_a_woken_worker_says_pending_for_a_task_that_has_not_run() {
+        let ran = Event::Woke { late_ms: 612, ran_ms: Some(1), back_ms: 140 }.line();
+        assert_eq!(ran, "runtime-stall: woke late_ms=612 task_ran_ms=1 beat_back_ms=140");
+        let waiting = Event::Woke { late_ms: 612, ran_ms: None, back_ms: 4_000 }.line();
+        assert_eq!(waiting, "runtime-stall: woke late_ms=612 task_ran_ms=pending beat_back_ms=4000");
+    }
+
+    /// When a 300 ms timer fires, beside a task that a 130 ms timer woke and that then blocks for 2 s.
+    async fn timer_beside_a_blocked_task(send_from_outside: bool) -> Duration {
+        let began = Instant::now();
+        let blocked = tokio::spawn(async {
+            // Between two of the watch's 100 ms beats.
+            tokio::time::sleep(Duration::from_millis(130)).await;
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        let timer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            began.elapsed()
+        });
+        if send_from_outside {
+            let runtime = tokio::runtime::Handle::current();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                drop(runtime.spawn(async {}));
+            });
+        }
+        let fired = timer.await.unwrap();
+        blocked.await.unwrap();
+        fired
+    }
+
+    /// What sending a task is for. Should tokio come to hand its timers on by itself, this says so.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn one_blocked_task_holds_up_the_other_timers() {
+        let fired = timer_beside_a_blocked_task(false).await;
+        assert!(fired >= Duration::from_millis(1_500), "{fired:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_task_sent_from_outside_brings_the_timers_back() {
+        let fired = timer_beside_a_blocked_task(true).await;
+        assert!(fired < Duration::from_millis(1_500), "{fired:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_watch_brings_the_timers_back_while_a_task_is_blocked() {
+        let cfg = Config { wake_after: Duration::from_millis(300), ..Config::default() };
+        watch(tokio::runtime::Handle::current(), cfg, |_| {});
+        let fired = timer_beside_a_blocked_task(false).await;
+        assert!(fired < Duration::from_millis(1_500), "{fired:?}");
     }
 }
