@@ -100,7 +100,7 @@ A warm agent that is between turns still pays a turn for each status that asked 
 
 One rule, asked of an agent's message sent live (with files or without), relayed, sent ahead or replayed, whatever its age, after a restart too:
 
-- **An agent somebody stopped** is started by `Agents start`, the person's own message, or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
+- **An agent somebody stopped** is started by `Agents start`, the person's own message (a post of theirs in Chat included, when its pane is open), or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
 - **Any other agent with no process** (a persistent, ACP or MSP harness that crashed or was never started) is not started by a message that asks nothing (`reply: none`, not urgent). Work and urgent messages start it, and what was waiting then follows. Held work goes with what was sent before it, oldest first; a message delivered live arrives ahead of older waiting ones, which go on the next replay pass (its sender's own digest goes ahead of it, §10). Only what is ready to go counts: a waiting status is not sent ahead of work that is still held back.
 - **A job's run** (a scheduled prompt is one) that messages an agent somebody stopped, and that runs nowhere else, is a missed run, `target_stopped`: nothing is kept, so the runs do not pile up and arrive together. A job's message is not a note: an agent nobody stopped, with its pane open and no process, is started by it whether or not it asks for a reply.
 - **Waiting rows** are not let go by their 24-hour mark or a due digest. An agent that was just started and waits for its first message gets them.
@@ -109,6 +109,10 @@ The agent stays registered for delivery meanwhile: the registration is its addre
 
 **Files** ask the rule before a byte is read: a verified peer's message is held with its files, any other is refused.
 
+**Relayed.** A relayed message that waits for a start and cannot be held here (its sender is not proven) goes back to the relay once and is not claimed again while it waits. It does not count as left because the agent could not work, so no note follows.
+
+**Refused, not held.** A message from another channel on this computer to an agent that waits for a start is refused, and its sender is told.
+
 **By harness.** A persistent, ACP or MSP agent with no process is started by a delivery, so both rules apply. A harness that runs a process per turn starts one for every message and has none between turns in the ordinary way: only the stopped rule applies. A Codex App Server or a terminal is never started by a delivery.
 
-**Not asked yet:** the widget's send, the chat bridges, the message bus, service notices and an outside assistant's message to its leader.
+**Not asked yet:** the widget's send, the messaging bridges (Telegram, Discord, Slack, WhatsApp), the message bus, service notices and an outside assistant's message to its leader.
