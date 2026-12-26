@@ -87,6 +87,7 @@ mod sessionstart;
 mod shim_functions;
 #[cfg(test)]
 mod test_env_lock;
+mod model_text;
 mod mps_client;
 
 #[derive(Parser)]

@@ -8,6 +8,7 @@
 //! SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md.
 
 pub mod cleanup;
+mod draft_files;
 pub mod extract;
 pub mod kind;
 pub mod mentions;
@@ -16,7 +17,7 @@ pub mod prompt;
 pub mod save_as;
 pub mod store;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -148,6 +149,8 @@ pub struct Service {
     /// overlapping turns of one Claude session can't both spend the same
     /// remaining budget or overwrite each other's count.
     session_budget: Mutex<()>,
+    /// The ids of the files that drafts name ([`Service::keep_draft_files`]).
+    draft_files: OnceLock<Box<dyn Fn() -> Option<HashSet<String>> + Send + Sync>>,
 }
 
 /// One job's claim on an id in [`Service::inflight`], released on drop.
@@ -206,6 +209,7 @@ impl Service {
             batches: Mutex::new(HashMap::new()),
             inflight: Arc::new(Mutex::new(HashMap::new())),
             session_budget: Mutex::new(()),
+            draft_files: OnceLock::new(),
         }
     }
 
@@ -226,9 +230,9 @@ impl Service {
             // Let startup finish first.
             tokio::time::sleep(Duration::from_secs(60)).await;
             loop {
-                let store = svc.store.clone();
+                let pass = Arc::clone(&svc);
                 let retention = svc.limits().retention;
-                let (removed, kept_sent) = tokio::task::spawn_blocking(move || store.sweep_counted(retention))
+                let (removed, kept_sent) = tokio::task::spawn_blocking(move || pass.sweep_pass(retention))
                     .await
                     .unwrap_or((0, 0));
                 if removed > 0 {
@@ -441,7 +445,12 @@ impl Service {
     /// ([`Self::ensure_derived`]). For a file whose sender is not proven.
     pub async fn store_undecoded(self: &Arc<Self>, tmp: PathBuf, id: String, name: String) -> Result<(), process::ProcessError> {
         let svc = Arc::clone(self);
-        blocking(move || svc.store.place_undecoded(&tmp, &id, &name)).await
+        blocking(move || {
+            // Not while a failed job is deciding whether to discard these bytes.
+            let _no_discard = svc.inflight.lock().unwrap();
+            svc.store.place_undecoded(&tmp, &id, &name)
+        })
+        .await
     }
 
     /// The size of the stored original of `id`, from the file system alone.

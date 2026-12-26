@@ -1417,6 +1417,40 @@ async fn an_agent_with_no_open_pane_resumes_only_its_accounts_own_conversation()
     assert_eq!(seed("sess-b"), Some("sess-a".to_string()));
 }
 
+/// The session of an agent that was moved, imported or spawned is in its own row alone. A change of account with no pane open
+/// records it as left like any other, so it isn't resumed on the wrong account and is there after the change back. One that was
+/// ended on purpose stays ended.
+#[tokio::test]
+async fn an_agent_whose_session_is_in_its_own_row_keeps_it_over_a_change_of_account() {
+    use crate::backend::storage::InstanceUpdate;
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let mut def = crate::backend::storage::agents::test_agent_def("imported", "Imported", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("imported", "cx-a", "codex").unwrap();
+    let save = |sid: &str| state.mstore.instance_update_partial("imported", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    let move_to = |n: usize| switch::switch_to(&state, "operator", "imported", &accounts[n], "codex", &accounts, switch::AccountSwitchWhen::Now).unwrap();
+    // What its next pane resumes (`open_agent_inner`).
+    let next = || conversations::seed(&state, "imported", "codex", crate::server::app_api::agent_open::newest_session(&state.mstore, "imported"));
+
+    assert!(save("sess-a").instance_name.is_empty(), "it has no name row, so no record in the registry");
+    assert_eq!(next().as_deref(), Some("sess-a"));
+    move_to(1);
+    assert_eq!(linked_account(&state, "imported"), ["cx-b"]);
+    assert_eq!(next(), None, "the first account's conversation is not resumed on the second");
+    move_to(0);
+    assert_eq!(next().as_deref(), Some("sess-a"), "back on its account, it is");
+
+    save("");
+    move_to(1);
+    assert_eq!(next(), None, "ended on purpose");
+    move_to(0);
+    assert_eq!(next(), None, "and a change back doesn't bring it back");
+}
+
 /// A Codex conversation lives in its account's folder: a change of account keeps it under the account left, starts a new one,
 /// and a change back takes it up again.
 #[tokio::test]

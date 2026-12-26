@@ -32,7 +32,7 @@ pub struct CliArgs {
     /// A test build: copy the test account's Vault entries (only those) from `stable` on this computer at start
     /// (docs/specs/SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md section 4.3). A launcher passes it as
     /// `AGENTMUX_IMPORT_TEST_ACCOUNT=1`, which every server it starts inherits. Read by `bootstrap::import_test_account`.
-    #[arg(long = "import-test-account")]
+    #[arg(long = "import-test-account", hide = true)]
     pub import_test_account: bool,
 
     /// Headless: read the auth key from this file instead of generating one.
@@ -87,6 +87,20 @@ pub enum SecretStoreKind {
     Keychain,
     /// Owner-only files, one per secret.
     File,
+}
+
+/// `agentmux-srv pack`: see `pack_cli`.
+#[derive(Subcommand, Debug)]
+pub enum PackAction {
+    /// Say what a pack folder holds, or what is wrong with it.
+    Check { folder: PathBuf },
+    /// Check a pack folder and write its pack.sig.
+    Sign {
+        folder: PathBuf,
+        /// A key file as `agentmux-widget keygen` writes it.
+        #[arg(long, value_name = "FILE")]
+        key: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -221,6 +235,11 @@ pub enum SrvCommand {
     /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then
     /// optionally `: why`. Run by `agentmux setup` on Linux to choose between the keychain and owner-only files.
     ProbeKeychain,
+    /// Check or sign a pack folder, for the person who makes one. No server is started and nothing is installed.
+    Pack {
+        #[command(subcommand)]
+        action: PackAction,
+    },
     /// Back up the Vault key to a `.vaultkey` file, or restore it from one. Run by `agentmux vault-key`; it
     /// runs as this program so the OS keychain item (macOS) is the one it is trusted for. No server is started.
     VaultKey {
@@ -625,6 +644,14 @@ mod tests {
         let second = Config::from_env_and_args(&args).unwrap().lan_key;
         assert_ne!(first, second, "each process launch must mint its own lan_key");
         clear_env();
+    }
+
+    #[test]
+    fn a_test_builds_flag_is_accepted_and_not_listed_in_the_help() {
+        use clap::{CommandFactory, Parser};
+        let help = CliArgs::command().render_long_help().to_string();
+        assert!(help.contains("--headless") && !help.contains("import-test-account"), "{help}");
+        assert!(CliArgs::try_parse_from(["agentmux-srv", "--import-test-account"]).unwrap().import_test_account);
     }
 
     #[test]

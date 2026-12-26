@@ -1,6 +1,6 @@
 # SPEC: Phase E — srv reducer + saga coordinator (first multi-reducer validation)
 
-**Status:** implemented — #610 (skeleton) onward: the srv reducer and saga coordinator exist (`crates/srv/src/reducer.rs`, `crates/srv/src/reducer/`, `crates/srv/src/sagas/`). Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** implemented — #610 (skeleton) onward: the srv reducer and saga coordinator exist (`crates/srv/src/reducer.rs`, `crates/srv/src/reducer/`, `crates/srv/src/sagas/`). Verified against code 2026-10-14 (triage).
 **Date:** 2026-04-29 (post Phase B + D).
 **Author:** AgentA.
 
@@ -12,7 +12,7 @@
 - **Phase F preview** (§13) — honest realistic-fix framing for browser_panes deadlock and BlockController scope.
 - PR sequence split E.1 into E.1a (coordinator) + E.1b (srv reducer skeleton).
 **Read first:**
-- [`docs/retro/multi-reducer-status-2026-04-29.md`](../retro/multi-reducer-status-2026-04-29.md) — current state across launcher / host / srv
+- `multi-reducer-status-2026-04-29.md` — current state across launcher / host / srv
 - [`docs/retro/multi-reducer-proposal-2026-04-28.md`](../retro/multi-reducer-proposal-2026-04-28.md) — long-term design (sections on cross-reducer-sync, sagas, projections)
 - `specs/SPEC_WINDOW_PROCESS_STATE_MACHINE_2026_04_27.md` — driving spec for the multi-reducer architecture
 - `agentmux-launcher/src/reducer.rs` — pattern to mirror
@@ -156,7 +156,7 @@ Srv currently connects to the launcher's pipe as `ClientKind::Srv` (B.3) for lif
 | `\\.\pipe\agentmux-{hash}\command` | launcher | host, srv, renderer-tools | launcher reducer commands + events |
 | **`\\.\pipe\agentmux-{hash}\srv-command`** (new) | srv | host, renderer-tools | **srv reducer commands + events** |
 
-Renderers continue receiving events via the host's CEF JS bridge — the host subscribes to BOTH pipes and forwards both event streams to renderers. The renderer reducer in [`frontend/app/store/launcher-event-reducer.ts`](../../frontend/app/store/launcher-event-reducer.ts) becomes a multi-reducer-event reducer: it routes events by their type tags into separate atom domains.
+Renderers continue receiving events via the host's CEF JS bridge — the host subscribes to BOTH pipes and forwards both event streams to renderers. The renderer reducer in `frontend/app/store/launcher-event-reducer.ts` becomes a multi-reducer-event reducer: it routes events by their type tags into separate atom domains.
 
 ---
 

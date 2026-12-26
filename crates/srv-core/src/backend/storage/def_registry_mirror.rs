@@ -342,6 +342,24 @@ impl Store {
         }
     }
 
+    /// A launch saved `folder` on the agent's row here. The shared record gets it too when it names none: the lists take the
+    /// record's folder over the row's, and would go on saying that the agent has none. Only the folder is written, because
+    /// what else this channel knows of the agent can be older than the record.
+    pub(super) fn registry_def_fill_folder(&self, def_id: &str, folder: &str) {
+        let Some(reg) = self.shared_def_registry() else { return };
+        if folder.trim().is_empty() || !reg.exists(def_id) {
+            return;
+        }
+        let filled = reg.with_record_locked(def_id, |locked| {
+            let Some(mut rec) = locked.get()?.filter(|r| r.data.working_directory.trim().is_empty()) else { return Ok(()) };
+            rec.data.working_directory = folder.to_string();
+            locked.upsert(&rec)
+        });
+        if let Err(e) = filled {
+            tracing::warn!(def_id, error = %e, "def registry: the folder of an agent's launch could not be saved");
+        }
+    }
+
     /// Mirror a user-agent deletion as a global tombstone (`retired/`) so
     /// another channel's stale SQLite can't resurrect it via `upsert`.
     /// Best-effort.
@@ -453,6 +471,12 @@ impl Store {
     pub fn agent_retired_mark_get(&self, id: &str) -> Result<crate::registry::RetiredMark, StoreError> {
         let Some(reg) = self.shared_def_registry() else { return Ok(crate::registry::RetiredMark::Absent) };
         reg.retired_mark_of(id).map_err(|e| StoreError::Other(format!("the kept definition record of deleted agent {id} could not be read: {e}")))
+    }
+
+    /// The hand-over marks on the kept records of deleted agents filed under `slug`. None with no shared store.
+    pub fn agent_retired_marks_of_slug(&self, slug: &str) -> Result<Vec<crate::registry::Handover>, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(Vec::new()) };
+        reg.retired_marks_of_slug(slug).map_err(|e| StoreError::Other(format!("the kept definition records of deleted agents could not be read: {e}")))
     }
 
     /// Bring deleted agent `id`'s kept shared record back as the active one, so the agent is listed again and survives a restart

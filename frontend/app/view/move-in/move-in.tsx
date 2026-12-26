@@ -44,6 +44,12 @@ import "./move-in.scss";
 
 export { formatDay };
 
+/** The days a tool's sessions cover. A reader that records no end leaves only the start. */
+function daySpan(startMs: number | null, endMs: number | null): string {
+    const days = [startMs, endMs].filter((ms) => ms != null).map(formatDay);
+    return days.length > 0 ? days.join(" – ") : "—";
+}
+
 /** A store the srv side knows, with the paths it resolved to on this computer. */
 export type StoreRow = {
     id: string;
@@ -358,8 +364,8 @@ function InventoryPanel(props: {
                                         {line.label}
                                         <Show when={line.limitNote}> <span class="move-in-muted">{line.limitNote}</span></Show>
                                     </th>
-                                    <td>{line.sessions > 0 ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
-                                    <td>{line.sessions > 0 ? `${formatDay(line.startedMs)} – ${formatDay(line.endedMs)}` : "—"}</td>
+                                    <td>{line.sessions > 0 || line.found ? String(line.sessions) : t("moveIn.notFoundShort")}</td>
+                                    <td>{line.sessions > 0 ? daySpan(line.startedMs, line.endedMs) : "—"}</td>
                                     <td>{line.sessions > 0 ? formatBytes(line.bytes) : "—"}</td>
                                 </tr>
                             )}
@@ -370,7 +376,7 @@ function InventoryPanel(props: {
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
             <ImportUndo report={props.report} ready={props.ready} />
-            <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
+            <DomainsPanel domains={props.domains} onEdited={() => { props.team.reset(); props.dreaming.reread(); }} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
                 <ReadyPanel
@@ -635,7 +641,11 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         failures = 0;
         setState(null);
     };
-    return { state, setState, busy, refresh, ensure, start, act, reset };
+    /** A domain edit changes what may be run: build the jobs again, so no row offers what would be refused. */
+    const reread = () => {
+        if (state()) void ensure();
+    };
+    return { state, setState, busy, refresh, ensure, reread, start, act, reset };
 }
 
 /** Load the stores this computer has; every store found is checked to start, a missing one is listed unchecked. */
@@ -1056,7 +1066,8 @@ function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
         if (stoppedPartWay(props.job)) return t("moveIn.dream.stopped");
         if (props.job.holdReason) return props.job.holdReason;
         if (props.job.error) return props.job.error;
-        if (props.job.reason && props.job.state === "idle") return props.job.reason;
+        // A pass in flight or waiting for review says so itself; any other row says why it can't run.
+        if (props.job.reason && !["queued", "running", "checking", "ready"].includes(props.job.state)) return props.job.reason;
         return "";
     };
     const checkTotal = () => (props.job.checks.approved ?? 0) + (props.job.checks.refused ?? 0) + (props.job.checks.unchecked ?? 0);

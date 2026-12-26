@@ -759,7 +759,7 @@ export function replaceNode(layoutState: LayoutTreeState, action: LayoutTreeRepl
 // (`layoutGeometry.ts:updateTreeHelper`'s pixelToSizeRatio). Carving from the
 // target keeps that pool constant, so unrelated siblings are pixel-for-pixel
 // unaffected by the split — only the target's own slot divides into the
-// ghost's two sub-rects. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
+// ghost's two sub-rects. See ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.
 function applySizeFraction(
     targetNode: LayoutNode,
     newNode: LayoutNode,
@@ -775,7 +775,7 @@ function applySizeFraction(
         // No fraction (an agent opening a pane beside another): the new pane weighs what the target does, so the two
         // share the slot equally. A fixed default weight against a target whose weight has drifted from it (the
         // weights of a tab that has been resized and split for a while are on no fixed scale) left the target a
-        // sliver, under its floor (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md). srv does the same (`split`, intent.rs).
+        // sliver, under its floor (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07). srv does the same (`split`, intent.rs).
         newNode.size = originalSize;
     }
     return originalSize;

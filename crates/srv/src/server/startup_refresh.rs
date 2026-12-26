@@ -17,6 +17,8 @@
 //! down, or while the folder was held by a pane nobody looked at, is brought current without waiting for a change.
 //! A pass writes a file only when its text differs. When Global Memory moves, each running agent also gets one short
 //! `[AgentMux]` note naming the changed entries, held for its next turn, at most one every [`NOTE_EVERY`].
+//!
+//! The factory rules are part of the same file, and are watched on the same checks (`factory_rules_notes`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -68,6 +70,8 @@ impl Refresh {
 
 /// Starts the watcher.
 pub(crate) fn start(state: AppState) {
+    let told = state.clone();
+    crate::backend::reactive::held_notes::set_before_take(move |block_id| super::factory_rules_notes::before_message(&told, block_id));
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CHECK_EVERY);
         let mut pass = Pass::default();
@@ -96,6 +100,7 @@ struct Pass {
     watch: Watch,
     names: Names,
     notes: NoteGate,
+    factory: super::factory_rules_notes::Watch,
     checks: u64,
 }
 
@@ -112,7 +117,8 @@ impl Pass {
         // pane even though nothing moved: a file older than this srv, or one of a pane nobody was looking at, is
         // brought current. A file that already holds the text is not written again.
         let reconcile = self.checks == 2 || self.checks % RECONCILE_EVERY == 0;
-        if moved || reconcile {
+        let rules_moved = self.factory.check(state, &agent_panes(&state.mstore));
+        if moved || rules_moved || reconcile {
             refresh_running(state);
         }
         if let Some(text) = self.notes.due(agentmux_common::time::now_ms()) {
@@ -286,7 +292,7 @@ fn refresh_panes(state: &AppState, panes: &[String]) -> usize {
 
 /// The pane's folder as a path that exists on this machine. `agent.open` stores a default folder as
 /// `~/.agentmux/agents/<slug>`, unexpanded, and the launch expands it when it writes the file.
-fn pane_cwd(mstore: &Store, block_id: &str) -> Option<String> {
+pub(super) fn pane_cwd(mstore: &Store, block_id: &str) -> Option<String> {
     let block = mstore.get::<Block>(block_id).ok().flatten()?;
     let raw = obj::meta_get_string(&block.meta, "cmd:cwd", "");
     let raw = raw.trim();
@@ -333,6 +339,7 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
         }
     };
     let Some(claude_md) = files.into_iter().find(|f| f.path == "CLAUDE.md") else { return Refresh::NotOurs };
+    super::factory_rules_notes::before_rewrite(state, block_id);
     if outside {
         return match crate::backend::host_agent_files::refresh_instructions(&dir.to_string_lossy(), &agent_id, &claude_md.content) {
             Ok(true) => Refresh::Written,

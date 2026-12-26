@@ -61,6 +61,8 @@ pub(crate) struct UpdateRequest {
     spend_cap_usd: Option<Value>,
     /// Zero the agent's spend counted for today.
     reset_spend_today: Option<bool>,
+    /// Statuses sent to the agent wait up to ten minutes while it is idle and reach it together (`backend::message_digest`).
+    message_digest: Option<bool>,
     /// With `route` or `model` on a model route: start a new session on the new model instead of resuming the
     /// conversation, with `handoff` as its first message.
     fresh: Option<bool>,
@@ -312,8 +314,16 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         changed.extend(done);
     }
     let spend_done = spend_apply(state, &target.agent_id, &plan)?;
-    if changed.is_empty() && spend_done.is_empty() {
-        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today (name: rename; environment: env_set)"));
+    // Kept apart from the definition's own fields, like the spend cap: an agent of another channel has no local row.
+    let mut digest_set = false;
+    if let Some(on) = req.message_digest {
+        crate::backend::message_digest::set(&state.mstore, &target.agent_id, on).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents update: {e}")))?;
+        // Switched off, what waits goes on the replay's next pass: make that now.
+        crate::backend::reactive::held_jekt_wake().notify_one();
+        digest_set = true;
+    }
+    if changed.is_empty() && spend_done.is_empty() && !digest_set {
+        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today, message_digest (name: rename; environment: env_set)"));
     }
     // A request that only changes the spend cap leaves the definition as it is.
     if !changed.is_empty() {
@@ -321,6 +331,9 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
             return Err(refuse(StatusCode::NOT_FOUND, format!("no agent '{}' on this machine", req.agent)));
         }
         publish_changed(state);
+    }
+    if digest_set {
+        changed.push("message_digest");
     }
     Ok(Updated { agent_id: target.agent_id, changed, spend_done, applied, warning })
 }
@@ -332,7 +345,7 @@ fn bundles(state: &AppState, req: &BundlesRequest) -> Result<Value, Refusal> {
         return Ok(json!({ "agent_id": target.agent_id, "bundle_ids": state.mstore.agent_bundle_ids(&target.agent_id).map_err(internal)? }));
     };
     for id in ids.iter().map(|id| id.trim()).filter(|id| !id.is_empty()) {
-        match state.id_store.bundle_get(id).map_err(internal)? {
+        match state.id_store.bundle_get_undeleted(id).map_err(internal)? {
             Some(b) if !b.is_blank && !b.is_system => {}
             Some(_) => return Err(bad(format!("bundle {id} is the blank or a system entry, which an agent doesn't pick"))),
             None => return Err(refuse(StatusCode::NOT_FOUND, format!("no bundle {id}; Identity presets lists the bundles"))),
@@ -391,6 +404,17 @@ where
     }
 }
 
+/// When what `update` changed, with no model or effort pick among it, takes effect.
+fn when_it_applies(changed: &[String]) -> String {
+    let digest_at_once = "the message digest applies at once: a running agent needs no relaunch";
+    let at_launch = "a running agent keeps what it launched with until it is launched again; a spend cap applies at its next request";
+    match changed.iter().any(|c| c == "message_digest") {
+        true if changed.len() == 1 => digest_at_once.to_string(),
+        true => format!("{at_launch}; {digest_at_once}"),
+        false => at_launch.to_string(),
+    }
+}
+
 /// `Agents update`: the change, and what the answer and the audit row say about it.
 fn update_response(s: &AppState, actor: &str, req: &UpdateRequest) -> Result<(Value, String), Refusal> {
     let Updated { agent_id, changed, spend_done, applied, warning } = update(s, actor, req)?;
@@ -404,7 +428,7 @@ fn update_response(s: &AppState, actor: &str, req: &UpdateRequest) -> Result<(Va
     changed.extend(spend_done.iter().map(|_| "spend".to_string()));
     let shown = match &applied {
         Some(a) => a["when"].as_str().unwrap_or_default().to_string(),
-        None => "a running agent keeps what it launched with until it is launched again; a spend cap applies at its next request".to_string(),
+        None => when_it_applies(&changed),
     };
     let mut body = json!({ "agent_id": agent_id, "changed": changed, "note": shown });
     if let Some(applied) = applied {

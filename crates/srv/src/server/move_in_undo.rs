@@ -80,7 +80,7 @@ pub(crate) async fn undo_plan(
     vault_removed += vault_count;
     notes.append(&mut vault_notes);
     failed |= vault_failed;
-    if stop_ongoing_for(data_dir, plan_id) {
+    if stop_ongoing_for(state, data_dir, plan_id) {
         notes.push("ongoing importing was turned off".to_string());
     }
     let now = agentmux_common::time::now_ms();
@@ -506,10 +506,18 @@ async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -
     }
 }
 
-fn stop_ongoing_for(data_dir: &Path, plan_id: &str) -> bool {
+fn stop_ongoing_for(app: &AppState, data_dir: &Path, plan_id: &str) -> bool {
     let _state = ongoing::lock_state();
     let Ok(Some(mut state)) = ongoing::read(data_dir) else { return false };
-    if state.plan_id != plan_id || !state.enabled {
+    if state.plan_id != plan_id {
+        return false;
+    }
+    // Noted for the other installed versions even when this one's record is already off.
+    let shared = app.global_transcript_store.as_ref().unwrap_or(&app.filestore);
+    if let Err(e) = ongoing::note_off(shared) {
+        tracing::warn!(plan = plan_id, error = %e, "move-in: undo could not note that ongoing importing is off");
+    }
+    if !state.enabled {
         return false;
     }
     ongoing::stop_polling(&mut state);
@@ -738,6 +746,7 @@ mod tests {
             private: false,
             sessions: Vec::new(),
             missing_sessions: 0,
+            all_left_out: false,
             estimate: dream::Estimate::default(),
             dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
             legacy_dream_id: None,
@@ -786,6 +795,31 @@ mod tests {
         let removed = undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
         assert_eq!(removed["imported"], json!(1), "{removed}");
         assert!(fs.stat(zone, name).unwrap().is_none());
+    }
+
+    // Another installed version has its own ongoing record: undo's turn off reaches it through the store.
+    #[tokio::test]
+    async fn undo_turns_ongoing_importing_off_for_other_versions_too() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+        use crate::backend::move_in::stores::Home;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        let entry: Entry = serde_json::from_value(json!({
+            "tool": "claude_code", "sessionId": "s1", "contentHash": "abcd1234", "zone": "move-in:claude_code",
+            "name": "import/s1/abcd1234/transcript.jsonl", "bytes": 0,
+        }))
+        .unwrap();
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries: vec![entry], ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+        ongoing::start(tmp.path(), UNDO_PLAN, UNDO_NOW, Vec::new()).unwrap();
+        undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
+
+        let other = tempfile::tempdir().unwrap();
+        ongoing::start(other.path(), UNDO_PLAN, UNDO_NOW, Vec::new()).unwrap();
+        let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+        ongoing::poll(&fs, other.path(), Home::current(), UNDO_NOW + 1).unwrap();
+        assert!(!ongoing::read(other.path()).unwrap().unwrap().enabled);
     }
 
     #[test]

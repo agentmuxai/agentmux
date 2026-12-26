@@ -19,7 +19,7 @@ the uptime; and they still come and go as the instance recovers. Reassess the ar
 | `backend` | srv's responsiveness: the launcher's rolling average of health-probe round trips (`srv_liveness::LatencyTracker`, 6 probes) | launcher supervisor → `NotifySrvLatency` over the launcher pipe → CEF host | warn ≥ 1.0 s (clears < 0.6 s), critical ≥ 2.5 s (back to warn < 1.8 s); a missed probe counts as the full timeout | **on transitions only** |
 
 Specs: `SPEC_MEMORY_PRESSURE_SUPERVISION_2026_06_16.md` §5.F, `SPEC_RAM_PAGEFILE_PRESSURE_SPLIT_2026_08_07.md`,
-[`docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md`](../analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md) §8.2.
+`ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md` §8.2.
 
 ### 1.2 Transport
 

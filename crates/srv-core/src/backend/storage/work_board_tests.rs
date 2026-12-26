@@ -59,17 +59,96 @@ fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
             conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
         }
     }
-    let (before, _) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    let (before, _, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
     assert!(before.is_empty(), "nothing changed since 1000");
+    assert_eq!(total, 2, "the delta carries the live window's count from the same snapshot");
     {
         let conn = s.conn().lock().unwrap();
         conn.execute("UPDATE db_work_queue SET updated_at = 2000 WHERE id = 'a'", []).unwrap();
         conn.execute("UPDATE db_work_cards SET updated_at = 2000 WHERE work_id = 'a'", []).unwrap();
     }
-    let (after, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
     let ids: Vec<&str> = after.iter().map(|t| t.item.id.as_str()).collect();
     assert!(ids.contains(&"a"), "predecessor changed: {ids:?}");
     assert!(ids.contains(&"b"), "dependent follows its predecessor: {ids:?}");
+}
+
+#[test]
+fn a_delta_leaves_an_unchanged_claimed_task_out_and_the_count_uses_the_same_window() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    s.work_queue_enqueue(&item("other", 1000)).unwrap();
+    s.work_card_create("other", &NewCard::default(), 1000).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        for (id, at) in [("c", 900i64), ("other", 900i64)] {
+            conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", params![id, at]).unwrap();
+            conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
+        }
+    }
+    let (delta, _stamp, capped) = s.work_board_list_since_in(None, 0, 1000, 1, 1500).unwrap();
+    assert!(delta.is_empty(), "a claimed row whose row did not change is not resent: {:?}", delta.iter().map(|t| &t.item.id).collect::<Vec<_>>());
+    assert_eq!(capped, 1, "the count is capped by the same limit as the list, from the same snapshot");
+    let (delta, _stamp, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    assert!(delta.is_empty(), "still no changed rows at a wider limit");
+    assert_eq!(total, 2, "the live window's count includes the unchanged claimed task");
+    let rows = s.work_board_need_rows(0, 10, 1500).unwrap();
+    assert_eq!(rows.len(), 2);
+    let claimed = rows.iter().find(|r| r.state == work_state::CLAIMED).expect("claimed row");
+    assert_eq!((claimed.claimed_by.as_str(), claimed.claimed_by_uid.as_str()), ("Loap-3", "uid-l"));
+}
+
+#[test]
+fn a_delta_resends_a_claimed_task_when_only_its_done_points_or_their_marks_change() {
+    use crate::backend::storage::work_done_rules::PointKind;
+    use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
+
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    let age = || {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 900", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 900", []).unwrap();
+    };
+    let sent = || s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap().0.len();
+    age();
+    assert_eq!(sent(), 0);
+    s.work_done_set("c", &[(PointKind::Evidence, "the build runs".to_string())], false).unwrap();
+    assert_eq!(sent(), 1, "new points change the card");
+    age();
+    let mark = NewMark {
+        board: "main".to_string(),
+        gate: "done-1".to_string(),
+        work_id: "c".to_string(),
+        state: mark_state::PASSED.to_string(),
+        by: "Loap-3".to_string(),
+        ..Default::default()
+    };
+    s.factory_gate_mark(&mark, 2000).unwrap();
+    assert_eq!(sent(), 1, "a verdict on a point changes the card");
+    age();
+    s.factory_gate_reset_task("c", 3000).unwrap();
+    assert_eq!(sent(), 1, "undoing the verdict changes the card");
+}
+
+#[test]
+fn a_delta_still_answers_when_another_connection_commits_during_its_read() {
+    let (s, d) = store();
+    s.work_queue_enqueue(&item("x", 1000)).unwrap();
+    s.work_card_create("x", &NewCard::default(), 1000).unwrap();
+    // Ended with no closure record yet, so filling its tokens writes one.
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 'x'", params![work_state::CANCELLED]).unwrap();
+    let other = rusqlite::Connection::open(d.path().join("identity-store.db")).unwrap();
+    DURING_LIST_READ.set(Some(Box::new(move || {
+        other.execute("UPDATE db_work_cards SET updated_at = updated_at + 1", []).unwrap();
+    })));
+    let (rows, _, _) = s.work_board_list_since_in(None, 0, 0, 10, 1500).unwrap();
+    assert!(DURING_LIST_READ.take().is_none(), "the other connection committed during the read");
+    assert_eq!(rows[0].card.tokens.as_ref().and_then(|t| t.closed_as.as_deref()), Some(work_state::CANCELLED));
 }
 
 #[test]
@@ -909,4 +988,18 @@ fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_
     for id in ["closed-pr", "merged-pr"] {
         assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lease_extended_on_a_runtime_worker_is_stored_when_the_call_returns() {
+    let (s, dir) = store();
+    s.work_queue_enqueue(&item("t", 1000)).unwrap();
+    let c = claim(&s, "Loap-3", "").unwrap();
+    let s = std::sync::Arc::new(s);
+    let writer = s.clone();
+    let extended = tokio::spawn(async move { writer.work_extend_lease("t", c.attempts, 100_000, 60_000).unwrap() });
+    assert!(extended.await.unwrap());
+    // Another connection sees only what is committed.
+    let other = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    assert_eq!(other.work_queue_get("t").unwrap().unwrap().claim_expires, Some(160_000));
 }

@@ -12,7 +12,7 @@ fn caller() -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-claimed-by-the-requester".into(),
         slug: "agenty".into(),
-        machine: "narko".into(),
+        machine: "niche".into(),
         instance_id: "inst-1".into(),
         install_trusted: true,
         verification: Verification::Lan,

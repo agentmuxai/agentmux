@@ -6,7 +6,7 @@
 **Author:** Agent5@narko
 **Type:** Spec (a storage change; what a reader sees does not change)
 **Status:** active. The operator approved both parts on 2026-10-22 ("lets get the compaction and also cleaning out the streaming deltas"). Merged: PRs 1 and 2 of §9 (the frame table, both codecs, every read and write path, the store accepting version 3) in #5324; PR 3 (the framer, `agent:transcriptframes`, and its checks) in #5328; PR 4 (the recovery tool's decoders) in #5330. PR 5 (the Storage numbers) is #5331. **On by default since the operator's call of 2026-10-25** (it had run by hand on the operator's machine since 2026-10-23); `agent:transcriptframes` stays as the opt-out (`false` stops new frames). Remaining: `history.compact` and `decompress` (§5.3, §5.4) wait until dogfooding shows they are needed. Task #49.
-**Builds on:** `REPORT_AGENT_HISTORY_STORE_DEDUP_COMPRESSION_2026_10_17.md` (AgentY: §4.3 compression, §7.3 "shrink the pane store"), `SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19.md` (Maricon: one copy of each transcript), `docs/analysis/RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md` §6 (the damaged parts).
+**Builds on:** `REPORT_AGENT_HISTORY_STORE_DEDUP_COMPRESSION_2026_10_17.md` (AgentY: §4.3 compression, §7.3 "shrink the pane store"), `SPEC_AGENT_TRANSCRIPT_SINGLE_COPY_2026_10_19.md` (Maricon: one copy of each transcript), `RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19` §6 (the damaged parts).
 **Platform:** all.
 
 ## 1. What this decides, in one paragraph

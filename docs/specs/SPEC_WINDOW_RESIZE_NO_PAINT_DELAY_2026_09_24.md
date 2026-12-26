@@ -1,6 +1,6 @@
 # SPEC — Window resize repaints pane content every frame, with no settle delay
 
-**Status:** active — §4.1, §4.2 and §4.4 implemented in PR #4399; follow-ups F1–F3 open. The window-level lag this spec did not cover is in docs/analysis/ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md.
+**Status:** active — §4.1, §4.2 and §4.4 implemented in PR #4399; follow-ups F1–F3 open. The window-level lag this spec did not cover is in ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.
 **Date:** 2026-09-24
 **Author:** maricon
 **Related:**
@@ -123,7 +123,7 @@ bug #1735 found and removed for the tile layout ("updateTree() only ran once —
   code comment is stale.
 - **D4, PTY width 150 ms (#986).** It keeps a drag from sending a PTY-resize RPC
   on every frame ("a drag-resize emits at most one RPC per gesture";
-  [`docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md`](../analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md) §4.3). This is the
+  `AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md` §4.3). This is the
   right concern in the right place, since it gates only the PTY. Keep it.
 
 ## 4. Proposal

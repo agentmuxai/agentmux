@@ -6,7 +6,7 @@
  * and every pane in it is mounted with no content hold outstanding
  * (pane-content-holds.ts). A tab in that state, kept laid out while hidden,
  * can be shown in one frame with nothing left to load on screen
- * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §9).
+ * (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §9).
  */
 
 import { markTabShown } from "@/app/store/tab-reveal";

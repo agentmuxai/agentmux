@@ -3,7 +3,7 @@
 **Date:** 2026-05-24
 **Author:** AgentA (Claude Opus 4.7)
 **Tracking discussion:** [#1026](https://github.com/agentmuxai/agentmux/discussions/1026)
-**Research basis:** [`docs/research/RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md`](../research/RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md)
+**Research basis:** `RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md`
 **Builds on:** [`SPEC_DATA_DIR_UNIFICATION_2026-05-05.md`](./archive/SPEC_DATA_DIR_UNIFICATION_2026-05-05.md) (Phase 1 — per-version isolation; this is its Phase 2)
 
 ---
@@ -409,7 +409,7 @@ If we're not comfortable with the fresh-start UX even for the first stable relea
 
 ## 9. References
 
-- [`docs/research/RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md`](../research/RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md) — pattern survey
+- `RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24.md` — pattern survey
 - [`docs/specs/archive/SPEC_DATA_DIR_UNIFICATION_2026-05-05.md`](./archive/SPEC_DATA_DIR_UNIFICATION_2026-05-05.md) — Phase 1 (per-version)
 - [`crates/common/src/data_paths.rs`](../../crates/common/src/data_paths.rs) — current implementation
 - [`crates/common/src/runtime_mode.rs`](../../crates/common/src/runtime_mode.rs) — mode detection (Dev/Portable/Installed)

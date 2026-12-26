@@ -100,7 +100,7 @@ describe("question timer: owner", () => {
         expect(onExpire).toHaveBeenCalledTimes(1);
     });
 
-    // docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md:
+    // RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17:
     // visibility isn't an input at all, so nothing but activity defers it.
     it("has no pause but activity: only a paused/activity state exists", () => {
         const onExpire = vi.fn();

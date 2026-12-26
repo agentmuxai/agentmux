@@ -34,6 +34,13 @@ fn leader(state: &AppState, agent_type: &str) -> AgentDefinition {
     def
 }
 
+/// The foreman, who alone here (with the super agent) makes another agent a leader.
+fn foreman(state: &AppState) -> AgentDefinition {
+    let def = agent(state, "host", false);
+    set_role(state, &def, "foreman");
+    def
+}
+
 fn set_role(state: &AppState, def: &AgentDefinition, role: &str) {
     let seat = crate::registry::AgentSeat { role: role.to_string(), ..Default::default() };
     state.mstore.agent_seat_set(&def.id, Some(&seat)).unwrap();
@@ -63,7 +70,7 @@ fn audited(by: &AgentDefinition) -> Vec<crate::backend::reactive::AuditLogEntry>
 #[tokio::test]
 async fn an_agent_sets_a_whole_roster_in_one_call_with_no_words_from_the_operator() {
     let (state, _dir) = seated_state();
-    let (me, lead, worker) = (leader(&state, "host"), agent(&state, "host", false), agent(&state, "host", false));
+    let (me, lead, worker) = (foreman(&state), agent(&state, "host", false), agent(&state, "host", false));
     let (status, body) = call(
         &state,
         Some(&me),
@@ -84,7 +91,7 @@ async fn an_agent_sets_a_whole_roster_in_one_call_with_no_words_from_the_operato
     // It shows in the directory My Agents, the pane header and the Swarm read.
     let listed = state.mstore.agent_def_list().unwrap();
     assert_eq!(listed.iter().find(|d| d.id == lead.id).unwrap().seat, Some(l));
-    assert_eq!(seat_of(&state, &me).map(|s| s.role).as_deref(), Some("leader"), "the caller's own seat is not touched");
+    assert_eq!(seat_of(&state, &me).map(|s| s.role).as_deref(), Some("foreman"), "the caller's own seat is not touched");
 }
 
 #[tokio::test]
@@ -104,7 +111,7 @@ async fn an_agent_clears_a_seat_with_null() {
 #[tokio::test]
 async fn the_audit_log_names_the_calling_agent_and_never_the_operator() {
     let (state, _dir) = seated_state();
-    let (me, a, b) = (leader(&state, "host"), agent(&state, "host", false), agent(&state, "host", false));
+    let (me, a, b) = (foreman(&state), agent(&state, "host", false), agent(&state, "host", false));
     let (status, body) = call(
         &state,
         Some(&me),
@@ -186,22 +193,22 @@ async fn an_unknown_agent_or_lead_or_a_template_is_refused_and_nothing_is_writte
 async fn a_lead_on_another_machine_is_accepted_when_the_lan_lists_it_and_shown_as_name_at_host() {
     let (state, _dir) = seated_state();
     let (me, a) = (leader(&state, "host"), agent(&state, "host", false));
-    let known = vec!["AgentY@narko".to_string(), "AgentX@narko".to_string()];
-    let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "agenty@NARKO" } }] });
+    let known = vec!["AgentY@niche".to_string(), "AgentX@niche".to_string()];
+    let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "agenty@NICHE" } }] });
     let (changes, remote) = changes_of_with(&state, serde_json::from_value(body).unwrap(), &known).unwrap();
-    assert_eq!(remote, vec!["AgentY@narko".to_string()], "kept as the LAN lists it");
+    assert_eq!(remote, vec!["AgentY@niche".to_string()], "kept as the LAN lists it");
     let actor = Actor { uid: me.id.clone(), slug: me.slug.clone(), name: me.name.clone(), install: String::new() };
     apply(&state, &actor, changes, &remote).unwrap();
-    assert_eq!(seat_of(&state, &a).unwrap().lead.as_deref(), Some("AgentY@narko"));
+    assert_eq!(seat_of(&state, &a).unwrap().lead.as_deref(), Some("AgentY@niche"));
     let shown = crate::backend::agent_seat::summary_by_id(&state.mstore, &a.id).unwrap().lead.unwrap();
-    assert_eq!((shown.id.as_str(), shown.name.as_deref()), ("AgentY@narko", Some("AgentY@narko")));
+    assert_eq!((shown.id.as_str(), shown.name.as_deref()), ("AgentY@niche", Some("AgentY@niche")));
 
     let ghost = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "ghost@nowhere" } }] });
     let refused = changes_of_with(&state, serde_json::from_value(ghost).unwrap(), &known).err().expect("refused");
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
-    assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@narko, AgentX@narko"), "{}", refused.message);
+    assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@niche, AgentX@niche"), "{}", refused.message);
     // Not listed on the LAN, through the handler: never accepted on a guess.
-    let (status, body) = call(&state, Some(&me), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "AgentY@narko" } }] })).await;
+    let (status, body) = call(&state, Some(&me), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "AgentY@niche" } }] })).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body["error"].as_str().unwrap().contains("Known now: none right now"), "{body}");
 }
@@ -211,11 +218,11 @@ async fn a_lead_on_another_machine_is_accepted_when_the_lan_lists_it_and_shown_a
 #[test]
 fn an_agent_on_this_host_is_not_a_remote_lead() {
     let peers = vec![
-        ("narko".to_string(), vec!["AgentY".to_string(), "AgentX".to_string()]),
-        ("Area54".to_string(), vec!["Manoz".to_string()]),
-        ("starpower".to_string(), vec!["Manoz".to_string()]),
+        ("niche".to_string(), vec!["AgentY".to_string(), "AgentX".to_string()]),
+        ("Atrium".to_string(), vec!["Manoz".to_string()]),
+        ("stockroom".to_string(), vec!["Manoz".to_string()]),
     ];
-    assert_eq!(remote_agents_on(peers, "area54"), vec!["AgentY@narko", "AgentX@narko", "Manoz@starpower"]);
+    assert_eq!(remote_agents_on(peers, "atrium"), vec!["AgentY@niche", "AgentX@niche", "Manoz@stockroom"]);
 }
 
 /// The answer for a batch doesn't depend on the order of its changes: it is
@@ -414,14 +421,14 @@ async fn an_agent_on_another_machine_changes_a_seat_only_as_its_lead_or_with_a_l
     use crate::backend::agent_seat::{may_change_seat, SeatCaller};
     let (state, _dir) = seated_state();
     let (target, led) = (agent(&state, "host", false), agent(&state, "host", false));
-    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some("AgentY@narko".into()), ..Default::default() };
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some("AgentY@niche".into()), ..Default::default() };
     state.mstore.agent_seat_set(&led.id, Some(&seat)).unwrap();
     let defs = state.mstore.agent_def_list().unwrap();
     let remote = |who, role| SeatCaller::Remote { who, role };
-    assert!(may_change_seat(&state.mstore, &defs, remote("agenty@narko", None), &led.id, Some("worker")).is_ok(), "its lead, named Name@host in any case");
-    assert!(may_change_seat(&state.mstore, &defs, remote("someone@narko", Some("leader")), &target.id, Some("worker")).is_ok(), "a leader on its own machine");
-    assert!(may_change_seat(&state.mstore, &defs, remote("someone@narko", Some("worker")), &target.id, Some("worker")).is_err());
-    assert!(may_change_seat(&state.mstore, &defs, remote("someone@narko", None), &target.id, Some("worker")).is_err(), "a role this machine can't confirm is no role");
+    assert!(may_change_seat(&state.mstore, &defs, remote("agenty@niche", None), &led.id, Some("worker")).is_ok(), "its lead, named Name@host in any case");
+    assert!(may_change_seat(&state.mstore, &defs, remote("someone@niche", Some("leader")), &target.id, Some("worker")).is_ok(), "a leader on its own machine");
+    assert!(may_change_seat(&state.mstore, &defs, remote("someone@niche", Some("worker")), &target.id, Some("worker")).is_err());
+    assert!(may_change_seat(&state.mstore, &defs, remote("someone@niche", None), &target.id, Some("worker")).is_err(), "a role this machine can't confirm is no role");
 }
 
 #[tokio::test]
@@ -528,18 +535,18 @@ async fn only_those_who_may_change_a_seat_write_its_further_leads() {
 async fn a_further_lead_on_another_machine_is_checked_against_the_lan_like_a_lead() {
     let (state, _dir) = seated_state();
     let (a, lead) = (agent(&state, "host", false), agent(&state, "host", false));
-    let known = vec!["AgentY@narko".to_string()];
-    let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": lead.slug, "also_leads": ["agenty@NARKO", lead.slug] } }] });
+    let known = vec!["AgentY@niche".to_string()];
+    let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": lead.slug, "also_leads": ["agenty@NICHE", lead.slug] } }] });
     // The second entry is the primary lead again: the seat check refuses it later; here each name only resolves.
     let (changes, remote) = changes_of_with(&state, serde_json::from_value(body).unwrap(), &known).unwrap();
-    assert_eq!(remote, vec!["AgentY@narko".to_string()]);
+    assert_eq!(remote, vec!["AgentY@niche".to_string()]);
     let also = changes[0].seat.as_ref().unwrap().also_leads.clone().unwrap();
-    assert_eq!(also, vec!["AgentY@narko".to_string(), lead.id.clone()], "the LAN's spelling and a uid");
+    assert_eq!(also, vec!["AgentY@niche".to_string(), lead.id.clone()], "the LAN's spelling and a uid");
 
     let ghost = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "also_leads": ["ghost@nowhere"] } }] });
     let refused = changes_of_with(&state, serde_json::from_value(ghost).unwrap(), &known).err().expect("refused");
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
-    assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@narko"), "{}", refused.message);
+    assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@niche"), "{}", refused.message);
 }
 
 #[test]
@@ -549,14 +556,14 @@ fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
     let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, also_leads: None, area: None, steward: None })]);
     let (leader_seats, worker_seats, none) = (seats("leader"), seats("worker"), BTreeMap::new());
     // Two installs on one host name list the same agent name: the caller's own install decides, the other one lends nothing.
-    let both = [("narko", "inst-a", &worker_seats), ("NARKO", "inst-b", &leader_seats)];
-    assert_eq!(role_among(both, "rop@narko", "inst-a").as_deref(), Some("worker"));
-    assert_eq!(role_among(both, "rop@narko", "inst-b").as_deref(), Some("leader"));
-    assert_eq!(role_among([("narko", "inst-a", &none), ("narko", "inst-b", &leader_seats)], "rop@narko", "inst-a"), None, "the leader on the other install is not its role");
+    let both = [("niche", "inst-a", &worker_seats), ("NICHE", "inst-b", &leader_seats)];
+    assert_eq!(role_among(both, "rop@niche", "inst-a").as_deref(), Some("worker"));
+    assert_eq!(role_among(both, "rop@niche", "inst-b").as_deref(), Some("leader"));
+    assert_eq!(role_among([("niche", "inst-a", &none), ("niche", "inst-b", &leader_seats)], "rop@niche", "inst-a"), None, "the leader on the other install is not its role");
     // No verified install id, an unknown one, or two entries for one install: no role.
-    assert_eq!(role_among(both, "rop@narko", ""), None);
-    assert_eq!(role_among(both, "rop@narko", "inst-z"), None);
-    assert_eq!(role_among([("narko", "inst-a", &leader_seats), ("narko", "inst-a", &leader_seats)], "rop@narko", "inst-a"), None);
+    assert_eq!(role_among(both, "rop@niche", ""), None);
+    assert_eq!(role_among(both, "rop@niche", "inst-z"), None);
+    assert_eq!(role_among([("niche", "inst-a", &leader_seats), ("niche", "inst-a", &leader_seats)], "rop@niche", "inst-a"), None);
     assert_eq!(role_among(both, "rop@elsewhere", "inst-b"), None, "another host name");
 }
 
@@ -619,4 +626,61 @@ async fn the_steward_duty_is_taken_from_its_holder_only_by_who_may_change_the_ho
     let (status, body) = call(&state, Some(&ldr), json!({ "seats": [take, give(&newcomer)] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!state.mstore.agent_steward_get(&holder.id) && state.mstore.agent_steward_get(&newcomer.id));
+}
+
+#[tokio::test]
+async fn only_the_foreman_or_the_super_agent_makes_a_leader() {
+    let (state, _dir) = seated_state();
+    let (lead, report, sup, other) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..Default::default() };
+    state.mstore.agent_seat_set(&report.id, Some(&seat)).unwrap();
+    let one = |who: &AgentDefinition, seat: Value| json!({ "seats": [{ "agent": who.slug, "seat": seat }] });
+
+    // Not for an agent it leads.
+    for role in ["leader", "foreman"] {
+        let (status, body) = call(&state, Some(&lead), one(&report, json!({ "role": role, "lead": lead.slug }))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("the foreman makes"), "{body}");
+    }
+    assert_eq!(seat_of(&state, &report).unwrap().role, "worker");
+    // A lead's ordinary change still works.
+    let (status, body) = call(&state, Some(&lead), one(&report, json!({ "role": "specialist", "lead": lead.slug, "area": "docs" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Nor for its lead, by an agent that already is a leader.
+    set_role(&state, &report, "leader");
+    let (status, body) = call(&state, Some(&report), one(&lead, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(seat_of(&state, &lead).is_none());
+    // A role already held is kept through an edit.
+    let (status, body) = call(&state, Some(&report), one(&report, json!({ "role": "leader", "area": "platform" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let boss = foreman(&state);
+    let (status, body) = call(&state, Some(&boss), one(&lead, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    set_role(&state, &sup, "super");
+    let (status, body) = call(&state, Some(&sup), one(&other, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_on_another_machine_makes_no_leader_here() {
+    use crate::backend::agent_seat::{may_change_seat, SeatCaller};
+    let (state, _dir) = seated_state();
+    let (led, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some("AgentY@niche".into()), ..Default::default() };
+    state.mstore.agent_seat_set(&led.id, Some(&seat)).unwrap();
+    let defs = state.mstore.agent_def_list().unwrap();
+    let may = |who: &str, role: Option<&str>, id: &str, new: &str| may_change_seat(&state.mstore, &defs, SeatCaller::Remote { who, role }, id, Some(new));
+
+    // Not for an agent it leads here, whatever its role there; its ordinary changes still work.
+    assert!(may("agenty@niche", None, &led.id, "leader").is_err());
+    assert!(may("agenty@niche", Some("foreman"), &led.id, "foreman").is_err());
+    assert!(may("agenty@niche", None, &led.id, "worker").is_ok());
+    // Nor for any other agent here, as a leader or the foreman on its own machine.
+    for role in ["leader", "foreman"] {
+        assert!(may("someone@niche", Some(role), &target.id, "leader").is_err());
+        assert!(may("someone@niche", Some(role), &target.id, "worker").is_ok());
+    }
 }

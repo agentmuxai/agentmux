@@ -142,7 +142,7 @@ function splitLeadName(name: string): { name: string; host: string | null } {
 
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
 
-/** The computer a machine is, lowercased ("narko" for "narko", and for "narko · dev", one of its channels); null when not known. */
+/** The computer a machine is, lowercased ("niche" for "niche", and for "niche · dev", one of its channels); null when not known. */
 export function machineHost(machine: AtlasMachine | undefined): string | null {
     if (!machine || machine.unnamed) return null;
     return machine.title.split("·")[0].trim().toLowerCase() || null;

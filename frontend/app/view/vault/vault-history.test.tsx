@@ -21,7 +21,7 @@ const row = (over: Partial<VaultActivity>): VaultActivity => ({
     seq: 1,
     version: 1,
     actor_kind: "person",
-    host: "narko",
+    host: "niche",
     reason: "",
     refs: [],
     is_use: false,
@@ -97,19 +97,22 @@ describe("the History dialog", () => {
         await waitFor(() => expect(document.body.textContent).toContain("Each line follows the one before it"));
     });
 
-    it("shows a sign-in's picture inside its row when asked, and says why a step has none", async () => {
+    it("shows a sign-in's picture in a row of its own under its row when asked, and says why a step has none", async () => {
         render(() => <VaultHistoryDialog entryId="api-key-stripe" label="Stripe" onClose={() => {}} />);
         await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
         const withShot = document.querySelector('tr[data-seq="5"]')!;
         expect(withShot.textContent).not.toContain("shot:");
         expect(withShot.querySelector("img")).toBeNull();
         fireEvent.click(withShot.querySelector("button")!);
-        await waitFor(() => expect(withShot.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo="));
+        const under = () => document.querySelector('tr[data-shot-of="5"]');
+        await waitFor(() => expect(under()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo="));
+        expect(under()).toBe(withShot.nextElementSibling);
+        expect(under()!.querySelector("td")!.getAttribute("colspan")).toBe(String(document.querySelectorAll("th").length));
         expect(shotCalls).toEqual([`${"b".repeat(64)}.png`]);
         fireEvent.click(withShot.querySelector("button")!);
-        expect(withShot.querySelector("img")).toBeNull();
+        expect(under()).toBeNull();
         const without = document.querySelector('tr[data-seq="6"]')!;
-        expect(without.textContent).toContain("No picture: no picture of the pane: the host returned no image");
+        expect(without.textContent).toContain("No picture: nothing was captured.");
         expect(without.querySelector("button")).toBeNull();
     });
 
@@ -119,7 +122,7 @@ describe("the History dialog", () => {
         await waitFor(() => expect(document.querySelectorAll("tr[data-seq]")).toHaveLength(6));
         const row5 = document.querySelector('tr[data-seq="5"]')!;
         fireEvent.click(row5.querySelector("button")!);
-        await waitFor(() => expect(row5.textContent).toContain("The picture is gone"));
+        await waitFor(() => expect(document.querySelector('tr[data-shot-of="5"]')?.textContent).toContain("The picture is gone"));
     });
 
     it("filters to uses and to changes", async () => {

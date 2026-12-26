@@ -25,7 +25,7 @@
  *      this path.
  */
 
-import { createRoot, createSignal } from "solid-js";
+import { createMemo, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentPaneEvent } from "@/app/store/agent-pane-state-store";
@@ -248,6 +248,24 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
         });
     });
 
+    it("moves the lapsed note's age on as time passes", async () => {
+        await createRoot(async (dispose) => {
+            const { ui } = mkUI(vi.fn());
+            // As the pane reads it: `row()` computes on every call, so only a memo shows whether it redraws.
+            const title = createMemo(() => ui.row()?.title);
+            await Promise.resolve(); // flush onMount subscriptions
+
+            burnBudgetToCap(failingTurn);
+            failingTurn(); // one past the ladder → the note that only offers Retry
+            expect(title()).toContain("just now");
+
+            vi.advanceTimersByTime(5 * 60_000);
+            expect(title()).toContain("5 min ago");
+
+            dispose();
+        });
+    });
+
     it("jitters each rung within ±20% and never counts down from zero", () => {
         // Fleet broadcasts / cron sweeps can fail many agents on the same
         // instant; without jitter they all retry on the identical second and
@@ -385,7 +403,7 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
 });
 
 // The countdown runs to a fixed deadline, whether or not the pane is visible
-// (docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.2).
+// (REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.2).
 describe("useAgentFailure — a failed turn ends too, and that is not a success (#48173)", () => {
     beforeEach(() => {
         hub.handlers.clear();

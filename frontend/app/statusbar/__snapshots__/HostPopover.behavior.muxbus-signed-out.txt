@@ -4,7 +4,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -31,7 +31,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -91,7 +91,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -118,7 +118,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -183,7 +183,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -210,7 +210,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -275,7 +275,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -302,7 +302,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"

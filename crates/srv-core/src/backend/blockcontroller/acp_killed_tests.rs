@@ -22,8 +22,13 @@ struct Pane {
 impl Pane {
     /// A pane with a queued prompt, whose stub runs `then` once the session is open.
     fn started(then: &str) -> Self {
+        Self::named("acp-killed", then)
+    }
+
+    /// The same on a pane of its own, for a test that reads what is kept by pane.
+    fn named(block_id: &str, then: &str) -> Self {
         let broker = Arc::new(mps::Broker::new());
-        let c = AcpController::new("tab".to_string(), "acp-killed".to_string(), Some(Arc::clone(&broker)), None, None, None);
+        let c = AcpController::new("tab".to_string(), block_id.to_string(), Some(Arc::clone(&broker)), None, None, None);
         c.inner.lock().unwrap().pending_prompt = Some("hello".to_string());
         let script = reply(r#"{"protocolVersion":1,"agentCapabilities":{}}"#) + &reply(r#"{"sessionId":"s-stub"}"#) + then;
         let dir = std::env::temp_dir().to_string_lossy().to_string();
@@ -111,4 +116,15 @@ async fn a_stop_in_a_turn_is_no_failure() {
     Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
     pane.over().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+}
+
+/// A stop is no failure to show, but the turn it cut off did not finish: what follows a reminder must not read it as one
+/// that did nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_in_a_turn_marks_the_turn_as_not_finished() {
+    let pane = Pane::named("acp-stopped-mark", "read l; exec sleep 60");
+    pane.working().await;
+    Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
+    pane.over().await;
+    assert!(crate::backend::turn_failed::take("acp-stopped-mark"));
 }

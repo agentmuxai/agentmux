@@ -19,7 +19,9 @@
  * See docs/specs/archive/SPEC_TRUST_CENTER_2026_06_15.md and muxbus/pkce.rs.
  */
 
-import { createSignal, getOwner, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createRoot, createSignal, getOwner, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
+import { setNotificationAction } from "@/app/notification/usenotification";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ProviderLogo } from "@/element/ProviderLogo";
@@ -161,6 +163,8 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
         if (end.kind === "signed-in") await effects.signedIn();
         else if (end.kind === "failed") effects.fail(end.error);
         else if (end.kind === "timeout") effects.fail(t("signin.timedOut"));
+        // Cancelled: not a failure, so why the page did not open is no longer an issue.
+        else effects.reason(null);
     } finally {
         effects.address(null);
     }
@@ -465,3 +469,85 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
 }
 
 AgentMuxConnectPanel.displayName = "AgentMuxConnectPanel";
+
+const ADDRESS_TOAST = "cloud-sign-in-address";
+const OPEN_ADDRESS = "cloud-sign-in:open";
+const COPY_ADDRESS = "cloud-sign-in:copy";
+
+// The address the waiting toast offers, so that a button does not bring back the toast of an attempt that has ended.
+let offeredAddress: string | null = null;
+
+/**
+ * A sign-in that runs through the page's address (a Linux desktop, a browser on a Headless server) has no panel here to
+ * show it: a toast does, with why the page did not open. The address is in its buttons only, not in the history.
+ */
+function showTheAddress(url: string, why: string | null): void {
+    // A button takes its toast away: it comes back while the sign-in still waits.
+    const again = () => {
+        if (offeredAddress === url) showTheAddress(url, why);
+    };
+    setNotificationAction(OPEN_ADDRESS, () => void openWhereThePersonIs(url, () => {}).finally(again));
+    setNotificationAction(COPY_ADDRESS, () => void getApi().writeClipboardText(url).finally(again));
+    pushNotification({
+        id: ADDRESS_TOAST,
+        icon: "arrow-up-right-from-square",
+        title: t("notices.cloudSignIn.address"),
+        message: why ?? t("signin.openPage"),
+        timestamp: new Date().toISOString(),
+        persistent: true,
+        actions: [
+            { label: t("notices.toast.open"), actionKey: OPEN_ADDRESS },
+            { label: t("signin.copyLink"), actionKey: COPY_ADDRESS, color: "grey" },
+        ],
+    });
+}
+
+// One sign-in from a notice at a time, the newest click's.
+let latestClick = 0;
+let waitingSignIn: Promise<void> | null = null;
+
+/**
+ * The sign-in, started from outside a panel (a notice's button): the same flow, with its address and a failure said as
+ * notifications. A click while one waits (its browser tab was closed, say) ends that one quietly and starts again.
+ */
+export async function signInToAgentMuxCloud(): Promise<void> {
+    const click = ++latestClick;
+    while (waitingSignIn) {
+        await cancelMuxBusLogin();
+        await waitingSignIn;
+    }
+    if (click !== latestClick) return;
+    waitingSignIn = signInFromANotice(() => click === latestClick).finally(() => {
+        waitingSignIn = null;
+    });
+    await waitingSignIn;
+}
+
+async function signInFromANotice(stillWanted: () => boolean): Promise<void> {
+    await createRoot(async (dispose) => {
+        const muxbus = useMuxBusStatus();
+        createEffect(
+            on([muxbus.signInUrl, muxbus.error], ([url, why]) => {
+                offeredAddress = url;
+                if (url) showTheAddress(url, why);
+                else removeNotificationById(ADDRESS_TOAST);
+            })
+        );
+        try {
+            await muxbus.connect();
+            const why = muxbus.error();
+            if (why && stillWanted()) {
+                pushNotification({
+                    icon: "triangle-exclamation",
+                    type: "error",
+                    title: t("notices.cloudSignIn.failed"),
+                    message: why,
+                    timestamp: new Date().toISOString(),
+                    expiration: Date.now() + 8000,
+                });
+            }
+        } finally {
+            dispose();
+        }
+    });
+}

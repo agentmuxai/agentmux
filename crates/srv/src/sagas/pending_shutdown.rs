@@ -434,6 +434,10 @@ fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
                     Err(e) if e.contains("block not found") || e.starts_with("NOT_RUNNING") => ("superseded", None),
                     Err(e) => ("failed", Some(e)),
                 };
+                // The banner went when the close began: say that it did not close, so the pane can say why it stayed.
+                if status == "failed" {
+                    cleared(&state, &v, "failed");
+                }
                 (status, error, status.to_string())
             }
         };
@@ -666,6 +670,12 @@ async fn run_action(state: &AppState, block_id: &str, action: Action) -> Result<
         // The window still shows every tab it was asked to close, whether or not its pane stays: the
         // frontend is told to drop each one (a kept pane just loses that tab; the last takes the pane).
         Action::ClosePane { block_ids } => {
+            // Text typed while the close waited is as much the person's as text typed before it.
+            for id in &block_ids {
+                if let Some((_, why)) = crate::server::unsaved_editor::refusal(state, id, crate::server::unsaved_editor::Act::Close).await {
+                    return Err(why);
+                }
+            }
             let opts = super::close_pane::CloseOpts { frontend_waits: true, ..Default::default() };
             super::close_pane::run_with(state, block_ids, opts).await.map(|_| ())
         }

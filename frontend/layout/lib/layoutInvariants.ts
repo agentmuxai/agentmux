@@ -29,7 +29,7 @@ const SIZE_EPS = 1e-4;
 /**
  * A locked node is one owned by the minimize subsystem. Current model: the
  * `minimized` display-mode flag (geometry derived at render, stored size never
- * touched — see `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md` §7).
+ * touched — see `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16` §7).
  * The legacy markers (`minimizedSize`/`slipMinimize`/`columnDissolve`) are
  * still recognized so a tree that carries them stays guarded; srv migrates them
  * when it loads a tree, so the window should not see any.

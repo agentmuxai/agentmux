@@ -18,14 +18,14 @@ const newerHost = (name: string, version: string, extra: Partial<RemoteHost> = {
     needs_newer: { version },
     ...extra,
 });
-const data = (hosts: RemoteHost[]): SwarmOtherInstances => ({ hostname: "narko", channel: "stable", hosts });
+const data = (hosts: RemoteHost[]): SwarmOtherInstances => ({ hostname: "niche", channel: "stable", hosts });
 
 describe("newerHostNotes", () => {
     it("says which AgentMux a computer needs, or just a newer one when its record names none", () => {
-        const notes = newerHostNotes(data([newerHost("charlie", "0.61.2"), newerHost("area54", "")]));
+        const notes = newerHostNotes(data([newerHost("chamber", "0.61.2"), newerHost("atrium", "")]));
         expect(notes.map((n) => [n.host, n.version])).toEqual([
-            ["area54", ""],
-            ["charlie", "0.61.2"],
+            ["atrium", ""],
+            ["chamber", "0.61.2"],
         ]);
         expect(notes[1].platform).toBe("Linux");
     });
@@ -38,8 +38,8 @@ describe("newerHostNotes", () => {
 
     it("leaves out a host that is not marked, and never makes a section or an agent row of one that is", () => {
         const plain: RemoteHost = { host_id: "lan:a", display_name: "a", tier: "lan", channels: [{ channel: "stable", seen_at_ms: 1, stale: false, agents: [{ name: "Loap", block_id: "b1" }] }] };
-        const both = data([plain, newerHost("charlie", "0.61.2")]);
-        expect(newerHostNotes(both).map((n) => n.host)).toEqual(["charlie"]);
+        const both = data([plain, newerHost("chamber", "0.61.2")]);
+        expect(newerHostNotes(both).map((n) => n.host)).toEqual(["chamber"]);
         expect(remoteSections(both).map((s) => s.host)).toEqual(["a"]);
         expect(remoteRows(remoteSections(both)).map((r) => r.agent.name)).toEqual(["Loap"]);
         // Even a record that carried agents (srv gives none) is not drawn as agents: nothing in it is verified.
@@ -56,10 +56,10 @@ describe("newerHostNotes", () => {
 
 describe("NeedsNewerNotes", () => {
     it("draws one line per computer with what it needs, and nothing when there is none", () => {
-        const { container } = render(() => <NeedsNewerNotes data={() => data([newerHost("charlie", "0.61.2")])} />);
+        const { container } = render(() => <NeedsNewerNotes data={() => data([newerHost("chamber", "0.61.2")])} />);
         const rows = container.querySelectorAll(".swarm-needs-newer__row");
         expect(rows).toHaveLength(1);
-        expect(rows[0].textContent).toContain("charlie");
+        expect(rows[0].textContent).toContain("chamber");
         expect(rows[0].textContent).toContain("needs AgentMux 0.61.2 or newer");
         expect(rows[0].textContent).toContain("Linux");
         cleanup();

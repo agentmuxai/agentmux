@@ -127,9 +127,11 @@ scrypt = { version = "0.11", default-features = false }
 calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
+# `pack.yaml` (backend/pack): an event parser, so anchors, aliases, tags and a second document are seen and refused.
+saphyr-parser = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # The Jekt v2 envelope: canonical bytes, signing and verification (backend/jekt_v2.rs). A git revision until a release exists.
-jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "38caa265eb7bf97d316d4e9fadc9aa141ef089d1" }
+jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "a2a173567f936ab7dfa53204350f526c13567464" }
 # X25519 for sealing a cloud file's key to its receiver (backend/jekt_seal.rs);
 # already in the build through ed25519-dalek.
 curve25519-dalek = { version = "5", default-features = false }
@@ -204,7 +206,7 @@ security-framework = "3.7"
 windows-native-keyring-store = "1"
 # Read-only COM access to Windows Defender Firewall and the network list, to
 # tell whether LAN peers can reach us (backend/lan/firewall_windows.rs,
-# SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2). Already in the tree at this
+# SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2). Already in the tree at this
 # version via sysinfo, so declaring it adds no new supply-chain surface.
 windows = { version = "0.61", features = [
     "Win32_Foundation",

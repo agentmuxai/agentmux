@@ -5,14 +5,15 @@
  * Shut down ends the pane with the agent. What the person typed in this window and has not sent (held while the agent
  * worked, or refused while it was signed out) goes into the agent's message box: its unsent draft, which a pane opened
  * on the agent shows. It is taken before the shutdown and written after it, behind what srv adds from its own queue
- * (`sagas/return_typed.rs`), which was typed earlier.
+ * (`sagas/return_typed.rs`), which was typed earlier. The files of a message go with the draft, and come back to the
+ * tray of the composer that next opens on the agent.
  */
 
 import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { historyAgentId } from "../agent-input-history";
+import { historyAgentId, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 
@@ -22,6 +23,8 @@ const DRAFT_MAX_BYTES = 64 * 1024;
 export interface UnsentMessage {
     text: string;
     attachments?: AttachmentRef[];
+    /** The agent whose draft holds the attachments too. */
+    draftOf?: string;
 }
 
 export interface Unsent {
@@ -61,36 +64,53 @@ export function takeUnsentForShutdown(blockId: string): Unsent {
 }
 
 /** Add them to the agent's draft. Never fails: what can't be saved is counted, for the notice to say. */
-export async function saveUnsent({ agentId, messages }: Unsent): Promise<ReturnedTyped> {
-    const texts = messages.map((m) => m.text).filter((text) => text.trim());
-    const returned_files = messages.some((m) => m.attachments?.length);
-    const none = { returned_typed: 0, unsaved_typed: texts.length, returned_files };
-    if (!agentId || texts.length === 0) return none;
+export async function saveUnsent({ agentId, messages }: Unsent): Promise<ReturnedTyped & { kept_files: boolean }> {
+    const typed = messages.filter((m) => m.text.trim());
+    const all = messages.flatMap((m) => m.attachments ?? []);
+    const none = { returned_typed: 0, unsaved_typed: typed.length, returned_files: all.length > 0, kept_files: false };
+    if (!agentId || (typed.length === 0 && all.length === 0)) return none;
+    const saved = typed.length > 0 ? await saveTexts(agentId, typed) : [];
+    if (!saved) return none;
+    // A message whose words did not fit keeps its files out too: they would arrive without it.
+    const files = messages.filter((m) => !m.text.trim() || saved.includes(m)).flatMap((m) => m.attachments ?? []);
+    const kept = files.length > 0 && (await keepDraftFiles(agentId, files));
+    return {
+        returned_typed: saved.length,
+        unsaved_typed: typed.length - saved.length,
+        returned_files: all.length > 0 && !(kept && files.length === all.length),
+        kept_files: kept,
+    };
+}
+
+/** The messages whose words are now in the agent's draft; nothing when the draft could not be written. */
+async function saveTexts(agentId: string, messages: UnsentMessage[]): Promise<UnsentMessage[] | undefined> {
     try {
         // A draft that can't be read is not written over.
         let draft = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? "";
-        let saved = 0;
-        for (const text of texts) {
-            const joined = joinDraft(draft, text);
+        const saved: UnsentMessage[] = [];
+        for (const message of messages) {
+            const joined = joinDraft(draft, message.text);
             if (new TextEncoder().encode(joined).length > DRAFT_MAX_BYTES) continue;
             draft = joined;
-            saved++;
+            saved.push(message);
         }
         const stored = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text: draft })).text;
-        if (stored !== draft) return none;
-        return { returned_typed: saved, unsaved_typed: texts.length - saved, returned_files };
+        return stored === draft ? saved : undefined;
     } catch {
-        return none;
+        return undefined;
     }
 }
 
 /** The shutdown did not happen: the pane still has its box, so they go back into it. */
 export async function putBackUnsent(blockId: string, { messages }: Unsent): Promise<void> {
-    for (const { text, attachments } of messages) {
-        if (attachments?.length) {
+    for (const { text, attachments, draftOf } of messages) {
+        // What the draft took comes out again, with anything else it holds: the tray has them from here.
+        const taken = draftOf ? await takeDraftFiles(draftOf) : [];
+        const files = [...(attachments ?? []), ...taken.filter((t) => !attachments?.some((a) => a.id === t.id))];
+        if (files.length > 0) {
             // Loaded here: the tray brings the app's global store with it, which nothing else in this module needs.
             const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-            await getAttachmentDraft(blockId).restoreRefs(attachments);
+            await getAttachmentDraft(blockId).restoreRefs(files);
         }
         restoreToComposer(blockId, text);
     }

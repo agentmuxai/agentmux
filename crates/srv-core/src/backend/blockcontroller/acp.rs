@@ -279,9 +279,14 @@ struct AcpInner {
     /// The token endpoint of an Antigravity agent on a Vertex service account (`agy_vertex`): it serves while the
     /// agent's process lives, and ends when the agent stops or starts again.
     agy_vertex: Option<crate::backend::agy_vertex::Running>,
+    /// The Google Cloud project this launch bills on Vertex, by any route (`vertex_route`): its turns are booked under
+    /// that project's cap.
+    vertex_project: Option<String>,
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
+    /// Holds that container's update gate while a turn runs.
+    turn_gate: Option<container_start::ContainerTurnGate>,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
@@ -312,7 +317,7 @@ fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
-    let Some(vertex) = inner.agy_vertex.as_ref() else {
+    let Some(project) = inner.vertex_project.as_deref() else {
         return Ok(None);
     };
     let reading = crate::backend::context_reading::get(block_id);
@@ -325,13 +330,23 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
     let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
     let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
     crate::backend::agy_vertex::spend::reserve_prompt(
-        vertex.billing_project(),
+        project,
         model,
         prompt_tokens,
         context_tokens,
         first_prompt,
     )
+    .inspect_err(|_| crate::backend::agy_vertex::offer_confirmation(project, inner.agy_vertex.as_ref()))
     .map(Some)
+}
+
+/// Refuses, and offers in Settings, a launch whose billed project its owner has not confirmed.
+fn check_confirmed(inner: &AcpInner) -> Result<(), String> {
+    let Some(project) = inner.vertex_project.as_deref() else {
+        return Ok(());
+    };
+    crate::backend::agy_vertex::offer_confirmation(project, inner.agy_vertex.as_ref());
+    crate::backend::agy_vertex::spend::confirmation_error(project).map_or(Ok(()), Err)
 }
 
 /// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
@@ -512,7 +527,9 @@ impl AcpController {
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
                 agy_vertex: None,
+                vertex_project: None,
                 in_container: false,
+                turn_gate: None,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
@@ -637,10 +654,12 @@ impl AcpController {
     fn begin_process(&self) -> u64 {
         self.outstanding_prompt_ids.lock().unwrap().clear();
         self.srv_cancelled_prompts.lock().unwrap().clear();
-        self.health_monitor.set_active_turn(false);
+        self.health_monitor.cut_off_turn();
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_model_choice = None;
+            // Set again by a start that is in a container.
+            inner.turn_gate = None;
             inner.generation += 1;
             inner.generation
         };
@@ -740,6 +759,7 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
+                        inner.hold_turn_gate();
                         let prompt = inner.peek_joined_with_queue(&message);
                         if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
                             return self.reject_prompt(inner, prompt_id, message, error);
@@ -763,9 +783,7 @@ impl AcpController {
                         // reject it and the message would be lost.
                         // An agent on Vertex whose billing guardrails are not confirmed would be refused when the queue
                         // flushes, after the sender was told "delivered": it is told now.
-                        if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
-                            return Err(error);
-                        }
+                        check_confirmed(&inner)?;
                         kept(may_wait)?;
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);
@@ -1024,6 +1042,29 @@ impl AcpController {
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
         session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
+
+    /// [`Self::spawn_env`] for a start, with the agent's linked account put over the folder the pane names.
+    fn start_env(&self, block_meta: &super::super::obj::MetaMapType) -> Result<HashMap<String, String>, String> {
+        let mut env_vars = self.spawn_env(block_meta);
+        add_linked_account(&mut env_vars, block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        Ok(env_vars)
+    }
+}
+
+/// Puts the pane's linked account over `env_vars`, at a session agent's start: see `inject_linked_account`.
+pub(super) fn add_linked_account(
+    env_vars: &mut HashMap<String, String>,
+    block_meta: &super::super::obj::MetaMapType,
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
+    identity_store: &Option<Arc<Store>>,
+) -> Result<(), String> {
+    // A controller built without the stores (a test) has no account to look up.
+    let (Some(mstore), Some(id_store), Some(identity_store)) = (mstore, id_store, identity_store) else { return Ok(()) };
+    crate::identity::resolver::inject_linked_account(mstore, id_store, identity_store, broker, block_id, block_meta, env_vars)
+        .map_err(|e| e.to_string())
 }
 
 /// The env a session agent's process (ACP or MSP) is spawned with: see
@@ -1067,6 +1108,13 @@ pub(super) fn session_agent_env(
     crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     env_vars
+}
+
+impl super::resync_steps::LeftStopped for AcpController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
 }
 
 impl Controller for AcpController {
@@ -1113,6 +1161,7 @@ impl Controller for AcpController {
             inner.loading_session = None;
             inner.session_failed = false;
             inner.announced_commands = None;
+            inner.vertex_project = None;
         }
         crate::backend::context_reading::forget_acp_commands(&self.block_id);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
@@ -1129,7 +1178,7 @@ impl Controller for AcpController {
         if in_container {
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
-        let mut env_vars = self.spawn_env(&block_meta);
+        let mut env_vars = self.start_env(&block_meta)?;
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
@@ -1138,12 +1187,8 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
-        // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
-        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
-        // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
-        crate::backend::agy_signin::claim_signed_in_account(&provider, &mut env_vars);
-        // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
-        crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
+        let (vertex, vertex_project) =
+            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
@@ -1159,6 +1204,7 @@ impl Controller for AcpController {
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
             inner.agy_vertex = vertex;
+            inner.vertex_project = vertex_project;
         }
 
         let started = self.spawn_process(cmd, args, cwd, env_vars);
@@ -1183,6 +1229,7 @@ impl Controller for AcpController {
         }
 
         // Kill the process
+        self.health_monitor.note_turn_cut_off();
         let (kill_tx, vertex_reservations, vertex_usage) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
@@ -1253,9 +1300,16 @@ pub mod spawn_steps;
 #[path = "acp_container.rs"]
 mod container_start;
 
+#[path = "acp_vertex.rs"]
+mod vertex_route;
+
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "acp_account_tests.rs"]
+mod account_tests;
 
 #[cfg(all(test, unix))]
 #[path = "acp_killed_tests.rs"]

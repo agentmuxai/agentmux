@@ -569,7 +569,7 @@ function installCloseRequests(): void {
     // An OS close of this window (Alt+F4, the taskbar) is asked about here first.
     void import("@/app/window/os-close").then(({ installOsCloseRequests }) => installOsCloseRequests());
     // And another window about to close this one, so that what its panes hold is not lost.
-    void import("@/app/window/held-before-close").then(({ answerCloses }) => answerCloses(currentWindowLabel()));
+    void import("@/app/window/held-before-close").then(({ answerCloses }) => answerCloses(currentWindowLabel));
 }
 
 async function initAppInner() {
@@ -1097,7 +1097,9 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
 function registerWindowWithHost(label: string, windowId: string): void {
     getApi().registerBackendWindow(label, windowId);
     void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+    void import("@/app/view/editor/editor-unsaved-reveal").then(({ keepUnsavedFromAgents }) => keepUnsavedFromAgents(() => atoms.activeTabId()));
     void import("@/app/window/floating-unsaved").then(({ answerCloseAsks }) => answerCloseAsks(windowId));
+    void import("@/app/view/editor/editor-quit-held").then(({ watchQuitHeld }) => watchQuitHeld(label));
 }
 
 async function initMux(initOpts: AgentMuxInitOpts) {

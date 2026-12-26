@@ -12,7 +12,7 @@
  * "Single point, not global": the credential must land in a real
  * IdentityAccount's own dir, not the shared default one. (A middle tier that
  * copied the user's personal ~/.claude was removed 2026-08-31 — see
- * docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3.)
+ * ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3.)
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -407,7 +407,7 @@ describe("runProviderLogin", () => {
         // INVERTED 2026-08-31 — this used to assert the config-dir var was
         // STRIPPED, so Claude's terminal login landed in the user's global
         // ~/.claude and was copied back. That copy-back was a per-channel
-        // isolation bypass (ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md
+        // isolation bypass (ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31
         // #3). Claude now behaves like every other provider: the var is KEPT,
         // pointed at the minted isolated dir, so the login writes there
         // directly and nothing is ever read from the user's personal dir.
@@ -572,6 +572,78 @@ describe("runProviderLogin", () => {
             ["acp", "--login", "--gemini-dir=C:/agentmux/identities/acct-agy/agy"],
             { AGENTMUX_AGY_HOME: "C:/agentmux/identities/acct-agy/agy", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
         );
+    });
+
+    it("reconnecting an agy account waits for a new sign-in: the rejected one's file is still there (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" }) // the person is still signing in
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(3);
+        expect(hub.upsertIdentityAccount).toHaveBeenCalledTimes(1);
+    });
+
+    const reconnectAgy = () =>
+        runProviderLogin({
+            provider: agy,
+            cliPath: "agy",
+            authEnv: {},
+            setAuthUrl: vi.fn(),
+            log: vi.fn(),
+            skipTier1: true,
+            allowTerminalFallback: true,
+            existingAccountId: "acct-agy",
+        });
+
+    it("an agy reconnect whose pane is closed with the old sign-in still there says nothing new was made (task #49930)", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand.mockReset().mockResolvedValue({ authenticated: true, sign_in_stamp: "old" });
+        hub.getObject.mockRejectedValue(new Error("block not found")); // the person closed the pane
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-unchanged");
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+    });
+
+    it("an agy reconnect whose starting sign-in could not be read takes the first answer as it, not as success", async () => {
+        vi.useFakeTimers();
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        hub.checkCliAuthCommand
+            .mockReset()
+            .mockRejectedValueOnce(new Error("timeout")) // the read before the pane opens
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValueOnce({ authenticated: true, sign_in_stamp: "old" })
+            .mockResolvedValue({ authenticated: true, sign_in_stamp: "new" });
+
+        const promise = reconnectAgy();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(hub.upsertIdentityAccount).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await promise).toBe("terminal-success");
+        expect(hub.checkCliAuthCommand).toHaveBeenCalledTimes(4);
     });
 
     it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {

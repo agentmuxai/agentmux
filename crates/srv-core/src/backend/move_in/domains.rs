@@ -76,6 +76,8 @@ pub struct DomainState {
     pub plan_id: String,
     pub updated_ms: i64,
     pub domains: Vec<Domain>,
+    #[serde(default)]
+    pub privacy: super::privacy::Marks,
 }
 
 impl DomainState {
@@ -84,6 +86,17 @@ impl DomainState {
         self.domains
             .iter()
             .find(|d| d.sessions.iter().any(|s| s.tool == tool && s.session_id == session_id))
+    }
+
+    /// The folders of private domains. Privacy covers everything inside each.
+    pub fn private_folders(&self) -> Vec<String> {
+        self.domains
+            .iter()
+            .filter(|d| d.private)
+            .flat_map(|d| &d.sessions)
+            .filter_map(|s| s.cwd.as_deref().map(normalise))
+            .filter(|f| !f.is_empty())
+            .collect()
     }
 
     /// Recompute a domain's evidence from its sessions: count, folders, dates and confidence.
@@ -145,7 +158,7 @@ pub fn build(inventory: &Inventory, now_ms: i64) -> DomainState {
     if !general.is_empty() || domains.is_empty() {
         domains.push(domain_of("general".to_string(), general, true));
     }
-    let mut state = DomainState { version: DOMAINS_VERSION, plan_id: inventory.plan_id.clone(), updated_ms: now_ms, domains };
+    let mut state = DomainState { version: DOMAINS_VERSION, plan_id: inventory.plan_id.clone(), updated_ms: now_ms, domains, privacy: Default::default() };
     state.settle();
     state
 }

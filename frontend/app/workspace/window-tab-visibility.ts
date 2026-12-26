@@ -6,7 +6,7 @@
  * component lives in is the displayed one.
  *
  * With `window:keepinactivetabslaidout` (the default,
- * docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.1–6.2)
+ * ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §6.1–6.2)
  * an inactive tab stays laid out and hides with `opacity: 0` alone, so it has
  * nothing to catch up on when shown — but its streaming agents would keep
  * rendering. Views pause that through the one pane-tab visibility signal
@@ -104,7 +104,7 @@ export function tabContainerVisibility(
      * couple of frames it hides with `content-visibility: hidden`, under the
      * displayed tab, which also skips the tab's paint (`opacity: 0` alone did
      * not), and only then goes back to `content-visibility: visible`
-     * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §7).
+     * (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §7).
      */
     leaving = false,
     /**
@@ -112,7 +112,7 @@ export function tabContainerVisibility(
      * being resized, or the resize just ended and the tab hasn't caught up yet
      * (workspace.tsx). Laying every hidden tab out on every frame of a resize
      * starved the renderer
-     * (docs/analysis/ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md). Only
+     * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06). Only
      * a hidden tab is affected; the displayed one always lays out.
      */
     deferLayout = false
@@ -155,7 +155,7 @@ export function tabContainerVisibility(
  * `setActiveTab` is switching to when it exists and inactive tabs are kept
  * laid out — so a switch swaps in the same frame as the optimistic pill
  * instead of after the round trip
- * (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2),
+ * (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2),
  * warm or cold alike: a tab never shown yet draws its pane shells and loading
  * covers, and its bodies follow in turns (block/mount-turns.ts), so there is
  * nothing half-built for a reveal gate to hide

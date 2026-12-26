@@ -380,7 +380,10 @@ async fn deleting_an_agent_keeps_its_workspace_folder_and_says_so() {
     let shown = folder.path().to_string_lossy().replace('\\', "/");
     assert_eq!(body["workspace"], json!(shown));
     let note = body["note"].as_str().unwrap();
-    assert!(note.contains("is kept") && note.contains(&shown) && note.contains("same name"), "{note}");
+    assert!(note.contains("is kept") && note.contains(&shown), "{note}");
+    assert!(!note.contains("same name"), "a folder of its own is not the next agent's: {note}");
+    let default = delete_answer("kept-made", "kept-made", Some((folder.path().to_path_buf(), true)));
+    assert!(default["note"].as_str().unwrap().contains("same name uses it again"), "{default}");
     assert!(folder.path().join("unpushed.txt").exists(), "the folder and what is in it are untouched");
 }
 

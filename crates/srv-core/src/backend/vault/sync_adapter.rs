@@ -14,8 +14,9 @@ use rusqlite::{params, Connection};
 
 use super::sync_activity;
 use super::sync_grant;
-use super::sync_merge::{self, Change, Decision, Held, Side as Chose};
+use super::sync_merge::{self, Change, Decision, Held, Kept, Side as Chose};
 use super::sync_seal::Version;
+use super::sync_tags;
 use super::versions::PENDING;
 use crate::backend::user_sync::adapter::{Adapter, AdapterSource, Merge, Side};
 use crate::backend::user_sync::record::Header;
@@ -53,6 +54,8 @@ pub enum Kind {
     Activity,
     /// A site grant, `g-<hex>` (`sync_grant`): the later version, a grant or its revoking, is the one to follow.
     Grant,
+    /// A tag a merge added, `t-<hex>` (`sync_tags`): the later version, the tag or its taking off, is the one to follow.
+    Tag,
 }
 
 impl Kind {
@@ -61,6 +64,8 @@ impl Kind {
             Kind::Activity
         } else if sync_grant::is_record_id(record) {
             Kind::Grant
+        } else if sync_tags::is_record_id(record) {
+            Kind::Tag
         } else {
             Kind::Entry
         }
@@ -94,16 +99,54 @@ impl Adapter for Noting<'_> {
         super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
         merge_of(&decision)
     }
+
+    fn replay(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        self.0.merge(local, incoming)
+    }
+
+    fn settled(&self, passed: Option<&Header>, state: &Header) {
+        let decision = match passed {
+            Some(passed) => Decision::Conflict { current: Chose::Incoming, kept: kept_of(passed, state), tags: Vec::new() },
+            None => Decision::Applied,
+        };
+        super::sync_capture::arrived_mark(self.0.conn, state, &decision);
+    }
+
+    // Lines, grants and tags keep no losing side.
+    fn lost(&self, state: &Header, lost: &Header) {
+        if Kind::of(&lost.record) == Kind::Entry {
+            let decision = Decision::Conflict { current: Chose::Local, kept: kept_of(lost, state), tags: Vec::new() };
+            super::sync_capture::arrived_mark(self.0.conn, lost, &decision);
+        }
+    }
+
+    // An entry that is here, which its person can keep or delete. Lines and site grants go with their entry.
+    fn asks_about(&self, record: &str) -> bool {
+        super::sharing_review::is_entry_here(self.0.conn, record)
+    }
+}
+
+/// How the side `other`, made apart from the current `stands`, is named where it is kept.
+fn kept_of(other: &Header, stands: &Header) -> Kept {
+    let machine = other.version.machine.clone();
+    if other.tombstone {
+        Kept::Deleted { machine }
+    } else if stands.tombstone {
+        Kept::ChangedWhileDeleted { machine }
+    } else {
+        Kept::SameTime { machine }
+    }
 }
 
 /// Every version of `record` this machine knows, from any origin: the ones its log holds, and the ones those say they
 /// replaced (the signed `base` of each). A version only known as a base has not arrived yet, but it is known to be
 /// superseded, so it is not taken for a change made apart when it does. The record being decided, `(origin, seq)`, is
-/// not counted: the layer has already written it into the log.
+/// not counted: the layer has already written it into the log. Nor is one the layer set aside as dated by a wrong clock.
 fn versions_held(conn: &Connection, incoming: &Header) -> rusqlite::Result<Vec<Version>> {
     let mut stmt = conn.prepare(
-        "SELECT wall_ms, counter, machine FROM db_sync_log WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) \
-         UNION SELECT base_wall, base_counter, base_machine FROM db_sync_log WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) AND base_wall IS NOT NULL",
+        "WITH held AS (SELECT * FROM db_sync_log l WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) \
+         AND NOT EXISTS (SELECT 1 FROM db_sync_aside a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)) \
+         SELECT wall_ms, counter, machine FROM held UNION SELECT base_wall, base_counter, base_machine FROM held WHERE base_wall IS NOT NULL",
     )?;
     let rows = stmt.query_map(params![incoming.collection, incoming.record, incoming.origin, incoming.seq as i64], |r| {
         Ok(Version { wall_ms: r.get(0)?, counter: r.get(1)?, machine: r.get(2)? })
@@ -117,7 +160,7 @@ impl VaultAdapter<'_> {
     pub fn decide(&self, local: Option<&Header>, incoming: &Header) -> Decision {
         match Kind::of(&incoming.record) {
             Kind::Activity => return sync_activity::merge(local.is_some()),
-            Kind::Grant => {
+            Kind::Grant | Kind::Tag => {
                 let had = versions_held(self.conn, incoming).unwrap_or_default();
                 return sync_grant::merge(local.map(|l| &l.version), &had, &incoming.version);
             }

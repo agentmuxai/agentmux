@@ -216,6 +216,55 @@ async fn an_old_tasks_end_does_not_clear_the_line_of_the_task_claimed_after_it()
     assert_eq!(kept(&state, &block).unwrap().text, "#2 Build: the next thing");
 }
 
+/// Put one task on the queue and claim it for the agent, as a claim through the API leaves it.
+fn claim_a_task(state: &AppState, agent: &str, id: &str) {
+    use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
+    let now = agentmux_common::time::now_ms();
+    let item = WorkItem {
+        id: id.into(),
+        title: "Build: the Swarm phrase".into(),
+        payload: "p".into(),
+        kind: String::new(),
+        target_agent: String::new(),
+        target_group: String::new(),
+        priority: 0,
+        state: work_state::OPEN.into(),
+        claimed_by: String::new(),
+        target_agent_uid: String::new(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tester".into(),
+        created_by_uid: String::new(),
+        created_at: now,
+        updated_at: now,
+        not_before: None,
+        result: String::new(),
+    };
+    state.work_store.work_queue_enqueue(&item).unwrap();
+    let filter = ClaimFilter { kind: None, agent_id: agent.into(), agent_uid: format!("uid-{agent}"), groups: vec![] };
+    state.work_store.work_queue_claim(&filter, now, 120_000).unwrap().expect("the open item");
+}
+
+#[tokio::test]
+async fn a_task_title_goes_when_the_agents_claim_is_given_up_but_its_own_line_stays() {
+    use crate::sagas::agent_teardown::{run, Policy};
+    // Quit and Stop give claims up in the same step; a quit needs no running process here.
+    let (state, _token, block) = state_with_agent("ps-gone", true).await;
+    claim_a_task(&state, "ps-gone", "task-gone");
+    agent_status_handlers::task_claimed(&state, &block, ("ps-gone", "uid-ps-gone"), "task-gone", Some(7), "Build: the Swarm phrase");
+    wait_for(|| kept(&state, &block).is_some()).await;
+    assert_eq!(run(&state, &block, Policy::quit()).await.released_claims, 1);
+    wait_for(|| kept(&state, &block).is_none()).await;
+
+    let (state, token, block) = state_with_agent("ps-said", true).await;
+    claim_a_task(&state, "ps-said", "task-said");
+    post(&state, &token, "/api/v1/agent/status", json!({ "line": "Waiting: which account?" })).await;
+    assert_eq!(run(&state, &block, Policy::quit()).await.released_claims, 1);
+    assert_eq!(kept(&state, &block).unwrap().text, "Waiting: which account?");
+}
+
 /// The claim and the end write in the background; wait for the store to show it.
 async fn wait_for(done: impl Fn() -> bool) {
     for _ in 0..100 {
