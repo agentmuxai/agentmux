@@ -251,6 +251,128 @@ async fn a_job_on_a_provider_that_reports_cost_needs_no_confirmation_and_no_time
     assert_eq!(super::no_cost_provider(&state, &job), None);
 }
 
+/// The drone's own save fills in the timeout the job routes would: only for a drone of one step to an agent whose runs
+/// report no cost, and without making the trigger look changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drones_trigger_on_a_provider_with_no_cost_is_saved_with_a_timeout() {
+    use crate::drone::types::{DroneDefinition, DroneGraph, DroneTrigger};
+    let (state, _) = state();
+    let graph_to = |to: &str| {
+        crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob { target: to.to_string(), prompt: "go".to_string(), ..Default::default() })
+    };
+    let drone = |graph: DroneGraph| DroneDefinition {
+        id: String::new(),
+        name: "Nightly".to_string(),
+        description: String::new(),
+        graph,
+        viewport: Default::default(),
+        triggers: Some(vec![DroneTrigger {
+            name: "nightly".into(),
+            kind: "cron".into(),
+            cron: "0 2 * * *".into(),
+            tz: "UTC".into(),
+            enabled: true,
+            ..Default::default()
+        }]),
+        created_at: 0,
+        updated_at: 0,
+    };
+    let save = |def: DroneDefinition| crate::server::drone_handlers::upsert_drone(&state, def).unwrap();
+    let timeout = |def: &DroneDefinition| def.triggers()[0].policy.timeout_minutes;
+
+    assert_eq!(timeout(&save(drone(graph_to("uid-caps-claude")))), None);
+    let mut own_shape = graph_to("uid-caps-codex");
+    own_shape.nodes.iter_mut().find(|n| n.id == "act").unwrap().id = "n1".to_string();
+    own_shape.edges.clear();
+    assert_eq!(timeout(&save(drone(own_shape))), None, "a timeout bounds no other shape's spending");
+
+    let saved = save(drone(graph_to("uid-caps-codex")));
+    assert_eq!(timeout(&saved), Some(60));
+    let mut again = saved.clone();
+    let trigger = &mut again.triggers.as_mut().unwrap()[0];
+    trigger.policy.timeout_minutes = None;
+    trigger.last_written_by = "someone".to_string();
+    let after = save(again);
+    assert_eq!(timeout(&after), Some(60));
+    assert_eq!(after.triggers()[0].last_written_by, "someone", "not counted as a change of definition");
+}
+
+/// Saving a trigger off and resuming it through Schedule is turning it on: held to the same rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_resume_a_drone_trigger_that_messages_a_provider_with_no_cost() {
+    let (state, owner) = state();
+    for (target, expected) in [("uid-caps-codex", StatusCode::BAD_REQUEST), ("uid-caps-claude", StatusCode::OK)] {
+        let graph = crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob {
+            target: target.to_string(),
+            prompt: "go".to_string(),
+            ..Default::default()
+        });
+        // Off: a trigger is on unless it says otherwise, and one already on is not being turned on.
+        let trigger = crate::drone::types::DroneTrigger { name: "nightly".into(), enabled: false, kind: "cron".into(), cron: "0 2 * * *".into(), tz: "UTC".into(), ..Default::default() };
+        let drone = crate::drone::types::DroneDefinition {
+            id: String::new(),
+            name: format!("To {target}"),
+            description: String::new(),
+            graph,
+            viewport: Default::default(),
+            triggers: Some(vec![trigger]),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let saved = crate::server::drone_handlers::upsert_drone_as(&state, drone, "agent:caps-owner").unwrap();
+        let id = saved.triggers()[0].id.clone();
+
+        let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "action": "resume" }))).await;
+
+        assert_eq!(status, expected, "{target}: {v}");
+        state.cron_scheduler.cancel_job(&id);
+    }
+}
+
+/// The other way to turn a trigger on, an edit that says `enabled`, is held to the same rule; and the person can turn on
+/// the trigger an agent saved off for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agents_edit() {
+    let (state, owner) = state();
+    let saved_off = |target: &str, name: &str, by: &str| {
+        let graph = crate::drone::types::one_step_graph(&crate::backend::storage::cron::CronJob {
+            target: target.to_string(),
+            prompt: "go".to_string(),
+            ..Default::default()
+        });
+        let trigger = crate::drone::types::DroneTrigger { name: "nightly".into(), enabled: false, kind: "cron".into(), cron: "0 2 * * *".into(), tz: "UTC".into(), ..Default::default() };
+        let drone = crate::drone::types::DroneDefinition {
+            id: String::new(),
+            name: name.to_string(),
+            description: String::new(),
+            graph,
+            viewport: Default::default(),
+            triggers: Some(vec![trigger]),
+            created_at: 0,
+            updated_at: 0,
+        };
+        crate::server::drone_handlers::upsert_drone_as(&state, drone, by).unwrap().triggers()[0].id.clone()
+    };
+
+    for (target, expected) in [("uid-caps-codex", StatusCode::FORBIDDEN), ("uid-caps-claude", StatusCode::OK)] {
+        let id = saved_off(target, &format!("Edit {target}"), "agent:caps-owner");
+        let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "enabled": true }))).await;
+        assert_eq!(status, expected, "{target}: {v}");
+        state.cron_scheduler.cancel_job(&id);
+    }
+
+    let person = crate::server::job_caps::Origin { from_host: true, confirm_turn_on: true, ..Default::default() };
+    // Whoever saved it off, an agent's Resume is refused and the person's is not.
+    for (name, by) in [("Person", "agent:caps-owner"), ("Own", crate::backend::jobs::BY_OPERATOR)] {
+        let id = saved_off("uid-caps-codex", name, by);
+        let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "action": "resume" }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{by}: {v}");
+        let (status, v) = crate::server::cron::patch_job(&state, None, &id, json!({ "action": "resume" }), person);
+        assert_eq!(status, StatusCode::OK, "{by}: {}", v.0);
+        state.cron_scheduler.cancel_job(&id);
+    }
+}
+
 /// A scheduled prompt is stored as a one-step drone. It is weighed as the message it sends: its target's account, and
 /// the messages-a-day limit.
 #[tokio::test(flavor = "multi_thread")]
