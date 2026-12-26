@@ -664,7 +664,7 @@ mod tests {
         let id = "1796000000000-42-0";
         assert_eq!(asked_deadline(&first(id, None)), None);
         assert_eq!(asked_deadline(&first(id, Some(day))), None, "the outbox's day");
-        assert_eq!(asked_deadline(&first(id, Some(7 * day))), None, "a hold here ends first");
+        assert_eq!(asked_deadline(&first(id, Some(36 * 3_600))), Some(NOW + 36 * 3_600));
         assert_eq!(asked_deadline(&first(id, Some(600))), Some(NOW + 600));
         assert_eq!(asked_deadline(&first(id, Some(day - 3_600))), Some(NOW + day as i64 - 3_600));
         // Sent again hours later, each is what it was.

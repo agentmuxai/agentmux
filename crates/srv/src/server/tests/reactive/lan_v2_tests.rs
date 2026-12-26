@@ -800,9 +800,14 @@ async fn an_old_message_is_refused_as_too_old_and_one_past_its_expiry_as_expired
     assert_eq!(arrives(&made(&korp_seed(), 30, Some(600), None)).await, Ok("the words".to_string()));
 }
 
-/// `wire`, from a peer this machine has pinned, held for `reason`: the deadline the row keeps, and a day later how many the sweep drops
-/// and how many the replay then delivers.
+/// [`held_for`] a day.
 async fn held_a_day(wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
+    held_for(24, wire, reason).await
+}
+
+/// `wire`, from a peer this machine has pinned, held for `reason`: the deadline the row keeps, and `hours` (a day or more) later how many
+/// the sweep drops and how many the replay then delivers.
+async fn held_for(hours: i64, wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
     let state = test_state();
     let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
     seed_pinned(&state, "korp", name_public.to_vec(), None);
@@ -813,9 +818,9 @@ async fn held_a_day(wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
     row.target_uid = "uid-quiet".into();
     row.hold_reason = reason.into();
     state.mstore.jekt_held_insert(&row).unwrap();
-    let day = row.expires_at_ms;
-    let dropped = state.mstore.jekt_held_delete_expired(day).unwrap();
-    (row.sender_expires_at_ms, dropped, state.mstore.jekt_held_ready("uid-quiet", 10, false, day).unwrap().len())
+    let then = row.expires_at_ms + (hours - 24) * 3_600_000;
+    let dropped = state.mstore.jekt_held_delete_expired(then).unwrap();
+    (row.sender_expires_at_ms, dropped, state.mstore.jekt_held_ready("uid-quiet", 10, false, then).unwrap().len())
 }
 
 /// The day a sending machine puts on a message whose sender asked for no expiry (`lan_v2::wrap`).
@@ -865,6 +870,20 @@ async fn a_shorter_deadline_its_sender_asked_for_still_drops_a_held_lan_message(
             assert!((asked as i64 - 10..=asked as i64 - 7).contains(&left), "{reason}: {left} s left of {asked}");
             assert_eq!((dropped, delivered), (1, 0), "{reason}, {asked} s asked");
         }
+    }
+}
+
+/// A message for a quiet agent that can't be reached at 24 hours waits up to a day more: a deadline in that second day counts too.
+#[tokio::test]
+async fn a_deadline_of_more_than_a_day_drops_a_lan_message_that_waits_that_long() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    let asked = made(&korp_seed(), 7, Some(36 * 3_600), None);
+    let unasked = made(&korp_seed(), 7, OUTBOX_DAY, None);
+    for reason in [REASON_IDLE, REASON_QUOTA] {
+        let at = |(deadline, dropped, delivered): (Option<i64>, usize, usize)| (deadline.is_some(), dropped, delivered);
+        assert_eq!(at(held_for(35, &asked, reason).await), (true, 0, 1), "{reason}, before its deadline");
+        assert_eq!(at(held_for(37, &asked, reason).await), (true, 1, 0), "{reason}, after it");
+        assert_eq!(at(held_for(37, &unasked, reason).await), (false, 0, 1), "{reason}, none asked");
     }
 }
 
