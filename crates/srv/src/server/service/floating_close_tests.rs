@@ -338,3 +338,22 @@ async fn a_floating_pane_open_at_quit_is_still_floating_after_the_restart() {
         crate::server::pane_openers::forget(&block);
     }
 }
+
+/// A workspace switch closes the other windows its own way (`detach_window`), a floating pane's among them.
+#[tokio::test]
+async fn a_floating_pane_closed_by_a_workspace_switch_no_longer_counts() {
+    let state = test_state();
+    window(&state, "real").await;
+    let pane = floating(&state, "floated").await;
+    let block = super::window_close::store_block_ids(&state.mstore, &pane.workspaceid).remove(0);
+    let agent = format!("uid-{}", uuid::Uuid::new_v4());
+    crate::server::pane_openers::record_floating(&block, &agent, false, None);
+    assert_eq!(crate::server::pane_openers::floaters_of(&agent), vec![block.clone()], "precondition");
+
+    let left = super::window_close::detach_window(&state, &pane.oid).await.expect("the switch closes it");
+
+    assert_eq!(left, Some(pane.workspaceid.clone()), "precondition: its contents are left to keep");
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty());
+    assert!(crate::server::pane_openers::opened_by(&block, &agent), "still the agent's pane");
+    crate::server::pane_openers::forget(&block);
+}

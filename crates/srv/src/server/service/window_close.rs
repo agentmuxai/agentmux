@@ -187,11 +187,8 @@ struct ClosingWindow {
 async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: String, closing: ClosingWindow) {
     let store = &state.mstore;
     let discard = super::session_closed::take_discard(window_id);
-    // A floating pane's window that closed leaves its pane kept, and no floating pane: its opener's cap is for those open.
     if closing.floating {
-        for block in store_block_ids(store, &ws_id) {
-            crate::server::pane_openers::window_closed(&block);
-        }
+        unfloat_panes(store, &ws_id);
     }
     let will_empty_windowids = store
         .get_all::<Client>()
@@ -281,9 +278,12 @@ pub(crate) async fn close_workspace(state: &AppState, ws_id: String) {
 /// window shows them.
 pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<Option<String>, String> {
     let store = &state.mstore;
-    let Some(ws_id) = store.get::<Window>(window_id).map_err(|e| e.to_string())?.map(|w| w.workspaceid) else {
+    let Some(window) = store.get::<Window>(window_id).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
+    // Asked before the row goes, which is what says it is a floating one.
+    let floating = super::session_windows::is_floating_window(store, &window);
+    let ws_id = window.workspaceid;
     let events = dispatch_to_reducer(
         state,
         agentmux_common::ipc::Command::CloseWindowInternal { window_id: window_id.to_string() },
@@ -301,7 +301,17 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
     }
     publish_events(state, &events);
     let shown = store.get_all::<Window>().map(|ws| ws.iter().any(|w| w.workspaceid == ws_id)).unwrap_or(true);
+    if floating && !shown {
+        unfloat_panes(store, &ws_id);
+    }
     Ok((!shown).then_some(ws_id))
+}
+
+/// A floating pane's window that closed leaves its pane kept, and no floating pane: its opener's cap is for those open.
+fn unfloat_panes(store: &crate::backend::storage::store::Store, ws_id: &str) {
+    for block in store_block_ids(store, ws_id) {
+        crate::server::pane_openers::window_closed(&block);
+    }
 }
 
 /// Every block in a workspace's tabs (regular and pinned), read from the store.
