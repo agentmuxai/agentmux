@@ -71,3 +71,22 @@ it("shows why an answer failed under its own question only", async () => {
     setMeta(strip("second"));
     expect(host.querySelector("[role=alert]")).toBeNull();
 });
+
+it("takes a click while the pane's title keeps changing", () => {
+    for (let at = 0; at < SETTLE_MS; at += SETTLE_MS / 2) {
+        setMeta({ ...strip("first"), title: `${at}` });
+        vi.advanceTimersByTime(SETTLE_MS / 2);
+    }
+    setMeta({ ...strip("first"), title: "again" });
+    press();
+    expect(answered()).toEqual(["first"]);
+});
+
+it("keeps saying why an answer failed while the pane's title changes", async () => {
+    sent.mockRejectedValueOnce(new Error("the Vault is locked"));
+    vi.advanceTimersByTime(SETTLE_MS);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    setMeta({ ...strip("first"), title: "another" });
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("the Vault is locked");
+});

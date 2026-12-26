@@ -1355,6 +1355,51 @@ async fn a_sign_in_that_names_no_account_leaves_what_waits_about_a_named_one() {
 }
 
 #[tokio::test]
+async fn a_saved_change_that_is_put_back_takes_its_waiting_strip_along() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let sam = change_form(&s, "sam@example.com", "another");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the first new one");
+    let first = strip_of(&s);
+    script_takes(&s, "sam@example.com", "sam's second");
+    assert_eq!(password_of(&s, &sam), "sam's second");
+    form_returns(&s);
+    assert_eq!(password_of(&s, &sam), "another");
+    assert!(!activity(&s).contains("its notice was not shown"), "{}", activity(&s));
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    let asks = (second["user"].as_str(), second["unconfirmed"].as_bool(), second["saved"].as_bool());
+    assert_eq!(asks, (Some("sa***"), Some(true), Some(false)), "{second}");
+}
+
+#[tokio::test]
+async fn a_change_given_up_on_late_leaves_a_sign_in_made_after_it() {
+    use super::super::browser_signin_offer::Answer;
+    // The change is asked about, or held back for another question of its account.
+    for held_back in [false, true] {
+        let s = setup(None).await;
+        let alex = change_form(&s, "alex@example.com", "the one that works");
+        if held_back {
+            takes_unnamed(&s, "the one the site took");
+        }
+        let (tab, late) = (another_pane(&s), another_pane(&s));
+        sends_in(&s, &tab, &site(), "sam@example.com", "sam's");
+        super::super::browser_change::landed(&s.state, &tab, true, true);
+        let first = strip_in(&s, &tab);
+        sends_in(&s, &late, &s.site, "alex@example.com", "never answered");
+        signs_in(&s, &tab, &s.site, "alex@example.com", "signed in with");
+        assert_eq!(strip_in(&s, &tab), first, "held back {held_back}");
+        super::super::browser_change::give_up(&s.state, &late);
+        assert_eq!(strip_in(&s, &late).is_null(), held_back, "{}", strip_in(&s, &late));
+        answer_in(&s, &tab, &first, Answer::NotNow);
+        let second = next_strip(&s, &tab, &first).await;
+        assert_eq!((second["user"].as_str(), second["saved"].as_bool()), (Some("al***"), Some(true)), "held back {held_back}: {second}");
+        assert_eq!(password_of(&s, &alex), "signed in with", "held back {held_back}");
+    }
+}
+
+#[tokio::test]
 async fn an_unclear_change_never_asked_about_is_said_in_activity() {
     let s = setup(None).await;
     let other = taken_then_unclear(&s);
