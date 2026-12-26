@@ -80,6 +80,17 @@ pub(super) fn record_missed(source: &Path, db_dir: &Path, failed: Vec<String>) -
     write_missed(data, &missed)
 }
 
+/// [`retry_missed`] for a start that has nothing to prepare, called before anything opens those files. With nothing waited on
+/// it costs one look for the record; a copy that fails stays recorded and stops nothing.
+pub fn retry_at_start(data: &Path) {
+    if !data.join(CARRY_MISSED_FILE).exists() {
+        return;
+    }
+    // What is waited on can be large: this line moves a supervisor's ESTART deadline from 30 s to 30 minutes.
+    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("copying-previous-version", "what the last update left"));
+    crate::boot_timing::time("retry_carry_missed", || retry_missed(data));
+}
+
 /// Tries again what an update did not take into `data`.
 pub(super) fn retry_missed(data: &Path) {
     let Ok(missed) = read_missed(data) else { return };
@@ -126,7 +137,8 @@ fn retry_one(older: &Path, data: &Path, path: &str) -> Vec<String> {
         // Gone from the older version: nothing is left to wait for.
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
-        Ok(_) => dst.parent().map_or(Ok(()), make_dir_private).and_then(|()| take_entry(&src, &dst, path, false)),
+        // A file of the data root itself makes no folder: the data root keeps the access it has.
+        Ok(_) => dst.parent().filter(|parent| *parent != data).map_or(Ok(()), make_dir_private).and_then(|()| take_entry(&src, &dst, path, false)),
     };
     if let Err(e) = done {
         tracing::warn!(entry = path, error = %e, "carry-forward: still not copied; the older version keeps it");
