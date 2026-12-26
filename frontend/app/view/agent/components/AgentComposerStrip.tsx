@@ -714,8 +714,8 @@ const stripGap = (refs: StripRefs): number =>
 // (e.g. ctx's 3 sub-elements, hostShell's 2) is not — reagent P2 on
 // PR #2808: summing only `getBoundingClientRect().width` ignored the
 // real `gap` the current zone applies between them, systematically
-// under-measuring multi-child slots by ~1-2 gaps' worth of pixels,
-// comparable in size to the 8px rounding bucket below. Reading the
+// under-measuring multi-child slots by ~1-2 gaps' worth of pixels.
+// Reading the
 // wrapper's own PARENT's computed `column-gap` (not a hardcoded
 // `--space-1`/`--space-1-5` constant, which would silently drift if
 // the SCSS values ever change) gets the real value for whichever

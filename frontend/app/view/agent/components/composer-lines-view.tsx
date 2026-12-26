@@ -10,7 +10,7 @@
  */
 
 import { isJsContextMenuOpen, onJsContextMenuClosed } from "@/app/host/js-context-menu";
-import { createEffect, createMemo, createRenderEffect, createSignal, mapArray, onCleanup, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createSignal, mapArray, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
 import { insert } from "solid-js/web";
 
 import { bestLines, nextLines, withHidden, type LinesState, type StripLine } from "./composer-lines";
@@ -118,6 +118,17 @@ export interface ShownLinesInput {
 /** A menu of the strip's is open: one that marks its button, or a context menu (the account's). */
 const menuOpen = (strip: HTMLElement | undefined): boolean => isJsContextMenuOpen() || !!strip?.querySelector('[aria-expanded="true"]');
 
+/** A popover opening or closing changes no width and tells nobody: `changed` hears of it from its button. */
+function watchPopovers(strip: () => HTMLElement | undefined, changed: () => void): void {
+    onMount(() => {
+        const el = strip();
+        if (!el || typeof MutationObserver === "undefined") return;
+        const watcher = new MutationObserver(changed);
+        watcher.observe(el, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+        onCleanup(() => watcher.disconnect());
+    });
+}
+
 /** The lines the strip shows: `nextLines` over the measurements, asked again when it asks to be. */
 export function createShownLines(input: ShownLinesInput): Accessor<StripLine[]> {
     let state: LinesState | undefined;
@@ -128,6 +139,7 @@ export function createShownLines(input: ShownLinesInput): Accessor<StripLine[]> 
     const [asked, ask] = createSignal(undefined, { equals: false });
     onCleanup(() => clearTimeout(timer));
     onCleanup(onJsContextMenuClosed(() => ask(undefined)));
+    watchPopovers(input.strip, () => ask(undefined));
     return createMemo(() => {
         asked();
         const keys = input.keys();

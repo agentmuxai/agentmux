@@ -44,7 +44,7 @@ export const SPARE_PX = 12;
 /** ...for this long, unless the turn ends first. */
 export const DWELL_MS = 4000;
 
-/** Half a pixel of slack: widths are rounded up to whole or 8 px steps, the strip's is not. */
+/** Half a pixel of slack: widths are rounded up to whole pixels, the strip's is not. */
 const SLACK_PX = 0.5;
 
 type Widths = ReadonlyMap<string, number>;

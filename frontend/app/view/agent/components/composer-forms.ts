@@ -23,7 +23,7 @@
  */
 import { API_MARK } from "../failure/key-accounts";
 
-/** The agent's role tag. It is not in `COMPACT_ORDER`: it never shrinks another slot (`chooseForms`). */
+/** The agent's role tag. It is not in `COMPACT_ORDER`: beside it another slot is shortened only to save a line (`chooseForms`). */
 export const SEAT_KEY = "seat";
 
 

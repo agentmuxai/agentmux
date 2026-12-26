@@ -15,7 +15,7 @@ import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, type RankedSlot 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
     key: string;
-    /** Has a compact form: `render` draws it while its second argument says so. */
+    /** Has a compact form: `render` draws it while its first argument says so. */
     compact?: boolean;
     /** Character budgets between full and compact, widest first: while compact, `render` gets the one it may use (none: the compact form). */
     budgets?: readonly number[];

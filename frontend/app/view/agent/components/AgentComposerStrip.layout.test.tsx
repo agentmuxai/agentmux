@@ -355,6 +355,28 @@ describe("AgentComposerStrip — what stays put", () => {
         vi.useRealTimers();
     });
 
+    it("moves nothing while a popover of its own is open, and catches up when it closes", async () => {
+        vi.useFakeTimers();
+        const [size, setSize] = createSignal(200_000);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} contextWindow={size()} />);
+        const strip = container.querySelector(".agent-composer-strip") as HTMLElement;
+        Object.defineProperty(strip, "clientWidth", { configurable: true, value: 100 });
+        resizeTo(container, 514);
+        vi.advanceTimersByTime(SETTLE_MS + 1);
+        expect(layout(container).length).toBe(1);
+        // What a popover's button says while it is open; closing it changes no width and no pointer.
+        const opener = container.querySelector(".agent-composer-strip-compact-btn") as HTMLElement;
+        opener.setAttribute("aria-expanded", "true");
+        widths.ctxReading = 120;
+        setSize(1_000_000);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(layout(container).length).toBe(1);
+        opener.setAttribute("aria-expanded", "false");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(layout(container).length).toBe(2);
+        vi.useRealTimers();
+    });
+
     it("keeps focus on a button that is moved to another line", () => {
         const { container } = renderStrip();
         resizeTo(container, 1000);
