@@ -466,6 +466,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
     }
     let facts = NoteFacts {
         name: plan.name.clone(),
+        copy: plan.mode == Mode::Copy,
         host_hint: loaded.manifest.source.host_hint.clone(),
         os: loaded.manifest.source.os.clone(),
         app_version: loaded.manifest.source.app_version.clone(),

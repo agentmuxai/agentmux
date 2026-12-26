@@ -159,6 +159,7 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!(record(&id, "notes.md").as_deref(), Some("remember the plan"));
     let note = record(&id, "arrival-note.md").expect("the arrival note");
     assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
+    assert!(note.contains("under a new id") && !note.contains("the same agent"), "a copy is not told it is the original: {note}");
     let convo = record(&id, "imported-conversation.md").expect("the readable conversation");
     assert!(convo.contains("fix the build"), "{convo}");
     assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);

@@ -83,6 +83,7 @@ fn a_size_and_a_count_read_as_a_person_says_them() {
 fn the_arrival_note_says_what_did_not_come() {
     let facts = NoteFacts {
         name: "Reader".into(),
+        copy: false,
         host_hint: String::new(),
         os: "linux".into(),
         app_version: "0.0.0".into(),
@@ -94,4 +95,7 @@ fn the_arrival_note_says_what_did_not_come() {
     };
     let note = place::arrival_note(&facts);
     assert!(note.contains("It also had 1 skill, which did not come."), "{note}");
+    // Markdown shows a line indented four spaces as code.
+    assert!(note.lines().all(|line| !line.starts_with("    ")), "{note}");
+    assert!(note.contains("the same agent that ran on another computer"), "{note}");
 }
