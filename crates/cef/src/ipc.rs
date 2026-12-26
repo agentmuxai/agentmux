@@ -437,7 +437,7 @@ async fn route_command(
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
         "open_external" => commands::platform::open_external_blocking(args).await,
-        "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
+        "reveal_in_file_explorer" | "allow_foreground" => commands::platform::file_manager(cmd, args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
         "show_save_file_dialog" | "show_save_layout_dialog" => commands::platform::show_save_dialog(cmd, args).await,

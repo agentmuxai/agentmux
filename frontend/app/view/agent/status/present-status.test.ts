@@ -48,7 +48,7 @@ describe("statusCandidates: what is eligible", () => {
             "Running the srv test suite",
         );
         expect(statusCandidates(input({ activity: act({ tools: [{ ...bash, startedAt: T0 - 72_000 }] }) }))[0].text).toBe(
-            "Running the srv test suite · 1m 12s",
+            "Running the srv test suite · 1m12s",
         );
     });
 
@@ -322,7 +322,7 @@ describe("a command gone quiet", () => {
         const bash = (outputAt?: number) => ({ ...tool("Bash", { description: "Run the build" }, T0 - 300_000, "b1"), outputAt });
         expect(statusCandidates(input({ activity: act({ tools: [bash(T0 - 125_000)] }) }))[0]).toMatchObject({
             rank: RANK.anomaly,
-            text: "Running the build · no output for 2m 5s",
+            text: "Running the build · no output for 2m5s",
         });
         expect(statusCandidates(input({ activity: act({ tools: [bash(T0 - 10_000)] }) }))[0].rank).toBe(RANK.now);
         // Never wrote anything: not news.

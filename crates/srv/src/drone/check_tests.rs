@@ -368,3 +368,20 @@ fn a_choice_is_checked_the_way_its_executor_reads_it() {
     assert_eq!(bad(foreach("Stop")), ["on_item_error"], "a for-each reads its failure choice exactly");
     assert_eq!(bad(foreach(" stop")), ["on_item_error"]);
 }
+
+#[test]
+fn an_allowed_line_the_cli_splits_is_warned_about() {
+    let g = graph(
+        json!([
+            node("a", json!({ "kind": "agent", "task": "x", "allow_commands": ["git status", "npm test && npm run build"] })),
+            node("done", json!({ "kind": "response", "template": "x" })),
+        ]),
+        json!([edge("e1", "a", "done", None)]),
+    );
+    let r = run(&g);
+    let warned: Vec<&Problem> = r.warnings.iter().filter(|p| p.code == "compound_command").collect();
+    assert_eq!(warned.len(), 1, "{:#?}", r.to_json());
+    assert_eq!((warned[0].node.as_deref(), warned[0].field.as_deref()), (Some("a"), Some("allow_commands")));
+    assert!(warned[0].message.contains("npm test && npm run build"), "{}", warned[0].message);
+    assert!(!r.errors.iter().any(|p| p.field.as_deref() == Some("allow_commands")), "{:#?}", r.to_json());
+}

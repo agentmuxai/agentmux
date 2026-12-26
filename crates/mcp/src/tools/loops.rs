@@ -179,29 +179,36 @@ async fn run_loop_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
 }
 
-async fn run_loop_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+async fn run_loop_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { loops, .. } = *cx;
+    let wanted = arguments.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
     let reg = loops.lock().unwrap();
+    if let Some(id) = wanted {
+        return Ok(match reg.get(id) {
+            Some(entry) => loop_line(id, entry),
+            None => format!("No loop {id} is running in this session."),
+        });
+    }
     if reg.is_empty() {
         return Ok("No loops running in this session.".to_string());
     }
     let mut lines = vec![format!("{} loop(s) in this session:", reg.len())];
-    for (id, entry) in reg.iter() {
-        let fired = entry.fire_count.load(Ordering::Relaxed);
-        let status = match entry.max_iterations {
-            Some(max) if fired >= max => format!("DONE ({fired}/{max})"),
-            Some(max) => format!("running ({fired}/{max})"),
-            None => format!("running ({fired} fired, unlimited)"),
-        };
-        let interval = format_duration(Duration::from_secs(entry.interval_secs));
-        let prompt_preview: String = entry.prompt.chars().take(60).collect();
-        let age_secs = agentmux_common::time::now_secs_u64().saturating_sub(entry.started_at);
-        lines.push(format!(
-            "  {id}  every={interval}  to='{}'  status={status}  age={age_secs}s  prompt='{prompt_preview}'",
-            entry.target,
-        ));
-    }
+    lines.extend(reg.iter().map(|(id, entry)| loop_line(id, entry)));
     Ok(lines.join("\n"))
+}
+
+/// One loop as `list` shows it.
+fn loop_line(id: &str, entry: &LoopEntry) -> String {
+    let fired = entry.fire_count.load(Ordering::Relaxed);
+    let status = match entry.max_iterations {
+        Some(max) if fired >= max => format!("DONE ({fired}/{max})"),
+        Some(max) => format!("running ({fired}/{max})"),
+        None => format!("running ({fired} fired, unlimited)"),
+    };
+    let interval = format_duration(Duration::from_secs(entry.interval_secs));
+    let prompt_preview: String = entry.prompt.chars().take(60).collect();
+    let age_secs = agentmux_common::time::now_secs_u64().saturating_sub(entry.started_at);
+    format!("  {id}  every={interval}  to='{}'  status={status}  age={age_secs}s  prompt='{prompt_preview}'", entry.target)
 }
 
 #[cfg(test)]

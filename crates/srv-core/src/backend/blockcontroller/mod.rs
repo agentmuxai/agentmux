@@ -999,6 +999,11 @@ fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id
 /// 3. Create a new controller if needed
 /// 4. Start it if status is init, or done when `respawn_if_done` allows (below)
 ///
+/// An agent somebody stopped stays stopped: unless `force`, a block that records such a stop
+/// (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane shown again
+/// (a window reload, a restart, an upgrade) does not run it. A message or a start (always `force`) then does, in the same
+/// session.
+///
 /// `respawn_if_done`: when the existing controller's status is
 /// `STATUS_DONE` (its process already exited), should this call revive it
 /// via `ctrl.start()` (the historical, unconditional behavior — pass
@@ -1090,6 +1095,7 @@ pub fn resync_controller(
 
     let ctx = resync_steps::ResyncCtx {
         block,
+        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, force),
         tab_id,
         rt_opts,
         force,

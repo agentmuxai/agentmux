@@ -395,7 +395,7 @@ pub const COMMAND_HIDE_NAMED_AGENT: &str = "hidenamedagent";
 /// conversation previews extracted from the filestore `output.state.json`
 /// snapshot. Powers the AgentPicker's "Recent sessions" surface so a
 /// pane crash that orphans a conversation becomes recoverable from
-/// normal UI. See `docs/incident/MAKS_CONVERSATION_2026_05_23.md`.
+/// normal UI.
 pub const COMMAND_LIST_RECENT_SESSIONS: &str = "listrecentsessions";
 
 // Agent definition branching
@@ -1096,6 +1096,9 @@ pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
+pub const COMMAND_DREAM_ALL: &str = "agent:memory:dream_all";
+pub const COMMAND_DREAM_ALL_PLAN: &str = "agent:memory:dream_all_plan";
+pub const COMMAND_DREAM_ALL_STOP: &str = "agent:memory:dream_all_stop";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";
