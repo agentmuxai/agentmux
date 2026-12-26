@@ -302,8 +302,6 @@ attempt() {
     [ "${IN_QUEUE:-}" = true ] && pkgs="$QUEUE_CRATES"
     local phase="${CI_PHASE:-}"
     if [ "${IN_QUEUE:-}" = true ]; then
-        # What the queue runs, and builds first. The test crates and targets:
-        local targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory"
         # The merge queue skips the first call below. It built the core's test harness on its own (`--lib`), and the run's
         # call built it again: a queue run on 2026-11-24 (job 138636759675) spent 13.2 of its 14.4 minutes compiling, and
         # the core crate was built at +71 s, +288 s and +655 s. The verbose log of a run of the queue's shape (PR 8308)
@@ -314,7 +312,17 @@ attempt() {
         # compiling: with one job each rustc also gets one LLVM thread, and the core's harness took 5.5 minutes, not 3.5).
         # The order keeps what the staged calls were for: the server layer's harness (8 to 9 GB) is built alone, and the
         # run's call then builds the core's harness (about 10 GB) beside only small crates (mcp, common's one test).
-        if [ "$phase" != test ]; then
+        # The queue runs as two legs on two runners (ci-pr.yml, the rust job's matrix): CI_QUEUE_HALF=server builds the
+        # server layer's and mcp's tests and checks the other crates, core builds the library tests. With no half named
+        # one run does both. Both name the same packages, so each leg builds with the features of the whole.
+        local half="${CI_QUEUE_HALF:-all}" targets
+        case "$half" in
+            all) targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            server) targets="--bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            core) targets="--lib" ;;
+            *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
+        esac
+        if [ "$half" != core ] && [ "$phase" != test ]; then
             # shellcheck disable=SC2086 # pkgs is a list of arguments
             cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
             # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
@@ -332,7 +340,7 @@ attempt() {
             CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
             return 0
         fi
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # targets is a list of arguments
         CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
     fi

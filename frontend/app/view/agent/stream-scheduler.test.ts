@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gestureSource } from "@/app/drag/gesture";
 import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover } from "@/app/store/tab-switch-cover";
+import { createSignal } from "solid-js";
 import {
     BACKGROUND_DELAY_MS,
     FRAME_BUDGET_MS,
@@ -620,5 +622,51 @@ describe("frames that overlap a keystroke", () => {
             expect(flush).toHaveBeenCalledTimes(1);
             expect(streamSchedulerStats().yielded).toBe(0);
         });
+    });
+});
+
+describe("while a border is dragged", () => {
+    const [dragging, setDragging] = createSignal(false);
+    let stopSource: () => void;
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        stopSource = gestureSource("splitter", dragging);
+        setDragging(true);
+    });
+    afterEach(() => {
+        setDragging(false);
+        stopSource();
+        vi.useRealTimers();
+    });
+
+    it("a streaming pane waits the slow delay, not one frame, so the drag's frames are left to the border", () => {
+        let flushed = 0;
+        requestStreamFlush("a", () => flushed++, () => "full");
+        frame();
+        expect(flushed).toBe(0);
+        clock += HIDDEN_DELAY_MS;
+        vi.advanceTimersByTime(HIDDEN_DELAY_MS);
+        frame();
+        expect(flushed).toBe(1);
+    });
+
+    it("flushes at most one pane a frame, whatever rate each asks for, and drops none", () => {
+        const order: string[] = [];
+        requestStreamFlush("a", () => order.push("a"));
+        requestStreamFlush("b", () => order.push("b"), () => "background");
+        clock += HIDDEN_DELAY_MS;
+        vi.advanceTimersByTime(HIDDEN_DELAY_MS);
+        frame();
+        expect(order).toEqual(["a"]);
+        frame();
+        expect(order).toEqual(["a", "b"]);
+    });
+
+    it("goes back to a frame once the border is let go", () => {
+        setDragging(false);
+        let flushed = 0;
+        requestStreamFlush("a", () => flushed++, () => "full");
+        frame();
+        expect(flushed).toBe(1);
     });
 });

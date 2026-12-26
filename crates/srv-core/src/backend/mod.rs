@@ -123,6 +123,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
@@ -364,6 +365,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;

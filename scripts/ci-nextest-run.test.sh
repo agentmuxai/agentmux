@@ -193,6 +193,27 @@ for mode in pr queue; do
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
 done
+echo "the queue's two legs"
+# Each leg is one half of the targets; together they are what one run with no half named builds and runs.
+for half in all server core; do
+    log="$TMP/half-$half.log"
+    rm -f "$log"
+    env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+done
+targets() { grep -h -- "--profile queue" "$@" | grep -o -E -e '--lib|--bin [a-z-]+|--test [a-z_]+' | sort | tr '\n' ' '; }
+whole=$(targets "$TMP/half-all.log")
+both=$(targets "$TMP/half-server.log" "$TMP/half-core.log")
+[ -n "$whole" ] && [ "$whole" = "$both" ] && ok "the two legs build what one run does, and no target twice" || bad "the two legs build what one run does" "all: $whole / both: $both"
+run_packages() { grep -- "--profile queue" "$1" | packages; }
+[ "$(run_packages "$TMP/half-server.log")" = "$(run_packages "$TMP/half-all.log")" ] && [ "$(run_packages "$TMP/half-core.log")" = "$(run_packages "$TMP/half-all.log")" ] \
+    && ok "each leg names the same packages" || bad "each leg names the same packages" "$(cat "$TMP"/half-*.log)"
+if [ "$(grep -c '^cargo' "$TMP/half-core.log")" -eq 1 ]; then ok "the core leg is one call: no server build, no check"; else bad "the core leg is one call" "$(cat "$TMP/half-core.log")"; fi
+if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server leg checks the other crates"; else bad "the server leg checks the other crates" "$(cat "$TMP/half-server.log")"; fi
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+[ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
+workflow="$HERE/../.github/workflows/ci-pr.yml"
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F "'[\"server\", \"core\"]'" "$workflow"; then ok "the workflow runs both halves in the queue"; else bad "the workflow runs both halves in the queue"; fi
+
 echo "the generated RPC types (said before the tests, not an hour later)"
 order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
 case "$order" in
@@ -230,6 +251,23 @@ for mode in pr queue; do
     built=$(grep -E '^cargo nextest run --no-run --profile' "$TMP/phase-$mode-build.log" | sed 's/ --no-run//')
     run_call=$(grep -E '^cargo nextest run --profile' "$TMP/phase-$mode-test.log" | tail -n 1)
     [ -n "$built" ] && [ "$built" = "$run_call" ] && ok "$mode: the tests run is the build that was made" || bad "$mode: the tests run is the build that was made" "$built / $run_call"
+done
+
+# Each leg of the queue, in its two phases: the build is that leg's, and the run is exactly what was built.
+for half in server core; do
+    for phase in build test; do
+        log="$TMP/leg-$half-$phase.log"
+        rm -f "$log"
+        env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_PHASE=$phase CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/phase.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+        order=$(grep -E '^cargo ' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+        case "$half-$phase" in
+            server-build) want="cargo nextest run --no-run --bin agentmux-srv|cargo check --tests|cargo nextest run --no-run --profile queue --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+            server-test) want="cargo nextest run --profile queue --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+            core-build) want="cargo nextest run --no-run --profile queue --lib|" ;;
+            core-test) want="cargo nextest run --profile queue --lib|" ;;
+        esac
+        [ "$order" = "$want" ] && ok "queue $half leg, $phase phase: its calls" || bad "queue $half leg, $phase phase: its calls" "$order"
+    done
 done
 
 phased() { # phased <phase> <dir> <attempt command>: the real script's main for one phase; leaves $out
@@ -344,6 +382,7 @@ for which in "cargo nextest build" "cargo nextest"; do
     read -r q2 p2 <<< "$(step_of "$which" | grep 'CI_ATTEMPT2_SECONDS:' | pair)"
     read -r qstep pstep <<< "$(step_of "$which" | grep -E '^ *timeout-minutes:' | pair)"
     qsum=$((qsum + ${qstep:-0})) psum=$((psum + ${pstep:-0}))
+    step_of "$which" | grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' && ok "$which is told the queue leg it is" || bad "$which is told the queue leg it is"
     for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0}"; do
         read -r name a1 a2 step <<< "$lane"
         need=$((a1 + a2))
