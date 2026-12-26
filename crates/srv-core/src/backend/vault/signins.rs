@@ -13,7 +13,7 @@ use agentmux_common::time::now_ms;
 
 use super::{record, seal, EntryChange, NewEntry, Parts, PERSON};
 use crate::backend::storage::store::Store;
-use crate::backend::storage::vault::{VaultRow, PERSONAL_VAULT, VALUE_SETTING};
+use crate::backend::storage::vault::{VaultRow, PERSONAL_VAULT};
 
 pub const PROFILE: &str = "profile";
 pub const REALM: &str = "realm";
@@ -29,8 +29,6 @@ pub const FROM_KEYCHAIN: &str = "moved from the old sign-in store: check the pro
 pub const REFUSED: &str = "the site refused it: check the password";
 /// The start of the tag for one of a login's other sites that turned it down; the site follows.
 const REFUSED_AT: &str = "refused at ";
-/// The history action of a site turning a login down.
-const REFUSED_BY_SITE: &str = "refused by the site";
 /// The person approved this saved sign-in for later challenges of the same
 /// box. The tag is the decision, not the password.
 pub const APPROVED_USE: &str = "approved for this sign-in box";
@@ -664,31 +662,10 @@ fn refusal_at(site: &str) -> String {
 }
 
 /// Whether `origin`, one of the login's other sites, turned it down ([`refused_by_id`]).
+/// A version before 0.60.97 keeps this mark when a new password is saved there, so after going forward the site is
+/// still skipped until the password is saved again here. Accepted: no record says which password a mark was made for.
 pub(super) fn refused_at(row: &VaultRow, origin: &str) -> bool {
     other_site(row, origin).is_some_and(|site| tags_of(row).contains(&refusal_at(&site)))
-}
-
-/// [`refused_at`], unless this computer saw that refusal and the entry was given a value since. A version before 0.60.97
-/// keeps the mark when the person saves a new password there; its history line still says one was saved. A mark with no
-/// refusal line here (Vault sync brings tags, not these lines) stays. So does one on a password an older version
-/// replaced by a file import, which writes no line for the entry: saving the password here clears it.
-pub(super) fn still_refused_at(store: &Store, row: &VaultRow, origin: &str) -> Result<bool, String> {
-    if !refused_at(row, origin) {
-        return Ok(false);
-    }
-    let mut actions = vec![REFUSED_BY_SITE];
-    actions.extend(VALUE_SETTING);
-    let lines = store.vault_activity_for_entry(&row.id, &actions, row.created_at, 1000).map_err(|e| e.to_string())?;
-    // Newest first: the mark is lifted only by a value written after this site's refusal line.
-    let mut value_since = false;
-    for l in &lines {
-        if l.action != REFUSED_BY_SITE {
-            value_since |= l.outcome == "done";
-        } else if same_site(&l.target, origin) {
-            return Ok(!value_since);
-        }
-    }
-    Ok(true)
 }
 
 /// Whether `tag` says a site turned the login's password down: its own ([`REFUSED`]) or one of its other sites.
@@ -712,7 +689,7 @@ fn mark_row(store: &Store, row: &VaultRow, mark: String, origin: &str) -> Result
     }
     let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
     if store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())? {
-        record(store, &row.id, &row.label, PERSON, REFUSED_BY_SITE, origin, "done");
+        record(store, &row.id, &row.label, PERSON, "refused by the site", origin, "done");
     }
     Ok(())
 }

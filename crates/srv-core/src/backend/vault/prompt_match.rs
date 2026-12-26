@@ -205,7 +205,7 @@ fn on_other_site(store: &Store, s: &Space, owner: Option<&ProfileOwner>) -> Resu
     }
     let listed = |f: &BTreeMap<String, String>| f.contains_key(signins::SITE) && !f.contains_key(signins::PROXY) && signins::also_of(f).iter().any(|o| signins::same_site(o, &s.origin));
     let (all, unshared) = reach(store, s, owner, &listed)?;
-    let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row) && !signins::still_refused_at(store, &r.row, &s.origin).unwrap_or(true)).collect();
+    let live: Vec<&Reach> = all.iter().filter(|r| signins::offered(&r.row) && !signins::refused_at(&r.row, &s.origin)).collect();
     if live.is_empty() {
         return Ok(Err(if !all.is_empty() {
             Why::Refused

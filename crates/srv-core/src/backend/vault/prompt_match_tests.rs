@@ -545,38 +545,3 @@ fn a_password_replaced_from_elsewhere_clears_the_mark_of_a_listed_site() {
     signins::offer_again(&s, &id, &was.sealed);
     assert!(answer(&s, &there(REALM), None).is_ok());
 }
-
-#[test]
-fn a_password_saved_by_a_version_that_keeps_the_mark_is_tried_again() {
-    let s = store();
-    let id = listed(&s, &[]);
-    signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
-    assert_eq!(why(&s, &there(REALM), None), Why::Refused);
-    // As 0.60.96 saves one: the value is replaced and the history says so, the mark stays.
-    let was = s.vault_get(&id).unwrap().unwrap();
-    let parts = Parts([("password".to_string(), "pw-newer-value".to_string())].into());
-    let key = seal::key(false).unwrap();
-    let changed = VaultRow { sealed: seal::seal(&key, &id, &parts).unwrap(), ..was.clone() };
-    assert!(s.vault_update_kept(&changed, &was.sealed, &was.fields, None).unwrap());
-    crate::backend::vault::record(&s, &id, &was.label, "you", "replaced", "password", "done");
-    assert!(answer(&s, &there(REALM), None).is_ok());
-    // Turned down again with that password: the newest line is the refusal.
-    signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
-    assert_eq!(why(&s, &there(REALM), None), Why::Refused);
-}
-
-#[test]
-fn a_refusal_mark_that_came_without_its_history_line_is_kept() {
-    // As Vault sync brings one: the tags travel with the entry, the other computer's history lines don't land here.
-    let other = store();
-    let from = listed(&other, &[]);
-    signins::refused_by_id(&other, &from, OTHER_SITE).unwrap();
-    let tags = other.vault_get(&from).unwrap().unwrap().tags;
-    let s = store();
-    let id = listed(&s, &[]);
-    let was = s.vault_get(&id).unwrap().unwrap();
-    let marked = VaultRow { tags, ..was.clone() };
-    assert!(s.vault_update_kept(&marked, &was.sealed, &was.fields, None).unwrap());
-    crate::backend::vault::record(&s, &id, &was.label, "you", "replaced", "password", "done");
-    assert_eq!(why(&s, &there(REALM), None), Why::Refused);
-}
