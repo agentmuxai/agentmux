@@ -164,6 +164,7 @@ function desktopOnlyApi() {
                 "authSave",
                 "setOverlayClip",
                 "respondMediaPermission",
+                "mediaCaptures",
                 "revokeMedia"
             )
         ),

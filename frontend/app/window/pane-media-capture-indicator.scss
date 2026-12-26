@@ -1,0 +1,52 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// A row of the window above its status bar, as tall as its words need: a browser pane's page (a native surface) and the
+// status bar end where it begins, so neither covers it.
+.pane-media-capture {
+    position: relative;
+    flex-shrink: 0;
+    max-height: 40%;
+    overflow-y: auto;
+    zoom: var(--zoomfactor);
+    font-size: var(--text-sm);
+    background: var(--error-color);
+    color: var(--on-error-color);
+}
+
+.pane-media-capture__line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+}
+
+.pane-media-capture__dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+// A long site name goes onto more lines: cut, it could pass for another site.
+.pane-media-capture__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.pane-media-capture__problem {
+    margin-inline-start: var(--space-1);
+    font-weight: 600;
+}
+
+.pane-media-capture__stop {
+    --ui-fg: var(--on-error-color);
+    --ui-fg-hover: var(--on-error-color);
+    --ui-bg: transparent;
+    --ui-line: var(--on-error-color);
+    --ui-line-hover: var(--on-error-color);
+    --ui-tone: var(--on-error-color);
+    flex: none;
+}

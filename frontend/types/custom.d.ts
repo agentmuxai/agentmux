@@ -431,8 +431,24 @@ declare global {
         setBadge?(blockId: string, badge: { text: string; color: string; background: string; border: string } | null): Promise<void>;
         /** Answer a camera/microphone request (`pane-media-permission-request`). */
         respondMediaPermission(requestId: number, allow: boolean): Promise<void>;
-        /** Stop a pane's camera/microphone capture. */
-        revokeMedia(blockId: string): Promise<void>;
+        /** What this window's panes capture now (`pane-media-capture-changed` says what changes). */
+        mediaCaptures(): Promise<PaneMediaCapture[]>;
+        /** Stop a pane's camera/microphone capture: `live` when it had a page to reload, `capturing` while it isn't over. */
+        revokeMedia(blockId: string): Promise<{ live: boolean; capturing: boolean }>;
+    };
+
+    /** What a browser pane captures. All false once it captures nothing. */
+    type PaneMediaCapture = {
+        blockId: string;
+        hasVideo: boolean;
+        hasAudio: boolean;
+        /** Which of the two the video, and the sound, is or may be. */
+        camera: boolean;
+        screen: boolean;
+        microphone: boolean;
+        systemAudio: boolean;
+        /** The site that was allowed, empty when it isn't known. */
+        origin: string;
     };
 
     /**

@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModalLayer } from "@/app/element/ModalLayer";
 import { __resetPaneRequests } from "@/app/store/pane-requests";
 import { PaneRequestModals } from "@/app/view/agent/pane-requests/PaneRequestDock";
+import { revealBlock } from "@/app/util/reveal-block";
 import { PaneMediaCaptureIndicator } from "./pane-media-capture-indicator";
 import { PaneMediaPermissionPrompt } from "./pane-media-permission-prompt";
 
@@ -30,14 +31,17 @@ vi.mock("@/app/store/global", () => ({
 
 const listeners = new Map<string, (payload: unknown) => void>();
 const respondMediaPermission = vi.fn(async () => {});
-const revokeMedia = vi.fn(async () => {});
+const revokeMedia = vi.fn(async (_blockId: string) => ({ live: true, capturing: true }));
+/** What the host says this window's panes capture. */
+let captures: PaneMediaCapture[] = [];
+const mediaCaptures = vi.fn(async () => captures);
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({
         listen: async (name: string, cb: (payload: unknown) => void) => {
             listeners.set(name, cb);
             return () => listeners.delete(name);
         },
-        browserPanes: { respondMediaPermission, revokeMedia },
+        browserPanes: { respondMediaPermission, mediaCaptures, revokeMedia },
     }),
 }));
 
@@ -74,6 +78,7 @@ afterEach(() => {
     __resetPaneRequests();
     panes.clear();
     listeners.clear();
+    captures = [];
     vi.clearAllMocks();
     vi.useRealTimers();
 });
@@ -144,27 +149,139 @@ describe("media permission prompt", () => {
     });
 });
 
-describe("Stop camera and microphone access", () => {
-    const capture = (blockId: string) => listeners.get("pane-media-capture-changed")!({ blockId, hasVideo: true, hasAudio: false });
+const camera = (blockId: string, over: Partial<PaneMediaCapture> = {}): PaneMediaCapture => ({
+    blockId,
+    hasVideo: true,
+    hasAudio: false,
+    camera: true,
+    screen: false,
+    microphone: false,
+    systemAudio: false,
+    origin: "https://meet.example.com",
+    ...over,
+});
+const OFF = { hasVideo: false, camera: false, origin: "" };
+/** The host's word on a pane, which it also gives to a window that asks. */
+const say = (c: PaneMediaCapture) => {
+    captures = captures.filter((x) => x.blockId !== c.blockId);
+    if (c.hasVideo || c.hasAudio) captures.push(c);
+    listeners.get("pane-media-capture-changed")!(c);
+};
+const QUESTION = "Stop camera and microphone access?";
+const line = () => screen.queryByRole("status")?.textContent ?? "";
 
-    it("asks inside the pane that is capturing, and a second click doesn't stack another", () => {
-        capture("b");
+describe("the capture line", () => {
+    it("names the site and what it uses", () => {
+        say(camera("a", { hasAudio: true, microphone: true }));
+        expect(line()).toContain("meet.example.com is using your camera and microphone");
+    });
+
+    it("does not call a shared screen a camera, nor its sound a microphone", () => {
+        say(camera("a", { hasAudio: true, camera: false, screen: true, systemAudio: true }));
+        expect(line()).toContain("meet.example.com is using your screen and computer's sound");
+    });
+
+    it("goes when the host says it is over", () => {
+        say(camera("a"));
+        say(camera("a", OFF));
+        expect(line()).toBe("");
+    });
+
+    it("is there in a window that loads while a pane captures", async () => {
+        cleanup();
+        listeners.clear();
+        captures = [camera("a")];
+        render(() => <TwoPanes />);
+        await vi.waitFor(() => expect(line()).toContain("is using your camera"));
+    });
+
+    it("goes when its pane is gone, once the host has nothing of it, though no word came", async () => {
+        say(camera("a"));
+        captures = [];
+        pane("a")[1](undefined);
+        await vi.waitFor(() => expect(line()).toBe(""));
+    });
+
+    it("stays when its pane is gone and the host still sees the capture", async () => {
+        say(camera("a"));
+        pane("a")[1](undefined);
+        await vi.waitFor(() => expect(mediaCaptures).toHaveBeenCalledTimes(2));
+        expect(line()).toContain("is using your camera");
+    });
+});
+
+describe("Stop camera and microphone access", () => {
+    it("asks inside the pane that is capturing, and a second click doesn't stack another", async () => {
+        say(camera("b"));
         fireEvent.click(screen.getByText("Stop"));
         fireEvent.click(screen.getByText("Stop"));
-        expect(screen.getByTestId("pane-b").textContent).toContain("Stop camera and microphone access?");
+        await vi.waitFor(() => expect(screen.getByTestId("pane-b").textContent).toContain(QUESTION));
         expect(screen.getByTestId("pane-a").querySelector(".modal-root")).toBeNull();
         expect(document.querySelectorAll(".modal-panel")).toHaveLength(1);
         expect(revokeMedia).not.toHaveBeenCalled();
     });
 
-    it("Stop and reload revokes that pane's grant; Cancel does nothing and can be asked again", () => {
-        capture("b");
+    it("Stop and reload revokes that pane's grant; Cancel does nothing and can be asked again", async () => {
+        say(camera("b"));
         fireEvent.click(screen.getByText("Stop"));
-        fireEvent.click(screen.getByText("Cancel"));
+        fireEvent.click(await screen.findByText("Cancel"));
         expect(revokeMedia).not.toHaveBeenCalled();
         fireEvent.click(screen.getByText("Stop"));
-        fireEvent.click(screen.getByText("Stop and reload"));
+        fireEvent.click(await screen.findByText("Stop and reload"));
         expect(revokeMedia).toHaveBeenCalledExactlyOnceWith("b");
-        expect(screen.queryByText("Stop camera and microphone access?")).toBeNull();
+        expect(screen.queryByText(QUESTION)).toBeNull();
+        expect(line()).toContain("Stopping");
+        say(camera("b", OFF));
+        expect(line()).toBe("");
+    });
+
+    it("with the pane gone it asks nothing and stops at once; the line goes on the host's word", async () => {
+        say(camera("b"));
+        pane("b")[1](undefined);
+        revokeMedia.mockImplementationOnce(async () => {
+            captures = [];
+            return { live: false, capturing: false };
+        });
+        fireEvent.click(screen.getByText("Stop"));
+        await vi.waitFor(() => expect(line()).toBe(""));
+        expect(revokeMedia).toHaveBeenCalledExactlyOnceWith("b");
+        expect(screen.queryByText(QUESTION)).toBeNull();
+    });
+
+    it("with the pane gone and something of it left, the line stays and says so", async () => {
+        say(camera("b"));
+        pane("b")[1](undefined);
+        revokeMedia.mockResolvedValueOnce({ live: false, capturing: true });
+        fireEvent.click(screen.getByText("Stop"));
+        await vi.waitFor(() => expect(line()).toContain("Quit AgentMux to end it"));
+        expect(line()).toContain("is using your camera");
+    });
+
+    it("a pane that can't be shown is stopped without the question", async () => {
+        vi.mocked(revealBlock).mockResolvedValueOnce({ ok: false, reason: "not-found" } as never);
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        await vi.waitFor(() => expect(revokeMedia).toHaveBeenCalledExactlyOnceWith("b"));
+        expect(screen.queryByText(QUESTION)).toBeNull();
+    });
+
+    it("a stop that fails says so, keeps the line, and can be tried again", async () => {
+        revokeMedia.mockRejectedValueOnce(new Error("no host"));
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        fireEvent.click(await screen.findByText("Stop and reload"));
+        await vi.waitFor(() => expect(line()).toContain("AgentMux couldn't stop it"));
+        expect(line()).toContain("is using your camera");
+        expect(screen.getByText("Stop")).toBeTruthy();
+    });
+
+    it("a page that goes on capturing after its reload is not called stopped", async () => {
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        const yes = await screen.findByText("Stop and reload");
+        vi.useFakeTimers();
+        fireEvent.click(yes);
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(line()).toContain("Close the pane to end it");
     });
 });
