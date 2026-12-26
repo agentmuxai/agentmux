@@ -187,6 +187,16 @@ describe("MoveInView dry run", () => {
         expect(container.querySelector(".move-in-table-wrap")).not.toBeNull();
     });
 
+    it("says 0, not \"not found\", for a store that is there with no session to show", async () => {
+        const empty = { ...INVENTORY.tools[0], tool: "codex", label: "Codex", sessions: 0, parsed: 0, projects: [] };
+        status = { ok: true, inventory: { ...INVENTORY, tools: [...INVENTORY.tools, empty] } };
+        const { container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        const row = [...container.querySelectorAll(".move-in-table tbody tr")].find((r) => r.textContent?.startsWith("Codex"));
+        expect([...(row?.querySelectorAll("td") ?? [])].map((c) => c.textContent)).toEqual(["0", "—", "—"]);
+    });
+
     it("shows a run from before when the pane opens after one", async () => {
         status = { ok: true, inventory: INVENTORY };
         const { getByText } = render(() => <MoveInView ctx={ctx()} />);
