@@ -999,6 +999,19 @@ impl Router {
         }));
     }
 
+    /// The month's free cloud messages are used up (`server::reactive::cloud_month`): one per month. The body names an agent
+    /// and a count, never a message.
+    pub fn cloud_messages_spent(&self, period: &str, body: String) {
+        self.step(Input::Emit(Request {
+            kind: NotifyKind::CloudMessagesSpent,
+            block_id: format!("cloud-messages:{period}"),
+            agent_name: String::new(),
+            body: Some(body),
+            summary: None,
+            shutdown: None,
+        }));
+    }
+
     /// This channel's MuxBus sign-in stopped working
     /// (`muxbus::delivery_status`). Fixed text; about no agent. Taken down
     /// with `resolve("", Family::Cloud)`.
