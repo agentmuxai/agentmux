@@ -1137,3 +1137,50 @@ fn an_answer_to_something_else_leaves_the_running_turns_numbers_alone() {
     assert_eq!(inner.vertex_last_usage, Some(running));
     assert_eq!(take_resolved_booking(&mut inner, 3), (Some(303), Some(running)));
 }
+
+/// A controller of an agent billed on Vertex with no service account of its own (this computer's Google Cloud sign-in,
+/// or a hand-set project), on a project its owner has not confirmed.
+fn unconfirmed_cloud_agent() -> (AcpController, mpsc::Receiver<String>) {
+    let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+    let (tx, rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+        inner.vertex_project = Some("proj-unconfirmed".into());
+    }
+    (c, rx)
+}
+
+#[tokio::test]
+async fn a_cloud_agent_without_a_service_account_waits_for_the_projects_confirmation() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    let why = c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap_err();
+    assert!(why.contains("owner confirmation") && why.contains("proj-unconfirmed"), "{why}");
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty() && !c.health_monitor.is_active_turn());
+
+    // Before the session opens the sender is told now, not after a "delivered".
+    c.inner.lock().unwrap().session_id = None;
+    let why = c.submit_input(BlockInputUnion::data(b"hello".to_vec())).unwrap_err();
+    assert!(why.contains("owner confirmation"), "{why}");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "not queued");
+}
+
+#[tokio::test]
+async fn a_cloud_agents_queued_message_waits_for_the_confirmation_too() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    c.inner.lock().unwrap().pending_prompt = Some("queued".into());
+    c.outstanding_prompt_ids.lock().unwrap().insert(99);
+    reader_of(&c).handle_line(json!({ "jsonrpc": "2.0", "id": 99, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"), "kept, not lost");
+}
+
+#[tokio::test]
+async fn a_cloud_agents_own_compact_waits_for_the_confirmation_too() {
+    let (c, mut rx) = unconfirmed_cloud_agent();
+    assert!(!reader_of(&c).send_auto_compact(), "/compact is a billed turn");
+    assert!(rx.try_recv().is_err(), "nothing billed went out");
+    assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
+}

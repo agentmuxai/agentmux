@@ -279,6 +279,9 @@ struct AcpInner {
     /// The token endpoint of an Antigravity agent on a Vertex service account (`agy_vertex`): it serves while the
     /// agent's process lives, and ends when the agent stops or starts again.
     agy_vertex: Option<crate::backend::agy_vertex::Running>,
+    /// The Google Cloud project this launch bills on Vertex, by any route (`vertex_route`): its turns are booked under
+    /// that project's cap.
+    vertex_project: Option<String>,
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
@@ -514,6 +517,7 @@ impl AcpController {
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
                 agy_vertex: None,
+                vertex_project: None,
                 in_container: false,
                 turn_gate: None,
                 harness: Default::default(),
@@ -1149,6 +1153,7 @@ impl Controller for AcpController {
             inner.loading_session = None;
             inner.session_failed = false;
             inner.announced_commands = None;
+            inner.vertex_project = None;
         }
         crate::backend::context_reading::forget_acp_commands(&self.block_id);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
@@ -1180,6 +1185,12 @@ impl Controller for AcpController {
         crate::backend::agy_signin::claim_signed_in_account(&provider, &mut env_vars);
         // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
         crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
+        // Every Vertex route is under the monthly cap, keyed by the project it bills. The project is published for
+        // Settings, where its owner confirms it (the service account route publishes its own).
+        let vertex_project = vertex_route::billed_project(&provider, &env_vars, vertex.as_ref().map(|v| v.billing_project()))?;
+        if let (None, Some(project)) = (&vertex, &vertex_project) {
+            crate::backend::agy_vertex::publish_account_details(project, "");
+        }
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
@@ -1195,6 +1206,7 @@ impl Controller for AcpController {
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
             inner.agy_vertex = vertex;
+            inner.vertex_project = vertex_project;
         }
 
         let started = self.spawn_process(cmd, args, cwd, env_vars);
@@ -1288,6 +1300,9 @@ pub mod spawn_steps;
 
 #[path = "acp_container.rs"]
 mod container_start;
+
+#[path = "acp_vertex.rs"]
+mod vertex_route;
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]

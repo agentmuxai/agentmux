@@ -97,7 +97,7 @@ pub fn at_launch(
     Ok(Some(running))
 }
 
-fn publish_account_details(project: &str, service_account: &str) {
+pub fn publish_account_details(project: &str, service_account: &str) {
     let Some(config) = CONFIG.get() else { return };
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
@@ -240,8 +240,13 @@ fn write_private(file: &std::path::Path, text: &str) -> std::io::Result<()> {
 /// own. A blank value names nothing and falls through. Read before `point_env` fills its defaults, so
 /// a defaulted quota project (the account's) never shadows a cloud project the person set.
 fn effective_project(env: &HashMap<String, String>, account_project: &str) -> String {
+    named_project(env).unwrap_or_else(|| account_project.to_string())
+}
+
+/// The billing project `env` names itself: the quota project, else the cloud project; a blank value names nothing.
+pub fn named_project(env: &HashMap<String, String>) -> Option<String> {
     let named = |name: &str| env.get(name).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
-    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT")).unwrap_or_else(|| account_project.to_string())
+    named("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| named("GOOGLE_CLOUD_PROJECT"))
 }
 
 fn point_env(env: &mut HashMap<String, String>, project: &str, quota_project: &str, credentials: &std::path::Path) {
