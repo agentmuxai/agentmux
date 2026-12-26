@@ -402,20 +402,21 @@ jobs:
     # 2026-12-24 re-measure (31 recent runs of the step): a healthy full PR run now takes up to 39 minutes (18 to 28
     # compiling, 9 to 13 running 27,333 tests), so 40 had no room left. Two runs hit it: one compiled for 27 minutes and
     # was ended with 1 of 27,229 tests to go; one runner starved while compiling, and its retry compiled for 14m44s of
-    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt now
-    # gets 52, a third over the slowest healthy run, and the retry 45, a whole run again. A starved runner does not wait
-    # for those: the script ends an attempt once its sampler has been silent for 5 minutes.
+    # its 15, leaving no time for the tests (a killed compile keeps nothing of the crate it was on). The first attempt was
+    # given 52, a third over the slowest healthy run, and the retry 45, a whole run again. Those were the limits of one
+    # step for both: since 12-25 the compile and the tests are two steps below, each with its own. A starved runner does
+    # not wait for them: the script ends an attempt once its sampler has been silent for 5 minutes.
     #
     # In the merge queue the Ubuntu leg gets 38: the 35 explained here, and 3 of the 4 minutes the tests' own step may
     # take since the compile and the tests became two steps (2026-12-25). The 35 (2026-12-24: the last 80 successful queue runs took 17.8 minutes at the
     # median, 21.8 at p95 and 24.5 at most). It had 45, with 41 for the nextest step: that day a runner stopped answering,
-    # ignored both limits, and held every entry behind it for 55 minutes. The nextest step below keeps its own limit, so a
-    # stalled test ends at 31 and the rest is for the setup of a slow runner (median 1 minute, 3 at most on 147 queue runs
+    # ignored both limits, and held every entry behind it for 55 minutes. The build step below keeps its own limit, so a
+    # stalled compile ends at 31 and the rest is for the setup of a slow runner (median 1 minute, 3 at most on 147 queue runs
     # of 2026-12-21 and 22). A queue entry ended by its limit is taken out of the queue, which costs a re-queue of 10 to 35
     # minutes (2026-12-16, a limit of 32), so measure again before lowering these.
     # It took 7 to 10 minutes there until the core became its own package and
     # its test harness was built alone, before the server layer's (two builds of about 9 GB at once paged a 16 GB runner,
-    # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 25 + 13 (below), and a stalled
+    # 2026-11-15), which adds about 4 minutes; the build step's two attempts are limited to 25 + 13 (below), and a stalled
     # leg holds every entry behind it until the limit ends it (and only the limit does: a cancel needs the runner to answer,
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
@@ -601,10 +602,10 @@ jobs:
       # `cargo test -- --test-threads=1` whose srv binary alone ran 174 s
       # (docs/specs/PLAN_CI_TEST_SPEED_AND_DRY_FOLLOWUPS_2026_10_09.md step 4).
       #
-      # In a merge queue the same step runs the `queue` profile
+      # In a merge queue the same steps run the `queue` profile
       # (.config/nextest.toml): only the tests that read the source tree or the
       # files generated from it, which a merge race breaks (#6193 + #6196).
-      # Its build is srv's unit tests, nearly all of the step's time.
+      # Its build is srv's unit tests, nearly all of the two steps' time.
       # A normal (non-test) resolve of the workspace has the test-only feature off.
       - name: A shipped build never has the test-only feature
         if: matrix.os == 'ubuntu-latest'
