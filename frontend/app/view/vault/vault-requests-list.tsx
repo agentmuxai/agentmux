@@ -78,7 +78,7 @@ function VaultRequestItem(props: {
             props.onError(errorText(e));
         }
     };
-    const kind = () => vaultKind(r.kind)?.label.toLowerCase() ?? r.kind;
+    const kind = () => vaultKind(r.kind)?.label ?? r.kind;
     const asked = (short: boolean) => ({ agent: short ? clip(r.agent, CLIP.name) : r.agent, kind: kind(), label: short ? clip(r.label, CLIP.label) : r.label });
     const cut = () => clip(r.agent, CLIP.name) !== r.agent || clip(r.label, CLIP.label) !== r.label;
     return (

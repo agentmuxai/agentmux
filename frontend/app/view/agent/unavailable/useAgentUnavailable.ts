@@ -18,6 +18,7 @@ import { getBlockMetaKeyAtom, openLink } from "@/app/store/global";
 import { mergeBlockEnv, setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { connectivity, loadConnectivity } from "@/app/store/connectivity";
+import { turnFailure } from "../failure/refused-message";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -175,7 +176,7 @@ function readFacts(args: {
     const { opts, dismissed, revoked } = args;
     const meta = opts.block()?.meta;
     const runtime = sharedAgentRuntime().rowOfBlock(opts.blockId);
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     const data = failure?.data;
     const account = opts.account.currentAccount();
     const spend = opts.spendStopped();
@@ -428,7 +429,7 @@ function upgradePlan(opts: UseAgentUnavailableOptions): void {
 
 /** Whether a turn ran before the failure the panel is showing: what a login may retry afterwards. */
 function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     return failure != null && failure.turnAttempted !== false && opts.verdict() === "active";
 }
 
@@ -446,7 +447,7 @@ function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescr
  * Only a turn it does not track falls back to the plain re-send.
  */
 function retryNow(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
-    const failure = opts.paneModel.state.failure;
+    const failure = turnFailure(opts.paneModel.state.failure);
     if (d.kind === "api_offline" && (failure == null || failure.turnAttempted === false)) {
         void opts.offline.sendNow();
         return;

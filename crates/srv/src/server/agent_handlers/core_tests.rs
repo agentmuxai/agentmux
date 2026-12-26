@@ -238,6 +238,39 @@ async fn deleteagent_removes_the_definition() {
     assert!(!listed(&state).iter().any(|a| a.id == "doomed"));
 }
 
+/// Both ways an agent is deleted end what it asked the person to put in the Vault.
+#[tokio::test]
+async fn a_deleted_agents_vault_requests_go_with_it() {
+    use crate::backend::vault::requests::{requests, VaultRequest};
+    let state = test_state();
+    for as_instance in [false, true] {
+        let uid = format!("asked-{}", uuid::Uuid::new_v4().simple());
+        add(&state, &uid, 0, 0);
+        let req = VaultRequest {
+            id: format!("request-{uid}"),
+            agent: uid.clone(),
+            kind: "api-key".into(),
+            label: "Example key".into(),
+            why: "tests".into(),
+            requested_ms: agentmux_common::time::now_ms_u64(),
+            block_id: String::new(),
+            pane: String::new(),
+            vault: String::new(),
+            fields: None,
+        };
+        let id = req.id.clone();
+        drop(requests().ask_kept(req, &uid).unwrap());
+        assert!(requests().get(&id).is_some());
+        if as_instance {
+            let cmd = serde_json::from_value(serde_json::json!({ "id": uid })).unwrap();
+            assert!(crate::server::agent_handlers::delete_agent_instance(&state, cmd).await.unwrap().deleted);
+        } else {
+            delete_agent_definition(&state, &uid, "test").await.unwrap();
+        }
+        assert!(requests().get(&id).is_none(), "the person is still asked for a deleted agent (as_instance: {as_instance})");
+    }
+}
+
 #[tokio::test]
 async fn deleteagent_closes_its_visible_and_parked_blocks_and_unregisters_it() {
     use crate::sagas::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};

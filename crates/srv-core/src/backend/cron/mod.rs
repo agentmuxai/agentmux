@@ -446,6 +446,15 @@ impl CronScheduler {
         self.handles.lock().unwrap().insert(job_id, handle.abort_handle());
     }
 
+    /// [`Self::fire`] for the timer of a job, in a task of its own: pausing or editing the job aborts its timer
+    /// ([`Self::cancel_job`]), and a delivery cut off with it left its run admitted for good, which every later slot
+    /// overlapped (#51433). The timer waits for it; without the timer it still ends.
+    async fn fire_whole(self: &Arc<Self>, job: &CronJob, slot: Slot) -> Fired {
+        let (sched, job) = (self.clone(), job.clone());
+        let fire = tokio::spawn(async move { sched.fire(&job, slot).await });
+        fire.await.unwrap_or(Fired { run_id: None, outcome: None, waiting: None })
+    }
+
     /// What a job's timer does when its sleep for the slot at `slot_ms` ends, from the job as stored now.
     fn on_wake(&self, job: &mut CronJob, schedule: &mut schedule::JobSchedule, (jitter, last_slot): (&mut i64, &mut Option<i64>), slot_ms: i64) -> Step {
         match read_again(self.jobs_store.as_deref(), job, schedule) {
@@ -506,14 +515,22 @@ impl CronScheduler {
 
     /// Run a job now: a `manual` run through the same path as a scheduled
     /// fire (§3.2), triggered by the operator or an agent uid.
-    pub async fn run_now(&self, job: &CronJob, triggered_by: &str) -> Fired {
-        self.fire(job, Slot::Manual { triggered_by: triggered_by.to_string() }).await
+    pub async fn run_now(self: &Arc<Self>, job: &CronJob, triggered_by: &str) -> Fired {
+        self.fire_whole(job, Slot::Manual { triggered_by: triggered_by.to_string() }).await
     }
 
     /// A source's event for an `event` job: record it (an event the job already heard of starts nothing), let policy
     /// and the caps decide, and start its drone run with the event's input. A job that is paused or isn't an event job
     /// ignores it. An event that policy, a cap or Pause all refuses is a `skipped` row, not an error: nobody asked.
-    pub async fn fire_event(&self, job: &CronJob, event: JobEvent) -> Fired {
+    ///
+    /// In a task of its own, as [`Self::fire_whole`]: a source that is gone before the run started leaves none open.
+    pub async fn fire_event(self: &Arc<Self>, job: &CronJob, event: JobEvent) -> Fired {
+        let (sched, job) = (self.clone(), job.clone());
+        let fire = tokio::spawn(async move { sched.fire_event_here(&job, event).await });
+        fire.await.unwrap_or(Fired { run_id: None, outcome: None, waiting: None })
+    }
+
+    async fn fire_event_here(&self, job: &CronJob, event: JobEvent) -> Fired {
         let none = Fired { run_id: None, outcome: None, waiting: None };
         // The count is read again: a source may hold a copy of the job from before its last run.
         if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT || self.at_max_fires(&job.id) {
@@ -964,9 +981,10 @@ fn should_catchup(job: &CronJob, now_dt: DateTime<Utc>) -> bool {
 }
 
 /// Where missed slots are counted from: the last fire, or, for a job that
-/// never fired, its creation.
+/// never fired, its creation. A job that was paused since counts from when it
+/// was resumed: a slot that passed while it was paused was not missed.
 fn catch_up_base_secs(job: &CronJob) -> i64 {
-    job.last_fired.unwrap_or(job.created_at)
+    job.last_fired.unwrap_or(job.created_at).max(job.enabled_at.unwrap_or(i64::MIN))
 }
 
 /// True when a job's hard age-expiry bound (`max_age_secs`, seconds since

@@ -445,7 +445,7 @@ async fn the_move_restarts_a_parked_agent_too() {
     assert!(parked.parentoref.is_empty(), "parked: no tab");
     // Stopped earlier (the idle sweep, or by hand): the move starts it, so it is wanted running from now.
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     let req = IdentityAccountMoveAgentsReq { from: "old-p".into(), to: "spare-p".into(), block_ids: vec![block.clone()] };
     let r = moves::move_agents(&state, &req).unwrap();

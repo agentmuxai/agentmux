@@ -97,7 +97,7 @@ fn close_duplicate(state: &AppState, d: &Duplicate) {
         "{name} is open in {there}, so this pane is closed. Go there to keep working in it, or move it here: the other pane stops and this one resumes the same conversation."
     );
     crate::server::agent_takeover::surface_classified_failure(state, &d.block_id, &failure);
-    set_stopped_by_agentmux(mstore, &d.block_id, "duplicate pane");
+    set_stopped_by_agentmux(state, &d.block_id, "duplicate pane");
     crate::backend::reactive::get_global_handler().audit_action(&ActionRecord {
         actor: Actor::Srv,
         command: AUDIT_COMMAND.to_string(),

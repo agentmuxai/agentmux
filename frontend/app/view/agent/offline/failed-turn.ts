@@ -42,6 +42,7 @@ import { isTurnNote } from "../../../agent-model/cli-wrappers";
 import type { DocumentNode, UserMessageNode } from "../../../agent-model/types";
 import { type DeliveryOutcome, newNoticeId, type OfflineInputDeps, type OfflineNotice, UNKNOWN_HOLD_MS } from "./offline-input";
 import type { OwnSend } from "./own-send";
+import { turnFailure } from "../failure/refused-message";
 
 /** A message as a retry re-sends it. */
 interface TurnMessage {
@@ -598,7 +599,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     const [unknownTooLong, setUnknownTooLong] = createSignal(false);
     const [putBackDue, setPutBackDue] = createSignal<FailedTurn | null>(null);
     const r: RecoveryState = {
-        deps,
+        // A row for a message that was not sent is no turn's failure: it ends no wait and hides no offer.
+        deps: { ...deps, failure: () => turnFailure(deps.failure()) },
         now: deps.now ?? Date.now,
         clock: deps.clockTime ?? defaultClock,
         turn,

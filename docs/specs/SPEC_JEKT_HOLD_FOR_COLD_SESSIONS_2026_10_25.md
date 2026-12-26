@@ -43,7 +43,7 @@ Swarm broadcasts and the operator's own words never go through this path.
 
 - **Storage:** the durable hold's table (`db_jekt_held`) gains a `hold_reason` column (`idle` for these rows). No schema bump: an older build ignores the column and delivers the row at once.
 - **Replay:** the 30-second pass skips an `idle` row while the target is still cold and delivers it when the target is warm. The pass already delivers oldest first, eight a pass, and the first delivery starts the turn the rest join.
-- **Expiry:** at 24 hours an `idle` row is delivered, not dropped, so one quiet agent still gets everything once. It is dropped a whole TTL later only if its agent never came back.
+- **Expiry:** at 24 hours an `idle` row is delivered, not dropped, so one quiet agent still gets everything once. It is dropped a whole TTL later only if its agent never came back. A deadline the sender asked for drops the row when it passes. The day a sending machine puts on a LAN message whose sender asked for none (its outbox's lifetime) is not one, also when the message arrives as a later attempt.
 - **Replay keeps the original verdicts and send time**, as for the other held rows.
 
 ## 6. Files

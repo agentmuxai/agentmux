@@ -114,6 +114,7 @@ impl Supervisor {
                 continue;
             }
             self.note_present(&block_id, &agent_id, now_ms);
+            self.settle_lost_reminders(&block_id, &agent_id);
             present.insert(block_id.clone());
             let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
             if settings::enabled() && self.idle_look_due(&block_id, &agent_id, now_ms, quiet) {
@@ -136,6 +137,26 @@ impl Supervisor {
     /// Since when the pane's agent has been there, as the sweep saw it; 0 when it has not looked yet.
     fn arrived_ms(&self, block_id: &str) -> u64 {
         self.arrived.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or(0, |(_, since)| *since)
+    }
+
+    /// A reminder from before the agent arrived in the pane, with no turn running, gets no turn any more: AgentMux was
+    /// restarted, or the agent stopped or was moved, while that turn ran or before it began. It counts as cut off. Left
+    /// waiting, it would keep every later look away.
+    fn settle_lost_reminders(&self, block_id: &str, agent_id: &str) {
+        let arrived_ms = self.arrived_ms(block_id);
+        let lost = |i: &Initiative| i.awaits_turn() && i.reminded_at_ms < arrived_ms;
+        let all = initiative::list(&self.mstore, agent_id);
+        if !all.iter().any(lost) || turn_active(block_id) {
+            return;
+        }
+        for one in all.iter().filter(|i| lost(i)) {
+            initiative::update(&self.mstore, &one.id, |stored| {
+                if lost(stored) {
+                    stored.note_stopped();
+                }
+            });
+        }
+        self.show_aims(block_id, agent_id);
     }
 
     /// Whether the agent is due an idle look: something a look could remind it of, and quiet for long enough.
@@ -374,7 +395,7 @@ impl Supervisor {
         let mut words = Vec::new();
         for one in said {
             let Some(was) = one.number.checked_sub(1).and_then(|at| asked.get(at)) else { continue };
-            let Some(mut initiative) = current.iter().find(|i| i.id == was.id && i.aim == was.aim && i.live(now_ms)).cloned() else { continue };
+            let Some(mut initiative) = current.iter().find(|i| i.id == was.id && i.same_words(was) && i.live(now_ms)).cloned() else { continue };
             initiative.note_finding(one.finding, &one.why, now_ms);
             let why = if initiative.finding_why.is_empty() { String::new() } else { format!(" ({})", initiative.finding_why) };
             words.push(format!("{}: {}{why}", initiative.name, one.finding.word()));
@@ -406,7 +427,7 @@ impl Supervisor {
         // Onto each as it is now: it may have been ended, paused or rewritten while the reminder went.
         for (at, was) in found.iter().enumerate() {
             initiative::update(&self.mstore, &was.id, |stored| {
-                if let (true, Some(finding)) = (stored.aim == was.aim, was.finding) {
+                if let (true, Some(finding)) = (stored.same_words(was), was.finding) {
                     stored.note_finding(finding, &was.finding_why, now_ms);
                 }
                 if reminded == Some(at) {
@@ -469,14 +490,13 @@ impl Supervisor {
         let mut clock: LookClock = initiative::clock(&self.mstore, &agent_id);
         (clock.backoff, clock.stopped) = (0, stopped);
         initiative::keep_clock(&self.mstore, &agent_id, &clock);
-        let answers = |i: &Initiative| i.reminded_at_ms > 0 && !i.ran_since_reminder;
-        if all.iter().any(answers) {
+        if all.iter().any(Initiative::awaits_turn) {
             self.after_reminder.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string());
             // A turn the person stopped, or one that a limit, a lost sign-in or an error cut off, shows nothing about what
             // reminders lead to: it is looked at again when the gap between reminders has passed.
             let cut_off = stopped || failed || agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms).is_some();
             let work = (!cut_off).then(|| self.work_since_reminder(&block));
-            for one in all.iter().filter(|i| answers(i)) {
+            for one in all.iter().filter(|i| i.awaits_turn()) {
                 let mut reminders_stopped = false;
                 initiative::update(&self.mstore, &one.id, |stored| match work {
                     Some(work) => reminders_stopped = stored.note_turn(work),

@@ -125,9 +125,20 @@ impl Initiative {
         self.reminded_at_ms == 0 || (self.ran_since_reminder && now_ms.saturating_sub(self.reminded_at_ms) >= REMIND_GAP_MS)
     }
 
+    /// A reminder of it waits for a turn of the agent's.
+    pub fn awaits_turn(&self) -> bool {
+        self.reminded_at_ms > 0 && !self.ran_since_reminder
+    }
+
     /// Reminded and not yet answered with a turn.
     pub fn slipped_unanswered(&self) -> bool {
-        self.finding == Some(Finding::Slipped) && self.reminded_at_ms > 0 && !self.ran_since_reminder
+        self.finding == Some(Finding::Slipped) && self.awaits_turn()
+    }
+
+    /// Whether it says the same as `other`, in all that the judge is given of it (`initiative_judge::material`): what a look
+    /// found holds only while it does.
+    pub fn same_words(&self, other: &Initiative) -> bool {
+        (&self.name, &self.aim, &self.signs) == (&other.name, &other.aim, &other.signs)
     }
 
     pub fn note_finding(&mut self, finding: Finding, why: &str, now_ms: u64) {
@@ -157,7 +168,8 @@ impl Initiative {
         self.unproductive == UNPRODUCTIVE_MAX
     }
 
-    /// The person stopped the turn: it answers a reminder, and says nothing of whether reminders lead to work.
+    /// The turn was cut off, by the person or otherwise: it answers a reminder, and says nothing of whether reminders lead to
+    /// work.
     pub fn note_stopped(&mut self) {
         self.ran_since_reminder = true;
     }

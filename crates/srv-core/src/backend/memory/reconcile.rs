@@ -32,6 +32,8 @@
 //! - MEMORY.md is edited (to index a conflict file) only when disk, the
 //!   head and this directory's projection all agree on it; otherwise a
 //!   later pass adds the line.
+//! - What the agent wrote or deleted in a folder it used before is recorded
+//!   first ([`earlier`]), so it follows the agent to another account's folder.
 //! - A deletion re-reads the file and removes it only if it still holds the
 //!   projected content, and only in a pass that finished everything else.
 //! - The pass has a time budget; exclusivity that can't be proven in time
@@ -337,13 +339,15 @@ fn reconcile_inner(
         report.skipped = Some("another pass running");
         return Ok(());
     };
-    let result = reconcile_dir(fs, m.uid, &dir, m.history_stores, budget, report);
+    let result = reconcile_dir(fs, mstore, m.uid, &dir, m.history_stores, budget, report);
     release_pass_lease(fs, m.uid, &lease);
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_dir(
     fs: &FileStore,
+    mstore: &Store,
     uid: &str,
     dir: &Path,
     history_stores: Option<&[std::path::PathBuf]>,
@@ -381,8 +385,18 @@ fn reconcile_dir(
         record::reset_projections(fs, uid, &dir_id)?;
     }
 
-    if record::heads(fs, uid)?.files.is_empty() {
-        adopt_baseline(fs, uid, &dir_id, &disk, budget, report)?;
+    let first = record::heads(fs, uid)?.files.is_empty();
+    if first {
+        adopt_baseline(fs, uid, &dir_id, &disk, "first sighting, own spawn dir", budget, report)?;
+        if report.deferred {
+            return Ok(());
+        }
+        // Met, though it may hold nothing yet: what the agent writes here from now on is its own.
+        record::mark_met(fs, uid, &dir_id)?;
+    }
+
+    let brought = earlier::record_earlier_folders(fs, mstore, uid, &dir_id, budget.deadline, report)?;
+    if first && brought == 0 {
         return Ok(());
     }
 
@@ -414,7 +428,7 @@ fn reconcile_dir(
         delete_if_unchanged(fs, uid, dir, &dir_id, &d, report)?;
     }
     index_conflict_files(fs, uid, dir, &dir_id)?;
-    Ok(())
+    record::mark_met(fs, uid, &dir_id)
 }
 
 /// The first time the record meets this agent's own exclusive directory:
@@ -424,6 +438,7 @@ fn adopt_baseline(
     uid: &str,
     dir_id: &str,
     disk: &BTreeMap<String, OnDisk>,
+    detail: &str,
     budget: &mut Budget,
     report: &mut Report,
 ) -> Result<(), StoreError> {
@@ -462,7 +477,7 @@ fn adopt_baseline(
                 merged_parent: None,
                 conflicts_with: None,
                 source: "adopted",
-                source_detail: "first sighting, own spawn dir",
+                source_detail: detail,
                 project_to: Some(dir_id),
             },
         )?;
@@ -817,7 +832,7 @@ fn pending_captures(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle:
         // torn body would become the head, and the next spawn elsewhere
         // would project it. The next event or sweep takes it once settled.
         let modified = std::fs::metadata(dir.join(&name)).and_then(|m| m.modified());
-        if modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
+        if !settle.is_zero() && modified.map_or(true, |t| t.elapsed().map_or(true, |age| age < settle)) {
             continue;
         }
         let sha = record::sha256_hex(&body);
@@ -843,7 +858,7 @@ fn pending_captures(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle:
 /// Record what the provider wrote to `dir` while the agent runs — the drift
 /// detector's hook (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3).
 /// Capture only: nothing is written to the folder. Only a folder a spawn
-/// has already reconciled (it holds projections), whose claim `uid` still
+/// has already reconciled ([`record::mark_met`]), whose claim `uid` still
 /// holds alone, and only files unchanged for `settle` ([`CAPTURE_SETTLE`]).
 /// Returns how many versions were recorded.
 pub(crate) fn capture_while_running(fs: &FileStore, uid: &str, dir: &Path, settle: Duration) -> Result<usize, StoreError> {
@@ -859,32 +874,35 @@ pub(crate) fn capture_while_running(fs: &FileStore, uid: &str, dir: &Path, settl
         // A spawn's reconcile is running; it records this itself.
         return Ok(0);
     };
-    let result = (|| {
-        let mut recorded = 0;
-        // Decided again under the lease, against a fresh read.
-        for p in pending_captures(fs, uid, dir, &dir_id, settle)? {
-            let outcome = record::append_version(
-                fs,
-                uid,
-                NewVersion {
-                    file: &p.name,
-                    body: Some(&p.body),
-                    expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
-                    merged_parent: None,
-                    conflicts_with: None,
-                    source: "provider",
-                    source_detail: "while running",
-                    project_to: Some(&dir_id),
-                },
-            )?;
-            if matches!(outcome, AppendOutcome::Appended(_)) {
-                recorded += 1;
-            }
-        }
-        Ok(recorded)
-    })();
+    // Decided again under the lease, against a fresh read.
+    let result = record_pending(fs, uid, dir, &dir_id, settle, "while running");
     release_pass_lease(fs, uid, &lease);
     result
+}
+
+/// Record every [`pending_captures`] of `dir`, under the caller's lease. Returns how many versions were recorded.
+fn record_pending(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle: Duration, detail: &str) -> Result<usize, StoreError> {
+    let mut recorded = 0;
+    for p in pending_captures(fs, uid, dir, dir_id, settle)? {
+        let outcome = record::append_version(
+            fs,
+            uid,
+            NewVersion {
+                file: &p.name,
+                body: Some(&p.body),
+                expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
+                merged_parent: None,
+                conflicts_with: None,
+                source: "provider",
+                source_detail: detail,
+                project_to: Some(dir_id),
+            },
+        )?;
+        if matches!(outcome, AppendOutcome::Appended(_)) {
+            recorded += 1;
+        }
+    }
+    Ok(recorded)
 }
 
 /// An AgentMux write to an agent's memory — MemoryWrite, the Memory editor,
@@ -972,5 +990,6 @@ fn write_atomic(dir: &Path, name: &str, body: &[u8]) -> Result<(), StoreError> {
     })
 }
 
+mod earlier;
 #[cfg(test)]
 mod tests;

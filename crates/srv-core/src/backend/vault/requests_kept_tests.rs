@@ -1,0 +1,218 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The requests that stay until the person answers them: through a restart, and until the agent that asked knows.
+
+use super::*;
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+fn req(id: &str, label: &str) -> VaultRequest {
+    VaultRequest {
+        id: id.into(),
+        agent: "Agent1".into(),
+        kind: "login".into(),
+        label: label.into(),
+        why: "sign in to the staging site".into(),
+        requested_ms: now(),
+        block_id: "pane-1".into(),
+        pane: "pane-1".into(),
+        vault: "vault-work".into(),
+        fields: Some(BTreeMap::from([("site".to_string(), "https://example.com".to_string())])),
+    }
+}
+
+fn store() -> Arc<Store> {
+    let s = Store::open_in_memory().unwrap();
+    s.apply_identity_schema_for_tests().unwrap();
+    Arc::new(s)
+}
+
+/// What a start of AgentMux makes of what `store` holds.
+fn started(store: &Arc<Store>) -> Requests {
+    let r = Requests::default();
+    r.keep_in(store.clone(), "stable".into(), |uid| uid != "uid-gone", |_| {});
+    r
+}
+
+/// The request's id, and the call that waits for its answer.
+fn asked(r: &Requests, req: VaultRequest) -> (String, oneshot::Receiver<Answer>) {
+    match r.ask_kept(req, "uid-1").unwrap() {
+        Asked::Waiting { request_id, stays, answer, .. } => {
+            assert!(stays);
+            (request_id, answer)
+        }
+        other => panic!("expected a wait, got {other:?}"),
+    }
+}
+
+fn ended(r: &Requests) -> Vec<(String, Ended)> {
+    r.untold("uid-1").into_iter().map(|u| (u.req.id, u.ended)).collect()
+}
+
+#[test]
+fn a_request_is_there_after_a_restart_with_what_the_person_saw() {
+    let store = store();
+    drop(asked(&started(&store), req("q1", "Staging admin")));
+    let r = started(&store);
+    let list = r.list();
+    // Its agent has no pane yet, so it names none.
+    assert_eq!(list, [VaultRequest { block_id: String::new(), pane: String::new(), requested_ms: list[0].requested_ms, ..req("q1", "Staging admin") }]);
+    assert!(r.moved("uid-1", "pane-2"));
+    assert_eq!((r.list()[0].pane.as_str(), r.list()[0].block_id.as_str()), ("pane-2", ""));
+    assert!(!r.moved("uid-1", "pane-2"), "nothing changed");
+    assert!(!r.moved("uid-2", "pane-3"), "another agent's pane takes none of it");
+    // The agent asks again after the restart, and joins it.
+    let (id, _call) = asked(&r, req("q2", "staging admin"));
+    assert_eq!((id.as_str(), r.list().len()), ("q1", 1));
+}
+
+#[tokio::test]
+async fn a_call_that_waits_hears_the_answer_and_no_note_is_owed() {
+    let store = store();
+    let r = started(&store);
+    let (id, call) = asked(&r, req("q1", "Staging admin"));
+    assert!(r.answer(&id, Answer::Created("login-staging-admin".into())));
+    assert_eq!(call.await.unwrap(), Answer::Created("login-staging-admin".into()));
+    assert!(ended(&r).is_empty());
+    assert!(!r.any_kept());
+    assert!(started(&store).list().is_empty(), "nor does it come back");
+    assert!(store.vault_requests("stable").unwrap().is_empty());
+}
+
+#[test]
+fn an_answer_no_call_waited_for_is_owed_until_the_agent_was_told_also_after_a_restart() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, req("q1", "Staging admin")));
+    drop(asked(&r, req("q2", "Mail")));
+    assert!(r.answer("q1", Answer::Created("login-staging-admin".into())));
+    assert!(r.answer("q2", Answer::Declined));
+    assert!(!r.answer("q1", Answer::Declined), "answered once");
+    let owed = [("q1".to_string(), Ended::Answered(Answer::Created("login-staging-admin".into()))), ("q2".to_string(), Ended::Answered(Answer::Declined))];
+    assert_eq!(ended(&r), owed);
+    let r = started(&store);
+    assert!(r.list().is_empty(), "the person isn't asked again");
+    assert_eq!((ended(&r), r.owed()), (owed.to_vec(), vec!["uid-1".to_string()]));
+    r.told("q1");
+    r.told("q2");
+    assert!(ended(&r).is_empty());
+    assert!(ended(&started(&store)).is_empty(), "told once");
+}
+
+#[test]
+fn an_agent_that_asks_again_hears_the_answer_there_and_is_not_told_twice() {
+    let store = store();
+    drop(asked(&started(&store), req("q1", "Staging admin")));
+    let r = started(&store);
+    r.answer("q1", Answer::Declined);
+    match r.ask_kept(req("q2", "Staging admin"), "uid-1").unwrap() {
+        Asked::Answered { request_id, answer } => assert_eq!((request_id.as_str(), answer), ("q1", Answer::Declined)),
+        other => panic!("expected the person's answer, got {other:?}"),
+    }
+    assert!(ended(&r).is_empty());
+    assert_eq!(asked(&r, req("q3", "Staging admin")).0, "q3", "it may ask the person once more");
+}
+
+#[test]
+fn nobodys_answer_for_a_week_ends_it_and_the_agent_is_told() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, VaultRequest { requested_ms: now() - 6 * DAY_MS, ..req("q1", "Six days") }));
+    drop(asked(&r, VaultRequest { requested_ms: now() - 7 * DAY_MS, ..req("q2", "Seven days") }));
+    let labels = |r: &Requests| r.list().into_iter().map(|q| q.label).collect::<Vec<_>>();
+    assert_eq!(labels(&r), ["Six days"], "six days are not too long");
+    r.close_old();
+    assert_eq!(ended(&r), [("q2".to_string(), Ended::Expired)]);
+    let r = started(&store);
+    assert_eq!((labels(&r), ended(&r)), (vec!["Six days".to_string()], vec![("q2".to_string(), Ended::Expired)]));
+    // It asks again instead of hearing the note: a new form, and the note is not owed any more.
+    drop(asked(&r, req("q3", "Seven days")));
+    assert_eq!((labels(&r), ended(&r)), (vec!["Six days".to_string(), "Seven days".to_string()], vec![]));
+}
+
+#[test]
+fn one_too_many_is_refused_and_none_is_dropped_for_it() {
+    let r = started(&store());
+    for i in 0..MAX_KEPT_PER_AGENT {
+        drop(asked(&r, req(&format!("q{i}"), &format!("Entry {i}"))));
+    }
+    assert!(r.ask_kept(req("more", "One more"), "uid-1").unwrap_err().contains("already wait"));
+    assert_eq!(asked(&r, req("again", "Entry 0")).0, "q0", "asking again for one that is open is no new one");
+    // Requests in memory have their own room, and take none of these.
+    for i in 0..=MAX_PENDING {
+        drop(r.ask(req(&format!("m{i}"), &format!("Memory {i}")), false));
+    }
+    let list = r.list();
+    assert_eq!(list.iter().filter(|q| q.id.starts_with('q')).count(), MAX_KEPT_PER_AGENT);
+    assert_eq!(list.iter().filter(|q| q.id.starts_with('m')).count(), MAX_PENDING);
+}
+
+#[test]
+fn a_request_of_an_agent_that_is_gone_goes_and_one_of_another_channel_stays_there() {
+    let store = store();
+    let r = started(&store);
+    drop(r.ask_kept(req("gone", "Of a deleted agent"), "uid-gone").unwrap());
+    store.vault_request_add(&row_of(&req("dev", "Another channel's"), "uid-1", "dev")).unwrap();
+    assert!(started(&store).list().is_empty());
+    let left: Vec<String> = ["stable", "dev"].into_iter().flat_map(|c| store.vault_requests(c).unwrap()).map(|r| r.id).collect();
+    assert_eq!(left, ["dev"]);
+}
+
+#[test]
+fn a_deleted_agents_requests_go_at_once_open_and_untold_and_no_other_agents_do() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, req("open", "Staging admin")));
+    drop(asked(&r, req("untold", "Mail")));
+    r.answer("untold", Answer::Declined);
+    drop(r.ask_kept(VaultRequest { agent: "Agent2".into(), ..req("other", "Staging admin") }, "uid-2").unwrap());
+    assert!(r.agent_gone("uid-1"), "its card has to go");
+    let ids = |r: &Requests| r.list().into_iter().map(|q| q.id).collect::<Vec<_>>();
+    assert_eq!((ids(&r), ended(&r)), (vec!["other".to_string()], vec![]));
+    assert_eq!(ids(&started(&store)), ["other"], "nor does it come back");
+    assert!(!r.answer("open", Answer::Declined), "nobody waits for it");
+    assert!(!r.agent_gone("uid-1"), "nothing changed");
+}
+
+#[test]
+fn a_new_agent_of_the_same_name_neither_joins_a_request_nor_hears_its_answer() {
+    let r = started(&store());
+    let of_the_new_one = |id: &str, label: &str| match r.ask_kept(req(id, label), "uid-2").unwrap() {
+        Asked::Waiting { request_id, new, stays, .. } => (request_id, new, stays),
+        other => panic!("it was given another agent's answer: {other:?}"),
+    };
+    let its_own = |id: &str| (id.to_string(), true, true);
+    drop(asked(&r, req("q1", "Open")));
+    assert_eq!(of_the_new_one("n1", "Open"), its_own("n1"));
+    // One whose agent heard the answer, and one whose agent still has to.
+    let (_, call) = asked(&r, req("q2", "Heard"));
+    r.answer("q2", Answer::Created("login-heard".into()));
+    drop(call);
+    assert_eq!(of_the_new_one("n2", "Heard"), its_own("n2"));
+    drop(asked(&r, req("q3", "Untold")));
+    r.answer("q3", Answer::Created("login-untold".into()));
+    assert_eq!(of_the_new_one("n3", "Untold"), its_own("n3"));
+    assert_eq!(ended(&r), [("q3".to_string(), Ended::Answered(Answer::Created("login-untold".into())))], "still its own agent's to hear");
+    assert_eq!(asked(&r, req("again", "Open")).0, "q1", "its own agent joins it");
+}
+
+#[test]
+fn a_deleted_entry_is_not_named_in_a_note() {
+    let store = store();
+    let r = started(&store);
+    drop(asked(&r, req("q1", "Staging admin")));
+    r.answer("q1", Answer::Created("login-staging-admin".into()));
+    r.forget_entry("login-staging-admin");
+    assert!(ended(&r).is_empty());
+    assert!(store.vault_requests("stable").unwrap().is_empty());
+}
+
+#[test]
+fn before_the_store_is_there_a_request_lives_in_memory() {
+    let r = Requests::default();
+    match r.ask_kept(req("q1", "Early"), "uid-1").unwrap() {
+        Asked::Waiting { stays, new, .. } => assert!(new && !stays),
+        other => panic!("expected a wait, got {other:?}"),
+    }
+}

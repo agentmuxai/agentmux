@@ -368,6 +368,23 @@ impl DefinitionStore {
         })
     }
 
+    /// The hand-over marks on the kept records of deleted agents filed under `slug`. A record that can't be read, or that
+    /// carries no mark, gives none.
+    pub fn retired_marks_of_slug(&self, slug: &str) -> Result<Vec<Handover>, DefStoreError> {
+        let mut marks = Vec::new();
+        for entry in std::fs::read_dir(self.root.join("retired"))? {
+            let path = entry?.path();
+            let Some(stem) = record_stem(&path) else { continue };
+            let filed = std::fs::read(&path).ok().and_then(|bytes| super::def_slug_index::slug_fields(stem, &bytes).ok());
+            if filed.is_some_and(|f| f.slug.eq_ignore_ascii_case(slug)) {
+                if let Ok(Some(Some(mark))) = mark_in_file(&path) {
+                    marks.push(mark);
+                }
+            }
+        }
+        Ok(marks)
+    }
+
     /// What a deleted agent's record says of its hand-over mark, read the same fail-closed way as [`Self::handover_of`]:
     /// deleting an agent moves its record to `retired/` with its mark. [`RetiredMark::Absent`]: no retired record.
     /// `Err`: it exists but could not be read.

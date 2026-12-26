@@ -109,6 +109,9 @@ pub struct FleetRemoval {
     /// Who removed it there; see [`FleetEntry::edited_by`].
     #[serde(default)]
     pub edited_by: String,
+    /// It was deleted there, not only taken out of Global Memory. An older build ignores this and removes the entry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 /// What a machine holds for one entry, without its text: `memory.global.list`'s rows.
@@ -118,6 +121,16 @@ pub struct FleetMeta {
     pub updated_at: i64,
     pub hash: String,
     pub removed: bool,
+    /// Of a removed entry: whether it is deleted there too. `None` for a live one, and from a build that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
+}
+
+impl FleetMeta {
+    /// Whether the other machine still has, as an ordinary instruction set, what is deleted here.
+    fn is_left_over_on(&self, theirs: &FleetMeta) -> bool {
+        self.deleted == Some(true) && theirs.deleted == Some(false)
+    }
 }
 
 /// Who a write is attributed to on this machine: the remote agent as
@@ -251,9 +264,11 @@ pub fn list_meta(store: &Store) -> Result<Vec<FleetMeta>, StoreError> {
         .bundle_list_global()?
         .into_iter()
         .filter(carried)
-        .map(|b| FleetMeta { hash: bundle_hash(&b), id: b.id, updated_at: b.updated_at, removed: false })
+        .map(|b| FleetMeta { hash: bundle_hash(&b), id: b.id, updated_at: b.updated_at, removed: false, deleted: None })
         .collect();
+    let deleted = store.bundle_deleted_ids()?;
     out.extend(store.bundle_list_removed_global()?.into_iter().filter(carried).map(|b| FleetMeta {
+        deleted: Some(deleted.contains(&b.id)),
         id: b.id,
         updated_at: b.updated_at,
         hash: REMOVED_HASH.to_string(),
@@ -286,7 +301,10 @@ pub fn entry_for_push(store: &Store, id: &str) -> Result<Option<FleetEntry>, Sto
 /// A short fingerprint of what a machine lists: it changes when an entry is added, edited or
 /// removed, so the sync only talks to a peer when there is something new for it.
 pub fn fingerprint(metas: &[FleetMeta]) -> String {
-    let mut rows: Vec<String> = metas.iter().map(|m| format!("{}:{}:{}:{}", m.id, m.updated_at, m.hash, m.removed)).collect();
+    let mut rows: Vec<String> = metas
+        .iter()
+        .map(|m| format!("{}:{}:{}:{}:{}", m.id, m.updated_at, m.hash, m.removed, m.deleted == Some(true)))
+        .collect();
     rows.sort();
     let mut hasher = Sha256::new();
     for row in rows {
@@ -300,7 +318,7 @@ pub fn fingerprint(metas: &[FleetMeta]) -> String {
 /// The removal of `id` to send, with who removed it here.
 pub fn removal_for_push(store: &Store, id: &str, removed_at: i64) -> Result<FleetRemoval, StoreError> {
     let edited_by = store.bundle_version_latest(id)?.map(|v| v.written_by).unwrap_or_default();
-    Ok(FleetRemoval { id: id.to_string(), removed_at, edited_by })
+    Ok(FleetRemoval { id: id.to_string(), removed_at, edited_by, deleted: store.bundle_is_deleted(id)? })
 }
 
 /// One thing to send a machine that is behind.
@@ -319,6 +337,7 @@ pub fn to_push(local: &[FleetMeta], remote: &[FleetMeta]) -> Vec<Push> {
     let mut out: Vec<(i64, Push)> = Vec::new();
     for mine in local {
         match theirs.get(mine.id.as_str()) {
+            Some(t) if mine.is_left_over_on(t) => {}
             Some(t) if t.hash == mine.hash => continue,
             Some(t) if !wins(mine.updated_at, &mine.hash, t.updated_at, &t.hash) => continue,
             // Nothing to tell a machine that never had an entry that is gone.
@@ -418,7 +437,7 @@ pub fn apply_put(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<
     bundle.context_files = entry.context_files.clone();
     bundle.is_global = true;
     bundle.updated_at = entry.updated_at;
-    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, FLEET_SOURCE, &source_detail(actor, &entry.edited_by, lifts_default))?;
+    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, FLEET_SOURCE, &source_detail(actor, &entry.edited_by, lifts_default).to_string())?;
     if lifts_default {
         store.bundle_scope_follow_fleet(&bundle.id)?;
         if applied == Applied::Updated {
@@ -447,18 +466,24 @@ pub fn apply_remove(store: &Store, removal: &FleetRemoval, actor: Actor<'_>) -> 
         return Ok(Outcome::Skipped(Skipped::MachineScope));
     }
     if !bundle.is_global {
-        return Ok(Outcome::Skipped(if store.bundle_is_removed_global(&removal.id)? {
-            Skipped::AlreadyRemoved
-        } else {
-            Skipped::NotMemory
-        }));
-    }
-    if !wins(removal.removed_at, REMOVED_HASH, bundle.updated_at, &bundle_hash(&bundle)) {
+        if !store.bundle_is_removed_global(&removal.id)? {
+            return Ok(Outcome::Skipped(Skipped::NotMemory));
+        }
+        // Removed here, deleted there: what is left of it here goes too.
+        if !removal.deleted || store.bundle_is_deleted(&removal.id)? {
+            return Ok(Outcome::Skipped(Skipped::AlreadyRemoved));
+        }
+    } else if !wins(removal.removed_at, REMOVED_HASH, bundle.updated_at, &bundle_hash(&bundle)) {
         return Ok(Outcome::Skipped(Skipped::Older));
+    }
+    let detail = source_detail(actor, &removal.edited_by, false);
+    if removal.deleted {
+        store.bundle_delete_from_fleet(&removal.id, actor.label, actor.uid, detail, removal.removed_at)?;
+        return Ok(Outcome::Applied(Applied::Removed));
     }
     bundle.is_global = false;
     bundle.updated_at = removal.removed_at;
-    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, REMOVE_SOURCE, &source_detail(actor, &removal.edited_by, false))?;
+    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, REMOVE_SOURCE, &detail.to_string())?;
     Ok(Outcome::Applied(Applied::Removed))
 }
 
@@ -476,12 +501,12 @@ fn keep_current_text(store: &Store, current: &Bundle) -> Result<(), StoreError> 
 
 /// The version's `source_detail`. `lifted_machine_default` says the write replaced an entry that was
 /// `machine` here only by default, so history shows why this entry changed on its own.
-fn source_detail(actor: Actor<'_>, edited_by: &str, lifted_machine_default: bool) -> String {
+fn source_detail(actor: Actor<'_>, edited_by: &str, lifted_machine_default: bool) -> serde_json::Value {
     let mut detail = serde_json::json!({ "fleet_from": actor.label, "edited_by": edited_by });
     if lifted_machine_default {
         detail["lifted_machine_default"] = serde_json::Value::Bool(true);
     }
-    detail.to_string()
+    detail
 }
 
 fn new_bundle(entry: &FleetEntry) -> Bundle {
