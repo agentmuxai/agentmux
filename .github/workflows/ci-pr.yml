@@ -1396,6 +1396,9 @@ jobs:
       - name: docs/ directory map is accurate
         run: node scripts/check-docs-dir-map.mjs
 
+      - name: Closed docs folders stay empty
+        run: node scripts/check-closed-docs-folders.mjs
+
       # Prevention for the thing the §5.6 reverse check keeps finding after the
       # fact. Triaging 64 of its candidates by hand (#3384, #3385, #3386) found
       # one cause behind most of them: the spec shipped INSIDE its own

@@ -579,6 +579,8 @@ jobs:
         run: bash scripts/check-claude-md-references.sh
       - name: docs/ directory map is accurate
         run: node scripts/check-docs-dir-map.mjs
+      - name: Closed docs folders stay empty
+        run: node scripts/check-closed-docs-folders.mjs
       - name: Menu positioning gate
         run: bash scripts/check-menu-positioning.sh
       - name: Scrollbar cursor gate
