@@ -61,7 +61,8 @@ pub(crate) const SCHEMA: &str = "
         seq        INTEGER NOT NULL,
         PRIMARY KEY (collection, record)
     );
-    -- Records stored void as they arrived: no adapter has been shown them.
+    -- Records to keep if they count and lose: stored void as they arrived (no adapter has been shown them), or held
+    -- by one until they stopped counting.
     CREATE TABLE IF NOT EXISTS db_sync_untaken (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
@@ -326,12 +327,12 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
     let set_aside = super::aside::all(tx, collection)?;
     let mut moved = 0;
     for record in records {
-        let mut counted: Vec<Record> = {
+        let rows: Vec<Record> = {
             let mut stmt = tx.prepare(&format!("SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND record = ?2"))?;
             let rows = stmt.query_map(params![collection, record], record_of)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        counted.retain(|r| {
+        let (mut counted, void): (Vec<Record>, Vec<Record>) = rows.into_iter().partition(|r| {
             let row = (r.header.origin.clone(), r.header.seq);
             !set_aside.contains(&row) && (r.header.origin == me || standing.get(&row).copied().unwrap_or(false))
         });
@@ -348,6 +349,15 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
         }
         put_back_rest(tx)?;
         let was = current(tx, collection, &record)?.map(|r| r.header);
+        // The values the adapter held that count no longer: the one that stood, and those it was made on. One that counts
+        // again and loses is kept beside what stands, as one never taken is. A row set aside for its date is not.
+        let mut held = was.as_ref().map(|h| h.version.clone());
+        while let Some(h) = held.and_then(|v| void.iter().map(|r| &r.header).find(|h| h.version == v)) {
+            if !set_aside.contains(&(h.origin.clone(), h.seq)) {
+                mark_untaken(tx, h)?;
+            }
+            held = h.base.clone().filter(|base| *base < h.version);
+        }
         // Whether a counted version was made on top of `v`.
         let followed = |v: &Version| counted.iter().any(|r| r.header.base.as_ref() == Some(v));
         if was.as_ref().map(|h| (&h.origin, h.seq)) != state.map(|h| (&h.origin, h.seq)) {
@@ -380,7 +390,13 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
     Ok(moved)
 }
 
-/// The rows of `record` that no adapter has been shown, by origin and sequence.
+/// Notes that the row headed `h` is to be kept if it counts and loses.
+fn mark_untaken(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    conn.execute("INSERT OR IGNORE INTO db_sync_untaken (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+    Ok(())
+}
+
+/// The rows of `record` to keep if they count and lose ([`mark_untaken`]), by origin and sequence.
 fn untaken_of(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<BTreeSet<(String, u64)>> {
     let mut stmt = conn.prepare(
         "SELECT u.origin, u.seq FROM db_sync_untaken u
@@ -879,7 +895,7 @@ pub fn apply_remote_floored(
         let tx = conn.unchecked_transaction()?;
         give_up_earlier(&tx, h, clock, now_ms, adapter)?;
         insert_log(&tx, rec)?;
-        tx.execute("INSERT OR IGNORE INTO db_sync_untaken (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+        mark_untaken(&tx, h)?;
         tx.commit()?;
         return Ok(Outcome::Void);
     }
