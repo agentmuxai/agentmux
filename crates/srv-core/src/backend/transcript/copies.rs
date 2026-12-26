@@ -354,30 +354,47 @@ fn could_be_anyones(line: &[u8]) -> bool {
     matches!(value.as_ref().and_then(|v| v["type"].as_str()), Some("user" | "turn.started"))
 }
 
-/// How many of each such line in `lacking` are this agent's: the next distinctive line of the copy (past the last one,
-/// that one) is not another agent's, as `theirs` says. A copy with no distinctive line says nothing about any.
-fn our_shared_words(fs: &FileStore, block: &str, lacking: &HashMap<u128, usize>, theirs: impl Fn(u128) -> bool) -> Result<HashMap<u128, usize>, Fail> {
-    let mut ours: HashMap<u128, usize> = HashMap::new();
-    let (mut waiting, mut last_ours): (Vec<u128>, bool) = (Vec::new(), false);
-    reduced_lines(fs, block, &mut |_, line| {
+/// Where in the copy a line that could be anyone's stands, and whether that one is this agent's.
+struct Shared {
+    at: u64,
+    line: u128,
+    ours: bool,
+}
+
+/// Each place such a line in `lacking` stands. It is this agent's when the next distinctive line of the copy (past the
+/// last one, that one) is not another agent's, as `theirs` says. A copy with no distinctive line says nothing about any.
+fn shared_words(fs: &FileStore, block: &str, lacking: &HashMap<u128, usize>, theirs: impl Fn(u128) -> bool) -> Result<Vec<Shared>, Fail> {
+    let mut found: Vec<Shared> = Vec::new();
+    let (mut waiting, mut last_ours): (Vec<(u64, u128)>, bool) = (Vec::new(), false);
+    reduced_lines(fs, block, &mut |at, line| {
         let hash = key(line);
         if could_be_anyones(line) {
             if lacking.contains_key(&hash) {
-                waiting.push(hash);
+                waiting.push((at, hash));
             }
             return;
         }
         last_ours = !(lacking.contains_key(&hash) && theirs(hash));
-        for hash in waiting.drain(..) {
-            if last_ours {
-                *ours.entry(hash).or_insert(0) += 1;
+        found.extend(waiting.drain(..).map(|(at, line)| Shared { at, line, ours: last_ours }));
+    })?;
+    found.extend(waiting.into_iter().map(|(at, line)| Shared { at, line, ours: last_ours }));
+    Ok(found)
+}
+
+/// The places that are not recovered: of each line all but as many as `lacking` counts, this agent's taken first.
+fn passed_over(mut shared: Vec<Shared>, lacking: &HashMap<u128, usize>) -> HashSet<(u64, u128)> {
+    shared.sort_by_key(|s| (!s.ours, s.at));
+    let mut wanted = lacking.clone();
+    let mut over = HashSet::new();
+    for Shared { at, line, .. } in shared {
+        match wanted.get_mut(&line).filter(|n| **n > 0) {
+            Some(n) => *n -= 1,
+            None => {
+                over.insert((at, line));
             }
         }
-    })?;
-    if last_ours {
-        waiting.into_iter().for_each(|hash| *ours.entry(hash).or_insert(0) += 1);
     }
-    Ok(ours)
+    over
 }
 
 /// What one look at a copy came to.
@@ -400,15 +417,16 @@ struct Recovered {
     owner: Vec<Option<String>>,
 }
 
-/// The kept lines of the copy that `lacking` counts, in the copy's order, one line each.
-fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>) -> Result<Recovered, Fail> {
+/// The kept lines of the copy that `lacking` counts, in the copy's order, one line each; none at a place in `over`.
+fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>, over: &HashSet<(u64, u128)>) -> Result<Recovered, Fail> {
     use crate::backend::history::record::line_session_id;
     let mut out = Recovered::default();
     // Missing lines with no session of their own, waiting for the next line that has one; and the last that did.
     let (mut waiting, mut last): (Vec<usize>, Option<String>) = (Vec::new(), None);
     reduced_lines(fs, block, &mut |off, line| {
         let sid = line_session_id(line);
-        if let Some(n) = lacking.get_mut(&key(line)).filter(|n| **n > 0) {
+        let hash = key(line);
+        if let Some(n) = lacking.get_mut(&hash).filter(|n| **n > 0 && !over.contains(&(off, hash))) {
             *n -= 1;
             if out.bytes.len() <= MAX_MISSING_BYTES {
                 if sid.is_none() {
@@ -673,13 +691,16 @@ impl Run<'_> {
         lacking.retain(|_, n| *n > 0);
         // A pane another agent used before this one holds that agent's lines too. What its history holds is its own, and
         // is not lost by being left out here; a line in nobody's history counts as this agent's.
+        let mut shared = Vec::new();
         if !lacking.is_empty() {
             let Some(held) = others.as_deref() else { return Ok(Checked::AsksOthers(lacking.into_keys().collect())) };
             // A line that was not asked about: something changed since, so the copy waits for a later pass.
             if lacking.keys().any(|line| !held.asked.contains(line)) {
                 return Ok(Checked::Done(Outcome::Changed));
             }
-            let ours = our_shared_words(self.own, block, &lacking, |line| held.of_others(def, line) > 0)?;
+            shared = shared_words(self.own, block, &lacking, |line| held.of_others(def, line) > 0)?;
+            let mut ours = HashMap::new();
+            shared.iter().filter(|s| s.ours).for_each(|s| *ours.entry(s.line).or_insert(0) += 1);
             held.take_others(def, &mut lacking, &ours);
             lacking.retain(|_, n| *n > 0);
         }
@@ -688,7 +709,8 @@ impl Run<'_> {
             return Ok(Checked::Done(Outcome::DryRun));
         }
         if !lacking.is_empty() {
-            let lines = missing_lines(self.own, block, lacking)?;
+            let over = passed_over(shared, &lacking);
+            let lines = missing_lines(self.own, block, lacking, &over)?;
             if lines.bytes.len() > MAX_MISSING_BYTES {
                 return Ok(Checked::Done(Outcome::Failed("more missing lines than a pass holds".to_string())));
             }
