@@ -141,6 +141,25 @@ fn an_entry_deleted_on_one_machine_is_deleted_on_the_others_also_where_it_was_on
     }
 }
 
+/// Taken out of Global Memory on one machine after it was deleted on another that was off: what is left here was kept on purpose.
+#[test]
+fn a_delete_older_than_a_removal_leaves_what_the_removal_kept() {
+    let (a, b) = (store(), store());
+    put(&a, &entry("g1", "a rule", 100));
+    sync_over_the_wire(&a, &b);
+    assert!(a.bundle_delete_by("g1", "armory-ui").unwrap());
+    let deleted_at = a.bundle_get("g1").unwrap().unwrap().updated_at;
+    let kept = Bundle { is_global: false, updated_at: deleted_at + 1_000, ..b.bundle_get("g1").unwrap().unwrap() };
+    b.bundle_upsert_with_version(&kept, "armory-ui", "", "human", "{}").unwrap();
+
+    assert_eq!((sync_over_the_wire(&a, &b), sync_over_the_wire(&b, &a)), (0, 0), "nothing to tell either");
+    let removal = removal_for_push(&a, "g1", deleted_at).unwrap();
+    assert!(removal.deleted);
+    assert_eq!(apply_remove(&b, &removal, REMOTE).unwrap(), Outcome::Skipped(Skipped::Older), "nor from a machine that sends it all the same");
+    assert!(b.bundle_get_undeleted("g1").unwrap().is_some_and(|x| !x.is_global && x.name == "Rules g1"));
+    assert!(a.bundle_is_deleted("g1").unwrap());
+}
+
 /// A build from before the mark lists no `deleted` and ignores the one it is sent.
 #[test]
 fn a_delete_reaches_an_older_build_as_a_removal_and_is_not_sent_again_and_again() {
@@ -314,6 +333,23 @@ fn a_newer_write_replaces_an_entry_that_was_machine_only_by_default_and_it_then_
     assert_eq!(detail["lifted_machine_default"], true);
 
     assert_eq!(put(&store, &entry("hand-copied", "newer still", 10_000)), Outcome::Applied(Applied::Updated), "after that it is an ordinary fleet entry");
+}
+
+/// Deleted by a person while a write from another machine, older than that, is being applied.
+#[test]
+fn a_delete_that_lands_while_an_older_write_is_applied_stands() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let store = std::sync::Arc::new(store_with_default_machine_entry());
+    let (weak, once) = (std::sync::Arc::downgrade(&store), AtomicBool::new(false));
+    // The write first puts the text it replaces in the history: the delete lands right after that.
+    store.set_global_memory_observer(std::sync::Arc::new(move |_| {
+        if !once.swap(true, Ordering::SeqCst) {
+            assert!(weak.upgrade().unwrap().bundle_delete("hand-copied").unwrap());
+        }
+    }));
+    assert_eq!(put(&store, &entry("hand-copied", "pushed wording", 9_000)), Outcome::Skipped(Skipped::Older));
+    assert!(store.bundle_is_deleted("hand-copied").unwrap(), "still deleted");
+    assert!(store.bundle_list_global().unwrap().is_empty());
 }
 
 #[test]
