@@ -39,11 +39,11 @@ pub(super) fn joins_running_turns(block_id: &str) -> bool {
     get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some())
 }
 
-/// Whether the agent in `block_id` has a process: a persistent harness keeps its controller after its process ends
-/// (a stop, a crash), and a message to it then starts it again. BLOCKING.
-pub(super) fn has_a_process(mstore: &Store, block_id: &str) -> bool {
-    use crate::backend::agent_state::{current_state, AgentState};
-    !matches!(current_state(mstore, block_id), Some(AgentState::Stopped | AgentState::Error))
+/// Whether the persistent harness of `block_id` has a process, or one starting: it keeps its controller before the
+/// first one (after AgentMux restarts) and after one ends (a stop, a crash), and a message to it then starts it.
+pub(super) fn has_a_process(block_id: &str) -> bool {
+    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController};
+    get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| !p.needs_spawn()))
 }
 
 /// Whether the message hands the agent a task or unblocks one: it names a task that is for the agent and not taken yet,

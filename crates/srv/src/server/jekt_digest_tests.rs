@@ -167,3 +167,16 @@ async fn a_delivered_digest_row_left_by_a_stop_is_not_delivered_again() {
     assert_eq!(replay_one(&state, row).await, ReplayOutcome::Taken);
     assert!(state.mstore.jekt_held_for_target("uid-twice", 10).unwrap().is_empty(), "the row is gone");
 }
+
+/// A persistent agent that was registered and never started (the state after a restart) has nothing a waiting message
+/// would reach: the message goes at once and starts it.
+#[test]
+fn a_persistent_agent_that_never_started_has_no_process() {
+    use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
+    let block_id = "block-digest-never-started";
+    let controller = PersistentSubprocessController::new("tab".into(), block_id.into(), None, None, None, None);
+    blockcontroller::register_controller(block_id, std::sync::Arc::new(controller));
+    assert!(joins_running_turns(block_id), "a persistent one");
+    assert!(!has_a_process(block_id));
+    blockcontroller::delete_controller(block_id);
+}
