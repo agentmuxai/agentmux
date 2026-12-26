@@ -1224,8 +1224,9 @@ mod global_memory_ui_tests {
     // The person's second machine, told of the delete by the first: the entry is as gone as where it was deleted.
     #[tokio::test]
     async fn an_entry_deleted_on_another_machine_is_gone_here_for_every_reader() {
-        use crate::backend::memory::fleet::{apply_remove, Actor, FleetRemoval};
+        use crate::backend::memory::fleet::{apply_remove, Actor, Applied, FleetRemoval, Outcome};
         let state = test_state();
+        state.id_store.bundle_scope_ensure().unwrap();
         let (engine, mut rx) = WshRpcEngine::new();
         register(&engine, &state);
         crate::server::app_api::bundle::register(&engine, &state);
@@ -1238,7 +1239,8 @@ mod global_memory_ui_tests {
         assert_eq!(picked(), 1);
 
         let removal = FleetRemoval { id: id.clone(), removed_at: agentmux_common::time::now_ms() + 10, edited_by: "armory-ui".into(), deleted: true };
-        apply_remove(&state.id_store, &removal, Actor { label: "ada@first", uid: "" }).unwrap();
+        let outcome = apply_remove(&state.id_store, &removal, Actor { label: "ada@first", uid: "" }).unwrap();
+        assert!(matches!(outcome, Outcome::Applied(Applied::Removed)), "{outcome:?}");
 
         assert!(list_memories(&state).unwrap().iter().all(|b| b.id != id));
         assert_not_found_by_id(&engine, &mut rx, &id).await;
