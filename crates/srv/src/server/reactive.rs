@@ -493,7 +493,9 @@ pub(super) async fn handle_reactive_inject(
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
     let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
+    let own_deadline = super::jekt_terms::own_deadline_s(&req);
     let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
+    super::jekt_terms::say_deadline(&mut answer, own_deadline);
     super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
     Json(answer)
 }

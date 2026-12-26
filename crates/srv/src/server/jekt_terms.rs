@@ -39,6 +39,27 @@ fn apply(req: &mut InjectionRequest) -> Result<(), String> {
     Ok(())
 }
 
+/// How many seconds the sender gave the message, when that ends before the 24 hours a held one is kept. Read as it is sent.
+pub(super) fn own_deadline_s(req: &InjectionRequest) -> Option<u64> {
+    let asked = req.terms.as_ref().and_then(|terms| terms.expires_in);
+    let stated = req.expires_at_ms.map(|at| u64::try_from((at - agentmux_common::time::now_ms() + 999) / 1000).unwrap_or(0));
+    let secs = asked.into_iter().chain(stated).min()?;
+    (secs < (agentmux_common::jekt_windows::HELD_TTL_MS / 1000) as u64).then_some(secs)
+}
+
+/// A held answer, or one whose copy is also held here, says the sender's own deadline ([`own_deadline_s`]) and not the hold's
+/// 24 hours: `held_for_s` for a client that writes its own words, and in the reason.
+pub(super) fn say_deadline(answer: &mut serde_json::Value, own_s: Option<u64>) {
+    let holds = answer.get("held").and_then(serde_json::Value::as_bool) == Some(true) || answer.get("held_copy_host").is_some();
+    let Some(secs) = own_s.filter(|_| holds) else { return };
+    let window = agentmux_common::jekt_windows::held_window_words(secs);
+    let why = answer.get("error").and_then(serde_json::Value::as_str).map(|why| why.replace("up to 24 h", &format!("up to {window}")));
+    if let Some(why) = why {
+        answer["error"] = why.into();
+    }
+    answer["held_for_s"] = secs.into();
+}
+
 /// Refuse a message whose kind, reply, times, task or thread the draft does not allow; otherwise make `req.reply` say what
 /// the message asks for, so the marker, the reply check and the envelope agree. A message from another host is left as it came.
 pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut InjectionRequest) -> Option<serde_json::Value> {
