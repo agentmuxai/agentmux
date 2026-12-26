@@ -165,6 +165,8 @@ export interface FailureRow {
     accent: "error" | "active" | "idle";
     actions: PaneRowAction[];
     expanded: boolean;
+    /** The title wraps even when the row has no labelled button. */
+    wrap?: boolean;
     /** Human-readable explanation (rendered in the expanded body). */
     detail: string;
     /** Raw provider stderr/result tail (rendered in the expanded body). */
@@ -242,6 +244,17 @@ export function rowCanSendKept(code: AgentFailure["code"]): boolean {
     return code !== "spawn_failure" && code !== "context_exceeded" && code !== "agent_deleted";
 }
 
+/** Copy error (SPEC_ERROR_COPY_EVERYWHERE_2026_09_24.md §4.4): next to the primary action, before "Details". */
+function copyAction(f: AgentFailure, view: FailureViewState, on: FailureActions): PaneRowAction {
+    const state = view.copyState ?? "idle";
+    return {
+        glyph: state === "copied" ? "✓" : state === "failed" ? "⚠" : "⧉",
+        label: state === "copied" ? t("copyDetails.copied") : state === "failed" ? t("failureRow.copyFailed") : f.stderrTail ? t("copyDetails.copy") : t("inlineNode.copyError"),
+        title: t("failureRow.copyTitle"),
+        onClick: on.copyError,
+    };
+}
+
 /** A message that was not sent: the reason, the way to its fix, and Dismiss. Retry only after a refused Retry: any other
  *  message is back in the box. */
 function refusedRow(f: RefusedMessageFailure, view: FailureViewState, on: FailureActions): FailureRow {
@@ -252,6 +265,7 @@ function refusedRow(f: RefusedMessageFailure, view: FailureViewState, on: Failur
     if (f.refused.retry) {
         actions.push({ glyph: "↻", label: t("myAgentsList.retry"), title: t("failureRow.rerunTitle"), primary: !f.refused.settings, disabled: view.retrying, onClick: on.retry });
     }
+    actions.push(copyAction(f, view, on));
     if (f.detail) {
         actions.push({
             glyph: view.expanded ? "▾" : "▸",
@@ -261,7 +275,8 @@ function refusedRow(f: RefusedMessageFailure, view: FailureViewState, on: Failur
         });
     }
     actions.push({ close: true, title: t("notice.dismiss"), onClick: on.dismiss });
-    return { sigil: "⚠", title: f.title, meta: "", accent: "error", actions, expanded: view.expanded, detail: f.detail };
+    // Wraps whatever its buttons: the title is the whole reason.
+    return { sigil: "⚠", title: f.title, meta: "", accent: "error", actions, expanded: view.expanded, wrap: true, detail: f.detail };
 }
 
 /** Project a failure + view state + handlers into a PaneRow descriptor. */
@@ -410,15 +425,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             break;
     }
 
-    // Copy error — SPEC_ERROR_COPY_EVERYWHERE_2026_09_24.md surfaces 1/2.
-    // Placement rule §4.4.1: next to the primary action, before "Details".
-    const copyState = view.copyState ?? "idle";
-    actions.push({
-        glyph: copyState === "copied" ? "✓" : copyState === "failed" ? "⚠" : "⧉",
-        label: copyState === "copied" ? t("copyDetails.copied") : copyState === "failed" ? t("failureRow.copyFailed") : f.stderrTail ? t("copyDetails.copy") : t("inlineNode.copyError"),
-        title: t("failureRow.copyTitle"),
-        onClick: on.copyError,
-    });
+    actions.push(copyAction(f, view, on));
 
     // Offer the expander whenever there's expandable content. The body always
     // carries `detail` (the explanation), so classes with no stderr tail (auth,

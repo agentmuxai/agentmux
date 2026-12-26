@@ -20,6 +20,7 @@ import {
 } from "./failed-turn";
 import { type DeliveryOutcome, keyedLock, UNKNOWN_HOLD_MS } from "./offline-input";
 import type { OwnSend } from "./own-send";
+import { refusedMessageFailure } from "../failure/refused-message";
 
 type Attachment = { id?: string; name: string };
 const user = (message: string, opts: { timestamp?: number; attachments?: Attachment[]; supervisor?: boolean; system?: boolean } = {}): DocumentNode =>
@@ -468,6 +469,20 @@ describe("a turn that failed on the network", () => {
         await flush();
         expect(p.sent).toEqual([{ text: "build it", attachments: [PNG] }]);
         expect(p.ui.notices().some((n) => n.retry)).toBe(false);
+        p.dispose();
+    });
+
+    it("still offers the turn after the operator's own message is refused: that row is no turn's failure", async () => {
+        const p = makePane();
+        p.failLive();
+        p.setHeld(1);
+        p.typeAndSend();
+        p.failAfter(refusedMessageFailure("no controller for block b"));
+        p.setHeld(0);
+        p.setApi("online");
+        await flush();
+        expect(p.sent).toEqual([]);
+        expect(p.ui.notices().some((n) => n.retry)).toBe(true);
         p.dispose();
     });
 

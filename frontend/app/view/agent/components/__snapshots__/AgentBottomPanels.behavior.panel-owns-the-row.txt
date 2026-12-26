@@ -24,7 +24,7 @@
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
-  <div data-stand=PaneRow data-props={"accent":"\"error\"","actions":"[]","expanded":"false","meta":"\"usage_limit\"","sigil":"\"!\"","title":"\"Out of quota\""}>
+  <div data-stand=PaneRow data-props={"accent":"\"error\"","actions":"[]","expanded":"false","meta":"\"usage_limit\"","sigil":"\"!\"","title":"\"Out of quota\"","wrap":"undefined"}>
     <div class=agent-failure-detail>
       <div>
         "The weekly limit is used up"
@@ -105,7 +105,7 @@
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
-  <div data-stand=PaneRow data-props={"accent":"\"error\"","actions":"[]","expanded":"false","meta":"\"usage_limit\"","sigil":"\"!\"","title":"\"Out of quota\""}>
+  <div data-stand=PaneRow data-props={"accent":"\"error\"","actions":"[]","expanded":"false","meta":"\"usage_limit\"","sigil":"\"!\"","title":"\"Out of quota\"","wrap":"undefined"}>
     <div class=agent-failure-detail>
       <div>
         "The weekly limit is used up"
