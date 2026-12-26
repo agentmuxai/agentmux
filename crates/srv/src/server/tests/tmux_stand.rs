@@ -38,8 +38,20 @@ impl Tmux {
     }
 
     pub(super) fn attach(&self) -> Attached {
-        let attach = format!("tmux -S {} attach", self.0.display());
-        let terminal = Command::new("script").args(["-qc", &attach, "/dev/null"]).env("TERM", "xterm-256color").env_remove("TMUX").stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
+        self.on_a_terminal("attach")
+    }
+
+    /// A server started by the client that is attached to it, as `tmux` typed in a terminal does. `None` where tmux is not installed.
+    pub(super) fn start_attached(socket: PathBuf) -> Option<(Tmux, Attached)> {
+        Command::new("tmux").arg("-V").output().ok()?;
+        let tmux = Tmux(socket);
+        let client = tmux.on_a_terminal("-f /dev/null new-session 'sleep 60'");
+        Some((tmux, client))
+    }
+
+    fn on_a_terminal(&self, command: &str) -> Attached {
+        let command = format!("tmux -S {} {command}", self.0.display());
+        let terminal = Command::new("script").args(["-qc", &command, "/dev/null"]).env("TERM", "xterm-256color").env_remove("TMUX").stdin(Stdio::piped()).stdout(Stdio::null()).spawn();
         let mut attached = Attached { terminal: terminal.expect("start script"), client: 0 };
         attached.client = self.first_client();
         attached
