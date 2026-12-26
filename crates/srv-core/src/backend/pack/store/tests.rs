@@ -448,6 +448,40 @@ fn removing_a_pack_leaves_a_dropped_widget_the_person_put_back_and_uses_with_wha
     }
 }
 
+#[test]
+fn a_dropped_widget_that_comes_back_says_so_before_it_replaces_a_folder_the_person_put_there() {
+    for seed in [None, Some(7)] {
+        for back in [false, true] {
+            let pc = dropped_one(seed);
+            pc.saves("acme.b");
+            let stage = || match back {
+                true => pc.store.stage_previous("acme.desk", None, &pc.app).unwrap(),
+                false => {
+                    let widgets: [(&str, &str, &[&str]); 2] = [("acme.a", "a1", &[]), ("acme.b", "b1", &[])];
+                    pc.stage(&pc.source("desk", "acme.desk", "3.0.0", &widgets, seed)).unwrap()
+                }
+            };
+            let of_b = |ask: &PackAsk| ask.widgets.iter().find(|w| w.id == "acme.b").cloned().unwrap();
+
+            let ask = stage();
+            assert!(!of_b(&ask).replaces_installed_widget, "nothing is there");
+            assert_eq!(of_b(&ask).has_data, Some(true), "what it saved is the pack's own");
+
+            write_widget(&pc.tmp.path().join("widgets/acme.b"), "acme.b", "mine", &[], None);
+            assert_eq!(code(pc.answer(&ask)), "changed", "that question didn't name the folder");
+            assert_eq!(pc.page("acme.b").as_deref(), Some("mine"));
+
+            let ask = stage();
+            assert!(of_b(&ask).replaces_installed_widget, "the question says it takes the folder's place");
+            assert_eq!(of_b(&ask).change, PackWidgetChange::Updated);
+            assert_eq!(pc.page("acme.b").as_deref(), Some("mine"), "nothing moves before the answer");
+            pc.answer(&ask).unwrap();
+            assert_eq!(pc.page("acme.b").as_deref(), Some("b1"));
+            assert_eq!(pc.app.has_data("acme.b"), Some(true));
+        }
+    }
+}
+
 /// The version on the computer, when it is wholly one of the two.
 fn whole(pc: &Computer) -> &'static str {
     let version = pc.pack("acme.desk").unwrap().version;

@@ -748,7 +748,8 @@ impl PackStore {
         let approval = self.widgets.approval(&wid);
         let theirs = |key: &str| Some(key) == signer || Some(key) == widget.signer.as_deref();
         let here = self.widgets.widgets_dir.join(&wid).exists();
-        let mine = installed.is_some_and(|r| r.widgets.contains_key(&wid));
+        // A folder at the id of a widget the pack dropped is the person's own; what was saved there is still the pack's.
+        let mine = installed.and_then(|r| r.widgets.get(&wid)).is_some_and(|hash| !hash.is_empty() || !here);
         let by_hand = !mine && here;
         if by_hand {
             // A widget installed by hand moves in and keeps its data, unless someone else signed it.
