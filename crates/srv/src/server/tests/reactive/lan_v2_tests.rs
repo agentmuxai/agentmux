@@ -800,6 +800,74 @@ async fn an_old_message_is_refused_as_too_old_and_one_past_its_expiry_as_expired
     assert_eq!(arrives(&made(&korp_seed(), 30, Some(600), None)).await, Ok("the words".to_string()));
 }
 
+/// `wire`, from a peer this machine has pinned, held for `reason`: the deadline the row keeps, and a day later how many the sweep drops
+/// and how many the replay then delivers.
+async fn held_a_day(wire: &str, reason: &str) -> (Option<i64>, usize, usize) {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = carrying(&name_private, wire);
+    verify_lan_signature(&state, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    let mut row = crate::server::jekt_hold::held_row(&req, "req-lan-v2".into(), now() * 1000);
+    row.target_uid = "uid-quiet".into();
+    row.hold_reason = reason.into();
+    state.mstore.jekt_held_insert(&row).unwrap();
+    let day = row.expires_at_ms;
+    let dropped = state.mstore.jekt_held_delete_expired(day).unwrap();
+    (row.sender_expires_at_ms, dropped, state.mstore.jekt_held_ready("uid-quiet", 10, false, day).unwrap().len())
+}
+
+/// The day a sending machine puts on a message whose sender asked for no expiry (`lan_v2::wrap`).
+const OUTBOX_DAY: Option<u64> = Some(crate::backend::jekt_outbox::LIFETIME_SECS);
+
+/// The hold for a quiet agent, and quota mode's, deliver at 24 hours (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md §5).
+#[tokio::test]
+async fn a_lan_message_whose_sender_asked_for_no_expiry_reaches_an_agent_quiet_for_a_day() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    for reason in [REASON_IDLE, REASON_QUOTA] {
+        for on_the_way in [0, 7, 300] {
+            let wire = made(&korp_seed(), on_the_way, OUTBOX_DAY, None);
+            assert_eq!(held_a_day(&wire, reason).await, (None, 0, 1), "{reason}, {on_the_way} s on the way");
+        }
+    }
+    // An agent that is not running: dropped after AgentMux's own day, as a message with no expiry is.
+    assert_eq!(held_a_day(&made(&korp_seed(), 7, OUTBOX_DAY, None), "").await, (None, 1, 0));
+}
+
+/// Sent again three hours after the first attempt, it still ends when the first said: 21 hours from now.
+#[tokio::test]
+async fn a_lan_message_sent_again_hours_later_is_not_dropped_for_its_outboxs_day() {
+    let first = made(&korp_seed(), 3 * 3_600, OUTBOX_DAY, None);
+    let outgoing = crate::backend::jekt_v2::Outgoing {
+        msgid: "req-lan-v2",
+        source: "korp",
+        target: "lark",
+        instance_id: "abcdefghijklmnopqrstuvwxyz",
+        created: now(),
+        text: "the words",
+        priority: None,
+        terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+        in_reply_to: None,
+    };
+    let again = crate::backend::jekt_v2::pinned_by(&first).unwrap();
+    let wire = crate::backend::jekt_v2::wrap_again(&outgoing, &korp_seed(), &again).unwrap();
+    assert_eq!(held_a_day(&wire, crate::backend::cold_hold::REASON_IDLE).await, (None, 0, 1));
+}
+
+#[tokio::test]
+async fn a_shorter_deadline_its_sender_asked_for_still_drops_a_held_lan_message() {
+    use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+    for reason in [REASON_IDLE, REASON_QUOTA, ""] {
+        for asked in [600, 23 * 3_600] {
+            let (deadline, dropped, delivered) = held_a_day(&made(&korp_seed(), 7, Some(asked), None), reason).await;
+            let left = deadline.expect("the sender's deadline") / 1000 - now();
+            assert!((asked as i64 - 10..=asked as i64 - 7).contains(&left), "{reason}: {left} s left of {asked}");
+            assert_eq!((dropped, delivered), (1, 0), "{reason}, {asked} s asked");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_envelope_passed_to_another_channel_is_checked_there_as_it_arrived() {
     let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
