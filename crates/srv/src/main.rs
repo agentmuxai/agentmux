@@ -3,6 +3,7 @@
 
 mod bootstrap;
 mod config;
+mod dev_home;
 mod headless;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod malloc_arenas;
@@ -16,6 +17,7 @@ mod tray_helper;
 mod drone;
 mod messaging;
 mod open_cli;
+mod pack_cli;
 mod channel_import_cli;
 mod vault_key_cli;
 mod account_cli;
@@ -106,6 +108,7 @@ fn exit_if_helper_child() {
 
 /// Prepares the process for headless or launcher-owned running; true when headless.
 fn prepare_process_mode() -> bool {
+    dev_home::refuse_or_continue(); // a dev build by hand has no isolated home; before the first write (headless: its key file)
     // The kind is decided here, once, from how srv was launched; a request that contradicts itself is refused.
     let kind = match headless::launch_kind() {
         Ok(kind) => kind,
@@ -213,6 +216,7 @@ async fn app_main() {
     let state = bootstrap::build_app_state(&config, version.clone(), stores, bg, &net, &reducer);
 
     bootstrap::install_state_hooks(&state);
+    server::pack_handlers::settle_at_start(&state);
     bootstrap::start_job_ledger_and_cron(&state).await;
     bootstrap::resume_unresolved_sagas(&state).await;
     bootstrap::announce_ready(&state, &net, &reducer, &config, &version, &build_time);

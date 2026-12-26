@@ -74,6 +74,11 @@ pub(crate) async fn rename_title(state: &AppState, id: &str, title: &str, refuse
     if !updated.branch_label.is_empty() {
         updated.branch_label = title.to_string();
     } else {
+        // A blank folder is derived from the name: store it first, or the next pane opens in an empty (or another
+        // agent's) workspace.
+        if updated.working_directory.is_empty() {
+            updated.working_directory = store_fallback_folder(mstore, id, &updated.name)?;
+        }
         updated.name = title.to_string();
     }
 
@@ -107,6 +112,19 @@ pub(crate) async fn rename_title(state: &AppState, id: &str, title: &str, refuse
         }
     }
     Ok((updated, old_title))
+}
+
+/// The fallback folder of `name`, recorded as the one this agent was given: it stays a folder every same-name launch
+/// shares, unlike one of the same shape that an import or a launch gave an agent. Recorded before the folder is stored.
+fn store_fallback_folder(mstore: &Store, id: &str, name: &str) -> Result<String, RenameError> {
+    let folder = crate::backend::storage::agents::default_agent_working_dir(name);
+    mstore.agent_content_set(&crate::backend::storage::store::AgentContent {
+        agent_id: id.to_string(),
+        content_type: crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT.to_string(),
+        content: folder.clone(),
+        updated_at: agentmux_common::time::now_ms(),
+    })?;
+    Ok(folder)
 }
 
 /// Refuse `title` when another agent answers to it, as typed or as a message addressed to it is routed
@@ -156,5 +174,31 @@ fn show_new_name(mstore: &Store, event_bus: &crate::backend::eventbus::EventBus,
     match crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         Ok(_) => crate::backend::blockcontroller::core::broadcast_block_update(mstore, event_bus, block_id),
         Err(e) => tracing::warn!(block_id, error = %e, "rename: the pane keeps its old title until relaunch"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::storage::agents::{default_agent_working_dir, test_agent_def};
+    use crate::server::tests::test_state;
+
+    #[tokio::test]
+    async fn a_renamed_agent_with_no_stored_folder_keeps_its_workspace() {
+        let state = test_state();
+        let mut made = test_agent_def("rename-folder", "Winny", "claude", "standalone", 1, "");
+        state.mstore.agent_def_insert(&mut made).unwrap();
+
+        let (updated, _) = rename_title(&state, "rename-folder", "Pulp", false).await.unwrap();
+
+        assert_eq!(updated.working_directory, default_agent_working_dir("Winny"));
+        // Stored, it is still the folder every launch under the name shares; one the person chose is not.
+        assert!(state.mstore.is_recorded_fallback_folder("rename-folder", &updated.working_directory));
+        assert!(!state.mstore.is_recorded_fallback_folder("rename-folder", "/home/u/winny"));
+        // The record is srv's to write.
+        let content_type = crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT;
+        assert!(crate::server::app_api::agent_spawn::client_may_write_content(content_type).is_err());
+        let stored = state.mstore.agent_def_list().unwrap().into_iter().find(|a| a.id == "rename-folder").unwrap();
+        assert_eq!(stored.working_directory, default_agent_working_dir("Winny"));
     }
 }

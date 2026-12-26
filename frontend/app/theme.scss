@@ -10,20 +10,6 @@
    reference these tokens instead of their own hex. */
 
 :root {
-    // Tells the browser/CEF which palette to use for NATIVE form controls —
-    // <select> option popups, date pickers, etc. Without this, Chromium
-    // defaults every native popup to a light palette regardless of the
-    // app's own theme; a dark theme's `color: var(--main-text-color)`
-    // (near-white) then renders as white text on that default-white popup
-    // background — white-on-white, invisible. `color-scheme` is the one
-    // property Chromium actually honors for this (unlike arbitrary CSS on
-    // <option>, which it ignores). Default here is dark since 9 of 13
-    // themes are dark-family; the light-family override lives right below,
-    // gated on the same `[data-theme-polarity]` marker app.tsx already sets
-    // for exactly this dark/light branching (see base-menus.ts's
-    // LIGHT_THEME_IDS doc comment).
-    color-scheme: dark;
-
     --main-text-color: #f7f7f7;
     --title-font-size: 18px;
     // Default to a translucent value so the FIRST paint after page load has
@@ -273,7 +259,6 @@
     // Same treatment, phase C of SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15.md
     // §6.1: each takes the fallback most of its call sites already showed.
     --tertiary-text-color: rgba(255, 255, 255, 0.5); // dimmer than --secondary-text-color; light override below
-    --button-secondary-bg-color: rgba(127, 127, 127, 0.1); // a neutral grey tint, so no per-theme override
     --elevated-bg-color: var(--modal-bg-color);  // alias — same concept as the pre-existing modal token, itself a plain per-theme literal (no window-opacity coupling)
 
     // modal colors
@@ -927,7 +912,7 @@ select optgroup {
     --process-kind-runtimes: var(--term-bright-blue);
 }
 
-// Light-family override for the `color-scheme` fix above — same marker
+// Light-family overrides — same marker
 // window-controls.win32.scss already uses for dark/light chrome decisions.
 [data-theme-polarity="light"] {
     // The Swarm's tag outlines, deeper toward the text colour on a light surface (element/ui/tag-hues.test.ts).
@@ -970,4 +955,20 @@ select optgroup {
     --syntax-comment: #596273;
     --syntax-string: #2f7432;
     --syntax-invalid: #c0001a;
+}
+
+// Which palette the browser uses for NATIVE form controls (a <select>'s open list, a date field's icon and picker).
+// Without it Chromium draws them light whatever the app's theme is: near-white text on a white list. It is the one
+// property Chromium honours for this (it ignores CSS on <option>). Dark by default, as most themes are; a light one sets
+// `data-theme-polarity="light"` on <html> (base-menus.ts, LIGHT_THEME_IDS).
+// `html:root` and not `:root`: pdf.js's style sheet (the Editor's PDF viewer) says `:root { color-scheme: light dark }`,
+// which follows the system instead, and comes after this file in the built app (theme-color-scheme.layout.test.ts).
+html:root {
+    color-scheme: dark;
+    // pdf.js sets one of the same name.
+    --button-secondary-bg-color: rgba(127, 127, 127, 0.1); // a neutral grey tint, so no per-theme override
+
+    &[data-theme-polarity="light"] {
+        color-scheme: light;
+    }
 }

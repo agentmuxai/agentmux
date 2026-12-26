@@ -68,6 +68,9 @@ pub fn spawn_login_shell(cols: u16, rows: u16) -> io::Result<Pty> {
     for (key, value) in SHELL_TERMINAL_ENV {
         cmd.env(key, value);
     }
+    if let Some(ctype) = agentmux_remote::locale::utf8_ctype() {
+        cmd.env("LC_CTYPE", ctype);
+    }
     if let Some(home) = std::env::var_os("HOME") {
         cmd.current_dir(home);
     }

@@ -83,6 +83,7 @@ mod jekt;
 mod cli_output;
 mod refusal;
 mod client;
+mod logout_note;
 mod status;
 pub(crate) use cli_output::{fail, invoked_name, say_as};
 const DEFAULT_CHANNEL: &str = "headless";

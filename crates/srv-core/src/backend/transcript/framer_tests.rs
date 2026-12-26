@@ -658,6 +658,15 @@ fn the_process_scan_knows_where_a_process_runs_from() {
     assert!(me.exe().is_some(), "the scan asks for each process's path, so a blocker's sentence can name it");
 }
 
+/// Run by `lingering_process` as a process of its own that only waits.
+#[test]
+#[ignore]
+fn lingering_child() {
+    if std::env::var_os("FRAMER_TEST_LINGER").is_some() {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+}
+
 /// A process that runs for a few seconds with `home` as its home override (or none), for the check that reads another
 /// process's environment.
 fn lingering_process(home: Option<&Path>) -> std::process::Child {
@@ -666,8 +675,8 @@ fn lingering_process(home: Option<&Path>) -> std::process::Child {
         c.args(["-n", "30", "127.0.0.1"]);
         c
     } else {
-        let mut c = std::process::Command::new("sleep");
-        c.arg("30");
+        let mut c = std::process::Command::new(std::env::current_exe().expect("this test's program"));
+        c.args(["--ignored", "--exact", "backend::transcript::framer::tests::lingering_child"]).env("FRAMER_TEST_LINGER", "1");
         c
     };
     cmd.env_remove("AGENTMUX_HOME_OVERRIDE").env_remove("AGENTMUX_SHARED_DIR").stdout(std::process::Stdio::null());

@@ -975,6 +975,15 @@
     }
   },
   {
+    "event": "packs:changed",
+    "payloadTs": {
+      "imports": [
+        "PacksChangedEvent"
+      ],
+      "name": "PacksChangedEvent"
+    }
+  },
+  {
     "event": "pane:agentopened",
     "payloadTs": {
       "imports": [

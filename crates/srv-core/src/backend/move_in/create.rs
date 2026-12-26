@@ -600,7 +600,7 @@ mod tests {
             private: false,
             skipped: false,
         };
-        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain] };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain], privacy: Default::default() };
         let found = [SessionRow {
             tool: "claude_code".into(),
             session_id: "s1".into(),

@@ -77,6 +77,7 @@ pub fn probe_connection(conn: &Connection, key: &seal::Key) -> Result<SealedProb
     let mut probe = SealedProbe::default();
     probe.merge(super::vault::probe_sealed(conn, key)?);
     probe.merge(super::connector_tokens::probe_sealed(conn, key)?);
+    probe.merge(super::contact_lobby::probe_sealed(conn, key)?);
     probe.merge(super::signing_key_seal::probe_object_signing_keys(conn, key)?);
     probe.merge(super::signing_key_seal::probe_wan_signing_keys(conn, key)?);
     probe.merge(super::host_lan_keys::probe_sealed(conn, key)?);

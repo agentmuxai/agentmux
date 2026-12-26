@@ -435,9 +435,23 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     let probe = test_probe().await;
     let name = SessionName::from_id("amx-p2-attach-test").expect("a session name");
 
-    // The client the pane runs, on a pty: socket words, then §4.3's command.
+    // The client the pane runs, on a pty: socket words, then §4.3's command. The session is given a
+    // program that prints the text itself, so nothing depends on a shell's line editor or on when
+    // the client takes input.
     let mut words = socket.options();
     words.extend(attach_argv(&name, PANE_TERM, probe.version()));
+    let new_session = words
+        .iter()
+        .position(|w| w == "new-session")
+        .expect("a new-session command");
+    let next = words[new_session..]
+        .iter()
+        .position(|w| w == ";")
+        .expect("more commands follow it");
+    words.insert(
+        new_session + next,
+        r"printf '\303\251 \346\227\245\346\234\254\n'; read -r _".to_string(),
+    );
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 24,
@@ -450,7 +464,9 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     let mut command = CommandBuilder::new(&client);
     command.args(&words);
     command.env("TERM", PANE_TERM);
-    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+    command.env("SHELL", "/bin/sh");
+    // A `TMUX` from around the test would make the client speak UTF-8 whatever its flags say.
+    for key in ["LC_ALL", "LC_CTYPE", "LANG", "TMUX"] {
         command.env_remove(key);
     }
     let mut child = pair
@@ -477,17 +493,19 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
             }
         }
     });
-    let mut text = String::new();
-    let collect = |text: &mut String| {
+    // Kept as bytes: a read can end in the middle of a character.
+    let mut output = Vec::new();
+    let collect = |output: &mut Vec<u8>| {
         while let Ok(bytes) = rx.try_recv() {
-            text.push_str(&String::from_utf8_lossy(&bytes));
+            output.extend(bytes);
         }
     };
+    let shown = |output: &[u8]| String::from_utf8_lossy(output).into_owned();
 
     // The session appears, with the status bar off and no prefix (§4.2).
     let mut created = false;
     for _ in 0..100 {
-        collect(&mut text);
+        collect(&mut output);
         if let Ok(out) = probe
             .run(&socket, &["list-sessions", "-F", "#{session_name}"])
             .await
@@ -499,7 +517,11 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(created, "the client did not create the session: {text:?}");
+    assert!(
+        created,
+        "the client did not create the session: {:?}",
+        shown(&output)
+    );
     let options = probe
         .run(&socket, &["show-options", "-t", name.as_str(), "status"])
         .await
@@ -511,19 +533,20 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
     );
 
     // No locale, non-ASCII text: whole with `-u`, `_` without it.
-    writer
-        .write_all("printf 'é 日本\\n'\n".as_bytes())
-        .expect("the shell's input");
-    writer.flush().ok();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while tokio::time::Instant::now() < deadline && !text.contains("日本") {
-        collect(&mut text);
+    while tokio::time::Instant::now() < deadline && !shown(&output).contains("é 日本") {
+        collect(&mut output);
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(text.contains("é 日本"), "the client drew {text:?}");
+    assert!(
+        shown(&output).contains("é 日本"),
+        "the client drew {:?}",
+        shown(&output)
+    );
 
-    // The shell's exit ends the session and the client.
-    writer.write_all(b"exit\n").ok();
+    // A line on its input ends the program, and with it the session and the client.
+    writer.write_all(b"\n").ok();
+    writer.flush().ok();
     let _ = tokio::task::spawn_blocking(move || {
         let mut child = child;
         child.wait()
@@ -535,6 +558,6 @@ async fn the_attach_command_creates_the_session_and_keeps_utf8_without_a_locale(
             .await
             .map(|o| o.success())
             .unwrap_or(false),
-        "the session outlived its shell"
+        "the session outlived its program"
     );
 }

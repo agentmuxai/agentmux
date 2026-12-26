@@ -282,6 +282,8 @@ struct AcpInner {
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
+    /// Holds that container's update gate while a turn runs.
+    turn_gate: Option<container_start::ContainerTurnGate>,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
@@ -513,6 +515,7 @@ impl AcpController {
                 mcp_env: HashMap::new(),
                 agy_vertex: None,
                 in_container: false,
+                turn_gate: None,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
@@ -641,6 +644,8 @@ impl AcpController {
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_model_choice = None;
+            // Set again by a start that is in a container.
+            inner.turn_gate = None;
             inner.generation += 1;
             inner.generation
         };
@@ -740,6 +745,7 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
+                        inner.hold_turn_gate();
                         let prompt = inner.peek_joined_with_queue(&message);
                         if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
                             return self.reject_prompt(inner, prompt_id, message, error);
@@ -1024,6 +1030,29 @@ impl AcpController {
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
         session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
+
+    /// [`Self::spawn_env`] for a start, with the agent's linked account put over the folder the pane names.
+    fn start_env(&self, block_meta: &super::super::obj::MetaMapType) -> Result<HashMap<String, String>, String> {
+        let mut env_vars = self.spawn_env(block_meta);
+        add_linked_account(&mut env_vars, block_meta, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        Ok(env_vars)
+    }
+}
+
+/// Puts the pane's linked account over `env_vars`, at a session agent's start: see `inject_linked_account`.
+pub(super) fn add_linked_account(
+    env_vars: &mut HashMap<String, String>,
+    block_meta: &super::super::obj::MetaMapType,
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
+    identity_store: &Option<Arc<Store>>,
+) -> Result<(), String> {
+    // A controller built without the stores (a test) has no account to look up.
+    let (Some(mstore), Some(id_store), Some(identity_store)) = (mstore, id_store, identity_store) else { return Ok(()) };
+    crate::identity::resolver::inject_linked_account(mstore, id_store, identity_store, broker, block_id, block_meta, env_vars)
+        .map_err(|e| e.to_string())
 }
 
 /// The env a session agent's process (ACP or MSP) is spawned with: see
@@ -1067,6 +1096,13 @@ pub(super) fn session_agent_env(
     crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     env_vars
+}
+
+impl super::resync_steps::LeftStopped for AcpController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
 }
 
 impl Controller for AcpController {
@@ -1129,7 +1165,7 @@ impl Controller for AcpController {
         if in_container {
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
-        let mut env_vars = self.spawn_env(&block_meta);
+        let mut env_vars = self.start_env(&block_meta)?;
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
@@ -1256,6 +1292,10 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "acp_account_tests.rs"]
+mod account_tests;
 
 #[cfg(all(test, unix))]
 #[path = "acp_killed_tests.rs"]

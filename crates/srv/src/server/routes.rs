@@ -454,7 +454,7 @@ declared_routes! {
 fn authed_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(service_shell_and_vault_routes())
-        .merge(super::move_in_routes::move_in_routes())
+        .merge(super::move_in_routes::move_in_routes().route_layer(middleware::from_fn(super::move_in_routes::panel_only)))
         .merge(streamed_browser_routes())
         .merge(agent_api_routes())
         .merge(muxspect_routes())
@@ -778,6 +778,7 @@ declared_routes! {
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
     GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
+    POST "/api/v1/agent/memory/dream-all", Always => handle_agent_memory_dream_all;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
     // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
@@ -878,6 +879,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/actions", Never => crate::server::browser_actions::handle_ui_browser_actions;
     POST "/api/v1/host/browser_pause", Plumbing => crate::server::browser_actions::handle_host_browser_pause;
     POST "/api/v1/host/widget_approval", Plumbing => super::widget_handlers::handle_host_widget_approval;
+    POST "/api/v1/host/pack_approval", Plumbing => super::pack_handlers::handle_host_pack_approval;
     POST "/api/v1/host/job_templates", Plumbing => super::job_template_handlers::handle_host_job_templates;
     POST "/api/v1/host/jobs", Plumbing => super::cron::handle_host_jobs;
     // Everything the Vault pane does, relayed by the host.

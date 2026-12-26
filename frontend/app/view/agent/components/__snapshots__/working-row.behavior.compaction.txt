@@ -11,7 +11,7 @@
     <span>
       "Compacting 0s"
   <div class="agent-working-row-right">
-    "0s / ~1m 15s"
+    "0s / ~1m15s"
   <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="0" aria-valuetext="About 0 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 0%;">
 tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code doesn't report compaction progress."]
@@ -29,7 +29,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
     <span>
       "Compacting 21s"
   <div class="agent-working-row-right">
-    "21s / ~1m 15s"
+    "21s / ~1m15s"
   <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="28" aria-valuetext="About 28 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 28.000000000000004%;">
 == +141000ms over the estimate (timers: 4)
@@ -46,7 +46,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
     <span>
       "Compacting 2m 21s"
   <div class="agent-working-row-right">
-    "2m 21s · longer than usual"
+    "2m21s · longer than usual"
   <span class="agent-working-row-progress is-over" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuetext="Taking longer than the estimate">
     <span class="agent-working-row-progress-fill" style="width: 95%;">
 == +142000ms compaction over (timers: 3)
@@ -57,7 +57,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
     <span class="agent-working-row-primary">
       "Ship it"
   <div class="agent-working-row-right">
-    "2m 22s"
+    "2m22s"
 == +142000ms compacting, estimate from history (timers: 7)
 <span class="agent-working-row agent-working-row--loading">
   <span aria-hidden="true" class="agent-spinner-ascii">

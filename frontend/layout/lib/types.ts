@@ -247,7 +247,7 @@ export interface LayoutNode {
      * Display-mode flag: the pane renders as a header chip; geometry is derived
      * at render time (`updateTreeHelper`) and this node's stored `size` is NEVER
      * touched by minimize — restore is just clearing the flag. The i3 pattern,
-     * per `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16.md` §7. Leaf-only.
+     * per `RESEARCH_PANE_MINIMIZE_BEST_PRACTICES_2026_07_16` §7. Leaf-only.
      */
     minimized?: true;
     /**

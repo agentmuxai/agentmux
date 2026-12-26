@@ -132,10 +132,16 @@ fn is_bashwrap_path(path: &Path) -> bool {
 /// The model's command inside the CLI's script, and where its quoted form
 /// sits in the script: the shell word after the CLI's `eval `, which the CLI
 /// quotes with single quotes (an embedded `'` becomes `'"'"'`). `None` when
-/// the script doesn't have one, e.g. after a change to the CLI's format.
+/// the script doesn't have one, e.g. after a change to the CLI's format. Some
+/// CLIs wrap it in braces: `&& { eval '...'; } && ...`.
 pub fn extract_command(script: &str) -> Option<(String, Range<usize>)> {
-    // The CLI's own `eval` comes before the command, which is inside it.
-    let at = script.find("&& eval '")? + "&& eval ".len();
+    // The CLI's own `eval` comes before the command, which is inside it: the first of the two forms, so an `eval`
+    // the command itself runs is not taken for it.
+    let at = ["&& eval '", "&& { eval '"]
+        .iter()
+        .filter_map(|mark| script.find(mark).map(|i| (i, i + mark.len() - 1)))
+        .min_by_key(|(i, _)| *i)?
+        .1;
     let (command, end) = read_shell_word(script, at)?;
     Some((command, at..end))
 }
@@ -177,7 +183,8 @@ fn read_shell_word(s: &str, start: usize) -> Option<(String, usize)> {
                 out.push(ch);
                 i += 1 + ch.len_utf8();
             }
-            c if c.is_ascii_whitespace() => break,
+            // `;` ends the word in the brace form: `{ eval '...'; }`.
+            c if c.is_ascii_whitespace() || c == b';' => break,
             _ => {
                 let ch = s[i..].chars().next()?;
                 out.push(ch);
@@ -363,6 +370,9 @@ pub async fn run(script: String) -> Result<i32> {
     // record: in the PTY, a hook's answer or a server's JSON-RPC would be
     // garbled, and the call it took would lose its live output.
     let Some((command, range)) = extract_command(&script) else {
+        if script.contains("eval '") {
+            tracing::warn!(target: "bashwrap", "prefix: a script with an eval that can't be read; the CLI's format may have changed");
+        }
         tracing::info!(target: "bashwrap", "prefix: not a Bash call; running it as it is");
         return run_passthrough(&script);
     };
@@ -701,6 +711,15 @@ mod tests {
         assert_eq!(command, r#"echo 'it''s' "q" && echo two > out.txt; cat out.txt"#);
         assert!(CLI_SCRIPT[range.end..].starts_with(" < /dev/null && pwd -P"));
         assert!(CLI_SCRIPT[..range.start].ends_with("&& eval "));
+    }
+
+    /// The brace form some CLIs write (seen on Windows).
+    #[test]
+    fn takes_the_command_out_of_braces() {
+        let script = "source x || true && { eval 'echo hi'; } && pwd -P >| '/tmp/x'";
+        let (command, range) = extract_command(script).unwrap();
+        assert_eq!(command, "echo hi");
+        assert!(script[range.end..].starts_with("; } && pwd -P"));
     }
 
     #[test]

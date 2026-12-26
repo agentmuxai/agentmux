@@ -260,7 +260,7 @@ fn a_merge_written_with_an_older_time_does_not_hide_the_task_from_a_delta() {
     s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 5000).unwrap().unwrap();
     // The window's newest stamp is 5000; the merge loop read its clock before its GitHub calls and closes with 2000.
     assert!(close_merged(&s, "t", &pr, 2000, 2000));
-    let (since, _) = s.work_board_list_since_in(None, 0, 5000, 10, 6000).unwrap();
+    let (since, _, _) = s.work_board_list_since_in(None, 0, 5000, 10, 6000).unwrap();
     assert!(
         since.iter().any(|t| t.item.id == "t"),
         "a stale write time must not push the accepted task behind the window: {:?}",

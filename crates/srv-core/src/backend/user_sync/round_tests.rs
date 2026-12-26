@@ -7,18 +7,19 @@
 // unreachable peer ends the round without harm.
 
 use super::adapter::NewestWins;
+use super::aside;
 use super::log::{self, Refused};
 use super::chain_store;
 use super::members::{Change, Entry, Policy};
 use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::ops_tests::{ended, node, three, Node, C, NOW};
 use super::ops::{Ctx, KeyDelivery};
-use super::hlc::Version;
+use super::hlc::{Version, MAX_SKEW_MS};
 use super::record::{Header, FloorProof, Record};
 use super::members::Subject;
 use super::seal::KeyRing;
 use zeroize::Zeroizing;
-use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+use super::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 
 /// The calls of `asker` to `host`, answered by the real ops of `host`.
 struct Link<'a> {
@@ -28,10 +29,12 @@ struct Link<'a> {
     /// Answers a pull with more records than were asked for.
     pad_pull: bool,
     keys_asked: usize,
+    /// Answers `hello` as a version from before the member list's rules had a number.
+    older: bool,
 }
 
 fn link<'a>(asker: &Node, host: &'a mut Node) -> Link<'a> {
-    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0 }
+    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0, older: false }
 }
 
 fn refused(e: OpError) -> CallError {
@@ -43,7 +46,11 @@ impl PeerCalls for Link<'_> {
         if self.down {
             return Err(CallError::Unreachable("no route".into()));
         }
-        ops::hello(&self.host.ctx(), &self.asker, collections).map_err(refused)
+        let mut held = ops::hello(&self.host.ctx(), &self.asker, collections).map_err(refused)?;
+        if self.older {
+            held.iter_mut().for_each(|h| h.rules = 0);
+        }
+        Ok(held)
     }
     fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
         ops::members(&mut self.host.ctx(), &self.asker, req).map_err(refused)
@@ -152,6 +159,18 @@ fn an_install_without_the_lock_neither_asks_nor_answers() {
 }
 
 #[test]
+fn a_peer_that_settles_the_member_list_by_other_rules_is_not_synced_with() {
+    let (mut a, mut b, _) = three("kanban");
+    a.write(C, "task.1", "x");
+    let mut l = link(&b, &mut a);
+    l.older = true;
+    let r = sync_collection(&mut Mine(&mut b), &mut l, C, &NewestWins);
+    assert!(matches!(r.ended, Ended::Distrusted(_)), "{r:?}");
+    assert!(!r.changed());
+    assert!(b.vector(C).is_empty());
+}
+
+#[test]
 fn a_peer_that_does_not_list_this_machine_is_reported_and_nothing_is_taken() {
     let (mut a, b, _) = three("kanban");
     let mut stranger = node(9);
@@ -187,7 +206,7 @@ fn a_removed_machine_hears_it_from_a_member_that_is_not_the_remover() {
     let (mut a, mut b, mut c) = three("kanban");
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut a.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new(), own_removal: false }).unwrap();
     assert_eq!(ans.taken.len(), 1);
     let r = round(&mut c, &mut b);
     assert_eq!(r.ended, Ended::Removed { by: a.id.clone() });
@@ -235,7 +254,7 @@ fn a_record_for_another_collection_is_refused_alone_and_the_one_beside_it_is_tak
     let rec = o.write("board.other", "task.9", "y");
     // A record for another collection in a push to a: refused on its own, and the valid one beside it is taken.
     let valid = b.write(C, "task.2", "z");
-    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![rec, valid] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![rec, valid], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results[0], Err(Refused::UnknownCollection));
     assert!(ans.results[1].is_ok());
 }
@@ -254,20 +273,39 @@ impl PeerCalls for Answering<'_> {
         self.inner.hello(collections)
     }
     fn members(&mut self, _: &MembersReq) -> Result<MembersAns, CallError> {
-        Ok(MembersAns { entries: self.entries.clone(), n: 4, taken: vec![] })
+        Ok(MembersAns { entries: self.entries.clone(), n: 4, taken: vec![], beside: vec![] })
     }
     fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
         self.inner.keys(req)
     }
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         match &self.pulled {
-            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None }),
+            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None, asking: false }),
             None => self.inner.pull(req),
         }
     }
     fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
         self.inner.push(req)
     }
+}
+
+#[test]
+fn an_entry_only_held_beside_the_chain_is_a_change_to_tell_of() {
+    // Apart: A removes B, C removes B, and B removes A. B's removal does not count, and A's person is asked.
+    let (mut a, mut b, mut c) = three("kanban");
+    let without_b = ended(&[(&a, 0), (&c, 0)]);
+    ops::change(&mut a.ctx(), C, Change::Remove { id: b.id.clone(), ended: without_b.clone() }).unwrap();
+    ops::change(&mut c.ctx(), C, Change::Remove { id: b.id.clone(), ended: without_b }).unwrap();
+    let without_a = ended(&[(&b, 0), (&c, 0)]);
+    ops::change(&mut b.ctx(), C, Change::Remove { id: a.id.clone(), ended: without_a }).unwrap();
+    round(&mut a, &mut c);
+    let chain = a.chains[C].entries.clone();
+    let mut l = link(&a, &mut b);
+    let r = tell_removed(&mut Mine(&mut a), &mut l, C);
+    assert_eq!(a.chains[C].entries, chain, "the chain is as it was");
+    assert_eq!(r.entries_taken, 0, "{r:?}");
+    assert!(a.chains[C].verdict(C, &a.id).asks());
+    assert!(r.changed(), "{r:?}");
 }
 
 #[test]
@@ -279,7 +317,8 @@ fn an_entry_that_loses_a_fork_is_a_result_of_the_round_not_a_reason_to_distrust_
     // The peer's answer holds an entry beside this machine's head that loses to it.
     let mut peer = Answering { inner: link(&a, &mut b), entries: vec![remove.clone()], pulled: None };
     let r = sync_collection(&mut Mine(&mut a), &mut peer, C, &NewestWins);
-    assert_eq!(r.ended, Ended::Synced, "{:?}", r.ended);
+    // The removal that lost is still to be signed again, so the round stops after the member list.
+    assert_eq!(r.ended, Ended::Paused, "{:?}", r.ended);
     assert_eq!(a.chains[C].forks(), &[remove], "the fork is kept, unsettled");
     assert_eq!(chain_store::load_all(&a.conn).unwrap(), a.chains, "and stored");
 }
@@ -324,7 +363,7 @@ fn a_machine_whose_chain_is_shorter_settles_a_fork_with_the_longer_chain_that_wo
     // Which of the two entries at the fourth place wins is the same everywhere: the machine that wrote it goes on from
     // there, and the other is left holding a chain one entry shorter than the winner's.
     let mut probe = a.chains[C].clone();
-    let b_wins = matches!(probe.take(C, remove), Ok(super::members::Taken::Replaced(_)));
+    let b_wins = matches!(probe.take(C, "", remove), Ok(super::members::Taken::Replaced(_)));
     let (mut winner, mut loser, next) = if b_wins { (b, a, Policy::Approve) } else { (a, b, Policy::AutoProven) };
     ops::change(&mut winner.ctx(), C, Change::SetPolicy { policy: next }).unwrap();
     assert_eq!(winner.chains[C].entries.len(), loser.chains[C].entries.len() + 1);
@@ -669,7 +708,7 @@ fn a_peer_that_does_not_state_floors_still_syncs_once_it_holds_what_was_let_go_o
     assert_eq!(r.ended, Ended::Synced);
     assert!(r.refused.is_empty(), "{:?}", r.refused);
     assert_eq!(b.vector(C), a.vector(C));
-    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default(), floor_proof: None };
+    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default(), floor_proof: None, asking: false };
     assert!(!serde_json::to_string(&empty).unwrap().contains("floors"), "an answer with no floors is the answer an older version sends");
     let older = r#"{"records":[],"more":false,"epoch":0,"n":1}"#;
     assert!(serde_json::from_str::<PullAns>(older).unwrap().floors.is_empty());
@@ -783,4 +822,224 @@ fn a_floor_near_the_top_of_the_number_range_is_refused_whoever_signed_it() {
     let r = round_hearing(&mut d, &mut a, high, None);
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
+}
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// A change `node` makes while its clock reads `at`.
+fn write_at(node: &mut Node, record: &str, body: &str, at: i64) {
+    let mut signer = log::Signer { machine: &node.id, private: &node.private, clock: &mut node.clock };
+    log::append_local_with(&node.conn, &mut signer, C, record, false, at, super::seal::sealer(&node.ring, body.as_bytes())).unwrap();
+}
+
+fn dated(node: &Node, record: &str) -> i64 {
+    log::current(&node.conn, C, record).unwrap().expect("the record is here").header.version.wall_ms
+}
+
+#[test]
+fn a_change_dated_ahead_is_said_and_goes_through_once_the_clock_is_right() {
+    let (mut a, mut b, _) = three("kanban");
+    // b's clock is a day ahead when it writes and syncs: a refuses, and the round says so.
+    b.now = NOW + DAY;
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    let r = round(&mut b, &mut a);
+    assert_eq!(r.ended, Ended::Synced);
+    assert!(r.refused.iter().any(|k| k == "skew"), "{r:?}");
+    assert_eq!(r.skewed, vec![b.id.clone()], "whose changes were dated ahead");
+    assert!(log::current(&a.conn, C, "task.1").unwrap().is_none());
+    // The clock is put right, and one more change is made.
+    b.now = NOW;
+    write_at(&mut b, "task.2", "right", NOW);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    for record in ["task.1", "task.2"] {
+        assert!(dated(&a, record) <= NOW + MAX_SKEW_MS, "{record} is taken with a date from the right clock");
+    }
+    assert_eq!(a.vector(C), b.vector(C));
+    // And what follows is ordinary: nothing is dated ahead any more, on either side.
+    write_at(&mut b, "task.1", "later", NOW + 1);
+    write_at(&mut a, "task.3", "from a", NOW + 1);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!((r.pulled, r.pushed), (1, 1));
+    assert!(dated(&a, "task.1") <= NOW + MAX_SKEW_MS && dated(&a, "task.3") <= NOW + MAX_SKEW_MS);
+}
+
+#[test]
+fn a_peer_with_a_slow_clock_has_nothing_rewritten_or_set_aside_and_takes_it_all_once_put_right() {
+    let (mut a, mut b, _) = three("kanban");
+    a.now = NOW - DAY;
+    write_at(&mut b, "task.1", "one", NOW);
+    write_at(&mut b, "task.2", "two", NOW + 1);
+    let before = b.vector(C);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.iter().any(|k| k == "skew"), "{r:?}");
+    assert_eq!(b.vector(C), before, "b's clock says its records are not ahead, so none is written again");
+    assert!(log::current(&a.conn, C, "task.1").unwrap().is_none());
+    a.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(dated(&a, "task.1"), NOW);
+    assert_eq!(a.vector(C), b.vector(C));
+}
+
+#[test]
+fn a_stuck_backlog_longer_than_one_batch_still_goes_through() {
+    let (mut a, mut b, _) = three("kanban");
+    b.now = NOW + DAY;
+    for i in 0..(ops::MAX_BATCH_RECORDS + 20) {
+        write_at(&mut b, &format!("task.{i}"), "x", NOW + DAY);
+    }
+    b.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(a.vector(C), b.vector(C));
+    assert!(dated(&a, "task.0") <= NOW + MAX_SKEW_MS);
+}
+
+/// What `node` holds as `record`: which of its origin's records, and the date on it.
+fn holds(node: &Node, record: &str) -> (String, u64, i64) {
+    let h = log::current(&node.conn, C, record).unwrap().expect("the record is here").header;
+    (h.origin, h.seq, h.version.wall_ms)
+}
+
+#[test]
+fn a_machine_that_syncs_after_the_wrong_date_has_passed_ends_where_the_others_did() {
+    for a_first in [true, false] {
+        let (mut a, mut b, mut c) = three("kanban");
+        b.now = NOW + DAY;
+        write_at(&mut b, "task.1", "early", NOW + DAY);
+        assert!(round(&mut b, &mut a).refused.iter().any(|k| k == "skew"));
+        b.now = NOW;
+        write_at(&mut b, "task.2", "right", NOW);
+        round(&mut b, &mut a);
+        // c was off, and syncs once the wrong date is no longer ahead of anyone's clock.
+        (a.now, b.now, c.now) = (NOW + 2 * DAY, NOW + 2 * DAY, NOW + 2 * DAY);
+        if a_first {
+            round(&mut c, &mut a);
+            round(&mut c, &mut b);
+        } else {
+            round(&mut c, &mut b);
+            round(&mut c, &mut a);
+        }
+        for record in ["task.1", "task.2"] {
+            assert_eq!(holds(&b, record), holds(&a, record), "{record}, a first: {a_first}");
+            assert_eq!(holds(&c, record), holds(&a, record), "{record}, a first: {a_first}");
+        }
+        // An edit dated before the wrong date wins there too.
+        write_at(&mut a, "task.1", "after", NOW + 10);
+        round(&mut c, &mut a);
+        assert_eq!(holds(&c, "task.1"), holds(&a, "task.1"), "a first: {a_first}");
+    }
+}
+
+#[test]
+fn a_machine_that_had_taken_the_wrong_date_gives_it_up_for_what_its_origin_signed_after() {
+    let (mut a, mut b, mut c) = three("kanban");
+    // c's clock is ahead too, so it takes the change dated ahead at once.
+    (b.now, c.now) = (NOW + DAY, NOW + DAY);
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut c, &mut b);
+    assert_eq!(dated(&c, "task.1"), NOW + DAY);
+    (b.now, c.now) = (NOW, NOW);
+    write_at(&mut b, "task.2", "right", NOW);
+    round(&mut b, &mut a);
+    round(&mut c, &mut a);
+    for record in ["task.1", "task.2"] {
+        assert_eq!(holds(&c, record), holds(&a, record), "{record}");
+    }
+    // Nor is c's own clock left at the wrong date.
+    write_at(&mut c, "task.3", "from c", NOW + 1);
+    assert!(dated(&c, "task.3") <= NOW + MAX_SKEW_MS);
+}
+
+#[test]
+fn a_change_dated_ahead_that_a_peer_already_took_is_written_again_with_the_rest() {
+    let (mut a, mut b, _) = three("kanban");
+    // Both clocks are a day ahead, so a takes b's change.
+    (a.now, b.now) = (NOW + DAY, NOW + DAY);
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut b, &mut a);
+    (a.now, b.now) = (NOW, NOW);
+    // b's next change is still dated ahead, since its clock never goes back by itself.
+    write_at(&mut b, "task.2", "also early", NOW);
+    round(&mut b, &mut a);
+    for record in ["task.1", "task.2"] {
+        assert!(dated(&a, record) <= NOW + MAX_SKEW_MS, "{record}");
+        assert_eq!(holds(&a, record), holds(&b, record), "{record}");
+    }
+    write_at(&mut a, "task.1", "a's own", NOW + 1);
+    round(&mut b, &mut a);
+    assert_eq!(holds(&b, "task.1"), holds(&a, "task.1"));
+    assert_eq!(holds(&b, "task.1").0, a.id);
+}
+
+#[test]
+fn a_record_dated_a_little_ahead_is_written_again_with_the_ones_dated_far_ahead() {
+    let (mut a, mut b, mut c) = three("kanban");
+    write_at(&mut b, "task.2", "a little", NOW + 2 * 60 * 1000);
+    round(&mut b, &mut a);
+    assert_eq!(dated(&a, "task.2"), NOW + 2 * 60 * 1000, "within what a receiver takes");
+    b.now = NOW + DAY;
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut b, &mut a);
+    b.now = NOW;
+    round(&mut b, &mut a);
+    (a.now, b.now, c.now) = (NOW + 2 * DAY, NOW + 2 * DAY, NOW + 2 * DAY);
+    round(&mut c, &mut a);
+    round(&mut c, &mut b);
+    for record in ["task.1", "task.2"] {
+        assert_eq!(dated(&a, record), NOW, "{record}");
+        assert_eq!(holds(&b, record), holds(&a, record), "{record}");
+        assert_eq!(holds(&c, record), holds(&a, record), "{record}");
+    }
+}
+
+#[test]
+fn only_so_many_records_dated_ahead_are_kept_aside() {
+    let (mut a, mut b, _) = three("kanban");
+    b.now = NOW + DAY;
+    for i in 0..=aside::MAX_ASIDE_RECORDS {
+        write_at(&mut b, &format!("task.{i}"), "x", NOW + DAY);
+    }
+    b.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.iter().any(|k| k == "capped"), "{r:?}");
+    let kept: i64 = a.conn.query_row("SELECT COUNT(*) FROM db_sync_aside", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, aside::MAX_ASIDE_RECORDS);
+}
+
+#[test]
+fn a_peer_whose_longer_list_does_not_join_is_asked_once() {
+    let (mut a, mut b, c) = three("kanban");
+    ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    // It says its list is longer and sends an entry that loses to this machine's own, however often it is asked.
+    struct Longer<'a> {
+        inner: Link<'a>,
+        entry: Entry,
+        asks: usize,
+    }
+    impl PeerCalls for Longer<'_> {
+        fn hello(&mut self, c: &[String]) -> Result<Vec<Held>, CallError> {
+            self.inner.hello(c)
+        }
+        fn members(&mut self, _: &MembersReq) -> Result<MembersAns, CallError> {
+            self.asks += 1;
+            Ok(MembersAns { entries: vec![self.entry.clone()], n: 9, taken: vec![], beside: vec![] })
+        }
+        fn keys(&mut self, r: &KeysReq) -> Result<KeysAns, CallError> {
+            self.inner.keys(r)
+        }
+        fn pull(&mut self, r: &PullReq) -> Result<PullAns, CallError> {
+            self.inner.pull(r)
+        }
+        fn push(&mut self, r: &PushReq) -> Result<PushAns, CallError> {
+            self.inner.push(r)
+        }
+    }
+    let mut peer = Longer { inner: link(&a, &mut b), entry: remove, asks: 0 };
+    let r = sync_collection(&mut Mine(&mut a), &mut peer, C, &NewestWins);
+    assert_eq!(peer.asks, 1, "{r:?}");
 }

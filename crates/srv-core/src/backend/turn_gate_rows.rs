@@ -39,6 +39,8 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/agent/globalmemory/write", "Memory.write"),
     ("POST", "/api/v1/agent/globalmemory/remove", "Memory.remove"),
     ("POST", "/api/v1/agent/globalmemory/revert", "Memory.revert"),
+    // One call that starts a pass for every agent.
+    ("POST", "/api/v1/agent/memory/dream-all", "Memory.dream_all"),
     ("POST", "/api/v1/agent/identity/switch", "Identity.switch"),
     ("POST", "/api/v1/agent/identity/signin/notice", "Identity.signin"),
     ("POST", "/api/v1/aws/grants/decide", "Identity.aws_grant"),
@@ -244,7 +246,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("RegisterDevServer", &["call"]),
     ("Schedule", &["create", "run_now", "delete", "pause", "resume"]),
     ("Tasks", &["accept", "send_back", "cancel", "take_back", "reassign", "reopen", "retry", "start", "move", "answer", "edit", "board_edit", "board_delete"]),
-    ("Memory", &["write", "remove", "revert"]),
+    ("Memory", &["write", "remove", "revert", "dream_all"]),
     ("Stop", &["agents", "pane"]),
     ("Widget", &["install"]),
     ("Vault", &["share", "show", "rotate", "update", "import", "import_batch", "add_code"]),

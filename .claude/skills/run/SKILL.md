@@ -157,9 +157,11 @@ shows your real agents, that is a bug: stop it, check the `[dev] home:` line, an
   migrations. Two ways out: use an isolated home (`task dev` without the variable), or start the installed
   AgentMux build first and let it migrate the shared stores. A migration of the build's own data doesn't
   count.
-- **Starting the binaries by hand.** A launcher or host run by hand from `dist/cef-dev*` or `target/debug|release`
-  (not through `task dev`) has no isolated home, so it refuses at once with one line and exit code 2, and creates
-  no folder and starts no srv. Do not start it by hand: run `task dev`, which sets the home up. A home of your own
+- **Starting the binaries by hand.** A launcher, host or `agentmux-srv` (its `migrate` too, except `--verify`) run by
+  hand from `dist/cef-dev*`, `dist/bin` or `target/debug|release` (not through `task dev`) has no isolated home, so it
+  refuses at once with one line and exit code 2, and creates no folder and starts no srv. Setting only `HOME` or
+  `USERPROFILE` is not a home of its own: Windows asks the system for the home folder. Do not start it by hand: run
+  `task dev`, which sets the home up. A home of your own
   also works (`AGENTMUX_HOME_OVERRIDE=<empty folder> ./agentmux-launcher`), and the real home only with
   `AGENTMUX_DEV_USE_REAL_HOME=1`. (A Windows release-profile dev launcher has no console of its own: run from a
   shell you see its line, double-clicked it just exits.)

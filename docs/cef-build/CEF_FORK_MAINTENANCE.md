@@ -658,6 +658,10 @@ mechanical instead of a convention.
       two on macOS (`agentmux_process_requirement`, `rwhv_background_opaque_check`),
       one on Linux (`rwhv_background_opaque_check`)
 - [ ] §7.3 functional checks pass per platform
+- [ ] New hashes go with the new tags. Linux and macOS: `CEF_LINUX_RUNTIME_SHA256` and `CEF_MACOS_RUNTIME_SHA256`
+      in `cef-runtime-pins.sh` are the SHA-256 of each release `.tar.gz` (`sha256sum < file`). Windows:
+      `CEF_WINDOWS_LIBCEF_SHA256` in `windows-runtime-pin.sh` is that of `libcef.dll`. A build of a pinned tag
+      refuses any other file
 - [ ] All three pins bumped together (P2)
 
 **After updating the pins:**

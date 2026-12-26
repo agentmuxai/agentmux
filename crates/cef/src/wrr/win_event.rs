@@ -236,7 +236,7 @@ const QUIT_WATCHDOG_GRACE: std::time::Duration = std::time::Duration::from_milli
 
 /// Bound on how many extra watchdog cycles the "reducer shows a live,
 /// non-draining window" desync gets before the code falls back to trusting
-/// the OS signal alone (docs/plans/PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03.md).
+/// the OS signal alone (PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03).
 /// Worst-case added grace is `WATCHDOG_LAG_RETRIES_MAX * QUIT_WATCHDOG_GRACE`,
 /// and only when a live, non-draining window is genuinely still registered —
 /// bounded so this stays "quit a few seconds late with a loud log", not a
@@ -338,7 +338,7 @@ unsafe fn hide_windows(windows: &[HWND]) {
 /// Diagnostic-only: enumerate every app-class top-level window belonging to
 /// this process — regardless of visibility — and log hwnd/class/title/
 /// visible/iconic/rect for each. Called only from the watchdog's anomalous
-/// paths (a lag re-arm or the final quit-fire, PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03.md),
+/// paths (a lag re-arm or the final quit-fire, PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03),
 /// never from the per-WINEVENT hot path, so the extra `EnumWindows` pass here
 /// doesn't matter. Turns the old "reducer desync, investigate" log line —
 /// which told you the *counts* disagreed but nothing about which window the
@@ -466,7 +466,7 @@ fn is_reducer_lagging_os(
     armed && visible == 0 && (registered > 0 || !draining)
 }
 
-/// Pure decision (PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03.md): should the
+/// Pure decision (PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03): should the
 /// watchdog grant one more re-arm cycle to the "reducer shows a live,
 /// non-draining window" desync flavor, instead of trusting the OS `visible ==
 /// 0` snapshot immediately? `registered > 0 && !draining` is the least
@@ -651,7 +651,7 @@ cef::wrap_task! {
                 }
                 return;
             }
-            // PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03.md: `registered > 0
+            // PLAN_WRR_QUIT_WATCHDOG_LAG_RETRY_2026_08_03: `registered > 0
             // && !draining` means the reducer still shows a live window that
             // nobody has asked to close — the least ambiguous "do NOT quit"
             // signal it can produce. A single 3s grace period isn't always

@@ -14,6 +14,7 @@
         flex-direction: column;
         gap: var(--space-2);
         width: 100%;
+        container-type: inline-size;
         // Natural height — was capped to 40vh with its own internal
         // scroll (to keep a large session count from pushing the
         // templates tier off-screen), but that made My Agents and
@@ -486,6 +487,64 @@
         &.is-open i {
             transform: rotate(180deg);
         }
+    }
+}
+
+// A tile in a very narrow picker (a 240px pane at 200% zoom, or narrower): the logo column is dropped and the body
+// takes the full width; the timestamps stack and wrap under it, beside the chevron, so long names, seat tags and
+// computer tags never widen the grid past the pane.
+@container (max-width: 200px) {
+    .agent-view .agent-recent-sessions-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: var(--space-2);
+        row-gap: var(--space-1);
+        padding: var(--space-2);
+    }
+
+    .agent-view .agent-recent-sessions-icon {
+        display: none;
+    }
+
+    .agent-view .agent-recent-sessions-body {
+        grid-column: 1 / -1;
+    }
+
+    .agent-view .agent-recent-sessions-line1 {
+        min-width: 0;
+    }
+
+    // The name has its line to itself and the badges go under it: beside a badge only its first letters were left.
+    .agent-view .agent-recent-sessions-entry {
+        flex-basis: 100%;
+    }
+
+    .agent-view .agent-recent-sessions-line1 > :not(.agent-recent-sessions-entry) {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .agent-view .agent-recent-sessions-timestamps {
+        grid-column: 1;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--space-1);
+        min-width: 0;
+    }
+
+    .agent-view .agent-recent-sessions-ts {
+        min-width: 0;
+        flex-wrap: wrap;
+    }
+
+    .agent-view .agent-recent-sessions-ts-label,
+    .agent-view .agent-recent-sessions-ts-value {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .agent-view .agent-recent-sessions-menu-toggle {
+        grid-column: 2;
+        grid-row: 2;
     }
 }
 

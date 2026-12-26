@@ -96,7 +96,7 @@ pub(super) fn write_local_file(home: &Path, cmd: &CommandWriteEditorFileData) ->
         .map_err(|e| format!("writeeditorfile: {e}"))?;
 
     if !editor_may_change(&canonical, &canonical_home) {
-        return Err(format!("writeeditorfile: path {} is outside home directory", canonical.display()));
+        return Err(super::scratch::OUTSIDE_HOME.to_string());
     }
 
     let (out_bytes, had_unmappable) = encode_content(cmd);

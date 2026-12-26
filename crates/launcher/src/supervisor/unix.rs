@@ -418,9 +418,6 @@ pub(crate) async fn run_unix(
         tokio::time::interval(std::time::Duration::from_secs(5));
     teardown_check_interval
         .set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // Same distinct exit code as Windows so wedged-host teardown is
-    // unambiguous in log/exit-code triage across platforms.
-    const TEARDOWN_BACKSTOP_EXIT_CODE: i32 = 86;
     // "Upgrade & restart" (upgrade_restart.rs), as on Windows: srv's requests,
     // the user's answer in the native dialog, and what to start once quit.
     let mut upgrade_requests = crate::upgrade_restart::requests();
@@ -489,7 +486,7 @@ pub(crate) async fn run_unix(
                     crate::host_spawn::kill_process_group_gracefully(&host_child);
                     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                     crate::host_spawn::kill_process_group_forcefully(&host_child);
-                    break TEARDOWN_BACKSTOP_EXIT_CODE;
+                    break crate::teardown_backstop::EXIT_CODE;
                 }
             }
             _ = ui_probe_interval.tick() => {
@@ -583,7 +580,7 @@ pub(crate) async fn run_unix(
                 let code = status.code().unwrap_or(1);
                 if super::clean_exit_ends_launcher(code, relaunch.as_ref().is_some_and(|(_, at)| crate::upgrade_restart::still_confirmed(*at)), || crate::host_quit::finished(&state), || true).await || super::is_sandbox_unavailable_exit(code) {
                     log(&super::final_host_exit_line(code));
-                    break code;
+                    break crate::last_words::host_left_code(code, relaunch.is_some());
                 }
                 crate::host_quit::forget_dead_host_windows(&state).await;
                 // Classify system-OOM (wait it out) vs a genuine host fault
@@ -678,7 +675,7 @@ pub(crate) async fn run_unix(
                             Some(c) => host_child = c,
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }
@@ -700,7 +697,7 @@ pub(crate) async fn run_unix(
                                 HOST_RESTART_WINDOW.as_secs(),
                             ));
                             gave_up = Some("keeps crashing");
-                            break code;
+                            break crate::last_words::give_up_code(code);
                         }
                         host_restarts.push(now);
                         let was_degraded = host_degraded;
@@ -720,7 +717,7 @@ pub(crate) async fn run_unix(
                             Some(c) => host_child = relaunched(c, host_degraded),
                             None => {
                                 log("host relaunch failed to spawn — giving up");
-                                break code;
+                                break crate::last_words::give_up_code(code);
                             }
                         }
                     }

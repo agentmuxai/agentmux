@@ -34,6 +34,13 @@ fn leader(state: &AppState, agent_type: &str) -> AgentDefinition {
     def
 }
 
+/// The foreman, who alone here (with the super agent) makes another agent a leader.
+fn foreman(state: &AppState) -> AgentDefinition {
+    let def = agent(state, "host", false);
+    set_role(state, &def, "foreman");
+    def
+}
+
 fn set_role(state: &AppState, def: &AgentDefinition, role: &str) {
     let seat = crate::registry::AgentSeat { role: role.to_string(), ..Default::default() };
     state.mstore.agent_seat_set(&def.id, Some(&seat)).unwrap();
@@ -63,7 +70,7 @@ fn audited(by: &AgentDefinition) -> Vec<crate::backend::reactive::AuditLogEntry>
 #[tokio::test]
 async fn an_agent_sets_a_whole_roster_in_one_call_with_no_words_from_the_operator() {
     let (state, _dir) = seated_state();
-    let (me, lead, worker) = (leader(&state, "host"), agent(&state, "host", false), agent(&state, "host", false));
+    let (me, lead, worker) = (foreman(&state), agent(&state, "host", false), agent(&state, "host", false));
     let (status, body) = call(
         &state,
         Some(&me),
@@ -84,7 +91,7 @@ async fn an_agent_sets_a_whole_roster_in_one_call_with_no_words_from_the_operato
     // It shows in the directory My Agents, the pane header and the Swarm read.
     let listed = state.mstore.agent_def_list().unwrap();
     assert_eq!(listed.iter().find(|d| d.id == lead.id).unwrap().seat, Some(l));
-    assert_eq!(seat_of(&state, &me).map(|s| s.role).as_deref(), Some("leader"), "the caller's own seat is not touched");
+    assert_eq!(seat_of(&state, &me).map(|s| s.role).as_deref(), Some("foreman"), "the caller's own seat is not touched");
 }
 
 #[tokio::test]
@@ -104,7 +111,7 @@ async fn an_agent_clears_a_seat_with_null() {
 #[tokio::test]
 async fn the_audit_log_names_the_calling_agent_and_never_the_operator() {
     let (state, _dir) = seated_state();
-    let (me, a, b) = (leader(&state, "host"), agent(&state, "host", false), agent(&state, "host", false));
+    let (me, a, b) = (foreman(&state), agent(&state, "host", false), agent(&state, "host", false));
     let (status, body) = call(
         &state,
         Some(&me),
@@ -619,4 +626,61 @@ async fn the_steward_duty_is_taken_from_its_holder_only_by_who_may_change_the_ho
     let (status, body) = call(&state, Some(&ldr), json!({ "seats": [take, give(&newcomer)] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!state.mstore.agent_steward_get(&holder.id) && state.mstore.agent_steward_get(&newcomer.id));
+}
+
+#[tokio::test]
+async fn only_the_foreman_or_the_super_agent_makes_a_leader() {
+    let (state, _dir) = seated_state();
+    let (lead, report, sup, other) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..Default::default() };
+    state.mstore.agent_seat_set(&report.id, Some(&seat)).unwrap();
+    let one = |who: &AgentDefinition, seat: Value| json!({ "seats": [{ "agent": who.slug, "seat": seat }] });
+
+    // Not for an agent it leads.
+    for role in ["leader", "foreman"] {
+        let (status, body) = call(&state, Some(&lead), one(&report, json!({ "role": role, "lead": lead.slug }))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("the foreman makes"), "{body}");
+    }
+    assert_eq!(seat_of(&state, &report).unwrap().role, "worker");
+    // A lead's ordinary change still works.
+    let (status, body) = call(&state, Some(&lead), one(&report, json!({ "role": "specialist", "lead": lead.slug, "area": "docs" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Nor for its lead, by an agent that already is a leader.
+    set_role(&state, &report, "leader");
+    let (status, body) = call(&state, Some(&report), one(&lead, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(seat_of(&state, &lead).is_none());
+    // A role already held is kept through an edit.
+    let (status, body) = call(&state, Some(&report), one(&report, json!({ "role": "leader", "area": "platform" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let boss = foreman(&state);
+    let (status, body) = call(&state, Some(&boss), one(&lead, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    set_role(&state, &sup, "super");
+    let (status, body) = call(&state, Some(&sup), one(&other, json!({ "role": "leader" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_on_another_machine_makes_no_leader_here() {
+    use crate::backend::agent_seat::{may_change_seat, SeatCaller};
+    let (state, _dir) = seated_state();
+    let (led, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some("AgentY@narko".into()), ..Default::default() };
+    state.mstore.agent_seat_set(&led.id, Some(&seat)).unwrap();
+    let defs = state.mstore.agent_def_list().unwrap();
+    let may = |who: &str, role: Option<&str>, id: &str, new: &str| may_change_seat(&state.mstore, &defs, SeatCaller::Remote { who, role }, id, Some(new));
+
+    // Not for an agent it leads here, whatever its role there; its ordinary changes still work.
+    assert!(may("agenty@narko", None, &led.id, "leader").is_err());
+    assert!(may("agenty@narko", Some("foreman"), &led.id, "foreman").is_err());
+    assert!(may("agenty@narko", None, &led.id, "worker").is_ok());
+    // Nor for any other agent here, as a leader or the foreman on its own machine.
+    for role in ["leader", "foreman"] {
+        assert!(may("someone@narko", Some(role), &target.id, "leader").is_err());
+        assert!(may("someone@narko", Some(role), &target.id, "worker").is_ok());
+    }
 }

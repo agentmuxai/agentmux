@@ -12,17 +12,19 @@ Project documentation organized by type.
 | [`brand-icons/`](brand-icons) | Logo/icon assets |
 | [`cef-build/`](cef-build) | Guides for building the patched `libcef.so` from source |
 | [`cef-patches/`](cef-patches) | Patches applied to the vendored CEF source |
-| [`debug/`](debug) | Screenshots and captures attached to a specific investigation |
+| [`debug/`](debug) | Runbooks for debugging and recovering a running AgentMux |
 | [`examples/`](examples) | Working samples for extension points, e.g. a third-party pane tab widget ([`examples/widgets/`](examples/widgets)) |
 | [`incident/`](incident) | Incident write-ups and recovery runbooks |
-| [`investigations/`](investigations) | Active bug investigations with reproduction steps |
-| [`plans/`](plans) | Standalone implementation plans |
 | [`providers/`](providers) | Provider (Claude/Codex/etc.) integration notes |
 | [`reports/`](reports) | Session reports, handoff notes, bug fix summaries |
-| [`research/`](research) | Research into technologies, approaches, and design options |
 | [`retro/`](retro) | Post-incident retrospectives |
 | [`specs/`](specs) | Specs, design explorations, and implementation plans, from draft through implemented |
 | [`status/`](status) | Point-in-time subsystem status snapshots |
+
+Reports, retrospectives, incident write-ups, research, plans and status notes do not belong in this public
+repository: [`scripts/check-closed-docs-folders.mjs`](../scripts/check-closed-docs-folders.mjs) refuses a file in
+a folder under `docs/` that has been closed. Where a document or comment names one that is not here, a copy
+is kept outside the repository.
 
 This table is checked by [`scripts/check-docs-dir-map.mjs`](../scripts/check-docs-dir-map.mjs) on every PR: every directory
 listed here must exist, and every directory under [`docs/`](.) must be listed. The

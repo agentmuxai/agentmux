@@ -1,0 +1,115 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a repair of the shared transcript store that worked ([`repair`]) does with the notices of the damage
+//! ([`damage`]): it closes them, and one new notice says what came of it. A notice of damage asks for a restart; left
+//! open after the repair it would ask for one again and again.
+//!
+//! Each version of AgentMux keeps its own notices, but the store and the record of its last repair are shared. So this
+//! runs at every start and goes by that record: a repair another version ran settles this version's notices too.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use agentmux_common::incidents::{self, Incident};
+
+use super::damage::{self, INCIDENT_KIND};
+use crate::backend::storage::filestore::repair::{self, Last, Outcome};
+
+/// The `kind` of the notice that says what a repair did.
+pub const REPAIRED_KIND: &str = "transcript_repaired";
+
+/// Agents named in the notice; the rest are counted.
+const NAMED: usize = 3;
+
+/// At a start, once a repair that was asked for has had its turn (`ran`, if there was one) and before the store opens.
+pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
+    if let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) {
+        for did in settling(db, ran, now_ms) {
+            settle(Path::new(&dir), &did);
+        }
+    }
+}
+
+/// What settles the notices older than it, in order: the last repair, when it worked and is finished, and this start's check
+/// that found the store sound, which leaves no record.
+fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
+    let (asked, last) = repair::status(db);
+    // The record is written before the rebuilt store is moved in. While the repair is still asked for, that may have failed.
+    if asked.is_some() {
+        return Vec::new();
+    }
+    let repaired = last.filter(|l| l.error.is_none() && !l.restore_pending);
+    let sound = matches!(ran, Some(Outcome::NotNeeded)).then(|| Last { at_ms: now_ms, ..Default::default() });
+    repaired.into_iter().chain(sound).collect()
+}
+
+/// Close the open notices of damage in `dir` that are older than `last`, and record what it did. `None`: none was open.
+fn settle(dir: &Path, last: &Last) -> Option<Incident> {
+    let path = dir.join(incidents::FILE_NAME);
+    let settled: Vec<Incident> = incidents::read(&path, usize::MAX)
+        .into_iter()
+        .filter(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.at_ms < last.at_ms)
+        .collect();
+    if settled.is_empty() {
+        return None;
+    }
+    // The new notice first: if it can't be written, the old ones stay.
+    let told = notice(last);
+    if let Err(e) = incidents::append(&path, &told) {
+        tracing::warn!(error = %e, "history repair: couldn't record what it did as a notice");
+        return None;
+    }
+    for i in &settled {
+        if let Err(e) = incidents::append_ack(&path, &i.id, told.at_ms) {
+            tracing::warn!(error = %e, id = %i.id, "history repair: couldn't close the notice of the damage");
+        }
+    }
+    tracing::info!(closed = settled.len(), "history repair: the notices of the damage are closed");
+    Some(told)
+}
+
+fn notice(last: &Last) -> Incident {
+    // Known before the rebuilt store is moved in, so a repair that was cut off right after it has it too.
+    let rebuilt = last.before_bytes > 0;
+    let (what, did) = if rebuilt {
+        ("The shared history database was repaired", "AgentMux rebuilt it from everything it could still read, and the rebuilt database passed its check.")
+    } else {
+        ("The shared history database is sound again", "AgentMux checked it at the start and found no damage, so it was not rebuilt.")
+    };
+    let mut i = Incident::new(REPAIRED_KIND, what, "srv");
+    i.did.push(did.to_string());
+    if !last.damaged_zones.is_empty() {
+        // The record doesn't say how many were found.
+        i.did.push("It also looked for an older whole copy of each damaged conversation, and put back any it found.".to_string());
+    }
+    if let Some(name) = Path::new(&last.kept_as).file_name() {
+        i.did.push(format!("The damaged file is kept as {} in shared/agents/transcripts.", name.to_string_lossy()));
+    }
+    i.did.push("You need not do anything.".to_string());
+    if last.rows_lost > 0 {
+        i.lost.push(lost(last));
+    } else if rebuilt && !last.original_verified {
+        i.lost.push("Perhaps nothing. AgentMux couldn't make sure that the damaged file holds nothing more.".to_string());
+    }
+    i
+}
+
+/// What could not be read, and whose it was. "At least": what the damaged index no longer lists is not counted.
+fn lost(last: &Last) -> String {
+    let pieces = if last.rows_lost == 1 { "At least 1 piece of saved data".to_string() } else { format!("At least {} pieces of saved data", last.rows_lost) };
+    let whose: BTreeSet<String> = last.damaged_zones.iter().map(|z| damage::owner_of(z)).collect();
+    let mut names: Vec<String> = whose.iter().take(NAMED).cloned().collect();
+    if whose.len() > NAMED {
+        names.push(format!("{} more", whose.len() - NAMED));
+    }
+    match names.pop() {
+        None => format!("{pieces} on the damaged pages."),
+        Some(only) if names.is_empty() => format!("{pieces} on the damaged pages, from {only}."),
+        Some(end) => format!("{pieces} on the damaged pages, from {} and {end}.", names.join(", ")),
+    }
+}
+
+#[cfg(test)]
+#[path = "repaired_tests.rs"]
+mod tests;

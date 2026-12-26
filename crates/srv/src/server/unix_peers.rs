@@ -34,11 +34,11 @@ pub(super) struct End {
 /// The connected unix sockets of this machine, by inode.
 pub(super) type Connected = HashMap<u32, End>;
 
-/// Whether one of the sockets in `client` connected to a listener's socket in `server`.
+/// Whether one of the sockets in `client` connected to a listener's socket in `server`, or is the other end of a pair `server`
+/// holds, as the client that started a tmux server keeps one. The two ends of a pair are alike: the caller knows which process
+/// is the server.
 pub(super) fn is_client_of(client: &HashSet<u32>, server: &HashSet<u32>, connected: &Connected) -> bool {
-    client.iter().filter_map(|inode| connected.get(inode)).any(|end| {
-        !end.named && server.contains(&end.peer) && connected.get(&end.peer).is_some_and(|other| other.named)
-    })
+    client.iter().filter_map(|inode| connected.get(inode)).any(|end| !end.named && server.contains(&end.peer) && connected.contains_key(&end.peer))
 }
 
 /// The inodes of the sockets process `pid` holds. Empty when they can't be read.
@@ -173,10 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_with_no_listener_has_no_server() {
-        let (one, two) = UnixStream::pair().unwrap();
+    fn the_ends_of_a_pair_belong_together_and_to_no_other() {
+        let ((one, two), (other, _its_end)) = (UnixStream::pair().unwrap(), UnixStream::pair().unwrap());
         let all = connected().unwrap();
-        assert!(!is_client_of(&inode(&one), &inode(&two), &all) && !is_client_of(&inode(&two), &inode(&one), &all));
+        assert!(is_client_of(&inode(&one), &inode(&two), &all) && is_client_of(&inode(&two), &inode(&one), &all));
+        assert!(!is_client_of(&inode(&other), &inode(&two), &all));
     }
 
     #[test]

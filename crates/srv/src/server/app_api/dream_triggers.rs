@@ -62,17 +62,34 @@ fn read_the_memory(d: &Dream) -> bool {
 
 const READ_STATES: [&str; 6] = [dstate::READY, dstate::APPLIED, dstate::PARTLY, dstate::REFUSED, dstate::REJECTED, dstate::REVERTED];
 
+/// What an agent's memory is to a new pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemoryState {
+    /// It has none: nothing to read.
+    Empty,
+    /// Its last pass read what is there now.
+    Unchanged,
+    /// It has something no pass has read.
+    Changed,
+}
+
 /// Whether the agent's memory changed since its last pass read it. An agent with no memory has not changed; one never
 /// dreamed has changed as soon as it has any. A pass read the memory when it started, so a note written while it ran is a
 /// change; a note file taken away since (not by a pass) is one too, though it leaves no version.
-pub(crate) fn memory_changed(state: &AppState, agent_id: &str) -> Result<bool, String> {
+pub(crate) fn memory_state(state: &AppState, agent_id: &str) -> Result<MemoryState, String> {
     let owner_id = SelfOwner::Uid(agent_id).owner_id(&state.mstore).map_err(|e| e.to_string())?;
     let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id).map_err(|e| e.to_string())?;
-    let Some(changed) = changed else { return Ok(false) };
+    let Some(changed) = changed else { return Ok(MemoryState::Empty) };
     let last = state.id_store.dream_last_read(memory_kind::PERSONAL, agent_id, &READ_STATES).map_err(|e| e.to_string())?;
-    let Some(pass) = last else { return Ok(true) };
+    let Some(pass) = last else { return Ok(MemoryState::Changed) };
     let read_at = pass.started_at_ms.or(pass.ended_at_ms).unwrap_or(pass.created_at_ms);
-    Ok(changed > read_at || note_taken_away(state, agent_id, &pass, read_at)?)
+    let changed = changed > read_at || note_taken_away(state, agent_id, &pass, read_at)?;
+    Ok(if changed { MemoryState::Changed } else { MemoryState::Unchanged })
+}
+
+/// [`memory_state`], for a trigger that only asks whether there is something new.
+pub(crate) fn memory_changed(state: &AppState, agent_id: &str) -> Result<bool, String> {
+    Ok(memory_state(state, agent_id)? == MemoryState::Changed)
 }
 
 /// Whether a note the last pass read is gone from the memory folder, and no pass of the agent took it away. A folder that

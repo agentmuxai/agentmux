@@ -24,6 +24,7 @@ import { Button } from "@/app/element/ui";
 import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/app/store/pane-requests";
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
+import { RequestDetails } from "@/app/view/vault/vault-request-details";
 import { deepSeekKeyRequestIds, declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequestAnswerable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
 import { CLIP, clip } from "@/app/view/vault/vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
@@ -60,11 +61,16 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
     const shown = promptTitle(props.use, true);
     return (
         <section class="vault-request-card" data-prompt-class={promptClassOf("vault.use")} aria-label={title}>
-            <PromptHeader class={promptClassOf("vault.use")} />
+            {/* Saving a password the agent already changed allows nothing: its buttons answer "Save?". */}
+            <PromptHeader class={promptClassOf("vault.use")} label={props.use.agent_typed ? t("vault.use.typed.header") : undefined} />
+            {/* What a no costs comes before the question: in a short, zoomed pane the question alone can fill the card. */}
+            <Show when={props.use.agent_typed}>
+                <p class="vault-request-card-warning">{t("vault.use.typed.warning")}</p>
+            </Show>
             <h3 class="vault-request-card-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h3>
-            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} />
+            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} warnedAbove />
             <DenyAll agent={props.use.agent} />
         </section>
     );
@@ -99,6 +105,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                 />
             </h3>
             <div class="vault-request-card-body">
+                <RequestDetails request={r} />
                 {r.why && (
                     <p>
                         <Slotted k="vaultRequestCards.reason" slots={{ agent: () => <Clipped text={r.agent} max={CLIP.name} /> }} />{" "}

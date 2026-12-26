@@ -9,6 +9,7 @@
 use agentmux_common::api_types::PanePlaceRequest;
 
 use super::app_api::floater_place;
+use super::unsaved_editor::{self, Act};
 use super::*;
 use crate::backend::obj::Block;
 use crate::backend::rpc_types::{CommandPaneOpenData, PaneOpenResult};
@@ -101,6 +102,10 @@ pub(crate) async fn dock_all(state: &AppState, agent_uid: &str, home_block: &str
         if src_tab == tgt_tab {
             continue;
         }
+        if let Some((_, why)) = unsaved_editor::refusal(state, &pane, Act::Move).await {
+            tracing::info!(pane = %pane, "agent stop: a floating pane stays floating: {why}");
+            continue;
+        }
         match redock_into(state, &pane, (&src_tab, &src_ws), (&tgt_tab, &tgt_ws), None).await {
             Ok(_) => docked += 1,
             Err(e) => tracing::warn!(pane = %pane, "agent stop: a floating pane could not be docked: {e}"),
@@ -139,6 +144,9 @@ pub(super) async fn dock(state: &AppState, agent: &str, req: &PanePlaceRequest) 
     };
     if src_tab == tgt_tab {
         return refuse(StatusCode::CONFLICT, format!("NOT_FLOATING: {target} is already in your tab"));
+    }
+    if let Some((status, text)) = unsaved_editor::refusal(state, target, Act::Move).await {
+        return refuse(status, text);
     }
     let beside = split.map(|c| (own, c));
     let ret = match redock_into(state, target, (&src_tab, &src_ws), (&tgt_tab, &tgt_ws), beside).await {
@@ -194,6 +202,9 @@ pub(crate) async fn float_pane(
     let Some((src_tab, src_ws)) = home_of(state, target).await else {
         return Err((StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab")));
     };
+    if let Some(refusal) = unsaved_editor::refusal(state, target, Act::Move).await {
+        return Err(refusal);
+    }
     let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     // The caller's window opens the floater, and the pane's own where the caller's is not known or has none. With
     // neither there is nothing to open it: the pane is left where it is instead of being torn off unseen.

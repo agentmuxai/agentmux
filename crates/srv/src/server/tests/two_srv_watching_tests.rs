@@ -6,7 +6,40 @@
 //! (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §5.2).
 
 use super::two_srv::{start_host, start_viewer, Next};
+use crate::backend::rpc::engine::WshRpcEngine;
+use crate::backend::rpc_types::{RpcContext, RpcMessage};
 use crate::server::app_api::viewer::{stop_watching_impl, watching_impl};
+use crate::server::AppState;
+
+async fn call_stop_watching(state: &AppState, ctx: RpcContext, device_id: &str, resume: bool) -> RpcMessage {
+    let (engine, mut rx) = WshRpcEngine::new();
+    crate::server::app_api::viewer::register(&engine, state);
+    engine.set_rpc_context(ctx);
+    let data = serde_json::json!({ "device_id": device_id, "resume": resume });
+    engine.handle_message(RpcMessage { command: "viewer.stop-watching".to_string(), reqid: "req-1".to_string(), data: Some(data), ..Default::default() });
+    tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_window_lets_a_stopped_device_watch_again() {
+    let host = start_host();
+    let viewer = start_viewer(&host);
+    let device = viewer.pair(&host, "Pixel").await.unwrap();
+    let path = "/agentmux/viewer/agents";
+
+    let stopped = call_stop_watching(&host.state, RpcContext::default(), &device.device_id, false).await;
+    assert!(stopped.error.is_empty(), "the handler asks no proof to stop: {}", stopped.error);
+    let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+    for ctx in [RpcContext::default(), agent] {
+        let refused = call_stop_watching(&host.state, ctx, &device.device_id, true).await;
+        assert!(refused.error.starts_with("FORBIDDEN"), "{}", refused.error);
+        assert_eq!(viewer.get(&device, path).await.unwrap().status().as_u16(), 403, "still stopped");
+    }
+
+    let allowed = call_stop_watching(&host.state, RpcContext::operator_for_tests(), &device.device_id, true).await;
+    assert!(allowed.error.is_empty(), "{}", allowed.error);
+    assert_eq!(viewer.get(&device, path).await.unwrap().status().as_u16(), 200, "allowed by the person");
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allowed() {

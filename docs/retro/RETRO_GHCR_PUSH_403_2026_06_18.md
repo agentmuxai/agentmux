@@ -43,7 +43,7 @@ The workflow was merged in PR #1347 and the first build triggered on v0.45.0 (20
 
 **Options A and B are blocked** — the repo's "Workflow permissions" setting is grayed out, meaning the org has locked the default at the org level. Repo admins cannot override it.
 
-**Option C — implemented** (`commit 15cad7e3`): The repo already had a PAT with `write:packages` scope stored as secret `A5AF_PACKAGES_TOKEN`. Updated the login step to use it:
+**Option C — implemented** (`commit 15cad7e3`): The repo already had a PAT with `write:packages` scope stored as a repository secret. Updated the login step to use it:
 
 ```yaml
 - name: Log in to GitHub Container Registry
@@ -51,7 +51,7 @@ The workflow was merged in PR #1347 and the first build triggered on v0.45.0 (20
   with:
     registry: ghcr.io
     username: ${{ github.actor }}
-    password: ${{ secrets.A5AF_PACKAGES_TOKEN }}   # was: secrets.GITHUB_TOKEN
+    password: ${{ secrets.<packages token> }}   # was: secrets.GITHUB_TOKEN
 ```
 
 No secret creation needed — the PAT was already present. Fix was a one-line workflow change.

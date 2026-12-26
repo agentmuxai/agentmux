@@ -364,12 +364,17 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         return Ok(format!("NOT SENT to {to} — {why}"));
     }
     if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return sent_text(to, result, &id);
+        return sent_text(to, result, &id).map(|text| text + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id);
+        return held_text(to, result, &id).map(|text| text + &reminder_line(result));
     }
     delivery_failure(to, result)
+}
+
+/// The factory rules' reminder srv put on an answer, as its own line; empty when there is none.
+pub(crate) fn reminder_line(result: &Value) -> String {
+    result.get("reminder").and_then(|v| v.as_str()).map(|line| format!("\n{line}")).unwrap_or_default()
 }
 
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.

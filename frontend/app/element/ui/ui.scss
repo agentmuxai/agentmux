@@ -206,7 +206,11 @@
     align-items: stretch;
     // A narrow pane wraps the options onto another line instead of clipping the last.
     flex-wrap: wrap;
+    box-sizing: border-box;
     max-width: 100%;
+    // Room for the options' -1px joined-border margin, so the first option starts at the row's left edge and a
+    // wrapped option starts at that same edge instead of 1px to its left.
+    padding-left: 1px;
     row-gap: var(--space-1);
 }
 
@@ -214,12 +218,9 @@
     @include line.line-control;
     @include line.tone(neutral);
     position: relative;
-
-    // Joined borders: each option overlaps its left neighbour's line, and
-    // the hovered or selected one is raised so its full line shows.
-    & + & {
-        margin-left: -1px;
-    }
+    // Joined borders: each option overlaps its left neighbour's line, and the
+    // hovered or selected one is raised so its full line shows.
+    margin-left: -1px;
 
     &:hover,
     &[aria-checked="true"],

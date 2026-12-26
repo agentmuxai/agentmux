@@ -54,6 +54,7 @@ pub(crate) const CREATED_BY_CONTENT: &str = "agent:created_by";
 pub(crate) fn written_only_by_srv(content_type: &str) -> bool {
     content_type == WORKER_OF_CONTENT || content_type == CREATED_BY_CONTENT || content_type == crate::backend::model_gateway::launch::CONTENT_TYPE || content_type == crate::backend::model_gateway::switch::PREVIOUS_TYPE
         || content_type == crate::backend::model_gateway::launch::LEAVING_TYPE
+        || content_type == crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT
 }
 
 /// The agent that made `def_id`: the one that created it, or the leader it is a worker of.

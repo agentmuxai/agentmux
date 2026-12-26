@@ -107,3 +107,32 @@ async fn a_sign_in_does_not_start_a_stopped_agent_to_tell_it() {
     assert!(message.contains("Signed in again at 09:05."), "{message}");
     cleanup(&[&block]);
 }
+
+/// The same after a restart, when the stop is only on the pane's record: its pane registered a controller again.
+#[tokio::test]
+async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+
+    assert_eq!(resume::tell_with(Some(state.mstore.as_ref()), &block, "Signed in again at 09:05."), resume::Told::Held);
+
+    let (message, _held) = held_notes::attach(&block, "hello");
+    assert!(message.contains("Signed in again at 09:05."), "{message}");
+    cleanup(&[&block]);
+}
+
+/// A change to the agent's model or key restarts its panes; a stopped one takes the change when it is next started.
+#[tokio::test]
+async fn a_change_that_restarts_an_agents_panes_leaves_a_stopped_one_stopped() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
+    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+
+    assert_eq!(restart_panes_of(&state, "ag"), (0, 1, Vec::new()));
+
+    assert_eq!(desired(&state, &block).as_deref(), Some(DESIRED_STOPPED));
+    cleanup(&[&block]);
+}

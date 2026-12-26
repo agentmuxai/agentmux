@@ -639,7 +639,7 @@ describe("AgentPresentationView callbacks", () => {
         const AH = opts("useAuthHealth");
         note("agentDefinitionId", AH.agentDefinitionId());
         same("status", AH.status, F.launch);
-        same("refreshLinkedAccountId", AH.refreshLinkedAccountId, F.account.refreshLinkedAccountId);
+        same("account", AH.account, F.account);
 
         step("the failure row and held messages");
         const FR = opts("useFailureRow");
