@@ -164,6 +164,13 @@ async function leave(close: () => Promise<unknown>): Promise<void> {
     }
 }
 
+/** A close of a floating pane's window that came from the OS: asked about what it holds unsaved, then closed by its
+ *  `label`. Nothing quits and the agents in it are not this close's question. */
+export async function requestCloseFloatingWindow(label: string): Promise<void> {
+    if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
+    await getApi().closeWindowByLabel(label);
+}
+
 /** Close this window, as the close button, ☰ → Exit and the palette do.
  *  Warns first when an agent in it is mid-turn. */
 export async function requestCloseWindow(): Promise<void> {

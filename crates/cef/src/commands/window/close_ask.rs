@@ -14,9 +14,12 @@
 //! page that is hung or not listening is closed by asking again: after a close [`FORCE_AFTER`] or
 //! more past a request it never answered, the host makes the close itself, the `close_window` way.
 //!
-//! Every close the host itself decided on goes through `ui_tasks::post_close_window`, which marks
-//! the window ([`approve`]); a marked window is never asked. So the page's own close, a quit and a
-//! merge all pass, and only a close nobody decided on is asked about.
+//! A floating pane's window is asked too, for what it holds unsaved.
+//!
+//! Every close the host itself decided on marks the window first ([`approve`]):
+//! `ui_tasks::post_close_window`, and `close_window_by_label`, which closes a floating pane with a
+//! raw `WM_CLOSE`. A marked window is never asked. So the page's own close, a quit and a merge all
+//! pass, and only a close nobody decided on is asked about.
 //!
 //! macOS is left as it was: its windows have no OS close of their own (the buttons are the page's),
 //! and what reaches the host there is the app quitting, which is not a window's question.
@@ -54,16 +57,20 @@ pub(crate) enum OsClose {
     Proceed,
 }
 
-/// Whether a close the OS asked for is put to the page. Only a user's window can be asked (`main`
-/// and `window-*`), only once its page is up (`page_ready`: it registered its srv window), never
+/// Whether a close the OS asked for is put to the page. Only a user's window can be asked (`main`,
+/// `window-*` and a floating pane's `floating-*`), only once its page is up (`page_ready`: it registered its srv window), never
 /// during a quit, and never when the host already decided the close.
 pub(crate) fn decide(label: &str, page_ready: bool, quitting: bool, approved: bool) -> OsClose {
-    let users_window = label == "main" || label.starts_with("window-");
+    let users_window = label == "main" || label.starts_with("window-") || is_floating(label);
     if users_window && page_ready && !quitting && !approved {
         OsClose::Ask
     } else {
         OsClose::Proceed
     }
+}
+
+fn is_floating(label: &str) -> bool {
+    label.starts_with("floating-")
 }
 
 /// The closes decided on, and the requests the page has not answered yet.
@@ -117,7 +124,7 @@ impl Asks {
 
 static ASKS: LazyLock<Mutex<Asks>> = LazyLock::new(|| Mutex::new(Asks::default()));
 
-/// The host decided to close `label` (`ui_tasks::post_close_window`): its close is not asked about.
+/// The host decided to close `label`: its close is not asked about.
 pub(crate) fn approve(label: &str) {
     ASKS.lock().approve(label, Instant::now());
 }
@@ -146,10 +153,12 @@ fn is_new_window(had: Option<&str>, registers: &str) -> bool {
 /// For a close of `label` that came from the OS, on the UI thread. On `Ask` the caller holds the
 /// close back: the page has been told, and closes the window itself; or it never answered, and the
 /// close is posted ([`ForcedCloseTask`]).
-pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
+pub(crate) fn os_close(state: &Arc<AppState>, made_with: &str) -> OsClose {
     if cfg!(target_os = "macos") {
         return OsClose::Proceed;
     }
+    // A window's own callbacks know the label it was made with; a warm pool floater's page is known by its new one.
+    let label = &crate::commands::pane_pool::current_label(made_with);
     let approved = ASKS.lock().is_approved(label, Instant::now());
     let page_ready = state.backend_window_id(label).is_some();
     if decide(label, page_ready, state.is_quitting(), approved) == OsClose::Proceed {
@@ -171,7 +180,8 @@ pub(crate) fn os_close(state: &Arc<AppState>, label: &str) -> OsClose {
     OsClose::Ask
 }
 
-/// `close_request_seen` from the page: `{ label, seq }`. Its close, if it makes one, comes as `close_window`.
+/// `close_request_seen` from the page: `{ label, seq }`. Its close, if it makes one, comes as `close_window`,
+/// or as `close_window_by_label` from a floating pane.
 pub(crate) fn seen(args: &serde_json::Value) -> serde_json::Value {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("main");
     let seq = args.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -188,9 +198,31 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
-            let _ = super::close_window(&self.state, &serde_json::json!({ "label": self.label }));
+            let args = serde_json::json!({ "label": self.label });
+            // A floating pane closes by its label: `close_window`'s task does not fit its window.
+            let _ = if is_floating(&self.label) {
+                tell_srv_closed(&self.state, &self.label);
+                super::close_window_by_label(&self.state, &args)
+            } else {
+                super::close_window(&self.state, &args)
+            };
         }
     }
+}
+
+/// A floating pane's srv window is normally removed once its browser has closed. That of a page that never answers may
+/// not finish closing, and the pane would then be back at the next start and still count as open, so srv is told here.
+fn tell_srv_closed(state: &Arc<AppState>, label: &str) {
+    let Some(window_id) = state.backend_window_id(label) else { return };
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let stays = state.stays_running_after_close();
+    let label = label.to_string();
+    crate::launcher_ipc::report_panes_reaped(label.clone());
+    std::thread::spawn(move || {
+        crate::client::backend_close_window(&web_endpoint, &window_id, stays);
+        // Forgotten, so a browser that does finish closing does not ask srv a second time.
+        crate::launcher_ipc::report_backend_window_id_unregistered(label);
+    });
 }
 
 #[cfg(test)]
@@ -209,7 +241,14 @@ mod tests {
         assert_eq!(decide("main", true, false, true), OsClose::Proceed);
         // Not a user's window.
         assert_eq!(decide("browser-pane-1", true, false, false), OsClose::Proceed);
-        assert_eq!(decide("floating-pane-1", true, false, false), OsClose::Proceed);
+    }
+
+    #[test]
+    fn a_floating_pane_is_asked_once_its_page_is_up() {
+        assert_eq!(decide("floating-9f8e7d", true, false, false), OsClose::Ask);
+        // Still warm in the pool: no page of the user's is up.
+        assert_eq!(decide("floating-pool-abc123", false, false, false), OsClose::Proceed);
+        assert_eq!(decide("floating-9f8e7d", true, false, true), OsClose::Proceed);
     }
 
     #[test]
