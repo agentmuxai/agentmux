@@ -454,7 +454,7 @@ declared_routes! {
 fn authed_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(service_shell_and_vault_routes())
-        .merge(super::move_in_routes::move_in_routes())
+        .merge(super::move_in_routes::move_in_routes().route_layer(middleware::from_fn(super::move_in_routes::panel_only)))
         .merge(streamed_browser_routes())
         .merge(agent_api_routes())
         .merge(muxspect_routes())
