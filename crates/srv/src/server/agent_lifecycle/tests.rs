@@ -388,7 +388,7 @@ async fn the_start_check_says_why_and_stops_nobody() {
 
     let why = start_blocked_with(&state, "ag-check-new", || Some(89.0), || Some(96.0)).expect("a stop of one cannot free 3.8 GB");
     assert!(why.starts_with("capacity: memory commit is at 89%") && why.contains("no agent was stopped"), "{why}");
-    assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(86.0), || Some(50.0)), None, "one stop covers 0.5 GB");
+    assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(86.0), || Some(20.0)), None, "one stop covers 0.2 GB");
     assert_eq!(start_blocked_with(&state, "ag-check-new", || Some(40.0), || Some(96.0)), None, "under the limit");
     assert!(blocks.iter().all(|b| !was_stopped(&state, b)), "the check stopped an agent");
     admit_start_with(&state, "ag-check-new", || None).await.expect("and it claimed no room: the real start is admitted");

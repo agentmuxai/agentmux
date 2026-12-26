@@ -211,9 +211,9 @@ pub(super) async fn claim_and_deliver(
         }
         // Not held, and its agent can't work now: injected it would start a turn that ends in an error (HTTP 429).
         // The claim goes back to the relay, which offers the message again on a later pull; nothing is kept here.
-        if hooks.wake_for_relayed(&req) || hooks.give_back_for_unavailable(mstore, handler, &req) { // the first: it is being started
-            super::live_names::await_start(agent_id);
-            delivery_status::left_at_relay(agent_id);
+        let woken = hooks.wake_for_relayed(&req);
+        if woken || hooks.give_back_for_unavailable(mstore, handler, &req) {
+            wait_at_relay(agent_id, woken);
             steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::GivenBack);
             note_flow(&req, MessageFlowOutcome::Queued);
             hooks.settle_files(&req, false);
@@ -237,6 +237,15 @@ pub(super) async fn claim_and_deliver(
         delivery_status::can_work_again(agent_id);
     }
     AgentSyncOutcome::Ok
+}
+
+/// A claim is going back to the relay: pull again once the agent is up. One that is only being started (`woken`)
+/// gets the message then and is told nothing; one that could not work is told once when it can.
+fn wait_at_relay(agent_id: &str, woken: bool) {
+    super::live_names::await_start(agent_id);
+    if !woken {
+        delivery_status::left_at_relay(agent_id);
+    }
 }
 
 /// A claimed message was kept here for its agent to receive later: logged, noted, and counted as taken. Its sender hears `accepted`

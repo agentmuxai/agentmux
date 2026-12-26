@@ -737,12 +737,17 @@ async fn a_message_for_an_agent_agentmux_stopped_goes_back_to_the_relay_while_it
     let agent = agent_name();
     let (handler, typed) = live_pane(&agent_name());
     crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().push(agent.clone());
+    // Notes are held through the process-wide handler, so the agent is known there for one to show.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    global.register_agent(&agent, &format!("blk-global-{agent}"), None).unwrap();
     let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
 
     claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }])), true).await;
 
     assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
     assert!(typed.lock().unwrap().is_empty());
-    assert!(crate::muxbus::delivery_status::has_left_at_relay(&agent));
+    assert!(!crate::muxbus::delivery_status::has_left_at_relay(&agent));
+    let told = global.holds_system_note(&agent, crate::muxbus::delivery_status::notes::LIMITED_KEY);
+    assert!(!told, "it was only asleep: no note that it could not work");
     crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().retain(|a| a != &agent);
 }
