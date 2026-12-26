@@ -253,6 +253,29 @@ fn check_bundle_base_tx(tx: &rusqlite::Transaction, id: &str, base: &str) -> Res
     }
 }
 
+/// What a versioned write may land on, checked in its own transaction.
+enum Onto<'a> {
+    /// Whatever is there, also a deleted entry: a restore, an import.
+    Any,
+    /// Anything but a deleted entry: an edit.
+    NotDeleted,
+    /// Only the row the caller decided on, or none if there was none ([`check_as_seen_tx`]).
+    AsSeen(Option<&'a Bundle>),
+}
+
+/// Refuse (`StoreError::Conflict`) when the row `id` is no longer what the caller read and decided on.
+fn check_as_seen_tx(tx: &rusqlite::Transaction, id: &str, seen: Option<&Bundle>) -> Result<(), StoreError> {
+    let now: Option<(i64, i64, String, String)> = tx
+        .query_row("SELECT is_global, updated_at, name, instructions FROM db_bundles WHERE id = ?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    if now == seen.map(|b| (b.is_global as i64, b.updated_at, b.name.clone(), b.instructions.clone())) {
+        return Ok(());
+    }
+    Err(StoreError::Conflict(format!("Global Memory entry {id} changed while a write from another machine was applied; not saved")))
+}
+
 /// Outcome of `Store::bundle_reseed_system_if_owned` — see that method's own
 /// doc comment for what each variant means and why the decision is made
 /// atomically rather than by the caller.
@@ -622,20 +645,26 @@ impl Store {
         source: &str,
         source_detail: &str,
     ) -> Result<Option<BundleVersion>, StoreError> {
-        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, None, true)
+        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, None, Onto::Any)
+    }
+
+    /// A write from another machine: [`Self::bundle_upsert_with_version`], refused with `StoreError::Conflict` unless the row
+    /// is still `seen`, what the caller weighed it against (`None`: there was none). So a delete or an edit that lands in between stands.
+    pub fn bundle_upsert_from_fleet(&self, memory: &Bundle, seen: Option<&Bundle>, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str) -> Result<Option<BundleVersion>, StoreError> {
+        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, None, Onto::AsSeen(seen))
     }
 
     /// An edit of an entry: [`Self::bundle_upsert_with_version`] with an optional base, refused with
     /// `StoreError::Deleted` when the entry was deleted. Both are checked in the write's own transaction, so a
     /// delete that lands while somebody saves is never undone by the save.
     pub fn bundle_upsert_with_version_based(&self, memory: &Bundle, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str, base_sha256: Option<&str>) -> Result<Option<BundleVersion>, StoreError> {
-        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, base_sha256, false)
+        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, base_sha256, Onto::NotDeleted)
     }
 
     /// [`Self::versioned_upsert_unobserved`], then tell the Global Memory record's observer (`GlobalMemoryChange`).
     #[allow(clippy::too_many_arguments)]
-    fn versioned_upsert(&self, memory: &Bundle, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str, base_sha256: Option<&str>, over_deleted: bool) -> Result<Option<BundleVersion>, StoreError> {
-        let r = self.versioned_upsert_unobserved(memory, written_by, written_by_uid, source, source_detail, base_sha256, over_deleted);
+    fn versioned_upsert(&self, memory: &Bundle, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str, base_sha256: Option<&str>, onto: Onto<'_>) -> Result<Option<BundleVersion>, StoreError> {
+        let r = self.versioned_upsert_unobserved(memory, written_by, written_by_uid, source, source_detail, base_sha256, onto);
         if r.is_ok() {
             self.notify_global_memory(super::store::GlobalMemoryChange::Entry(memory.id.clone()));
         }
@@ -650,7 +679,7 @@ impl Store {
     /// and nothing is written. A missing row is a conflict too. `None`
     /// behaves exactly like `bundle_upsert_with_version`. Memory →
     /// Global's editor sends it (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.4).
-    /// `over_deleted` is whether the write may land on a deleted entry (a restore, the fleet, an import).
+    /// `onto` is what the write may land on.
     #[allow(clippy::too_many_arguments)]
     fn versioned_upsert_unobserved(
         &self,
@@ -660,13 +689,16 @@ impl Store {
         source: &str,
         source_detail: &str,
         base_sha256: Option<&str>,
-        over_deleted: bool,
+        onto: Onto<'_>,
     ) -> Result<Option<BundleVersion>, StoreError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        if !over_deleted && is_deleted(&tx, &memory.id)? {
-            return Err(StoreError::Deleted);
+        match onto {
+            Onto::Any => {}
+            Onto::NotDeleted if is_deleted(&tx, &memory.id)? => return Err(StoreError::Deleted),
+            Onto::NotDeleted => {}
+            Onto::AsSeen(seen) => check_as_seen_tx(&tx, &memory.id, seen)?,
         }
         if let Some(base) = base_sha256 {
             check_bundle_base_tx(&tx, &memory.id, base)?;
@@ -1160,13 +1192,15 @@ impl Store {
 
     /// Delete a Global Memory entry, live or removed, because another machine did at `deleted_at`. `detail` says who, as
     /// for any write from there. False when it is no such entry, or deleted already. The caller has checked that the
-    /// delete is newer than what is here, and that the entry is not a system one.
-    pub fn bundle_delete_from_fleet(&self, id: &str, written_by: &str, written_by_uid: &str, mut detail: serde_json::Value, deleted_at: i64) -> Result<bool, StoreError> {
+    /// delete is newer than `seen`, and that the entry is not a system one; `StoreError::Conflict` when the row is no longer that.
+    pub fn bundle_delete_from_fleet(&self, seen: &Bundle, written_by: &str, written_by_uid: &str, mut detail: serde_json::Value, deleted_at: i64) -> Result<bool, StoreError> {
+        let id = seen.id.as_str();
         detail["deleted"] = serde_json::Value::Bool(true);
         let detail = detail.to_string();
         let deleted = {
             let mut conn = self.conn.lock().unwrap();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            check_as_seen_tx(&tx, id, Some(seen))?;
             let deleted = delete_global_row(&tx, id, &DeletedBy { written_by, written_by_uid, detail: &detail, at: Some(deleted_at) })?;
             tx.commit()?;
             deleted == Some(true)

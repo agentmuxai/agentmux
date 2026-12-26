@@ -353,6 +353,21 @@ fn a_delete_that_lands_while_an_older_write_is_applied_stands() {
 }
 
 #[test]
+fn a_fleet_write_lands_only_on_the_entry_it_was_weighed_against() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let seen = store.bundle_get("g1").unwrap().unwrap();
+    put(&store, &entry("g1", "edited since", 200));
+    let conflict = |r: Result<(), StoreError>| assert!(matches!(r, Err(StoreError::Conflict(_))), "{r:?}");
+    conflict(store.bundle_upsert_from_fleet(&seen, Some(&seen), "x", "", FLEET_SOURCE, "{}").map(drop));
+    conflict(store.bundle_upsert_from_fleet(&seen, None, "x", "", FLEET_SOURCE, "{}").map(drop));
+    conflict(store.bundle_delete_from_fleet(&seen, "x", "", serde_json::json!({}), 300).map(drop));
+    let b = store.bundle_get("g1").unwrap().unwrap();
+    assert_eq!((b.instructions.as_str(), b.updated_at, b.is_global), ("edited since", 200, true));
+    assert!(store.bundle_delete_from_fleet(&b, "x", "", serde_json::json!({}), 300).unwrap());
+}
+
+#[test]
 fn a_default_machine_entry_with_the_same_text_follows_the_fleet_without_a_new_version() {
     let store = store_with_default_machine_entry();
     let versions = store.bundle_version_list("hand-copied").unwrap().len();
