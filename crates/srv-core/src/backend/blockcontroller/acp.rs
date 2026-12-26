@@ -1030,6 +1030,29 @@ impl AcpController {
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
         session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
+
+    /// [`Self::spawn_env`] for a start, with the agent's linked account put over the folder the pane names.
+    fn start_env(&self, block_meta: &super::super::obj::MetaMapType, harness: &str) -> Result<HashMap<String, String>, String> {
+        let mut env_vars = self.spawn_env(block_meta);
+        add_linked_account(&mut env_vars, harness, &self.block_id, self.broker.as_ref(), &self.mstore, &self.id_store, &self.identity_store)?;
+        Ok(env_vars)
+    }
+}
+
+/// Puts the account linked for `harness` over `env_vars`, at a session agent's start: see `inject_linked_account`.
+pub(super) fn add_linked_account(
+    env_vars: &mut HashMap<String, String>,
+    harness: &str,
+    block_id: &str,
+    broker: Option<&Arc<mps::Broker>>,
+    mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
+    identity_store: &Option<Arc<Store>>,
+) -> Result<(), String> {
+    // A controller built without the stores (a test) has no account to look up.
+    let (Some(mstore), Some(id_store), Some(identity_store)) = (mstore, id_store, identity_store) else { return Ok(()) };
+    crate::identity::resolver::inject_linked_account(mstore, id_store, identity_store, broker, block_id, harness, env_vars)
+        .map_err(|e| e.to_string())
 }
 
 /// The env a session agent's process (ACP or MSP) is spawned with: see
@@ -1135,7 +1158,7 @@ impl Controller for AcpController {
         if in_container {
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
-        let mut env_vars = self.spawn_env(&block_meta);
+        let mut env_vars = self.start_env(&block_meta, &provider)?;
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
@@ -1262,6 +1285,10 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "acp_account_tests.rs"]
+mod account_tests;
 
 #[cfg(all(test, unix))]
 #[path = "acp_killed_tests.rs"]

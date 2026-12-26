@@ -567,6 +567,8 @@ pub fn inject_identity_env_for_spawn(
 #[path = "inject_steps.rs"]
 pub mod steps;
 #[path = "inject_sole_login.rs"] mod sole_login;
+#[path = "inject_linked.rs"] mod linked;
+pub use linked::inject_linked_account;
 
 #[cfg(test)]
 mod tests {
