@@ -1497,6 +1497,18 @@
             "method": "DreamGroupsCommand"
         },
         {
+            "command": "agent:memory:dream_all",
+            "method": "DreamAllCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_plan",
+            "method": "DreamAllPlanCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_stop",
+            "method": "DreamAllStopCommand"
+        },
+        {
             "command": "agent:memory:dream_now",
             "method": "DreamNowCommand"
         },
