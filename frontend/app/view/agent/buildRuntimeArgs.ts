@@ -12,7 +12,13 @@ import type { AgentRuntimeConfig, PermissionMode } from "../../agent-model/types
 import { DEFAULT_RUNTIME_CONFIG } from "../../agent-model/types";
 import { getProvider, isAccountListed } from "./providers";
 import { codexEffort, codexSandbox, effectiveModel, effortLevels, modelTakesEffort } from "./runtime-capabilities";
-import { selectLaunchArgs, withoutOverriddenFlags, withProviderFlags, type LaunchArgsProvider } from "./launch-args";
+import {
+    parseProviderFlags,
+    selectLaunchArgs,
+    withoutOverriddenFlags,
+    withProviderFlags,
+    type LaunchArgsProvider,
+} from "./launch-args";
 
 /**
  * Permission mode → CLI flags mapping.
@@ -61,6 +67,10 @@ const PERMISSION_STRIP = new Set([
  * keeps the transport alive, which is what the catalogs intended all along.
  */
 const CONTROL_PROTOCOL_FLAG = "--permission-prompt-tool";
+
+// `codex exec` refuses a folder that is not a git repository unless told to skip that check. Full access implies it, so a
+// sandbox in its place has to say it (srv does the same: codex_turn_sandbox.rs).
+const SKIP_GIT_CHECK = "--skip-git-repo-check";
 
 // Last-resort codex model: used only when the codex `models` list marks no
 // `default` (the codex branch of `buildRuntimeArgs` prefers a valid user pick,
@@ -192,7 +202,7 @@ export function buildRuntimeArgs(
             // Nobody can answer an approval in `exec`, so none is asked.
             const bypass = args.indexOf("--dangerously-bypass-approvals-and-sandbox");
             if (bypass >= 0) args.splice(bypass, 1);
-            args.push("-c", `sandbox_mode=${sandbox}`, "-c", "approval_policy=never");
+            args.push("-c", `sandbox_mode=${sandbox}`, "-c", "approval_policy=never", SKIP_GIT_CHECK);
         }
         if (promptPositional !== null) args.push(promptPositional);
     }
@@ -264,5 +274,8 @@ export function buildPaneArgs(
     // and `effortApplies` is false for all of them (ReAgent P2 on #4161).
     const claudeRejectsEffort = (!provider.id || provider.id === "claude") && !modelTakesEffort(model);
     const flags = claudeRejectsEffort ? withoutOverriddenFlags(providerFlags, { effort: true }) : providerFlags;
-    return withProviderFlags(buildRuntimeArgs(selectLaunchArgs(provider, agentMode), runtime, provider.id, model), flags);
+    const args = buildRuntimeArgs(selectLaunchArgs(provider, agentMode), runtime, provider.id, model);
+    // Codex refuses this flag twice, and the agent's own flags may have it.
+    const ownSkips = parseProviderFlags(flags).includes(SKIP_GIT_CHECK);
+    return withProviderFlags(ownSkips ? args.filter((a) => a !== SKIP_GIT_CHECK) : args, flags);
 }

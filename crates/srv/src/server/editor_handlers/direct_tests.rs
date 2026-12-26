@@ -61,7 +61,7 @@ fn a_write_lands_under_home_and_never_outside_it() {
 
     let elsewhere = outside.path().join("note.txt");
     let err = file_io::write_local_file(home.path(), &write_cmd(&elsewhere, "no")).unwrap_err();
-    assert!(err.contains("outside home directory"), "{err}");
+    assert_eq!(err, "The Editor saves only inside your home folder.");
     assert!(!elsewhere.exists());
 }
 

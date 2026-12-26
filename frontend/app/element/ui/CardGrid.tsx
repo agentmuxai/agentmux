@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
 
 import "./card.scss";
-import { revealDetail } from "./detail-reveal";
+import { revealDetail, revealQuestion } from "./detail-reveal";
 
 interface CardGridProps<T> {
     items: readonly T[];
@@ -121,7 +121,7 @@ function useQuestion<T>(
                 if (key != null) {
                     requestAnimationFrame(() => {
                         const card = cellOf(key);
-                        if (el && card) revealDetail(el, card);
+                        if (el && card) revealQuestion(el, card);
                     });
                 } else if (was != null && (!document.activeElement || document.activeElement === document.body)) {
                     const cell = cellOf(was);

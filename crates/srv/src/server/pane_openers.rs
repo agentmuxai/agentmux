@@ -174,6 +174,23 @@ pub(crate) fn forget(block_id: &str) {
     }
 }
 
+/// The floating window of `block_id` closed: the pane is kept, and is not a floating one any more. A background
+/// session ends its own way.
+pub(crate) fn window_closed(block_id: &str) {
+    if let Some(e) = lock().get_mut(block_id).filter(|e| !e.background) {
+        e.floating = false;
+        crate::server::browser_owner::changed().notify_one();
+    }
+}
+
+/// A record that says floating for a pane no window shows (closed before a close cleared it, or forgotten at a cold
+/// start) is of no floating pane.
+fn unfloat_unshown(records: &mut Records, shown: &std::collections::HashSet<String>) {
+    for (_, e) in records.panes.iter_mut().filter(|(pane, e)| !e.background && !shown.contains(*pane)) {
+        e.floating = false;
+    }
+}
+
 /// The agent that opened `block_id`, if one did.
 pub(crate) fn opener_of(block_id: &str) -> Option<String> {
     lock().get(block_id).map(|e| e.agent.clone())
@@ -229,14 +246,17 @@ fn still_true(saved: Records, block_of: impl Fn(&str) -> Option<Block>) -> Recor
 /// Read the file and put back what is still true. Called once at startup, before anything can change the map,
 /// so the first save does not replace the file with an empty copy.
 pub(crate) fn restore(state: &AppState) {
-    let saved = match std::fs::read(path()) {
-        Ok(bytes) => serde_json::from_slice::<Records>(&bytes).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "[pane-openers] the saved records are unreadable; panes start with no opener");
-            Records::default()
-        }),
-        Err(_) => Records::default(),
-    };
-    let kept = still_true(saved, |pane| state.mstore.get::<Block>(pane).ok().flatten());
+    restore_from(state, &std::fs::read(path()).unwrap_or_else(|_| b"{}".to_vec()));
+}
+
+/// [`restore`], given what the file holds.
+pub(crate) fn restore_from(state: &AppState, file: &[u8]) {
+    let saved = serde_json::from_slice::<Records>(file).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "[pane-openers] the saved records are unreadable; panes start with no opener");
+        Records::default()
+    });
+    let mut kept = still_true(saved, |pane| state.mstore.get::<Block>(pane).ok().flatten());
+    unfloat_unshown(&mut kept, &crate::server::service::session_windows::shown_block_ids(&state.mstore));
     let n = kept.panes.len();
     lock().extend(kept.panes);
     tracing::info!(panes = n, "[pane-openers] restored");
@@ -280,6 +300,17 @@ mod tests {
         assert!(!opened_by("po-never", "lark"), "a pane nobody recorded has no opener");
         forget("po-a");
         assert_eq!(opener_of("po-a"), None);
+    }
+
+    #[test]
+    fn a_record_of_a_floater_no_window_shows_is_of_no_floater() {
+        let panes = [("shown", entry("Lark", true)), ("unshown", entry("Lark", true))];
+        let mut records = Records { panes: panes.into_iter().map(|(id, e)| (id.to_string(), e)).collect() };
+        records.panes.insert("session".to_string(), Entry { background: true, ..entry("Lark", true) });
+        unfloat_unshown(&mut records, &["shown".to_string()].into_iter().collect());
+        assert!(records.panes["shown"].floating);
+        assert!(!records.panes["unshown"].floating, "it no longer counts");
+        assert!(records.panes["session"].floating, "a background session is shown by no window anyway");
     }
 
     #[test]

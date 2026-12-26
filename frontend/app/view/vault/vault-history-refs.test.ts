@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { splitRefs } from "./vault-history-refs";
+import { noShotKey, splitRefs } from "./vault-history-refs";
 
 const HASH = "a".repeat(64);
 
@@ -16,6 +16,18 @@ describe("splitRefs", () => {
         const refs = splitRefs(["noshot:no picture of the pane: the host returned no image"]);
         expect(refs.file).toBe("");
         expect(refs.noShot).toBe("no picture of the pane: the host returned no image");
+    });
+
+    it("names the cause of a missing picture from what was recorded, cut off or not", () => {
+        const recorded: [string, string][] = [
+            ["AgentMux couldn't check this page for password, card or tax-ID fields, so the screenshot isn't returned: take a", "Unchecked"],
+            ["couldn't black out the secret fields on this page, so the screenshot isn't returned: read the image", "Mask"],
+            ["no picture of the pane: it took longer than 2 seconds", "Slow"],
+            ["no picture of the pane: the host returned no image", "Empty"],
+            ["no picture of the pane: this pane is not on screen (viewport 0x0)", "Hidden"],
+            ["host error: connection refused (os error 111)", "Other"],
+        ];
+        for (const [why, cause] of recorded) expect(noShotKey(why)).toBe(`vault.history.noShot${cause}`);
     });
 
     it("never turns a malformed reference into a file name", () => {

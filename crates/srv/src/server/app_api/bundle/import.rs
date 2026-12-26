@@ -1050,7 +1050,8 @@ async fn install_bundle_widgets(
             let listed = packages.iter().find(|p| &p.id == id && p.state != WidgetState::Approved);
             let Some(pkg) = svc.waiting(id).or_else(|| listed.cloned()) else { continue };
             // Nobody waits on the answer: the prompt is the user's.
-            drop(crate::backend::widget::requests::requests().ask(crate::backend::widget::requests::WidgetInstallRequest::of(&pkg, &asker, "")));
+            let ask = crate::backend::widget::requests::WidgetInstallRequest::of(&pkg, &asker, "");
+            drop(crate::backend::widget::requests::requests().ask(ask.updating(svc.approved_version(id))));
         }
         crate::server::widget_agent_handlers::publish_requests(app);
     }

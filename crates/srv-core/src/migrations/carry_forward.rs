@@ -39,7 +39,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::storage::db_copy::copy_database;
-use super::carry_missed::{self, same_bytes};
+use super::carry_missed;
+use super::carry_record;
 
 /// The databases copied, `objects.db` last: its presence is what marks a
 /// version as started, so a copy cut short is tried again on the next start.
@@ -391,6 +392,10 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   they would show as paired and be refused.
 /// - `widget-approvals.json`, `widget-publishers.json`: the widgets the person approved and the publisher names pinned to their keys
 ///   (`backend/widget/packages.rs`); without them each widget asks again and the next signer of a name is pinned afresh.
+/// - `pack-kept.json`, `pack-unsettled.json`: whose data a removed pack left saved, and what still follows an install
+///   (`backend/pack/store`); without them another maker's widget at the same id would be given that data, and a deletion that was
+///   cut short would be forgotten. A pack waiting for the person's answer (`packs-waiting/`) stays behind: it is only a question,
+///   and can be put again.
 /// - `job-template-approvals.json`, `job-template-publishers.json`, `job-template-catalogs.json`, `job-reporters.json`: the same for job
 ///   templates, their catalogs and the reporters the person pinned (`backend/job_templates`, `backend/jobs/reporters.rs`).
 /// - `dev-servers.json`: the dev servers kept up for container agents, which the module's own text says an upgrade keeps
@@ -399,12 +404,14 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   It is read when the server's services start, after this copy.
 /// - `last-download-dir.txt`: where the person last saved a download (`cef/src/client/download_place.rs`).
 /// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
-const DATA_ROOT_FILES: [&str; 12] = [
+const DATA_ROOT_FILES: [&str; 14] = [
     "lan-seen-agents.json",
     "sessions.bin",
     "tower-peers.json",
     "widget-approvals.json",
     "widget-publishers.json",
+    "pack-kept.json",
+    "pack-unsettled.json",
     "job-template-approvals.json",
     "job-template-publishers.json",
     "job-template-catalogs.json",
@@ -501,6 +508,7 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<String> {
     for name in DATA_ROOT_DIRS {
         carry_missed::take_folder(from, to, name, true, &mut missed);
     }
+    carry_record::write(from, to, db_dir);
     missed
 }
 
@@ -509,21 +517,13 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<String> {
 pub(super) const CARRY_MISSED_FILE: &str = "carry-missed.json";
 
 /// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
-/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
-/// a file this version holds with the same bytes goes.
+/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. A file
+/// goes when this version holds it with the same bytes, or when it was carried ([`carry_record`]) and is still as it was
+/// then, whether or not this version still has its copy.
 fn retire_carried_dirs(data_dir: &Path) {
     let Some(from) = carried_from(&data_dir.join("db")).filter(|from| from != PRE_VERSIONING) else { return };
     let Some(versions) = data_dir.parent().and_then(Path::parent) else { return };
-    let older = versions.join(from).join("data");
-    for name in DATA_ROOT_DIRS {
-        let Ok(entries) = std::fs::read_dir(data_dir.join(name)) else { continue };
-        for entry in entries.flatten() {
-            let src = older.join(name).join(entry.file_name());
-            if same_bytes(&src, &entry.path()) {
-                let _ = std::fs::remove_file(src);
-            }
-        }
-    }
+    carry_record::retire(&versions.join(from).join("data"), data_dir);
 }
 
 /// A folder only this user can open, made if it is not there.
@@ -684,6 +684,7 @@ pub(crate) fn carried_forward_this_run() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrations::carry_missed::same_bytes;
     use rusqlite::Connection;
 
     fn db_dir(root: &Path, v: &str) -> PathBuf {

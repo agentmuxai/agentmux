@@ -69,6 +69,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 const callBackendServiceSpy = vi.spyOn(mos, "callBackendService").mockImplementation(async () => []);
 
 import { SwarmViewModel } from "./swarm-model";
+import { RELOAD_WINDOW_MS } from "./swarm-reload";
 
 const SUBAGENT_EVENTS = [
     WpsEvent.SubagentSpawned,
@@ -173,10 +174,10 @@ describe("SwarmViewModel constructor wiring", () => {
 
     describe("subagent and dispatch events", () => {
         it.each(SUBAGENT_EVENTS)(
-            "%s reloads subagents and dispatches after 150ms, and nothing else",
+            "%s reloads subagents and dispatches after the window, and nothing else",
             async (eventType) => {
                 fire(eventType);
-                await vi.advanceTimersByTimeAsync(149);
+                await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
                 expect(reloads()).toEqual(NONE);
 
                 await vi.advanceTimersByTimeAsync(1);
@@ -186,15 +187,15 @@ describe("SwarmViewModel constructor wiring", () => {
 
         it("a burst of different subagent events is one reload", async () => {
             for (const eventType of SUBAGENT_EVENTS) fire(eventType);
-            await vi.advanceTimersByTimeAsync(150);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS);
             expect(reloads()).toEqual({ ...NONE, subagents: 1, dispatches: 1 });
         });
     });
 
     describe("shell events", () => {
-        it("a created shell reloads the shells after 150ms, and nothing else", async () => {
+        it("a created shell reloads the shells after the window, and nothing else", async () => {
             fire(WpsEvent.ShellNodeCreate);
-            await vi.advanceTimersByTimeAsync(149);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
             expect(reloads()).toEqual(NONE);
 
             await vi.advanceTimersByTimeAsync(1);
@@ -207,25 +208,25 @@ describe("SwarmViewModel constructor wiring", () => {
             expect(reloads()).toEqual(NONE);
 
             fire(WpsEvent.ShellChunk, { op: "exit" });
-            await vi.advanceTimersByTimeAsync(149);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
             expect(reloads()).toEqual(NONE);
             await vi.advanceTimersByTimeAsync(1);
             expect(reloads()).toEqual({ ...NONE, shells: 1 });
         });
     });
 
-    it("a cron change reloads the crons after 150ms, and nothing else", async () => {
+    it("a cron change reloads the crons after the window, and nothing else", async () => {
         fire(WpsEvent.CronChanged);
-        await vi.advanceTimersByTimeAsync(149);
+        await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
         expect(reloads()).toEqual(NONE);
 
         await vi.advanceTimersByTimeAsync(1);
         expect(reloads()).toEqual({ ...NONE, crons: 1 });
     });
 
-    it("a background task update reloads the background tasks after 150ms, and nothing else", async () => {
+    it("a background task update reloads the background tasks after the window, and nothing else", async () => {
         fire(WpsEvent.BackgroundTaskUpdated);
-        await vi.advanceTimersByTimeAsync(149);
+        await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
         expect(reloads()).toEqual(NONE);
 
         await vi.advanceTimersByTimeAsync(1);
@@ -278,9 +279,9 @@ describe("SwarmViewModel constructor wiring", () => {
     });
 
     describe("tracked-block events", () => {
-        it.each(TRACKED_BLOCK_EVENTS)("%s re-reads the tracked blocks after 150ms, and nothing else", async (eventType) => {
+        it.each(TRACKED_BLOCK_EVENTS)("%s re-reads the tracked blocks after the window, and nothing else", async (eventType) => {
             fire(eventType);
-            await vi.advanceTimersByTimeAsync(149);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS - 1);
             expect(reloads()).toEqual(NONE);
 
             await vi.advanceTimersByTimeAsync(1);
@@ -289,13 +290,13 @@ describe("SwarmViewModel constructor wiring", () => {
 
         it("a burst of events, of every kind, is one read", async () => {
             for (let i = 0; i < 20; i++) for (const eventType of TRACKED_BLOCK_EVENTS) fire(eventType);
-            await vi.advanceTimersByTimeAsync(150);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS);
 
             expect(reloads()).toEqual({ ...NONE, tracked: 1 });
         });
 
-        it("a stream that never pauses is still read every 150ms", async () => {
-            for (let ms = 0; ms < 450; ms += 50) {
+        it("a stream that never pauses is still read once a window", async () => {
+            for (let ms = 0; ms < 3 * RELOAD_WINDOW_MS; ms += 50) {
                 fire(WpsEvent.AgentProcessAdded);
                 await vi.advanceTimersByTimeAsync(50);
             }
@@ -305,9 +306,9 @@ describe("SwarmViewModel constructor wiring", () => {
 
         it("an event after a read starts the next window", async () => {
             fire(WpsEvent.AgentProcessExited);
-            await vi.advanceTimersByTimeAsync(150);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS);
             fire(WpsEvent.AgentProcessExited);
-            await vi.advanceTimersByTimeAsync(150);
+            await vi.advanceTimersByTimeAsync(RELOAD_WINDOW_MS);
 
             expect(reloads()).toEqual({ ...NONE, tracked: 2 });
         });
@@ -347,7 +348,7 @@ describe("SwarmViewModel constructor wiring", () => {
             fire(WpsEvent.BackgroundTaskUpdated);
             fire(WpsEvent.AgentProcessAdded);
             vm.dispose();
-            await vi.advanceTimersByTimeAsync(500);
+            await vi.advanceTimersByTimeAsync(4 * RELOAD_WINDOW_MS);
 
             expect(reloads()).toEqual(NONE);
         });

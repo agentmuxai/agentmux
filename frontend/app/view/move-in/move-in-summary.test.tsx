@@ -24,7 +24,7 @@ function props(over: Partial<SummaryProps> = {}): SummaryProps {
         agents: [
             { proposedId: "a-1", definitionId: "def-1", name: "Webby", domainName: "Site", sessions: 2, tabId: "tab-1" },
         ],
-        memory: { ran: 1, refused: 1, waiting: 1, costUsd: 0.42 },
+        memory: { ran: 1, refused: 1, held: 0, waiting: 1, costUsd: 0.42 },
         board: { slug: "move-in", name: "Move in", tasks: 2 },
         vaultRequests: [
             {
@@ -60,7 +60,7 @@ describe("summarizeMemory", () => {
     });
 
     it("counts partly_applied (the raw state spelling) as ran", () => {
-        expect(summarizeMemory([job("partly_applied")])).toEqual({ ran: 1, refused: 0, waiting: 0, costUsd: null });
+        expect(summarizeMemory([job("partly_applied")])).toEqual({ ran: 1, refused: 0, held: 0, waiting: 0, costUsd: null });
     });
 
     it("keeps ran and waiting disjoint: ready waits and has not run", () => {
@@ -78,7 +78,7 @@ describe("summarizeMemory", () => {
         expect(summary.ran + summary.waiting).toBe(7);
     });
 
-    it("counts refused states and checks, ignores jobs without a dream, and sums cost", () => {
+    it("counts refused states and checks, a held pass as held, ignores jobs without a dream, and sums cost", () => {
         const summary = summarizeMemory([
             job("held", { costUsd: 0.1 }),
             job("failed"),
@@ -86,13 +86,19 @@ describe("summarizeMemory", () => {
             job("applied", { checks: { refused: 2 }, costUsd: 0.2 }),
             job("applied", { dreamId: null, costUsd: 5 }),
         ]);
-        expect(summary.refused).toBe(4);
+        expect(summary.refused).toBe(3);
+        expect(summary.held).toBe(1);
         expect(summary.ran).toBe(1);
         expect(summary.costUsd).toBeCloseTo(5.3);
     });
 });
 
 describe("MoveInSummary", () => {
+    it("says a held pass is held, not refused", () => {
+        render(() => <MoveInSummary {...props({ memory: { ran: 0, refused: 0, held: 1, waiting: 1, costUsd: null } })} />);
+        expect(screen.getByText("0 memory passes ran · 0 refused · 1 held · 1 waiting")).toBeTruthy();
+    });
+
     it("shows the domains, agents, memory passes and cost, and the three next actions act", () => {
         const p = props();
         render(() => <MoveInSummary {...p} />);

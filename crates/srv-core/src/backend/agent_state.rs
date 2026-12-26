@@ -31,10 +31,7 @@ use crate::backend::storage::store::Store;
 /// Block meta the agent pane sets while a question waits for the user.
 pub const META_AWAITING_USER: &str = "term:awaiting_user";
 
-/// Block meta: whether the agent should be running (`running` or [`DESIRED_STOPPED`]). Any stop sets the latter, whoever
-/// asked for it; a start, and a message that starts it, set the former.
-pub const META_DESIRED: &str = "agent:desired";
-pub const DESIRED_STOPPED: &str = "stopped";
+pub use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED};
 
 /// Whether the agent in `block` was stopped and nothing has started it since.
 pub fn wanted_stopped(block: &Block) -> bool {
