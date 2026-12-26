@@ -67,6 +67,11 @@ pub(crate) fn peek_wrapper_hwnd(label: &str) -> Option<isize> {
     PANE_WRAPPER_HWNDS.lock().unwrap().get(label).copied()
 }
 
+/// The pane whose wrapper `hwnd` is, if it is one that is tracked.
+pub(crate) fn label_of(hwnd: isize) -> Option<String> {
+    PANE_WRAPPER_HWNDS.lock().unwrap().iter().find(|(_, h)| **h == hwnd).map(|(label, _)| label.clone())
+}
+
 /// Fade a pane wrapper (and the browser inside it) to `alpha`: a layered child window takes a whole-window alpha
 /// (Windows 8 and later), which is what lets a Browser pane fade with a window whose own opacity the page carries
 /// (#48286). At 1.0 the layered style is removed, so a pane at full opacity is as it always was.
@@ -138,7 +143,7 @@ unsafe extern "system" fn wrapper_wndproc(
 ) -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DefWindowProcW, GetClientRect, GetWindow, SetWindowPos, GW_CHILD, SWP_NOACTIVATE,
-        SWP_NOZORDER, WM_DESTROY, WM_SIZE,
+        SWP_NOZORDER, WM_DESTROY, WM_MOVE, WM_SIZE,
     };
 
     match msg {
@@ -147,7 +152,9 @@ unsafe extern "system" fn wrapper_wndproc(
         // floater, which has to walk to the bottom-most direct child to
         // skip its own frontend-header browser — so GW_CHILD (topmost, and
         // here also the only one) is sufficient.
+        WM_MOVE => super::rect_flip::window_placed(hwnd),
         WM_SIZE => {
+            super::rect_flip::window_placed(hwnd);
             let child = GetWindow(hwnd, GW_CHILD);
             if !child.is_null() {
                 let mut rc = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
@@ -171,6 +178,7 @@ unsafe extern "system" fn wrapper_wndproc(
         // teardown path (e.g. a future parent-window close cascading down),
         // so this keeps PANE_WRAPPER_HWNDS from ever holding a dead HWND.
         WM_DESTROY => {
+            super::rect_flip::window_gone(hwnd);
             let dead = hwnd as isize;
             if let Ok(mut map) = PANE_WRAPPER_HWNDS.lock() {
                 map.retain(|_, &mut h| h != dead);
