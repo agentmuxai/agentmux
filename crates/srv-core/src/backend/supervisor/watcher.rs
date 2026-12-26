@@ -615,7 +615,10 @@ impl Supervisor {
         }
         let ms = started.elapsed().as_millis() as u64;
         let judged = self.note_judgement(block_id, outcome, used, ms)?;
-        self.count_judgement(block_id, judged.is_ok(), judged.as_ref().err().map_or("", String::as_str));
+        // A look at initiatives alone judged no turn: it neither adds to nor ends a run of unjudged ones.
+        if !matches!(turn.aims, judge::Aims::Alone { .. }) {
+            self.count_judgement(block_id, judged.is_ok(), judged.as_ref().err().map_or("", String::as_str));
+        }
         Some(match judged {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),

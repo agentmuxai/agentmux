@@ -532,6 +532,34 @@ async fn an_agent_that_asked_the_person_is_not_reminded_until_the_next_look() {
     }
 }
 
+#[tokio::test]
+async fn no_reminder_follows_a_turn_whose_next_step_is_the_persons() {
+    for (agent, words, answer) in [
+        ("agent-held", "Next I will delete the old folder.", "continue | Half of it is done. | - | 1=slipped: nothing has looked at it."),
+        ("agent-done-asking", "Shall I change the second part too?", "done | The first part is fixed. | none | 1=slipped: nothing has looked at it."),
+    ] {
+        let (store, sup, pane) = steady(agent, words);
+        judged(&sup, &pane, answer, Some(TriggerKind::User)).await;
+        assert_eq!(reminders(&sup), 0, "{words}");
+        let kept = initiative::list(&store, agent);
+        assert_eq!((kept[0].finding, kept[0].reminded_at_ms), (Some(Finding::Slipped), 0), "{words}");
+        if agent == "agent-held" {
+            assert_eq!(run_of(&store, &pane).reason, crate::backend::supervisor::policy::HELD_BACK);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_look_of_its_own_that_gets_no_answer_is_no_unjudged_turn() {
+    let (store, sup, pane) = idle("agent-look-unanswered");
+    aim(&store, "agent-look-unanswered", "Nightly build");
+    judge_says("nothing to say", async {}).await;
+    sup.look_at_aims(&pane, false).await;
+    assert_eq!(initiative::clock(&store, "agent-look-unanswered").looks, 1, "the judge was asked");
+    // The next unjudged turn is the first of its run, so the lead hears nothing yet.
+    assert!(!sup.no_verdicts.lock().unwrap().note(&pane, false));
+}
+
 #[test]
 fn an_offer_is_no_request_and_a_request_needs_no_question_mark() {
     assert!(!asks_in_words("Done. Let me know if you want anything else."));

@@ -1184,7 +1184,7 @@
 // One has slipped, or its reminders stopped: the words, or the number that stands for them in a narrow pane.
 .swarm-supervisor-chip--slipped .swarm-supervisor-aims,
 .swarm-supervisor-chip--slipped .swarm-supervisor-aims-count {
-    color: var(--warning-color);
+    color: var(--warning-text-color);
     opacity: 1;
 }
 
@@ -1231,7 +1231,7 @@
 }
 
 .swarm-initiatives-error {
-    color: var(--error-color);
+    color: var(--error-text-color);
 }
 
 .swarm-initiative-item + .swarm-initiative-item {
@@ -1275,7 +1275,7 @@
 }
 
 .swarm-initiative-why {
-    color: var(--warning-color);
+    color: var(--warning-text-color);
 }
 
 .swarm-initiative-by,
@@ -1285,7 +1285,7 @@
 }
 
 .swarm-initiative-standing[data-finding="slipped"] {
-    color: var(--warning-color);
+    color: var(--warning-text-color);
     opacity: 1;
 }
 
@@ -1301,6 +1301,12 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+
+    // The date box keeps its heading; it fills the rest of the row, or the next one, as wide as the text boxes.
+    .ui-field-compact-row > .ui-field-control {
+        flex: 1 1 auto;
+        align-items: stretch;
+    }
 }
 
 .swarm-initiative-actions {

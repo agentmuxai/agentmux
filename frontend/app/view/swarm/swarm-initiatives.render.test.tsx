@@ -101,15 +101,16 @@ describe("InitiativesPanel", () => {
         expect(rpc.save.mock.calls[0][1]).toEqual({ block_id: "pane-1", id: undefined, name: "Machines healthy", aim: "Every machine answers.", signs: "", until_ms: 0 });
     });
 
-    it("names every box of the form with a label that stays", async () => {
+    it("names every box of the form: a text box by its ghost text, the date beside it", async () => {
         rpc.list.mockResolvedValue(listed());
         const { container } = panel();
         await waitFor(() => expect(container.textContent).toContain("No initiatives."));
         fireEvent.click(button(container, "Add an initiative"));
         const labels = [...container.querySelectorAll("form label")];
         expect(labels.map((l) => l.textContent?.trim())).toEqual(["Name", "What should stay true", "Signs it is on course (optional)", "Ends on (optional)"]);
-        expect(labels.some((l) => l.classList.contains("ui-field-label--sr"))).toBe(false);
-        expect(container.querySelector("form .ui-field--ghosted")).toBeNull();
+        const boxes = [...container.querySelectorAll<HTMLInputElement>("form input, form textarea")];
+        expect(boxes.map((b) => b.placeholder)).toEqual(["Name", "What should stay true", "Signs it is on course (optional)", ""]);
+        expect(labels.map((l) => l.classList.contains("ui-field-label--sr"))).toEqual([true, true, true, false]);
     });
 
     it("ends one only after it is confirmed in the panel", async () => {

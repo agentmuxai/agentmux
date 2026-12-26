@@ -268,9 +268,8 @@ impl Supervisor {
         let said = judged.map(|j| j.aims).unwrap_or_default();
         // A look speaks to one, the agent or the person (spec I4). Where the person would be asked about an agent that
         // asked them nothing, a reminder goes first and takes the stop's place; with none gone, they are asked as ever.
-        let may_replace = matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser)))
-            && self.may_remind_instead(block_id, state, facts.ending, policy::last_words(digest), tripped);
-        if may_replace {
+        let may_follow = self.may_remind_after_turn(block_id, state, facts.ending, policy::last_words(digest), tripped);
+        if may_follow && matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser))) {
             let action = match self.take_beside(block, &aims, &said, true).await {
                 Some(name) => Action::Reminded(policy::reminded(&name)),
                 None => action,
@@ -278,7 +277,7 @@ impl Supervisor {
             return self.conclude(block_id, generation, state, action, judged_verdict, &next, &facts, mode, notify, finished).await;
         }
         // None beside a continuation, which is a note of its own, nor beside a stop for the person.
-        let may_remind = !matches!(action, Action::Continue { .. } | Action::Pause(_));
+        let may_remind = may_follow && !matches!(action, Action::Continue { .. } | Action::Pause(_));
         self.conclude(block_id, generation, state, action, judged_verdict, &next, &facts, mode, notify, finished).await;
         self.take_beside(block, &aims, &said, may_remind).await;
     }

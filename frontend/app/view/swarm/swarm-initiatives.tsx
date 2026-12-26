@@ -99,17 +99,18 @@ function Editor(props: { from?: SupervisorInitiative; onSave: (words: Words) => 
     };
     return (
         <form class="swarm-initiative-editor" onSubmit={(e) => void save(e)}>
-            <Field layout="stacked" label={t("swarm.initiatives.name")}>
+            <Field layout="compact" label={t("swarm.initiatives.name")}>
                 <TextInput autofocus maxLength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
             </Field>
-            <Field layout="stacked" label={t("swarm.initiatives.aim")} description={t("swarm.initiatives.aimHelp")}>
+            <Field layout="compact" label={t("swarm.initiatives.aim")} description={t("swarm.initiatives.aimHelp")}>
                 <TextArea rows={2} maxLength={300} value={aim()} onInput={(e) => setAim(e.currentTarget.value)} />
             </Field>
-            <Field layout="stacked" label={t("swarm.initiatives.signs")} description={t("swarm.initiatives.signsHelp")}>
+            <Field layout="compact" label={t("swarm.initiatives.signs")} description={t("swarm.initiatives.signsHelp")}>
                 <TextArea rows={2} maxLength={300} value={signs()} onInput={(e) => setSigns(e.currentTarget.value)} />
             </Field>
-            <Field layout="stacked" label={t("swarm.initiatives.until")}>
-                <TextInput type="date" min={dateValue(Date.now())} value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
+            <Field layout="compact" label={t("swarm.initiatives.until")}>
+                {/* A date box shows no ghost text: the empty placeholder keeps its heading beside it. */}
+                <TextInput type="date" placeholder="" min={dateValue(Date.now())} value={until()} onInput={(e) => setUntil(e.currentTarget.value)} />
             </Field>
             <Show when={takesOver()}>
                 <div class="swarm-initiatives-note">{t("swarm.initiatives.takeOver")}</div>

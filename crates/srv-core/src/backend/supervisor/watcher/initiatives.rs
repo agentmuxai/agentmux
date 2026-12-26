@@ -307,10 +307,10 @@ impl Supervisor {
         self.take_findings(block_id, &agent_id, &live, &judged.aims, now_ms, call).await;
     }
 
-    /// Whether a reminder may take the place of the stop for the person that a verdict asks for: only where the agent
-    /// asked nothing. A question or a request, a next step that is the person's, an ask the pane already holds, or a turn
-    /// that was a reminder's own leaves the stop as it is, and the reminder waits for the next look.
-    pub(super) fn may_remind_instead(&self, block_id: &str, state: &SupervisorState, ending: TurnEnding, last_words: &str, tripped: bool) -> bool {
+    /// Whether a reminder may follow the turn just judged, beside its verdict or in place of the stop it asks for. After a
+    /// question or a request, a next step that is the person's, an ask the pane already holds, or a turn that was a
+    /// reminder's own, the reminder waits for the next look.
+    pub(super) fn may_remind_after_turn(&self, block_id: &str, state: &SupervisorState, ending: TurnEnding, last_words: &str, tripped: bool) -> bool {
         ending != TurnEnding::AssistantAsked
             && !tripped
             && state.asked.is_empty()
