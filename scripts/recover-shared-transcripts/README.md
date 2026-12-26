@@ -3,8 +3,6 @@
 A development script, not shipped with the app. It works on a machine where
 **every AgentMux instance is stopped**, on the shared transcript store
 (`~/.agentmux/shared/agents/transcripts/filestore.db`, plus its `-wal` and `-shm`).
-Background: `docs/analysis/RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md`
-section 6.
 
 **The original store is never modified.** It is only read, to copy it. The script
 compares the size and modification time of the three files before and after and

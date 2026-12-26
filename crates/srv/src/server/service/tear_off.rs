@@ -25,7 +25,7 @@ struct TearOffArgs {
     /// Optional: the pane's whole tab stack, in order, `block_id` being its
     /// visible tab. Absent (a single block, or one pane tab's pill) → just
     /// `block_id`. Dragging a pane by its header sends it, so no tab is left
-    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
     members: Vec<String>,
 }
 

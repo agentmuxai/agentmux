@@ -45,7 +45,7 @@ export function liveRefit(proposed: GridSize, current: GridSize, bufferLines: nu
  * reallocates the terminal's WebGL canvas, which waits on the GPU process, and
  * with every terminal refitting in the same frame a window drag over a tab of
  * four of them missed every other frame
- * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §12).
+ * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §12).
  */
 const LIVE_REFITS_PER_FRAME = 2;
 

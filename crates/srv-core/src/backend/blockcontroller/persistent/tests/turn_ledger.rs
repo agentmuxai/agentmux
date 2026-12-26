@@ -25,7 +25,7 @@ function pass(text, after) {
   out({ type: "system", subtype: "init", session_id: "stub-session" });
   out({ type: "assistant", message: { content: [{ type: "text", text: "on it: " + text }] }, session_id: "stub-session" });
   setTimeout(() => {
-    out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_api_ms: 900,
+    out({ type: "result", subtype: "success", is_error: text.includes("FAIL"), num_turns: 2, duration_api_ms: 900,
           total_cost_usd: 0.01, usage: { input_tokens: 10, output_tokens: 100 }, session_id: "stub-session" });
     running = false;
     // Input that arrived mid-pass: answered in a pass of its own, at once.
@@ -161,6 +161,20 @@ async fn a_jekt_answered_in_its_own_pass_joins_the_turn() {
     assert_eq!((turn.passes, turn.inputs, turn.counted_passes, turn.output_tokens), (2, 1, 2, 200));
     assert_eq!(turn.origin, Some(TurnOrigin::User));
     assert_eq!(ended_turns(&seen).len(), 1, "one turn, not two");
+
+    let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    let _ = std::fs::remove_file(stub);
+}
+
+/// An error result marks the pane before its turn is published as ended.
+#[tokio::test]
+async fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let Some(stub) = stub_path() else { return };
+    let (c, _) = start("blk-ledger-failed", &stub, "FAIL this one");
+    // In place of the recorder, well before the stub answers.
+    let marked = crate::backend::turn_failed::marks_at_end(&c.health_monitor, "blk-ledger-failed");
+    wait_until("the turn to end", || !marked.lock().unwrap().is_empty()).await;
+    assert_eq!(*marked.lock().unwrap(), [true]);
 
     let _ = c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
     let _ = std::fs::remove_file(stub);

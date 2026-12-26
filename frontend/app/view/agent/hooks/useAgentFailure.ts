@@ -40,7 +40,7 @@
  * offline/failed-turn.ts).
  *
  * Spec: docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md §4–§6,
- * docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.2,
+ * REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.2,
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.3.
  */
 

@@ -169,6 +169,7 @@ pub(crate) fn test_state() -> AppState {
         identity_store: mstore.clone(),
         work_store: mstore.clone(),
         cron_store: None,
+        jobs_are_the_hosts: false,
         filestore,
         global_transcript_store: None,
         event_bus: event_bus.clone(),

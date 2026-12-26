@@ -215,6 +215,17 @@ pub struct CronScheduler {
 }
 
 impl CronScheduler {
+    /// When a job of this computer's next wakes the agent `target_uid` after `now_ms` (unix ms); `None` when none will.
+    pub fn next_wake_ms(&self, target_uid: &str, now_ms: u64) -> Option<u64> {
+        let jobs = self.jobs_store.as_ref()?.cron_list_enabled().ok()?;
+        let after = i64::try_from(now_ms).ok()?;
+        jobs.iter()
+            .filter(|job| job.target_uid == target_uid)
+            .filter_map(|job| crate::backend::jobs::next_slot_after(job, after))
+            .filter_map(|at| u64::try_from(at).ok())
+            .min()
+    }
+
     pub fn new(
         jobs_store: Option<Arc<Store>>,
         http_client: reqwest::Client,
@@ -1245,5 +1256,22 @@ mod missed_fire_tests {
         sched.fire(&job, Slot::Manual { triggered_by: "user".into() }).await;
         let stored = store.cron_get("job-r").unwrap().unwrap();
         assert_eq!((stored.fire_count, stored.missed_count), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod next_wake_tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_next_wake_is_its_soonest_enabled_job() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().expect("the identity schema, which holds db_jobs");
+        store.cron_create(&test_job("wake-1", "p", "t", "uid-1", "c")).unwrap();
+        let scheduler = CronScheduler::new(Some(store), reqwest::Client::new(), String::new(), String::new(), Arc::new(Broker::new()));
+        // Every minute, so the next is within one.
+        let at = scheduler.next_wake_ms("uid-1", 1_790_000_000_000).unwrap();
+        assert!(at > 1_790_000_000_000 && at <= 1_790_000_060_000, "{at}");
+        assert_eq!(scheduler.next_wake_ms("uid-2", 1_790_000_000_000), None, "another agent's job");
     }
 }

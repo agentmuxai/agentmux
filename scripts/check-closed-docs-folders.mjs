@@ -12,7 +12,7 @@
 //   node scripts/check-closed-docs-folders.mjs
 import { execFileSync } from "node:child_process";
 
-const CLOSED = ["investigations", "plans", "research"];
+const CLOSED = ["analysis", "investigations", "plans", "research"];
 
 // `icase`: `docs/Reports/` is the same folder on Windows and macOS.
 const found = execFileSync("git", ["ls-files", "-z", "--", ...CLOSED.map((d) => `:(icase)docs/${d}/`)], {

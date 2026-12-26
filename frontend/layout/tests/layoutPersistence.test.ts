@@ -347,7 +347,7 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
     });
 
     it("SplitHorizontal with no size and no fraction — the new pane weighs what its target does (an agent opening beside another)", async () => {
-        // RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md: a fixed default weight (10) against a target that had drifted
+        // RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07: a fixed default weight (10) against a target that had drifted
         // to 2.826 left the target 22% of the slot, under its floor, and the borders beside it would not move. srv
         // gives the two equal weights (`split`, intent.rs); the mirror must build the same tree.
         const model = createLayoutModel();

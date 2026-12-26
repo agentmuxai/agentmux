@@ -65,6 +65,26 @@
     container-name: swarm-tree;
 }
 
+// Where the chip carries a count of initiatives, its mode word goes sooner: beside the two the name was cut, most on a
+// card that also shows how many items it has folded away.
+@container swarm-tree (max-width: 395px) {
+    .swarm-tree .swarm-agent-row .swarm-supervisor-chip:has(.swarm-supervisor-aims-count) .swarm-supervisor-mode {
+        display: none;
+    }
+}
+
+// The initiatives' words are the longest thing on the Supervisor chip, so they are the first to give way, to their
+// number: from 480 px down the name and the model tag were cut beside them.
+@container swarm-tree (max-width: 480px) {
+    .swarm-tree .swarm-agent-row .swarm-supervisor-aims {
+        display: none;
+    }
+
+    .swarm-tree .swarm-agent-row .swarm-supervisor-aims-count {
+        display: inline;
+    }
+}
+
 // A narrow pane: the row's name and its status word keep room by giving up what only decorates them, a step at
 // a time as the pane narrows: the age and the Supervisor chip's state word (360 px), the context size and the
 // chip's mode word (320 px). The name's own chips (its seat and model) do not give way: they wrap onto the next
@@ -108,6 +128,14 @@
     .swarm-tree .swarm-agent-row .swarm-row-chips {
         flex-basis: 100%;
         min-width: 5ch;
+    }
+}
+
+// Narrower, the Supervisor chip is its icon and the number of initiatives. It stays, since it is the way to the mode menu
+// and the initiatives; the row wraps by now, so it takes room from no other part (Kanban #49711).
+@container swarm-tree (max-width: 240px) {
+    .swarm-tree .swarm-agent-row .swarm-supervisor-chip .swarm-supervisor-detail {
+        display: none;
     }
 }
 
@@ -1143,6 +1171,151 @@
 .swarm-supervisor-detail {
     font-variant-numeric: tabular-nums;
     opacity: 0.85;
+}
+
+.swarm-supervisor-aims {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+}
+
+// Shown in a narrow pane only, in place of the words (the container rules above).
+.swarm-supervisor-aims-count {
+    display: none;
+}
+
+// One has slipped, or its reminders stopped: the words, or the number that stands for them in a narrow pane.
+.swarm-supervisor-chip--slipped .swarm-supervisor-aims,
+.swarm-supervisor-chip--slipped .swarm-supervisor-aims-count {
+    color: var(--warning-text-color);
+    opacity: 1;
+}
+
+// An agent's initiatives, under its card's lines.
+.swarm-initiatives {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 4px 0 2px 24px;
+    padding: 6px 8px;
+    border-left: 2px solid var(--border-color);
+    cursor: default;
+
+    > .ui-button {
+        align-self: flex-start;
+        max-width: 100%;
+        white-space: normal;
+    }
+}
+
+// A pane this narrow (200 px zoomed to 150% is 133) gives the panel its indent back, so its controls stay inside.
+@container swarm-tree (max-width: 200px) {
+    .swarm-tree .swarm-initiatives {
+        margin-left: 0;
+        padding: 6px 0 6px 4px;
+    }
+
+    .swarm-tree .swarm-initiative-editor input[type="date"] {
+        padding-left: 0;
+        padding-right: 0;
+        font-size: var(--text-xs);
+    }
+}
+
+.swarm-initiatives-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+}
+
+.swarm-initiatives-note {
+    opacity: 0.7;
+}
+
+.swarm-initiatives-error {
+    color: var(--error-text-color);
+}
+
+.swarm-initiative-item + .swarm-initiative-item {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-color);
+}
+
+// Wraps in a narrow pane: the name first, then who set it and where it stands, then the buttons.
+.swarm-initiative {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+
+    &[data-state="paused"] .swarm-initiative-name {
+        opacity: 0.6;
+    }
+}
+
+.swarm-initiative-name {
+    font-weight: 500;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// Each on its own line: what should stay true, two lines at most (the tip has all of it), and what slipped.
+.swarm-initiative-aim,
+.swarm-initiative-why {
+    flex-basis: 100%;
+    min-width: 0;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.swarm-initiative-aim {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.swarm-initiative-why {
+    color: var(--warning-text-color);
+}
+
+.swarm-initiative-by,
+.swarm-initiative-standing {
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+.swarm-initiative-standing[data-finding="slipped"] {
+    color: var(--warning-text-color);
+    opacity: 1;
+}
+
+.swarm-initiative-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    margin-left: auto;
+}
+
+.swarm-initiative-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    // The date box keeps its heading; it fills the rest of the row, or the next one, as wide as the text boxes.
+    .ui-field-compact-row > .ui-field-control {
+        flex: 1 1 auto;
+        align-items: stretch;
+    }
+}
+
+.swarm-initiative-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
 }
 
 .swarm-bucket--supervisor .swarm-bucket-label {

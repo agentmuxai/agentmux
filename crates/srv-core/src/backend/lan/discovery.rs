@@ -56,7 +56,7 @@ const LAN_PEER_QUERY_TIMEOUT_SECS: u64 = 2;
 ///
 /// This is a FLOOR, not the actual timeout — see `peer_staleness_window_secs`.
 /// A fixed 300s (this constant's original, only value — see
-/// docs/retro/retro-lan-peer-stale-timeout-too-short-for-slow-reannounce-peers-2026-09-17.md)
+/// retro-lan-peer-stale-timeout-too-short-for-slow-reannounce-peers-2026-09-17)
 /// was tuned against one fast-reannouncing peer seen in live logs (1-2 minute
 /// re-fire gaps) and wrongly pruned peers whose own advertised record TTL is
 /// much longer: RFC 6762 §10's recommended (and mdns-sd 0.12's hardcoded,
@@ -2329,7 +2329,7 @@ mod tests {
 
 // -- `handle_event` self-skip + TXT-clobber regression tests --
 //
-// See docs/specs/SPEC_LAN_DISCOVERY_TXT_CLOBBER_FIX_2026_08_16.md. Root
+// See SPEC_LAN_DISCOVERY_TXT_CLOBBER_FIX_2026_08_16. Root
 // cause: `enable_addr_auto()` makes mdns-sd re-fire `ServiceResolved` for
 // the SAME service far more often than fresh TXT data actually arrives —
 // live logs showed ~96% of resolution events for this instance's own

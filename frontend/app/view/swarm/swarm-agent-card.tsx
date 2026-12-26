@@ -68,6 +68,8 @@ type AgentCardHeadProps = {
     modelFacts?: Accessor<ModelFacts | null>;
     /** The fleet-selection checkbox, drawn for a block that has an id. */
     selectBox: JSX.Element;
+    /** Opens the agent's initiatives under the card's lines. */
+    onInitiatives?: () => void;
 };
 
 /** Who an agent is, and the chips for what it is: its seat and the model it runs, flowing on the row's own line
@@ -215,6 +217,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                         meta={blockMeta()}
                         live={node().agentStatus === "running"}
                         onSet={(mode) => setSupervisorMode(blockId(), mode)}
+                        onInitiatives={props.onInitiatives}
                     />
                 )}
             </Show>

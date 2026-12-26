@@ -23,7 +23,7 @@
 - `SPEC_SHARED_AGENT_REGISTRY_2026_05_12` — proposed **one** registry record per agent; the implementation **split** into two stores (`definitions/` + `registry/`); see §3a.
 - `SPEC_AGENT_CONCEPT_CONSOLIDATION_2026_05_24` — superseded by the live tracker `SPEC_AGENT_ARCHITECTURE_2026_05_27`.
 - `RESEARCH_PER_VERSION_DATA_ISOLATION_2026_05_24` — the research behind the channel model, now established (see §2); its `local-<branch>-<hash>` quick-win is the channel scheme in use.
-- `docs/analysis/data-dir-status-2026-05-09` — a point-in-time status check, subsumed by §2.
+- `data-dir-status-2026-05-09` — a point-in-time status check, subsumed by §2.
 
 ---
 

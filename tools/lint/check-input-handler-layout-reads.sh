@@ -18,7 +18,7 @@
 #
 # Why: each of these forces a synchronous reflow if the style was just
 # touched (the textbook layout-thrashing pattern). The 22 ms agent
-# typing lag fixed in docs/analysis/agent-typing-lag-trace-2026-04-12.md
+# typing lag fixed in agent-typing-lag-trace-2026-04-12
 # was caused by exactly this. Catching the regression at PR time is
 # cheaper than chasing it in a trace later.
 #

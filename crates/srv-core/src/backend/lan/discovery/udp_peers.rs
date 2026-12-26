@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Desktop-to-desktop discovery that does not depend on mDNS
-//! (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` §4.7 item 5,
+//! (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` §4.7 item 5,
 //! `docs/specs/SPEC_LAN_UDP_PEER_DISCOVERY_2026_10_02.md`).
 //!
 //! mDNS can fail for reasons nothing on our side can fix: another program holds

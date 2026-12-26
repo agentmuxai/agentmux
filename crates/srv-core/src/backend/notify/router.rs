@@ -713,6 +713,11 @@ impl Router {
         settings_from_extra(&self.config.get_settings().extra)
     }
 
+    /// The notifications master switch.
+    pub fn notifications_on(&self) -> bool {
+        self.settings().enabled
+    }
+
     /// Whether a pause or quiet hours would drop an Attention notification now.
     /// A source that records what it sent (`vault::expiry`) waits it out.
     pub fn holds_back_attention(&self) -> bool {
@@ -993,6 +998,19 @@ impl Router {
             kind: NotifyKind::DroneNote,
             block_id: key.to_string(),
             agent_name: sanitize_name(title),
+            body: Some(body),
+            summary: None,
+            shutdown: None,
+        }));
+    }
+
+    /// The month's free cloud messages are used up (`server::reactive::cloud_month`): one per month. The body names an agent
+    /// and a count, never a message.
+    pub fn cloud_messages_spent(&self, period: &str, body: String) {
+        self.step(Input::Emit(Request {
+            kind: NotifyKind::CloudMessagesSpent,
+            block_id: format!("cloud-messages:{period}"),
+            agent_name: String::new(),
             body: Some(body),
             summary: None,
             shutdown: None,

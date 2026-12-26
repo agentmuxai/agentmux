@@ -172,7 +172,7 @@ The textarea (`.agent-input`, same file, lines 102-138) auto-grows via `field-si
 
 ### Fix
 
-Track the container's vertical center instead of pinning to a fixed offset from the top — pure CSS, consistent with the codebase's existing zero-JS auto-grow approach ([`docs/analysis/agent-typing-lag-trace-2026-04-12.md`](../analysis/agent-typing-lag-trace-2026-04-12.md), referenced at line 121):
+Track the container's vertical center instead of pinning to a fixed offset from the top — pure CSS, consistent with the codebase's existing zero-JS auto-grow approach (`agent-typing-lag-trace-2026-04-12.md`, referenced at line 121):
 
 ```scss
 // Pinned mic — right edge of the composer, vertically centered against the
