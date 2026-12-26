@@ -77,15 +77,57 @@ async fn a_pane_already_on_screen_keeps_the_controller_its_window_started() {
     crate::backend::blockcontroller::delete_controller(&block);
 }
 
+/// The controller of an agent that left a pane, whose process takes a while to end. It notes which agent the pane
+/// named at the moment the process ended.
+struct SlowToEnd {
+    block: String,
+    mstore: Arc<crate::backend::storage::store::Store>,
+    named_when_ended: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl crate::backend::blockcontroller::Controller for SlowToEnd {
+    fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn shutdown(&self, _: std::time::Instant) -> crate::backend::blockcontroller::ShutdownFuture {
+        let (block, mstore, seen) = (self.block.clone(), self.mstore.clone(), self.named_when_ended.clone());
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            let meta = mstore.must_get::<crate::backend::obj::Block>(&block).unwrap().meta;
+            *seen.lock().unwrap() = Some(crate::backend::obj::meta_get_string(&meta, "agentId", ""));
+            crate::backend::blockcontroller::StopOutcome::Exited
+        })
+    }
+    fn get_runtime_status(&self) -> crate::backend::blockcontroller::BlockControllerRuntimeStatus {
+        crate::backend::blockcontroller::BlockControllerRuntimeStatus { blockid: self.block.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: crate::backend::blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "slow-to-end-test"
+    }
+    fn block_id(&self) -> &str {
+        &self.block
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 #[tokio::test]
-async fn a_controller_left_by_an_agent_that_left_the_pane_is_not_kept() {
+async fn a_left_agents_process_has_ended_before_the_pane_names_the_arriving_one() {
     let state = test_state();
     let tab = new_tab(&state).await;
-    let meta = serde_json::json!({ "view": "agent", "controller": "subprocess" });
+    let meta = serde_json::json!({ "view": "agent" });
     let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
-    let provider = providers::get_provider("claude").unwrap();
-    steps::start_controller(&state, provider, &tab, &block, false, true).unwrap();
-    assert!(crate::backend::blockcontroller::get_controller(&block).is_some());
+    let named_when_ended = Arc::new(std::sync::Mutex::new(None));
+    let left = SlowToEnd { block: block.clone(), mstore: state.mstore.clone(), named_when_ended: named_when_ended.clone() };
+    crate::backend::blockcontroller::register_controller(&block, Arc::new(left));
     steps::fill_existing_pane(&state, &block, serde_json::json!({ "agentId": "made-up" })).await.unwrap();
     assert!(crate::backend::blockcontroller::get_controller(&block).is_none());
+    assert_eq!(named_when_ended.lock().unwrap().as_deref(), Some(""));
 }

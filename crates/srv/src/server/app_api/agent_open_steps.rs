@@ -554,10 +554,8 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
         return Err("agent.open: the target pane is not an empty agent pane".to_string());
     }
     // An agent that left the pane was stopped, but its controller stayed: it is not the arriving agent's.
-    // Only its own process ends here: what it left running (a dev server it was told to keep) stays.
-    if let Some(left) = blockcontroller::take_controller(target) {
-        let _ = crate::sagas::agent_teardown::replace_now(left.as_ref());
-    }
+    // Its process has ended before this pane says anything about the arriving one.
+    crate::sagas::agent_teardown::end_left_behind(target).await;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
