@@ -48,6 +48,8 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_skill_catalog_bind_to_bundle(engine, state);
     register_skill_catalog_unbind_from_bundle(engine, state);
     register_skill_catalog_list_for_bundle(engine, state);
+    register_skill_learned_list(engine, state);
+    register_skill_learned_set_archived(engine, state);
     register_skill_catalog_upsert_for_bundle(engine, state);
 }
 
@@ -407,6 +409,59 @@ fn register_skill_catalog_list_for_agent(engine: &Arc<WshRpcEngine>, state: &App
                 let skills = state.mstore.skill_list_global_for_agent(&state.identity_store, &state.id_store, &req.agent_id)
                     .map_err(|e| format!("skill.catalog.list_for_agent: {e}"))?;
                 Ok(skills)
+            }
+        },
+    );
+}
+
+/// `skill.learned.list`: the learned skills, each with where it stands now. Nothing here sees whether an agent's harness
+/// shows a skill's use, so an unused skill reads as stale by age and never as archived (spec §10).
+fn register_skill_learned_list(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    use crate::backend::learned_skills::age::{state_at, Ages};
+    let identity_store = state.identity_store.clone();
+    engine.register_typed(
+        COMMAND_SKILL_LEARNED_LIST,
+        move |_req: CommandSkillLearnedListData, _ctx| {
+            let identity_store = identity_store.clone();
+            async move {
+                let now = now_ms();
+                let learned = identity_store.learned_skill_list().map_err(|e| format!("skill.learned.list: {e}"))?;
+                Ok(learned
+                    .into_iter()
+                    .map(|(skill, record)| LearnedSkillItem {
+                        state: state_at(&record, false, now, Ages::default()),
+                        id: skill.id,
+                        name: skill.name,
+                        description: skill.description,
+                        scope: record.scope,
+                        agent: record.agent,
+                        taught_by: record.taught_by,
+                        use_count: record.use_count,
+                        last_used_ms: record.last_used_ms,
+                    })
+                    .collect::<Vec<_>>())
+            }
+        },
+    );
+}
+
+/// `skill.learned.set_archived`: archive a learned skill, or restore it. Nothing is deleted.
+fn register_skill_learned_set_archived(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let identity_store = state.identity_store.clone();
+    let broker = state.broker.clone();
+    engine.register_typed(
+        COMMAND_SKILL_LEARNED_SET_ARCHIVED,
+        move |req: CommandSkillLearnedSetArchivedData, _ctx| {
+            let identity_store = identity_store.clone();
+            let broker = broker.clone();
+            async move {
+                let changed = identity_store
+                    .learned_skill_set_archived(&req.skill_id, req.archived, now_ms())
+                    .map_err(|e| format!("skill.learned.set_archived: {e}"))?;
+                if changed {
+                    broker.publish_event::<crate::backend::mps_events::SkillsChanged>(&(), vec![], 0);
+                }
+                Ok(SkillLearnedChanged { changed })
             }
         },
     );
@@ -970,3 +1025,7 @@ mod import_rpc_tests;
 #[cfg(test)]
 #[path = "skill_optout_rpc_tests.rs"]
 mod optout_rpc_tests;
+
+#[cfg(test)]
+#[path = "skill_learned_rpc_tests.rs"]
+mod learned_rpc_tests;

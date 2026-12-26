@@ -384,6 +384,8 @@ import type { CommandSkillCatalogSetOptOutData } from "@/types/rpc/CommandSkillC
 import type { CommandSkillCatalogSetReachData } from "@/types/rpc/CommandSkillCatalogSetReachData";
 import type { CommandSkillCatalogUpsertData } from "@/types/rpc/CommandSkillCatalogUpsertData";
 import type { CommandSkillCatalogUpsertForBundleData } from "@/types/rpc/CommandSkillCatalogUpsertForBundleData";
+import type { CommandSkillLearnedListData } from "@/types/rpc/CommandSkillLearnedListData";
+import type { CommandSkillLearnedSetArchivedData } from "@/types/rpc/CommandSkillLearnedSetArchivedData";
 import type { CommandSkillUpsertData } from "@/types/rpc/CommandSkillUpsertData";
 import type { CommandSubprocessSpawnData } from "@/types/rpc/CommandSubprocessSpawnData";
 import type { CommandSupervisorInitiativesData } from "@/types/rpc/CommandSupervisorInitiativesData";
@@ -584,6 +586,7 @@ import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
 import type { LayoutOpenResult } from "@/types/rpc/LayoutOpenResult";
 import type { LayoutPreviewResult } from "@/types/rpc/LayoutPreviewResult";
 import type { LayoutSaveResult } from "@/types/rpc/LayoutSaveResult";
+import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { ListAssistantsReq } from "@/types/rpc/ListAssistantsReq";
 import type { ListDroneApprovalsReq } from "@/types/rpc/ListDroneApprovalsReq";
 import type { ListDronesReq } from "@/types/rpc/ListDronesReq";
@@ -749,6 +752,7 @@ import type { SkillDeleteResult } from "@/types/rpc/SkillDeleteResult";
 import type { SkillExportResult } from "@/types/rpc/SkillExportResult";
 import type { SkillImportCommitResult } from "@/types/rpc/SkillImportCommitResult";
 import type { SkillImportPreview } from "@/types/rpc/SkillImportPreview";
+import type { SkillLearnedChanged } from "@/types/rpc/SkillLearnedChanged";
 import type { SkillListItem } from "@/types/rpc/SkillListItem";
 import type { SkillUnbindResult } from "@/types/rpc/SkillUnbindResult";
 import type { StartPageSetReq } from "@/types/rpc/StartPageSetReq";
@@ -3659,6 +3663,22 @@ export const GeneratedApi = {
   // command "skill.get"
   SkillGetCommand(client: RpcClient, data: SkillAgentItemData, opts?: RpcOpts): Promise<Skill | null> {
     return client.rpcCall("skill.get", data, opts);
+  },
+  // command "skill.learned.list"
+  SkillLearnedListCommand(
+    client: RpcClient,
+    data: CommandSkillLearnedListData,
+    opts?: RpcOpts
+  ): Promise<Array<LearnedSkillItem>> {
+    return client.rpcCall("skill.learned.list", data, opts);
+  },
+  // command "skill.learned.set_archived"
+  SkillLearnedSetArchivedCommand(
+    client: RpcClient,
+    data: CommandSkillLearnedSetArchivedData,
+    opts?: RpcOpts
+  ): Promise<SkillLearnedChanged> {
+    return client.rpcCall("skill.learned.set_archived", data, opts);
   },
   // command "skill.list"
   SkillListCommand(client: RpcClient, data: SkillAgentScopeData, opts?: RpcOpts): Promise<Array<SkillListItem>> {

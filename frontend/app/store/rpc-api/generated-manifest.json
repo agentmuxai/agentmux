@@ -2045,6 +2045,14 @@
             "method": "SkillGetCommand"
         },
         {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
+        },
+        {
             "command": "skill.list",
             "method": "SkillListCommand"
         },

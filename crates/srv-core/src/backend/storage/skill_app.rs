@@ -462,11 +462,13 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Everything the catalog keeps beside a deleted skill's row: reach, source, computer-use files and records, opt-outs.
+    /// Everything the catalog keeps beside a deleted skill's row: reach, source, computer-use files and records, opt-outs,
+    /// and what was learned about it.
     pub fn skill_catalog_forget(&self, skill_id: &str) -> Result<(), StoreError> {
         self.skill_reach_forget(skill_id)?;
         self.skill_source_forget(skill_id)?;
         self.skill_app_forget(skill_id)?;
+        self.learned_skill_forget(skill_id)?;
         self.skill_optout_forget(skill_id)
     }
 

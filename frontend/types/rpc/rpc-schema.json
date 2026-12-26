@@ -10224,6 +10224,44 @@
     }
   },
   {
+    "command": "skill.learned.list",
+    "request": "agentmux_srv_core::backend::rpc_types::skill::CommandSkillLearnedListData",
+    "requestName": "CommandSkillLearnedListData",
+    "requestTs": {
+      "imports": [
+        "CommandSkillLearnedListData"
+      ],
+      "name": "CommandSkillLearnedListData"
+    },
+    "response": "alloc::vec::Vec<agentmux_srv_core::backend::rpc_types::skill::LearnedSkillItem>",
+    "responseName": "alloc::vec::Vec<agentmux_srv_core::backend::rpc_types::skill::LearnedSkillItem>",
+    "responseTs": {
+      "imports": [
+        "LearnedSkillItem"
+      ],
+      "name": "Array<LearnedSkillItem>"
+    }
+  },
+  {
+    "command": "skill.learned.set_archived",
+    "request": "agentmux_srv_core::backend::rpc_types::skill::CommandSkillLearnedSetArchivedData",
+    "requestName": "CommandSkillLearnedSetArchivedData",
+    "requestTs": {
+      "imports": [
+        "CommandSkillLearnedSetArchivedData"
+      ],
+      "name": "CommandSkillLearnedSetArchivedData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::skill::SkillLearnedChanged",
+    "responseName": "SkillLearnedChanged",
+    "responseTs": {
+      "imports": [
+        "SkillLearnedChanged"
+      ],
+      "name": "SkillLearnedChanged"
+    }
+  },
+  {
     "command": "skill.list",
     "request": "agentmux_srv_core::backend::rpc_types::skill::SkillAgentScopeData",
     "requestName": "SkillAgentScopeData",

@@ -126,6 +126,7 @@ pub mod jekt_waiting;
 pub mod skill_optout;
 pub mod skill_reach;
 pub mod skill_source;
+pub mod learned_skill;
 pub mod skills;
 pub mod snapshot;
 pub mod store;

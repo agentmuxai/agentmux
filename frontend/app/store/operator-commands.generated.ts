@@ -534,6 +534,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "skill.catalog.upsert_for_bundle",
     "skill.delete",
     "skill.get",
+    "skill.learned.list",
+    "skill.learned.set_archived",
     "skill.list",
     "skill.unbind",
     "skill.upsert",
