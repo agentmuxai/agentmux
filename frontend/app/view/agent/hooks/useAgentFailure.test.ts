@@ -25,7 +25,7 @@
  *      this path.
  */
 
-import { createRoot, createSignal } from "solid-js";
+import { createMemo, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentPaneEvent } from "@/app/store/agent-pane-state-store";
@@ -243,6 +243,24 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
             // Manual retry still offered, as the lapsed note (no countdown, no error colour).
             expect(ui.verdict()).toBe("lapsed");
             expect((ui.row()?.actions ?? []).some((a) => a.label === "Retry")).toBe(true);
+
+            dispose();
+        });
+    });
+
+    it("moves the lapsed note's age on as time passes", async () => {
+        await createRoot(async (dispose) => {
+            const { ui } = mkUI(vi.fn());
+            // As the pane reads it: `row()` computes on every call, so only a memo shows whether it redraws.
+            const title = createMemo(() => ui.row()?.title);
+            await Promise.resolve(); // flush onMount subscriptions
+
+            burnBudgetToCap(failingTurn);
+            failingTurn(); // one past the ladder → the note that only offers Retry
+            expect(title()).toContain("just now");
+
+            vi.advanceTimersByTime(5 * 60_000);
+            expect(title()).toContain("5 min ago");
 
             dispose();
         });

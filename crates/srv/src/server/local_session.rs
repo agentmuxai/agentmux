@@ -157,6 +157,10 @@ pub(crate) enum ConfirmHow {
     /// The sending process could not be found (the lookup failed, or the peer is not on IPv4 loopback), or nothing shows whose it
     /// is; the confirm was not taken.
     Unknown,
+    /// The sending process is in an ssh session while this computer has an ssh connection to itself open, or that could not be
+    /// checked; the confirm was not taken.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    SshFromHere,
     /// The request carried forwarding headers, so it came through a proxy or a tunnel; the confirm was not taken.
     Forwarded,
     /// The sending process is in this agent's tree (`agent:<id>`); the confirm was not taken.
@@ -173,6 +177,7 @@ impl ConfirmHow {
         match self {
             ConfirmHow::Outside(proof) => format!("the person's: {}", proof.label()),
             ConfirmHow::Unknown => "peer unknown".to_string(),
+            ConfirmHow::SshFromHere => "peer unknown: ssh from this computer".to_string(),
             ConfirmHow::Forwarded => "peer forwarded".to_string(),
             ConfirmHow::Refused(who) => format!("refused: {who}"),
         }

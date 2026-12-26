@@ -584,6 +584,15 @@
         flex: 0 0 auto;
     }
 
+    // In a narrow or zoomed pane the words wrap inside the button instead of running past the pane's edge.
+    .agent-history-back,
+    .agent-history-jump-latest {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        text-align: left;
+    }
+
     .agent-history-title {
         font-size: var(--text-sm);
         font-weight: 600;

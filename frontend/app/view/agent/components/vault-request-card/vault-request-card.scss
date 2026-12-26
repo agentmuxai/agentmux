@@ -27,9 +27,14 @@
     container-type: inline-size;
 }
 
+.vault-request-card-warning,
 .vault-request-card-title,
 .vault-request-card-body {
     flex-shrink: 0;
+}
+
+.vault-request-card-warning {
+    margin: 0;
 }
 
 .vault-request-card-title {

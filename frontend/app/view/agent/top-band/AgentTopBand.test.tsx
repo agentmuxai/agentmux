@@ -148,3 +148,16 @@ describe("AgentTopBand", () => {
         expect(view.container.querySelector(".agent-top-band")).toBeNull();
     });
 });
+
+// A pane moved to another tab mounts there before the old one is disposed, both under one block id.
+describe("AgentTopBand, two panes of one block", () => {
+    it("keeps drawing what is registered after the older one goes", () => {
+        const older = mount();
+        const newer = render(() => <AgentTopBand blockId={older.blockId} />);
+
+        older.view.unmount();
+        registerTopBandItem(older.blockId, chip("late"));
+
+        expect(live(newer, "late")).toBeTruthy();
+    });
+});

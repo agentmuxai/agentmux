@@ -8,6 +8,8 @@ pub mod claude_adapter;
 pub mod index;
 pub mod agent_sessions;
 pub mod record;
+mod snippet;
+mod texts_read;
 pub mod typed;
 
 use std::sync::Arc;
@@ -15,6 +17,12 @@ use std::sync::Arc;
 use adapter::*;
 use claude_adapter::ClaudeHistoryAdapter;
 use index::SessionIndex;
+
+/// Whether the conversations of the harness `provider` can be searched. Claude Code's are the only ones with an adapter, and
+/// AgentMux's own record is read for its output only (`record.rs`).
+pub fn reads_harness(provider: &str) -> bool {
+    crate::backend::providers::resolve_provider_alias(provider) == "claude"
+}
 
 /// The global named-agent registry record for `agent_id`, for agents that have
 /// no `db_agents` row — launching an agent does not create one, so a live agent
@@ -626,13 +634,16 @@ impl HistoryService {
             .collect();
         in_window.sort_by(|a, b| b.meta.modified_at.cmp(&a.meta.modified_at));
 
-        let mut outcome = index::search_candidates(&in_window, opts, &|c| self.load(c));
+        let mut outcome = texts_read::search(&in_window, opts, &|c| self.load(c));
         outcome.ledger_sessions = in_ledger.len() as u32;
         outcome.record_only_sessions = record_only;
         outcome.inferred_sessions_excluded = inferred_excluded;
         let mut problems = self.index.discovery_problems();
         problems.extend(record_problems);
         outcome.add_discovery_errors(problems);
+        let mut harnesses = self.records.harnesses_of(&owner.definition_id, opts.since_ms, opts.until_ms);
+        harnesses.insert(opts.harness.clone());
+        outcome.add_harnesses_not_read(harnesses.into_iter().filter(|h| !h.is_empty() && !reads_harness(h)).collect());
         Ok(outcome)
     }
 
@@ -640,9 +651,8 @@ impl HistoryService {
     fn load(&self, candidate: &index::SearchCandidate) -> Result<Option<HistorySession>, HistoryError> {
         match &candidate.source {
             index::Source::Transcript => self.index.get_full(&candidate.meta.session_id),
-            index::Source::Record(session) if session.ranges.is_empty() => Err(HistoryError::Other(
-                "in the agent's segment log, but neither a provider transcript nor AgentMux's record holds it"
-                    .into(),
+            index::Source::Record(session) if session.ranges.is_empty() && session.imported.is_none() => Err(HistoryError::Other(
+                "in the agent's segment log, but neither a provider transcript nor AgentMux's record holds it".into(),
             )),
             index::Source::Record(session) => {
                 let (messages, skipped_records) = self.records.read(session)?;
@@ -724,139 +734,8 @@ impl HistoryService {
 /// Whose sessions a search reads, from AgentMux's own record (PR 2 of the
 /// history-robustness plan).
 #[cfg(test)]
-mod agent_record_search_tests {
-    use super::record::fixtures::{append, assistant, init, store, zone, UID};
-    use super::*;
-
-    const CWD: &str = "/work/agent-a";
-
-    /// A service over a real Claude adapter rooted at `shared`, and the
-    /// agent's record in `records`.
-    fn service(shared: &std::path::Path, records: &Arc<crate::backend::storage::filestore::FileStore>) -> HistoryService {
-        HistoryService::from_index_and_records(
-            SessionIndex::with_isolated_roots(
-                vec![Box::new(ClaudeHistoryAdapter::with_roots(None, Some(shared.to_path_buf()), None))],
-                vec![],
-            ),
-            record::AgentRecords::new(Some(records.clone())),
-        )
-    }
-
-    fn transcript(shared: &std::path::Path, sid: &str, text: &str) {
-        let project = shared.join("providers").join("claude").join("projects").join("-work-agent-a");
-        std::fs::create_dir_all(&project).unwrap();
-        let line = format!(
-            r#"{{"type":"assistant","message":{{"role":"assistant","model":"m","content":[{{"type":"text","text":"{text}"}}]}},"timestamp":"2026-09-24T10:00:00Z","cwd":"{CWD}"}}"#
-        );
-        std::fs::write(project.join(format!("{sid}.jsonl")), format!("{line}\n")).unwrap();
-    }
-
-    fn search(svc: &HistoryService, query: &str, include_inferred: bool) -> index::HistorySearchOutcome {
-        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
-        let owner = HistoryOwner { definition_id: UID.into(), working_directory: Some(CWD.into()) };
-        let opts = index::HistorySearchOptions { query: query.into(), limit: 50, include_inferred, ..Default::default() };
-        svc.search_for_agent(&store, &owner, &opts).unwrap()
-    }
-
-    /// 39% of the sessions on the host measured have no provider transcript
-    /// left (Claude's cleanup, a deleted account folder). They're still in
-    /// AgentMux's record, and found there.
-    #[test]
-    fn a_session_whose_transcript_is_gone_is_found_in_the_agents_record() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let records = store();
-        append(&records, &zone(), &[init("s-gone", CWD), assistant("s-gone", "only the record remembers this")]);
-        let out = search(&service(tmp.path(), &records), "record remembers", false);
-        assert_eq!(out.hits.len(), 1, "{out:?}");
-        assert_eq!(out.hits[0].source, "agentmux_record");
-        assert_eq!(out.hits[0].attribution, "agent_record");
-        assert_eq!(out.hits[0].session_id, "s-gone");
-        assert_eq!((out.ledger_sessions, out.record_only_sessions), (1, 1));
-        assert!(out.complete, "{out:?}");
-    }
-
-    /// A session whose transcript still exists is read from the transcript,
-    /// once — not again from the record.
-    #[test]
-    fn a_session_with_a_transcript_is_searched_there_once() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let records = store();
-        append(&records, &zone(), &[init("s1", CWD), assistant("s1", "words in both places")]);
-        transcript(tmp.path(), "s1", "words in both places");
-        let out = search(&service(tmp.path(), &records), "both places", false);
-        assert_eq!(out.hits.len(), 1, "{out:?}");
-        assert_eq!(out.hits[0].source, "provider_transcript");
-        assert_eq!((out.ledger_sessions, out.record_only_sessions), (1, 0));
-    }
-
-    /// Found by folder but not in the agent's record: another agent's session
-    /// in a shared folder, or one older than the record. Left out and counted
-    /// — `include_inferred` searches it, labelled.
-    #[test]
-    fn a_session_found_only_by_folder_is_left_out_when_the_agent_has_a_record() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let records = store();
-        append(&records, &zone(), &[init("s1", CWD), assistant("s1", "mine")]);
-        transcript(tmp.path(), "s-other", "someone else wrote this");
-        let svc = service(tmp.path(), &records);
-
-        let out = search(&svc, "someone else", false);
-        assert!(out.hits.is_empty(), "{out:?}");
-        assert_eq!(out.inferred_sessions_excluded, 1);
-
-        let out = search(&svc, "someone else", true);
-        assert_eq!(out.hits.len(), 1, "{out:?}");
-        assert_eq!(out.hits[0].attribution, "inferred");
-    }
-
-    /// An agent with no record at all (never ran on a build that keeps one)
-    /// has nothing better than its folder, so it keeps that.
-    #[test]
-    fn an_agent_without_a_record_keeps_the_folder_match() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        transcript(tmp.path(), "s-folder", "found by folder");
-        let out = search(&service(tmp.path(), &store()), "by folder", false);
-        assert_eq!(out.hits.len(), 1, "{out:?}");
-        assert_eq!(out.hits[0].attribution, "inferred");
-        assert_eq!(out.ledger_sessions, 0);
-    }
-
-    /// A session the segment log names but nothing holds any more can't be
-    /// searched, and the answer says so.
-    #[test]
-    fn a_logged_session_with_no_content_anywhere_makes_the_answer_incomplete() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let records = store();
-        crate::backend::continuity_segments::record_start(
-            &records,
-            crate::backend::continuity_segments::Start {
-                segment_id: String::new(),
-                agent_uid: UID.into(),
-                definition_id: Some(UID.into()),
-                provider: "claude".into(),
-                config_dir: None,
-                provider_session_id: Some("s-lost".into()),
-                cwd: CWD.into(),
-                channel: "test".into(),
-                agentmux_version: "0.0.0".into(),
-                block_id: "b".into(),
-                zone: None,
-                byte_start: None,
-                started_at_ms: 1_000,
-                continuity_rung: crate::backend::continuity_segments::Rung::Fresh,
-                predecessor_segment_id: None,
-                lease_epoch: None,
-                identity_key: None,
-                forked_from: None,
-            },
-        )
-        .unwrap();
-        let out = search(&service(tmp.path(), &records), "anything", false);
-        assert!(!out.complete, "{out:?}");
-        assert_eq!(out.incomplete_reasons, vec!["unreadable_sessions"]);
-        assert_eq!(out.sessions_unreadable[0].session_id, "s-lost");
-    }
-}
+#[path = "agent_record_search_tests.rs"]
+mod agent_record_search_tests;
 
 #[cfg(test)]
 #[path = "record_only_search_tests.rs"]

@@ -606,11 +606,13 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose process tree holds any of `pids` (a process and its ancestors), if one does. Terminals
-    /// a person types in are not agents' trees. The trackers are queried outside the registry lock.
+    /// a person types in are not agents' trees. The answer is from a read made for this question, so a process that started a
+    /// moment ago is in it. The trackers are queried outside the registry lock.
     pub fn agent_block_holding(&self, pids: &[u32]) -> Option<String> {
+        let asked = std::time::Instant::now();
         let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =
             self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, e)| (id.clone(), e.tracker.clone())).collect();
-        trackers.into_iter().find(|(_, t)| t.member_pids().iter().any(|m| pids.contains(m))).map(|(id, _)| id)
+        trackers.into_iter().find(|(_, t)| t.member_pids_since(asked).iter().any(|m| pids.contains(m))).map(|(id, _)| id)
     }
 
     /// [`agent_block_holding`](Self::agent_block_holding) by how a process was started alone: a process that only carries a
@@ -622,7 +624,7 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose environment tag one of `pids` carries, read from the processes themselves: a tracker that
-    /// holds its tree by the kernel's own grouping does not look at it, and one that does may answer from a moment ago.
+    /// holds its tree by the kernel's own grouping does not look at it.
     #[cfg(target_os = "linux")]
     pub fn agent_block_in_environment(&self, pids: &[u32]) -> Option<String> {
         let blocks: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, _)| id.clone()).collect();

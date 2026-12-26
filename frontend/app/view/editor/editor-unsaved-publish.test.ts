@@ -6,7 +6,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ writes: [] as [string, unknown][], failNext: false, gone: new Set<string>() }));
+const h = vi.hoisted(() => ({
+    writes: [] as [string, unknown][],
+    panes: [] as unknown[],
+    failNext: false,
+    gone: new Set<string>(),
+}));
 
 vi.mock("@/app/store/services", () => ({
     ObjectService: {
@@ -16,6 +21,7 @@ vi.mock("@/app/store/services", () => ({
                 throw new Error("srv is not answering");
             }
             h.writes.push([oref, meta["window:unsavedfiles"]]);
+            h.panes.push(meta["window:unsavedpanes"]);
         },
     },
 }));
@@ -28,6 +34,7 @@ vi.mock("@/app/store/mos", () => ({
 }));
 
 import { dispatch, registerEditorPane, resetAllSlots, snapshot, unregisterEditorPane } from "@/app/store/editor-pane-state-store";
+import { registerPaneSlot, UnsavedQuestion } from "./editor-unsaved";
 import { publishUnsavedFiles } from "./editor-unsaved-publish";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -45,6 +52,7 @@ describe("publishUnsavedFiles", () => {
 
     beforeEach(() => {
         h.writes = [];
+        h.panes = [];
         h.failNext = false;
         h.gone.clear();
         sessionStorage.clear();
@@ -77,6 +85,23 @@ describe("publishUnsavedFiles", () => {
         unregisterEditorPane("ed-2");
         await settle();
         expect(counts()).toEqual([0, 1, 2, 1, 0]);
+    });
+
+    it("says which panes hold unsaved text, also when the count stays the same", async () => {
+        stop = publishUnsavedFiles("win-1");
+        await settle();
+        const forget = [registerPaneSlot("ed-b", new UnsavedQuestion()), registerPaneSlot("ed-a", new UnsavedQuestion())];
+        const b = openFile("ed-b", "/tmp/b.txt");
+        const a = openFile("ed-a", "/tmp/a.txt");
+        dispatch("ed-b", { type: "MarkDirty", tabId: b });
+        await settle();
+        // One is saved as the other is typed into: the same count, another pane.
+        dispatch("ed-b", { type: "ClearDirty", tabId: b });
+        dispatch("ed-a", { type: "MarkDirty", tabId: a });
+        await settle();
+        expect(counts()).toEqual([0, 1, 1]);
+        expect(h.panes).toEqual([[], ["ed-b"], ["ed-a"]]);
+        for (const unregister of forget) unregister();
     });
 
     it("tries again when the write fails, rather than leave an old count", async () => {

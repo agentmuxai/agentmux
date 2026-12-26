@@ -486,6 +486,12 @@ impl AppServerController {
     }
 }
 
+impl super::resync_steps::LeftStopped for AppServerController {
+    fn left_stopped(&self) {
+        self.set_status(STATUS_DONE);
+    }
+}
+
 impl Controller for AppServerController {
     fn start(
         &self,

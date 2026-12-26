@@ -282,6 +282,8 @@ struct AcpInner {
     /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
     /// of this machine's environment expands into them.
     in_container: bool,
+    /// Holds that container's update gate while a turn runs.
+    turn_gate: Option<container_start::ContainerTurnGate>,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
@@ -513,6 +515,7 @@ impl AcpController {
                 mcp_env: HashMap::new(),
                 agy_vertex: None,
                 in_container: false,
+                turn_gate: None,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
@@ -641,6 +644,8 @@ impl AcpController {
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_model_choice = None;
+            // Set again by a start that is in a container.
+            inner.turn_gate = None;
             inner.generation += 1;
             inner.generation
         };
@@ -740,6 +745,7 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
+                        inner.hold_turn_gate();
                         let prompt = inner.peek_joined_with_queue(&message);
                         if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
                             return self.reject_prompt(inner, prompt_id, message, error);
@@ -1068,6 +1074,13 @@ pub(super) fn session_agent_env(
     crate::backend::git_program_settings::apply_for_spawn(&mut env_vars, block_meta);
     crate::backend::account_login_guard::strip_account_login(&mut env_vars);
     env_vars
+}
+
+impl super::resync_steps::LeftStopped for AcpController {
+    fn left_stopped(&self) {
+        Self::set_status(&mut self.inner.lock().unwrap(), STATUS_DONE);
+        self.publish_status();
+    }
 }
 
 impl Controller for AcpController {
