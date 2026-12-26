@@ -170,6 +170,22 @@ fn rebuilds_before(previous: Option<Last>, asked_at: u64) -> Vec<Last> {
     kept
 }
 
+/// A rebuild writes its record before the swap, so a try that was stopped before the new store was in place leaves one that
+/// says it happened. That record is taken back, and the rebuild before it, which it carries, takes its place again.
+fn take_back_record(paths: &Paths) {
+    let tried = read_json::<Marker>(&paths.marker).map(|m| m.last_try_ms);
+    let unswapped = |l: &Last| l.before_bytes > 0 && l.after_bytes == 0 && l.error.is_none() && Some(l.at_ms) == tried;
+    let Some(last) = read_json::<Last>(&paths.last).filter(unswapped) else { return };
+    let mut earlier = last.earlier;
+    let written = match earlier.pop() {
+        Some(previous) => write_json(&paths.last, &Last { earlier, ..previous }),
+        None => std::fs::remove_file(&paths.last),
+    };
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "history repair: couldn't take back the record of a rebuild that did not happen");
+    }
+}
+
 /// Ask for a repair at the next start. Asking again keeps the first request and adds the zone.
 pub fn request(db: &Path, found_by: &str, zone: Option<&str>, now_ms: u64) -> std::io::Result<()> {
     let paths = Paths::for_db(db);
@@ -302,6 +318,7 @@ pub fn recover(paths: &Paths) {
     if !paths.db.exists() && paths.pre.exists() {
         // Interrupted between the two renames of the swap: the original goes back.
         remove_with_sidecars(&paths.new);
+        take_back_record(paths);
         if rename_with_sidecars(&paths.pre, &paths.db).is_ok() {
             tracing::warn!(db = %paths.db.display(), "history repair: an interrupted swap was rolled back");
         }
@@ -331,6 +348,7 @@ pub fn recover(paths: &Paths) {
             }
         } else {
             remove_with_sidecars(&paths.db);
+            take_back_record(paths);
             if rename_with_sidecars(&paths.pre, &paths.db).is_ok() {
                 tracing::warn!("history repair: the rebuilt store didn't open; the original is back");
             }
@@ -339,6 +357,7 @@ pub fn recover(paths: &Paths) {
     }
     if paths.new.exists() {
         remove_with_sidecars(&paths.new);
+        take_back_record(paths);
         tracing::info!("history repair: deleted an interrupted rebuild");
     }
 }
@@ -423,6 +442,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
         Err(Step::Wait(why)) => wait(&mut marker, why),
         Err(Step::Fail(e)) => {
             remove_with_sidecars(&paths.new);
+            take_back_record(&paths);
             marker.failures += 1;
             marker.last_error = Some(e.clone());
             marker.waiting_for = None;

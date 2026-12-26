@@ -459,3 +459,40 @@ fn a_rebuild_carries_the_record_of_the_one_before_it() {
     assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
     assert_eq!(repair::status(&path).1.unwrap().earlier, vec![before]);
 }
+
+#[test]
+fn a_swap_that_fails_leaves_no_record_of_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    let before = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, after_bytes: 8, rows_lost: 5, ..Default::default() };
+    std::fs::write(&paths.last, serde_json::to_vec(&before).unwrap()).unwrap();
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    // The rebuilt file is gone when it is to be moved in (`others` is asked again right before), so the original goes back.
+    let asked = std::cell::Cell::new(0);
+    let others = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            std::fs::remove_file(&paths.new).unwrap();
+        }
+        None
+    };
+    assert!(matches!(repair::run_at_start(&path, others, no_restore, 3), Outcome::Failed(_)));
+    assert!(!checks_out(&path), "the original is where it was");
+    assert_eq!(repair::status(&path).1, Some(before), "the record says only what happened");
+}
+
+#[test]
+fn a_try_stopped_before_its_swap_leaves_no_record_of_a_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_rebuilt(&paths);
+    std::fs::write(&paths.new, b"a rebuilt store that was not moved in").unwrap();
+    let marker = repair::Marker { requested_at_ms: 2, last_try_ms: 3, ..Default::default() };
+    std::fs::write(&paths.marker, serde_json::to_vec(&marker).unwrap()).unwrap();
+    let written = repair::Last { at_ms: 3, before_bytes: 9, ..Default::default() };
+    std::fs::write(&paths.last, serde_json::to_vec(&written).unwrap()).unwrap();
+    repair::recover(&paths);
+    assert_eq!(repair::status(&paths.db).1, None);
+}
