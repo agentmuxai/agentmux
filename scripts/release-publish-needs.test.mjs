@@ -91,7 +91,7 @@ describe("release-core.yml: the website never holds a release, or what follows o
         expect(publish).not.toContain("id-token");
     });
 
-    it("asks the website in `follow`, where a refusal or a failure is a warning", () => {
+    it("asks the website in `follow`, where a refusal or a failure reddens that job only, at its end", () => {
         const follow = jobBlock("follow");
         expect(needsOf(follow)).toEqual(["gate", "publish"]);
         expect(follow).toContain("entry: ci-landing-deploy");
@@ -102,7 +102,7 @@ describe("release-core.yml: the website never holds a release, or what follows o
         }
         expect(step("Ask the website to deploy")).toContain("TARGET: agentmuxai/agentmux-landing");
         expect(follow).toContain("SITE_SENT: ${{ steps.site_send.outcome }}");
-        expect(follow).toContain("::warning::Website: the dispatch was not sent");
+        expect(step("The website was asked to deploy")).toContain("::error::Website: the dispatch was not sent");
     });
 });
 

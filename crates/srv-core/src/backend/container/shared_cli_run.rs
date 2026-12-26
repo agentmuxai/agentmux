@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use bollard::container::{AttachContainerOptions, CreateContainerOptions, LogOutput, StartContainerOptions, UploadToContainerOptions};
+use bollard::container::{AttachContainerOptions, CreateContainerOptions, ListContainersOptions, LogOutput, StartContainerOptions, UploadToContainerOptions};
 use bollard::volume::{CreateVolumeOptions, RemoveVolumeOptions};
 use futures_util::StreamExt as _;
 use tokio::sync::Mutex;
@@ -131,14 +131,36 @@ impl ContainerManager {
         Ok(run.exit == 0 && !run.timed_out)
     }
 
-    /// Removes the volume if there is one. A volume in use by a container stays, with a warning.
+    /// Removes the volume if there is one, after any stopped install helper that holds it (a Docker restart leaves one). A
+    /// volume in use by any other container stays, with a warning.
     async fn drop_shared_volume(&self, volume: &str) {
         forget_ready(volume);
         if self.inner.docker.inspect_volume(volume).await.is_err() {
             return;
         }
+        self.remove_stopped_helpers(volume).await;
         if let Err(e) = self.inner.docker.remove_volume(volume, Some(RemoveVolumeOptions { force: true })).await {
             tracing::warn!(volume = %volume, error = %e, "could not remove a shared CLI volume");
+        }
+    }
+
+    /// Removes the install helpers that hold `volume` and are not running: another AgentMux on this computer may be
+    /// installing into it right now, and its helper stays.
+    async fn remove_stopped_helpers(&self, volume: &str) {
+        let filters = HashMap::from([
+            ("label".to_string(), vec![shared_cli::HELPER_LABEL.to_string()]),
+            ("volume".to_string(), vec![volume.to_string()]),
+            ("status".to_string(), ["created", "exited", "dead"].map(String::from).to_vec()),
+        ]);
+        let options = ListContainersOptions { all: true, filters, ..Default::default() };
+        let helpers = match self.inner.docker.list_containers(Some(options)).await {
+            Ok(list) => list,
+            Err(e) => return tracing::warn!(volume = %volume, error = %e, "could not look for leftover install helpers"),
+        };
+        for id in helpers.into_iter().filter_map(|c| c.id) {
+            if let Err(e) = self.inner.docker.remove_container(&id, None).await {
+                tracing::warn!(volume = %volume, helper = %id, error = %e, "could not remove a leftover install helper");
+            }
         }
     }
 
@@ -226,6 +248,29 @@ async fn collect(
             if !line.is_empty() {
                 on_line(line);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backend::blockcontroller::subprocess::fake_docker::FakeDocker;
+
+    /// A Docker restart during a first install leaves the helper stopped and still holding the half-made volume.
+    #[tokio::test]
+    async fn a_stopped_install_helper_does_not_keep_the_half_made_volume() {
+        let fake = FakeDocker::start().await;
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.volumes.push("agentmux-test-cli".to_string());
+            state.holders.push(("left-over".to_string(), "agentmux-test-cli".to_string()));
+        }
+        fake.manager().drop_shared_volume("agentmux-test-cli").await;
+        let state = fake.state.lock().unwrap();
+        assert!(state.volumes.is_empty(), "the volume is gone");
+        let query = &state.list_queries[0];
+        for asked in ["agentmux.cli-helper", "agentmux-test-cli", "exited"] {
+            assert!(query.contains(asked), "only stopped helpers of this volume: {query}");
         }
     }
 }

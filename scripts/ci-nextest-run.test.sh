@@ -118,6 +118,10 @@ top_process
 top_process runner-safe
 case "$TOP_COMM" in bash | ps | awk | Runner* | dotnet* | systemd* | sshd*) bad "the watchdog never picks a shell or the runner" "$TOP_COMM" ;; *) ok "the watchdog never picks a shell or the runner" ;; esac
 
+# The attempt asks the bindings check after its export tests; here a stub that says it ran stands in for it.
+printf 'echo "bindings-check $*"\nexit "${STUB_BINDINGS_STATUS:-0}"\n' > "$TMP/bindings-check.sh"
+export CI_BINDINGS_CHECK="$TMP/bindings-check.sh"
+
 echo "the cargo job limit"
 STUB_BIN="$TMP/stubbin"
 mkdir -p "$STUB_BIN"
@@ -180,15 +184,48 @@ for mode in pr queue; do
     else
         # A PR attempt builds everything once, with one job, and then runs: the staged builds before it were thrown away
         # (the last build names every target, which changes the features the core and the server layer are built with).
-        want_calls=2
-        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the run name the same packages" \
-            || bad "$mode lane: the one build and the run name the same packages" "$(cat "$log")"
+        want_calls=3
+        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the runs name the same packages" \
+            || bad "$mode lane: the one build and the runs name the same packages" "$(cat "$log")"
         case "${calls[0]:-}" in *"--no-run"*"--profile ci"*) ok "$mode lane: the build is of every target" ;; *) bad "$mode lane: the build is of every target" "${calls[0]:-}" ;; esac
         if grep -q -e "--lib" -e "--bin agentmux-srv" <<< "$(grep "^cargo nextest run --no-run" "$log")"; then bad "$mode lane: no staged build of the core or the server layer alone" "$(cat "$log")"; else ok "$mode lane: no staged build of the core or the server layer alone"; fi
     fi
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
 done
+echo "the queue's two legs"
+# Each leg is one half of the targets; together they are what one run with no half named builds and runs.
+for half in all server core; do
+    log="$TMP/half-$half.log"
+    rm -f "$log"
+    env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+done
+targets() { grep -h -- "--profile queue" "$@" | grep -o -E -e '--lib|--bin [a-z-]+|--test [a-z_]+' | sort | tr '\n' ' '; }
+whole=$(targets "$TMP/half-all.log")
+both=$(targets "$TMP/half-server.log" "$TMP/half-core.log")
+[ -n "$whole" ] && [ "$whole" = "$both" ] && ok "the two legs build what one run does, and no target twice" || bad "the two legs build what one run does" "all: $whole / both: $both"
+run_packages() { grep -- "--profile queue" "$1" | packages; }
+[ "$(run_packages "$TMP/half-server.log")" = "$(run_packages "$TMP/half-all.log")" ] && [ "$(run_packages "$TMP/half-core.log")" = "$(run_packages "$TMP/half-all.log")" ] \
+    && ok "each leg names the same packages" || bad "each leg names the same packages" "$(cat "$TMP"/half-*.log)"
+if [ "$(grep -c '^cargo' "$TMP/half-core.log")" -eq 1 ]; then ok "the core leg is one call: no server build, no check"; else bad "the core leg is one call" "$(cat "$TMP/half-core.log")"; fi
+if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server leg checks the other crates"; else bad "the server leg checks the other crates" "$(cat "$TMP/half-server.log")"; fi
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+[ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
+workflow="$HERE/../.github/workflows/ci-pr.yml"
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F "'[\"server\", \"core\"]'" "$workflow"; then ok "the workflow runs both halves in the queue"; else bad "the workflow runs both halves in the queue"; fi
+
+echo "the generated RPC types (said before the tests, not an hour later)"
+order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+case "$order" in
+    "cargo nextest run --no-run --profile ci|cargo nextest run --profile ci -E test(export_bindings)|bindings-check --check-only|cargo nextest run --profile ci|") ok "a PR checks the bindings after the export tests and before the run" ;;
+    *) bad "a PR checks the bindings after the export tests and before the run" "$order" ;;
+esac
+if grep -q "bindings-check" "$TMP/order-queue.log"; then bad "the queue's attempt is as before" "$(cat "$TMP/order-queue.log")"; else ok "the queue's attempt is as before"; fi
+log="$TMP/stale.log"
+rm -f "$log"
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE="" STUB_BINDINGS_STATUS=1 CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+status=$?
+if [ "$status" -eq 1 ] && [ "$(grep -c '^cargo nextest run' "$log")" -eq 2 ]; then ok "stale bindings end the attempt before the run"; else bad "stale bindings end the attempt before the run" "status $status: $(cat "$log")"; fi
 grep -q "^agentmux-common agentmux-mcp agentmux-srv agentmux-srv-core $" <<< "$(echo "cargo nextest run --profile queue -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp" | packages)" \
     && ok "the package list of a call is read" || bad "the package list of a call is read"
 grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-launcher" "$TMP/order-pr.log" && ! grep -q -- "-p agentmux-launcher" <<< "$(grep "^cargo nextest" "$TMP/order-queue.log")" \

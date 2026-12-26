@@ -137,12 +137,25 @@ describe("buildRuntimeArgs", () => {
         it("runs Workspace write and Read only in Codex's sandbox, without the bypass flag", () => {
             const write = buildRuntimeArgs(CODEX_BASE, cfg({ permissionMode: "acceptEdits" }), "codex");
             expect(write).not.toContain("--dangerously-bypass-approvals-and-sandbox");
-            expect(write.slice(-5)).toEqual(["-c", "sandbox_mode=workspace-write", "-c", "approval_policy=never", "-"]);
+            // Full access skips Codex's git repository check by itself; a sandbox has to say so.
+            const tail = ["-c", "approval_policy=never", "--skip-git-repo-check", "-"];
+            expect(write.slice(-6)).toEqual(["-c", "sandbox_mode=workspace-write", ...tail]);
             const read = buildRuntimeArgs(CODEX_BASE, cfg({ permissionMode: "plan" }), "codex");
-            expect(read.slice(-5)).toEqual(["-c", "sandbox_mode=read-only", "-c", "approval_policy=never", "-"]);
+            expect(read.slice(-6)).toEqual(["-c", "sandbox_mode=read-only", ...tail]);
             // Full access is the base args as they are.
-            expect(buildRuntimeArgs(CODEX_BASE, cfg({ permissionMode: "bypass" }), "codex")).toContain(
-                "--dangerously-bypass-approvals-and-sandbox",
+            const full = buildRuntimeArgs(CODEX_BASE, cfg({ permissionMode: "bypass" }), "codex");
+            expect(full).toContain("--dangerously-bypass-approvals-and-sandbox");
+            expect(full).not.toContain("--skip-git-repo-check");
+        });
+
+        it("gives the git check flag once when the agent's own flags have it, and keeps their sandbox", () => {
+            const provider = getProvider("codex")!;
+            const own = "--skip-git-repo-check -c sandbox_mode=danger-full-access";
+            const out = buildPaneArgs(provider, undefined, cfg({ permissionMode: "plan" }), own);
+            expect(out.filter((a) => a === "--skip-git-repo-check")).toHaveLength(1);
+            // Theirs comes after the menu's, so Codex takes theirs.
+            expect(out.lastIndexOf("sandbox_mode=danger-full-access")).toBeGreaterThan(
+                out.indexOf("sandbox_mode=read-only"),
             );
         });
     });
