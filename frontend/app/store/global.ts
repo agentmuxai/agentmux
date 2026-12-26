@@ -96,12 +96,12 @@ export const [lanDiscoveryErrorAtom, setLanDiscoveryErrorAtom] = createSignal<st
 // still be invisible to them (its mDNS service never announced on an IPv4
 // interface: Atrium, 2026-10-01), so this is separate from the peer list and
 // from the start-up error above. `null` means "no news / fine". Set by the
-// `laninstances:health` event; see docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.7.
+// `laninstances:health` event; see SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.7.
 export type { LanDiscoverability };
 export const [lanDiscoverabilityAtom, setLanDiscoverabilityAtom] = createSignal<LanDiscoverability | null>(null);
 // What the OS firewall would do to LAN peers trying to reach this machine
 // (Windows only for now; elsewhere srv sends nothing and this stays `null`).
-// Set by `laninstances:firewall`. See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3.
+// Set by `laninstances:firewall`. See SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.3.
 export type { LanFirewall };
 type LanFirewallStatus = LanFirewall["status"];
 export const [lanFirewallAtom, setLanFirewallAtom] = createSignal<LanFirewall | null>(null);

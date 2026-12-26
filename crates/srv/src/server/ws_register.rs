@@ -281,7 +281,7 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
 /// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
-/// `supervisor:*` key: the Supervisor tool is the way in.
+/// `supervisor:*` key: such a write is refused by name, since the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());

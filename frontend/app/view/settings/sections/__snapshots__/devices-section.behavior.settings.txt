@@ -33,9 +33,6 @@ store.follow
       "Cloud presence"
     <div data-stand="CloudPresence">
     <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
-    <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">
     <h3 data-stand="SectionHeader">
@@ -88,9 +85,6 @@ set statusbar:showmuxbuscloud false
     <h3 data-stand="SectionHeader">
       "Cloud presence"
     <div data-stand="CloudPresence">
-    <h3 data-stand="SectionHeader">
-      "Lobby"
-    <div data-stand="ContactLobby">
     <h3 data-stand="SectionHeader">
       "Pinned senders"
     <div data-stand="PinnedSenders">

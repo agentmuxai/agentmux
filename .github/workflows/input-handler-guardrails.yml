@@ -27,7 +27,7 @@ jobs:
     # Enforces SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md
     # rule #3: "Never read layout after touching style on the keystroke path."
     # Catches the 22 ms-per-keystroke reflow regression (see
-    # docs/analysis/agent-typing-lag-trace-2026-04-12.md for the prior incident).
+    # agent-typing-lag-trace-2026-04-12 for the prior incident).
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

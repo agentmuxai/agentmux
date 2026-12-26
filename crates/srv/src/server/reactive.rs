@@ -31,7 +31,7 @@ use super::forward::{ForwardOutcome, ForwardPeer};
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
 /// passed `delivery_tier` wrong failed silently and differently from its siblings
-/// (`docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §4).
+/// (`REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §4).
 ///
 /// Delivered means `success: true` in the body, in every tier. The LAN tier used to accept a body
 /// that omitted `success`, which echoed a delivery confirmation for a message that may never have
@@ -780,6 +780,7 @@ pub(crate) use super::hold_reason::HoldReason;
 pub(in crate::server) use super::jekt_hold::hold_for_absent_target;
 use super::jekt_hold::{hold_applies, hold_before_delivery};
 
+mod cloud_month;
 mod cloud_tier;
 pub(in crate::server) use cloud_tier::{cloud_relay_verdict, try_cloud_relay, CloudVerdict};
 

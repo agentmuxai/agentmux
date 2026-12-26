@@ -4,7 +4,7 @@
 **Status:** Draft
 **Author:** naki
 **Related:**
-- [`docs/analysis/REPORT_AGENT_WINDOW_NAMING_2026_06_17.md`](../analysis/REPORT_AGENT_WINDOW_NAMING_2026_06_17.md) (the window-naming finding that triggered this)
+- `REPORT_AGENT_WINDOW_NAMING_2026_06_17.md` (the window-naming finding that triggered this)
 - [`docs/specs/SPEC_OPENEDITOR_FLOATING_AND_COLLAPSED_TREE_2026_06_16.md`](SPEC_OPENEDITOR_FLOATING_AND_COLLAPSED_TREE_2026_06_16.md) (#1497 — floating pane / collapse_tree, the most recent API add)
 - [`docs/specs/SPEC_WINDOW_TITLE_FORMAT_2026-05-13.md`](SPEC_WINDOW_TITLE_FORMAT_2026-05-13.md) (title resolution)
 

@@ -531,7 +531,32 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
     }
     keep_instructions(state, &plan, &mut extra.warnings);
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
+    place_initiatives(state, &mut reader, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// Whether an import takes the archive's initiatives. Each says who set it, the person among them, so they are taken only
+/// with the agent they belong to (a move), from a file a computer known here signed.
+fn takes_initiatives(mode: Mode, origin: &Origin) -> bool {
+    mode == Mode::Move && origin.verified()
+}
+
+fn place_initiatives(state: &AppState, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, warnings: &mut Vec<String>) {
+    use crate::backend::supervisor::initiative;
+    if !reader.manifest().parts.iter().any(|p| p.path == initiative::ARCHIVE_PART) {
+        return;
+    }
+    if !takes_initiatives(plan.mode, &plan.origin) {
+        warnings.push("its initiatives were not taken: they are only from a move whose file this computer, or one it pins, signed, since each says who set it".to_string());
+        return;
+    }
+    let placed = reader
+        .read_part_bytes(initiative::ARCHIVE_PART, 64 << 10)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| initiative::arrive(&state.mstore, &plan.uid, &bytes, agentmux_common::time::now_ms_u64()));
+    if let Err(e) = placed {
+        warnings.push(format!("its initiatives were not all placed: {e}"));
+    }
 }
 
 /// An archive's seat that ranks arrives only when the importing agent `by_uid` may give that role
@@ -740,3 +765,19 @@ mod listed_tests;
 #[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;
+
+#[cfg(test)]
+mod initiative_rule_tests {
+    use super::origin::Pin;
+    use super::*;
+
+    #[test]
+    fn initiatives_come_only_with_a_move_that_a_known_computer_signed() {
+        let pinned = Origin::Pinned { computer: "desk".to_string(), how: Pin::Lan };
+        assert!(takes_initiatives(Mode::Move, &pinned));
+        assert!(!takes_initiatives(Mode::Copy, &pinned));
+        for unproven in [Origin::Unpinned, Origin::Unsigned, Origin::Invalid] {
+            assert!(!takes_initiatives(Mode::Move, &unproven));
+        }
+    }
+}

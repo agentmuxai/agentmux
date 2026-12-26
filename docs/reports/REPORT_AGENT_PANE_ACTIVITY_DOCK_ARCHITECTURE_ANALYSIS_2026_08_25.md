@@ -269,7 +269,7 @@ Other files currently over 500 lines and mixing concerns:
 
 ### 4.2 The team already, explicitly, self-diagnosed scope creep in this exact module
 
-[`docs/analysis/agent-pane-rich-features-structure-2026-04-13.md`](../analysis/agent-pane-rich-features-structure-2026-04-13.md)'s own
+`agent-pane-rich-features-structure-2026-04-13.md`'s own
 author, investigating an unrelated bug, wrote: *"I added seven features the
 user didn't ask for... The right longer-term move is probably to remove all
 four banners and the two panels entirely... and re-introduce them one by one

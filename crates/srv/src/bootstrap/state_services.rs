@@ -476,6 +476,9 @@ fn install_turn_outcome_notes(state: &AppState) {
         Arc::clone(&state.filestore),
         Arc::clone(&state.config_watcher),
     );
+    // An agent's initiatives are not looked at just before one of its schedules wakes it.
+    let scheduler = state.cron_scheduler.clone();
+    backend::supervisor::watcher::set_wake_source(Arc::new(move |agent_id: &str, now_ms: u64| scheduler.next_wake_ms(agent_id, now_ms)));
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
     // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).

@@ -109,6 +109,30 @@ impl Store {
         found.collect()
     }
 
+    /// Where the count of sign-outs stands: taken when a sign-in or a refresh finishes, for the save that follows.
+    pub fn muxbus_sign_out_mark(&self) -> u64 {
+        self.muxbus_sign_outs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Save a finished sign-in, unless the person has signed out since `mark`, however late the keychain takes it.
+    pub fn muxbus_save_unless_signed_out(&self, creds: &MuxBusCredentials, mark: u64) -> Result<bool, StoreError> {
+        self.muxbus_save_if(creds, mark, &|| Ok(true))
+    }
+
+    /// Save a refreshed sign-in only while the store still holds the one the refresh began with: the same account and
+    /// refresh token. `Ok(false)` after a sign-out, or a sign-in made meanwhile, which stays as it is.
+    pub fn muxbus_save_refreshed(&self, began_with: &MuxBusCredentials, refreshed: &MuxBusCredentials) -> Result<bool, StoreError> {
+        let kept = self.muxbus_save_if(refreshed, self.muxbus_sign_out_mark(), &|| {
+            // Read as the load that gave `began_with` reads it, so the two can't disagree about which entry is live.
+            let held = self.muxbus_read_locked(false)?;
+            Ok(held.is_some_and(|held| held.user_sub == began_with.user_sub && held.refresh_token == began_with.refresh_token))
+        })?;
+        if !kept {
+            tracing::info!("muxbus: the stored sign-in changed while it was being refreshed and stays as it is");
+        }
+        Ok(kept)
+    }
+
     /// What is stored under a gateway's scope: its sign-in service, client and refresh token. `None` with no row there.
     fn muxbus_stored_scoped(&self, scope: Option<&str>) -> Result<Option<MuxBusCredentials>, StoreError> {
         let _guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
@@ -143,6 +167,11 @@ impl Store {
         let _clear_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let ns = namespace_for_scope(scope);
         let _xproc = lock_namespace(&ns)?;
+        self.muxbus_delete_scoped(scope, &ns)
+    }
+
+    /// The clear itself, for a caller that already holds the save locks.
+    pub(super) fn muxbus_delete_scoped(&self, scope: Option<&str>, ns: &str) -> Result<(), StoreError> {
         // Best-effort — a missing/inaccessible keychain entry must not block
         // clearing the (still-useful) SQL row. Clears every chunk + count/gen
         // entry the Windows-only chunked layout could have written (harmless
@@ -151,8 +180,8 @@ impl Store {
         // plus the single combined-blob key every platform's CURRENT write
         // path (`write_single_blob` on macOS/Linux) or legacy migration
         // source (Windows) uses.
-        delete_split_tokens(&ns);
-        let _ = secret_store::delete(&blob_key(&ns));
+        delete_split_tokens(ns);
+        let _ = secret_store::delete(&blob_key(ns));
         {
             let conn = self.conn.lock().unwrap();
             conn.execute("DELETE FROM db_muxbus_credentials WHERE id = ?1", params![row_id_for_scope(scope)])?;

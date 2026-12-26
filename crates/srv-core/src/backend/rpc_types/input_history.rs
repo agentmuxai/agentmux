@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::attachments::AttachmentRef;
+
 /// One entry, as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -168,7 +170,9 @@ pub struct InputHistoryRestoredResult {
 }
 
 /// `agent.input-draft`: the agent's unsent draft; with `text`, keep that one
-/// (empty removes it) and answer it.
+/// (empty removes it) and answer it. With `add_files`, keep those with the draft
+/// and answer the files it then has; with `take_files`, answer the files and
+/// remove them from the draft. Writing the text leaves the files as they are.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandInputDraftData {
@@ -176,6 +180,12 @@ pub struct CommandInputDraftData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub add_files: Option<Vec<AttachmentRef>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub take_files: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -184,6 +194,9 @@ pub struct InputDraftResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub files: Option<Vec<AttachmentRef>>,
 }
 
 /// `agent:inputhistory`: an agent's history or draft changed, so another

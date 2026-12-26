@@ -1,6 +1,6 @@
 # Saga Architecture — Execution Plan
 
-**Status:** historical — executed ([retro](../retro/saga-architecture-migration-complete-2026-05-02.md)). Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** historical — executed ([retro](../retro/saga-architecture-migration-complete-2026-05-02.md)). Verified against code 2026-10-14 (triage).
 
 **Date:** 2026-05-01
 **Specs:**

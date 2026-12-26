@@ -1,6 +1,6 @@
 # Runbook: what in AgentMux is using the CPU (Windows)
 
-**Status:** living. Written 2026-10-21 from [`RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md`](../analysis/RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md) §7. Add to it when a step here costs you time.
+**Status:** living. Written 2026-10-21 from `RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md` §7. Add to it when a step here costs you time.
 
 For a question like "why is there always 30% CPU in use?". The steps are in the order that saves the most time. The slow part is usually step 4: linking a busy renderer to the window or page it draws.
 

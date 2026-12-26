@@ -15,7 +15,7 @@
 //! attempt, and each probe socket lives for a few milliseconds. It is a diagnosis,
 //! not a health check: a health check on UDP 5353 would compete with the daemon it
 //! is checking (Codex P1 on #4133), and this never decides anything.
-//! See docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md sections 4.7 and 8.1.
+//! See SPEC_LAN_FIREWALL_SETUP_2026_10_01 sections 4.7 and 8.1.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 

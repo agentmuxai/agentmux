@@ -61,7 +61,7 @@ describe("tabContainerVisibility", () => {
         }
     });
 
-    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §7: the tab just switched
+    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §7: the tab just switched
     // away from hides by opacity alone, under the displayed one, so the switch's
     // frame doesn't also restyle everything in it.
     it("skips a leaving tab's rendering with content-visibility, under the displayed tab", () => {
@@ -82,7 +82,7 @@ describe("tabContainerVisibility", () => {
         expect(tabContainerVisibility(false, false, false, true)).toEqual(tabContainerVisibility(false, false, false));
     });
 
-    // ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md: during a window resize a
+    // ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06: during a window resize a
     // hidden tab kept laid out skips layout, and is still hidden the same way.
     it("skips a hidden laid-out tab's layout while layout is deferred", () => {
         expect(tabContainerVisibility(false, true, false, false, true)).toEqual({
@@ -110,7 +110,7 @@ describe("tabContainerVisibility", () => {
     });
 });
 
-// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2 and
+// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2 and
 // SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md §4.1: a destination, warm or
 // cold, shows from the switch intent, before the round trip.
 describe("resolveDisplayedTabId", () => {

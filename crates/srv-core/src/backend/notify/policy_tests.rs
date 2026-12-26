@@ -325,6 +325,29 @@ fn a_vault_reminder_is_not_folded_by_the_global_rate_cap() {
 }
 
 #[test]
+fn spent_cloud_messages_show_at_once_and_say_so_in_the_title() {
+    let k = NotifyKind::CloudMessagesSpent;
+    assert_eq!(k.setting_suffix(), None, "only the master switch, pause and quiet hours hold it back");
+    assert_eq!(title_for(k, ""), "This month's free cloud messages are used up");
+    let s = Settings::default();
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(Request { kind: k, block_id: "cloud-messages:2026-12".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
+    let n = shows(&p.step(Input::Tick, 0, &s)).into_iter().cloned().collect::<Vec<_>>();
+    assert_eq!(n.len(), 1, "{n:?}");
+
+    // With the cap full it still shows itself: it is sent once, so the summary would lose it.
+    let mut p = PolicyState::new();
+    for i in 0..GLOBAL_MAX {
+        p.step(Input::Emit(req_b(NotifyKind::InputWaiting, &format!("b{i}"))), 0, &s);
+    }
+    assert_eq!(shows(&p.step(Input::Tick, 6_000, &s)).len(), GLOBAL_MAX, "the cap is now full");
+    p.step(Input::Emit(req_b(k, "cloud-messages:2027-01")), 7_000, &s);
+    let n = shows(&p.step(Input::Tick, 7_000, &s)).into_iter().cloned().collect::<Vec<_>>();
+    assert_eq!(n.len(), 1, "shown itself: {n:?}");
+    assert_eq!(n[0].kind, k);
+}
+
+#[test]
 fn a_drone_note_shows_with_the_blocks_own_title_and_no_agent_summary() {
     let k = NotifyKind::DroneNote;
     assert_eq!(k.setting_suffix(), None, "no per-kind setting yet: the master switch, pause and quiet hours apply");

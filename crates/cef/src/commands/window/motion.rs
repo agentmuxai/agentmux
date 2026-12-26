@@ -422,7 +422,7 @@ pub fn resolve_window_at_cursor(
     // the same `backend_window_id` projection (populated directly on non-Windows
     // by `register_backend_window`, since there's no launcher). Mirrors the
     // Windows return shape. See
-    // docs/analysis/REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.md.
+    // REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.
     #[cfg(not(target_os = "windows"))]
     {
         let _ = args;
