@@ -81,23 +81,19 @@ pub enum AgentError {
 /// this, launching another `claude.exe` risks pushing the system commit charge
 /// to its limit, where a failed allocation aborts the CEF host (Chromium OOM).
 ///
-/// SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29's original P0 called for
-/// re-deriving this reserve from real per-agent `PrivateUsage`, not
-/// `VirtualMemorySize64` — the 6/26 estimate (`SPEC_MEMORY_ANALYSIS_2026_06_26`)
-/// had mistakenly attributed ~10.5 GB of commit to each `claude.exe`, read off
-/// `VirtualMemorySize64` (reserved address space, not commit charge). That
-/// number was never wired into this constant — this file has measured
-/// `2.0 GB` since Pillar 3 shipped (#1853) — but the measurement trail behind
-/// it is worth stating explicitly now that it exists:
-/// `SPEC_MEMORY_COMMIT_ATTRIBUTION_CORRECTION_2026_07_02.md` re-measured a
-/// live `claude.exe`'s actual `PrivateUsage` (Windows' real per-process commit
-/// counter) at ~1.05 GB, corroborated independently by
-/// Resource-Exhaustion-Detector telemetry (0.49–0.67 GB) in the 6/29 spec.
-/// `2.0` GB is ~2x that per-agent figure, a reasonable safety margin for one
-/// additional spawn — no VirtualMemorySize64-derived inflation to correct.
-/// Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB` (e.g. 0 disables the
-/// gate on a host with a huge page file; higher on a constrained box).
-const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 2.0;
+/// The reserve is twice [`MEASURED_AGENT_COMMIT_GB`]: room for one more agent with the margin the earlier figure
+/// kept. Overridable via `AGENTMUX_AGENT_COMMIT_RESERVE_GB` (e.g. 0 disables the gate on a host with a huge page
+/// file; higher on a constrained box).
+const DEFAULT_AGENT_COMMIT_RESERVE_GB: f64 = 2.0 * MEASURED_AGENT_COMMIT_GB;
+
+/// What one running agent holds, in GB of commit: its `claude.exe`, the helpers that runs and its MCP server.
+///
+/// Measured 2026-12-26 on two Windows computers, Claude Code 2.1.354, from the processes' private bytes
+/// (`PrivateUsage`), not their reserved address space: each `claude.exe` held 0.18 to 0.22 GB, 0.24 GB at its peak
+/// over five and a half hours, and about 0.25 GB with what runs under it; the second computer's about 25 agents held
+/// 6.3 GB together. An earlier figure of about 1.05 GB (`SPEC_MEMORY_COMMIT_ATTRIBUTION_CORRECTION_2026_07_02.md`)
+/// was taken on an older Claude Code. What an agent's commands use, a build above all, is not in it.
+pub const MEASURED_AGENT_COMMIT_GB: f64 = 0.25;
 
 pub(crate) fn agent_commit_reserve_gb() -> f64 {
     std::env::var("AGENTMUX_AGENT_COMMIT_RESERVE_GB")
@@ -538,8 +534,7 @@ mod tests {
     fn agent_commit_reserve_defaults_when_env_absent_or_invalid() {
         // Not asserting on the env var (tests share a process); just verify the
         // default is the documented conservative floor and is non-negative.
-        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 2.0);
-        assert!(DEFAULT_AGENT_COMMIT_RESERVE_GB >= 0.0);
+        assert_eq!(DEFAULT_AGENT_COMMIT_RESERVE_GB, 0.5);
     }
 
     #[tokio::test]

@@ -295,11 +295,12 @@ async fn over_the_commit_limit_one_agent_is_stopped_not_every_idle_one() {
     }
 }
 
-/// One stop frees about 1 GB of commit: a shortfall past that is not worth an agent's process.
+/// One stop frees about 0.25 GB of commit: a shortfall past that is not worth an agent's process.
 #[test]
 fn one_stop_is_enough_only_when_the_shortfall_is_within_what_it_frees() {
     assert_eq!(one_stop_brings_commit_down(86.0, 85.0, None), Ok(()), "no total, no way to tell: the stop goes ahead");
-    assert_eq!(one_stop_brings_commit_down(86.0, 85.0, Some(50.0)), Ok(()), "0.5 GB short");
+    assert_eq!(one_stop_brings_commit_down(86.0, 85.0, Some(20.0)), Ok(()), "0.2 GB short");
+    assert!(one_stop_brings_commit_down(86.0, 85.0, Some(50.0)).is_err(), "0.5 GB short is past what one stop frees");
     let err = one_stop_brings_commit_down(89.0, 85.0, Some(90.0)).unwrap_err();
     assert!(err.starts_with("capacity: memory commit is at 89% (the limit is 85%)"), "{err}");
     assert!(err.contains("about 3.6 GB has to be freed") && err.contains("no agent was stopped"), "{err}");
@@ -346,7 +347,7 @@ async fn a_stop_that_can_free_enough_is_made() {
     let blocks = [parked_running(&state, &tabs[0], "ag-enough-1").await, parked_running(&state, &tabs[0], "ag-enough-2").await];
     set_limits(&state, 99);
 
-    let err = admit_start_with_total(&state, "ag-enough-new", || Some(86.0), || Some(50.0)).await.unwrap_err();
+    let err = admit_start_with_total(&state, "ag-enough-new", || Some(86.0), || Some(20.0)).await.unwrap_err();
 
     assert!(err.contains("did not bring it down"), "the figure stayed up, so it stops there: {err}");
     assert_eq!(blocks.iter().filter(|b| was_stopped(&state, b)).count(), 1);

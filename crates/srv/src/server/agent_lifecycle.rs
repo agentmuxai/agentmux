@@ -340,9 +340,8 @@ pub(crate) fn commit_total_gb() -> Option<f64> {
     None
 }
 
-/// What stopping one idle agent frees, in GB of commit: a `claude.exe` holds about 1 GB of private commit
-/// (`agents::runner::DEFAULT_AGENT_COMMIT_RESERVE_GB` has the measurement).
-const COMMIT_FREED_BY_ONE_STOP_GB: f64 = 1.0;
+/// What stopping one idle agent frees, in GB of commit, as measured (the figure's comment says where).
+const COMMIT_FREED_BY_ONE_STOP_GB: f64 = crate::agents::runner::MEASURED_AGENT_COMMIT_GB;
 
 /// Whether stopping one idle agent can bring commit use down to the limit. `Err` says how much has to go
 /// and that nothing was stopped, so a start that stops an agent for nothing is never made. With no total
@@ -354,7 +353,7 @@ fn one_stop_brings_commit_down(used_pct: f64, limit_pct: f64, total_gb: Option<f
         return Ok(());
     }
     Err(format!(
-        "capacity: memory commit is at {used_pct:.0}% (the limit is {limit_pct:.0}%): about {short_gb:.1} GB has to be freed and stopping one idle agent frees about {COMMIT_FREED_BY_ONE_STOP_GB:.0} GB, so no agent was stopped. Free memory (close programs or stop agents), then start it again"
+        "capacity: memory commit is at {used_pct:.0}% (the limit is {limit_pct:.0}%): about {short_gb:.1} GB has to be freed and stopping one idle agent frees about {COMMIT_FREED_BY_ONE_STOP_GB} GB, so no agent was stopped. Free memory (close programs or stop agents), then start it again"
     ))
 }
 
