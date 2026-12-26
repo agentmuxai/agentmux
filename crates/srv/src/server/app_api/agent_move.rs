@@ -168,10 +168,16 @@ fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, arc
     let candidates = super::agent_move_archive::files_in(archives);
     let mut keep = std::collections::HashSet::new();
     let mut removed = 0;
+    // A journal that can't be read may name any of the archives no other journal does.
+    let mut unread = false;
     for entry in std::fs::read_dir(journals).into_iter().flatten().flatten() {
         let path = entry.path();
         let Some(uid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|e| e == "json")) else { continue };
-        let Some(journal) = read_journal_at(&path, archives) else { continue };
+        let Some(journal) = read_journal_at(&path, archives) else {
+            tracing::warn!(journal = %path.display(), "move sweep: a journal can't be read, so no unlisted archive is removed");
+            unread = true;
+            continue;
+        };
         // A mark that cannot be read is not "no move needs it": the journal and the archive stay.
         let needed = match mstore.agent_handover_get(uid) {
             Ok(mark) => mark.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash),
@@ -186,7 +192,7 @@ fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, arc
             removed += usize::from(std::fs::remove_file(&journal.file).is_ok()) + usize::from(std::fs::remove_file(&path).is_ok());
         }
     }
-    if a_move_runs() {
+    if a_move_runs() || unread {
         return removed;
     }
     removed + super::agent_move_archive::remove_unlisted(&candidates, &keep)
