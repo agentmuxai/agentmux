@@ -3,6 +3,7 @@
 
 /** The pane's own failure row for a message that was refused: when it is raised, and what ends it. */
 
+import { createSignal } from "solid-js";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
@@ -39,6 +40,14 @@ export interface RefusalRows {
 
 const sameSend = (text: string, attachments: AttachmentRef[] | undefined): string => JSON.stringify([text, attachments ?? []]);
 
+/** Panes with a refused message whose row is not up yet. A refused Retry is not counted: its turn's row returns at once. */
+const [unsaid, setUnsaid] = createSignal<ReadonlySet<string>>(new Set());
+
+/** Pane `blockId` has yet to say why a message was not sent (reactive). */
+export function refusalUnsaid(blockId: string): boolean {
+    return unsaid().has(blockId);
+}
+
 /** srv raises its own row with every refusal it makes one for; for the rest the pane says why itself. When the refusal
  *  points back at the row that was up before the send, that row returns, with its own actions. A row that is up is left
  *  there: srv's, or one that came back meanwhile with its own Retry (a network failure waiting for its API). Only the
@@ -61,7 +70,17 @@ function say(pane: Pane, { why, sentAt, before, stillShown }: Refusal): void {
 
 export function createRefusalRows(pane: Pane): RefusalRows {
     /** Refusals not said yet. */
-    const waiting = new Map<string, { timer: ReturnType<typeof setTimeout>; before: PaneFailure | null }>();
+    const waiting = new Map<string, { timer: ReturnType<typeof setTimeout>; before: PaneFailure | null; retry: boolean }>();
+    const publish = () => {
+        const has = [...waiting.values()].some((w) => !w.retry);
+        setUnsaid((prev) => {
+            if (prev.has(pane.blockId) === has) return prev;
+            const next = new Set(prev);
+            if (has) next.add(pane.blockId);
+            else next.delete(pane.blockId);
+            return next;
+        });
+    };
     const unwait = (key: string) => {
         clearTimeout(waiting.get(key)?.timer);
         waiting.delete(key);
@@ -73,15 +92,19 @@ export function createRefusalRows(pane: Pane): RefusalRows {
             const before = refusal.before ?? waiting.get(key)?.before ?? null;
             unwait(key);
             const timer = setTimeout(() => {
-                waiting.delete(key);
+                // Said first: what waits on an unsaid refusal must find its row already up.
                 say(pane, { ...refusal, before });
+                waiting.delete(key);
+                publish();
             }, REFUSAL_ROW_WAIT_MS);
-            waiting.set(key, { timer, before });
+            waiting.set(key, { timer, before, retry: refusal.stillShown });
+            publish();
         },
         accepted(text, attachments, sentAt) {
             // The same message got through before its refusal was said: there is nothing left to say. Another one's
             // refusal still is: that message has not gone.
             unwait(sameSend(text, attachments));
+            publish();
             // A row already up for an earlier message is over: `TurnStart` takes it down for an idle send, and a held
             // message goes out without one.
             const row = paneSnapshot(pane.blockId)?.failure;

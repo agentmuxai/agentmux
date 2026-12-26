@@ -210,6 +210,7 @@ function makePane(
             ready,
             working,
             held,
+            refusalUnsaid: () => false,
             document: doc,
             ownSend: opts.own ?? (() => sentBy(doc())),
             autoRetryOn,

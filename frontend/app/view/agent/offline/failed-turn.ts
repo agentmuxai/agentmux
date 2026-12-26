@@ -192,6 +192,8 @@ interface FailedTurnDeps {
     retrying: Accessor<boolean>;
     ready: Accessor<boolean>;
     working: Accessor<boolean>;
+    /** A refused message's row is about to go up: a restored one must not take its place. */
+    refusalUnsaid: Accessor<boolean>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
@@ -279,7 +281,7 @@ interface RecoveryState {
     lastFailureAt: number;
     /** A retry that didn't go, or whose answer never came, waits here for the pane to be idle. */
     putBackDue: Accessor<FailedTurn | null>;
-    /** A row that is no turn's failure is up (a message not sent): it outranks a restored one. */
+    /** A row that is no turn's failure is up, or about to be (a message not sent): it goes ahead of a restored one. */
     otherRowUp: Accessor<boolean>;
     /** The failed turn (its failure's time) whose put-back has had to wait behind such a row. */
     heldBehindAt: number | null;
@@ -639,7 +641,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         lastFailureAt: -Infinity,
         putBackDue,
         setPutBackDue,
-        otherRowUp: () => !!deps.failure() && !turnFailure(deps.failure()),
+        otherRowUp: () => deps.refusalUnsaid() || (!!deps.failure() && !turnFailure(deps.failure())),
         heldBehindAt: null,
     };
     onCleanup(() => {

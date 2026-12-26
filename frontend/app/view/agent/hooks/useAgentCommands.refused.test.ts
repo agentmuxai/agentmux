@@ -4,7 +4,7 @@
 /** A message srv refuses says why in the pane's failure row, and stays in the composer. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 
 const hub = vi.hoisted(() => ({ agentInput: vi.fn() }));
 
@@ -25,6 +25,11 @@ import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/a
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
+import type { DocumentNode } from "../../../agent-model/types";
+import { createFailedTurnRecovery, type RetryMark } from "../offline/failed-turn";
+import { keyedLock } from "../offline/offline-input";
+import { refusalUnsaid } from "../failure/refusal-rows";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 
 const BLOCK_ID = "block-refused";
 
@@ -301,6 +306,65 @@ describe("a refused message", () => {
             await vi.advanceTimersByTimeAsync(2_000);
         });
         expect(shown()).toBe(LIMIT);
+    });
+
+    // With the failed turn's Retry waiting behind the first refusal's row, the second send takes that row down, and the
+    // pane is idle again before the second refusal is said: the old turn's row must not slip in and stand for it.
+    it("says a second message was not sent while a failed turn's Retry waits to come back", async () => {
+        const model = pane();
+        let answer!: (outcome: "rejected") => void;
+        const { recovery, dispose } = createRoot((dispose) => {
+            const [mark, saveMark] = createSignal<RetryMark | null>(null);
+            const recovery = createFailedTurnRecovery({
+                failure: () => model.state.failure,
+                started: () => null,
+                tracked: () => true,
+                api: () => "offline",
+                retrying: () => false,
+                ready: () => true,
+                working: () => workingFromPhase(model.state.turnPhase),
+                refusalUnsaid: () => refusalUnsaid(BLOCK_ID),
+                held: () => 0,
+                document: () => [{ type: "user_message", id: "u", message: "build it" } as DocumentNode],
+                ownSend: () => ({ rowId: "u", text: "build it" }),
+                autoRetryOn: () => true,
+                deliver: () => {
+                    model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+                    model.dispatchPane({ type: "TurnStartFailed" }, "system");
+                    return new Promise((resolve) => (answer = resolve));
+                },
+                restoreFailure: (f) => raiseFailure(model, { source: "offline", failure: f.data, at: f.at, system: true }),
+                clearFailure: () => {},
+                storage: { mark, saveMark },
+                lock: keyedLock(new Map(), BLOCK_ID),
+                now: () => Date.now(),
+            });
+            return { recovery, dispose };
+        });
+        const network = { code: "network", title: "Can't reach the API", detail: "", retryable: true } as AgentFailure;
+        raiseFailure(model, { source: "live", failure: network, at: Date.now() });
+        expect(recovery.retry()).toBe(true);
+        hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
+        await send(model, { text: "first" });
+        answer("rejected");
+        await vi.advanceTimersByTimeAsync(0);
+        setComposerDraft(BLOCK_ID, "");
+        await send(model, { text: "second" });
+        expect(shown()?.title).toContain("Not sent.");
+        expect(getComposerDraft(BLOCK_ID)).toBe("second");
+        dispose();
+    });
+
+    it("holds no row back for a refused Retry: its turn's row returns at once", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block 1f0c"));
+        await withCommands(pane(), async (commands) => {
+            await commands.sendWithState("see this", [], false, true);
+            expect(refusalUnsaid(BLOCK_ID)).toBe(false);
+            await commands.sendWithState("and this", [], false, false);
+            expect(refusalUnsaid(BLOCK_ID)).toBe(true);
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(refusalUnsaid(BLOCK_ID)).toBe(false);
+        });
     });
 
     it("puts nothing back when the second of two identical held messages gets through", async () => {

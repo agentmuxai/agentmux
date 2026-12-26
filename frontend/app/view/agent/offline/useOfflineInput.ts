@@ -30,6 +30,7 @@ import { clockTime } from "@/store/muxbus-delivery";
 import { Logger } from "@/util/logger";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
+import { refusalUnsaid } from "../failure/refusal-rows";
 import { useApiRetryState } from "../hooks/useApiRetryState";
 import { ownSendOf } from "./own-send";
 import type { ProviderDefinition } from "../providers";
@@ -235,6 +236,7 @@ export function useOfflineInput(opts: {
         retrying: () => apiRetry() !== null,
         ready,
         working,
+        refusalUnsaid: () => refusalUnsaid(opts.blockId),
         held: () => storage.held().length,
         document: () => opts.paneModel.document(),
         ownSend: () => ownSendOf(opts.blockId),
