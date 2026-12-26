@@ -1106,8 +1106,11 @@ export class FilesModel {
         if (this.refuseInRoot(t("filesWhat.copying"))) return;
         if (entries.length === 0) return;
         setClipboard({ kind, paths: entries.map((e) => this.pathOf(e.name)), connection: this.connection() || undefined });
-        const what = entries.length === 1 ? entries[0].name : t("filesItems.count", { count: entries.length });
-        this.setStatus({ text: kind === "cut" ? t("filesModel.cut", { what }) : t("filesModel.copied", { what }), tone: "info" }, 3000);
+        const cut = kind === "cut";
+        const text = entries.length === 1
+            ? t(cut ? "filesModel.cut" : "filesModel.copied", { what: entries[0].name })
+            : t(cut ? "filesModel.cutItems" : "filesModel.copiedItems", { count: entries.length });
+        this.setStatus({ text, tone: "info" }, 3000);
     }
 
     /** Ctrl+V: copy (or move, after Cut) the clipboard into the folder shown. */

@@ -592,6 +592,22 @@ describe("the Files pane: navigation", () => {
     });
 });
 
+describe("the Files pane: what a copy or a cut says", () => {
+    it("says to copy or move it for one entry, them for several", async () => {
+        const v = mount();
+        await waitFor(() => expect(v.model.rawEntries().length).toBeGreaterThan(1));
+        const entries = v.model.rawEntries();
+        v.model.copyToClipboard("copy", entries);
+        expect(v.model.status()?.text).toBe(`Copied ${entries.length} items: paste to copy them`);
+        v.model.copyToClipboard("cut", entries);
+        expect(v.model.status()?.text).toBe(`Cut ${entries.length} items: paste to move them`);
+        v.model.copyToClipboard("copy", entries.slice(0, 1));
+        expect(v.model.status()?.text).toBe(`Copied ${entries[0].name}: paste to copy it`);
+        v.model.copyToClipboard("cut", entries.slice(0, 1));
+        expect(v.model.status()?.text).toBe(`Cut ${entries[0].name}: paste to move it`);
+    });
+});
+
 describe("the Files pane: keyboard and selection", () => {
     it("moves with the arrows, extends with Shift, selects all, and jumps by typing", async () => {
         const v = mount();
