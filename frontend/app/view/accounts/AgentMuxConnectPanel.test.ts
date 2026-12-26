@@ -321,6 +321,10 @@ describe("signInToAgentMuxCloud through the address", () => {
         vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
         vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
         vi.resetModules();
+        const actions = new Map<string, () => void>();
+        vi.doMock("@/app/notification/usenotification", () => ({
+            setNotificationAction: (key: string, fn: () => void) => actions.set(key, fn),
+        }));
         (await import("@/util/platformutil")).setPlatform("linux");
         const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
         const { notifications } = await import("@/app/store/flash-notifications");
@@ -335,8 +339,16 @@ describe("signInToAgentMuxCloud through the address", () => {
         expect(toast()!.persistent).toBe(true);
         expect(toast()!.actions?.map((a) => a.actionKey)).toEqual(["cloud-sign-in:open", "cloud-sign-in:copy"]);
 
-        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, loginState: "idle" });
+        // A button takes the toast away: it comes back while the sign-in waits.
+        const { removeNotificationById } = await import("@/app/store/flash-notifications");
+        removeNotificationById("cloud-sign-in-address");
+        actions.get("cloud-sign-in:copy")!();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+
+        // Cancelled: the toast goes, and the failed open is not said as a failed sign-in.
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
         await done;
         expect(toast()).toBeUndefined();
+        expect(notifications()).toEqual([]);
     }, 15_000);
 });

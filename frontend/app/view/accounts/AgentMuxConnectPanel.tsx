@@ -162,6 +162,8 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
         if (end.kind === "signed-in") await effects.signedIn();
         else if (end.kind === "failed") effects.fail(end.error);
         else if (end.kind === "timeout") effects.fail(t("signin.timedOut"));
+        // Cancelled: not a failure, so why the page did not open is no longer an issue.
+        else effects.reason(null);
     } finally {
         effects.address(null);
     }
@@ -470,18 +472,20 @@ const ADDRESS_TOAST = "cloud-sign-in-address";
 const OPEN_ADDRESS = "cloud-sign-in:open";
 const COPY_ADDRESS = "cloud-sign-in:copy";
 
+// The address the waiting toast offers, so that a button does not bring back the toast of an attempt that has ended.
+let offeredAddress: string | null = null;
+
 /**
  * A sign-in that runs through the page's address (a Linux desktop, a browser on a Headless server) has no panel here to
  * show it: a toast does, with why the page did not open. The address is in its buttons only, not in the history.
  */
 function showTheAddress(url: string, why: string | null): void {
-    setNotificationAction(OPEN_ADDRESS, () => {
-        // A button takes its toast away: put it back if the page did not open.
-        void openWhereThePersonIs(url, () => {}).then((opened) => {
-            if (!opened) showTheAddress(url, why);
-        });
-    });
-    setNotificationAction(COPY_ADDRESS, () => void getApi().writeClipboardText(url));
+    // A button takes its toast away: it comes back while the sign-in still waits.
+    const again = () => {
+        if (offeredAddress === url) showTheAddress(url, why);
+    };
+    setNotificationAction(OPEN_ADDRESS, () => void openWhereThePersonIs(url, () => {}).finally(again));
+    setNotificationAction(COPY_ADDRESS, () => void getApi().writeClipboardText(url).finally(again));
     pushNotification({
         id: ADDRESS_TOAST,
         icon: "arrow-up-right-from-square",
@@ -502,6 +506,7 @@ export async function signInToAgentMuxCloud(): Promise<void> {
         const muxbus = useMuxBusStatus();
         createEffect(
             on([muxbus.signInUrl, muxbus.error], ([url, why]) => {
+                offeredAddress = url;
                 if (url) showTheAddress(url, why);
                 else removeNotificationById(ADDRESS_TOAST);
             })
