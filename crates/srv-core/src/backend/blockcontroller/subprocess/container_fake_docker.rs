@@ -97,6 +97,8 @@ pub struct State {
     pub holders: Vec<(String, String)>,
     /// The query of each container list asked for.
     pub list_queries: Vec<String>,
+    /// The exit code of a one-shot helper container.
+    pub check_exit: i64,
 }
 
 struct ExecRec {
@@ -270,6 +272,20 @@ async fn serve(mut sock: TcpStream, state: Arc<Mutex<State>>) {
             ("GET", ["exec", id, "json"]) => inspect_exec(&state, id),
             ("PUT", ["containers", _name, "archive"]) => take_archive(&state, body),
             ("GET", ["containers", "json"]) => list_holders(&state, query),
+            ("GET", ["containers", name, "json"]) => inspect_holder(&state, name),
+            ("GET", ["images", _name, "json"]) => reply("200 OK", "{}"),
+            // A one-shot helper: made, attached to (it says nothing), started, and ended with `check_exit`.
+            ("POST", ["containers", "create"]) => reply("201 Created", r#"{"Id":"helper","Warnings":[]}"#),
+            ("POST", ["containers", _name, "attach"]) => {
+                let _ = sock.write_all(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n").await;
+                let _ = sock.shutdown().await;
+                return;
+            }
+            ("POST", ["containers", _name, "start"]) => reply("204 No Content", ""),
+            ("POST", ["containers", _name, "wait"]) => {
+                let code = state.lock().unwrap().check_exit;
+                reply("200 OK", &format!(r#"{{"StatusCode":{code}}}"#))
+            }
             ("DELETE", ["containers", id]) => {
                 state.lock().unwrap().holders.retain(|(held_by, _)| held_by != id);
                 reply("204 No Content", "")
@@ -385,6 +401,16 @@ fn list_holders(state: &Mutex<State>, query: String) -> Vec<u8> {
     st.list_queries.push(query);
     let list: Vec<String> = st.holders.iter().map(|(id, _)| format!(r#"{{"Id":"{id}","State":"exited"}}"#)).collect();
     reply("200 OK", &format!("[{}]", list.join(",")))
+}
+
+/// `GET /containers/{name}/json`: a holder, with its volume at the CLI folder.
+fn inspect_holder(state: &Mutex<State>, name: &str) -> Vec<u8> {
+    let st = state.lock().unwrap();
+    let Some((_, volume)) = st.holders.iter().find(|(id, _)| id == name) else {
+        return reply("404 Not Found", r#"{"message":"no such container"}"#);
+    };
+    let at = crate::backend::container::image::CONTAINER_CLI_DIR;
+    reply("200 OK", &format!(r#"{{"Mounts":[{{"Type":"volume","Name":"{volume}","Destination":"{at}"}}]}}"#))
 }
 
 /// `GET /volumes/{name}`.

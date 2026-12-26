@@ -204,6 +204,21 @@ impl ContainerManager {
             .and_then(|m| m.name)
     }
 
+    /// Removes `container` when the volume at its CLI folder is an empty stand-in (`shared_cli_lost`), so that both are
+    /// made again. Answers whether it did.
+    async fn discard_lost_cli(&self, container: &str, cli: &SharedCli, image: &str) -> Result<bool, String> {
+        if self.cli_volume_of(container).await != Some(cli.volume_name()) {
+            return Ok(false);
+        }
+        if !self.shared_cli_lost(cli, image).await.map_err(|e| e.user_message())? {
+            return Ok(false);
+        }
+        tracing::warn!(container, "the shared CLI volume was removed before the container held it: making both again");
+        let _ = self.stop(container, 10).await;
+        self.remove(container, true).await.map_err(|e| e.user_message())?;
+        Ok(true)
+    }
+
     /// Makes what the harness of `req` needs (the module's doc, steps 1 to 3) and answers the environment it is to run with. A
     /// harness on a model route has its gateway token tied to this container here, so no other container can use it. Dropping
     /// this part-way leaves nothing half-made that the next call does not finish.
@@ -223,11 +238,19 @@ impl ContainerManager {
         let arch = self.daemon_arch().await.ok_or_else(|| "Docker did not say which processor it runs on".to_string())?;
         let cli = SharedCli::for_provider(&req.provider_id, &req.command, arch)
             .ok_or_else(|| format!("AgentMux has no copy of {} it can install for a container on this machine yet", req.command))?;
+        // An agent can have been left on an empty stand-in for the volume: that container goes first.
+        self.discard_lost_cli(&req.container_name, &cli, &image).await?;
         self.provision_shared(req, &cli, &image).await?;
 
         let mut volumes = req.volumes.clone();
         volumes.push(format!("{}:{CONTAINER_CLI_DIR}:ro", cli.volume_name()));
         self.run_container(req, &cli, &image, &volumes).await?;
+        // Nothing holds the volume between the install and the container's creation, so another AgentMux's sweep can take
+        // it. The container holds it from here on: look once, and make both again if it was taken.
+        if self.discard_lost_cli(&req.container_name, &cli, &image).await? {
+            self.provision_shared(req, &cli, &image).await?;
+            self.run_container(req, &cli, &image, &volumes).await?;
+        }
         let mut env = req.env.clone();
         // Starting the container is what binds the listener on the first start after srv restarts: the address the harness
         // and its token's tie use is the listener's from here on, as for a Claude Code turn.

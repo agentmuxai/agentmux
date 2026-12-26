@@ -3,6 +3,35 @@
 
 use super::*;
 
+#[tokio::test]
+async fn a_container_left_on_an_empty_stand_in_for_the_cli_volume_is_removed() {
+    let fake = crate::backend::blockcontroller::subprocess::fake_docker::FakeDocker::start().await;
+    let cli = SharedCli::for_provider("grok", "grok", super::super::shared_cli::Arch::X86_64).expect("grok has a shared copy");
+    let volume = cli.volume_name();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.volumes.push(volume.clone());
+        state.holders.push(("agent-box".to_string(), volume.clone()));
+    }
+    let manager = fake.manager();
+
+    // No label, but the install is there: the container stays.
+    assert!(!manager.discard_lost_cli("agent-box", &cli, "img").await.unwrap());
+    // No label and no install: it goes.
+    fake.state.lock().unwrap().check_exit = 1;
+    assert!(!manager.discard_lost_cli("another-box", &cli, "img").await.unwrap(), "it mounts nothing of this");
+    assert!(manager.discard_lost_cli("agent-box", &cli, "img").await.unwrap());
+    assert!(fake.state.lock().unwrap().holders.is_empty());
+
+    // A labelled volume is one AgentMux made: never taken for a stand-in.
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.labelled.push(volume.clone());
+        state.holders.push(("agent-box".to_string(), volume.clone()));
+    }
+    assert!(!manager.discard_lost_cli("agent-box", &cli, "img").await.unwrap());
+}
+
 #[test]
 fn a_harness_that_signs_in_with_an_account_is_not_put_in_a_container_unasked() {
     for harness in ["hermes", "opencode", "pi"] {
