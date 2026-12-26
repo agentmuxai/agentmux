@@ -45,6 +45,9 @@ import "./pane-media-capture-indicator.scss";
 /** How long a reloaded page gets to let go before the line says that it hasn't. */
 const STOP_WAIT_MS = 5_000;
 
+/** Why a pane couldn't be shown when it isn't there at all: no page to lose by stopping at once. */
+const NO_PANE: ReadonlySet<string> = new Set(["not-found", "gone"]);
+
 /** "meet.example.com is using your camera and microphone". */
 export function describeCapture(c: PaneMediaCapture): string {
     const devices: string[] = [];
@@ -126,17 +129,24 @@ function CaptureLine(props: { capture: PaneMediaCapture; onGone: () => void }): 
             failed(t("paneMedia.indicator.stopFailed"));
         }
     };
+    const cancel = () => {
+        closeQuestion();
+        setProblem("");
+    };
     // Doesn't wait for the pane to be shown: Stop must answer again as soon as the question is cancelled.
     const ask = () => {
-        if (asking) return;
         // No page to lose and nowhere to ask.
         if (gone) return void stop();
+        setProblem("");
         // The person asked by clicking Stop, so nothing else waits on them.
-        const question = openPaneModal(blockId, StopCaptureConfirm, { onStop: () => void stop(), onCancel: closeQuestion }, { source: "media-stop", waits: false, operatorOnly: false, onGone: closeQuestion });
-        asking = question;
-        // The pane may be in another tab: show it, so the question has somewhere to appear.
+        asking ??= openPaneModal(blockId, StopCaptureConfirm, { onStop: () => void stop(), onCancel: cancel }, { source: "media-stop", waits: false, operatorOnly: false, onGone: closeQuestion });
+        const question = asking;
+        // The pane may be in another tab: show it, so the question has somewhere to appear. Also when it was asked before.
         void revealBlock(blockId, { source: "media-stop", focusCaret: false, localOnly: true, quiet: true }).then((shown) => {
-            if (shown.ok === false && shown.reason !== "superseded" && asking === question) void stop();
+            if (shown.ok !== false || shown.reason === "superseded" || asking !== question) return;
+            if (NO_PANE.has(shown.reason)) return void stop();
+            // The page is there: it is reloaded only on a yes, and the question may be on screen all the same.
+            setProblem(t("paneMedia.indicator.askNotShown"));
         });
     };
 

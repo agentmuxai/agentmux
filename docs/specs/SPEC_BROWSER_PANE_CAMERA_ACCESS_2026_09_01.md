@@ -330,7 +330,9 @@ never drops the line on its own.
 
 **Stop.** With the pane there: the question, then the reload (§3.7), and the line
 goes when CEF says the capture ended. If it hasn't within 5 seconds, the line
-stays and says so. With the pane gone there is nothing to ask about: the host
+stays and says so. A pane that is there but can't be brought forward is not
+reloaded without a yes: the line says so, and that closing the pane also stops
+it. With the pane gone there is nothing to ask about: the host
 asks CEF whether any browser of that pane is left, and the line goes only if
 none is.
 

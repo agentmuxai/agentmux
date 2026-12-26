@@ -7061,6 +7061,7 @@
     "paneMedia.indicator.microphone": "microphone",
     "paneMedia.indicator.screen": "screen",
     "paneMedia.indicator.systemAudio": "computer's sound",
+    "paneMedia.indicator.askNotShown": "Couldn't show its pane to ask you. Closing the pane also stops it.",
     "paneMedia.indicator.stillOn": "It may still be on. Close the pane to end it.",
     "paneMedia.indicator.stillOnNoPane": "It may still be on, and its pane is gone. Quit AgentMux to end it.",
     "paneMedia.indicator.stopFailed": "AgentMux couldn't stop it. It may still be on.",

@@ -257,8 +257,32 @@ describe("Stop camera and microphone access", () => {
         expect(line()).toContain("is using your camera");
     });
 
-    it("a pane that can't be shown is stopped without the question", async () => {
-        vi.mocked(revealBlock).mockResolvedValueOnce({ ok: false, reason: "not-found" } as never);
+    it.each(["mismatch", "stuck", "unplaced", "error"])("a pane that is there but can't be shown (%s) isn't reloaded without a yes", async (reason) => {
+        vi.mocked(revealBlock).mockResolvedValueOnce({ ok: false, reason } as never);
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        await vi.waitFor(() => expect(line()).toContain("Closing the pane also stops it"));
+        expect(revokeMedia).not.toHaveBeenCalled();
+        // The question may be on screen after all, and still works.
+        fireEvent.click(screen.getByText("Stop and reload"));
+        await vi.waitFor(() => expect(revokeMedia).toHaveBeenCalledExactlyOnceWith("b"));
+        expect(line()).not.toContain("Closing the pane also stops it");
+    });
+
+    it("Stop again, with the question open in another tab, shows its pane again and asks once", async () => {
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        await screen.findByText(QUESTION);
+        const before = vi.mocked(revealBlock).mock.calls.length;
+        fireEvent.click(screen.getByText("Stop"));
+        expect(vi.mocked(revealBlock).mock.calls.length).toBe(before + 1);
+        expect(screen.getAllByText(QUESTION)).toHaveLength(1);
+        fireEvent.click(screen.getByText("Cancel"));
+        expect(revokeMedia).not.toHaveBeenCalled();
+    });
+
+    it.each(["not-found", "gone"])("a pane that isn't there (%s) is stopped without the question", async (reason) => {
+        vi.mocked(revealBlock).mockResolvedValueOnce({ ok: false, reason } as never);
         say(camera("b"));
         fireEvent.click(screen.getByText("Stop"));
         await vi.waitFor(() => expect(revokeMedia).toHaveBeenCalledExactlyOnceWith("b"));
