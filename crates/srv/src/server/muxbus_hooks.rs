@@ -41,7 +41,11 @@ impl ServerHooks for Hooks {
     }
 
     fn hold_relayed<'a>(&'a self, req: &'a InjectionRequest) -> BoxFuture<'a, bool> {
-        Box::pin(super::jekt_cold::hold_relayed(req))
+        Box::pin(async move {
+            // First: a message that may not start a stopped agent is kept for it, not given back.
+            super::jekt_cold::relay_state().is_some_and(|state| super::jekt_start::keep_for_sleeping(state, req))
+                || super::jekt_cold::hold_relayed(req).await
+        })
     }
 
     fn settle_files(&self, req: &InjectionRequest, delivered: bool) {

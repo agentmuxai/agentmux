@@ -10,7 +10,8 @@
 //!   The start runs in the background; the replay delivers the row when the agent registers (`jekt_held`).
 //!   A LAN peer starts only an agent AgentMux stopped by itself ([`may_start_sleeping`]).
 //! - A message at the cloud relay for an agent AgentMux stopped by itself ([`wake_for_relayed`]): its
-//!   names stay subscribed, and the message is left at the relay until the agent is up.
+//!   names stay subscribed. A message of the person's own starts it and is left at the relay until the agent is up;
+//!   any other is kept here for it ([`keep_for_sleeping`]).
 //! - An operator Job or cron fire, which is never held: [`deliver_cron`] starts the agent first, waits
 //!   for it to register and then delivers.
 //!
@@ -24,6 +25,7 @@ use std::time::Duration;
 use crate::backend::agent_availability::Availability;
 use crate::backend::agent_status::{decide, AgentStatus, Decision, Intent, Pane, Reach, Wanted};
 use crate::backend::reactive::InjectionRequest;
+use crate::backend::storage::jekt_held::HoldOutcome;
 
 use super::AppState;
 
@@ -181,27 +183,69 @@ fn may_start_sleeping(state: &AppState, req: &InjectionRequest, uid: &str) -> bo
         && is_sleeping(state, uid)
 }
 
-/// A message pulled from the cloud relay for an agent AgentMux stopped by itself: start it, unless a signature on the
-/// message failed or its sender's install is revoked. `true` when the message is to wait at the relay for the agent.
+/// A check of the sender was made and failed, or the sender's install is revoked.
+fn failed_a_check(req: &InjectionRequest) -> bool {
+    req.sig_verified == Some(false) || req.reagent_verified == Some(false) || req.wan_check().forces_sensitive()
+}
+
+/// Whether a message from the cloud is proven to be the person's own: signed by an approved install of theirs, or a
+/// signed review notice. Nothing else from the cloud starts a stopped agent.
+fn own_from_cloud(req: &InjectionRequest) -> bool {
+    !req.unproven && !req.person_other() && !failed_a_check(req) && (req.reagent_verified == Some(true) || req.wan_check().approved())
+}
+
+/// The agent here a relayed message is for, when AgentMux stopped it by itself and agents stay available.
+fn sleeping_target(state: &AppState, req: &InjectionRequest) -> Option<String> {
+    let target = crate::backend::reactive::sanitize::route_name(&req.target_agent)?;
+    let (uid, _slug) = super::reactive::defined_here(&state.mstore, &target)?;
+    (enabled(state) && is_sleeping(state, &uid)).then_some(uid)
+}
+
+/// A message pulled from the cloud relay for an agent AgentMux stopped by itself: start it, when the message is the
+/// person's own ([`own_from_cloud`]). `true` when the message is to wait at the relay for the agent.
 pub(super) fn wake_for_relayed(state: &AppState, req: &InjectionRequest) -> bool {
-    if req.unproven || req.reagent_verified == Some(false) || req.wan_check().forces_sensitive() {
+    if !own_from_cloud(req) {
         return false;
     }
-    let Some(target) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else {
+    let Some(uid) = sleeping_target(state, req) else {
         return false;
     };
-    let Some((uid, _slug)) = super::reactive::defined_here(&state.mstore, &target) else {
-        return false;
-    };
-    if !enabled(state) || !is_sleeping(state, &uid) {
-        return false;
-    }
     matches!(start_for_held(state, req, &uid), HeldStart::Starting | HeldStart::Later(_) | HeldStart::Blocked(_))
 }
 
-/// Keep a relayed message here for an agent AgentMux stopped by itself. Not yet: nothing is kept.
-pub(super) fn keep_for_sleeping(_state: &AppState, _req: &InjectionRequest) -> bool {
-    false
+/// Keep a relayed message here, for up to a day, for an agent AgentMux stopped by itself, when it may not start the
+/// agent: given back, the relay would drop it before the agent next ran. `true` when it is kept.
+///
+/// One whose check failed is not kept: a held copy does not record the failure, so it would be delivered later as
+/// merely unsigned. Nor is one that a hold for a proven peer would refuse.
+pub(super) fn keep_for_sleeping(state: &AppState, req: &InjectionRequest) -> bool {
+    if own_from_cloud(req)
+        || failed_a_check(req)
+        || super::jekt_hold::carries_service(req)
+        || (req.files.is_none() && req.files_delivery.is_some())
+        || super::jekt_terms::refuse_hold_of_action(req).is_some()
+    {
+        return false;
+    }
+    let Some(id) = req.request_id.clone().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(uid) = sleeping_target(state, req) else {
+        return false;
+    };
+    let mut row = super::jekt_hold::held_row(req, id, agentmux_common::time::now_ms());
+    row.target_uid = uid;
+    // `held_row` marks only a proven peer as from another machine. This one still came from the cloud.
+    row.delivery_tier = "wan".to_string();
+    if row.wan_json.is_empty() && req.wan_check().proves_instance() {
+        row.wan_json = serde_json::json!({ "verified": true, "instance": req.wan_instance }).to_string();
+    }
+    let kept = matches!(state.mstore.jekt_held_insert(&row), Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld));
+    if kept {
+        // Not delivered: the inline budget charged for this attempt goes back. The replay prepares its own.
+        super::jekt_files::settle(req, false);
+    }
+    kept
 }
 
 /// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
