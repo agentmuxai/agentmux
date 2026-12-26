@@ -136,3 +136,26 @@ fn a_system_tier_write_forces_the_tier_and_keeps_the_place_and_the_creation_time
         assert_eq!(stored_mcp_servers(&store, "s-1"), NO_INLINE_MCP_SERVERS, "{how}");
     }
 }
+
+// The check is in the save itself: one made before it lets a delete in between the two be undone by the save.
+#[test]
+fn an_edit_of_a_deleted_entry_is_refused_by_the_save_itself_and_only_a_restore_brings_it_back() {
+    let store = Store::open_in_memory().unwrap();
+    let first = bundle("g-1");
+    store.bundle_upsert_with_version_based(&first, "armory-ui", "", "human", "{}", None).unwrap();
+    assert!(store.bundle_delete_by("g-1", "armory-ui").unwrap());
+    let versions = store.bundle_version_list("g-1").unwrap().len();
+    let base = crate::backend::storage::bundle_versions::content_hash(&first.name, &first.instructions);
+    let edit = Bundle { instructions: "edited meanwhile".to_string(), ..first.clone() };
+    for base in [None, Some(base.as_str())] {
+        let refused = store.bundle_upsert_with_version_based(&edit, "armory-ui", "", "human", "{}", base);
+        assert!(matches!(refused, Err(StoreError::Deleted)), "{base:?}");
+    }
+    assert!(store.bundle_is_deleted("g-1").unwrap());
+    assert_eq!(store.bundle_get("g-1").unwrap().unwrap().instructions, "first rules");
+    assert_eq!(store.bundle_version_list("g-1").unwrap().len(), versions);
+
+    store.bundle_upsert_with_version(&first, "armory-ui", "", "revert", "{}").unwrap();
+    store.bundle_upsert_with_version_based(&edit, "armory-ui", "", "human", "{}", None).unwrap();
+    assert_eq!(store.bundle_get("g-1").unwrap().unwrap().instructions, "edited meanwhile");
+}

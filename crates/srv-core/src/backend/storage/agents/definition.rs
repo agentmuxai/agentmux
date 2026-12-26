@@ -686,7 +686,7 @@ impl Store {
         if !agent.provider.is_empty() || agent.memory_id.is_empty() {
             return agent.provider.clone();
         }
-        match self.bundle_get(&agent.memory_id) {
+        match self.bundle_get_undeleted(&agent.memory_id) {
             Ok(Some(b)) => b.provider,
             _ => String::new(),
         }

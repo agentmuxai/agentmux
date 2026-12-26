@@ -29,7 +29,7 @@ So:
 | Its wait | The agent's call blocks: 120 s for a command, 10 min for a browser fill | `shell_secrets.rs:29`, `browser_vault_fill.rs:31` |
 | Its answer | The window relays it to srv's host-only route, `POST /api/v1/host/vault` `answer_use` | `server/vault_handlers.rs:179` |
 | Request prompt | "Fill it in / Not now" `ConfirmModal`, operator-only; the form opens in the Vault pane | `frontend/app/view/vault/vault-request-prompts.tsx:20-46` |
-| Its queue and wait | 16 pending, kept an hour; the agent gets `pending` with an id at once and asks again | `backend/vault/requests.rs:84-128,431-459` |
+| Its queue and wait | a verified agent's request is kept on disk until it is answered, 7 days at most (8 per agent, 64 in all), also through a restart or an upgrade, and goes when the agent is deleted; the agent gets `pending` with an id when its wait ends, and a note when the request ends. Any other request: 16 pending, kept an hour | `backend/vault/requests.rs:84-128,431-459` |
 | Which pane asked | Known when the request is made (the agent's verified identity, the shell's `agent_block_id`, the browser's target pane) but **not stored** on `UseRequest` or `VaultRequest` | `uses.rs:18-51`, `requests.rs:22-34`, `vault_handlers.rs:394-403` |
 | Attention while waiting | srv publishes a `userattention` event with the pane's id | `backend/user_attention.rs:25-37`; `shell_secrets.rs:139`, `vault_handlers.rs:444`, `browser_vault_fill.rs:217` |
 | The question card | `AgentQuestionPanel`, docked in `AgentBottomPanels` above the composer, built from a structured `ToolNode`, queued (head shown, count in the header), 30 s default timeout that applies the recommended answers, deferred by activity, never takes focus | `frontend/app/view/agent/components/AgentQuestionPanel.tsx`, `AgentBottomPanels.tsx:122-142` |
@@ -85,7 +85,7 @@ The agent's name is the pane's agent, and for a request from elsewhere (§8) the
 
 - For an `api-key`, `login` or `note` entry, and every rotation step, the card shows "**Goes ahead in 0:30** unless you deny", counting down, with **Deny** first.
 - For an entry of the Personal or Cards sections (`ssn`, `itin`, `tin`, `ein`, `date-of-birth`, `passport`, `drivers-licence`, `other-id`, `card`, `bank-account`), the card shows "**Waiting for you**: ID and card details are never used without a yes", and no countdown. It expires as denied at the request's own timeout (2 minutes for a command, 10 for a browser fill).
-- A request for a new entry has no countdown: silence can't supply a value. It waits as today (an hour), and "Not now" declines it.
+- A request for a new entry has no countdown: silence can't supply a value. It waits until the person answers, 7 days at most, and "Not now" declines it.
 - The deadline is srv's (§5), so the card only shows it.
 - While the person's pointer or keyboard focus is in the card, the countdown holds, as the question card's does; it resumes 15 seconds after the last activity (decision 1).
 

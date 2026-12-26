@@ -390,6 +390,22 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(screen.queryByText(/Parked token/)).toBeNull();
     });
 
+    it("moves a request's card to the pane its agent runs in after a restart", async () => {
+        // Before the agent runs again srv names no pane; then it names the new one.
+        requests = [request({ block_id: "", pane: "" })];
+        await refreshVault();
+        requests = [request()];
+        await refreshVault();
+        expect(paneRequests.of(PANE)).toHaveLength(1);
+        requests = [request({ block_id: "", pane: "agent-pane-2" })];
+        await refreshVault();
+        expect(paneRequests.of(PANE), "not in the pane it left").toHaveLength(0);
+        expect(paneRequests.of("agent-pane-2")).toHaveLength(1);
+        const [card] = paneRequests.of("agent-pane-2");
+        await refreshVault();
+        expect(paneRequests.of("agent-pane-2"), "one that stays is not drawn anew").toEqual([card]);
+    });
+
     it("keeps what the person typed in the Vault pane's list when srv's lists refresh", async () => {
         const typed = () => use({ block_id: "", needs_value: true, goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN", kind: "ssn" });
         uses = [typed()];
