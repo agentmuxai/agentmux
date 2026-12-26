@@ -78,7 +78,7 @@ interface HostOpts {
 function hostSnap(o: HostOpts): TowerSnapshot {
     return {
         ts_ms: 1,
-        hostname: "narko",
+        hostname: "niche",
         os: "windows",
         cpu_count: 4,
         memory_metric: "private working set",

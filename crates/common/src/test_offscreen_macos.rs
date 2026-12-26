@@ -7,7 +7,7 @@
 //! window cannot be parked off-screen the way it can on Windows or X11, and hiding one (alpha 0, a
 //! veil) is undone by the next code that resets it. A window that was never ordered in is never on a
 //! display: it is never in the window server's on-screen list, a move of its frame holds, and its
-//! content still runs and draws. (Bare-window probes on starpower, 2026-11-15: `never_ordered_in`
+//! content still runs and draws. (Bare-window probes on stockroom, 2026-11-15: `never_ordered_in`
 //! and `ordering_blocked`; with the replacements below, none of `orderFront:`,
 //! `makeKeyAndOrderFront:`, `orderFrontRegardless`, `setIsVisible:YES`, `orderWindow:relativeTo:`
 //! or `addChildWindow:ordered:` on an unordered parent listed a window, and without them five did.)

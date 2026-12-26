@@ -333,7 +333,7 @@ struct PersistentInner {
     ///
     /// Without it the pane was left with no process until a human typed into
     /// it: automated delivery (`send_user_message`) never spawns, and it waits
-    /// while `restart_pending` is set, so jekts queued forever (Korp on narko,
+    /// while `restart_pending` is set, so jekts queued forever (Korp on niche,
     /// 2026-09-29; `docs/retro/RETRO_DEFERRED_RESTART_NEVER_RESPAWNS_2026_09_29.md`).
     /// A restart is also a stop (`stop_pending`, `StopRequested`), so neither
     /// of those can tell it apart from a user's Stop; this can. Every stop

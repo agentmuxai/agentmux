@@ -42,7 +42,7 @@ const DELAY: Duration = Duration::from_secs(10);
 /// Between two starts, so a long list does not start in one burst (`start_agent` has its own gates too).
 const GAP: Duration = Duration::from_secs(2);
 /// A start that takes longer than this is logged once, naming the agent. The starts run one at a time, so
-/// one that never returns holds back every agent after it, and until now left no line saying so (narko's
+/// one that never returns holds back every agent after it, and until now left no line saying so (niche's
 /// 0.60.9 to 0.60.10 restart wrote no closing line for eight minutes).
 const SLOW_START: Duration = Duration::from_secs(60);
 

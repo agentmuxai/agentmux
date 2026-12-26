@@ -94,7 +94,7 @@ export { lanInstancesAtom };
 export const [lanDiscoveryErrorAtom, setLanDiscoveryErrorAtom] = createSignal<string | null>(null);
 // Whether other machines can actually find THIS one. A host can see peers and
 // still be invisible to them (its mDNS service never announced on an IPv4
-// interface: Area54, 2026-10-01), so this is separate from the peer list and
+// interface: Atrium, 2026-10-01), so this is separate from the peer list and
 // from the start-up error above. `null` means "no news / fine". Set by the
 // `laninstances:health` event; see SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.7.
 export type { LanDiscoverability };

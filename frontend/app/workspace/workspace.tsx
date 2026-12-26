@@ -129,7 +129,7 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
                     // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
                     // here rather than when the tab was first displayed: started during the switch's own work, the
-                    // capture took longer than the settle wait it overlapped and every switch waited for it (bookee,
+                    // capture took longer than the settle wait it overlapped and every switch waited for it (bureau,
                     // task #49764), and the tab is settled now, so it is the fastest place to ask.
                     const painted = await refreshPaneFreezeFrames();
                     if (!stillCurrent()) return;

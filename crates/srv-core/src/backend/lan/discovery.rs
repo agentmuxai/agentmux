@@ -75,7 +75,7 @@ const LAN_PEER_STALE_TIMEOUT_FLOOR_SECS: u64 = 300;
 /// honored by both `get_instances()` and the periodic GC, permanently pinning
 /// it as "alive" — defeating the entire self-pruning design this exists for.
 /// 2x the RFC 6762 §10 / mdns-sd 0.12 default (4500s) comfortably covers every
-/// legitimate cadence actually observed on this LAN (narko/starpower's ~46min
+/// legitimate cadence actually observed on this LAN (niche/stockroom's ~46min
 /// gaps) with margin, while bounding attacker-controlled input the same way
 /// the byte/count/length caps above already do.
 const LAN_PEER_STALE_TIMEOUT_CEIL_SECS: u64 = 9000;
@@ -1822,7 +1822,7 @@ impl LanDiscoveryController {
 
     /// Start the watchdog that notices an instance nobody can find and
     /// rebuilds its mDNS daemon, the same path as switching LAN off and on
-    /// (which cleared the fault on Area54, SPEC_LAN_FIREWALL_SETUP 8.1). It
+    /// (which cleared the fault on Atrium, SPEC_LAN_FIREWALL_SETUP 8.1). It
     /// also tells the frontend, via `laninstances:health`, so the indicator can
     /// say so: a host can see peers and still be invisible to them.
     pub fn spawn_health_watchdog(self: Arc<Self>) {
@@ -1858,7 +1858,7 @@ impl LanDiscoveryController {
                         // Say WHY before rebuilding: replay the daemon's own socket set-up
                         // on each address it failed to announce on, and name whoever holds
                         // UDP 5353. `mdns-sd` knows, but only tells the log what it can, and
-                        // on Area54 this took several cloud round trips to find by hand.
+                        // on Atrium this took several cloud round trips to find by hand.
                         let probe_these = missing.clone();
                         let (diagnosis, blocked_by_os) = tokio::task::spawn_blocking(move || mdns_diag::diagnose_with_cause(&probe_these))
                             .await
@@ -1993,8 +1993,8 @@ mod tests {
 
     #[test]
     fn the_host_record_is_one_local_label_per_instance() {
-        let record = mdns_host_record("narko", 29700);
-        assert_eq!(record, "agentmux-narko-29700.local.");
+        let record = mdns_host_record("niche", 29700);
+        assert_eq!(record, "agentmux-niche-29700.local.");
         // One label under `.local.`, so mdns-sd does not read it as a sub-domain.
         assert_eq!(record.trim_end_matches(".local.").matches('.').count(), 0);
     }
@@ -2002,7 +2002,7 @@ mod tests {
     #[test]
     fn two_instances_on_one_host_get_different_host_records() {
         // The Store copy (29703) next to the portable (29700) used to share `<host>.local.`.
-        assert_ne!(mdns_host_record("Area54", 29700), mdns_host_record("Area54", 29703));
+        assert_ne!(mdns_host_record("Atrium", 29700), mdns_host_record("Atrium", 29703));
     }
 
     #[test]
@@ -2239,28 +2239,28 @@ mod tests {
         use mdns_sd::DaemonEvent;
         let announced = Mutex::new(BTreeSet::new());
         record_daemon_event(
-            DaemonEvent::Announce("a._agentmux._tcp.local.".into(), "[192.168.1.26, fe80::1]".into()),
+            DaemonEvent::Announce("a._agentmux._tcp.local.".into(), "[198.51.100.7, fe80::1]".into()),
             &announced,
         );
         record_daemon_event(
-            DaemonEvent::Announce("a._agentmux._tcp.local.".into(), "Area54.local.:172.17.16.1".into()),
+            DaemonEvent::Announce("a._agentmux._tcp.local.".into(), "Atrium.local.:203.0.113.1".into()),
             &announced,
         );
         // Unrelated events change nothing.
         record_daemon_event(DaemonEvent::IpAdd("10.0.0.9".parse().unwrap()), &announced);
-        record_daemon_event(DaemonEvent::Respond("192.168.1.26".parse().unwrap()), &announced);
-        let want: BTreeSet<Ipv4Addr> = ["192.168.1.26", "172.17.16.1"].iter().map(|s| s.parse().unwrap()).collect();
+        record_daemon_event(DaemonEvent::Respond("198.51.100.7".parse().unwrap()), &announced);
+        let want: BTreeSet<Ipv4Addr> = ["198.51.100.7", "203.0.113.1"].iter().map(|s| s.parse().unwrap()).collect();
         assert_eq!(*announced.lock(), want);
 
-        record_daemon_event(DaemonEvent::IpDel("172.17.16.1".parse().unwrap()), &announced);
-        assert!(!announced.lock().contains(&"172.17.16.1".parse::<Ipv4Addr>().unwrap()));
-        assert!(announced.lock().contains(&"192.168.1.26".parse::<Ipv4Addr>().unwrap()));
+        record_daemon_event(DaemonEvent::IpDel("203.0.113.1".parse().unwrap()), &announced);
+        assert!(!announced.lock().contains(&"203.0.113.1".parse::<Ipv4Addr>().unwrap()));
+        assert!(announced.lock().contains(&"198.51.100.7".parse::<Ipv4Addr>().unwrap()));
     }
 
     /// Real daemon, real multicast: a freshly started instance must report itself
     /// announced on this host's IPv4 addresses. This is what proves the payload
     /// shape `ipv4_in` parses is the one the crate actually emits, and it is the
-    /// check that would have failed on Area54. Manual, like the neighbouring
+    /// check that would have failed on Atrium. Manual, like the neighbouring
     /// test, for the same reason (CI has no reliable multicast).
     #[tokio::test]
     #[ignore = "real multicast: run by hand, e.g. `cargo test -p agentmux-srv-core -- --ignored a_started_instance_reports_itself_healthy`"]
@@ -2449,7 +2449,7 @@ mod handle_event_tests {
     // also made the label malformed, triggering mdns-sd conflict-renaming,
     // which left the renamed host with a stale `service_fullname` that matched
     // its peer's real name — so the renamed host went blind permanently.
-    // Found jointly with Manpo@gamerlove against two live hosts.
+    // Found jointly with Manpo@greenroom against two live hosts.
 
     #[test]
     fn a_peer_whose_fullname_equals_ours_is_still_discovered() {
@@ -2465,14 +2465,14 @@ mod handle_event_tests {
         // label explicitly: deriving it from the peer's own (foreign) port
         // would produce a DIFFERENT fullname, the old guard would never fire
         // on it, and this test would pass against the unfixed code — vacuous.
-        // (Caught by Manpo@gamerlove reviewing this PR; verified by reverting
+        // (Caught by Manpo@greenroom reviewing this PR; verified by reverting
         // the guard locally and watching this test go red.)
         let self_label = super::mdns_instance_label("collide", 59859);
         let remote_peer = test_service_info_with_label(
             &self_label,
             60237,
-            "192.168.1.68",
-            &[("instance_id", "v0.55.37"), ("hostname", "gamerlove")],
+            "10.0.0.64",
+            &[("instance_id", "v0.55.37"), ("hostname", "greenroom")],
         );
         assert_eq!(
             remote_peer.get_fullname(),
@@ -2499,17 +2499,17 @@ mod handle_event_tests {
 
         // Same host, two instances -> different labels (differing ports).
         assert_ne!(
-            super::mdns_instance_label("narko", 59859),
-            super::mdns_instance_label("narko", 60237),
+            super::mdns_instance_label("niche", 59859),
+            super::mdns_instance_label("niche", 60237),
         );
         // Two hosts on the SAME version -> different labels. This is the
         // property the old version-derived name did not have.
         assert_ne!(
-            super::mdns_instance_label("narko", 59859),
-            super::mdns_instance_label("gamerlove", 59859),
+            super::mdns_instance_label("niche", 59859),
+            super::mdns_instance_label("greenroom", 59859),
         );
         // No version anywhere in it, deliberately.
-        assert!(!super::mdns_instance_label("narko", 59859).contains("0.55"));
+        assert!(!super::mdns_instance_label("niche", 59859).contains("0.55"));
     }
 
     #[test]
@@ -2734,7 +2734,7 @@ mod handle_event_tests {
 
     #[test]
     fn get_instances_does_not_prune_a_slow_reannouncing_peer_within_its_ttl() {
-        // The real bug this guards against (2026-09-17): narko and starpower
+        // The real bug this guards against (2026-09-17): niche and stockroom
         // re-announce roughly every 40-46 minutes (their actual mDNS `other_ttl`
         // record cycle), well past the old fixed 300s cutoff but comfortably
         // inside the real advertised TTL (4500s/75min default — RFC 6762 §10,
@@ -2859,7 +2859,7 @@ mod peer_fanout_tests;
 ///
 /// The scenario these encode was measured on 2026-09-06, not imagined: four
 /// `LAN peer discovered` events, all `peer_id=""`, all on this instance's own
-/// port 55019, at 192.168.1.230 / 172.23.176.1 / fe80::5c1e:c2bb:b5bc:9655 —
+/// port 55019, at 198.51.100.210 / 203.0.113.1 / fe80::5c1e:c2bb:b5bc:9655 —
 /// every one an address of this host. The pre-existing fullname-based self-skip
 /// did not catch them.
 #[cfg(test)]
@@ -2869,7 +2869,7 @@ mod self_resolution_tests {
     use std::net::IpAddr;
 
     fn own() -> HashSet<IpAddr> {
-        ["192.168.1.230", "172.23.176.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
+        ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655", "127.0.0.1"]
             .iter()
             .map(|s| s.parse().unwrap())
             .collect()
@@ -2882,7 +2882,7 @@ mod self_resolution_tests {
     /// The exact observed case, one per address the log showed.
     #[test]
     fn our_own_addresses_on_our_own_port_are_self() {
-        for addr in ["192.168.1.230", "172.23.176.1", "fe80::5c1e:c2bb:b5bc:9655"] {
+        for addr in ["198.51.100.210", "203.0.113.1", "fe80::5c1e:c2bb:b5bc:9655"] {
             assert!(
                 is_self_resolution(55019, &[ip(addr)], 55019, &own()),
                 "{addr}:55019 is this host on this instance's port — must be skipped"
@@ -2896,7 +2896,7 @@ mod self_resolution_tests {
     /// phantom this guard exists to remove.
     #[test]
     fn a_remote_peer_on_a_coincidentally_equal_port_is_not_self() {
-        assert!(!is_self_resolution(55019, &[ip("192.168.1.77")], 55019, &own()));
+        assert!(!is_self_resolution(55019, &[ip("198.51.100.77")], 55019, &own()));
     }
 
     /// Another AgentMux instance on THIS host does share our addresses — it is
@@ -2904,7 +2904,7 @@ mod self_resolution_tests {
     #[test]
     fn a_sibling_instance_on_this_host_is_not_self() {
         assert!(
-            !is_self_resolution(51095, &[ip("192.168.1.230")], 55019, &own()),
+            !is_self_resolution(51095, &[ip("198.51.100.210")], 55019, &own()),
             "same host, different port — a real sibling instance, not us"
         );
     }
@@ -2917,7 +2917,7 @@ mod self_resolution_tests {
     fn one_matching_address_is_enough_even_beside_an_unknown_one() {
         assert!(is_self_resolution(
             55019,
-            &[ip("10.99.99.99"), ip("172.23.176.1")],
+            &[ip("192.0.2.99"), ip("203.0.113.1")],
             55019,
             &own()
         ));
@@ -2928,7 +2928,7 @@ mod self_resolution_tests {
     /// an empty set must never make everything look like self.
     #[test]
     fn an_empty_own_set_never_claims_self() {
-        assert!(!is_self_resolution(55019, &[ip("192.168.1.230")], 55019, &HashSet::new()));
+        assert!(!is_self_resolution(55019, &[ip("198.51.100.210")], 55019, &HashSet::new()));
     }
 
     #[test]

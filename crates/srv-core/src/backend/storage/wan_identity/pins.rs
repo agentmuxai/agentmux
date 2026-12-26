@@ -180,9 +180,9 @@ mod tests {
     fn the_first_install_is_pinned_and_a_later_one_does_not_replace_it() {
         let (_dir, s) = store();
         assert!(s.agent_instance_pin_get("Lazo", "stable").unwrap().is_none());
-        let first = s.agent_instance_pin_get_or_set("Lazo", "stable", "inst-a", "narko", 10).unwrap();
+        let first = s.agent_instance_pin_get_or_set("Lazo", "stable", "inst-a", "niche", 10).unwrap();
         assert_eq!((first.instance_id.as_str(), first.agent_id.as_str()), ("inst-a", "lazo"));
-        let again = s.agent_instance_pin_get_or_set("lazo", "stable", "inst-b", "area54", 20).unwrap();
+        let again = s.agent_instance_pin_get_or_set("lazo", "stable", "inst-b", "atrium", 20).unwrap();
         assert_eq!(again.instance_id, "inst-a", "the pin holds the first install");
         assert_eq!(again.pinned_at, 10);
     }
@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn a_pin_is_per_channel() {
         let (_dir, s) = store();
-        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "narko", 10).unwrap();
-        let dev = s.agent_instance_pin_get_or_set("lazo", "dev-x", "inst-b", "area54", 11).unwrap();
+        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "niche", 10).unwrap();
+        let dev = s.agent_instance_pin_get_or_set("lazo", "dev-x", "inst-b", "atrium", 11).unwrap();
         assert_eq!(dev.instance_id, "inst-b");
         assert_eq!(s.agent_instance_pins_list().unwrap().len(), 2);
     }
@@ -199,11 +199,11 @@ mod tests {
     #[test]
     fn a_conflict_is_remembered_and_counted_per_install() {
         let (_dir, s) = store();
-        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "narko", 10).unwrap();
-        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "area54", 20).unwrap();
-        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "area54", 30).unwrap();
+        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "niche", 10).unwrap();
+        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "atrium", 20).unwrap();
+        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "atrium", 30).unwrap();
         let c = s.agent_instance_pin_get("lazo", "stable").unwrap().unwrap().conflict.unwrap();
-        assert_eq!((c.instance_id.as_str(), c.host_hint.as_str(), c.last_seen_at, c.count), ("inst-b", "area54", 30, 2));
+        assert_eq!((c.instance_id.as_str(), c.host_hint.as_str(), c.last_seen_at, c.count), ("inst-b", "atrium", 30, 2));
         s.agent_instance_pin_note_conflict("lazo", "stable", "inst-c", "box", 40).unwrap();
         let c = s.agent_instance_pin_get("lazo", "stable").unwrap().unwrap().conflict.unwrap();
         assert_eq!((c.instance_id.as_str(), c.count), ("inst-c", 1), "a different install starts its own count");
@@ -212,9 +212,9 @@ mod tests {
     #[test]
     fn replacing_a_pin_returns_the_old_one_and_clears_the_conflict() {
         let (_dir, s) = store();
-        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "narko", 10).unwrap();
-        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "area54", 20).unwrap();
-        let old = s.agent_instance_pin_replace("lazo", "stable", "inst-b", "area54", 50).unwrap().unwrap();
+        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "niche", 10).unwrap();
+        s.agent_instance_pin_note_conflict("lazo", "stable", "inst-b", "atrium", 20).unwrap();
+        let old = s.agent_instance_pin_replace("lazo", "stable", "inst-b", "atrium", 50).unwrap().unwrap();
         assert_eq!(old.instance_id, "inst-a");
         let now = s.agent_instance_pin_get("lazo", "stable").unwrap().unwrap();
         assert_eq!((now.instance_id.as_str(), now.pinned_at, now.conflict), ("inst-b", 50, None));
@@ -224,16 +224,16 @@ mod tests {
     #[test]
     fn forgetting_a_pin_lets_the_next_install_be_pinned() {
         let (_dir, s) = store();
-        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "narko", 10).unwrap();
+        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "niche", 10).unwrap();
         assert!(s.agent_instance_pin_forget("LAZO", "stable").unwrap());
         assert!(!s.agent_instance_pin_forget("lazo", "stable").unwrap());
-        assert_eq!(s.agent_instance_pin_get_or_set("lazo", "stable", "inst-b", "area54", 20).unwrap().instance_id, "inst-b");
+        assert_eq!(s.agent_instance_pin_get_or_set("lazo", "stable", "inst-b", "atrium", 20).unwrap().instance_id, "inst-b");
     }
 
     #[test]
     fn signing_out_or_switching_account_forgets_every_pin() {
         let (_dir, s) = store();
-        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "narko", 10).unwrap();
+        s.agent_instance_pin_get_or_set("lazo", "stable", "inst-a", "niche", 10).unwrap();
         s.peer_cache_clear().unwrap();
         assert!(s.agent_instance_pins_list().unwrap().is_empty());
     }

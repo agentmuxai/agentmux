@@ -92,7 +92,7 @@ describe("resolveLanIndicator", () => {
         expect(resolveLanIndicator({ enabled: true, peerCount: 0 }).state).toBe("idle");
     });
 
-    // Area54, 2026-10-01: it listed three peers while none of them listed it,
+    // Atrium, 2026-10-01: it listed three peers while none of them listed it,
     // because its mDNS service never announced on an IPv4 interface. Reaching a
     // peer proves we can HEAR; it says nothing about being heard.
     describe("undiscoverable", () => {
