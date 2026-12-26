@@ -81,6 +81,27 @@ async fn a_status_does_not_start_an_agent_with_no_process_and_work_still_does() 
     assert!(work.get("held").is_none(), "work is delivered as before: {work}");
 }
 
+/// An ACP or MSP agent whose process is gone is started by a delivery as well, so the same rule covers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_does_not_start_a_session_agent_with_no_process() {
+    use crate::backend::blockcontroller::{acp::AcpController, msp::MspController, Controller};
+    for agent in ["ag-w-acp", "ag-w-msp"] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let block = seed_agent_block(&state, &tabs[0], agent).await;
+        let controller: Arc<dyn Controller> = match agent {
+            "ag-w-acp" => Arc::new(AcpController::new("tab".into(), block.clone(), None, None, None, None)),
+            _ => Arc::new(MspController::new(block.clone(), None, None, None, None)),
+        };
+        blockcontroller::register_controller(&block, controller);
+        state.reactive_handler.register_agent_full(agent, &block, None, 0, Some(agent), Some(agent), "registration.start").unwrap();
+        let work = message(agent, "sa-work", None, None);
+        assert!(!waits_for_a_start(&state.mstore, &work, &block, agent), "{agent}: work starts it");
+        let status = send(&state, message(agent, &format!("{agent}-status"), Some("none"), None)).await;
+        assert_eq!(status["held_reason"], "not_running", "{agent}: {status}");
+    }
+}
+
 /// What was held for a stopped agent is not replayed into it because it is still registered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_replay_leaves_a_stopped_agents_messages_waiting() {

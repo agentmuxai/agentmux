@@ -914,6 +914,10 @@ pub(crate) fn with_count(mut answer: serde_json::Value, req: &InjectionRequest) 
 mod wan_check_tests;
 
 #[cfg(test)]
+#[path = "jekt_files_start_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::reactive::types::WanInstanceStatus;

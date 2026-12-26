@@ -208,7 +208,7 @@ pub(super) async fn hold_before_delivery(
 
 /// A message for a registered agent with no process that is no reason to start one (`jekt_start::waits_for_a_start`):
 /// held as for an agent that is not running, or refused where nothing can keep it. `None` delivers.
-async fn hold_if_waiting_for_a_start(
+pub(super) async fn hold_if_waiting_for_a_start(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
