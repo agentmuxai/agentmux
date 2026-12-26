@@ -75,7 +75,7 @@ fn an_unserved_vault_is_written_after_a_restart_once_its_cloud_copy_is_read() {
     assert!(before > 0, "the first entry is in the log");
 
     served::set_cloud(&store.conn().lock().unwrap(), &collection, true).unwrap();
-    sharing_stop::stop(&store, &id, Some(&key), &Known(&[]), VAULT, now + 1).unwrap();
+    sharing_stop::stop(&store, &id, Some(&key), &Known(&[]), VAULT, now + 1, true).unwrap();
     add_entry(&store, "entry-2");
 
     // A new run: no round has finished, and the mark is what was kept before.
