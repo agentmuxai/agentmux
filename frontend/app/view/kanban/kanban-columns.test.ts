@@ -139,6 +139,15 @@ describe("which column a task is in", () => {
         expect(columnOf(linked("8", 5))).toBe("merged");
     });
 
+    it("takes any pull request as its own for a card whose repository is not a GitHub one", () => {
+        const working = { holder: agent("Naki-2", "working") };
+        const pr_url = "https://github.com/acme/app/pull/8";
+        for (const repo of ["local:/home/x/proj", "local:C:/w/x", "gitlab.example.com/group/project", ""]) {
+            const t = task(1, "claimed", { ...working, card: { repo, pr_url, pr: { merged_at: 5 } } as KanbanTask["card"] });
+            expect(columnOf(t), repo).toBe("merged");
+        }
+    });
+
     it("keeps a claimed task In progress while its holder works or idles", () => {
         expect(columnOf(task(1, "claimed", { holder: agent("Loap-3", "working") }))).toBe("progress");
         expect(columnOf(task(2, "claimed", { holder: agent("Loap-3", "idle") }))).toBe("progress");
