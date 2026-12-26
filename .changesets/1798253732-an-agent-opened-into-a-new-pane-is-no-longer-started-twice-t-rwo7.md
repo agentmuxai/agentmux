@@ -2,4 +2,4 @@
 type: patch
 ---
 
-An agent opened into a new pane is no longer started twice: the pane appears once its agent has started
+An agent opened by another agent, a layout or an import is no longer started twice

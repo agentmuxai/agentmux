@@ -438,7 +438,7 @@ pub(super) async fn open_agent_inner(
     let show = !headless && into_block.is_none();
     steps::start_then_show(state, &tab_id, &block_id, show, &cmd, || {
         record_agent_open_launch(&state.mstore, &agent.id, &block_id)?;
-        steps::start_controller(state, provider, &tab_id, &block_id, headless)
+        steps::start_controller(state, provider, &tab_id, &block_id, headless, into_block.is_some())
     })
     .await?;
 

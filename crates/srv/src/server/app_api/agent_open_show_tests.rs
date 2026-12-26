@@ -60,3 +60,32 @@ async fn a_new_agent_pane_has_no_place_while_its_agent_starts_and_gets_one_after
         assert!(drawn(&state, &tab, &block));
     }
 }
+
+/// `layout.open` and Import give the agent to a pane that is already on screen.
+#[tokio::test]
+async fn a_pane_already_on_screen_keeps_the_controller_its_window_started() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let meta = serde_json::json!({ "view": "agent", "controller": "subprocess", "agentProvider": "claude" });
+    let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
+    let provider = providers::get_provider("claude").unwrap();
+    // The window's own start, then `agent.open`'s.
+    steps::start_controller(&state, provider, &tab, &block, false, true).unwrap();
+    let first = crate::backend::blockcontroller::get_controller(&block).unwrap();
+    steps::start_controller(&state, provider, &tab, &block, false, true).unwrap();
+    assert!(Arc::ptr_eq(&first, &crate::backend::blockcontroller::get_controller(&block).unwrap()));
+    crate::backend::blockcontroller::delete_controller(&block);
+}
+
+#[tokio::test]
+async fn a_controller_left_by_an_agent_that_left_the_pane_is_not_kept() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let meta = serde_json::json!({ "view": "agent", "controller": "subprocess" });
+    let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
+    let provider = providers::get_provider("claude").unwrap();
+    steps::start_controller(&state, provider, &tab, &block, false, true).unwrap();
+    assert!(crate::backend::blockcontroller::get_controller(&block).is_some());
+    steps::fill_existing_pane(&state, &block, serde_json::json!({ "agentId": "made-up" })).await.unwrap();
+    assert!(crate::backend::blockcontroller::get_controller(&block).is_none());
+}

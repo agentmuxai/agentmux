@@ -553,6 +553,8 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     {
         return Err("agent.open: the target pane is not an empty agent pane".to_string());
     }
+    // An agent that left the pane was stopped, but its controller stayed: it is not the arriving agent's.
+    blockcontroller::delete_controller(target);
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
@@ -630,20 +632,24 @@ pub(super) async fn start_then_show(
 }
 
 /// Step 9: register the block's controller (not for a terminal-tier CLI: its term view starts it once attached).
-pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool) -> Result<(), String> {
+///
+/// `on_screen`: the pane was in the window before it was given this agent, so the window may have started it
+/// already. A forced start would kill that process and run another: whichever start came first stays.
+pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool, on_screen: bool) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
     let event_bus = state.event_bus.clone();
     let filestore = state.filestore.clone();
     let app_state = state;
+    // Recorded before the block is read: an unforced start leaves an agent recorded as stopped alone.
+    super::agent_attach::set_desired(&mstore, block_id, super::agent_attach::DESIRED_RUNNING);
     let block_for_resync = mstore.must_get::<Block>(block_id)
         .map_err(|e| format!("agent.open: reload block: {e}"))?;
-    super::agent_attach::set_desired(&mstore, block_id, super::agent_attach::DESIRED_RUNNING);
     if provider.controller_type != providers::ControllerType::Terminal { blockcontroller::resync_controller(
         &block_for_resync,
         if headless { "" } else { tab_id },
         None,
-        true,
+        !on_screen,
         true,
         Some(broker.clone()),
         Some(event_bus.clone()),
