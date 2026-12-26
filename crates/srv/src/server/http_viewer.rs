@@ -98,8 +98,8 @@ pub fn build_viewer_router(state: AppState) -> Router {
         )
         .route_layer(middleware::from_fn_with_state(state.clone(), viewer_auth_middleware));
     let by_list = Router::new()
-        .route(super::http_viewer_computer_pair::CHALLENGE_PATH, post(super::http_viewer_computer_pair::handle_challenge))
-        .route(super::http_viewer_computer_pair::PAIR_PATH, post(super::http_viewer_computer_pair::handle_pair))
+        .route(crate::backend::remote_panes::by_list::CHALLENGE_PATH, post(super::http_viewer_computer_pair::handle_challenge))
+        .route(crate::backend::remote_panes::by_list::PAIR_PATH, post(super::http_viewer_computer_pair::handle_pair))
         .layer(axum::extract::DefaultBodyLimit::max(super::http_viewer_computer_pair::MAX_BODY));
     Router::new()
         .route("/agentmux/viewer/pair", post(handle_viewer_pair))

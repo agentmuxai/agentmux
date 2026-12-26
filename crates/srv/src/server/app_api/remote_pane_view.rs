@@ -150,6 +150,7 @@ mod tests {
             paired_ms: 0,
             computer,
             channel: channel.into(),
+            install_id: String::new(),
         }
     }
 

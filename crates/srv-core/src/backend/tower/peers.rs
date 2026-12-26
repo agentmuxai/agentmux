@@ -55,6 +55,10 @@ pub struct Peer {
     /// pairing made before it was kept. What tells one instance of a host that runs several from the others.
     #[serde(default)]
     pub channel: String,
+    /// The host's install id, for a pairing made by that computer's list, with no code
+    /// (`backend::remote_panes::by_list`); empty for one made with a link.
+    #[serde(default)]
+    pub install_id: String,
 }
 
 impl Peer {
@@ -326,6 +330,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         paired_ms: agentmux_common::time::now_ms(),
         computer: key.is_some(),
         channel: String::new(),
+        install_id: String::new(),
     };
     let mut body = serde_json::json!({ "code": link.code, "device_name": device_name });
     if let Some((_, public)) = &key {
@@ -361,13 +366,18 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         channel: reply.channel,
         ..probe
     };
+    keep(peers, peer, reply.token, key.map(|(private, _)| private)).await
+}
+
+/// Keep a new pairing: its token and, for a computer, its signing key in the secret store, then the record. Nothing is
+/// left behind when any of them can't be written.
+pub(crate) async fn keep(peers: &'static Peers, peer: Peer, token: String, private_key: Option<String>) -> Result<Peer, String> {
     // The keychain writes may wait on the OS asking the user's consent, which
     // can't be cancelled: never on an async worker.
-    let token = reply.token;
     let kept = peer.clone();
     tokio::task::spawn_blocking(move || {
         let mut secrets = vec![(peer.secret_key(), token)];
-        if let Some((private, _)) = key {
+        if let Some(private) = private_key {
             secrets.push((peer.signing_key_secret(), private));
         }
         let mut written = Vec::new();
@@ -561,6 +571,7 @@ mod tests {
             paired_ms: 5,
             computer: false,
             channel: String::new(),
+            install_id: String::new(),
         };
         peers.put(peer.clone()).unwrap();
         // A pairing to watch a peer's agents is kept beside it, and is not Tower's.
@@ -594,6 +605,7 @@ mod tests {
             paired_ms: 5,
             computer: false,
             channel: String::new(),
+            install_id: String::new(),
         };
         // Missing means nothing paired yet, and the first pairing is saved.
         assert!(peers.list().is_empty());

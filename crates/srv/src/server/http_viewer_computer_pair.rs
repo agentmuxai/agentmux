@@ -18,33 +18,20 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::backend::reactive::types::LanOrigin;
+use crate::backend::remote_panes::by_list::{PairProof, CHALLENGE_PATH, PAIR_PATH};
 use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::viewer::audit::{self, Proof, ViewerActor};
 use crate::backend::viewer::{pairing, signing};
 use crate::server::{lan_computers, AppState};
 
-pub(crate) const CHALLENGE_PATH: &str = "/agentmux/viewer/computer/challenge";
-pub(crate) const PAIR_PATH: &str = "/agentmux/viewer/computer/pair";
 /// Both bodies are a few short strings.
 pub(crate) const MAX_BODY: usize = 8 * 1024;
 
 /// What a computer that is not let in is told, as `reason`.
 pub(crate) const NOT_TICKED: &str = "not_ticked";
-
-/// The body of the second request.
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct PairProof {
-    pub challenge: String,
-    /// The fingerprint of the certificate the sender is connected to.
-    pub fingerprint: String,
-    /// The public half of the key the sender signs its reads and sends with.
-    pub device_key: String,
-    pub device_name: String,
-}
 
 fn refuse(status: StatusCode, reason: &str, error: &str) -> Response {
     (status, Json(json!({ "error": error, "reason": reason }))).into_response()
