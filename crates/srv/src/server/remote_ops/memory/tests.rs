@@ -11,7 +11,7 @@ fn caller() -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-claimed".into(),
         slug: "loap".into(),
-        machine: "charlie".into(),
+        machine: "chamber".into(),
         instance_id: "inst-1".into(),
         install_trusted: true,
         verification: Verification::Lan,
@@ -33,7 +33,7 @@ async fn a_put_creates_the_entry_as_the_remote_agent_and_never_as_the_operator()
     assert!(b.is_global);
     assert_eq!((b.instructions.as_str(), b.updated_at), ("shared rule", 5_000));
     let v = state.id_store.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!(v.written_by, "loap@charlie");
+    assert_eq!(v.written_by, "loap@chamber");
     assert_eq!(v.written_by_uid, "", "a claimed uid is not proof; none is recorded");
     assert_eq!(v.source, "fleet");
 }

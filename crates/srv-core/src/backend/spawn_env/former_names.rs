@@ -120,7 +120,7 @@ mod tests {
     /// A display name is written in route form, in order, once.
     #[test]
     fn display_names_are_route_form_unique_and_sorted() {
-        let (names, _) = carried(&former(&["Zed", "Loap #3", "loap-3", " ", "agent2@narko"], &[]));
+        let (names, _) = carried(&former(&["Zed", "Loap #3", "loap-3", " ", "agent2@niche"], &[]));
         assert_eq!(names.as_deref(), Some("Loap-3,Zed"));
         assert_eq!(carried(&former(&["Smith, Jr"], &[])).0.as_deref(), Some("Smith-Jr"), "no comma survives");
         assert_eq!(carried(&former(&["", "a@b"], &[])), (None, None));

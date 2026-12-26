@@ -309,3 +309,77 @@ describe("useMuxBusStatus follows the session across windows", () => {
         expect(rpc.MuxBusStatusCommand).not.toHaveBeenCalled();
     });
 });
+
+// A sign-in started from a notice has no panel to show the sign-in page's address in.
+describe("signInToAgentMuxCloud through the address", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("offers the address while it waits, with why the page did not open, and takes it away at the end", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        const actions = new Map<string, () => void>();
+        vi.doMock("@/app/notification/usenotification", () => ({
+            setNotificationAction: (key: string, fn: () => void) => actions.set(key, fn),
+        }));
+        (await import("@/util/platformutil")).setPlatform("linux");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/authorize" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "pending" });
+        host.openExternalChecked.mockRejectedValue(new Error("no launcher"));
+        const toast = () => notifications().find((n) => n.id === "cloud-sign-in-address");
+
+        const done = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+        expect(toast()!.message).toContain("no launcher");
+        expect(toast()!.persistent).toBe(true);
+        expect(toast()!.actions?.map((a) => a.actionKey)).toEqual(["cloud-sign-in:open", "cloud-sign-in:copy"]);
+
+        // A button takes the toast away: it comes back while the sign-in waits.
+        const { removeNotificationById } = await import("@/app/store/flash-notifications");
+        removeNotificationById("cloud-sign-in-address");
+        actions.get("cloud-sign-in:copy")!();
+        await vi.waitFor(() => expect(toast()).toBeDefined());
+
+        // Cancelled: the toast goes, and the failed open is not said as a failed sign-in.
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
+        await done;
+        expect(toast()).toBeUndefined();
+        expect(notifications()).toEqual([]);
+    }, 15_000);
+});
+
+describe("signInToAgentMuxCloud clicked again", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("ends the waiting attempt without reporting it, and starts again", async () => {
+        vi.stubEnv("VITE_MUXBUS_CLIENT_ID", "compiled-id");
+        vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
+        vi.resetModules();
+        (await import("@/util/platformutil")).setPlatform("win32");
+        const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
+        const { notifications } = await import("@/app/store/flash-notifications");
+        const ends: ((result: { success: boolean; email: string; error?: string }) => void)[] = [];
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        rpc.MuxBusLoginCommand.mockImplementation(() => new Promise((resolve) => ends.push(resolve)));
+        rpc.MuxBusLoginCancelCommand.mockImplementation(async () => {
+            ends[0]({ success: false, email: "", error: "this login attempt was superseded by a newer one" });
+            return { cancelled: true };
+        });
+
+        const first = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(1));
+        const second = signInToAgentMuxCloud();
+        await vi.waitFor(() => expect(ends).toHaveLength(2));
+        ends[1]({ success: true, email: "person@example.test" });
+        await Promise.all([first, second]);
+        expect(notifications()).toEqual([]);
+    });
+});

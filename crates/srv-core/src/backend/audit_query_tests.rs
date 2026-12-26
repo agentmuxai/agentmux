@@ -726,7 +726,7 @@ fn half(ts: u64, msg: &str, sent: bool) -> AuditLogEntry {
         request_id: msg.into(),
         tier: Some("host".into()),
         trust: (!sent).then(|| "host-verified".to_string()),
-        host: Some("narko".into()),
+        host: Some("niche".into()),
         channel: Some("dev".into()),
         version: Some("0.60.16".into()),
         ..audit_entry(ts, "Korp", "Opaz")
@@ -746,7 +746,7 @@ fn the_sent_and_delivered_lines_of_a_message_are_one_row_with_both_times_and_a_p
     for e in &whole {
         let p = e.provenance.as_ref().unwrap();
         assert_eq!((p.sent_ms, p.sent_only, p.tier.as_deref(), p.trust.as_deref()), (Some(e.ts_ms - 3), None, Some("host"), Some("host-verified")));
-        assert_eq!((p.host.as_deref(), p.channel.as_deref(), p.version.as_deref()), (Some("narko"), Some("dev"), Some("0.60.16")));
+        assert_eq!((p.host.as_deref(), p.channel.as_deref(), p.version.as_deref()), (Some("niche"), Some("dev"), Some("0.60.16")));
     }
     let (mut seen, mut cursor) = (Vec::new(), None);
     loop {

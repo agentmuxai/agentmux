@@ -92,7 +92,7 @@ describe("resolveLanIndicator", () => {
         expect(resolveLanIndicator({ enabled: true, peerCount: 0 }).state).toBe("idle");
     });
 
-    // Area54, 2026-10-01: it listed three peers while none of them listed it,
+    // Atrium, 2026-10-01: it listed three peers while none of them listed it,
     // because its mDNS service never announced on an IPv4 interface. Reaching a
     // peer proves we can HEAR; it says nothing about being heard.
     describe("undiscoverable", () => {
@@ -124,7 +124,7 @@ describe("resolveLanIndicator", () => {
         });
     });
 
-    // SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. On 2026-09-30 narko had LAN on,
+    // SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. On 2026-09-30 niche had LAN on,
     // listeners up, mDNS registered and nothing logged, because Windows had no
     // inbound rule for it: it saw no peer and said nothing.
     describe("firewall", () => {

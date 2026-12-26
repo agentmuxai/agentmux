@@ -47,7 +47,7 @@ afterEach(() => cleanup());
 
 /**
  * DocumentRow — a finished tool result must not be rebuilt on every stream
- * flush (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §2).
+ * flush (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §2).
  *
  * `dispatchMatches` is a memo over the WHOLE document array, so it yields a
  * new Map identity on every flush. Reading it through an inline prop getter

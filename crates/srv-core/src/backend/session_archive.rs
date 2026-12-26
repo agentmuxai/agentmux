@@ -38,6 +38,35 @@ pub const META_SESSION_ARCHIVED_AT: &str = "session:archived_at";
 pub const META_SESSION_ARCHIVED_BYTES: &str = "session:archived_bytes";
 /// Absolute path to the `.jsonl.gz` archive file.
 pub const META_SESSION_ARCHIVE_PATH: &str = "session:archive_path";
+/// Beside [`META_SESSION_ARCHIVED_AT`]: `true` when the sweep archived the session (it had only been left alone for a while, and
+/// nobody ended the conversation), `false` for an archive somebody asked for (every "start fresh" is one). Absent for one from
+/// before this key ([`archived_idle`] tells those apart).
+pub const META_SESSION_ARCHIVED_IDLE: &str = "session:archived_idle";
+/// The sweep archives a session with no activity for this many days.
+pub const INACTIVE_DAYS: u64 = 7;
+
+/// Whether the block's conversation was ended by an archive: its next session starts without it. One that the sweep archived
+/// goes on where it was.
+pub fn ended_by_archive(meta: &MetaMapType) -> bool {
+    meta.get(META_SESSION_ARCHIVED_AT).and_then(|v| v.as_i64()).is_some_and(|v| v > 0) && !archived_idle(meta)
+}
+
+/// Whether the sweep archived the session. An archive from before [`META_SESSION_ARCHIVED_IDLE`] is the sweep's when the
+/// session had been left alone for [`INACTIVE_DAYS`] by then: the sweep runs every hour, so hardly anybody was there before it.
+pub fn archived_idle(meta: &MetaMapType) -> bool {
+    let ms = |key: &str| meta.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
+    meta.get(META_SESSION_ARCHIVED_IDLE).and_then(|v| v.as_bool()).unwrap_or_else(|| {
+        let (archived, active) = (ms(META_SESSION_ARCHIVED_AT), ms(META_SESSION_LAST_ACTIVITY_MS));
+        archived > 0 && active > 0 && archived - active >= INACTIVE_DAYS as i64 * 86_400_000
+    })
+}
+
+/// Write [`META_SESSION_ARCHIVED_IDLE`] on the block.
+fn set_archived_idle(mstore: &Arc<Store>, block_id: &str, idle: bool) -> Result<(), String> {
+    let mut meta = MetaMapType::new();
+    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Bool(idle));
+    crate::backend::wcore::object_meta::update_object_meta(mstore, &format!("block:{block_id}"), &meta).map_err(|e| format!("update_object_meta: {e}"))
+}
 
 /// FileStore filename for session output.
 const OUTPUT_FILENAME: &str = "output";
@@ -116,7 +145,8 @@ fn keep_unsent_lines(block_fs: &FileStore, block_id: &str, source: &TranscriptSo
 ///   4. Write archive meta keys to the block.
 ///
 /// Returns `(archived_bytes, archived_at_ms)`.
-/// If the FileStore entry is missing or empty, returns `(0, now_ms)` — no-op.
+/// If the FileStore entry is missing or empty, returns `(0, now_ms)` — no-op, except that a session the sweep had archived
+/// counts as ended from now on ([`ended_by_archive`]): somebody asked for this archive.
 ///
 /// The bytes come from where the pane reads them ([`TranscriptSource`]): the agent's own zone in the global
 /// transcript store when the block is a defined agent's and the zone has content, else the block's own copy.
@@ -157,6 +187,9 @@ pub fn archive_session_output_with(
         Some(b) if !b.is_empty() => b,
         _ => {
             // Nothing to archive
+            if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| archived_idle(&b.meta)) {
+                set_archived_idle(mstore, block_id, false)?;
+            }
             return Ok((0, now_ms()));
         }
     };
@@ -182,6 +215,7 @@ pub fn archive_session_output_with(
         META_SESSION_ARCHIVE_PATH.to_string(),
         serde_json::json!(archive_path.to_string_lossy().as_ref()),
     );
+    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Bool(false));
 
     let oref_str = format!("block:{}", block_id);
     if let Err(e) = crate::backend::wcore::object_meta::update_object_meta(mstore, &oref_str, &meta) {
@@ -367,6 +401,7 @@ pub fn clear_archive_marker(mstore: &Arc<Store>, block_id: &str) -> Result<(), S
     meta.insert(META_SESSION_ARCHIVED_AT.to_string(), serde_json::Value::Null);
     meta.insert(META_SESSION_ARCHIVED_BYTES.to_string(), serde_json::Value::Null);
     meta.insert(META_SESSION_ARCHIVE_PATH.to_string(), serde_json::Value::Null);
+    meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::Value::Null);
     let oref_str = format!("block:{}", block_id);
     crate::backend::wcore::object_meta::update_object_meta(mstore, &oref_str, &meta)
         .map_err(|e| format!("update_object_meta: {e}"))
@@ -545,6 +580,12 @@ impl SessionArchiver {
                 &self.archive_dir,
             ) {
                 Ok((bytes, _)) => {
+                    // Without this mark the archive reads as one somebody asked for, and the agent's next session starts blank.
+                    if bytes > 0 {
+                        if let Err(e) = set_archived_idle(&self.mstore, &block.oid, true) {
+                            tracing::warn!(block_id = %block.oid, error = %e, "session archiver: could not note that nobody ended this conversation");
+                        }
+                    }
                     stats.archived_count += 1;
                     stats.bytes_freed += bytes;
                     tracing::info!(
@@ -668,6 +709,51 @@ mod tests {
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
         assert!(archived_at > 0, "session:archived_at should be set");
+        assert!(!ended_by_archive(&updated_block.meta), "nobody ended the conversation");
+
+        // Somebody starts fresh on the pane the sweep had archived: nothing is left to archive, and the conversation is ended.
+        assert_eq!(archive_session_output_with(&mstore, &filestore, None, block_id, &archive_dir).unwrap().0, 0);
+        let ended = mstore.get::<Block>(block_id).unwrap().unwrap();
+        assert!(ended_by_archive(&ended.meta));
+    }
+
+    #[test]
+    fn an_archive_somebody_asked_for_ends_the_conversation_and_writing_again_takes_every_mark_away() {
+        let r = rig();
+        put(&r.block_fs, &r.block_id, OUTPUT_FILENAME, b"line\n");
+        let archive_dir = tempfile::tempdir().unwrap();
+        let meta = || r.mstore.get::<Block>(&r.block_id).unwrap().unwrap().meta;
+        assert!(!ended_by_archive(&meta()), "not archived");
+        set_archived_idle(&r.mstore, &r.block_id, true).unwrap();
+        archive_session_output_with(&r.mstore, &r.block_fs, Some(&r.global), &r.block_id, archive_dir.path()).unwrap();
+        assert!(ended_by_archive(&meta()), "an older mark of the sweep's does not outlive it");
+        set_archived_idle(&r.mstore, &r.block_id, true).unwrap();
+        clear_archive_marker(&r.mstore, &r.block_id).unwrap();
+        assert!(!archived_idle(&meta()) && !ended_by_archive(&meta()));
+    }
+
+    /// Archives from before the mark said whose they were: the sweep's are told by how long the session had been left alone.
+    #[test]
+    fn an_archive_from_an_older_version_is_the_sweeps_when_the_session_had_been_left_alone_for_a_week() {
+        const DAY: i64 = 86_400_000;
+        let archived = 1_790_000_000_000i64;
+        let meta = |idle_for: Option<i64>, mark: Option<bool>| {
+            let mut meta = MetaMapType::new();
+            meta.insert(META_SESSION_ARCHIVED_AT.to_string(), serde_json::json!(archived));
+            if let Some(ms) = idle_for {
+                meta.insert(META_SESSION_LAST_ACTIVITY_MS.to_string(), serde_json::json!(archived - ms));
+            }
+            if let Some(mark) = mark {
+                meta.insert(META_SESSION_ARCHIVED_IDLE.to_string(), serde_json::json!(mark));
+            }
+            meta
+        };
+        assert!(!ended_by_archive(&meta(Some(7 * DAY), None)), "the sweep's: nobody ended the conversation");
+        assert!(ended_by_archive(&meta(Some(7 * DAY - 1), None)), "too early for the sweep: somebody asked for it");
+        assert!(ended_by_archive(&meta(None, None)), "nothing says how long it was left alone");
+        assert!(ended_by_archive(&meta(Some(30 * DAY), Some(false))), "what the mark says counts first");
+        assert!(!ended_by_archive(&meta(Some(DAY), Some(true))));
+        assert!(!archived_idle(&MetaMapType::new()), "not archived at all");
     }
 
     #[test]

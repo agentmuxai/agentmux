@@ -837,13 +837,25 @@ impl Store {
     }
 
     /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). A card with no address
-    /// takes this one: the address is what the merge loop asks GitHub about. Returns whether the list changed.
+    /// takes this one, and so does a card whose address names another repository when this one is the task's own: the
+    /// address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
         if changed {
-            tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1 AND pr_url = ''", params![work_id, pr_url(repo, number)])?;
+            let (card_repo, card_url): (String, String) = tx
+                .query_row("SELECT repo, pr_url FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+                .unwrap_or_default();
+            let gives_way = super::work_prs::gives_way(&card_repo, &card_url, repo);
+            if gives_way {
+                // What was learned about the one before is not this one's.
+                tx.execute("DELETE FROM db_work_prs WHERE work_id = ?1", params![work_id])?;
+            }
+            if gives_way || card_url.is_empty() {
+                tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1", params![work_id, pr_url(repo, number)])?;
+            }
         }
         tx.commit()?;
         Ok(changed)

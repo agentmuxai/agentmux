@@ -84,7 +84,7 @@ fn origin_kind(origin: &crate::backend::reactive::types::LanOrigin) -> &'static 
 ///
 /// Another of my own machines is the same person whatever id it signs: each machine keeps the person id it was given, and two
 /// machines paired as "my own" adopt the smaller of their two, so a machine's id can change after it paired with another
-/// (narko adopted a smaller id, and starpower's record of narko still held the older one). A quote that named the id this
+/// (niche adopted a smaller id, and stockroom's record of niche still held the older one). A quote that named the id this
 /// machine stored then arrived `unattested` although the machine that typed it is one of mine. The instance key is still
 /// checked.
 fn quote_person<'a>(relation: Relation, stored_person: &'a str) -> Option<&'a str> {

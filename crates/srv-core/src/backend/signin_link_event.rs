@@ -12,7 +12,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct SigninLinkEvent {
     pub provider: String,
-    /// The machine that is signing in: "Sign narko in to Claude".
+    /// The machine that is signing in: "Sign niche in to Claude".
     pub machine: String,
     pub url: String,
     /// The one-time code to enter on that page, for a sign-in that uses one.

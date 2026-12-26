@@ -155,6 +155,9 @@ pub struct CommandListRecentSessionsData {
     /// to make the frontend wiring straightforward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_id: Option<String>,
+    /// When set + non-empty, only this agent's rows: what a click on a list that may be out of date reads before it opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition_id: Option<String>,
 }
 
 /// One row of the AgentPicker's "Recent sessions" list. Mirrors

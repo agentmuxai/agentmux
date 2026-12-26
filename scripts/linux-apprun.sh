@@ -95,7 +95,10 @@ VERSION="$(cat "$this_dir/usr/share/agentmux/VERSION" 2>/dev/null || echo unknow
 # different build too. A package with no BUILD_ID is keyed on its version.
 BUILD_ID="$(cat "$this_dir/usr/share/agentmux/BUILD_ID" 2>/dev/null || true)"
 CACHE_KEY="${BUILD_ID:-$VERSION}"
-EXTRACT_DIR="$HOME/.local/share/agentmux/extracted/$CACHE_KEY"
+CACHE_DIR="$HOME/.local/share/agentmux/extracted/$CACHE_KEY"
+# Its real path, as `this_dir` is and as the kernel names a running program below: with a link in it (a home moved to another
+# disk) the unpacked copy did not know itself and ran itself again without end.
+EXTRACT_DIR="$(readlink -m "$CACHE_DIR" 2>/dev/null || printf '%s' "$CACHE_DIR")"
 
 # `--version` / `-V`: answer from the staged VERSION marker, before anything is extracted,
 # registered or started (the launcher answers the same flag for the deb, rpm and tarball).

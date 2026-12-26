@@ -5269,7 +5269,7 @@ async fn askpass_answers_only_a_live_secret_and_only_through_the_user() {
     let secret = askpass::grant(askpass::AskpassGrant {
         agent_block_id: "askpass-no-such-block".into(),
         agent: "korp".into(),
-        connection: "area54".into(),
+        connection: "atrium".into(),
         user_pane: false,
     });
     let (status, json) = post_json(

@@ -143,12 +143,12 @@ fn relay_answering(status: u16) -> FakeRelay {
 fn instance() -> (tempfile::TempDir, WanInstance) {
     let dir = tempfile::tempdir().unwrap();
     let wan = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
-    let instance = wan.instance_ensure("narko").unwrap();
+    let instance = wan.instance_ensure("niche").unwrap();
     (dir, instance)
 }
 
 fn feed() -> FleetFeed {
-    let f = FleetFeed::new("narko".into(), "stable".into(), "0.59.11".into());
+    let f = FleetFeed::new("niche".into(), "stable".into(), "0.59.11".into());
     f.observe_fleet(FleetObservation {
         agents: vec![
             ("Camper".into(), Some("host")),
@@ -202,7 +202,7 @@ fn the_record_carries_the_snapshot_and_verifies() {
     let record = build_record(&instance, &f, &f.snapshot(), 2, 1_791_352_493_388).unwrap();
     assert!(record.verify());
     assert_eq!(record.instance_id, instance.instance_id);
-    assert_eq!(record.hostname, "narko");
+    assert_eq!(record.hostname, "niche");
     assert_eq!(record.channel, "stable");
     assert_eq!(record.version, "0.59.11");
     assert_eq!(record.os, crate::backend::host_os::local_os());
@@ -267,7 +267,7 @@ fn observation(agents: &[&str], channels_running: u32, working: &[&str]) -> Flee
 }
 
 fn snapshot_with(agents: &[&str], channels_running: u32, working: &[&str]) -> FleetSnapshot {
-    let f = FleetFeed::new("narko".into(), "stable".into(), "1".into());
+    let f = FleetFeed::new("niche".into(), "stable".into(), "1".into());
     f.observe_fleet(observation(agents, channels_running, working));
     f.snapshot()
 }
@@ -295,7 +295,7 @@ fn observe(f: &FleetFeed, agents: &[&str], working: &[&str]) {
 
 #[tokio::test]
 async fn a_state_change_alone_waits_out_the_minimum_interval() {
-    let f = FleetFeed::new("narko".into(), "stable".into(), "1".into());
+    let f = FleetFeed::new("niche".into(), "stable".into(), "1".into());
     observe(&f, &["a"], &[]);
     let mut changes = f.subscribe();
     let sent = changes.borrow_and_update().clone();
@@ -308,7 +308,7 @@ async fn a_state_change_alone_waits_out_the_minimum_interval() {
 
 #[tokio::test]
 async fn a_structural_change_is_published_after_the_debounce_even_while_states_flip() {
-    let f = Arc::new(FleetFeed::new("narko".into(), "stable".into(), "1".into()));
+    let f = Arc::new(FleetFeed::new("niche".into(), "stable".into(), "1".into()));
     observe(&f, &["a"], &[]);
     let mut changes = f.subscribe();
     let sent = changes.borrow_and_update().clone();
@@ -332,7 +332,7 @@ async fn a_structural_change_is_published_after_the_debounce_even_while_states_f
 
 #[tokio::test]
 async fn shutdown_ends_the_wait() {
-    let f = FleetFeed::new("narko".into(), "stable".into(), "1".into());
+    let f = FleetFeed::new("niche".into(), "stable".into(), "1".into());
     observe(&f, &["a"], &[]);
     let mut changes = f.subscribe();
     let sent = changes.borrow_and_update().clone();

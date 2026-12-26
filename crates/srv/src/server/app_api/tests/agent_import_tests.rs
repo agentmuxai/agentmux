@@ -331,7 +331,7 @@ async fn a_file_that_is_not_a_hand_over_is_imported_as_a_new_agent_unless_the_sa
 async fn a_file_a_hand_over_wrote_is_the_same_agent_arriving_with_no_mode_and_no_warning() {
     let w = world().await;
     let file = w.dir.path().join("handed.abf");
-    crate::server::app_api::agent_export::write_archive_file(&w.state, &w.exporter, &file, (true, true, false), Some("narko".to_string())).await.unwrap();
+    crate::server::app_api::agent_export::write_archive_file(&w.state, &w.exporter, &file, (true, true, false), Some("niche".to_string())).await.unwrap();
     let (status, body) = import(&w.state, &w.importer, "handed.abf", None, None, true).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!((body["mode"].as_str(), body["agent_id"].as_str()), (Some("move"), Some(w.exporter.id.as_str())), "{body}");

@@ -6,7 +6,7 @@ work — the `agentmux-common` DTO extraction still collides with a5af #1498, an
 DTO module exists in that crate yet. **A6** is half done: the mirror shipped, the
 scroll/expansion unification did not (see its row). A10 was marked open while
 already shipped; corrected below.
-**Source audit:** [`ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18.md`](ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18.md)
+**Source audit:** `ANALYSIS_CODEBASE_ARCHITECTURE_AUDIT_2026_06_18.md`
 (read it first — this doc is the actionable board on top of it; the audit holds the full
 file:line evidence and the six systemic themes.)
 
@@ -200,7 +200,7 @@ Each item: **entry points** (where to start), **approach**, **acceptance criteri
 
 ### A12 — Dead-code sweep 🟡 (partial, #1542)
 - **Done:** the dead `StreamStalled` streaming-idle watchdog (#1542) — see
-  [`ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md`](ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md).
+  `ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md`.
 - **Remaining:**
   1. The submit/interrupt timeout watchdog family (`schedule-submit-timeout`, `schedule-interrupt-timeout`,
      `SubmitTimeoutElapsed`, `InterruptTimeoutElapsed`) — **NOT dead**: confirmed the reducer handles these
