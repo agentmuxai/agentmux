@@ -73,6 +73,8 @@ pub struct AppState {
     /// that has its own, so a dev build neither fires nor edits the
     /// operator's real jobs.
     pub cron_store: Option<Arc<Store>>,
+    /// `cron_store` is the machine's queue, which every channel reads, not this channel's own jobs.
+    pub jobs_are_the_hosts: bool,
     pub filestore: Arc<FileStore>,
     /// GLOBAL, channel-independent transcript store backing the
     /// `agent:<defId>:current` zone. `None` when the shared root can't be
