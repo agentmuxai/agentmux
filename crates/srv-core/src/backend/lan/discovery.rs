@@ -2380,7 +2380,7 @@ mod handle_event_tests {
     /// fixture set `port: 0` while minting self-events on a different port —
     /// harmless when a bare fullname match was enough to skip, but it did not
     /// represent a real self-resolution.
-    fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
+    pub(super) fn test_discovery(self_host_seed: &str, self_port: u16) -> LanDiscovery {
         let self_info = test_service_info(self_host_seed, self_port, &[]);
         LanDiscovery {
             daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),

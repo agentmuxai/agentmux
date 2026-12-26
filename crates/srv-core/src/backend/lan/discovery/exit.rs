@@ -85,11 +85,10 @@ mod tests {
 
     /// The daemon answers each request on a channel the caller holds. Returning before the answers leaves it with no one
     /// to tell (it logs an error for each) and leaves the goodbye unsent for as long as the daemon takes to get to it.
-    #[tokio::test]
-    async fn the_daemon_has_ended_by_the_time_shutdown_returns() {
-        let bus = Arc::new(EventBus::new());
-        let discovery = LanDiscovery::start("ended-test".into(), "exit-host".into(), "0.0.0-test".into(), 54327, "test-key".into(), bus)
-            .expect("a daemon starts");
+    #[test]
+    fn the_daemon_has_ended_by_the_time_shutdown_returns() {
+        // Nothing is registered, so nothing is announced on the network of whoever runs the tests.
+        let discovery = super::super::handle_event_tests::test_discovery("ended-test", 54327);
 
         discovery.shutdown();
 
