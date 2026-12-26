@@ -19,6 +19,9 @@ use crate::backend::storage::filestore::repair::{self, Last, Outcome};
 /// The `kind` of the notice that says what a repair did.
 pub const REPAIRED_KIND: &str = "transcript_repaired";
 
+/// The `kind` of the notice that says conversations are still to be put back.
+pub const WAITING_KIND: &str = "transcript_restore_waiting";
+
 /// Agents named in the notice; the rest are counted.
 const NAMED: usize = 3;
 
@@ -28,6 +31,7 @@ pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
         for did in settling(db, ran, now_ms) {
             settle(Path::new(&dir), &did);
         }
+        say_if_owed(Path::new(&dir), db, ran.is_some(), now_ms);
     }
 }
 
@@ -37,13 +41,42 @@ fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
     let (asked, last) = repair::status(db);
     // The record is written before the rebuilt store is moved in. While the repair is still asked for, that may have failed.
     // While conversations are still to be put back, it is the start that does it which tells.
-    let owes = last.as_ref().is_some_and(|l| l.error.is_none() && l.restore_pending);
-    if asked.is_some() || owes {
+    if asked.is_some() || owed(last.as_ref()) {
         return Vec::new();
     }
     let repaired = last.filter(|l| l.error.is_none());
     let sound = matches!(ran, Some(Outcome::NotNeeded)).then(|| Last { at_ms: now_ms, ..Default::default() });
     repaired.into_iter().chain(sound).collect()
+}
+
+/// Whether conversations of the last repair are still to be put back.
+fn owed(last: Option<&Last>) -> bool {
+    last.is_some_and(|l| l.restore_pending && l.error.is_none())
+}
+
+/// A start that tried a repair and left conversations to be put back says so, once, beside the notices of the damage,
+/// which stay open. It closes when none are left.
+fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
+    let (asked, last) = repair::status(db);
+    // While the repair is still asked for, the record may be of a swap that failed.
+    if asked.is_some() {
+        return;
+    }
+    let path = dir.join(incidents::FILE_NAME);
+    let open: Vec<Incident> = incidents::read(&path, usize::MAX).into_iter().filter(|i| i.acknowledged_at_ms.is_none()).collect();
+    let mut said = open.iter().filter(|i| i.kind == WAITING_KIND).peekable();
+    let written = if !owed(last.as_ref()) {
+        said.try_for_each(|i| incidents::append_ack(&path, &i.id, now_ms))
+    } else if tried && said.peek().is_none() && open.iter().any(|i| i.kind == INCIDENT_KIND) {
+        let mut i = Incident::new(WAITING_KIND, "Some saved conversations are not put back yet", "srv");
+        i.did.push("AgentMux couldn't put the damaged conversations back from other copies at this start. It tries again the next time it starts.".to_string());
+        incidents::append(&path, &i)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "history repair: couldn't update the notice of what is still to be put back");
+    }
 }
 
 /// Close the open notices of damage in `dir` that are older than `last`, and record what it did. `None`: none was open.

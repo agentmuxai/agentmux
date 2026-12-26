@@ -90,3 +90,27 @@ fn a_long_list_of_agents_is_cut_short() {
     assert!(whose("agent-uid:aa:provider").ends_with("from the saved history of agent aa."));
     assert_eq!(lost(&Last { rows_lost: 1, ..rebuilt(1) }), "At least 1 piece of saved data on the damaged pages.");
 }
+
+#[test]
+fn a_put_back_that_failed_is_said_once_beside_the_damage_and_closed_when_it_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let record = |restore_pending: bool| {
+        let last = Last { at_ms: 3, restore_pending, damaged_zones: vec![ELM.into()], ..Default::default() };
+        std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&last).unwrap()).unwrap();
+    };
+    let kinds = || open(dir.path()).into_iter().map(|i| i.kind).collect::<Vec<_>>();
+    record(true);
+    say_if_owed(dir.path(), &db, true, 5);
+    assert!(kinds().is_empty(), "this version knows of no damage");
+    write_incident(dir.path(), ELM, incident_for(ELM, "read")).unwrap();
+    say_if_owed(dir.path(), &db, false, 6);
+    assert_eq!(kinds(), vec![INCIDENT_KIND], "this start did not try");
+    say_if_owed(dir.path(), &db, true, 7);
+    say_if_owed(dir.path(), &db, true, 8);
+    assert_eq!(kinds(), vec![WAITING_KIND, INCIDENT_KIND]);
+    assert!(open(dir.path())[0].did[0].contains("tries again the next time it starts"));
+    record(false);
+    say_if_owed(dir.path(), &db, true, 9);
+    assert_eq!(kinds(), vec![INCIDENT_KIND], "the damage notice is left to the repair's record");
+}
