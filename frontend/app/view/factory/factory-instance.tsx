@@ -39,6 +39,8 @@ import { clearOfRule } from "./factory-rule-clear";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 import { useFactories, type Factories } from "./factory-list";
 import { FactoryRunSlot, useFactoryRun } from "./factory-run";
+import { FactoryHome } from "./factory-home";
+import { FactoryPage } from "./factory-page";
 import { FactoryOfferReach } from "./factory-offer";
 
 import "./factory.scss";
@@ -519,44 +521,48 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setLedgerTick,
     });
 
+    // PROTOTYPE: the pane opens on the cards, and on one factory when it was opened for it.
+    const [home, setHome] = createSignal(typeof saved !== "string");
+    createEffect(() => {
+        if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
+    });
+    const open = (next: string) => {
+        switchBoard(next);
+        setHome(false);
+    };
+    const back = () => {
+        setHome(true);
+        void ctx.setMeta({ "factory:board": null });
+    };
+    const made = (next: string, summary: string) => {
+        onFactoryCreated(next, summary);
+        setHome(false);
+    };
+    const shownBoard = () => infoOf(boards(), slug());
+
     const component = () => (
         <div
             class="factory"
-            classList={{ "factory--narrow": narrow(), "factory--empty": none() }}
+            classList={{ "factory--narrow": narrow() }}
             style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}
             ref={(el) => setContainerEl(el)}
         >
-            <Show when={slug()}>
-                <FactoryToolbar
-                    boards={boards()}
-                    slug={slug()}
-                    onBoard={switchBoard}
-                    onNewFactory={() => setShowNew(true)}
-                    onRun={run.onRun()}
-                    onBoardRefused={boardRefused}
-                />
-            </Show>
-            <FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={say} />
-            <Show when={showNew()}>
-                <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
-            </Show>
-            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup() || none()} onMade={onFactoryCreated} />
             <FactoryCreatedNote note={createdNote()} boards={boards()} onBoardRefused={boardRefused} onDismiss={() => setCreatedNote(null)} />
-            <Show when={slug()}>
-                <div class="factory-main">
-                    <FactoryGraph
+            <Show when={!home() && shownBoard()} keyed fallback={<FactoryHome factories={boards()} onOpen={open} onMade={made} />}>
+                {(board) => (
+                    <FactoryPage
+                        board={board}
                         chain={chain()}
                         gates={model().gates}
-                        needs={needsNode()}
-                        selected={selected()}
-                        onPickNode={(id) => setSelected({ kind: "node", id })}
-                        onPickGate={(id) => setSelected({ kind: "gate", id })}
+                        ledger={ledger()}
+                        undoError={undoError()}
+                        onUndo={onUndoChange}
+                        onRun={run.onRun()}
+                        onBack={back}
+                        onBoardRefused={boardRefused}
+                        runSlot={<FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={say} />}
                     />
-                    <Show when={selected()}>
-                        <FactoryDetail node={selectedNode()} gate={selectedGate()} onOpenDrone={openDrone} />
-                    </Show>
-                    <FactoryLedgerList data={ledger()} onUndo={onUndoChange} undoError={undoError()} />
-                </div>
+                )}
             </Show>
         </div>
     );
