@@ -567,7 +567,10 @@ whose projected version is still the head, gets a tombstone. Otherwise a
 start under another account would write the deleted file back. A folder
 that is missing, holds none of its projected files, or isn't held by this
 agent alone (§2.1.2) records nothing, and neither does a file whose head
-has moved on since.
+has moved on since. The folder's new and changed files are recorded
+before its deletions, so a note that was renamed or merged keeps its text.
+While it holds a file the record can't take (unreadable, or changed there
+and elsewhere), its deletions wait for a later start.
 
 #### 2.1.4 Adopting memory from earlier accounts
 

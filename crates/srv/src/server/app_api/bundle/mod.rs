@@ -562,7 +562,7 @@ pub(crate) async fn bundle_get_impl(
     name: &str,
 ) -> Result<Bundle, ApiError> {
     let memory = if !id.is_empty() {
-        state.id_store.bundle_get(id).map_err(|e| format!("bundle.get: {e}"))?
+        state.id_store.bundle_get_undeleted(id).map_err(|e| format!("bundle.get: {e}"))?
             .ok_or_else(|| ApiError::not_found(format!("bundle.get: not found id={id}")))?
     } else if !name.is_empty() {
         let all = state.id_store.bundle_list().map_err(|e| format!("bundle.get: {e}"))?;
@@ -646,7 +646,7 @@ fn bundle_self_get_by_memory_id(
     memory_id: Option<String>,
 ) -> Result<Bundle, ApiError> {
     let memory = if let Some(mid) = memory_id {
-        state.id_store.bundle_get(&mid).map_err(|e| format!("bundle.self.get: {e}"))?
+        state.id_store.bundle_get_undeleted(&mid).map_err(|e| format!("bundle.self.get: {e}"))?
             .ok_or_else(|| ApiError::not_found(format!("bundle.self.get: memory_id {mid} not found")))?
     } else {
         // No bundle bound: return the blank singleton (two-step — list to find

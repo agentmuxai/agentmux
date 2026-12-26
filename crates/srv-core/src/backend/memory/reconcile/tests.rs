@@ -835,6 +835,41 @@ fn a_note_deleted_during_a_run_does_not_come_back_in_the_next_accounts_folder() 
     assert!(f.get("notes.md").is_none());
 }
 
+/// A rename, or a merge into another note, just before the switch: nothing captured the new text yet.
+#[test]
+fn a_note_renamed_or_merged_before_the_switch_takes_its_text_along() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.put("other.md", "v1");
+    f.run();
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    f.put("new.md", "the text");
+    f.put("other.md", "v1 and the text");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    let there = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    assert_eq!(there("new.md").as_deref(), Some("the text"));
+    assert_eq!(there("other.md").as_deref(), Some("v1 and the text"));
+    assert_eq!((there("old.md"), f.head_body("old.md")), (None, None), "and the old name is gone");
+}
+
+#[test]
+fn deletions_wait_while_the_old_folder_holds_something_the_record_cannot_take() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.put("other.md", "v1");
+    f.run();
+    f.change_elsewhere("other.md", Some("v2"));
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    f.put("other.md", "v1 and the text");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(std::fs::read_to_string(dir.join("old.md")).ok().as_deref(), Some("the text"), "its text is nowhere else in the record");
+    assert_eq!(f.head_body("other.md").as_deref(), Some("v2"));
+}
+
 #[test]
 fn a_note_deleted_during_a_run_goes_from_a_folder_that_already_held_it() {
     let f = fixture();

@@ -59,7 +59,7 @@ pub(super) async fn build_export_for_agent(
     Vec<String>,
 ), String> {
     let bundle = id_store
-        .bundle_get(bundle_id)
+        .bundle_get_undeleted(bundle_id)
         .map_err(|e| format!("{err_prefix}: {e}"))?
         .ok_or_else(|| format!("{err_prefix}: no instruction set with id {bundle_id}"))?;
     let agent = mstore

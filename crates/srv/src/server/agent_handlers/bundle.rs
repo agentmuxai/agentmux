@@ -47,7 +47,7 @@ pub(crate) fn list_memories(state: &AppState) -> Result<Vec<Bundle>, String> {
 pub(crate) fn get_memory(state: &AppState, cmd: CommandGetBundleData) -> Result<Bundle, String> {
     match state
         .id_store
-        .bundle_get(&cmd.id)
+        .bundle_get_undeleted(&cmd.id)
         .map_err(|e| format!("getmemory: {e}"))?
     {
         Some(m) => Ok(m),
@@ -1222,6 +1222,11 @@ mod global_memory_ui_tests {
         ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
         let kept = state.id_store.bundle_get(&id).unwrap().unwrap();
         let versions = state.id_store.bundle_version_list(&id).unwrap().len();
+        let by_id = json!({ "id": id });
+        for command in [COMMAND_GET_MEMORY, crate::backend::rpc_types::COMMAND_BUNDLE_GET, crate::backend::rpc_types::COMMAND_BUNDLE_EXPORT] {
+            let gone = call(&engine, &mut rx, command, by_id.clone()).await;
+            assert!(gone.error.contains(&id) && !format!("{gone:?}").contains("the rules"), "{command}: {gone:?}");
+        }
 
         let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
         let mut based = edit.clone();

@@ -427,6 +427,9 @@ fn reconcile_dir(
 /// The folder rule for a deletion (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3) holds for each: the record still
 /// has the version written there, and the agent holds the folder alone. One that is gone, or holds none of its files,
 /// says nothing about deletions. Out of time, the pass writes nothing either, and the next one asks again.
+///
+/// What the agent wrote there comes first: a note renamed, or merged into another file, is one deletion and one write. While
+/// the folder holds something the record can't take, its deletions wait too, so what the note said is never in neither.
 fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
     let heads = record::heads(fs, uid)?;
     for (other_id, projected) in heads.projected.iter().filter(|(id, _)| id.as_str() != dir_id) {
@@ -444,6 +447,11 @@ fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline:
         let deleted: Vec<(&String, &String)> =
             projected.iter().filter(|(name, version)| live_here(name, version) && there(name) == Some(false)).collect();
         if deleted.is_empty() || !claims::held_exclusively(fs, uid, other)? {
+            continue;
+        }
+        report.captured += record_pending(fs, uid, other, other_id, Duration::ZERO, "in the folder used before")?;
+        if !record_has_all_of(fs, uid, other, other_id)? {
+            tracing::info!(uid, dir = %other.display(), "memory reconcile: the folder used before holds files the record could not take; its deletions wait");
             continue;
         }
         for (name, version) in deleted {
@@ -467,6 +475,17 @@ fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline:
         }
     }
     Ok(())
+}
+
+/// Whether the record has every memory file of `dir` as it is there now: its head, or what was last written there.
+fn record_has_all_of(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str) -> Result<bool, StoreError> {
+    let heads = record::heads(fs, uid)?;
+    let disk = read_disk(dir)?.unwrap_or_default();
+    Ok(disk.iter().all(|(name, on_disk)| {
+        let OnDisk::Body(body) = on_disk else { return false };
+        let sha = record::sha256_hex(body);
+        held_here(&heads, dir_id, name) == Some(sha.as_str()) || heads.files.get(name).is_some_and(|h| h.sha256.as_deref() == Some(sha.as_str()))
+    }))
 }
 
 /// The first time the record meets this agent's own exclusive directory:
@@ -911,32 +930,35 @@ pub(crate) fn capture_while_running(fs: &FileStore, uid: &str, dir: &Path, settl
         // A spawn's reconcile is running; it records this itself.
         return Ok(0);
     };
-    let result = (|| {
-        let mut recorded = 0;
-        // Decided again under the lease, against a fresh read.
-        for p in pending_captures(fs, uid, dir, &dir_id, settle)? {
-            let outcome = record::append_version(
-                fs,
-                uid,
-                NewVersion {
-                    file: &p.name,
-                    body: Some(&p.body),
-                    expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
-                    merged_parent: None,
-                    conflicts_with: None,
-                    source: "provider",
-                    source_detail: "while running",
-                    project_to: Some(&dir_id),
-                },
-            )?;
-            if matches!(outcome, AppendOutcome::Appended(_)) {
-                recorded += 1;
-            }
-        }
-        Ok(recorded)
-    })();
+    // Decided again under the lease, against a fresh read.
+    let result = record_pending(fs, uid, dir, &dir_id, settle, "while running");
     release_pass_lease(fs, uid, &lease);
     result
+}
+
+/// Record every [`pending_captures`] of `dir`, under the caller's lease. Returns how many versions were recorded.
+fn record_pending(fs: &FileStore, uid: &str, dir: &Path, dir_id: &str, settle: Duration, detail: &str) -> Result<usize, StoreError> {
+    let mut recorded = 0;
+    for p in pending_captures(fs, uid, dir, dir_id, settle)? {
+        let outcome = record::append_version(
+            fs,
+            uid,
+            NewVersion {
+                file: &p.name,
+                body: Some(&p.body),
+                expected_parent: (!p.head.is_empty()).then_some(p.head.as_str()),
+                merged_parent: None,
+                conflicts_with: None,
+                source: "provider",
+                source_detail: detail,
+                project_to: Some(dir_id),
+            },
+        )?;
+        if matches!(outcome, AppendOutcome::Appended(_)) {
+            recorded += 1;
+        }
+    }
+    Ok(recorded)
 }
 
 /// An AgentMux write to an agent's memory — MemoryWrite, the Memory editor,
