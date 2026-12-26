@@ -80,6 +80,17 @@ pub(super) fn record_missed(source: &Path, db_dir: &Path, failed: Vec<String>) -
     write_missed(data, &missed)
 }
 
+/// [`retry_missed`] for a start that has nothing to prepare, called before anything opens those files. With nothing waited on
+/// it costs one look for the record; a copy that fails stays recorded and stops nothing.
+pub fn retry_at_start(data: &Path) {
+    if !data.join(CARRY_MISSED_FILE).exists() {
+        return;
+    }
+    // What is waited on can be large: this line moves a supervisor's ESTART deadline from 30 s to 30 minutes.
+    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("copying-previous-version", "what the last update left"));
+    crate::boot_timing::time("retry_carry_missed", || retry_missed(data));
+}
+
 /// Tries again what an update did not take into `data`.
 pub(super) fn retry_missed(data: &Path) {
     let Ok(missed) = read_missed(data) else { return };
