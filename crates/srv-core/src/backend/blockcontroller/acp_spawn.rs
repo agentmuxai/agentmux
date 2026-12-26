@@ -980,6 +980,9 @@ impl AcpStdoutReader {
                 if cancelled {
                     self.health_clone.note_cancelled();
                 }
+                if self.answer_failed(json) {
+                    self.health_clone.note_turn_failed();
+                }
                 self.health_clone.set_active_turn(false);
                 // Publish turn_active: false now. Nothing else does for an ACP
                 // controller until kill or exit, so wasTurnActive stays stuck and a

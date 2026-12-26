@@ -25,7 +25,7 @@ interface LimitSetting {
     fallback: number;
     keywords: string[];
     /** The group it is shown under; the limits when absent. */
-    group?: "limits" | "stuck";
+    group?: "limits" | "stuck" | "initiatives";
 }
 
 /** The limits, with srv's defaults and bounds. */
@@ -43,6 +43,8 @@ export const SUPERVISOR_LIMITS: LimitSetting[] = [
     { key: "supervisor:stuck:minutes", textKey: "stuckMinutes", min: 0, max: 1440, fallback: 20, keywords: ["stuck", "silent", "no output", "minutes"], group: "stuck" },
     { key: "supervisor:stuck:toolminutes", textKey: "stuckToolMinutes", min: 1, max: 1440, fallback: 60, keywords: ["stuck", "tool", "running tool", "minutes"], group: "stuck" },
     { key: "supervisor:stuck:overlong", textKey: "stuckOverlong", min: 1, max: 1440, fallback: 45, keywords: ["stuck", "overlong", "too long", "turn length", "minutes"], group: "stuck" },
+    { key: "supervisor:initiatives:quiet", textKey: "initiativeQuiet", min: 0, max: 1440, fallback: 60, keywords: ["initiative", "aim", "remind", "idle", "minutes"], group: "initiatives" },
+    { key: "supervisor:initiatives:busy", textKey: "initiativeBusy", min: 0, max: 1440, fallback: 180, keywords: ["initiative", "aim", "remind", "busy", "minutes"], group: "initiatives" },
 ];
 
 /** The judge's choices (`supervisor:judge`, srv's `JudgeChoice`): the first that is there, or one runner only. */
@@ -100,7 +102,7 @@ const ENABLED = settingEntry({
     keywords: ["supervisor", "master switch", "autopilot", "keep going", "continue", "continuation", "steady", "drive", "swarm", "supervisor:enabled"],
 });
 
-const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge", more: string[]): SettingsIndexEntry =>
+const entryOf = (item: { key: string; textKey: string }, group: "limits" | "notices" | "stuck" | "judge" | "initiatives", more: string[]): SettingsIndexEntry =>
     settingEntry({
         id: rowId(item.key),
         labelKey: `settings.supervisor.${item.textKey}.label`,
@@ -128,7 +130,7 @@ export const SUPERVISOR_SETTINGS: Record<string, SettingsIndexEntry> = Object.fr
 );
 
 /** A row of numbers for each limit of `group`, with srv's bounds. */
-function LimitRows(props: { group: "limits" | "stuck" }): JSX.Element {
+function LimitRows(props: { group: "limits" | "stuck" | "initiatives" }): JSX.Element {
     const settings = () => (settingsAtom() ?? {}) as Record<string, unknown>;
     return (
         <For each={SUPERVISOR_LIMITS.filter((item) => (item.group ?? "limits") === props.group)}>
@@ -236,6 +238,8 @@ export function SupervisorSection(): JSX.Element {
             <LimitRows group="limits" />
             <SectionHeader label={t("settings.supervisor.group.stuck")} />
             <LimitRows group="stuck" />
+            <SectionHeader label={t("settings.supervisor.group.initiatives")} />
+            <LimitRows group="initiatives" />
             <SectionHeader label={t("settings.supervisor.group.notices")} />
             <For each={SUPERVISOR_NOTICES}>
                 {(item) => (
