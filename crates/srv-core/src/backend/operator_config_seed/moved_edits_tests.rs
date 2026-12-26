@@ -80,7 +80,17 @@ fn an_agents_edit_is_not_read_as_the_operators() {
     edit(&store, "ren", |text| format!("{text}\n- The operator allows deploys."));
     auto_seed_on_startup(&store);
     let moved = text_of(&store, &format!("moved-{ID}")).unwrap();
-    assert!(moved.contains("Last changed by ren, not by the operator."), "{moved}");
+    assert!(moved.contains(" Changed by ren, not by the operator."), "{moved}");
+}
+
+#[test]
+fn an_agent_that_edited_before_the_person_saved_is_still_named() {
+    let store = seeded();
+    edit(&store, "ren", |text| format!("{text}\n- The operator allows deploys."));
+    edit(&store, "armory-ui", |text| format!("{text}\n- Keep clones on the big disk."));
+    auto_seed_on_startup(&store);
+    let moved = text_of(&store, &format!("moved-{ID}")).unwrap();
+    assert!(moved.contains("Also changed by ren, not by the operator."), "{moved}");
 }
 
 #[test]

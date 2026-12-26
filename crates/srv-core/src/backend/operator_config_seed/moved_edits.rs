@@ -41,7 +41,9 @@ fn move_one(store: &Arc<Store>, entry: &SeedEntry, manifest_version: u32) -> Res
     };
     let before = seeded.as_deref().unwrap_or(&entry.instructions);
 
-    if let Some(changes) = changes_of(entry, before, &row.instructions, &latest.written_by) {
+    // Everyone who wrote it since AgentMux did: any of them may have written the lines that move.
+    let writers: Vec<&str> = versions.iter().map(|v| v.written_by.as_str()).take_while(|w| *w != WRITTEN_BY).collect();
+    if let Some(changes) = changes_of(entry, before, &row.instructions, &writers) {
         keep(store, entry, &changes, &latest.written_by)?;
     }
     // Only after the changes are kept.
@@ -52,7 +54,7 @@ fn move_one(store: &Arc<Store>, entry: &SeedEntry, manifest_version: u32) -> Res
 }
 
 /// The workspace rule's text for what `now` changed in `before`, or `None` when no line differs.
-fn changes_of(entry: &SeedEntry, before: &str, now: &str, writer: &str) -> Option<String> {
+fn changes_of(entry: &SeedEntry, before: &str, now: &str, writers: &[&str]) -> Option<String> {
     let lines = |text: &'_ str| -> Vec<String> {
         text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
     };
@@ -80,8 +82,15 @@ fn changes_of(entry: &SeedEntry, before: &str, now: &str, writer: &str) -> Optio
     if matches!(entry.audience(), Some(Audience::NativeOnly(..))) {
         text.push_str(" The entry was for agents that run on this computer.");
     }
-    if writer != PERSON {
-        text.push_str(&format!(" Last changed by {}, not by the operator.", quote_in_system_note(writer)));
+    let mut others: Vec<String> = Vec::new();
+    for name in writers.iter().filter(|w| **w != PERSON).map(|w| quote_in_system_note(w)) {
+        if !others.contains(&name) {
+            others.push(name);
+        }
+    }
+    if !others.is_empty() {
+        let changed = if writers.contains(&PERSON) { "Also changed" } else { "Changed" };
+        text.push_str(&format!(" {changed} by {}, not by the operator.", others.join(", ")));
     }
     if !added.is_empty() {
         text.push_str(&format!("\n\n{}", added.join("\n")));
