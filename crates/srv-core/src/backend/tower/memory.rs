@@ -295,7 +295,7 @@ mod tests {
     fn snapshot(tasks: Vec<TowerTask>) -> TowerSnapshot {
         TowerSnapshot {
             ts_ms: 1,
-            hostname: "narko".to_string(),
+            hostname: "niche".to_string(),
             os: "windows".to_string(),
             cpu_count: 8,
             memory_metric: "private working set".to_string(),

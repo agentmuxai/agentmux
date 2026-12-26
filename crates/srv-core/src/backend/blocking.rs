@@ -12,7 +12,7 @@
 //! already-queued tasks keep running, so the server looks alive in its logs
 //! and answers nothing. That is what the launcher's liveness probe saw before
 //! it recycled srv. See
-//! `docs/analysis/ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26.md`.
+//! `ANALYSIS_SRV_HTTP_STALL_IO_DRIVER_STARVATION_2026_09_26`.
 
 /// Run `f`, handing this worker's other tasks (and the I/O driver, if it holds
 /// it) to another thread first when called on a multi-thread runtime worker.

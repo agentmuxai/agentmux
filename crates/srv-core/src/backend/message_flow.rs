@@ -157,7 +157,7 @@ mod tests {
     use super::*;
 
     fn seen<'a>(msg_id: &'a str, from: &'a str, to: &'a str) -> Seen<'a> {
-        Seen { msg_id, from, from_host: Some("charlie"), to, to_host: None, via: MessageFlowVia::Lan, outcome: MessageFlowOutcome::Delivered }
+        Seen { msg_id, from, from_host: Some("chamber"), to, to_host: None, via: MessageFlowVia::Lan, outcome: MessageFlowOutcome::Delivered }
     }
 
     #[test]
@@ -167,7 +167,7 @@ mod tests {
             serde_json::to_value(&e).unwrap(),
             serde_json::json!({
                 "msg_id": "m-1", "at_ms": 7,
-                "from": { "agent": "maricon-2", "host": "charlie" },
+                "from": { "agent": "maricon-2", "host": "chamber" },
                 "to": { "agent": "lazo" },
                 "via": "lan", "outcome": "delivered",
             })

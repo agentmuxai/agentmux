@@ -3,7 +3,7 @@
 
 //! Where the ambient calls find a provider's CLI. The lookup behind `install.check` and the launch lives in the
 //! server layer (`server::cli_handlers::locate_provider_cli`), which registers it here once at startup
-//! ([`set_locator`]), so `ambient` does not name `server` (Area54 #1350). Before that registration nothing is found,
+//! ([`set_locator`]), so `ambient` does not name `server` (Atrium #1350). Before that registration nothing is found,
 //! which the callers treat as any other CLI that is not there.
 
 use std::future::Future;

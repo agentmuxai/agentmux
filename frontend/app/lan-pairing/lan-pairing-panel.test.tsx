@@ -12,7 +12,7 @@ import { createPairingState, type LegacyPeer, type Pairing, type PairingAction, 
 afterEach(cleanup);
 
 const ME = { install_id: "amx-me", person_id: "loc:1", name: "Sam" };
-const SEND_ERROR = "error sending request for url (http://10.0.0.5:29700/agentmux/lan/pairing/accept)";
+const SEND_ERROR = "error sending request for url (http://192.0.2.5:29700/agentmux/lan/pairing/accept)";
 
 function session(over: Partial<PairSession> = {}): PairSession {
     return {
@@ -53,7 +53,7 @@ function pairing(over: Partial<Pairing> = {}): Pairing {
 }
 
 function legacy(over: Partial<LegacyPeer> = {}): LegacyPeer {
-    return { install_id: "amx-old", host: "starpower", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
+    return { install_id: "amx-old", host: "stockroom", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
 }
 
 function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] = [], agents: string[] = ["Clare", "Masty"]) {
@@ -182,7 +182,7 @@ describe("the pairing section", () => {
     });
 
     it("counts who tried to reach this machine, naming the host where the network shows it", async () => {
-        machine({ refusals: [{ install_id: "amx-pat", count: 3, last_at: Math.floor(Date.now() / 1000), reason: "not paired" }] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" }]);
+        machine({ refusals: [{ install_id: "amx-pat", count: 3, last_at: Math.floor(Date.now() / 1000), reason: "not paired" }] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }]);
         expect((await screen.findByTestId("lan-pair-refused")).textContent).toContain("pats-laptop tried to reach you (3 times)");
     });
 
@@ -195,7 +195,7 @@ describe("the pairing section", () => {
     });
 
     it("names the machine a waiting pairing is with, from the network, until the session says its own name", async () => {
-        machine({ sessions: [session({ role: "asking", phase: "hello", name: "", host: "" })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "10.0.0.5" }]);
+        machine({ sessions: [session({ role: "asking", phase: "hello", name: "", host: "" })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }]);
         const panel = await screen.findByTestId("lan-pair-session");
         expect(panel.textContent).toContain("pats-laptop");
         expect(panel.textContent).not.toContain("amx-pat");
@@ -348,7 +348,7 @@ describe("the first-start panel", () => {
         const { calls } = machine({ legacy: [legacy()] });
         const panel = await screen.findByTestId("lan-pair-legacy");
         expect(panel.textContent).toContain("1 computer was trusted before pairing existed");
-        expect(panel.textContent).toContain("starpower");
+        expect(panel.textContent).toContain("stockroom");
         expect(panel.textContent).toContain("agents: clare");
         expect(panel.textContent).toContain("keeps working as before until");
         fireEvent.click(screen.getByRole("button", { name: "Mine" }));
@@ -360,7 +360,7 @@ describe("the first-start panel", () => {
     });
 
     it("offers Pair or Forget, not Mine, for a machine the account says is not its own", async () => {
-        const { calls } = machine({ legacy: [legacy({ state: "unpaired", why: "not on this account" })] }, [{ install_id: "amx-old", hostname: "starpower", address: "10.0.0.2" }]);
+        const { calls } = machine({ legacy: [legacy({ state: "unpaired", why: "not on this account" })] }, [{ install_id: "amx-old", hostname: "stockroom", address: "192.0.2.2" }]);
         const panel = await screen.findByTestId("lan-pair-legacy");
         expect(panel.textContent).toContain("is not on your account");
         expect(screen.queryByRole("button", { name: "Mine" })).toBeNull();

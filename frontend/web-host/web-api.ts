@@ -425,6 +425,8 @@ function logAndDialogApi() {
             console.debug(`[agentmux] ${level} ${module}: ${message}`, data ?? ""),
         onQuicklook: noop,
         revealInFileExplorer: notInBrowser("Showing a file in its folder"),
+        // A browser tab has no window of another program to let forward.
+        allowForeground: resolved(undefined),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
         showOpenFolderDialog: resolved(null),

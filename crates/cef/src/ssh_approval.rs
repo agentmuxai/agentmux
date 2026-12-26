@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn the_panel_learns_when_an_answer_destroys_something() {
         let req: AskRequest = serde_json::from_value(serde_json::json!({
-            "block_id": "b1", "kind": "consent", "title": "End a session on area54", "message": "",
+            "block_id": "b1", "kind": "consent", "title": "End a session on atrium", "message": "",
             "ok_label": "End Session", "cancel_label": "Keep It", "destructive": true,
         }))
         .unwrap();
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn a_question_is_listed_until_it_is_answered() {
         let req: AskRequest = serde_json::from_value(serde_json::json!({
-            "block_id": "b7", "kind": "secret", "title": "SSH: area54", "message": "Password:",
+            "block_id": "b7", "kind": "secret", "title": "SSH: atrium", "message": "Password:",
         }))
         .unwrap();
         let panel = panel_of("ssh-p1", &req, Duration::from_secs(120));

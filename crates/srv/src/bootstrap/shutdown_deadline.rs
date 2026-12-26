@@ -90,7 +90,10 @@ fn arm_when_cancelled(token: tokio_util::sync::CancellationToken, arm: impl FnOn
 
 /// Start the deadline at the instant the server's token is cancelled, which is the instant a shutdown is requested.
 pub fn watch_for_shutdown(token: tokio_util::sync::CancellationToken) {
-    arm_when_cancelled(token, arm_shutdown_deadline);
+    arm_when_cancelled(token, || {
+        crate::backend::stall_watch::shutting_down();
+        arm_shutdown_deadline();
+    });
 }
 
 #[cfg(test)]

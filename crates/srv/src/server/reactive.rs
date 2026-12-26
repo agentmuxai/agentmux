@@ -708,7 +708,7 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
 }
 
 /// Where a jekt goes when no tier found its target live
-/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md` §5-§6).
+/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02` §5-§6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AbsentRoute {
     /// Hold it on this instance (24 h) and deliver when the agent opens here.
@@ -1379,7 +1379,7 @@ mod lan_direct_tests;
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
 mod deliver_tiers_tests;
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5-§6: the relay's lease
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5-§6: the relay's lease
 /// answer as a route. Holding here is the default; only "another install
 /// runs it" or an answer the relay cannot give plainly sends it to the relay.
 #[cfg(test)]

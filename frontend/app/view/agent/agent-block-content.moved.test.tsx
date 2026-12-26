@@ -41,9 +41,9 @@ describe("the agent pane of a moved agent", () => {
     });
 
     it("shows where it went and the way back instead of the conversation, and the conversation again once the mark is cleared", () => {
-        setRow(row({ handover: { state: "moved", to: "charlie", at_ms: 1_700_000_000_000 } }));
+        setRow(row({ handover: { state: "moved", to: "chamber", at_ms: 1_700_000_000_000 } }));
         render(() => <AgentBlockContent model={model("uid-a")} />);
-        expect(screen.getByTestId("agent-moved-pane").textContent).toContain("Moved to charlie");
+        expect(screen.getByTestId("agent-moved-pane").textContent).toContain("Moved to chamber");
         expect(screen.getByTestId("move-panel").textContent).toBe("Alpha:uid-a");
         expect(screen.queryByTestId("presentation")).toBeNull();
         expect(settled).toHaveBeenCalledWith("blk");

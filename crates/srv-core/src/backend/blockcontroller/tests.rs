@@ -5,6 +5,25 @@
 
 use super::*;
 
+/// After a backend restart there is no controller. A command made to run only when asked (`cmd:runonstart` false: the
+/// vendor installer pane, which the click starts once) must come back without running.
+#[test]
+fn a_resync_with_no_controller_leaves_a_run_when_asked_command_unstarted() {
+    let block_id = "block-resync-run-when-asked";
+    let mut meta = MetaMapType::new();
+    meta.insert(META_KEY_CONTROLLER.to_string(), serde_json::json!(BLOCK_CONTROLLER_CMD));
+    meta.insert("cmd".to_string(), serde_json::json!("echo ran"));
+    meta.insert(META_KEY_CMD_RUN_ON_START.to_string(), serde_json::json!(false));
+    let block = Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() };
+
+    let result = resync_controller(&block, "tab-1", None, false, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None);
+
+    let status = get_controller(block_id).map(|c| c.get_runtime_status().shellprocstatus);
+    delete_controller(block_id);
+    assert!(result.is_ok(), "resync_controller failed: {result:?}");
+    assert_eq!(status.as_deref(), Some(STATUS_INIT));
+}
+
 // ── Deferred-restart guard (reagent P2 on PR #2858) ─────────────────
 
 /// The case the deferral exists for: /model, /effort, /permission on a
@@ -236,6 +255,95 @@ fn resync_controller_replace_path_calls_stop_for_replace_not_stop() {
     assert_eq!(replaced.unwrap().controller_type(), "shell");
 
     // Cleanup — real teardown, not a replace, so the ordinary path is fine.
+    delete_controller(block_id);
+}
+
+/// A controller whose process can start again while a resync waits for its turn.
+struct EndedController {
+    ended: std::sync::atomic::AtomicBool,
+    counts: CountingController,
+}
+
+impl EndedController {
+    /// Registered for `block_id`, its process ended.
+    fn there(block_id: &str) -> Arc<Self> {
+        let counts = CountingController::new(block_id, BLOCK_CONTROLLER_SUBPROCESS);
+        let ctrl = Arc::new(Self { ended: true.into(), counts });
+        register_controller(block_id, ctrl.clone());
+        ctrl
+    }
+
+    fn stopped(&self) -> u32 {
+        self.counts.stop_calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Controller for EndedController {
+    fn start(&self, m: MetaMapType, o: Option<serde_json::Value>, f: bool) -> Result<(), String> {
+        self.counts.start(m, o, f)
+    }
+    fn stop(&self, g: bool, s: &str) -> Result<(), String> {
+        self.counts.stop(g, s)
+    }
+    fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
+        let ended = self.ended.load(std::sync::atomic::Ordering::SeqCst);
+        BlockControllerRuntimeStatus {
+            blockid: self.counts.block_id.clone(),
+            shellprocstatus: if ended { STATUS_DONE } else { STATUS_RUNNING }.to_string(),
+            shellprocconnname: "local".to_string(),
+            ..Default::default()
+        }
+    }
+    fn send_input(&self, i: BlockInputUnion, s: Option<u64>) -> Result<(), String> {
+        self.counts.send_input(i, s)
+    }
+    fn controller_type(&self) -> &str {
+        self.counts.controller_type()
+    }
+    fn block_id(&self) -> &str {
+        self.counts.block_id()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A resync that replaces only an ended process, as an agent's start does.
+fn resync_if_ended(block_id: &str) -> Result<(), String> {
+    let mut meta = MetaMapType::new();
+    meta.insert(META_KEY_CONTROLLER.to_string(), serde_json::Value::String(BLOCK_CONTROLLER_SUBPROCESS.to_string()));
+    let block = crate::backend::obj::Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() };
+    resync_controller(&block, "tab-1", None, resync_steps::Force::IfEnded, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None)
+}
+
+/// Another resync had the block's turn and started its process again: the one that waited keeps that process.
+#[test]
+fn a_process_started_again_while_a_resync_waited_is_kept() {
+    let block_id = "block-ended-then-running";
+    let ctrl = EndedController::there(block_id);
+
+    let turn = resync_lock::ResyncGuard::acquire(block_id);
+    let waiting = std::thread::spawn(move || resync_if_ended(block_id));
+    // Long enough for the other thread to be at the lock. Were it slower, it would find the process running all the same.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    ctrl.ended.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(turn);
+
+    waiting.join().unwrap().unwrap();
+    assert_eq!(ctrl.stopped(), 0, "the process that runs again is not killed");
+    assert!(get_controller(block_id).is_some_and(|c| c.as_any().is::<EndedController>()));
+    delete_controller(block_id);
+}
+
+#[test]
+fn a_process_that_is_still_ended_when_its_resync_gets_its_turn_is_replaced() {
+    let block_id = "block-still-ended";
+    let ctrl = EndedController::there(block_id);
+
+    resync_if_ended(block_id).unwrap();
+
+    assert_eq!(ctrl.stopped(), 1);
+    assert!(get_controller(block_id).is_some_and(|c| !c.as_any().is::<EndedController>()), "a new controller has the block");
     delete_controller(block_id);
 }
 
@@ -578,7 +686,7 @@ fn agent_block(block_id: &str, controller: &str, more: &[(&str, &str)]) -> Block
     Block { oid: block_id.to_string(), version: 1, meta, ..Default::default() }
 }
 
-fn show(block: &Block, force: bool) -> Result<(), String> {
+fn show(block: &Block, force: impl Into<resync_steps::Force>) -> Result<(), String> {
     resync_controller(block, "tab-1", None, force, true, None, None, None, None, None, None, None, Arc::from("test-boot"), "test-key", None)
 }
 
@@ -603,11 +711,14 @@ async fn a_shown_pane_of_a_stopped_agent_gets_its_controller_and_no_process_what
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_nobody_stopped_is_started_by_its_pane_and_a_forced_start_runs_a_stopped_one() {
     let stopped = (core::META_DESIRED, core::DESIRED_STOPPED);
-    let starts: [(&str, bool, &[(&str, &str)]); 4] = [
-        ("unset", false, &[]),
-        ("running", false, &[(core::META_DESIRED, "running")]),
-        ("by-agentmux", false, &[stopped, (core::META_STOPPED_BY_AGENTMUX, "idle with no view")]),
-        ("forced", true, &[stopped]),
+    use resync_steps::Force;
+    let starts: [(&str, Force, &[(&str, &str)]); 5] = [
+        ("unset", Force::Never, &[]),
+        ("running", Force::Never, &[(core::META_DESIRED, "running")]),
+        ("by-agentmux", Force::Never, &[stopped, (core::META_STOPPED_BY_AGENTMUX, "idle with no view")]),
+        ("forced", Force::Always, &[stopped]),
+        // What an agent's start asks for. There is no controller yet, as after a restart, so nothing has ended either.
+        ("started", Force::IfEnded, &[stopped]),
     ];
     for (name, force, meta) in starts {
         for controller in [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_MSP] {

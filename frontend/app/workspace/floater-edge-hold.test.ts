@@ -168,7 +168,7 @@ describe("floater page wiring", () => {
         const page = src("floating-pane-workspace.tsx");
         expect(page).toMatch(/hold\.begin\(dir\);/);
         expect(page).toMatch(/clearEdgeCursor\(\);\s*hold\.end\(\);/);
-        expect(page).toMatch(/createRectSender\(label, hold\.rectSent\)/);
+        expect(page).toMatch(/createRectSender\(label, hold\.rectSent[,)]/);
     });
     it("pins a held page by its sides in the stylesheet", () => {
         const css = src("floating-pane-workspace.scss");

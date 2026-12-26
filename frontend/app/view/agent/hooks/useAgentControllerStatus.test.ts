@@ -11,7 +11,7 @@
  * `useGlobalLogin()`, never set `loginWaiting` while its async credential-seed
  * work was in flight, leaving that guard no signal to check. That function was
  * removed outright 2026-08-31 (per-channel auth enforcement — see
- * docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md), so the
+ * ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31), so the
  * remaining flows here are `relogin()` and `loginViaTerminal()`.
  */
 
@@ -80,6 +80,13 @@ afterEach(() => {
     hub.agentMode = undefined;
     hub.cliPath = "claude-cli";
 });
+
+/** The pane as "Log in" finds it: its launch found nobody signed in. */
+async function launchSignedOut(status: ReturnType<typeof useAgentControllerStatus>) {
+    const { runLaunchFlow } = await import("../flows/launch-flow");
+    vi.mocked(runLaunchFlow).mockResolvedValueOnce("auth_failed");
+    await status.startLaunchFlow();
+}
 
 describe("useAgentControllerStatus — binding an account answers the transcript's sign-in line", () => {
     const account = { id: "acct-1", name: "work", display_name: "Work (me@example.com)" } as any;
@@ -193,7 +200,7 @@ describe("useAgentControllerStatus — binding an account answers the transcript
 //
 // `useGlobalLogin()` itself is gone: it seeded this agent from the operator's
 // personal ~/.claude, defeating per-channel isolation (see
-// docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3). These
+// ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3). These
 // tests could not be retargeted verbatim — the third one's whole premise was
 // TWO independent in-flight guards (seedInFlight vs. reloginInFlight), and only
 // reloginInFlight now remains.
@@ -537,6 +544,7 @@ describe("useAgentControllerStatus — loginViaTerminal clears canRetry on succe
             // (:894) — a succeeding one would leave it false and make this
             // test vacuous, which an earlier version of it was.
             hub.runProviderLogin.mockResolvedValue("terminal-unavailable");
+            await launchSignedOut(status);
             await status.relogin({ retryAfterLogin: false });
             expect(status.canRetry()).toBe(true); // precondition, not the assertion
 
@@ -1058,6 +1066,7 @@ describe("useAgentControllerStatus — launch-phase reducer wiring", () => {
         });
         await createRoot(async (dispose) => {
             const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
+            await launchSignedOut(status);
             const live = status.relogin({ retryAfterLogin: false });
             for (let i = 0; i < 10; i++) await Promise.resolve();
             expect(status.launchPhase()?.kind).toBe("waiting-for-login-link");
@@ -1165,7 +1174,7 @@ describe("useAgentControllerStatus — recheckAuthAfterBind for a container agen
 
 describe("useAgentControllerStatus — a sign-in that is still starting when it stops being wanted", () => {
     /** A "Log in" held while the pane looks for (or installs) the CLI it signs in with. */
-    function startingSignIn() {
+    async function startingSignIn() {
         hub.cliPath = "";
         let found: () => void = () => {};
         vi.mocked(RpcApi.ResolveCliCommand).mockReturnValue(
@@ -1173,13 +1182,14 @@ describe("useAgentControllerStatus — a sign-in that is still starting when it 
         );
         hub.runProviderLogin.mockResolvedValue("terminal-unavailable");
         const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
+        await launchSignedOut(status);
         const flow = status.relogin({ retryAfterLogin: false });
         return { status, flow, found: () => found() };
     }
 
     it("opens no browser sign-in once the agent was signed in elsewhere, and leaves the pane signed in", async () => {
         await createRoot(async (dispose) => {
-            const { status, flow, found } = startingSignIn();
+            const { status, flow, found } = await startingSignIn();
             await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
             expect(status.signInPending()).toBe(true);
             status.endSignInDoneElsewhere();
@@ -1196,7 +1206,7 @@ describe("useAgentControllerStatus — a sign-in that is still starting when it 
 
     it("opens no browser sign-in after Cancel either, and offers Log in again", async () => {
         await createRoot(async (dispose) => {
-            const { status, flow, found } = startingSignIn();
+            const { status, flow, found } = await startingSignIn();
             await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
             status.cancelLogin();
             found();

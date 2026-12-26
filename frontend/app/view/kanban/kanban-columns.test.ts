@@ -128,6 +128,17 @@ describe("which column a task is in", () => {
         expect(stageWord(task(6, "review"))).toBe("build");
     });
 
+    it("does not take a merged pull request of another repository for the task's merge", () => {
+        const working = { holder: agent("Naki-2", "working") };
+        const linked = (pr_url: string, merged_at?: number) =>
+            task(1, "claimed", { ...working, card: { repo: "Acme/App", pr_url, pr: merged_at ? { merged_at } : undefined } as KanbanTask["card"] });
+        expect(columnOf(linked("https://github.com/acme/engine/pull/7"))).toBe("review");
+        expect(columnOf(linked("https://github.com/acme/engine/pull/7", 5))).toBe("progress");
+        expect(columnOf(linked("acme/engine#7", 5))).toBe("progress");
+        expect(columnOf(linked("https://github.com/acme/app/pull/8", 5))).toBe("merged");
+        expect(columnOf(linked("8", 5))).toBe("merged");
+    });
+
     it("keeps a claimed task In progress while its holder works or idles", () => {
         expect(columnOf(task(1, "claimed", { holder: agent("Loap-3", "working") }))).toBe("progress");
         expect(columnOf(task(2, "claimed", { holder: agent("Loap-3", "idle") }))).toBe("progress");

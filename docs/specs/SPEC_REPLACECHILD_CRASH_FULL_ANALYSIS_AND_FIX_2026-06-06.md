@@ -41,7 +41,7 @@ SolidJS prevents this within a `batch()` (both writes share one frame). The race
 
 ### 2.1 Crash 0 — 2026-05-27 (pre-history, documented separately)
 
-[`docs/analysis/AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27.md`](../analysis/AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27.md)
+`AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27.md`
 
 Root cause: no sticky frontier; cross-subtree node migration on every append caused `streamingNodes` to shrink and `<For>` (used before `<Index>`) to unmount/remount the active streaming row, crashing on the next token.
 

@@ -881,7 +881,7 @@ mod tests {
     fn the_handover_read_fails_closed() {
         let (_t, s) = store();
         assert_eq!(s.handover_of("missing").unwrap(), None, "no record: nothing is marked");
-        let newer = r#"{"schema_version":99,"data":{"id":"bbb","name":"B","handover":{"state":"moved","to":"Starpower"}}}"#;
+        let newer = r#"{"schema_version":99,"data":{"id":"bbb","name":"B","handover":{"state":"moved","to":"Stockroom"}}}"#;
         std::fs::write(s.root().join("bbb.json"), newer).unwrap();
         assert_eq!(s.handover_of("bbb").unwrap().map(|h| h.state), Some("moved".to_string()));
         let plain = r#"{"schema_version":99,"data":{"id":"ccc","name":"C"}}"#;
@@ -892,7 +892,7 @@ mod tests {
     }
 
     fn mark(state: &str) -> Handover {
-        Handover { state: state.to_string(), to: "Starpower".into(), at_ms: 5, manifest_hash: "ab".repeat(32) }
+        Handover { state: state.to_string(), to: "Stockroom".into(), at_ms: 5, manifest_hash: "ab".repeat(32) }
     }
 
     /// The hand-over mark is set and cleared by `set_handover` alone: a mirror write that carries none keeps it, and a

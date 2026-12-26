@@ -399,11 +399,11 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
             // Zones that found damage the check can't see (a frame that doesn't decode) are put back like
             // the zones of a rebuild; so is an earlier repair cut off after its swap.
             if !marker.zones.is_empty() {
-                let mut last = read_json::<Last>(&paths.last).unwrap_or_default();
+                // The record of a repair that ended is not this start's.
+                let mut last = read_json::<Last>(&paths.last).filter(|l| l.restore_pending && l.error.is_none()).unwrap_or_default();
                 last.at_ms = now_ms;
-                last.damaged_zones = marker.zones.clone();
+                last.damaged_zones.extend(marker.zones.iter().filter(|z| !last.damaged_zones.contains(z)).cloned().collect::<Vec<_>>());
                 last.restore_pending = true;
-                last.error = None;
                 write_json(&paths.last, &last).ok();
             }
             if let Some(last) = finish_restore(&paths, &restore) {
