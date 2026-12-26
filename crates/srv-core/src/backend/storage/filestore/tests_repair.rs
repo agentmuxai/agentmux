@@ -149,7 +149,8 @@ fn a_zone_whose_frame_does_not_decode_is_put_back_though_the_store_passes_its_ch
     assert!(!repair::requested(&path) && !repair::needs_start(&path));
 }
 
-/// The record of a start that rebuilt nothing says nothing of an earlier repair, but finishes that of one that was cut off.
+/// The record of a start that rebuilt nothing says nothing of an earlier repair as its own, but finishes that of one that
+/// was cut off, and carries a finished rebuild's record beside it.
 #[test]
 fn a_sound_store_takes_over_only_the_record_of_a_repair_that_was_cut_off() {
     let dir = tempfile::tempdir().unwrap();
@@ -161,7 +162,7 @@ fn a_sound_store_takes_over_only_the_record_of_a_repair_that_was_cut_off() {
         assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
         repair::status(&path).1.unwrap()
     };
-    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], ..Default::default() });
+    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], earlier: vec![earlier.clone()], ..Default::default() });
     let after_bytes = std::fs::metadata(&path).unwrap().len();
     let before_its_restore = repair::Last { restore_pending: true, ..earlier.clone() };
     let both = vec![ZONES[1].to_string(), ZONES[0].to_string()];
@@ -445,4 +446,16 @@ fn a_store_is_unfinished_from_the_damage_to_the_end_of_its_repair() {
     assert!(!repair::unfinished(&path, Some(true)), "given up, and a check that passed since then settles it");
     last(&repair::Last::default());
     assert!(!repair::unfinished(&path, Some(true)), "repaired");
+}
+
+#[test]
+fn a_rebuild_carries_the_record_of_the_one_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let before = repair::Last { at_ms: 1, kept_as: "filestore.db.damaged-1".into(), before_bytes: 9, rows_lost: 5, ..Default::default() };
+    std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(&before).unwrap()).unwrap();
+    damage_the_frame_table(&path);
+    repair::request(&path, "test", None, 2).unwrap();
+    assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
+    assert_eq!(repair::status(&path).1.unwrap().earlier, vec![before]);
 }

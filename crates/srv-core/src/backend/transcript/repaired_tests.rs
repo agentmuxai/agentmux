@@ -114,3 +114,24 @@ fn a_put_back_that_failed_is_said_once_beside_the_damage_and_closed_when_it_is_d
     say_if_owed(dir.path(), &db, true, 9);
     assert_eq!(kinds(), vec![INCIDENT_KIND], "the damage notice is left to the repair's record");
 }
+
+#[test]
+fn a_later_start_that_rebuilds_nothing_still_tells_what_the_rebuild_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    let damaged = write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).unwrap();
+    // A rebuild that lost rows, which this version has not told of yet.
+    let rebuild = Last { rows_lost: 5, kept_as: "filestore.db.damaged-7".into(), ..rebuilt(damaged.at_ms + 1) };
+    std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&rebuild).unwrap()).unwrap();
+    // Later a conversation does not decode: the store passes its check and that one is put back.
+    repair::request(&db, "read", Some(ELM), damaged.at_ms + 2).unwrap();
+    let ran = repair::run_at_start(&db, || None, |_, _| {}, damaged.at_ms + 3);
+    for did in settling(&db, Some(&ran), damaged.at_ms + 3) {
+        settle(dir.path(), &did);
+    }
+    let left = open(dir.path());
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].did.join(" ").contains("filestore.db.damaged-7"), "the kept copy is named: {left:?}");
+    assert_eq!(left[0].lost, vec!["At least 5 pieces of saved data on the damaged pages.".to_string()]);
+}

@@ -150,6 +150,24 @@ pub struct Last {
     /// Set when the request was dropped after failing [`MAX_FAILURES`] times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Records of earlier rebuilds that this one took the place of, oldest first, at most [`EARLIER_KEPT`]. Each version
+    /// keeps its own notices, and one that has not run since a rebuild still has to be told what it lost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Last>,
+}
+
+const EARLIER_KEPT: usize = 4;
+
+/// What the record that takes `previous`'s place keeps of the rebuilds before it. A rebuild's record written at or after
+/// `asked_at`, when the request now running was made, is of a try of it that did not finish, and tells of nothing.
+fn rebuilds_before(previous: Option<Last>, asked_at: u64) -> Vec<Last> {
+    let Some(mut previous) = previous else { return Vec::new() };
+    let mut kept = std::mem::take(&mut previous.earlier);
+    if previous.before_bytes > 0 && previous.error.is_none() && !previous.restore_pending && previous.at_ms < asked_at {
+        kept.push(previous);
+    }
+    kept.drain(..kept.len().saturating_sub(EARLIER_KEPT));
+    kept
 }
 
 /// Ask for a repair at the next start. Asking again keeps the first request and adds the zone.
@@ -367,7 +385,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
     marker.last_try_ms = now_ms;
     write_json(&paths.marker, &marker).ok();
     let started = Instant::now();
-    match rebuild_and_swap(&paths, &others, now_ms) {
+    match rebuild_and_swap(&paths, &others, marker.requested_at_ms, now_ms) {
         Ok(Some(mut last)) => {
             last.took_ms = started.elapsed().as_millis() as u64;
             write_json(&paths.last, &last).ok();
@@ -410,7 +428,8 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
             marker.waiting_for = None;
             tracing::warn!(error = %e, failures = marker.failures, "history repair: failed; the original store is unchanged");
             if marker.failures >= MAX_FAILURES {
-                write_json(&paths.last, &Last { at_ms: now_ms, error: Some(e.clone()), ..Default::default() }).ok();
+                let earlier = rebuilds_before(read_json(&paths.last), marker.requested_at_ms);
+                write_json(&paths.last, &Last { at_ms: now_ms, error: Some(e.clone()), earlier, ..Default::default() }).ok();
                 cancel(db).ok();
             } else {
                 write_json(&paths.marker, &marker).ok();
@@ -425,7 +444,12 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
 /// here. The record of a repair that ended is not this start's.
 fn record_sound(paths: &Paths, zones: &[String], now_ms: u64) {
     let cut_off = |l: &Last| l.error.is_none() && (l.restore_pending || (l.before_bytes > 0 && l.after_bytes == 0));
-    let mut last = read_json::<Last>(&paths.last).filter(cut_off).unwrap_or_default();
+    let mut last = match read_json::<Last>(&paths.last) {
+        Some(l) if cut_off(&l) => l,
+        // A fresh record takes the ended one's place; what its rebuild lost is carried beside it.
+        ended if !zones.is_empty() => Last { earlier: rebuilds_before(ended, u64::MAX), ..Default::default() },
+        _ => return,
+    };
     if last.before_bytes > 0 {
         last.after_bytes = std::fs::metadata(&paths.db).map_or(0, |m| m.len());
     }
@@ -449,7 +473,7 @@ fn fail<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> Step + '_ {
 }
 
 /// `Ok(None)`: the store passes its check. `Ok(Some(last))`: rebuilt, swapped in and opened.
-fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms: u64) -> Result<Option<Last>, Step> {
+fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_at: u64, now_ms: u64) -> Result<Option<Last>, Step> {
     let before_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     {
         let src = open_read_only(&paths.db).map_err(fail("opening the store"))?;
@@ -492,6 +516,7 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         restore_pending: !zones.is_empty(),
         damaged_zones: zones,
         error: None,
+        earlier: rebuilds_before(read_json(&paths.last), asked_at),
     };
     // Before the swap, so that a start after a crash right past it still knows what to put back.
     write_json(&paths.last, &last).map_err(fail("recording what to put back"))?;

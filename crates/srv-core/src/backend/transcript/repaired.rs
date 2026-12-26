@@ -35,8 +35,8 @@ pub fn settle_at_start(db: &Path, ran: Option<&Outcome>, now_ms: u64) {
     }
 }
 
-/// What settles the notices older than it, in order: the last repair, when it worked and is finished, and this start's check
-/// that found the store sound, which leaves no record.
+/// What settles the notices older than it, in order: the rebuilds the record still carries, the last repair, when it worked
+/// and is finished, and this start's check that found the store sound, which leaves no record.
 fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
     let (asked, last) = repair::status(db);
     // The record is written before the rebuilt store is moved in. While the repair is still asked for, that may have failed.
@@ -44,9 +44,10 @@ fn settling(db: &Path, ran: Option<&Outcome>, now_ms: u64) -> Vec<Last> {
     if asked.is_some() || owed(last.as_ref()) {
         return Vec::new();
     }
+    let earlier = last.as_ref().map(|l| l.earlier.clone()).unwrap_or_default();
     let repaired = last.filter(|l| l.error.is_none());
     let sound = matches!(ran, Some(Outcome::NotNeeded)).then(|| Last { at_ms: now_ms, ..Default::default() });
-    repaired.into_iter().chain(sound).collect()
+    earlier.into_iter().chain(repaired).chain(sound).collect()
 }
 
 /// Whether conversations of the last repair are still to be put back.
