@@ -261,6 +261,8 @@ pub enum RelayOutcome {
     /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too many starts): the plain-words answer for
     /// the sender (`cloud_limits`). Nothing was sent; trying again before the time it names does not help.
     Limited(String),
+    /// `Limited` for the month's messages: the sender is told the same words, and the person is told once.
+    MessagesSpent { plain: String, spent: super::cloud_limits::MessagesSpent },
     /// The cloud was reachable and said no, or the request never landed.
     Failed(String),
 }
@@ -452,7 +454,10 @@ pub async fn relay_inject_keyed(
         return RelayOutcome::KeyUsed;
     }
     if let Some(plain) = super::cloud_limits::plain_refusal(status.as_u16(), &detail) {
-        return RelayOutcome::Limited(plain);
+        return match super::cloud_limits::messages_spent(status.as_u16(), &detail) {
+            Some(spent) => RelayOutcome::MessagesSpent { plain, spent },
+            None => RelayOutcome::Limited(plain),
+        };
     }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
 }
@@ -819,16 +824,17 @@ mod tests {
     async fn a_spent_allowance_reaches_the_sender_in_plain_words() {
         let out = refused_with(
             axum::http::StatusCode::PAYMENT_REQUIRED,
-            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
+            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"period":"2026-12","next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
         )
         .await;
         match out {
-            RelayOutcome::Limited(t) => {
+            RelayOutcome::MessagesSpent { plain: t, spent } => {
+                assert_eq!((spent.period.as_str(), spent.back_on.as_deref()), ("2026-12", Some("2027-01-01")));
                 assert!(t.starts_with("You have used your 2,000 free messages for December."), "{t}");
                 assert!(t.contains("do not retry until then"), "{t}");
                 assert!(!t.contains("upgrade_url") && !t.contains('{'), "the raw body must not pass through: {t}");
             }
-            other => panic!("expected Limited, got {other:?}"),
+            other => panic!("expected MessagesSpent, got {other:?}"),
         }
     }
 

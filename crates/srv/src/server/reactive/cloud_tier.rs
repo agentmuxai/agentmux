@@ -150,17 +150,26 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
 
     match outcome {
         crate::muxbus::relay::RelayOutcome::Queued { injection_id, target_in_account, delivery_ttl_seconds } => {
+            // A receipt is not an agent's send, and the cloud charges nothing for it.
+            if receipt_for(&req.message).is_none() {
+                super::cloud_month::relayed(source);
+            }
             let signing = (carried.is_some(), unsigned_reason);
             CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing, &msg_id, delivery_ttl_seconds).await)
         }
-        other => not_queued(other, &req.target_agent, carried.is_some(), unsigned_reason),
+        other => {
+            if let crate::muxbus::relay::RelayOutcome::MessagesSpent { spent, .. } = &other {
+                super::cloud_month::tell_person(state, spent);
+            }
+            not_queued(other, &req.target_agent, carried.is_some(), unsigned_reason)
+        }
     }
 }
 
 /// The verdict for a relay answer that queued nothing, logged.
 fn not_queued(outcome: crate::muxbus::relay::RelayOutcome, target: &str, signed: bool, unsigned_reason: &str) -> CloudVerdict {
     match outcome {
-        crate::muxbus::relay::RelayOutcome::Limited(plain) => {
+        crate::muxbus::relay::RelayOutcome::Limited(plain) | crate::muxbus::relay::RelayOutcome::MessagesSpent { plain, .. } => {
             tracing::warn!(target = %target, "cloud relay refused for a limit");
             CloudVerdict::Limited(plain)
         }
