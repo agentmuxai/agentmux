@@ -624,8 +624,8 @@ function pushLayoutInputs(
 }
 
 /** The topmost row as drawn now, for a reader who has left the bottom. */
-const drawnRow = (props: AgentDocumentVirtualListProps, s: ListState): DomAnchor | null =>
-    untrack(props.viewState.stickToBottom) ? null : captureDomAnchor(s.scrollRef, untrack(() => props.zoomFactor?.()) ?? 1);
+const drawnRow = (props: AgentDocumentVirtualListProps, s: ListState, steady?: (id: string) => boolean): DomAnchor | null =>
+    untrack(props.viewState.stickToBottom) ? null : captureDomAnchor(s.scrollRef, untrack(() => props.zoomFactor?.()) ?? 1, steady);
 
 // Feed the layout slice from the VIRTUALIZED partition only (the streaming buffer is normal flow,
 // out of scope): NodesChanged, per-node EstimateSet (both states, INV-3) and ExpansionResolved, so
@@ -700,15 +700,17 @@ function useLayoutSliceFeed(props: AgentDocumentVirtualListProps, s: ListState):
  * A page of older rows comes in above the reader: the row they are at now stays where it is. Now, not when the page was
  * asked for: they can have jumped since. It is read from the page before the rows change, as the row can be in the
  * turn's tail, which the layout slice does not hold. Set up after the slice's feed, so the slice has the new rows.
+ * The row is one of the transcript's own: a day's divider moves up to the first row the page has of that day.
  */
 function useOlderPageHold(props: AgentDocumentVirtualListProps, s: ListState): void {
     if (!props.blockId) return;
     const blockId = props.blockId;
-    const oldestLine = createMemo(() => props.viewState.nodes().find((n) => transcriptLineOf(n.id) !== null)?.id ?? null);
+    const isOfTranscript = (id: string): boolean => transcriptLineOf(id) !== null;
+    const oldestLine = createMemo(() => props.viewState.nodes().find((n) => isOfTranscript(n.id))?.id ?? null);
     const [hold, setHold] = createSignal<DomAnchor | null>(null);
     createComputed<string | null>((before) => {
         const now = oldestLine();
-        if (before && now !== before && untrack(() => props.viewState.indexOf(before)) > 0) setHold(drawnRow(props, s));
+        if (before && now !== before && untrack(() => props.viewState.indexOf(before)) > 0) setHold(drawnRow(props, s, isOfTranscript));
         return now;
     }, null);
     createEffect(() => {

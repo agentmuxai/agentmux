@@ -130,15 +130,22 @@ export interface DomAnchor {
     offsetPx: number;
 }
 
-/** Before a change to the rows: the topmost row on screen. One layout read, so only for a view change. */
-export function captureDomAnchor(scroller: HTMLElement | undefined, zoom: number): DomAnchor | null {
+/**
+ * Before a change to the rows: the topmost row on screen, or the topmost that is `steady` when there is one. One layout
+ * read, so only for a view change or an older page.
+ */
+export function captureDomAnchor(scroller: HTMLElement | undefined, zoom: number, steady: (id: string) => boolean = () => true): DomAnchor | null {
     if (!scroller) return null;
     const top = scroller.getBoundingClientRect().top; // perf:allow-layout-read — once per view change, before the rows change
+    let first: DomAnchor | null = null;
     for (const el of scroller.querySelectorAll<HTMLElement>("[data-node-id]")) {
         const box = el.getBoundingClientRect(); // perf:allow-layout-read — once per view change, before the rows change
-        if (box.bottom > top + 1 && el.dataset.nodeId) return { nodeId: el.dataset.nodeId, offsetPx: (top - box.top) / (zoom || 1) };
+        if (box.bottom <= top + 1 || !el.dataset.nodeId) continue;
+        const row = { nodeId: el.dataset.nodeId, offsetPx: (top - box.top) / (zoom || 1) };
+        if (steady(row.nodeId)) return row;
+        first ??= row;
     }
-    return null;
+    return first;
 }
 
 /** How far to scroll to put the anchor's row (or its successor) back, or null when none of them is drawn. */
