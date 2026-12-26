@@ -615,7 +615,7 @@ mod tests {
         let r = InstallPresence::sign_version(
             PRESENCE_VERSION_V1,
             &seed(),
-            "narko",
+            "niche",
             "stable",
             "windows",
             "1",
@@ -643,7 +643,7 @@ mod tests {
     fn a_change_to_any_signed_field_fails_verification() {
         let good = vector_record();
         let tampered: Vec<(&str, Box<dyn Fn(&mut InstallPresence)>)> = vec![
-            ("hostname", Box::new(|r| r.hostname = "area54".into())),
+            ("hostname", Box::new(|r| r.hostname = "atrium".into())),
             ("channel", Box::new(|r| r.channel = "dev".into())),
             ("os", Box::new(|r| r.os = "linux".into())),
             ("version", Box::new(|r| r.version = "0.59.12".into())),
@@ -666,14 +666,14 @@ mod tests {
     #[test]
     fn another_key_cannot_claim_the_instance() {
         let mut r = vector_record();
-        let other = InstallPresence::sign(&[9u8; 32], "narko", "stable", "windows", "0.59.11", 3, [], 1).unwrap();
+        let other = InstallPresence::sign(&[9u8; 32], "niche", "stable", "windows", "0.59.11", 3, [], 1).unwrap();
         r.instance_public_key = other.instance_public_key;
         assert!(!r.verify(), "the id no longer names the key");
     }
 
     #[test]
     fn no_agents_signs_an_empty_list_field() {
-        let r = InstallPresence::sign(&seed(), "narko", "stable", "", "0.59.11", 1, [], 5).unwrap();
+        let r = InstallPresence::sign(&seed(), "niche", "stable", "", "0.59.11", 1, [], 5).unwrap();
         assert!(r.agents.is_empty());
         assert!(r.signed_material().contains(&format!("{FIELD_SEP}{FIELD_SEP}5")));
         assert!(r.verify());
@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(agents, vec![agent("ok", "host")], "each name once, the first kept");
 
         let many: Vec<_> = (0..MAX_PRESENCE_AGENTS + 10).map(|i| agent(&format!("a{i:03}"), "host")).collect();
-        let r = InstallPresence::sign(&seed(), "narko", "stable", "windows", "1", 1, many, 1).unwrap();
+        let r = InstallPresence::sign(&seed(), "niche", "stable", "windows", "1", 1, many, 1).unwrap();
         assert_eq!(r.agents.len(), MAX_PRESENCE_AGENTS);
         assert!(r.verify());
     }
@@ -706,16 +706,16 @@ mod tests {
         assert!(sign("", "stable", "windows", "1").is_none());
         assert!(sign("nar\nko", "stable", "windows", "1").is_none());
         assert!(sign(&"h".repeat(MAX_PRESENCE_NAME_CHARS + 1), "stable", "windows", "1").is_none());
-        assert!(sign("narko", "", "windows", "1").is_none());
-        assert!(sign("narko", "stable", "Windows", "1").is_none());
-        assert!(sign("narko", "stable", "windows", "").is_none());
-        assert!(sign("narko", "stable", "windows", &"9".repeat(MAX_PRESENCE_VERSION_CHARS + 1)).is_none());
-        assert!(InstallPresence::sign(&[1u8; 31], "narko", "stable", "windows", "1", 1, [], 1).is_none());
+        assert!(sign("niche", "", "windows", "1").is_none());
+        assert!(sign("niche", "stable", "Windows", "1").is_none());
+        assert!(sign("niche", "stable", "windows", "").is_none());
+        assert!(sign("niche", "stable", "windows", &"9".repeat(MAX_PRESENCE_VERSION_CHARS + 1)).is_none());
+        assert!(InstallPresence::sign(&[1u8; 31], "niche", "stable", "windows", "1", 1, [], 1).is_none());
     }
 
     #[test]
     fn channels_running_is_clamped() {
-        let at = |n| InstallPresence::sign(&seed(), "narko", "stable", "windows", "1", n, [], 1).unwrap().channels_running;
+        let at = |n| InstallPresence::sign(&seed(), "niche", "stable", "windows", "1", n, [], 1).unwrap().channels_running;
         assert_eq!(at(0), 1);
         assert_eq!(at(3), 3);
         assert_eq!(at(500), MAX_CHANNELS_RUNNING);
@@ -873,7 +873,7 @@ mod tests {
             assert!(!r.in_bounds(), "{bad:?}");
         }
         for v in [PRESENCE_VERSION_V1, PRESENCE_VERSION, PRESENCE_VERSION_GOODBYE, PRESENCE_VERSION_LINES] {
-            let r = InstallPresence::sign_version(v, &seed(), "narko", "stable", "", "1", 1, [agent("AgentY", "host")], 1).unwrap();
+            let r = InstallPresence::sign_version(v, &seed(), "niche", "stable", "", "1", 1, [agent("AgentY", "host")], 1).unwrap();
             assert_eq!(r.seal_key, None, "v{v} has no seal key");
             let mut forged = r.clone();
             forged.seal_key = Some(SEAL_KEY_V5.to_string());
@@ -888,7 +888,7 @@ mod tests {
     fn a_line_needs_v4_and_a_live_record() {
         let lined = || with_line(agent("AgentY", "host"), "Building");
         for v in [PRESENCE_VERSION_V1, PRESENCE_VERSION, PRESENCE_VERSION_GOODBYE] {
-            let r = InstallPresence::sign_version(v, &seed(), "narko", "stable", "", "1", 1, [lined()], 1).unwrap();
+            let r = InstallPresence::sign_version(v, &seed(), "niche", "stable", "", "1", 1, [lined()], 1).unwrap();
             assert_eq!(r.agents[0].line, None, "v{v} drops the line");
             let mut forged = r.clone();
             forged.agents[0].line = Some("Building".into());
@@ -915,7 +915,7 @@ lines");
         let line = "x".repeat(MAX_PRESENCE_LINE_CHARS);
         let n = MAX_PRESENCE_LINE_BYTES / line.len() + 3;
         let agents = (0..n).map(|i| with_line(agent(&format!("a{i:03}"), "host"), &line));
-        let r = InstallPresence::sign_version(PRESENCE_VERSION_LINES, &seed(), "narko", "stable", "", "1", 1, agents, 1).unwrap();
+        let r = InstallPresence::sign_version(PRESENCE_VERSION_LINES, &seed(), "niche", "stable", "", "1", 1, agents, 1).unwrap();
         let kept = r.agents.iter().filter(|a| a.line.is_some()).count();
         assert_eq!(kept, MAX_PRESENCE_LINE_BYTES / line.len());
         assert!(r.agents[..kept].iter().all(|a| a.line.is_some()), "the first ones keep theirs");

@@ -432,7 +432,7 @@ mod tests {
         Pairing {
             install_id: id.into(),
             public_key: "k".into(),
-            host_hint: "narko".into(),
+            host_hint: "niche".into(),
             person_id: "loc:aaaa".into(),
             person_name: "Pat".into(),
             nickname: "pat".into(),

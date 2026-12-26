@@ -82,7 +82,7 @@ describe("useAgentWatermark", () => {
     });
 
     it("shows the host-free name, so the same agent on two hosts shares one tile", () => {
-        expect(draw({ name: "Korp@narko" })).toBe(draw({ name: "Korp" }));
+        expect(draw({ name: "Korp@niche" })).toBe(draw({ name: "Korp" }));
     });
 
     it("follows the setting, the theme's kind and the dormancy live, with no new hook call", () => {

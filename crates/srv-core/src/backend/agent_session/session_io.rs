@@ -40,7 +40,7 @@ pub const OWNER_FILE: &str = "output.owner";
 /// transcript store (when installed) so a cross-channel open — and the
 /// migrated-agent backfill — find a coherent zone (overlay + `output`
 /// together). Mirroring is best-effort: a global-store failure is logged, never
-/// propagated. See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+/// propagated. See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
 pub fn write_session_state(
     filestore: &FileStore,
     definition_id: &str,

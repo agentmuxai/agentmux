@@ -674,7 +674,7 @@ describe("AgentWorkingRow compacting/reconnecting sub-states (SPEC_REMOVE_AGENT_
         expect(container.querySelector(".agent-working-row--loading")).toBeTruthy();
         expect(container.querySelector(".agent-working-row-left")?.textContent).toBe("Compacting…");
         // With no earlier compactions, against the built-in estimate.
-        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^\d+s \/ ~1m 15s$/);
+        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^\d+s \/ ~1m15s$/);
     });
 
     it("reconnecting takes priority over compacting when both are somehow set", () => {
@@ -941,7 +941,7 @@ describe("AgentWorkingRow across a turn's passes", () => {
     it("runs the clock from the turn's start, not from this pass", () => {
         const { container } = render(() => <AgentWorkingRow loading={true} turnLedger={ledger({ passes: 3 })} />);
 
-        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^2m \d+s$/);
+        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^2m\d+s$/);
     });
 
     it("adds the running pass's output to the passes srv has counted", () => {
@@ -953,7 +953,7 @@ describe("AgentWorkingRow across a turn's passes", () => {
             />
         ));
 
-        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^↓ 2\.3k tokens {2}·  2m \d+s$/);
+        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^↓ 2\.3k tokens {2}·  2m\d+s$/);
     });
 
     it("between two passes stays the live row, dimmed and with no arrow, not a Worked line", () => {
@@ -978,7 +978,7 @@ describe("AgentWorkingRow across a turn's passes", () => {
         expect(row?.classList.contains("is-settling")).toBe(true);
         expect(container.querySelector(".agent-working-row--worked")).toBeNull();
         expect(container.querySelector(".agent-working-row-left")?.textContent).toBe("Fix the login redirect loop");
-        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^2\.0k tokens {2}·  2m \d+s$/);
+        expect(container.querySelector(".agent-working-row-right")?.textContent).toMatch(/^2\.0k tokens {2}·  2m\d+s$/);
     });
 
     it("reports the whole turn when it ends: wall time, every pass's output, cost, steps and passes", () => {
@@ -1002,7 +1002,7 @@ describe("AgentWorkingRow across a turn's passes", () => {
             />
         ));
 
-        expect(container.querySelector(".agent-working-row-left")?.textContent).toBe("✓ Worked  ·  3m 12s  ·  4.2k tokens");
+        expect(container.querySelector(".agent-working-row-left")?.textContent).toBe("✓ Worked  ·  3m12s  ·  4.2k tokens");
         expect(container.querySelector(".agent-working-row-secondary")?.textContent).toBe("$0.410  ·  9 steps  ·  2 passes");
     });
 
@@ -1201,7 +1201,7 @@ describe("AgentWorkingRow estimated compaction progress", () => {
         const { container } = render(() => (
             <AgentWorkingRow loading={false} compacting={startedAgo(15_000)} compactionContextTokens={50000} />
         ));
-        expect(right(container)).toBe("15s / ~1m 15s");
+        expect(right(container)).toBe("15s / ~1m15s");
         expect(bar(container)?.getAttribute("aria-valuenow")).toBe("20");
         expect(fill(container)?.style.width).toBe("20%");
         fireEvent.mouseEnter(container.querySelector(".agent-working-row-right")!);
@@ -1213,7 +1213,7 @@ describe("AgentWorkingRow estimated compaction progress", () => {
             <AgentWorkingRow loading={false} compacting={startedAgo(15_000)} compactionContextTokens={50000} />
         ));
         seed(30_000);
-        expect(right(container)).toBe("15s / ~1m 15s");
+        expect(right(container)).toBe("15s / ~1m15s");
     });
 
     it("shows elapsed / ~typical and an estimate bar once there is history", async () => {
@@ -1264,7 +1264,7 @@ describe("AgentWorkingRow estimated compaction progress", () => {
         // A different compaction has a different start time; keyed on it, the
         // estimate is computed afresh.
         setCompacting({ trigger: "auto", startedAt: Date.now() - 5_000 - 50 });
-        expect(right(container)).toBe("5s / ~1m 0s");
+        expect(right(container)).toBe("5s / ~1m0s");
     });
 
     it("shows no bar while reconnecting, which takes the row over", () => {

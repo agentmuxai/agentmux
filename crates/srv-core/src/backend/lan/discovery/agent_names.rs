@@ -738,14 +738,14 @@ mod tests {
 
     fn instance() -> LanInstance {
         LanInstance {
-            instance_id: "area54-29700".into(),
-            hostname: "Area54".into(),
+            instance_id: "atrium-29700".into(),
+            hostname: "Atrium".into(),
             version: "0".into(),
             channel: "stable".into(),
             os: String::new(),
             install: String::new(),
             build: String::new(),
-            address: "10.0.0.26".into(),
+            address: "192.0.2.23".into(),
             port: 29700,
             auth_key: "k".into(),
             agents: vec!["Manoz".into()],

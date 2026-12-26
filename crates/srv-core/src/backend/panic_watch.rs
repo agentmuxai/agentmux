@@ -3,7 +3,7 @@
 
 //! srv's own panics, counted and made visible.
 //!
-//! On 2026-11-15 narko's srv panicked about 30,000 times in two hours. The panics went to the log and nowhere else, `/health`
+//! On 2026-11-15 niche's srv panicked about 30,000 times in two hours. The panics went to the log and nowhere else, `/health`
 //! kept answering, and nobody knew until an agent's send failed (docs/incident/RCA_BUILD_SLOT_IDLE_NOTE_POISONS_MESSAGE_HANDLER_2026_11_15.md).
 //!
 //! - [`install_hook`] chains a panic hook that counts every panic by where it happened. The log stays as it is: the earlier hook

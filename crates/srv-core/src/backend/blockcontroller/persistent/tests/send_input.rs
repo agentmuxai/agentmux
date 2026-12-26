@@ -467,7 +467,7 @@ fn stop_process_records_the_current_generation_even_with_no_live_kill_tx() {
 // A persistent controller has no PTY, but the agent pane's usePtyWidth hook
 // sends a termsize resize on every running turn. It must be accepted as a
 // no-op, not rejected — otherwise the pane logs a spurious "resize to N cols
-// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 #[test]
 fn termsize_resize_is_accepted_noop() {
     let c = controller();

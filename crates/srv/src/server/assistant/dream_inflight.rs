@@ -80,6 +80,8 @@ struct Inflight {
     passes: HashSet<String>,
     /// Dreams that are waiting for an assistant to claim the task right now, by how many waits.
     claims: HashMap<String, usize>,
+    /// Dreams the person stopped while they waited: no runner is to take them up.
+    stops: HashSet<String>,
 }
 
 fn inflight() -> MutexGuard<'static, Inflight> {
@@ -97,6 +99,22 @@ pub(crate) fn end_pass(dream_id: &str) {
     let mut now = inflight();
     now.passes.remove(dream_id);
     now.claims.remove(dream_id);
+    now.stops.remove(dream_id);
+}
+
+/// End this dream's pass instead of waiting on, or going on to another runner.
+pub(crate) fn request_stop(dream_id: &str) {
+    inflight().stops.insert(dream_id.to_string());
+}
+
+/// Take a stop back: the pass turned out to be already worked on.
+pub(crate) fn withdraw_stop(dream_id: &str) {
+    inflight().stops.remove(dream_id);
+}
+
+/// Whether [`request_stop`] was asked for this dream's pass.
+pub(crate) fn stop_requested(dream_id: &str) -> bool {
+    inflight().stops.contains(dream_id)
 }
 
 /// Whether this dream's pass has taken an assistant and not ended.

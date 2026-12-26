@@ -5,7 +5,7 @@
 // floating-pane redock-hover feedback.
 //
 // Second carve of the `commands::window` modularization
-// (docs/analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md,
+// (ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28,
 // Plan 1). All handlers are `pub` and dispatched by ipc.rs (re-exported
 // `pub use motion::*` from the parent). Pure move — no behavior change.
 
@@ -136,6 +136,28 @@ pub fn set_window_position(state: &Arc<AppState>, args: &serde_json::Value) -> R
     Ok(serde_json::Value::Null)
 }
 
+/// The width, in device pixels, of the border Windows draws over each of a window's outermost pixels: it scales with the
+/// window's DPI. 0 where Windows draws none or can't say (Windows 10).
+#[cfg(target_os = "windows")]
+fn frame_border(hwnd: windows_sys::Win32::Foundation::HWND) -> u32 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS};
+    let mut px: u32 = 0;
+    // SAFETY: the attribute is one UINT, and `px` is that size; a window that has gone answers an error.
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_VISIBLE_FRAME_BORDER_THICKNESS as u32,
+            &mut px as *mut u32 as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if hr == 0 {
+        px
+    } else {
+        0
+    }
+}
+
 /// Get the window's full screen rect `{ x, y, width, height }`.
 /// Windows: physical px via GetWindowRect (thread-agnostic).
 /// macOS / Linux: DIP via CEF Views `window.bounds()` (UI-thread read, 500ms timeout).
@@ -155,6 +177,7 @@ pub fn get_window_rect(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
                 "y": rect.top,
                 "width": rect.right - rect.left,
                 "height": rect.bottom - rect.top,
+                "border": frame_border(hwnd),
             }));
         }
     }

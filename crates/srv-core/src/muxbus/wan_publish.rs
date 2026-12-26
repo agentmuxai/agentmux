@@ -476,7 +476,7 @@ mod tests {
     fn temp_wan() -> (tempfile::TempDir, WanIdentityStore, WanInstance) {
         let dir = tempfile::tempdir().unwrap();
         let wan = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
-        let instance = wan.instance_ensure("narko").unwrap();
+        let instance = wan.instance_ensure("niche").unwrap();
         (dir, wan, instance)
     }
 
@@ -488,7 +488,7 @@ mod tests {
         assert!(record.check_chain().is_some());
         assert_eq!(record.instance_id, instance.instance_id);
         assert_eq!(record.issued_at, key.created_at);
-        assert_eq!(record.host_hint, "narko");
+        assert_eq!(record.host_hint, "niche");
         assert_eq!(certify(&instance, "camper", "stable", &key), Some(record), "same key → same record");
     }
 
@@ -700,7 +700,7 @@ mod tests {
                 format!("http://{}", l.local_addr().unwrap())
             };
             let wan = WanIdentityStore::open(&path).unwrap();
-            let instance = wan.instance_ensure("narko").unwrap();
+            let instance = wan.instance_ensure("niche").unwrap();
             instance_id = instance.instance_id.clone();
             old_fp = replaced_after_publishing(&wan);
             let offline = publish_pending(&wan, &instance, "stable", &url, &reqwest::Client::new(), "tok", DIR).await;
@@ -708,7 +708,7 @@ mod tests {
         } // the process ends: the store is closed
 
         let wan = WanIdentityStore::open(&path).unwrap();
-        let instance = wan.instance_ensure("narko").unwrap();
+        let instance = wan.instance_ensure("niche").unwrap();
         assert_eq!(instance.instance_id, instance_id, "the same install");
         let owed = wan.retirements_pending(DIR).unwrap();
         assert_eq!(owed.len(), 1, "still owed after the restart");

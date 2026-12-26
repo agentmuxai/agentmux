@@ -944,7 +944,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     // Hydrate the composer strip's context meter from the
     // resumed conversation's last main-agent call instead of
     // leaving it blank until the first live turn — see
-    // docs/plans/PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md.
+    // PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.
     seedContextFromHistory(opts.model, parsed);
     // Apply DocumentState + pane overlay via caller callback.
     applySnapshotOverlay(opts, snapshot);

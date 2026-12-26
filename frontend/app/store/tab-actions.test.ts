@@ -89,7 +89,7 @@ describe("createTab", () => {
         forgetTabShown("tab-new");
     });
 
-    // ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md §3.2: built while hidden
+    // ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30 §3.2: built while hidden
     // and kept laid out, the new tab takes the warm one-frame switch.
     it("switches to the built tab as a warm one when inactive tabs are kept laid out", async () => {
         createTab();

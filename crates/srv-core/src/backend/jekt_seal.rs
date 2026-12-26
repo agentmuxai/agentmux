@@ -230,7 +230,7 @@ mod tests {
     /// The directory record an install with instance seed `instance` would
     /// publish for `agent_id`'s key.
     fn record(instance: u8, agent_id: &str, wan_public: &[u8; 32]) -> WanKeyRecord {
-        WanKeyRecord::certify(&[instance; 32], agent_id, "stable", wan_public, "starpower", 1_792_000_000).unwrap()
+        WanKeyRecord::certify(&[instance; 32], agent_id, "stable", wan_public, "stockroom", 1_792_000_000).unwrap()
     }
 
     fn recipient(seed: u8) -> (Recipient, [u8; 32], [u8; 32]) {

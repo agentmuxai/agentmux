@@ -415,14 +415,14 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
     }
 }
 
-/// What a broadcast says of its held targets. Only an idle or quota hold can be woken: for the others, sending again
-/// stores or delivers a second copy.
+/// What a broadcast says of its held targets. Only an idle, quota or digest hold can be woken: for the others, sending
+/// again stores or delivers a second copy.
 fn held_note(held: &[Value]) -> String {
     let mut note = "held: the message is kept and delivered when the agent can take it; do not send it again".to_string();
-    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA));
+    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA | crate::tool_helpers::HELD_DIGEST));
     if held.iter().any(wakes) {
         note.push_str(
-            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle) and a \"quota\" one until then or until quota mode is off; if it is work that cannot wait, send it again with urgent: true to deliver it now",
+            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle), a \"quota\" one until then or until quota mode is off, and a \"digest\" one up to 10 minutes, to arrive with others; if it is work that cannot wait, or a failure, a stop or a changed head, send it again with urgent: true to deliver it now",
         );
     }
     note

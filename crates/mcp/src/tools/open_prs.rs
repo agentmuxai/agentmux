@@ -43,7 +43,7 @@ pub(super) struct OpenPr {
     pub host: Option<String>,
 }
 
-/// `AgentY@narko: fix(x): …` → `("AgentY", "narko")`.
+/// `AgentY@niche: fix(x): …` → `("AgentY", "niche")`.
 pub(super) fn title_author(title: &str) -> Option<(String, String)> {
     let (prefix, _) = title.split_once(": ")?;
     let (agent, host) = prefix.split_once('@')?;
@@ -376,8 +376,8 @@ mod tests {
 
     #[test]
     fn the_title_prefix_names_the_agent() {
-        assert_eq!(title_author("AgentY@narko: fix(x): y"), Some(("AgentY".into(), "narko".into())));
-        assert_eq!(title_author("Manoz@Area54: chore: z"), Some(("Manoz".into(), "Area54".into())));
+        assert_eq!(title_author("AgentY@niche: fix(x): y"), Some(("AgentY".into(), "niche".into())));
+        assert_eq!(title_author("Manoz@Host42: chore: z"), Some(("Manoz".into(), "Host42".into())));
         assert_eq!(title_author("chore(deps): bump serde"), None);
         assert_eq!(title_author("Bump a@b from 1 to 2"), None);
         assert_eq!(title_author("a b@c: x"), None);
@@ -386,13 +386,13 @@ mod tests {
     #[test]
     fn reads_gh_output_crediting_a_pr_without_the_prefix_to_its_author() {
         let text = r#"[
-          {"number": 12, "title": "Agent4@narko: feat: x", "headRefName": "agent4/x", "author": {"login": "app/muxagent"},
+          {"number": 12, "title": "Agent4@niche: feat: x", "headRefName": "agent4/x", "author": {"login": "app/muxagent"},
            "files": [{"path": "crates/a.rs", "additions": 1, "deletions": 0}]},
           {"number": 13, "title": "Bump serde from 1.0 to 1.1", "headRefName": "dependabot/x",
            "author": {"login": "app/dependabot"}, "files": [{"path": "Cargo.lock"}]}
         ]"#;
         let prs = parse_pr_list(text).unwrap();
-        assert_eq!(prs[0], pr(12, "Agent4@narko: feat: x", "agent4/x", &["crates/a.rs"]));
+        assert_eq!(prs[0], pr(12, "Agent4@niche: feat: x", "agent4/x", &["crates/a.rs"]));
         assert_eq!((prs[1].agent.as_str(), prs[1].host.as_deref()), ("app/dependabot", None));
         assert_eq!(prs[1].files, vec!["Cargo.lock".to_string()]);
         assert!(parse_pr_list("not json").is_err());
@@ -400,24 +400,24 @@ mod tests {
 
     fn sample() -> Vec<OpenPr> {
         vec![
-            pr(10, "AgentY@narko: mine", "agenty/x", &["crates/srv/a.rs"]),
-            pr(11, "Agent4@narko: presence", "agent4/p", &["crates/srv/a.rs", "crates/srv/b.rs"]),
-            pr(12, "Lark@area54: widgets catalog", "lark/w", &["frontend/w.ts"]),
-            pr(13, "AgentY@area54: same name, other computer", "agenty/y", &["crates/srv/a.rs"]),
+            pr(10, "AgentY@niche: mine", "agenty/x", &["crates/srv/a.rs"]),
+            pr(11, "Agent4@niche: presence", "agent4/p", &["crates/srv/a.rs", "crates/srv/b.rs"]),
+            pr(12, "Lark@atrium: widgets catalog", "lark/w", &["frontend/w.ts"]),
+            pr(13, "AgentY@atrium: same name, other computer", "agenty/y", &["crates/srv/a.rs"]),
         ]
     }
 
     #[test]
     fn a_path_matches_prs_changing_it_or_anything_under_it() {
         let asked = Asked { path: Some("crates/srv"), ..Default::default() };
-        let got = pr_matches(&sample(), &asked, "AgentY", "narko").unwrap();
+        let got = pr_matches(&sample(), &asked, "AgentY", "niche").unwrap();
         let names: Vec<_> = got.iter().map(|m| (m.agent.as_str(), m.host.as_deref())).collect();
-        assert_eq!(names, vec![("Agent4", Some("narko")), ("AgentY", Some("area54"))], "my own PR is left out, my namesake isn't");
-        assert_eq!(got[0].detail, "PR #11 (Agent4@narko: presence) changes crates/srv/a.rs, crates/srv/b.rs");
+        assert_eq!(names, vec![("Agent4", Some("niche")), ("AgentY", Some("atrium"))], "my own PR is left out, my namesake isn't");
+        assert_eq!(got[0].detail, "PR #11 (Agent4@niche: presence) changes crates/srv/a.rs, crates/srv/b.rs");
         let file = Asked { path: Some("crates/srv/b.rs"), ..Default::default() };
-        assert_eq!(pr_matches(&sample(), &file, "AgentY", "narko").unwrap().len(), 1);
+        assert_eq!(pr_matches(&sample(), &file, "AgentY", "niche").unwrap().len(), 1);
         let not_a_prefix = Asked { path: Some("crates/sr"), ..Default::default() };
-        assert!(pr_matches(&sample(), &not_a_prefix, "AgentY", "narko").unwrap().is_empty());
+        assert!(pr_matches(&sample(), &not_a_prefix, "AgentY", "niche").unwrap().is_empty());
     }
 
     #[test]
@@ -425,8 +425,8 @@ mod tests {
         let asked = Asked { pr: Some(10), ..Default::default() };
         let got = pr_matches(&sample(), &asked, "Someone", "else").unwrap();
         assert_eq!(got.iter().map(|m| m.detail.as_str()).collect::<Vec<_>>(), vec![
-            "PR #11 (Agent4@narko: presence) also changes crates/srv/a.rs",
-            "PR #13 (AgentY@area54: same name, other computer) also changes crates/srv/a.rs",
+            "PR #11 (Agent4@niche: presence) also changes crates/srv/a.rs",
+            "PR #13 (AgentY@atrium: same name, other computer) also changes crates/srv/a.rs",
         ]);
         assert!(pr_matches(&sample(), &Asked { pr: Some(99), ..Default::default() }, "x", "y").is_err());
     }
@@ -438,32 +438,32 @@ mod tests {
         let mut prs = sample();
         prs.push(pr(30, "Bump serde", "dependabot/serde", &["crates/srv/a.rs"]));
         let asked = Asked { pr: Some(30), ..Default::default() };
-        let got = pr_matches(&prs, &asked, "AgentY", "narko").unwrap();
+        let got = pr_matches(&prs, &asked, "AgentY", "niche").unwrap();
         assert_eq!(got.len(), 2, "#11 and #13 share its file; my own #10 is left out");
-        let by_path = pr_matches(&prs, &Asked { path: Some("crates/srv/a.rs"), ..Default::default() }, "AgentY", "narko").unwrap();
+        let by_path = pr_matches(&prs, &Asked { path: Some("crates/srv/a.rs"), ..Default::default() }, "AgentY", "niche").unwrap();
         assert!(by_path.iter().any(|m| m.agent == "someone" && m.host.is_none()));
     }
 
     #[test]
     fn a_branch_a_query_or_the_whole_repository() {
         let branch = Asked { branch: Some("lark/w"), ..Default::default() };
-        assert_eq!(pr_matches(&sample(), &branch, "AgentY", "narko").unwrap()[0].agent, "Lark");
+        assert_eq!(pr_matches(&sample(), &branch, "AgentY", "niche").unwrap()[0].agent, "Lark");
         let query = Asked { query: Some("Widgets CATALOG"), ..Default::default() };
-        assert_eq!(pr_matches(&sample(), &query, "AgentY", "narko").unwrap().len(), 1);
-        let all = pr_matches(&sample(), &Asked { path: Some(""), ..Default::default() }, "AgentY", "narko").unwrap();
+        assert_eq!(pr_matches(&sample(), &query, "AgentY", "niche").unwrap().len(), 1);
+        let all = pr_matches(&sample(), &Asked { path: Some(""), ..Default::default() }, "AgentY", "niche").unwrap();
         assert_eq!(all.len(), 3);
-        assert_eq!(all[1].detail, "PR #12 (Lark@area54: widgets catalog) changes 1 files");
+        assert_eq!(all[1].detail, "PR #12 (Lark@atrium: widgets catalog) changes 1 files");
     }
 
     /// Like srv, a PR matching any of the selectors given is in.
     #[test]
     fn every_selector_given_counts() {
         let asked = Asked { path: Some("crates/srv/b.rs"), branch: Some("lark/w"), query: Some("presence"), ..Default::default() };
-        let got = pr_matches(&sample(), &asked, "AgentY", "narko").unwrap();
+        let got = pr_matches(&sample(), &asked, "AgentY", "niche").unwrap();
         let details: Vec<_> = got.iter().map(|m| m.detail.as_str()).collect();
         assert_eq!(details, vec![
-            "PR #11 (Agent4@narko: presence) changes crates/srv/b.rs; matches the query",
-            "PR #12 (Lark@area54: widgets catalog) is on branch lark/w",
+            "PR #11 (Agent4@niche: presence) changes crates/srv/b.rs; matches the query",
+            "PR #12 (Lark@atrium: widgets catalog) is on branch lark/w",
         ]);
     }
 
@@ -480,16 +480,16 @@ mod tests {
             { "agent": "Agent4", "channel": "local-main", "matches": [{ "kind": "dirty", "detail": "x" }] }
         ]});
         let matches = vec![
-            PrMatch { agent: "agent4".into(), host: Some("narko".into()), detail: "PR #11".into() },
-            PrMatch { agent: "Agent4".into(), host: Some("area54".into()), detail: "PR #14".into() },
+            PrMatch { agent: "agent4".into(), host: Some("niche".into()), detail: "PR #11".into() },
+            PrMatch { agent: "Agent4".into(), host: Some("atrium".into()), detail: "PR #14".into() },
             PrMatch { agent: "app/dependabot".into(), host: None, detail: "PR #15".into() },
         ];
-        merge_into(&mut body, matches, "narko", "o/r");
+        merge_into(&mut body, matches, "niche", "o/r");
         let agents = body["agents"].as_array().unwrap();
         assert_eq!(agents.len(), 3);
         assert_eq!(agents[2]["host"], Value::Null);
         assert_eq!(agents[0]["matches"][1], json!({ "kind": "pr", "detail": "PR #11", "since_ms": null }));
-        assert_eq!(agents[1]["host"], "area54");
+        assert_eq!(agents[1]["host"], "atrium");
         assert_eq!(agents[1]["channel"], "github");
     }
 }
