@@ -115,6 +115,14 @@ pub fn publish_account_details(project: &str, service_account: &str) {
     }
 }
 
+/// A prompt billed to `project` was refused. When it waits for the owner's confirmation, Settings is told of the
+/// project, so it can be confirmed there without starting the agent again.
+pub fn offer_confirmation(project: &str, server: Option<&Running>) {
+    if spend::confirmation_error(project).is_some() {
+        publish_account_details(project, server.map_or("", |s| s.account().client_email.as_str()));
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static PUBLISHED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

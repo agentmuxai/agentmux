@@ -336,7 +336,17 @@ fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Resu
         context_tokens,
         first_prompt,
     )
+    .inspect_err(|_| crate::backend::agy_vertex::offer_confirmation(project, inner.agy_vertex.as_ref()))
     .map(Some)
+}
+
+/// Refuses, and offers in Settings, a launch whose billed project its owner has not confirmed.
+fn check_confirmed(inner: &AcpInner) -> Result<(), String> {
+    let Some(project) = inner.vertex_project.as_deref() else {
+        return Ok(());
+    };
+    crate::backend::agy_vertex::offer_confirmation(project, inner.agy_vertex.as_ref());
+    crate::backend::agy_vertex::spend::confirmation_error(project).map_or(Ok(()), Err)
 }
 
 /// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
@@ -773,9 +783,7 @@ impl AcpController {
                         // reject it and the message would be lost.
                         // An agent on Vertex whose billing guardrails are not confirmed would be refused when the queue
                         // flushes, after the sender was told "delivered": it is told now.
-                        if let Some(error) = inner.vertex_project.as_deref().and_then(crate::backend::agy_vertex::spend::confirmation_error) {
-                            return Err(error);
-                        }
+                        check_confirmed(&inner)?;
                         kept(may_wait)?;
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);

@@ -28,11 +28,23 @@ pub(super) fn at_launch(
     // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
     crate::backend::agy_signin::apply_to_launch(provider, cli_path, env);
     let project = billed_project(provider, env, server.as_ref().map(Running::billing_project))?;
+    if let Some(project) = &project {
+        pin_billed_project(env, project);
+    }
     // Published for Settings, where its owner confirms it (the service account route publishes its own).
     if let (None, Some(project)) = (&server, &project) {
         crate::backend::agy_vertex::publish_account_details(project, "");
     }
     Ok((server, project))
+}
+
+/// Tells the harness the project it is booked under, so one that srv's own environment holds, which the harness would
+/// inherit, is never billed in its place.
+fn pin_billed_project(env: &mut HashMap<String, String>, project: &str) {
+    env.insert("GOOGLE_CLOUD_QUOTA_PROJECT".to_string(), project.to_string());
+    if env.get("GOOGLE_CLOUD_PROJECT").is_none_or(|v| v.trim().is_empty()) {
+        env.insert("GOOGLE_CLOUD_PROJECT".to_string(), project.to_string());
+    }
 }
 
 /// The project an `agy` launch with environment `env` bills: `served` when AgentMux serves it a service account's
