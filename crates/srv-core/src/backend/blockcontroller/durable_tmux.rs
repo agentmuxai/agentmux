@@ -669,7 +669,7 @@ impl TmuxClient {
             }
         });
         let stderr = String::from_utf8_lossy(&tail).into_owned();
-        if code == Some(0) && client_was_detached(&stderr) {
+        if code == Some(0) && client_was_detached(&stderr, &self.session) {
             Ended::Detached
         } else if code == Some(0) {
             Ended::Exited(0)
@@ -799,12 +799,13 @@ fn probe_refused(error: &tmux::ProbeError) -> bool {
     }
 }
 
-/// Whether a tmux client that exited 0 was detached rather than ended with its session: it says which as its last words
-/// (`[detached (from session NAME)]`, or `[exited]`), before a line `ssh` may add.
-fn client_was_detached(tail: &str) -> bool {
-    let text = without_escapes(tail);
-    let last = |line: &&str| !line.trim().is_empty();
-    text.lines().rev().filter(last).take(2).any(|line| line.contains("[detached (from session "))
+/// Whether a tmux client that exited 0 was detached from `session` rather than ended with it. It says which as its last words:
+/// `[detached (from session NAME)]` or `[exited]`, before a line `ssh` may add. Blanks and line ends don't count, as Windows'
+/// ConPTY ends a line wherever a narrow pane wraps one.
+fn client_was_detached(tail: &str, session: &str) -> bool {
+    let text: String = without_escapes(tail).split_whitespace().collect();
+    let after = text.rsplit_once(&format!("[detached(fromsession{session})]"));
+    after.is_some_and(|(_, after)| !after.contains("exited]"))
 }
 
 /// Whether terminal output shows any text, and not only codes for the terminal.
