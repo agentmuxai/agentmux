@@ -504,14 +504,22 @@ impl CronScheduler {
 
     /// Run a job now: a `manual` run through the same path as a scheduled
     /// fire (§3.2), triggered by the operator or an agent uid.
-    pub async fn run_now(&self, job: &CronJob, triggered_by: &str) -> Fired {
-        self.fire(job, Slot::Manual { triggered_by: triggered_by.to_string() }).await
+    pub async fn run_now(self: &Arc<Self>, job: &CronJob, triggered_by: &str) -> Fired {
+        self.fire_whole(job, Slot::Manual { triggered_by: triggered_by.to_string() }).await
     }
 
     /// A source's event for an `event` job: record it (an event the job already heard of starts nothing), let policy
     /// and the caps decide, and start its drone run with the event's input. A job that is paused or isn't an event job
     /// ignores it. An event that policy, a cap or Pause all refuses is a `skipped` row, not an error: nobody asked.
-    pub async fn fire_event(&self, job: &CronJob, event: JobEvent) -> Fired {
+    ///
+    /// In a task of its own, as [`Self::fire_whole`]: a source that is gone before the run started leaves none open.
+    pub async fn fire_event(self: &Arc<Self>, job: &CronJob, event: JobEvent) -> Fired {
+        let (sched, job) = (self.clone(), job.clone());
+        let fire = tokio::spawn(async move { sched.fire_event_here(&job, event).await });
+        fire.await.unwrap_or(Fired { run_id: None, outcome: None, waiting: None })
+    }
+
+    async fn fire_event_here(&self, job: &CronJob, event: JobEvent) -> Fired {
         let none = Fired { run_id: None, outcome: None, waiting: None };
         // The count is read again: a source may hold a copy of the job from before its last run.
         if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT || self.at_max_fires(&job.id) {

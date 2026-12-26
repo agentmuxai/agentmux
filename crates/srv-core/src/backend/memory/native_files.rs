@@ -758,21 +758,26 @@ pub fn resolve_memory_dir_with(
     // An agent of another harness (agy, Codex, ...) with no working directory of its own: the folder its spawn ran in is
     // its verified one, so its first memory write is not refused until some later launch.
     if let Some(cwd) = spawn_cwd_of_other_harness(segments_fs, &agent.id) {
-        let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, &agent.id) {
-            Ok(dir) => (dir, MemoryDirProvenance::Spawn),
-            Err(_) => (agent_claude_config_dir(mstore, &agent.id), MemoryDirProvenance::ConfigDirUnreadable),
-        };
-        return Some(ResolvedMemoryDir { path: memory_dir_for_cwd(&config_dir, &cwd), provenance });
+        return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
     }
     // Not every spawn is on record: a container agent's leaves none, and another harness's only once it names its
     // session. Its pane says which folder it was launched in, so a running agent isn't refused its own memory.
     if agent.working_directory.is_empty() {
         if let Some(cwd) = launched_cwd_of_pane(mstore, &agent.id) {
-            let path = memory_dir_for_cwd(&agent_claude_config_dir(mstore, &agent.id), &cwd);
-            return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
+            return Some(spawned_memory_dir(mstore, &agent.id, &cwd));
         }
     }
     legacy_memory_dir_by_id(mstore, agent).map(|(path, provenance)| ResolvedMemoryDir { path, provenance })
+}
+
+/// The memory dir of an agent known to run in `cwd`. When its environment can't be opened the folder is only to look at:
+/// it may name another account's, so a write is refused.
+fn spawned_memory_dir(mstore: &crate::backend::storage::store::Store, agent_uid: &str, cwd: &str) -> ResolvedMemoryDir {
+    let (config_dir, provenance) = match agent_claude_config_dir_checked(mstore, agent_uid) {
+        Ok(dir) => (dir, MemoryDirProvenance::Spawn),
+        Err(_) => (agent_claude_config_dir(mstore, agent_uid), MemoryDirProvenance::ConfigDirUnreadable),
+    };
+    ResolvedMemoryDir { path: memory_dir_for_cwd(&config_dir, cwd), provenance }
 }
 
 /// The folder the agent's last launch gave its pane. `None` when it was never launched, or the pane it names is gone or

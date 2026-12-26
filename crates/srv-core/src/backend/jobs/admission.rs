@@ -479,6 +479,10 @@ impl RunLedger {
             return;
         }
         let now = now_ms();
+        // First the ones being delivered: such a run would start to wait only after this pause has looked.
+        if let Err(e) = self.store.job_runs_call_off(&job.id) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't call off a paused job's run in delivery");
+        }
         // Whichever instance recorded them: a job two of them share is paused for both.
         if let Err(e) = self.store.job_runs_end_pending(&job.id, "", reason::PAUSED, now) {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't end a paused job's pending fire");
@@ -544,6 +548,10 @@ impl RunLedger {
     fn file_retry(&self, run_id: &str) -> Option<String> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
         if run.job_source != SOURCE_CRON || !policy::infra_retryable(&run) || !run.links["retried_by"].is_null() {
+            return None;
+        }
+        // Paused while it was being delivered.
+        if run.links["called_off"] == json!(true) {
             return None;
         }
         let job = self.job(&run.job_id)?;
