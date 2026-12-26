@@ -10,6 +10,12 @@ export const DEMO = {
     workspace: "demo-ws",
     tab: "demo-tab",
     layout: "demo-layout",
+    productTab: "demo-tab-product",
+    productLayout: "demo-layout-product",
+    productEditor: "block-product-editor",
+    productFile: "/acme-product/docs/checkout-plan.md",
+    platformTab: "demo-tab-platform",
+    platformLayout: "demo-layout-platform",
     swarm: "block-swarm",
     kanban: "block-kanban",
     board: "demo-board",
@@ -51,13 +57,12 @@ function leaf(id: string, blockId: string): Obj {
 }
 
 /**
- * The first pane holds every agent as a pane tab, the foreman in front. An agent pane a tab lists but no layout
- * node holds would be given a pane of its own when the app loads.
+ * A window tab's agents share one pane as pane tabs, the first of them in front. An agent pane a tab lists but no
+ * layout node holds would be given a pane of its own when the app loads.
  */
-function teamLeaf(id: string): Obj {
-    const front = DEMO.agentBlock as string;
-    const stack = [front, ...AGENT_BLOCK_IDS.filter((block) => block !== front)];
-    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId: front, blockStack: stack, activeBlockId: front } };
+function teamLeaf(id: string, tab: DemoTab): Obj {
+    const stack = agentsOf(tab).map((agent) => agent.blockId as string);
+    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId: stack[0], blockStack: stack, activeBlockId: stack[0] } };
 }
 
 /**
@@ -71,19 +76,11 @@ export const AGENTS = [
         blockId: "demo-agent-foreman",
         color: "#e0808c", // colour: fixed
         provider: "claude",
-        state: "working",
-        line: "Running the cart total work through delivery-lead",
+        model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+        state: "idle",
+        line: "Waiting for your answer on the payment stub",
         seat: { role: "foreman", lead: null, area: null },
-    },
-    {
-        slug: "web-frontend",
-        name: "web-frontend",
-        blockId: "demo-agent-web-frontend",
-        color: "#7c9ee8", // colour: fixed
-        provider: "claude",
-        state: "working",
-        line: "Editing Header.tsx to show the cart total",
-        seat: { role: "worker", lead: "delivery-lead", area: null },
+        tab: "web",
     },
     {
         slug: "totals-service",
@@ -91,58 +88,128 @@ export const AGENTS = [
         blockId: "demo-agent-totals-service",
         color: "#d89161", // colour: fixed
         provider: "codex",
+        model: { id: "gpt-6-astra", label: "GPT-6-Astra" },
         state: "working",
         line: "Adding GET /cart/total with tax",
         seat: { role: "worker", lead: "delivery-lead", area: null },
+        tab: "web",
+    },
+    {
+        slug: "web-frontend",
+        name: "web-frontend",
+        blockId: "demo-agent-web-frontend",
+        color: "#7c9ee8", // colour: fixed
+        provider: "opencode",
+        model: { id: "openai/gpt-5.6-terra", label: "GPT-5.6-Terra" },
+        state: "idle",
+        line: "Header shows the cart total",
+        seat: { role: "worker", lead: "delivery-lead", area: null },
+        tab: "web",
     },
     {
         slug: "endpoint-tests",
         name: "endpoint-tests",
         blockId: "demo-agent-endpoint-tests",
         color: "#67b58c", // colour: fixed
-        provider: "claude",
-        state: "working",
-        line: "Writing the cart total tests",
-        seat: { role: "platform_tester", lead: "delivery-lead", area: null },
-    },
-    {
-        slug: "readme-writer",
-        name: "readme-writer",
-        blockId: "demo-agent-readme-writer",
-        color: "#c68bd4", // colour: fixed
-        provider: "claude",
+        provider: "hermes",
+        model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
         state: "idle",
-        line: "Updating README with the cart total endpoint",
-        seat: { role: "specialist", lead: "delivery-lead", area: "docs" },
+        line: "Ready to write the stub tests",
+        seat: { role: "platform_tester", lead: "delivery-lead", area: null },
+        tab: "web",
     },
     {
         slug: "delivery-lead",
         name: "delivery-lead",
         blockId: "demo-agent-delivery-lead",
         color: "#d6c168", // colour: fixed
-        provider: "gemini",
-        state: "working",
-        line: "Splitting the cart total work and checking it",
+        provider: "agy",
+        model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
+        state: "idle",
+        line: "Split the cart total work and checked it",
         seat: { role: "leader", lead: "foreman", area: "cart and checkout" },
+        tab: "web",
+    },
+    {
+        slug: "product-lead",
+        name: "product-lead",
+        blockId: "demo-agent-product-lead",
+        color: "#b48ad6", // colour: fixed
+        provider: "claude",
+        model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+        state: "idle",
+        line: "Wrote the checkout plan",
+        seat: { role: "leader", lead: "foreman", area: "product" },
+        tab: "product",
+    },
+    {
+        slug: "user-research",
+        name: "user-research",
+        blockId: "demo-agent-user-research",
+        color: "#5fb8c4", // colour: fixed
+        provider: "agy",
+        model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
+        state: "idle",
+        line: "Read the checkout support notes",
+        seat: { role: "worker", lead: "product-lead", area: null },
+        tab: "product",
+    },
+    {
+        slug: "platform-lead",
+        name: "platform-lead",
+        blockId: "demo-agent-platform-lead",
+        color: "#9bb85c", // colour: fixed
+        provider: "claude",
+        model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+        state: "idle",
+        line: "Rollback is one click now",
+        seat: { role: "leader", lead: "foreman", area: "platform" },
+        tab: "platform",
+    },
+    {
+        slug: "build-engineer",
+        name: "build-engineer",
+        blockId: "demo-agent-build-engineer",
+        color: "#d683ad", // colour: fixed
+        provider: "codex",
+        model: { id: "gpt-6-astra", label: "GPT-6-Astra" },
+        state: "idle",
+        line: "Test run is down to 4 minutes",
+        seat: { role: "worker", lead: "platform-lead", area: null },
+        tab: "platform",
     },
 ] as const;
 
 export const AGENT_BLOCK_IDS: string[] = AGENTS.map((agent) => agent.blockId);
+
+type DemoTab = (typeof AGENTS)[number]["tab"];
+const agentsOf = (tab: DemoTab) => AGENTS.filter((agent) => agent.tab === tab);
 
 function agentMeta(agent: (typeof AGENTS)[number]): Obj {
     return {
         view: "agent",
         controller: "cmd",
         agentId: agent.slug,
+        // A launched pane carries its instance id; it is what ties the pane to its runtime row and so to its model.
+        agentInstanceId: `demo-uid-${agent.slug}`,
         agentName: agent.name,
         agentProvider: agent.provider,
         agentOutputFormat: "claude-stream-json",
-        agentIcon: agent.provider === "gemini" ? "gemini" : agent.provider === "codex" ? "openai" : "claude",
         agentColor: agent.color,
         "term:live_phrase": agent.line,
         "term:live_phrase_src": "agent",
         "agent:seat": seatSummary(agent),
+        ...modelMeta(agent),
     };
+}
+
+/** What the line under a pane reads its model from. Claude's default already says Sonnet, which its agents run. */
+function modelMeta(agent: (typeof AGENTS)[number]): Obj {
+    if (agent.provider === "codex") return { "agent:runtime": { model: agent.model.id } };
+    if (agent.provider === "opencode" || agent.provider === "hermes") {
+        return { "agent:harness-options": { model: { config_id: "model", current: agent.model.id } } };
+    }
+    return {};
 }
 
 /** The seat as srv puts it on an agent pane: the pane tab, Fleet and Atlas read it from here. */
@@ -153,16 +220,26 @@ function seatSummary(agent: (typeof AGENTS)[number]): SeatSummary {
 
 /** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Fleet, Kanban. */
 export function seedObjects(): Map<string, Obj> {
-    const layout = row("layout", DEMO.layout, {
-        focusednodeid: "demo-n-agent",
-        // The team at work: the agent with the open question beside the board it is on.
-        rootnode: {
-            id: "demo-root",
-            flexDirection: "row",
-            size: DefaultNodeSize,
-            children: [teamLeaf("demo-n-agent"), leaf("demo-n-kanban", DEMO.kanban)],
-        },
-    });
+    // Each window tab: the agents' pane on the left, what they work from on the right.
+    const windowTab = (tab: string, layout: string, name: string, crew: DemoTab, beside: { id: string; meta: Obj }): Obj[] => {
+        const front = `demo-n-agent-${crew}`;
+        const parentoref = `tab:${tab}`;
+        return [
+            // Every agent's pane belongs to its tab, so a link or "Open agent" can bring it into the layout.
+            row("tab", tab, { name, layoutstate: layout, blockids: [...agentsOf(crew).map((a) => a.blockId), beside.id] }),
+            row("layout", layout, {
+                focusednodeid: front,
+                rootnode: {
+                    id: `demo-root-${crew}`,
+                    flexDirection: "row",
+                    size: DefaultNodeSize,
+                    children: [teamLeaf(front, crew), leaf(`demo-n-beside-${crew}`, beside.id)],
+                },
+            }),
+            row("block", beside.id, { parentoref, meta: beside.meta }),
+            ...agentsOf(crew).map((agent) => row("block", agent.blockId, { parentoref, meta: agentMeta(agent) })),
+        ];
+    };
     const objects: Obj[] = [
         row("client", DEMO.client, { windowids: [DEMO.window] }),
         row("window", DEMO.window, {
@@ -173,19 +250,20 @@ export function seedObjects(): Map<string, Obj> {
         }),
         row("workspace", DEMO.workspace, {
             name: DEMO.boardName,
-            tabids: [DEMO.tab],
+            tabids: [DEMO.tab, DEMO.productTab, DEMO.platformTab],
             pinnedtabids: [],
             activetabid: DEMO.tab,
         }),
-        row("tab", DEMO.tab, {
-            name: DEMO.boardName,
-            layoutstate: DEMO.layout,
-            // Every agent's pane belongs to the tab, so a link or "Open agent" can bring it into the layout.
-            blockids: [...AGENT_BLOCK_IDS, DEMO.kanban],
+        // The story is on the first tab: the agent with the open question beside the board it is on.
+        ...windowTab(DEMO.tab, DEMO.layout, DEMO.boardName, "web", { id: DEMO.kanban, meta: { view: "kanban" } }),
+        ...windowTab(DEMO.productTab, DEMO.productLayout, "Acme Product", "product", {
+            id: DEMO.productEditor,
+            meta: { view: "editor", file: DEMO.productFile },
         }),
-        layout,
-        row("block", DEMO.kanban, { parentoref: `tab:${DEMO.tab}`, meta: { view: "kanban" } }),
-        ...AGENTS.map((agent) => row("block", agent.blockId, { parentoref: `tab:${DEMO.tab}`, meta: agentMeta(agent) })),
+        ...windowTab(DEMO.platformTab, DEMO.platformLayout, "Acme Platform", "platform", {
+            id: DEMO.swarm,
+            meta: { view: "swarm", "swarm:groupby": "lead" },
+        }),
     ];
     return new Map(objects.map((obj) => [`${obj.otype}:${obj.oid}`, obj]));
 }
@@ -329,6 +407,26 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
         told: "Add GET /cart/total with tax.",
         says: "The endpoint's pull request is up for review.",
     },
+    "product-lead": {
+        from: "foreman",
+        told: "Write down what checkout should do next.",
+        says: "The plan is in the document beside you: the cart total first, then saved carts, then gift cards. Tell me if that order is wrong.",
+    },
+    "user-research": {
+        from: "product-lead",
+        told: "What do shoppers trip on at checkout?",
+        says: "In the support notes, the most common complaint is a total that only shows at the last step. That is why the header total comes first.",
+    },
+    "platform-lead": {
+        from: "foreman",
+        told: "Make the checkout deploy safe to roll back.",
+        says: "Every deploy now keeps the previous build, so going back is one click. I tried it on staging.",
+    },
+    "build-engineer": {
+        from: "platform-lead",
+        told: "Cut the test run time.",
+        says: "The test run is down from 9 minutes to 4: the cart tests now run in parallel.",
+    },
     "readme-writer": {
         from: "delivery-lead",
         told: "Add GET /cart/total to the README.",
@@ -342,6 +440,7 @@ export function seedNeutralAgentLines(now = Date.now(), blockId = "", story?: De
     if (slug === "endpoint-tests") return testerLines(now, story).map((line) => JSON.stringify(line));
     const work = CREW_WORK[slug] ?? CREW_WORK["web-frontend"];
     const raws: Obj[] = [fromAgent(work.from, slug, work.told, isoAt(now, 60)), { type: "text", content: work.says }];
+    if (AGENTS.find((a) => a.slug === slug)?.state !== "working") raws.push({ type: "result", subtype: "success" });
     return raws.map((raw) => JSON.stringify(raw));
 }
 
@@ -362,6 +461,9 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
             desired: "running",
             name: agent.name,
             provider: agent.provider,
+            model_id: agent.model.id,
+            model_label: agent.model.label,
+            model_source: "effective",
             // No icon of its own, so the palette draws the provider's logo.
             icon: "",
             color: agent.color,
@@ -370,8 +472,27 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
     });
 }
 
-/** The invented file the read-only Editor opens during the tour. */
-export function seedEditorFile(): { path: string; content: string } {
+/** The invented files the read-only Editor opens: the Web tab's header and the Product tab's plan. */
+export function seedEditorFile(path: string = DEMO.editorFile): { path: string; content: string } {
+    if (path === DEMO.productFile) {
+        return {
+            path,
+            content: [
+                "# Acme checkout: what comes next",
+                "",
+                "## Now",
+                "- Show the cart total in the header, with tax.",
+                "",
+                "## Next",
+                "- Saved carts, so a shopper can come back to one.",
+                "- Gift cards at checkout.",
+                "",
+                "## Not yet",
+                "- A second currency. It waits for the first order from abroad.",
+                "",
+            ].join("\n"),
+        };
+    }
     return {
         path: DEMO.editorFile,
         content: [
@@ -601,7 +722,7 @@ function seedTaskListDone(now: number, agentOf: (slug: string) => Obj): Obj[] {
                     state: "merged",
                     draft: false,
                     author: "totals-service",
-                    reviewers: [{ kind: "agent", name: "readme-writer", state: "approved", at: now - 8 * 24 * 60 * 60_000 }],
+                    reviewers: [{ kind: "agent", name: "delivery-lead", state: "approved", at: now - 8 * 24 * 60 * 60_000 }],
                     review_decision: "approved",
                     checks: [{ name: "tests", state: "success" }],
                     mergeable: "clean",
@@ -726,7 +847,7 @@ export function seedTaskDetail(id: string, now = Date.now(), story?: DemoStorySt
 }
 
 export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
-    const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
+    const agents = agentsOf("web").map((a) => kanbanAgent(a.slug, a.state));
     const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
     const tasks = [
         ...seedTaskListEarly(now, agentOf),
@@ -756,12 +877,12 @@ export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
         boards: [boardInfo],
         board: DEMO.boardSlug,
         default_board: DEMO.boardSlug,
-        agent_colors: Object.fromEntries(AGENTS.map((a) => [`demo-uid-${a.slug}`, a.color])),
+        agent_colors: Object.fromEntries(agentsOf("web").map((a) => [`demo-uid-${a.slug}`, a.color])),
         stamp: now,
         now,
         task_total: tasks.length,
         task_limit: 100,
-        names: Object.fromEntries(AGENTS.map((a) => [`demo-uid-${a.slug}`, a.name])),
+        names: Object.fromEntries(agentsOf("web").map((a) => [`demo-uid-${a.slug}`, a.name])),
     };
 }
 

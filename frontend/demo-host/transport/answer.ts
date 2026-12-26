@@ -623,7 +623,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
         return probe ? { data: probe, answer: "seed" } : null;
     }
     if (command === "readeditorfile") {
-        const file = seedEditorFile();
+        const file = seedEditorFile(typeof data?.path === "string" ? data.path : undefined);
         if (typeof data?.path === "string" && data.path !== file.path) return null;
         return {
             data: {
@@ -663,7 +663,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
 }
 
 function fileProbe(data?: Obj): Obj | null {
-    const file = seedEditorFile();
+    const file = seedEditorFile(typeof data?.path === "string" ? data.path : undefined);
     if (typeof data?.path === "string" && data.path !== file.path) return null;
     return {
         size: file.content.length,
