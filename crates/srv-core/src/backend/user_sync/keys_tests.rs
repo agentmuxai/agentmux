@@ -542,3 +542,32 @@ fn a_recovery_member_is_given_the_keys_though_it_has_no_signing_key() {
     a.found("kanban", Policy::Approve);
     assert_eq!(a.with(|ctx| ctx.keys.keys_for(C, &recovery)).len(), 1);
 }
+
+#[test]
+fn putting_one_removal_s_key_back_keeps_the_key_of_another_removal_still_open() {
+    let a = n(1);
+    let store = SqlKeys(&a.conn);
+    let delivery = StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed };
+    let chain_names = |entry: &str| {
+        a.conn.execute("INSERT OR REPLACE INTO db_sync_epochs (collection, epoch, entry) VALUES (?1, 1, ?2)", rusqlite::params![C, entry]).unwrap();
+    };
+    // A removal makes a key and loses its place; another takes the epoch with a key of its own.
+    chain_names("one");
+    assert!(keys::mint(&store, C, 1));
+    let one = *store.get(C, 1).unwrap();
+    assert!(delivery.park(C, 1));
+    chain_names("two");
+    assert!(keys::mint(&store, C, 1));
+    let two = *store.get(C, 1).unwrap();
+    // The first returns while the question is open, so nothing has moved or forgotten the second's key.
+    chain_names("one");
+    assert!(delivery.unpark(C));
+    assert_eq!(*store.get(C, 1).unwrap(), one);
+    // The second returns in its turn, and its key is still there.
+    chain_names("two");
+    assert!(delivery.unpark(C));
+    assert_eq!(*store.get(C, 1).unwrap(), two);
+    chain_names("one");
+    assert!(delivery.unpark(C));
+    assert_eq!(*store.get(C, 1).unwrap(), one);
+}

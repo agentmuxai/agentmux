@@ -278,6 +278,11 @@ impl KeyDelivery for StoreKeys<'_> {
                 continue;
             }
             let Some(key) = self.store.get(collection, place) else { return false };
+            // The epoch's place may hold another removal's key, which `put` would drop: it is moved aside first, and goes back
+            // when that removal does.
+            if self.store.noted(collection, epoch) != entry && !self.park(collection, epoch) {
+                return false;
+            }
             if !self.store.put(collection, epoch, &key) {
                 return false;
             }
