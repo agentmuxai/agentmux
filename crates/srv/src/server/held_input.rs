@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::AppState;
@@ -55,12 +56,22 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
     held.get("messages")?.as_array().filter(|m| !m.is_empty())
 }
 
-/// What is held for this block's agent, oldest first, as (text, whether it has files): Shut down puts the texts back in
-/// the message box, as the block goes.
-pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<(String, bool)> {
+/// A message the person typed that nothing has run.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Typed {
+    pub text: String,
+    pub files: Vec<AttachmentRef>,
+    /// It had more files, which can't be told or are gone.
+    pub lost_files: bool,
+}
+
+/// What is held for this block's agent, oldest first: Shut down puts it back in the message box, as the block goes.
+pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<Typed> {
     let typed = |m: &Value| {
-        let files = m.get("attachments").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        (m.get("text").and_then(Value::as_str).unwrap_or_default().to_string(), files)
+        let named = m.get("attachments").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let files: Vec<_> = named.iter().filter_map(|f| AttachmentRef::deserialize(f).ok()).collect();
+        let text = m.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
+        Typed { text, lost_files: files.len() < named.len(), files }
     };
     held_messages(meta).into_iter().flatten().map(typed).collect()
 }
