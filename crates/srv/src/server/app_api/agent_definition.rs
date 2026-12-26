@@ -61,6 +61,8 @@ pub(crate) struct UpdateRequest {
     spend_cap_usd: Option<Value>,
     /// Zero the agent's spend counted for today.
     reset_spend_today: Option<bool>,
+    /// Statuses sent to the agent wait up to ten minutes while it is idle and reach it together (`backend::message_digest`).
+    message_digest: Option<bool>,
     /// With `route` or `model` on a model route: start a new session on the new model instead of resuming the
     /// conversation, with `handoff` as its first message.
     fresh: Option<bool>,
@@ -312,8 +314,16 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         changed.extend(done);
     }
     let spend_done = spend_apply(state, &target.agent_id, &plan)?;
-    if changed.is_empty() && spend_done.is_empty() {
-        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today (name: rename; environment: env_set)"));
+    // Kept apart from the definition's own fields, like the spend cap: an agent of another channel has no local row.
+    let mut digest_set = false;
+    if let Some(on) = req.message_digest {
+        crate::backend::message_digest::set(&state.mstore, &target.agent_id, on).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents update: {e}")))?;
+        // Switched off, what waits goes on the replay's next pass: make that now.
+        crate::backend::reactive::held_jekt_wake().notify_one();
+        digest_set = true;
+    }
+    if changed.is_empty() && spend_done.is_empty() && !digest_set {
+        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today, message_digest (name: rename; environment: env_set)"));
     }
     // A request that only changes the spend cap leaves the definition as it is.
     if !changed.is_empty() {
@@ -321,6 +331,9 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
             return Err(refuse(StatusCode::NOT_FOUND, format!("no agent '{}' on this machine", req.agent)));
         }
         publish_changed(state);
+    }
+    if digest_set {
+        changed.push("message_digest");
     }
     Ok(Updated { agent_id: target.agent_id, changed, spend_done, applied, warning })
 }
