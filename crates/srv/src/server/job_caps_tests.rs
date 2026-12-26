@@ -307,7 +307,8 @@ async fn an_agent_cannot_resume_a_drone_trigger_that_messages_a_provider_with_no
             prompt: "go".to_string(),
             ..Default::default()
         });
-        let trigger = crate::drone::types::DroneTrigger { name: "nightly".into(), kind: "cron".into(), cron: "0 2 * * *".into(), tz: "UTC".into(), ..Default::default() };
+        // Off: a trigger is on unless it says otherwise, and one already on is not being turned on.
+        let trigger = crate::drone::types::DroneTrigger { name: "nightly".into(), enabled: false, kind: "cron".into(), cron: "0 2 * * *".into(), tz: "UTC".into(), ..Default::default() };
         let drone = crate::drone::types::DroneDefinition {
             id: String::new(),
             name: format!("To {target}"),
