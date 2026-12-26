@@ -317,7 +317,7 @@ jobs:
           fi
 
   rust:
-    name: check --tests + test (${{ matrix.os }})
+    name: check --tests + test (${{ matrix.os }}${{ matrix.half == 'core' && ', server core' || '' }})
     needs: changes
     # `!= 'false'` rather than `== 'true'`, and `!cancelled()` rather than the
     # default implicit success(), are both load-bearing. If the `changes` job
@@ -330,6 +330,11 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
+        # In the merge queue (Ubuntu only) the tests run as two legs on two runners, because one runner compiled the two
+        # server harnesses one after the other and was cut at the job's limit (2026-12-25). `server` builds the server
+        # layer's and mcp's tests and checks the other crates; `core` builds the library tests, the server core's among
+        # them. Together they run what the one leg ran (scripts/ci-nextest-run.sh, CI_QUEUE_HALF). A PR keeps one leg.
+        half: ${{ fromJSON(needs.changes.outputs.queue == 'true' && '["server", "core"]' || '["all"]') }}
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -609,6 +614,7 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
+          CI_QUEUE_HALF: ${{ matrix.half }}
           # The attempt limits: a full PR run takes up to 39 minutes (the 2026-12-24 measure, in the job's comment
           # above); the first attempt of a PR is ended at 52 and tried once more, with 45: the retry reuses the crates
           # that finished, but compiles again whatever was being compiled, then runs all the tests. In the merge queue (80
@@ -661,7 +667,7 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-resource-trace-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.half }}
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore

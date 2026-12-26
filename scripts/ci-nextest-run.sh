@@ -306,19 +306,32 @@ attempt() {
         # compiling: with one job each rustc also gets one LLVM thread, and the core's harness took 5.5 minutes, not 3.5).
         # The order keeps what the staged calls were for: the server layer's harness (8 to 9 GB) is built alone, and the
         # run's call then builds the core's harness (about 10 GB) beside only small crates (mcp, common's one test).
-        # shellcheck disable=SC2086 # pkgs is a list of arguments
-        cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
-        # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
-        # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
-        # build).
-        cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # The queue runs as two legs on two runners (ci-pr.yml, the rust job's matrix): CI_QUEUE_HALF=server builds the
+        # server layer's and mcp's tests and checks the other crates, core builds the library tests. With no half named
+        # one run does both. Both name the same packages, so each leg builds with the features of the whole.
+        local half="${CI_QUEUE_HALF:-all}" targets
+        case "$half" in
+            all) targets="--lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            server) targets="--bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory" ;;
+            core) targets="--lib" ;;
+            *) echo "ci-nextest-run: CI_QUEUE_HALF is all, server or core, not '$half'" >&2; return 2 ;;
+        esac
+        if [ "$half" != core ]; then
+            # shellcheck disable=SC2086 # pkgs is a list of arguments
+            cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
+            # The queue builds only what its tests need: srv's unit tests (where most guards are), mcp's unit tests and
+            # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
+            # build).
+            cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+        fi
         # One job for this call, as for a PR's last build. 2026-12-23: with two, the step's memory demand peaked at a
         # median 16.7 GB (17.8 at most) and it swapped 5.1 GB (6.9 of the 7 GB allowed), and 7 of about 200 queue runs
         # lost their runner in two days; a PR's one job peaked at 15.4 GB with 2.5 GB swapped, and none of 138 PR runs
         # in the same window did. That memory is the cause is likely, not proven: a dead runner leaves no log. It costs
         # a minute or two (the core's harness then has one LLVM thread).
         # shellcheck disable=SC2086
-        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # shellcheck disable=SC2086 # targets is a list of arguments
+        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs $targets 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
     fi
     # One build of everything, with one job, and the run after it. A PR attempt used to build the core's test harness
@@ -332,6 +345,12 @@ attempt() {
     # come from the cache; a PR that changes the lock file compiles them here with one job.
     # shellcheck disable=SC2086
     CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG" || return $?
+    # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
+    # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
+    # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
+    # shellcheck disable=SC2086
+    cargo nextest run --profile ci $pkgs -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
+    bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
     # shellcheck disable=SC2086
     cargo nextest run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG"
 }

@@ -22,7 +22,8 @@ export function sameAgentNode(a: AgentTreeNode, b: AgentTreeNode): boolean {
     return sameValue(a, b);
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+/** Deep equality of plain data; anything it does not know is compared by identity. */
+export function sameValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
     if (a instanceof Date || b instanceof Date) {
         return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
