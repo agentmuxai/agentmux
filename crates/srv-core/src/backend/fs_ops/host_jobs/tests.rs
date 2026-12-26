@@ -77,6 +77,7 @@ async fn files_and_folders_go_up_to_a_host_and_back_down() {
     let end = finished(&seen).await;
     assert_eq!(end.state, FsOpEventState::Done, "{end:?}");
     assert_eq!(end.done_bytes, end.total_bytes);
+    assert_eq!(end.wrote_anew, Some(true));
     assert_eq!(
         std::fs::read(remote.path().join("proj/src/big.bin")).unwrap(),
         big
@@ -196,6 +197,52 @@ async fn a_move_within_one_host_is_a_rename_there() {
     assert_eq!(end.state, FsOpEventState::Done, "{end:?}");
     assert_eq!(std::fs::read(remote.path().join("b/x.txt")).unwrap(), b"x");
     assert!(!remote.path().join("a/x.txt").exists());
+    assert_eq!(end.wrote_anew, None, "a rename keeps what the file had");
+}
+
+/// The pane tells the person about attributes by this: set for a Replace within one host, which copies, and
+/// not for a conflict that was skipped.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_file_written_anew_is_reported_so() {
+    let remote = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(remote.path().join("a")).unwrap();
+    std::fs::create_dir_all(remote.path().join("b")).unwrap();
+    std::fs::write(remote.path().join("a/x.txt"), b"new").unwrap();
+    std::fs::write(remote.path().join("b/x.txt"), b"old").unwrap();
+    let h = host(remote.path()).await;
+    for (choice, wrote) in [
+        (FsOpChoice::Skip, None),
+        (FsOpChoice::Replace, Some(true)),
+    ] {
+        let (emit, seen) = events();
+        let op = start(
+            FsOpKind::Move,
+            h.clone(),
+            vec![display_path(&remote.path().join("a/x.txt"))],
+            h.clone(),
+            display_path(&remote.path().join("b")),
+            emit,
+        )
+        .await
+        .unwrap();
+        for _ in 0..500 {
+            if seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.state == FsOpEventState::Conflict)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        JOBS.resolve(&op.op_id, None, choice, false).unwrap();
+        let end = finished(&seen).await;
+        assert_eq!(end.state, FsOpEventState::Done, "{end:?}");
+        assert_eq!(end.wrote_anew, wrote, "{end:?}");
+    }
+    assert_eq!(std::fs::read(remote.path().join("b/x.txt")).unwrap(), b"new");
 }
 
 /// Canceled mid-file: nothing half-written is left on the host.

@@ -57,14 +57,7 @@ export type OpView = FsOpEvent & {
     label: string;
     /** What the caller handed to `start` for this op, kept until it ends (the model's undo for a move). */
     tag?: unknown;
-    /** Its contents cross SSH, which carries no extended attributes (tags, comments, data streams). */
-    attributesNotKept?: boolean;
 };
-
-/** Whether a job between these connections writes files anew over SSH. A move within one host is a rename there. */
-function leavesAttributes(kind: "copy" | "move", from?: string, to?: string): boolean {
-    return Boolean(from || to) && !(kind === "move" && from === to);
-}
 
 /** Follows the jobs started from one pane (the events are scoped to it). */
 export class FilesOps {
@@ -72,7 +65,6 @@ export class FilesOps {
     private readonly setOps: (fn: (o: OpView[]) => OpView[]) => void;
     private readonly labels = new Map<string, string>();
     private readonly tags = new Map<string, unknown>();
-    private readonly unkept = new Set<string>();
     /** `fs.op.start` calls awaiting their reply. srv starts the op before it
      *  answers, so its events, even the last, can arrive first (muxreview on
      *  #4221): they wait here until the reply names the op. */
@@ -113,7 +105,7 @@ export class FilesOps {
     }
 
     private apply(data: FsOpEvent & { unseen?: boolean }): void {
-        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? t("files.op.unnamed"), tag: this.tags.get(data.op_id), attributesNotKept: this.unkept.has(data.op_id) };
+        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? t("files.op.unnamed"), tag: this.tags.get(data.op_id) };
         const finished = isFinal(data.state);
         this.setOps((list) => {
             const rest = list.filter((o) => o.op_id !== data.op_id);
@@ -122,7 +114,6 @@ export class FilesOps {
         if (finished) {
             this.labels.delete(data.op_id);
             this.tags.delete(data.op_id);
-            this.unkept.delete(data.op_id);
             this.onFinished?.(view);
         }
     }
@@ -156,7 +147,6 @@ export class FilesOps {
         const label = sources.length === 1 ? baseName(sources[0]) : t("files.op.items", { count: sources.length });
         this.labels.set(res.op_id, label);
         if (tag !== undefined) this.tags.set(res.op_id, tag);
-        if (leavesAttributes(kind, where.sourceConnection, where.connection)) this.unkept.add(res.op_id);
         const held = this.early.get(res.op_id);
         this.early.delete(res.op_id);
         if (held) {
@@ -229,6 +219,14 @@ export function opProgressParts(op: OpView): { head: string; tail: string } {
 
 /** What the status line says when an op ends. */
 export function opFinishedText(op: OpView): { text: string; tone: "info" | "error" } {
+    const said = endingText(op);
+    // However it ended: what was written anew over SSH has no extended attributes (tags, comments, streams).
+    if (!op.wrote_anew) return said;
+    const gap = /[.!?]$/.test(said.text) ? " " : ". ";
+    return { ...said, text: `${said.text}${gap}${t("filesModel.attributesNotKept")}` };
+}
+
+function endingText(op: OpView): { text: string; tone: "info" | "error" } {
     const move = op.kind === "move";
     const name = op.label;
     if (op.unseen) return { text: move ? t("files.op.moveUnseen", { name }) : t("files.op.copyUnseen", { name }), tone: "info" };
@@ -244,15 +242,12 @@ export function opFinishedText(op: OpView): { text: string; tone: "info" | "erro
         return { text: move ? t("files.op.moveFailed", { reason }) : t("files.op.copyFailed", { reason }), tone: "error" };
     }
     const failed = op.failures?.length ?? 0;
-    // Said once something has landed without them.
-    const unkept = op.attributesNotKept && op.done_items > failed ? `. ${t("filesModel.attributesNotKept")}` : "";
     if (failed > 0) {
         const first = op.failures![0];
         const values = { done: op.done_items - failed, total: op.total_items, name: baseName(first.path), reason: first.error ?? t("files.op.failed") };
         const summary = move ? t("files.op.movedPartly", values) : t("files.op.copiedPartly", values);
         const more = failed > 1 ? ` ${t("files.op.andMore", { count: failed - 1 })}` : "";
-        return { text: `${summary}${more}${unkept}`, tone: "error" };
+        return { text: `${summary}${more}`, tone: "error" };
     }
-    const done = move ? t("files.op.moved", { name }) : t("files.op.copied", { name });
-    return { text: `${done}${unkept}`, tone: "info" };
+    return { text: move ? t("files.op.moved", { name }) : t("files.op.copied", { name }), tone: "info" };
 }

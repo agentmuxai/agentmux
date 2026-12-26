@@ -1172,7 +1172,7 @@ export class FilesModel {
     /** What a finished copy or move says, and Undo for a move that landed as planned. */
     private onOpFinished(op: OpView): void {
         const text = opFinishedText(op);
-        const ms = op.state === "done" && !op.failures?.length && !op.attributesNotKept ? 4000 : 10000;
+        const ms = op.state === "done" && !op.failures?.length && !op.wrote_anew ? 4000 : 10000;
         this.setStatus(text, ms);
         // Undo is offered once the destination shows the move landed as planned.
         void this.noteMoveForUndo(op).then((undoable) => {

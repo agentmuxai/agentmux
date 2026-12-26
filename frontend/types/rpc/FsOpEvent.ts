@@ -33,4 +33,9 @@ error?: string,
  * Per-item failures, by source path, on a final event. Absent when
  * none failed.
  */
-failures?: Array<FsOpResult>, };
+failures?: Array<FsOpResult>,
+/**
+ * Set once the op has written a file or folder anew where one side is over SSH, which carries no extended
+ * attributes. A rename keeps them. Absent until then, and for a job on this computer.
+ */
+wrote_anew?: boolean, };
