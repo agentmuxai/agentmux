@@ -101,17 +101,21 @@ async function saveTexts(agentId: string, messages: UnsentMessage[]): Promise<Un
     }
 }
 
-/** The shutdown did not happen: the pane still has its box, so they go back into it. */
+/**
+ * The shutdown did not happen: the pane still has its box, so they go back into it. What the draft took comes out again,
+ * with anything else it holds: the tray has them from here, each file once however many messages had it.
+ */
 export async function putBackUnsent(blockId: string, { messages }: Unsent): Promise<void> {
-    for (const { text, attachments, draftOf } of messages) {
-        // What the draft took comes out again, with anything else it holds: the tray has them from here.
-        const taken = draftOf ? await takeDraftFiles(draftOf) : [];
-        const files = [...(attachments ?? []), ...taken.filter((t) => !attachments?.some((a) => a.id === t.id))];
-        if (files.length > 0) {
-            // Loaded here: the tray brings the app's global store with it, which nothing else in this module needs.
-            const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-            await getAttachmentDraft(blockId).restoreRefs(files);
-        }
-        restoreToComposer(blockId, text);
+    const files = new Map<string, AttachmentRef>();
+    const add = (more: AttachmentRef[]) => {
+        for (const file of more) if (!files.has(file.id)) files.set(file.id, file);
+    };
+    for (const { attachments } of messages) add(attachments ?? []);
+    for (const agentId of new Set(messages.map((m) => m.draftOf))) if (agentId) add(await takeDraftFiles(agentId));
+    if (files.size > 0) {
+        // Loaded here: the tray brings the app's global store with it, which nothing else in this module needs.
+        const { getAttachmentDraft } = await import("../attachments/attachment-draft");
+        await getAttachmentDraft(blockId).restoreRefs([...files.values()]);
     }
+    for (const { text } of messages) restoreToComposer(blockId, text);
 }
