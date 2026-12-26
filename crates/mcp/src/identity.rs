@@ -454,6 +454,6 @@ mod signed_jekt_tests {
     fn a_display_name_target_is_sent_as_its_route_name() {
         assert_eq!(signed_jekt(None, "Loap #3", "hi").target_agent, "Loap-3");
         assert_eq!(signed_jekt(None, "agent2", "hi").target_agent, "agent2");
-        assert_eq!(signed_jekt(None, "agent2@narko", "hi").target_agent, "agent2@narko");
+        assert_eq!(signed_jekt(None, "agent2@niche", "hi").target_agent, "agent2@niche");
     }
 }

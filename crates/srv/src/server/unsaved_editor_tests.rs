@@ -127,6 +127,10 @@ async fn text_typed_while_the_close_waits_keeps_the_pane() {
     assert_eq!(ended.status, "failed");
     assert!(ended.error.as_deref().is_some_and(|e| e.starts_with("UNSAVED:")), "{:?}", ended.error);
     assert!(still_there(&state, &s.editor).await);
+    // The pane is told it did not close, after the banner went for a close that was starting.
+    let told = state.broker.read_event_history(pending_shutdown::EVENT_SHUTDOWN_PENDING_CLEARED, &format!("block:{}", s.editor), 8);
+    let last = told.into_iter().filter_map(|e| e.data).last().expect("a cleared event");
+    assert_eq!(last["outcome"], "failed", "{last}");
 }
 
 #[tokio::test]

@@ -253,12 +253,12 @@ fn the_endpoint_names_are_allowed_and_other_harnesses_endpoints_are_not() {
 
 #[test]
 fn a_server_address_is_plain_http_or_https_with_no_sign_in_query_or_fragment() {
-    for ok in ["http://192.0.2.68:11434", "http://localhost:11434", "https://llm.example.com/v1", "http://[::1]:8080", "https://proxy.example.com:8443/anthropic"] {
+    for ok in ["http://192.0.2.64:11434", "http://localhost:11434", "https://llm.example.com/v1", "http://[::1]:8080", "https://proxy.example.com:8443/anthropic"] {
         assert_eq!(value_problem("ANTHROPIC_BASE_URL", ok), None, "{ok}");
     }
     for bad in [
         "",
-        "192.0.2.68:11434",
+        "192.0.2.64:11434",
         "ftp://x.example.com",
         "file:///etc/passwd",
         "http://user:pw@example.com",
@@ -322,7 +322,7 @@ fn only_api_anthropic_com_over_https_is_anthropic() {
         "http://api.anthropic.com",
         "https://api.anthropic.com.evil.example",
         "https://example.com/api.anthropic.com",
-        "http://192.0.2.68:11434",
+        "http://192.0.2.64:11434",
         "https://anthropic.com",
         "https://api.anthropic.com:x@evil.example",
         "https://api.anthropic.com@evil.example/",
@@ -336,24 +336,24 @@ fn only_api_anthropic_com_over_https_is_anthropic() {
 
 #[test]
 fn a_key_is_never_shown_to_an_agent_but_the_address_and_models_are() {
-    let text = "ANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_AUTH_TOKEN=ollama\nANTHROPIC_MODEL=flint:40b-a2b\n";
+    let text = "ANTHROPIC_BASE_URL=http://192.0.2.64:11434\nANTHROPIC_AUTH_TOKEN=ollama\nANTHROPIC_MODEL=flint:40b-a2b\n";
     let shown = redacted(text);
-    assert!(shown.contains("ANTHROPIC_BASE_URL=http://192.0.2.68:11434"), "{shown}");
+    assert!(shown.contains("ANTHROPIC_BASE_URL=http://192.0.2.64:11434"), "{shown}");
     assert!(shown.contains("ANTHROPIC_MODEL=flint:40b-a2b"), "{shown}");
     assert!(shown.contains("ANTHROPIC_AUTH_TOKEN=[hidden]"), "{shown}");
     assert!(!shown.contains("ollama"), "{shown}");
     let change = diff("", text);
     assert_eq!(change.added["ANTHROPIC_AUTH_TOKEN"], HIDDEN);
-    assert_eq!(change.added["ANTHROPIC_BASE_URL"], "http://192.0.2.68:11434");
+    assert_eq!(change.added["ANTHROPIC_BASE_URL"], "http://192.0.2.64:11434");
 }
 
 #[test]
 fn an_edit_sets_the_endpoint_and_keeps_the_operators_other_lines() {
     let current = "# mine\nPATH_NOTE=1\nOPENAI_API_KEY=operator-secret\n";
-    let set = map(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434"), ("ANTHROPIC_AUTH_TOKEN", "ollama"), ("ANTHROPIC_MODEL", "flint:40b-a2b")]);
+    let set = map(&[("ANTHROPIC_BASE_URL", "http://192.0.2.64:11434"), ("ANTHROPIC_AUTH_TOKEN", "ollama"), ("ANTHROPIC_MODEL", "flint:40b-a2b")]);
     let text = edit(current, &set, &[]).unwrap();
     assert!(text.starts_with(current), "{text}");
-    assert!(text.contains("ANTHROPIC_BASE_URL=http://192.0.2.68:11434\n"), "{text}");
+    assert!(text.contains("ANTHROPIC_BASE_URL=http://192.0.2.64:11434\n"), "{text}");
     assert!(edit(current, &map(&[("ANTHROPIC_BASE_URL", "http://u:p@host")]), &[]).is_err());
 }
 
@@ -365,9 +365,9 @@ fn names_in_the_list_are_found_in_a_change() {
     assert!(diff("ANTHROPIC_MODEL=a\n", "ANTHROPIC_MODEL=b\n").touches_endpoint());
     assert!(diff("ANTHROPIC_API_KEY=ollama\n", "").touches_endpoint());
     // What needs a server to reach is setting an endpoint name: not removing one, not a model name.
-    assert!(diff("", "ANTHROPIC_BASE_URL=http://192.0.2.68:11434\n").sets_endpoint());
+    assert!(diff("", "ANTHROPIC_BASE_URL=http://192.0.2.64:11434\n").sets_endpoint());
     assert!(diff("API_TIMEOUT_MS=1\n", "API_TIMEOUT_MS=2\n").sets_endpoint());
-    assert!(!diff("ANTHROPIC_BASE_URL=http://192.0.2.68:11434\n", "").sets_endpoint());
+    assert!(!diff("ANTHROPIC_BASE_URL=http://192.0.2.64:11434\n", "").sets_endpoint());
     assert!(!diff("", "ANTHROPIC_MODEL=a\n").sets_endpoint());
     assert!(!diff("", "TZ=UTC\n").sets_endpoint());
 

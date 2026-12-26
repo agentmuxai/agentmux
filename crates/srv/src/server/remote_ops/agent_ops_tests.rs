@@ -16,7 +16,7 @@ fn caller() -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-rop".into(),
         slug: "rop".into(),
-        machine: "narko".into(),
+        machine: "niche".into(),
         instance_id: "inst".into(),
         install_trusted: true,
         verification: Verification::Lan,
@@ -95,7 +95,7 @@ async fn a_remote_agent_sets_a_seat_under_the_same_checks_as_a_local_one() {
     let target = agent(&state, "container");
     // The caller is the target's lead (a lead on another machine is stored `Name@host`): the one way an agent there, with no
     // role listed for it, changes a seat here.
-    let by_lead = crate::registry::AgentSeat { role: "worker".into(), lead: Some("rop@narko".into()), ..Default::default() };
+    let by_lead = crate::registry::AgentSeat { role: "worker".into(), lead: Some("rop@niche".into()), ..Default::default() };
     state.mstore.agent_seat_set(&target.id, Some(&by_lead)).unwrap();
     let stranger = RemoteCaller { slug: "stranger".into(), ..caller() };
     let e = set_seat(&state, &stranger, json!({ "seats": [{ "agent": target.slug, "seat": { "role": "specialist" } }] })).await.unwrap_err();

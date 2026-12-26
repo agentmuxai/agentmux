@@ -1087,37 +1087,37 @@ mod tests {
     #[test]
     fn a_correctly_signed_wan_message_verifies() {
         let (public_key, private_key) = generate_wan_keypair(lan_seed(11));
-        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello").unwrap();
-        assert!(verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &sig));
+        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello").unwrap();
+        assert!(verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &sig));
     }
 
     #[test]
     fn a_wan_signature_does_not_verify_under_another_agents_key() {
         let (_, private_key) = generate_wan_keypair(lan_seed(11));
         let (other_public, _) = generate_wan_keypair(lan_seed(12));
-        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello").unwrap();
-        assert!(!verify_wan_jekt(&other_public, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &sig));
+        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello").unwrap();
+        assert!(!verify_wan_jekt(&other_public, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &sig));
     }
 
     #[test]
     fn tampering_with_any_wan_field_breaks_verification() {
         let (public_key, private_key) = generate_wan_keypair(lan_seed(11));
-        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello").unwrap();
-        assert!(!verify_wan_jekt(&public_key, "msg-2", "agentx", "narko", "stable", "agenty", 1_000, "hello", &sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "someoneelse", "narko", "stable", "agenty", 1_000, "hello", &sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agentz", 1_000, "hello", &sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_001, "hello", &sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "goodbye", &sig));
+        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello").unwrap();
+        assert!(!verify_wan_jekt(&public_key, "msg-2", "agentx", "niche", "stable", "agenty", 1_000, "hello", &sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "someoneelse", "niche", "stable", "agenty", 1_000, "hello", &sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agentz", 1_000, "hello", &sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_001, "hello", &sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "goodbye", &sig));
     }
 
     #[test]
     fn wan_malformed_inputs_fail_rather_than_panic() {
         let (public_key, private_key) = generate_wan_keypair(lan_seed(11));
-        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello").unwrap();
+        let sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello").unwrap();
         assert!(sign_wan_jekt(&[1u8; 16], "m", "a", "h", "c", "b", 1, "x").is_none());
-        assert!(!verify_wan_jekt(&[0u8; 16], "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", "!!not base64!!"));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", ""));
+        assert!(!verify_wan_jekt(&[0u8; 16], "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", "!!not base64!!"));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", ""));
     }
 
     #[test]
@@ -1131,20 +1131,20 @@ mod tests {
         // of failing.
         let (public_key, private_key) = generate_wan_keypair(lan_seed(14));
         let sig =
-            sign_wan_jekt(&private_key, "msg-1", "lark", "narko", "stable", "agenty", 1_000, "hello")
+            sign_wan_jekt(&private_key, "msg-1", "lark", "niche", "stable", "agenty", 1_000, "hello")
                 .unwrap();
 
         assert!(verify_wan_jekt(
-            &public_key, "msg-1", "lark", "narko", "stable", "agenty", 1_000, "hello", &sig
+            &public_key, "msg-1", "lark", "niche", "stable", "agenty", 1_000, "hello", &sig
         ));
         // Same agent, same account, different machine → not the same claim.
         assert!(!verify_wan_jekt(
-            &public_key, "msg-1", "lark", "area54", "stable", "agenty", 1_000, "hello", &sig
+            &public_key, "msg-1", "lark", "atrium", "stable", "agenty", 1_000, "hello", &sig
         ));
         // Same agent, same machine, different build channel → also distinct,
         // because that is a different data dir, database, and keypair.
         assert!(!verify_wan_jekt(
-            &public_key, "msg-1", "lark", "narko", "local-dev", "agenty", 1_000, "hello", &sig
+            &public_key, "msg-1", "lark", "niche", "local-dev", "agenty", 1_000, "hello", &sig
         ));
     }
 
@@ -1159,17 +1159,17 @@ mod tests {
         let seed = lan_seed(13);
         let (public_key, private_key) = generate_wan_keypair(seed);
 
-        let wan_sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello").unwrap();
+        let wan_sig = sign_wan_jekt(&private_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello").unwrap();
         let lan_sig = sign_lan_jekt(&private_key, "msg-1", "agentx", "agenty", 1_000, "hello").unwrap();
         let channel_sig =
             sign_channel_jekt(&private_key, "msg-1", "agentx", "chan-a", "agenty", 1_000, "hello")
                 .unwrap();
 
         // Each verifies only under its own tier's verifier.
-        assert!(verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &wan_sig));
+        assert!(verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &wan_sig));
         assert!(!verify_lan_jekt(&public_key, "msg-1", "agentx", "agenty", 1_000, "hello", &wan_sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &lan_sig));
-        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "narko", "stable", "agenty", 1_000, "hello", &channel_sig
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &lan_sig));
+        assert!(!verify_wan_jekt(&public_key, "msg-1", "agentx", "niche", "stable", "agenty", 1_000, "hello", &channel_sig
         ));
         assert_ne!(wan_sig, lan_sig);
     }
@@ -1273,7 +1273,7 @@ mod tests {
             ("agent id", Box::new(|r| r.agent_id = "lark".into())),
             ("uppercased agent id", Box::new(|r| r.agent_id = "Camper".into())),
             ("channel", Box::new(|r| r.channel = "beta".into())),
-            ("host hint", Box::new(|r| r.host_hint = "area54".into())),
+            ("host hint", Box::new(|r| r.host_hint = "atrium".into())),
             ("issued_at", Box::new(|r| r.issued_at += 1)),
             ("cert sig", Box::new(|r| r.cert_sig = V_REVOKE_SIG.into())),
             ("garbage key", Box::new(|r| r.agent_pubkey = "not base64".into())),
@@ -1290,7 +1290,7 @@ mod tests {
         let (agent_public_key, _) = generate_wan_keypair([2; 32]);
         let record = WanKeyRecord::certify(&[1; 32], "Camper", "stable", &agent_public_key, "narko", V_ISSUED_AT).unwrap();
         assert_eq!(record, vector_record());
-        assert!(WanKeyRecord::certify(&[1; 31], "camper", "stable", &agent_public_key, "narko", 0).is_none());
+        assert!(WanKeyRecord::certify(&[1; 31], "camper", "stable", &agent_public_key, "niche", 0).is_none());
     }
 
     #[test]
@@ -1375,7 +1375,7 @@ mod tests {
         // `stable`: both halves are individually valid, so the only question is
         // the §2.3 match, which is case-insensitive.
         let (agent_public_key, agent_private_key) = generate_wan_keypair([2; 32]);
-        let record = WanKeyRecord::certify(&[1; 32], "camper", "Stable", &agent_public_key, "narko", V_ISSUED_AT).unwrap();
+        let record = WanKeyRecord::certify(&[1; 32], "camper", "Stable", &agent_public_key, "niche", V_ISSUED_AT).unwrap();
         let sig = sign_wan_jekt(&agent_private_key, "msg-1", "Camper", V_INSTANCE_ID, "stable", "agent2", V_MSG_TS, "hello").unwrap();
         let carried = WanCarried {
             sig: &sig,
@@ -1398,14 +1398,14 @@ mod tests {
 
     #[test]
     fn host_hints_and_display_labels() {
-        assert!(is_valid_wan_host_hint("narko"));
+        assert!(is_valid_wan_host_hint("niche"));
         assert!(is_valid_wan_host_hint("host-1.lan"));
-        for bad in ["", "Narko", "narko~x", "has space", "ümlaut", &"a".repeat(49)] {
+        for bad in ["", "Niche", "niche~x", "has space", "ümlaut", &"a".repeat(49)] {
             assert!(!is_valid_wan_host_hint(bad), "{bad:?}");
         }
-        assert_eq!(wan_instance_display_label("narko", V_INSTANCE_ID), "narko~gr2q7gf5");
+        assert_eq!(wan_instance_display_label("niche", V_INSTANCE_ID), "niche~gr2q7gf5");
         // A sender-chosen label that tries to smuggle its own suffix renders as `?`.
-        assert_eq!(wan_instance_display_label("narko~abcdefgh", V_INSTANCE_ID), "?~gr2q7gf5");
+        assert_eq!(wan_instance_display_label("niche~abcdefgh", V_INSTANCE_ID), "?~gr2q7gf5");
     }
 }
 

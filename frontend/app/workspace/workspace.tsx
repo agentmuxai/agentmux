@@ -129,7 +129,7 @@ function createTabSwitchCoverReveal(displayedTabId: Accessor<string>, tabEls: Ma
                     // A browser pane cut away or hidden under the cover hands over a fresh frame first, so the fade
                     // uncovers the settled page instead of an empty placeholder that pops when the cover goes. Asked
                     // here rather than when the tab was first displayed: started during the switch's own work, the
-                    // capture took longer than the settle wait it overlapped and every switch waited for it (bookee,
+                    // capture took longer than the settle wait it overlapped and every switch waited for it (bureau,
                     // task #49764), and the tab is settled now, so it is the fastest place to ask.
                     const painted = await refreshPaneFreezeFrames();
                     if (!stillCurrent()) return;
@@ -180,7 +180,7 @@ function WorkspaceElem(): JSX.Element {
     // Displayed tab id — mirrors `tabId()`, but its OWN update is wrapped in
     // `document.startViewTransition()` so the swap uses Chromium's real
     // cached-snapshot cross-fade (ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_
-    // 2026_09_15.md) instead of a hard cut. `tabId()` itself is untouched —
+    // 2026_09_15) instead of a hard cut. `tabId()` itself is untouched —
     // it stays the backend-authoritative signal `gateHides` and everything
     // else already depends on. Only the content-visibility/pointer-events
     // bindings below read this derived signal; it's a presentation-only
@@ -515,7 +515,7 @@ function WorkspaceElem(): JSX.Element {
                                         // reactivating a tab meant the browser laying out and
                                         // painting it from zero, same as first insertion.
                                         display: "flex",
-                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md:
+                                        // ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15:
                                         // an inactive tab's whole content div is
                                         // content-visibility:hidden rather than display:none —
                                         // SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md measured

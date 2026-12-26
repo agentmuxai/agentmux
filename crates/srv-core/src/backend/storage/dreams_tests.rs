@@ -188,6 +188,7 @@ fn a_held_dream_says_why_and_a_failed_one_says_what_broke() {
         ),
         ("held", "account out of quota", "")
     );
+    assert_eq!(held.ended_at_ms, Some(NOW), "a pass held before it started has ended");
     // What held it passes: back to the queue, with no reason left over.
     assert!(s
         .dream_move("h", state::HELD, state::QUEUED, "ignored", "srv", NOW + 1)

@@ -412,7 +412,8 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
     resume_session_id
 }
 
-/// The newest provider session the shared registry has for the agent.
+/// The agent's newest provider session. The shared registry holds only agents with a name of their own there; the session of
+/// any other (one that was moved, imported or spawned) is in the agent's own row alone.
 pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<String> {
     mstore.shared_agent_registry()
         .and_then(|reg| reg.list_active().ok())
@@ -425,6 +426,9 @@ pub(crate) fn newest_session(mstore: &Store, definition_id: &str) -> Option<Stri
                 .max_by_key(|r| r.data.last_launched_at_ms)
         })
         .and_then(|r| r.data.session_id)
+        // Asked only when the registry says nothing. Its "" is an answer: that session was ended on purpose, so what the row
+        // still says is not brought back either.
+        .or_else(|| mstore.instance_get(definition_id).ok().flatten().map(|row| row.session_id))
         .filter(|s| !s.is_empty())
 }
 
@@ -543,16 +547,23 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     // `layout.open` and Import…: the pane already exists and sits
     // in the rebuilt tree — give it the agent's meta through
     // the reducer (like `pane.open`'s editor reuse) and skip
-    // the layout insert (`create_agent_block`'s job).
-    let target_block = mstore
-        .get::<Block>(target)
-        .map_err(|e| format!("agent.open: read target pane: {e}"))?
-        .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
-    if obj::meta_get_string(&target_block.meta, "view", "") != "agent"
-        || !obj::meta_get_string(&target_block.meta, "agentId", "").is_empty()
-    {
-        return Err("agent.open: the target pane is not an empty agent pane".to_string());
-    }
+    // the layout insert (`start_then_show`'s job).
+    let empty_pane = || -> Result<Block, String> {
+        let block = mstore
+            .get::<Block>(target)
+            .map_err(|e| format!("agent.open: read target pane: {e}"))?
+            .ok_or_else(|| format!("agent.open: no such pane: {target}"))?;
+        if obj::meta_get_string(&block.meta, "view", "") != "agent" || !obj::meta_get_string(&block.meta, "agentId", "").is_empty() {
+            return Err("agent.open: the target pane is not an empty agent pane".to_string());
+        }
+        Ok(block)
+    };
+    empty_pane()?;
+    // An agent that left the pane was stopped, but its controller stayed: it is not the arriving agent's.
+    // Its process has ended before this pane says anything about the arriving one.
+    crate::sagas::agent_teardown::end_left_behind(target).await;
+    // Read again: the pane may have been given an agent during that wait.
+    let target_block = empty_pane()?;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
@@ -581,51 +592,73 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     Ok(target.to_string())
 }
 
-/// Step 7 for a new pane: create the block through the reducer, then place it in the layout (or park it for a start).
+/// Step 7: the block the agent runs in, the pane named by `into_block` or a new one.
+pub(super) async fn agent_block(state: &AppState, tab_id: &str, meta: &MetaMapType, into_block: Option<&str>, headless: bool) -> Result<String, String> {
+    let meta_val = serde_json::to_value(meta).map_err(|e| format!("agent.open: meta serialize: {e}"))?;
+    match into_block {
+        Some(target) => fill_existing_pane(state, target, meta_val).await,
+        None => create_agent_block(state, tab_id, meta_val, headless).await,
+    }
+}
+
+/// Step 7 for a new pane: create the block through the reducer (parked for a start). It has no place in the layout
+/// until [`start_then_show`] gives it one.
 ///
 /// Through the reducer (#1681), not wcore-direct: a store-only block is invisible to the reducer-canonical
 /// `state.blocks` (only hydrated from SQLite at bootstrap), so tearing this agent pane off later was rejected
 /// "block not found". `BlockCreated` carries meta, and `apply_block_created` writes the mstore Block, which the
 /// controller resync reloads by id.
-pub(super) async fn create_agent_block(
-    state: &AppState,
-    tab_id: &str,
-    meta_val: serde_json::Value,
-    headless: bool,
-    cmd: &CommandAgentOpenData,
-) -> Result<String, String> {
+pub(super) async fn create_agent_block(state: &AppState, tab_id: &str, meta_val: serde_json::Value, headless: bool) -> Result<String, String> {
     let block_id = crate::server::service::create_block_in_tab(state, tab_id, meta_val, "agent.open").await?;
-
-    // Place it: srv's tree, then the queued `insert` for the
-    // window. Best-effort: a failure leaves the block unplaced,
-    // for the orphan reaper. `focus` defaults to true, as the UI
-    // flow does (#3032). A split of a named pane, as `pane.open`.
     if headless {
-        super::agent_attach::park_new(state, &tab_id, &block_id).await?; // a start: parked, no pane
-    } else {
-        let placement = super::pane::resolve_placement(cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref(), cmd.focus.unwrap_or(true));
-        if let Err(e) = crate::server::service::layout_intents::place_block(state, &tab_id, &block_id, placement).await {
-            tracing::warn!("agent.open: placing the pane failed: {e}");
-        }
+        super::agent_attach::park_new(state, tab_id, &block_id).await?; // a start: parked, no pane
     }
     Ok(block_id)
 }
 
+/// Runs `start`, then, with `show`, places the new pane in the layout: srv's tree, then the queued `insert` for the
+/// window. Placing is best-effort: a failure leaves the block unplaced, for the orphan reaper. `focus` defaults to
+/// true, as the UI flow does (#3032). A split of a named pane, as `pane.open`.
+///
+/// In that order: a window that can see the pane starts its agent itself, and a forced start after that would kill
+/// the process at once and run another. The pane is placed also when `start` fails, which its error is returned for.
+pub(super) async fn start_then_show(
+    state: &AppState,
+    tab_id: &str,
+    block_id: &str,
+    show: bool,
+    cmd: &CommandAgentOpenData,
+    start: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let started = start();
+    if show {
+        let placement = super::pane::resolve_placement(cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref(), cmd.focus.unwrap_or(true));
+        if let Err(e) = crate::server::service::layout_intents::place_block(state, tab_id, block_id, placement).await {
+            tracing::warn!("agent.open: placing the pane failed: {e}");
+        }
+    }
+    started
+}
+
 /// Step 9: register the block's controller (not for a terminal-tier CLI: its term view starts it once attached).
-pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool) -> Result<(), String> {
+///
+/// `on_screen`: the pane was in the window before it was given this agent, so the window may have started it
+/// already. A forced start would kill that process and run another: whichever start came first stays.
+pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderConfig, tab_id: &str, block_id: &str, headless: bool, on_screen: bool) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
     let event_bus = state.event_bus.clone();
     let filestore = state.filestore.clone();
     let app_state = state;
+    // Recorded before the block is read: an unforced start leaves an agent recorded as stopped alone.
+    super::agent_attach::set_desired(state, block_id, super::agent_attach::DESIRED_RUNNING);
     let block_for_resync = mstore.must_get::<Block>(block_id)
         .map_err(|e| format!("agent.open: reload block: {e}"))?;
-    super::agent_attach::set_desired(state, block_id, super::agent_attach::DESIRED_RUNNING);
     if provider.controller_type != providers::ControllerType::Terminal { blockcontroller::resync_controller(
         &block_for_resync,
         if headless { "" } else { tab_id },
         None,
-        true,
+        !on_screen,
         true,
         Some(broker.clone()),
         Some(event_bus.clone()),
@@ -682,6 +715,17 @@ pub(super) fn routing_id(agent: &AgentDefinition) -> String {
     if agent.slug.is_empty() { agentmux_common::slug::path_slug(&agent.name) } else { agent.slug.clone() }
 }
 
+/// [`record_agent_open_launch`]. At an agent's first run the open lists are told: until they read it again, its row says that
+/// it never ran.
+pub(super) fn record_launch_and_tell(state: &AppState, agent_id: &str, block_id: &str, work_dir: &str) -> Result<(), String> {
+    let has_run = state.mstore.instance_get(agent_id).ok().flatten().is_some_and(|row| !row.block_id.is_empty());
+    record_agent_open_launch(&state.mstore, agent_id, block_id, work_dir)?;
+    if !has_run {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
+    Ok(())
+}
+
 /// Step 8: write the agent's config files, then record the launch and stamp the block before the resync.
 pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefinition, routing_id: &str, work_dir: &str, block_id: &str) -> Result<(), String> {
     // No collision resolution in this path — the function creates the dir if
@@ -690,7 +734,7 @@ pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefin
     write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, agent, routing_id, work_dir)?;
     // Identity M4b-4: a controller can report its session id during the
     // resync, and that capture finds the row by block (#3584).
-    record_agent_open_launch(&state.mstore, &agent.id, block_id)
+    record_launch_and_tell(state, &agent.id, block_id, work_dir)
 }
 
 /// The status of the pane's controller, or `init` when it has none yet. A pane seeded with a registry-derived

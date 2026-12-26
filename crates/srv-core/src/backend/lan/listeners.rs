@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn the_firewall_gate_limits_listeners_and_fails_closed() {        use std::net::{IpAddr, Ipv4Addr};
-        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 26));
+        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 23));
         let other: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3));
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
         assert_eq!(
@@ -696,7 +696,7 @@ mod tests {
             gate_bind_addresses(vec![lan, other], Some(&gate)).is_empty(),
             "no verdict yet: bind nothing rather than an unchecked adapter"
         );
-        gate.set([Ipv4Addr::new(192, 168, 1, 26)].into_iter().collect());
+        gate.set([Ipv4Addr::new(198, 51, 100, 23)].into_iter().collect());
         assert_eq!(
             gate_bind_addresses(vec![lan, other, v6], Some(&gate)),
             std::collections::HashSet::from([lan]),

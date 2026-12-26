@@ -243,11 +243,11 @@ describe("AgentSeatPanel: the further leads", () => {
     });
 
     it("clears the list with Remove, and sends it empty", async () => {
-        listAgents.mockResolvedValue(AGENTS({ role: "worker", also_leads: ["uid-c", "AgentY@narko"], set_at_ms: 5 }));
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", also_leads: ["uid-c", "AgentY@niche"], set_at_ms: 5 }));
         render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
         await waitFor(() => expect(rows()).toHaveLength(2));
         // An agent on another machine keeps its name; a row not yet chosen is dropped on save.
-        expect([...rows()[1].options].map((o) => o.textContent)).toContain("AgentY@narko");
+        expect([...rows()[1].options].map((o) => o.textContent)).toContain("AgentY@niche");
         fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
         fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
         expect(rows()).toHaveLength(0);

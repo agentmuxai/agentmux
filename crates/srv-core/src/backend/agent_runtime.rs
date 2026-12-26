@@ -1412,7 +1412,7 @@ mod tests {
 
     #[test]
     fn an_agent_on_a_custom_server_asks_it_for_its_own_model_not_a_claude_one() {
-        let meta = endpoint_meta(json!({"ANTHROPIC_BASE_URL": "http://192.0.2.68:11434", "ANTHROPIC_MODEL": "flint:40b-a2b"}));
+        let meta = endpoint_meta(json!({"ANTHROPIC_BASE_URL": "http://192.0.2.64:11434", "ANTHROPIC_MODEL": "flint:40b-a2b"}));
         // srv's own default (`--model claude-sonnet-5-5 --effort high`) is already in the stored argv.
         let args = ss(&["--print", "--model", "claude-sonnet-5-5", "--effort", "high", "--resume", "sid"]);
         let out = with_runtime_flags_listed(&meta, args, &[]);

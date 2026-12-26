@@ -293,6 +293,19 @@ pub fn replace_now(ctrl: &dyn blockcontroller::Controller) -> Result<(), String>
     ctrl.stop_for_replace(blockcontroller::STATUS_DONE)
 }
 
+/// Take out the controller of an agent that left a pane, before another agent is given it: its own process is asked to
+/// exit, and this resolves once it has. What it left running stays, as on a replace: the process tracker is kept.
+pub async fn end_left_behind(block_id: &str) {
+    let Some(ctrl) = blockcontroller::take_controller(block_id) else { return };
+    // A shell's stop takes its whole process tree; its replace ends only the shell's own process.
+    if matches!(ctrl.controller_type(), blockcontroller::BLOCK_CONTROLLER_SHELL | blockcontroller::BLOCK_CONTROLLER_CMD) {
+        let _ = replace_now(ctrl.as_ref());
+        return;
+    }
+    let deadline = std::time::Instant::now() + blockcontroller::SHUTDOWN_GRACE;
+    detached(async move { ctrl.shutdown(deadline).await }).await;
+}
+
 /// App exit (`main.rs`, after the servers stop): tear down every live agent
 /// with `Policy::app_exit()`, concurrently, and wait for every close already
 /// in flight, all under [`APP_EXIT_CAP`]. Then stop any `Shell()` session left

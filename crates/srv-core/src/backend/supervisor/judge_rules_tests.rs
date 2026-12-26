@@ -25,9 +25,9 @@ fn judged(block: &Block) -> Judged {
 #[test]
 fn an_own_server_is_seen_however_it_is_set() {
     for (provider, meta) in [
-        ("claude", json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" } })),
+        ("claude", json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" } })),
         ("codex", json!({ "cmd:env": { "openai_base_url": "http://localhost:1234/v1" } })),
-        ("opencode", json!({ "cmd:env": { "OLLAMA_HOST": "192.0.2.68" } })),
+        ("opencode", json!({ "cmd:env": { "OLLAMA_HOST": "192.0.2.64" } })),
         ("codex", json!({ "cmd:args": ["--oss"] })),
         ("opencode", json!({ "cmd:args": ["acp", "--model", "ollama/qwen3:4b"] })),
         ("pi", json!({ "agent:model": "lmstudio/llama" })),
@@ -62,7 +62,7 @@ fn only_anthropic_is_anthropic() {
 
 #[test]
 fn an_agent_on_a_server_of_its_own_is_not_on_anthropic() {
-    let served = judged(&pane("claude", json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" } })));
+    let served = judged(&pane("claude", json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" } })));
     assert!(!served.anthropic, "whatever harness it runs");
     let none = HashMap::new();
     assert_eq!(check(&served, Judge::Claude, JudgeChoice::Claude, false, &none), Err(Barred::NotAllowedYet));

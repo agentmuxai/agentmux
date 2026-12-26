@@ -9,7 +9,7 @@
 //! interface** (mdns-sd's service daemon, "bind a socket to {}: {}. Skipped."). The
 //! daemon still starts and `LAN discovery started (mDNS)` is still logged, so a
 //! host can hear its peers (over IPv6) and never be heard. That is exactly what
-//! happened on Area54 on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 8.1).
+//! happened on Atrium on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 8.1).
 //!
 //! The daemon already says which interfaces it announced on: its monitor
 //! channel emits `DaemonEvent::Announce(fullname, addresses)` only for
@@ -36,7 +36,7 @@ pub const STRIKES_BEFORE_REBUILD: u32 = 2;
 /// value repeats for ever. At the 15 s tick that is 30 s, 1 min, 2 min, 5 min, then
 /// every 10 min. There is NO cap on the number of attempts.
 ///
-/// A cap of three, 30 s apart, was the first version and it failed on Area54
+/// A cap of three, 30 s apart, was the first version and it failed on Atrium
 /// (0.59.4, 2026-10-02): the holder of UDP 5353 was a long-lived program (Chrome had
 /// started 14 s before srv), all three attempts landed inside the same 90 s of
 /// contention, the watchdog gave up, and by 06:32 the port was free again with
@@ -330,7 +330,7 @@ mod tests {
         v.iter().map(|s| set(&[s])).collect()
     }
     fn undiscoverable() -> MdnsHealth {
-        MdnsHealth::Undiscoverable { missing: vec![ip("192.168.1.26")] }
+        MdnsHealth::Undiscoverable { missing: vec![ip("198.51.100.23")] }
     }
 
     #[test]
@@ -377,15 +377,15 @@ mod tests {
     #[test]
     fn parses_the_registration_payload_shape() {
         // `format!("{:?}", Vec<IpAddr>)`
-        let got = ipv4_in("[192.168.1.26, 172.17.16.1, fe80::1]");
-        assert_eq!(got, vec![ip("192.168.1.26"), ip("172.17.16.1")]);
+        let got = ipv4_in("[198.51.100.23, 203.0.113.1, fe80::1]");
+        assert_eq!(got, vec![ip("198.51.100.23"), ip("203.0.113.1")]);
     }
 
     #[test]
     fn parses_the_host_colon_addr_payload_shape() {
-        assert_eq!(ipv4_in("Area54.local.:192.168.1.26"), vec![ip("192.168.1.26")]);
+        assert_eq!(ipv4_in("Atrium.local.:198.51.100.7"), vec![ip("198.51.100.7")]);
         // A host label with digits must not be mistaken for an address.
-        assert!(ipv4_in("Area54.local.").is_empty());
+        assert!(ipv4_in("host42.local.").is_empty());
         assert!(ipv4_in("").is_empty());
     }
 
@@ -397,21 +397,21 @@ mod tests {
             ("apipa", "169.254.21.81"),
             ("mc", "224.0.0.251"),
             ("bc", "255.255.255.255"),
-            ("Ethernet", "192.168.1.26"),
-            ("vEthernet", "172.17.16.1"),
+            ("Ethernet", "198.51.100.23"),
+            ("vEthernet", "203.0.113.1"),
             ("v6only", "fe80::1"),
         ]
         .map(|(n, a)| (n.to_string(), a.parse::<IpAddr>().unwrap()));
-        assert_eq!(expected_by_interface(local), vec![set(&["192.168.1.26"]), set(&["172.17.16.1"])]);
+        assert_eq!(expected_by_interface(local), vec![set(&["198.51.100.23"]), set(&["203.0.113.1"])]);
     }
 
     #[test]
     fn two_addresses_on_one_interface_are_one_group() {
-        let local = [("Ethernet", "192.168.1.26"), ("Ethernet", "192.168.1.27"), ("Wi-Fi", "10.0.0.5")]
+        let local = [("Ethernet", "198.51.100.23"), ("Ethernet", "198.51.100.24"), ("Wi-Fi", "10.0.0.5")]
             .map(|(n, a)| (n.to_string(), a.parse::<IpAddr>().unwrap()));
         assert_eq!(
             expected_by_interface(local),
-            vec![set(&["192.168.1.26", "192.168.1.27"]), set(&["10.0.0.5"])]
+            vec![set(&["198.51.100.23", "198.51.100.24"]), set(&["10.0.0.5"])]
         );
     }
 
@@ -422,39 +422,39 @@ mod tests {
 
     #[test]
     fn announced_on_all_expected_is_healthy() {
-        let e = ifaces(&["192.168.1.26", "172.17.16.1"]);
-        assert_eq!(evaluate(&e, &set(&["192.168.1.26", "172.17.16.1"])), MdnsHealth::Healthy);
+        let e = ifaces(&["198.51.100.23", "203.0.113.1"]);
+        assert_eq!(evaluate(&e, &set(&["198.51.100.23", "203.0.113.1"])), MdnsHealth::Healthy);
     }
 
     // ReAgent P2 on #4148: mdns-sd announces one address per interface, so the
     // second address of a NIC is never announced and must not count as missing.
     #[test]
     fn an_interface_is_covered_by_any_one_of_its_addresses() {
-        let e = vec![set(&["192.168.1.26", "192.168.1.27"])];
-        assert_eq!(evaluate(&e, &set(&["192.168.1.26"])), MdnsHealth::Healthy);
-        assert_eq!(evaluate(&e, &set(&["192.168.1.27"])), MdnsHealth::Healthy);
+        let e = vec![set(&["198.51.100.23", "198.51.100.24"])];
+        assert_eq!(evaluate(&e, &set(&["198.51.100.23"])), MdnsHealth::Healthy);
+        assert_eq!(evaluate(&e, &set(&["198.51.100.24"])), MdnsHealth::Healthy);
     }
 
     #[test]
     fn announcements_outside_the_expected_set_prove_nothing() {
-        let e = ifaces(&["192.168.1.26"]);
+        let e = ifaces(&["198.51.100.23"]);
         assert!(evaluate(&e, &set(&["10.9.9.9"])).is_undiscoverable());
     }
 
     #[test]
-    fn the_area54_case_is_undiscoverable() {
+    fn the_atrium_case_is_undiscoverable() {
         // Both IPv4 interfaces expected; the daemon announced on neither.
-        let e = ifaces(&["192.168.1.26", "172.17.16.1"]);
+        let e = ifaces(&["198.51.100.23", "203.0.113.1"]);
         let h = evaluate(&e, &set(&[]));
         assert_eq!(h.wire_state(), "undiscoverable");
-        assert_eq!(h.missing(), &[ip("192.168.1.26"), ip("172.17.16.1")]);
+        assert_eq!(h.missing(), &[ip("198.51.100.23"), ip("203.0.113.1")]);
     }
 
     #[test]
     fn a_missing_virtual_adapter_alone_is_only_degraded() {
-        let e = ifaces(&["192.168.1.26", "172.17.16.1"]);
-        let h = evaluate(&e, &set(&["192.168.1.26"]));
-        assert_eq!(h, MdnsHealth::Degraded { missing: vec![ip("172.17.16.1")] });
+        let e = ifaces(&["198.51.100.23", "203.0.113.1"]);
+        let h = evaluate(&e, &set(&["198.51.100.23"]));
+        assert_eq!(h, MdnsHealth::Degraded { missing: vec![ip("203.0.113.1")] });
         assert!(!h.is_undiscoverable());
     }
 
@@ -465,7 +465,7 @@ mod tests {
         for _ in 0..3 {
             assert!(should_publish(&bad, false), "unchanged but still broken: resend");
         }
-        let degraded = MdnsHealth::Degraded { missing: vec![ip("172.17.16.1")] };
+        let degraded = MdnsHealth::Degraded { missing: vec![ip("203.0.113.1")] };
         assert!(should_publish(&degraded, false));
     }
 
@@ -509,18 +509,18 @@ mod tests {
     #[test]
     fn no_monitor_means_no_verdict_however_long_it_has_been() {
         // ReAgent P1 on #4148: nothing would ever fill `announced`.
-        let e = ifaces(&["192.168.1.26"]);
+        let e = ifaces(&["198.51.100.23"]);
         let long_ago = GRACE * 100;
         assert_eq!(verdict(false, long_ago, &e, &set(&[])), MdnsHealth::Pending);
-        assert_eq!(verdict(false, long_ago, &e, &set(&["192.168.1.26"])), MdnsHealth::Pending);
+        assert_eq!(verdict(false, long_ago, &e, &set(&["198.51.100.23"])), MdnsHealth::Pending);
     }
 
     #[test]
     fn a_monitored_daemon_gets_its_start_up_grace_then_a_verdict() {
-        let e = ifaces(&["192.168.1.26"]);
+        let e = ifaces(&["198.51.100.23"]);
         assert_eq!(verdict(true, GRACE / 2, &e, &set(&[])), MdnsHealth::Pending);
         assert!(verdict(true, GRACE, &e, &set(&[])).is_undiscoverable());
-        assert_eq!(verdict(true, GRACE, &e, &set(&["192.168.1.26"])), MdnsHealth::Healthy);
+        assert_eq!(verdict(true, GRACE, &e, &set(&["198.51.100.23"])), MdnsHealth::Healthy);
     }
 
     #[test]
@@ -550,7 +550,7 @@ mod tests {
 
     /// Never gives up, and backs off: the gaps between attempts are 2, 4, 8, 20 then 40
     /// ticks, for ever. (The first version stopped after three, 30 s apart, and failed on
-    /// Area54: the port was free again minutes later and nothing was left to retry.)
+    /// Atrium: the port was free again minutes later and nothing was left to retry.)
     #[test]
     fn rebuilds_back_off_and_never_stop() {
         let mut w = Watchdog::default();
@@ -568,7 +568,7 @@ mod tests {
         assert!(at.len() > 10, "far more than the old cap of 3: {}", at.len());
     }
 
-    /// The Area54 timeline: a long-lived program holds the port for minutes, then lets
+    /// The Atrium timeline: a long-lived program holds the port for minutes, then lets
     /// go. Every attempt while it holds fails; the first one after it lets go succeeds.
     /// Under the old cap this never recovered.
     #[test]
@@ -618,7 +618,7 @@ mod tests {
         w.observe(&undiscoverable());
         w.observe(&undiscoverable()); // rebuild #1
         assert_eq!(w.rebuilds(), 1);
-        w.observe(&MdnsHealth::Degraded { missing: vec![ip("172.17.16.1")] });
+        w.observe(&MdnsHealth::Degraded { missing: vec![ip("203.0.113.1")] });
         assert_eq!(w.rebuilds(), 1, "only full health restores the budget");
     }
 }

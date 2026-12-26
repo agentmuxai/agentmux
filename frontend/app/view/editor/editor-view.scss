@@ -690,6 +690,20 @@
     overflow-wrap: anywhere;
 }
 
+// Why a pane stayed open. In a narrow pane the words get a line of their own, and Dismiss goes below them,
+// instead of being squeezed into a column a few letters wide.
+.editor-close-refused.ui-notice {
+    flex-wrap: wrap;
+
+    > .ui-notice-body {
+        flex: 1 1 16em;
+    }
+
+    > .ui-notice-actions {
+        margin-left: auto;
+    }
+}
+
 // Why a save left the question up, on its own line.
 .editor-unsaved-problem {
     flex-basis: 100%;

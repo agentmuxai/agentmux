@@ -293,6 +293,74 @@ async fn an_agent_stopped_in_this_run_is_not_carried_into_the_next_exit_list() {
     assert_eq!(carried, vec!["ag-carry-kept".to_string(), "ag-carry-gone".to_string()], "{kept}");
 }
 
+/// The account of the agent is out of quota until an hour from now (`limited`), or its limit is over.
+fn set_limit(state: &AppState, block_id: &str, limited: bool) {
+    let failure = if limited {
+        let resets = agentmux_common::time::now_ms_u64() + 3_600_000;
+        serde_json::json!({ "code": "usage_limit", "title": "t", "detail": "d", "retryable": false, "resetsAtMs": resets })
+    } else {
+        serde_json::Value::Null
+    };
+    set_meta(state, block_id, serde_json::json!({ "agent:last_failure": failure }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parked_agent_out_of_quota_at_the_restart_is_started_when_its_limit_is_over() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let limited = resumable(&state, &tabs[0], "ag-limit-back").await;
+    set_limit(&state, &limited, true);
+    let stopped = resumable(&state, &tabs[0], "ag-limit-stopped").await;
+    set_limit(&state, &stopped, true);
+
+    assert_eq!(run_once(&state).await, 0, "a turn would only fail again");
+    assert!(blockcontroller::get_controller(&limited).is_none());
+    // An exit before the reset keeps it for the next start.
+    let kept = to_record(&state, &HashSet::new(), Vec::new());
+    assert!(kept.contains(&"ag-limit-back".to_string()), "{kept:?}");
+
+    set_desired(&state, &stopped, DESIRED_STOPPED);
+    for block in [&limited, &stopped] {
+        set_limit(&state, block, false);
+        start_after_limit(&state, block).await;
+    }
+    assert!(blockcontroller::get_controller(&limited).is_some(), "it comes back by itself");
+    assert!(blockcontroller::get_controller(&stopped).is_none(), "one stopped since stays stopped");
+    blockcontroller::delete_controller(&limited);
+}
+
+/// The end of a limit starts only what start-up left for it: an agent that was idle or stopped before is not woken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_a_limit_starts_no_agent_that_start_up_would_have_left_stopped_anyway() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let stopped = resumable(&state, &tabs[0], "ag-limit-was-stopped").await;
+    recorded_stopped(&state, &stopped);
+    set_limit(&state, &stopped, true);
+    assert_eq!(run_once(&state).await, 0);
+    set_limit(&state, &stopped, false);
+    start_after_limit(&state, &stopped).await;
+    assert!(blockcontroller::get_controller(&stopped).is_none());
+}
+
+/// The same for an agent with a pane in a tab that no window shows, which the startup backstop leaves alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_its_limit_is_over() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-limit-tab").await;
+    set_limit(&state, &block, true);
+    assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0);
+    assert!(blockcontroller::get_controller(&block).is_none());
+
+    set_limit(&state, &block, false);
+    start_after_limit(&state, &block).await;
+    assert!(blockcontroller::get_controller(&block).is_some());
+    blockcontroller::delete_controller(&block);
+}
+
 /// A claimed task for `slug`/`uid`, held until the test ends.
 fn claim_a_task(state: &AppState, uid: &str) {
     use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};

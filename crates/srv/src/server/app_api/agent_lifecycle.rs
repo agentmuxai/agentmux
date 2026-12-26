@@ -368,24 +368,28 @@ async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resu
 }
 
 /// The folder an agent worked in, when it is on this machine. A delete leaves it: it may hold work that
-/// was never pushed, and deleting an agent is not a reason to lose it. (A new agent made with the same name
-/// gets this folder again, clone and all, unless its owner removes it first.)
-fn kept_workspace(def: &crate::backend::storage::AgentDefinition) -> Option<std::path::PathBuf> {
+/// was never pushed, and deleting an agent is not a reason to lose it. With whether it is the default one of
+/// its name: a new agent of that name that agents open gets it again, clone and all, unless its owner removes
+/// it first.
+fn kept_workspace(def: &crate::backend::storage::AgentDefinition) -> Option<(std::path::PathBuf, bool)> {
     // Where the agent was launched, by the launch path's own rule (a blank folder is named from the agent's name).
     let folder = crate::backend::base::expand_home_dir_safe(super::agent_open_steps::agent_work_dir(def).trim());
-    folder.is_dir().then_some(folder)
+    let of_the_name = crate::backend::base::expand_home_dir_safe(&crate::backend::storage::agents::default_agent_working_dir(&def.name));
+    let shared = folder == of_the_name;
+    folder.is_dir().then_some((folder, shared))
 }
 
 /// `Agents delete`'s answer: what went, and that the workspace folder did not (with where it is).
-fn delete_answer(name: &str, agent_id: &str, kept: Option<std::path::PathBuf>) -> Value {
+fn delete_answer(name: &str, agent_id: &str, kept: Option<(std::path::PathBuf, bool)>) -> Value {
     const GONE: &str = "the agent's definition, its parked block and its container storage are gone; this cannot be undone";
     match kept {
-        Some(folder) => {
+        Some((folder, shared)) => {
+            let again = if shared { " A new agent given the same name uses it again, clone included." } else { "" };
             let folder = folder.to_string_lossy().replace('\\', "/");
             json!({
                 "agent": name, "agent_id": agent_id, "deleted": true,
                 "workspace_kept": true, "workspace": folder,
-                "note": format!("{GONE}. Its workspace folder {folder} is kept, because it may hold work that was never pushed; remove it yourself when it does not. A new agent given the same name uses it again, clone included."),
+                "note": format!("{GONE}. Its workspace folder {folder} is kept, because it may hold work that was never pushed; remove it yourself when it does not.{again}"),
             })
         }
         None => json!({ "agent": name, "agent_id": agent_id, "deleted": true, "workspace_kept": false, "note": GONE }),

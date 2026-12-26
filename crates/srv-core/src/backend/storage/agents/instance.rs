@@ -366,7 +366,7 @@ impl Store {
         }
         drop(allocating);
         let canonical = self.instance_get(&key)?.ok_or(StoreError::NotFound)?;
-        self.registry_upsert_if_named(&canonical, !inst.session_id.is_empty());
+        self.mirror_launch(&canonical, !inst.session_id.is_empty());
         // A freshly created launch's session_id is never a genuine capture
         // in production (continuations start with ""), so only a non-empty
         // one is worth propagating to the registry.
@@ -374,6 +374,12 @@ impl Store {
             self.registry_propagate_continuation_session_id(&canonical);
         }
         Ok(canonical)
+    }
+
+    /// The shared records of an agent whose launch was just saved here: its launch, and the folder it runs in.
+    fn mirror_launch(&self, row: &AgentInstance, has_session: bool) {
+        self.registry_upsert_if_named(row, has_session);
+        self.registry_def_fill_folder(&row.id, &row.working_directory);
     }
 
     /// An `updated_at` strictly greater than any already on `db_agents`, so
@@ -443,6 +449,35 @@ impl Store {
             }
         }
         Ok(rows > 0 || registry_acted)
+    }
+
+    /// Give user agent `id` the name row My Agents lists it by, if it has none: for an agent made with its definition alone.
+    /// Its name there is its own. Nothing else it has is touched, so one that has run keeps its session, its pane and its
+    /// times (`instance_create` would write a launch over them); one that never ran is stopped, since it was made.
+    /// `identity_id` is saved when the row names no account. `None` when there is nothing to do.
+    pub fn instance_name_if_unnamed(&self, id: &str, identity_id: &str) -> Result<Option<AgentInstance>, StoreError> {
+        let rows = {
+            let conn = self.conn.lock().unwrap();
+            let now_ms = Self::monotonic_updated_at(&conn, 0);
+            conn.execute(
+                "UPDATE db_agents
+                 SET instance_name = name, updated_at = ?3,
+                     identity_id = CASE WHEN identity_id = '' THEN ?2 ELSE identity_id END,
+                     status = CASE WHEN started_at = 0 THEN 'stopped' ELSE status END,
+                     started_at = CASE WHEN started_at = 0 THEN created_at ELSE started_at END
+                 WHERE id = ?1 AND is_template = 0 AND instance_name = ''",
+                params![id, identity_id, now_ms],
+            )?
+        };
+        if rows == 0 {
+            return Ok(None);
+        }
+        let named = self.instance_get(id)?;
+        if let Some(agent) = &named {
+            // One that has been launched and has no session had it ended: the registry has to say so, or a start brings an older one back.
+            self.registry_upsert_if_named(agent, !agent.block_id.is_empty());
+        }
+        Ok(named)
     }
 
     /// Rename the agent's PICKER-VISIBLE display name (`instance_name`),
@@ -807,20 +842,25 @@ impl Store {
     /// `instance_name`, `github_context`, `user_hidden`). Identity M4b-4 (spec
     /// §6.5.8), for `agent.open`, which has no such record. Returns false for
     /// a template or a missing row.
+    ///
+    /// `folder` is where the agent runs: saved when the row names none, so
+    /// every later open, by any way and under any name, finds its files there.
     pub fn instance_record_launch(
         &self,
         id: &str,
         block_id: &str,
         started_at: i64,
+        folder: &str,
     ) -> Result<bool, StoreError> {
         let rows = {
             let conn = self.conn.lock().unwrap();
             let now_ms = Self::monotonic_updated_at(&conn, 0);
             conn.execute(
                 "UPDATE db_agents
-                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4
+                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4,
+                     working_directory = CASE WHEN TRIM(working_directory) = '' THEN ?5 ELSE working_directory END
                  WHERE id = ?1 AND is_template = 0",
-                params![id, block_id, started_at, now_ms],
+                params![id, block_id, started_at, now_ms, folder],
             )?
         };
         if rows == 0 {
@@ -828,6 +868,7 @@ impl Store {
         }
         if let Some(fresh) = self.instance_get(id)? {
             self.registry_note_launch(&fresh, false);
+            self.registry_def_fill_folder(&fresh.id, &fresh.working_directory);
         }
         Ok(true)
     }
