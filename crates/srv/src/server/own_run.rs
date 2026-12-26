@@ -11,10 +11,13 @@ use super::{ancestors_of, attached_by_the_person, unless_from_here};
 
 /// Why this run is not taken for the person's, and what works; none when it is theirs.
 pub(crate) fn refusal() -> Option<String> {
-    refusal_of(&own_run(), &user())
+    // SAFETY: geteuid(2) takes nothing and cannot fail.
+    let root = unsafe { libc::geteuid() } == 0;
+    refusal_of(&own_run(), &user(), root && !person_run::has_login_sessions())
 }
 
-fn refusal_of(how: &ConfirmHow, user: &str) -> Option<String> {
+/// `root_without_logins`: root asks, on a machine that has no login sessions.
+fn refusal_of(how: &ConfirmHow, user: &str, root_without_logins: bool) -> Option<String> {
     let why = match how {
         how if how.is_taken() => return None,
         ConfirmHow::SshFromHere => {
@@ -23,11 +26,15 @@ fn refusal_of(how: &ConfirmHow, user: &str) -> Option<String> {
         ConfirmHow::Refused(_) => "this ran in an agent's environment",
         _ => "this could not be tied to the person's own terminal on this machine",
     };
+    let terminal = super::persons_terminal!();
+    let runs_it = if root_without_logins {
+        format!("as a user that is not root, in {terminal}")
+    } else {
+        format!("in {terminal}. In a shell that no login opened (AWS Session Manager, say), `sudo login -f {user}` opens one")
+    };
     Some(format!(
-        "{why}, so nothing was changed: the person runs `agentmux update` in {}. In a shell that no login \
-         opened (AWS Session Manager, say), `sudo login -f {user}` opens one. In a container, use `docker exec`; in WSL, a user that \
-         is not root. `agentmux update --check` works anywhere",
-        super::persons_terminal!()
+        "{why}, so nothing was changed: the person runs `agentmux update` {runs_it}. In a container, use `docker exec`. \
+         `agentmux update --check` works anywhere"
     ))
 }
 
@@ -46,34 +53,45 @@ fn own_run() -> ConfirmHow {
     if let Some(how) = whose(&chain, &here) {
         return how;
     }
-    let from_here = std::cell::Cell::new(false);
-    let client_of = |client: &[u32]| {
-        let how = whose(client, &here);
-        from_here.set(from_here.get() || how == Some(ConfirmHow::SshFromHere));
-        how
-    };
-    // Of a tmux the run is in, every client is looked at: one with an agent's environment decides for all.
-    let agents_too = std::cell::Cell::new(false);
-    let clients_of = |server: u32, chain: &[u32]| {
-        let clients = person_run::clients_of(server, chain);
-        agents_too.set(agents_too.get() || clients.iter().any(|client| client.iter().any(|pid| of_an_agent(*pid))));
-        clients
-    };
-    let attached = attached_by_the_person(chain.clone(), |chain| person_run::tmux_server(chain, &here), clients_of, client_of);
-    if agents_too.get() {
-        return ConfirmHow::Refused("agent".to_string());
+    let server_of = |chain: &[u32]| person_run::tmux_server(chain, &here);
+    if let Some(how) = by_its_tmux(chain.clone(), server_of, person_run::clients_of, |client| whose(client, &here), of_an_agent) {
+        return how;
     }
-    if attached {
-        return ConfirmHow::Outside(Proof::Tmux);
-    }
-    if from_here.get() {
-        return ConfirmHow::SshFromHere;
-    }
-    let first_shell = || standing(std::process::id()).zip(standing(1)).is_some_and(|(run, first)| in_the_first_shell(&run, &first));
+    let first_shell = || standing(std::process::id()).zip(standing(1)).is_some_and(|(run, first)| in_the_first_shell(&run, &first, below_pid_1(&chain).as_deref()));
     if !person_run::below_any_server(&chain, &here) && !a_server_runs() && first_shell() {
         return ConfirmHow::Outside(Proof::Terminal);
     }
     ConfirmHow::Unknown
+}
+
+/// Whose the run is by the clients attached to the tmux it is in; none when they don't tell. Every client is looked at: one with
+/// an agent's environment decides for all.
+fn by_its_tmux(
+    chain: Vec<u32>,
+    server_of: impl Fn(&[u32]) -> Option<u32>,
+    clients_of: impl Fn(u32, &[u32]) -> Vec<Vec<u32>>,
+    whose: impl Fn(&[u32]) -> Option<ConfirmHow>,
+    of_an_agent: impl Fn(u32) -> bool,
+) -> Option<ConfirmHow> {
+    let (from_here, agents_too) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let client_of = |client: &[u32]| {
+        let how = whose(client);
+        from_here.set(from_here.get() || how == Some(ConfirmHow::SshFromHere));
+        how
+    };
+    let clients_of = |server: u32, chain: &[u32]| {
+        let clients = clients_of(server, chain);
+        agents_too.set(agents_too.get() || clients.iter().flatten().any(|pid| of_an_agent(*pid)));
+        clients
+    };
+    let attached = attached_by_the_person(chain, server_of, clients_of, client_of);
+    if agents_too.get() {
+        Some(ConfirmHow::Refused("agent".to_string()))
+    } else if attached {
+        Some(ConfirmHow::Outside(Proof::Tmux))
+    } else {
+        from_here.get().then_some(ConfirmHow::SshFromHere)
+    }
 }
 
 /// Whose the first of `chain` is: an agent's when any of `chain` carries an agent's environment, else by its parents.
@@ -148,15 +166,22 @@ impl Standing {
 }
 
 /// Whether `run` was typed in the shell its container was started with (`docker run -it`): it is in the foreground of pid 1's
-/// terminal and in pid 1's session, and pid 1 is a shell, or the bare init that a container's runtime puts above one.
-fn in_the_first_shell(run: &Standing, first: &Standing) -> bool {
-    starts_a_shell(&first.name) && run.tty != 0 && run.tty == first.tty && run.session == first.session && run.group == run.foreground
+/// terminal and in pid 1's session, and pid 1 is a shell, or the bare init that a container's runtime puts above one. `below`
+/// is the name of the process directly below pid 1 that `run` descends from.
+fn in_the_first_shell(run: &Standing, first: &Standing, below: Option<&str>) -> bool {
+    starts_a_shell(&first.name, below) && run.tty != 0 && run.tty == first.tty && run.session == first.session && run.group == run.foreground
 }
 
-fn starts_a_shell(pid_1: &str) -> bool {
+/// The name of the process directly below pid 1 in `chain`, which begins with the run and ends with pid 1.
+fn below_pid_1(chain: &[u32]) -> Option<String> {
+    let [.., below, 1] = chain else { return None };
+    standing(*below).map(|s| s.name)
+}
+
+fn starts_a_shell(pid_1: &str, below: Option<&str>) -> bool {
     const SHELLS: [&str; 7] = ["bash", "sh", "dash", "ash", "zsh", "fish", "busybox"];
     const BARE_INITS: [&str; 4] = ["docker-init", "podman-init", "tini", "catatonit"];
-    SHELLS.contains(&pid_1) || BARE_INITS.contains(&pid_1)
+    SHELLS.contains(&pid_1) || (BARE_INITS.contains(&pid_1) && below.is_some_and(|name| SHELLS.contains(&name)))
 }
 
 #[cfg(test)]

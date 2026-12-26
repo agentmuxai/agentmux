@@ -217,7 +217,7 @@ impl Here {
     }
 }
 
-fn has_login_sessions() -> bool {
+pub(super) fn has_login_sessions() -> bool {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     !release.to_ascii_lowercase().contains("microsoft") && Path::new("/run/systemd/system").is_dir()
 }
