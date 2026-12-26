@@ -155,7 +155,7 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
             <Show when={all.plan()?.batch}>
                 {(batch) => (
                     <Show when={batch().open + batch().waiting_for_limit > 0 || allChosen()}>
-                        <DreamAllProgress batch={batch()} busy={all.busy()} onStop={() => void all.stop()} />
+                        <DreamAllProgress batch={batch()} dreamsOn={enabled()} busy={all.busy()} onStop={() => void all.stop()} />
                     </Show>
                 )}
             </Show>

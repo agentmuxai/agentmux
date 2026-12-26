@@ -99,6 +99,9 @@ export function runnerLines(plan: DreamAllPlan): string[] {
     return [t("memory.dreams.all.assistantLeft", left), money];
 }
 
+/** Passes of the last "All agents" that have neither finished nor been stopped. */
+const stillOpen = (batch: DreamBatch | null): number => (batch ? batch.open + batch.waiting_for_limit : 0);
+
 /** What "All agents" would do, shown before it starts. */
 export function DreamAllPlanPanel(props: { plan: DreamAllPlan }): JSX.Element {
     const leftOut = () => props.plan.left_out.filter((l) => l.count > 0);
@@ -121,7 +124,8 @@ export function DreamAllPlanPanel(props: { plan: DreamAllPlan }): JSX.Element {
                     </p>
                 </Show>
                 <For each={runnerLines(props.plan)}>{(line) => <p class="dreams-control-note">{line}</p>}</For>
-                <Show when={!props.plan.dreams_on}>
+                {/* While passes wait, the progress below says it. */}
+                <Show when={!props.plan.dreams_on && !stillOpen(props.plan.batch)}>
                     <p class="dreams-control-note">{t("memory.dreams.all.off")}</p>
                 </Show>
             </Show>
@@ -130,8 +134,8 @@ export function DreamAllPlanPanel(props: { plan: DreamAllPlan }): JSX.Element {
 }
 
 /** How far the last "All agents" got, with Stop while passes still wait. */
-export function DreamAllProgress(props: { batch: DreamBatch; busy: boolean; onStop: () => void }): JSX.Element {
-    const unfinished = () => props.batch.open + props.batch.waiting_for_limit;
+export function DreamAllProgress(props: { batch: DreamBatch; dreamsOn: boolean; busy: boolean; onStop: () => void }): JSX.Element {
+    const unfinished = () => stillOpen(props.batch);
     const done = () => props.batch.total - unfinished() - props.batch.stopped - props.batch.left_at_limit;
     const counts = () => ({ done: done(), total: props.batch.total });
     const running = () => unfinished() > 0;
@@ -162,6 +166,9 @@ export function DreamAllProgress(props: { batch: DreamBatch; busy: boolean; onSt
                 >
                     <div class="dreams-all-bar-fill" style={{ width: `${(100 * done()) / Math.max(1, props.batch.total)}%` }} />
                 </div>
+                <Show when={!props.dreamsOn}>
+                    <p class="dreams-control-note">{t("memory.dreams.all.off")}</p>
+                </Show>
                 <Show when={props.batch.waiting_for_assistant > 0}>
                     <p class="dreams-control-note">
                         {t("memory.dreams.all.waitingAssistant", { count: props.batch.waiting_for_assistant })}

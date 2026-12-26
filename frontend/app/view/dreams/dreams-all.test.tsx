@@ -12,9 +12,10 @@ const rpc = vi.hoisted(() => ({
     DreamAllStopCommand: vi.fn(),
     DreamNowCommand: vi.fn(),
 }));
+const settings = vi.hoisted(() => ({ on: true }));
 vi.mock("@/app/store/global", async (orig) => ({
     ...(await orig<object>()),
-    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? true : undefined),
+    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? settings.on : undefined),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -53,6 +54,7 @@ const batch = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
+    settings.on = true;
     Object.values(rpc).forEach((f) => f.mockReset().mockResolvedValue(undefined));
     rpc.DreamAllPlanCommand.mockResolvedValue(plan());
 });
@@ -113,6 +115,14 @@ describe("Dream now for all agents", () => {
         fireEvent.click(stop);
         await waitFor(() => expect(rpc.DreamAllStopCommand).toHaveBeenCalledTimes(1));
         await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+    });
+
+    it("keeps saying why nothing moves while Dreams are off, once", async () => {
+        settings.on = false;
+        rpc.DreamAllPlanCommand.mockResolvedValue(plan({ dreams_on: false, batch: batch({ open: 3, queued: 3, ready: 0 }) }));
+        chooseAll();
+        expect(await screen.findByText("Dreaming for all agents: 0 of 3 done.")).toBeTruthy();
+        expect(screen.getAllByText("Dreams are off: the passes wait until you turn them on.")).toHaveLength(1);
     });
 
     it("counts what was left at a limit in the next plan", async () => {
