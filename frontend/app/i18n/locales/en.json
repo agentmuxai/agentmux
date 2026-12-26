@@ -2587,7 +2587,7 @@
     "globalMemory.strip.container": "Container",
     "globalMemory.strip.injection": "Injection order",
     "globalMemory.strip.largest": "Largest first",
-    "globalMemory.strip.operatorConfig": "Operator Config",
+    "globalMemory.strip.operatorConfig": "AgentMux rules",
     "globalMemory.strip.workspace": "Workspace",
     "globalMemory.strip.noStartupFile": "No startup file: {{providers}}",
     "globalMemory.strip.counting": "Counting tokens…",
