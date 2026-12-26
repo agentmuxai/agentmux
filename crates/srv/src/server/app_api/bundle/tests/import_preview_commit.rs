@@ -141,7 +141,7 @@ async fn an_imported_skill_is_what_was_previewed_and_reaches_only_its_bundles_ag
     agent_on("agent-in-bundle", &done.bundle_id);
     agent_on("agent-elsewhere", "other-bundle");
     let names = |agent: &str| -> Vec<String> {
-        state.mstore.effective_skills(&state.identity_store, agent).into_iter().map(|s| s.name).collect()
+        state.mstore.effective_skills(&state.identity_store, &state.id_store, agent).into_iter().map(|s| s.name).collect()
     };
     assert!(names("agent-in-bundle").contains(&"deploy".to_string()), "{:?}", names("agent-in-bundle"));
     assert!(!names("agent-elsewhere").contains(&"deploy".to_string()), "{:?}", names("agent-elsewhere"));

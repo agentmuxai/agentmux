@@ -62,6 +62,22 @@ describe("paneIconInput", () => {
         expect(paneIconInput({ agentProvider: "claude", agentId: "def-2" }, defs)?.vendor).toBe("custom");
     });
 
+    it("is a custom endpoint when the pane's environment points at a server of its own, with no definition at hand", () => {
+        const on = (url: string) => ({ agentProvider: "claude", "cmd:env": { ANTHROPIC_BASE_URL: url } });
+        expect(paneIconInput(on("http://localhost:11434"), [])?.vendor).toBe("custom");
+        // What a reply says it came from does not make the maker the one it talks to.
+        const reply = facts({ id: "claude-sonnet-5-6", label: "Sonnet 5.6", source: "observed" });
+        expect(paneIconInput(on("http://localhost:11434"), [], reply)?.vendor).toBe("custom");
+        expect(iconInputFor(on("http://localhost:11434"), "claude", reply)?.vendor).toBe("custom");
+        expect(paneIconInput(on("https://api.anthropic.com"), [], reply)?.vendor).toBe("anthropic");
+        // The name is read in any letter case, as the launch reads it.
+        const lower = { agentProvider: "claude", "cmd:env": { anthropic_base_url: "http://localhost:11434" } };
+        expect(paneIconInput(lower, [], reply)?.vendor).toBe("custom");
+        // A route's gateway is not the agent's own server: the route's model keeps its maker's mark.
+        const routed = { ...on("http://127.0.0.1:4000"), "agent:route_model": ROUTED };
+        expect(paneIconInput(routed, [])?.vendor).toBe("deepseek");
+    });
+
     it("resolves a provider alias, and a quick launch agent id as the provider", () => {
         expect(paneIconInput({ agentProvider: "codex-cli" }, [])?.harness).toBe("codex");
         expect(paneIconInput({ agentId: "codex" }, [])?.harness).toBe("codex");

@@ -707,9 +707,11 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
 pub(crate) fn restart_panes_of(state: &AppState, def_id: &str) -> (u32, u32, Vec<String>) {
     let (mut restarted, mut next_turn, mut failed) = (0, 0, Vec::new());
     for block in switch::open_panes(state, def_id) {
-        // No controller: the agent is stopped, and a restart would start it. It reads the choice when it is started.
-        let one_shot = crate::backend::blockcontroller::get_controller(&block.oid)
-            .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
+        // No controller, or one that a stop left: the agent is stopped, and a restart would start it. It reads the choice when
+        // it is started.
+        let one_shot = crate::server::app_api::agent_attach::stopped_on_purpose(&block)
+            || crate::backend::blockcontroller::get_controller(&block.oid)
+                .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
         if one_shot {
             next_turn += 1;
             continue;

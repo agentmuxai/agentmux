@@ -3,7 +3,7 @@
 **Date:** 2026-06-15
 **Status:** Draft — implementation plan
 **Goal:** Remove the `NodeHoverStrip` / `.node-strip` — the strip that fades into the top-right of each conversation row on hover, showing a **timestamp** + an **expand/collapse** button.
-**Analysis:** [`docs/analysis/ANALYSIS_AGENT_ROW_HOVER_STRIP_2026_06_15.md`](../analysis/ANALYSIS_AGENT_ROW_HOVER_STRIP_2026_06_15.md)
+**Analysis:** `ANALYSIS_AGENT_ROW_HOVER_STRIP_2026_06_15.md`
 
 > **Why:** it's the last remnant of the legacy "popups on hover" model the tool block already moved away from (`ToolBlock.tsx:18-21` — the deliberate consolidation away from "three popups on hover: browser title tooltip + larger log panel + fast expand/collapse"). Removing it makes rows quieter and removes a moving surface that floats over line content.
 

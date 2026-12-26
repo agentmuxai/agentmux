@@ -703,6 +703,11 @@ pub struct CheckCliAuthResult {
     /// Why a sign-in could not be stored here, when the check found out (macOS: "no-default-keychain").
     #[serde(default)]
     pub store_problem: Option<String>,
+    /// agy, on an account's own folder: when its sign-in file was written and how long it is, never what it says. A
+    /// different answer later means a new sign-in was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in_stamp: Option<String>,
 }
 
 impl CheckCliAuthResult {
@@ -714,6 +719,7 @@ impl CheckCliAuthResult {
             auth_method: None,
             raw_output: raw_output.to_string(),
             store_problem: None,
+            sign_in_stamp: None,
         }
     }
 }

@@ -13,6 +13,7 @@ const rpc = vi.hoisted(() => ({
     SetConfigCommand: vi.fn(),
     HistoryEntryLocationCommand: vi.fn(),
     DreamsListCommand: vi.fn(),
+    DreamAllPlanCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));

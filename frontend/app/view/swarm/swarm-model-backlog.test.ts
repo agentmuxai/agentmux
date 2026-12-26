@@ -116,7 +116,7 @@ describe("SwarmViewModel backfill-naming backlog trigger", () => {
         // A real subagent:spawned carries its payload; onMuxEvent skips an event with none.
         spawnedHandler!({ data: { agentId: "agent-2" } });
 
-        vi.advanceTimersByTime(200); // past the 150ms debounce, comfortable margin
+        vi.advanceTimersByTime(600); // past the reload window, comfortable margin
 
         expect(backlogCallCount()).toBe(2);
     });

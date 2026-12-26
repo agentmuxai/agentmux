@@ -50,7 +50,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -390,24 +390,7 @@ async fn run_loop(
                                 "signed in to a user pool AgentMux Cloud no longer uses".to_string(),
                             ));
                         }
-                        // Preserve-on-failure: `refresh_token` returning Err
-                        // here means `muxbus_save` is simply never called —
-                        // the last-known-good credential in the store is
-                        // left untouched rather than overwritten with a
-                        // failed/partial result.
-                        let refreshed = crate::muxbus::host_adopt::refresh(&current, discovered.as_ref(), &http)
-                            .await
-                            .map_err(classify_refresh_token_error)?;
-                        if !refreshed_same_account(&current, &refreshed) {
-                            return Err(RefreshErrorKind::PermanentAuthFailure(
-                                "the refreshed sign-in belongs to another account".to_string(),
-                            ));
-                        }
-                        let save_store = mstore.clone();
-                        tokio::task::spawn_blocking(move || save_store.muxbus_save(&refreshed))
-                            .await
-                            .map_err(|e| RefreshErrorKind::Transient(format!("muxbus_save task: {e}")))?
-                            .map_err(|e| RefreshErrorKind::Transient(e.to_string()))
+                        sign_in::refresh_and_save(&mstore, current, discovered, &http).await
                     })
                 },
             )
@@ -1181,7 +1164,7 @@ where
 /// rule, and a registration already gone (`false`) read as "a newer spawn
 /// owns it" — so the agent stayed subscribed, and the lease tick renewed
 /// its WAN lease for as long as the srv ran, fencing it on every other
-/// instance (charlie, 2026-09-26). Keep it only while a live block holds it.
+/// instance (chamber, 2026-09-26). Keep it only while a live block holds it.
 pub(crate) fn drop_cloud_subscription_on_exit(registration_was_ours: bool, still_held: bool) -> bool {
     registration_was_ours || !still_held
 }
@@ -1351,15 +1334,15 @@ mod tests {
             access_token: access,
             ..Default::default()
         };
-        assert!(super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
+        assert!(super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
         assert!(
-            super::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
+            super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
             "no id token: the access token's"
         );
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
         assert!(
-            super::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
+            super::sign_in::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
             "an older row with no account recorded can't be checked"
         );
     }
@@ -1376,7 +1359,7 @@ mod tests {
         assert_eq!(token, "fresh");
     }
 
-    // Charlie 2026-09-26: a spawn's exit found its block's registration
+    // Chamber 2026-09-26: a spawn's exit found its block's registration
     // already gone, took that for "a newer spawn owns it" and kept the
     // agent in the cloud subscription — whose lease tick then renewed its
     // WAN lease for as long as the srv ran, fencing the agent everywhere.

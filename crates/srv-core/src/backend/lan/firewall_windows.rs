@@ -182,7 +182,7 @@ fn is_restricted(rule: &INetFwRule, names_a_program: bool) -> bool {
         // `LocalUserOwner` records who created the rule. On a rule that names a
         // program it is only that (the user who clicked Allow on the firewall
         // prompt), so it must not exclude the rule (ReAgent P1 on #4151). On a rule
-        // that names NO program it marks a per-user rule: measured on narko, the 25
+        // that names NO program it marks a per-user rule: measured on niche, the 25
         // Store-app rules ("Microsoft Store", "Solitaire & Casual Games", ...) have
         // an owner SID, no program, no package id and no authorisation list, while
         // the rules a user creates for agentmux-srv have a program and no owner. An

@@ -189,7 +189,7 @@ due to the history-animation gate (§4.2):
 
 ## 9. Related
 
-- [`docs/analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md`](../analysis/ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md) — pane reflow animation
+- `ANALYSIS_PANE_OPEN_CLOSE_ANIMATION_2026_05_29.md` — pane reflow animation
   (separate, harder problem; this spec is independent of it)
 - [`frontend/app/view/agent/styles/_document-nodes.scss:253-298`](../../frontend/app/view/agent/styles/_document-nodes.scss) — existing tool-panel
   collapse animation (the reference implementation)

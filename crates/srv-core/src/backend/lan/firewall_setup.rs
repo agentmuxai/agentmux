@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Run the elevated firewall helper when the person asks for the setup (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md`
+//! Run the elevated firewall helper when the person asks for the setup (`SPEC_LAN_FIREWALL_SETUP_2026_10_01`
 //! 4.2, step 3). The helper is `agentmux.exe --configure-lan-firewall`, in the install folder above this program's own
 //! (`{app}\runtime\agentmux-srv-<version>.exe`, and the same in a portable folder). It reads the firewall without
 //! elevation and asks Windows for administrator permission itself, only when a change is needed, so this module never

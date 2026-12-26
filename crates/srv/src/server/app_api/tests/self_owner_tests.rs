@@ -63,6 +63,14 @@ async fn an_attributed_self_call_is_about_the_callers_row() {
     assert_eq!(bundle_self_get_impl(&state, y2).await.unwrap().id, "bundle-so-y2");
     assert_eq!(bundle_self_get_impl(&state, "agenty").await.unwrap().id, "bundle-so-y");
 
+    // Its own set, deleted, is not found, as one that never was.
+    let rules = serde_json::from_value(json!({ "id": "bundle-so-y2", "name": "bundle-so-y2", "instructions": "the rules", "is_global": true })).unwrap();
+    state.id_store.bundle_upsert_with_version(&rules, "armory-ui", "", "human", "{}").unwrap();
+    assert_eq!(bundle_self_get_impl(&state, y2).await.unwrap().instructions, "the rules");
+    assert!(state.id_store.bundle_delete("bundle-so-y2").unwrap());
+    let err = bundle_self_get_impl(&state, y2).await.unwrap_err().to_string();
+    assert!(err.contains("bundle-so-y2 not found"), "{err}");
+
     let gone = SelfOwner::Uid("uid-so-gone");
     for err in [
         identity_self_accounts_impl(&state, gone).await.unwrap_err().to_string(),

@@ -113,7 +113,7 @@ fn has_hardware_vulkan() -> bool {
 /// True if a DRM render node (`/dev/dri/renderD*`) exists: a kernel GPU driver
 /// is present. Necessary but NOT sufficient for hardware GL. VMware's vmwgfx
 /// exposes a render node even with "Accelerate 3D graphics" off, where no
-/// hardware GL exists (charlie, 2026-09-29). [`hardware_gl_confirmed`] is what
+/// hardware GL exists (chamber, 2026-09-29). [`hardware_gl_confirmed`] is what
 /// decides.
 #[cfg(target_os = "linux")]
 fn has_drm_render_node() -> bool {

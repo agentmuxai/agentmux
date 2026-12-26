@@ -43,6 +43,7 @@ pub(crate) async fn no_keychain_result() -> Option<crate::backend::rpc_types::Ch
         auth_method: None,
         raw_output: "no usable keychain".to_string(),
         store_problem: Some(problem.to_string()),
+        sign_in_stamp: None,
     })
 }
 

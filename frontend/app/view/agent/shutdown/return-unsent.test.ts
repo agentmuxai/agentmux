@@ -10,7 +10,7 @@ const hub = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { AgentInputDraftCommand: (_client: unknown, d: { agent_id: string; text?: string }) => hub.draft(d.agent_id, d.text) },
+    RpcApi: { AgentInputDraftCommand: (_client: unknown, d: { agent_id: string; text?: string }) => hub.draft(d.agent_id, d.text, d) },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mos", () => ({
@@ -31,6 +31,7 @@ describe("what the pane holds at Shut down", () => {
     let unregister = () => {};
     /** What srv keeps as the agent's draft. */
     let kept = "";
+    let keptFiles: any[] = [];
     const holds = (...messages: { text: string; attachments?: any[] }[]) => {
         let left = messages;
         unregister = registerUnsentTaker(BLOCK, () => left.splice(0));
@@ -38,7 +39,14 @@ describe("what the pane holds at Shut down", () => {
     beforeEach(() => {
         hub.meta = { agentId: "agent-1" };
         kept = "half typed";
-        hub.draft.mockReset().mockImplementation(async (_id: string, text?: string) => ({ text: (kept = text ?? kept) }));
+        keptFiles = [];
+        hub.restoreRefs.mockClear();
+        hub.draft.mockReset().mockImplementation(async (_id: string, text?: string, d?: any) => {
+            kept = text ?? kept;
+            if (d?.add_files) keptFiles = [...keptFiles, ...d.add_files];
+            const files = d?.take_files ? keptFiles.splice(0) : d?.add_files ? [...keptFiles] : undefined;
+            return { text: kept, files };
+        });
     });
     afterEach(() => {
         unregister();
@@ -51,7 +59,7 @@ describe("what the pane holds at Shut down", () => {
         const unsent = takeUnsentForShutdown(BLOCK);
         kept += "\n\nsrv had it queued"; // srv adds its own while it shuts the agent down.
 
-        expect(await saveUnsent(unsent)).toEqual({ returned_typed: 3, unsaved_typed: 0, returned_files: false });
+        expect(await saveUnsent(unsent)).toEqual({ returned_typed: 3, unsaved_typed: 0, returned_files: false, kept_files: false });
 
         expect(kept).toBe("half typed\n\nsrv had it queued\n\ntyped signed out\n\nheld one\n\nheld two");
         expect(refusedSendOf(BLOCK)).toBeUndefined();
@@ -60,7 +68,7 @@ describe("what the pane holds at Shut down", () => {
 
     it("never holds AgentMux's own document", async () => {
         rememberRefusedSend(BLOCK, { text: "start-up document", attachments: [], system: true });
-        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toEqual({ returned_typed: 0, unsaved_typed: 0, returned_files: false });
+        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toEqual({ returned_typed: 0, unsaved_typed: 0, returned_files: false, kept_files: false });
         expect(hub.draft).not.toHaveBeenCalled();
     });
 
@@ -87,9 +95,37 @@ describe("what the pane holds at Shut down", () => {
         expect(kept).toBe("half typed\n\nshort");
     });
 
-    it("says when a message had files, which the box does not carry", async () => {
+    it("keeps a message's files with the draft", async () => {
         holds({ text: "look at this", attachments: [file] });
-        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toMatchObject({ returned_typed: 1, returned_files: true });
+        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toMatchObject({ returned_typed: 1, returned_files: false, kept_files: true });
+        expect(keptFiles).toEqual([file]);
+    });
+
+    it("keeps the files of a message that had no words, and writes no text for it", async () => {
+        holds({ text: "", attachments: [file] });
+        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toMatchObject({ returned_typed: 0, returned_files: false, kept_files: true });
+        expect(hub.draft).toHaveBeenCalledTimes(1);
+        expect(kept).toBe("half typed");
+    });
+
+    it("says the files are not in the box when srv does not keep them, and counts the words that are", async () => {
+        hub.draft.mockImplementation(async (_id: string, text?: string) => ({ text: (kept = text ?? kept) }));
+        holds({ text: "look at this", attachments: [file] });
+        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toMatchObject({ returned_typed: 1, returned_files: true, kept_files: false });
+    });
+
+    it("leaves the files of a message that did not fit out too", async () => {
+        holds({ text: "x".repeat(70_000), attachments: [file] }, { text: "short" });
+        expect(await saveUnsent(takeUnsentForShutdown(BLOCK))).toMatchObject({ returned_typed: 1, unsaved_typed: 1, returned_files: true });
+        expect(keptFiles).toEqual([]);
+    });
+
+    it("takes back out of the draft what a window that stays had put there", async () => {
+        const other = { id: "att-2", name: "b.png" } as any;
+        keptFiles = [other, file];
+        await putBackUnsent(BLOCK, { agentId: null, messages: [{ text: "", attachments: [file], draftOf: "agent-1" }] });
+        expect(hub.restoreRefs).toHaveBeenCalledWith([file, other]);
+        expect(keptFiles).toEqual([]);
     });
 
     it("goes back to the pane's own box, files too, when the shutdown does not happen", async () => {

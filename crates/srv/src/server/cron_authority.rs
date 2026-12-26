@@ -113,8 +113,17 @@ fn target_uid_of(state: &AppState, job: &CronJob) -> Option<String> {
 /// Pauses every enabled job of the agent (`uid`, and `slug` for a job aimed at it by name), recording `reason` on each.
 /// Returns their names. Found by the jobs' own rows, so it works after the definition is gone (and runs only once the
 /// delete has succeeded) and for a retired agent whose definition stays.
+///
+/// Not for a copy imported from another channel while the jobs are the machine's queue (`jobs_are_the_hosts`): they name
+/// the agent by its id, which the copy shares with the original, so they are the original's too and keep running. A
+/// channel with jobs of its own (a `task dev` build, one bound to another gateway, or one that could not open the
+/// machine's queue) has them to itself, and a copy's are paused like any agent's.
 pub(crate) fn pause_jobs_of(state: &AppState, uid: &str, slug: &str, reason: &str) -> Vec<String> {
     let Some(store) = crate::server::cron::jobs_store(state) else { return Vec::new() };
+    if state.jobs_are_the_hosts && state.mstore.agent_def_was_imported(uid) {
+        tracing::info!(agent = %uid, "an imported copy's scheduled jobs are left to the original");
+        return Vec::new();
+    }
     let jobs = match store.cron_list() {
         Ok(jobs) => jobs,
         Err(e) => {

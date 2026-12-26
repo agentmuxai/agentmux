@@ -203,7 +203,7 @@ pub struct HostState {
     /// are atomic under the single host_state lock — a separate `Mutex`
     /// allowed a TOCTOU where the close path replayed before the stash landed,
     /// orphaning it (reagent P1 on #1168). See
-    /// docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.md.
+    /// ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.
     pub pending_browser_pane_creates: HashMap<String, crate::state::PendingBrowserPaneCreate>,
 
     /// Next sequence number for a browser-pane label (`next_browser_pane_label`).

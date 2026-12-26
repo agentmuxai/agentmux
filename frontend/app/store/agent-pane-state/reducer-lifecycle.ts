@@ -225,7 +225,7 @@ export function onStreamFlushObserved(state: AgentPaneState, command: Extract<Ag
                   // limited — retrying…" long after the agent had
                   // resumed normal streaming (reported false
                   // positive, see
-                  // ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md).
+                  // ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06).
                   ...NO_RATE_LIMIT_WAIT,
               }
             : state.turnPhase.kind === "Submitting"

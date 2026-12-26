@@ -4,7 +4,7 @@
 use super::*;
 use crate::backend::storage::bundle_scope::{SCOPE_FLEET, SCOPE_MACHINE};
 
-const REMOTE: Actor<'static> = Actor { label: "loap@charlie", uid: "uid-loap" };
+const REMOTE: Actor<'static> = Actor { label: "loap@chamber", uid: "uid-loap" };
 
 fn store() -> Store {
     let store = Store::open_in_memory().unwrap();
@@ -48,7 +48,7 @@ fn a_new_entry_is_created_with_its_origin_time_and_attributed_to_the_remote_agen
     assert_eq!((b.instructions.as_str(), b.updated_at), ("shared rule", 5_000));
 
     let v = store.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!((v.source.as_str(), v.written_by.as_str(), v.written_by_uid.as_str()), (FLEET_SOURCE, "loap@charlie", "uid-loap"));
+    assert_eq!((v.source.as_str(), v.written_by.as_str(), v.written_by_uid.as_str()), (FLEET_SOURCE, "loap@chamber", "uid-loap"));
 
     let order: Vec<String> = store.bundle_list_global().unwrap().into_iter().map(|b| b.id).collect();
     assert_eq!(order.last().map(String::as_str), Some("f1"), "a new entry goes last: {order:?}");
@@ -68,6 +68,155 @@ fn the_newer_write_wins_and_an_older_or_identical_one_changes_nothing() {
     let b = store.bundle_get("f1").unwrap().unwrap();
     assert_eq!((b.instructions.as_str(), b.updated_at), ("v2", 2_000));
     assert_eq!(store.bundle_version_list("f1").unwrap().len(), versions, "nothing was recorded");
+}
+
+/// Another machine still lists the entry; what it would send is nothing, and what it is sent is the removal.
+fn stays_deleted(store: &Store, theirs: &[FleetMeta]) {
+    let ours = list_meta(store).unwrap();
+    assert!(ours.iter().any(|m| m.id == "g1" && m.removed), "{ours:?}");
+    assert_eq!(to_push(theirs, &ours), vec![], "the other machine sends nothing back");
+    assert!(matches!(to_push(&ours, theirs).as_slice(), [Push::Remove { id, .. }] if id == "g1"));
+}
+
+#[test]
+fn a_deleted_entry_is_removed_from_the_other_machines_and_not_sent_back() {
+    let store = store();
+    // Written on a machine whose clock is an hour ahead.
+    let ahead = agentmux_common::time::now_ms() + 3_600_000;
+    put(&store, &entry("g1", "a rule", ahead));
+    let theirs = list_meta(&store).unwrap();
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+    assert!(!store.bundle_delete("g1").unwrap(), "deleted once");
+    assert!(store.bundle_list().unwrap().iter().all(|b| b.id != "g1"), "off the instruction sets");
+    assert_eq!(store.bundle_list_removed_global().unwrap().len(), 1, "and can be restored");
+}
+
+/// Everything `from` would send `to`, applied there, through the JSON it travels as. Returns how many were sent.
+fn sync_over_the_wire(from: &Store, to: &Store) -> usize {
+    let wire = |m: Vec<FleetMeta>| -> Vec<FleetMeta> { serde_json::from_value(serde_json::to_value(m).unwrap()).unwrap() };
+    let pushes = to_push(&list_meta(from).unwrap(), &wire(list_meta(to).unwrap()));
+    for push in &pushes {
+        match push {
+            Push::Put { id } => apply_put(to, &entry_for_push(from, id).unwrap().unwrap(), REMOTE).unwrap(),
+            Push::Remove { id, removed_at } => {
+                let sent = serde_json::to_value(removal_for_push(from, id, *removed_at).unwrap()).unwrap();
+                apply_remove(to, &serde_json::from_value(sent).unwrap(), REMOTE).unwrap()
+            }
+        };
+    }
+    pushes.len()
+}
+
+#[test]
+fn an_entry_deleted_on_one_machine_is_deleted_on_the_others_also_where_it_was_only_removed() {
+    for removed_first in [false, true] {
+        let (a, b) = (store(), store());
+        put(&a, &entry("g1", "a rule", 100));
+        sync_over_the_wire(&a, &b);
+        if removed_first {
+            let left = Bundle { is_global: false, updated_at: 200, ..a.bundle_get("g1").unwrap().unwrap() };
+            a.bundle_upsert_with_version(&left, "armory-ui", "", "human", "{}").unwrap();
+            assert_eq!(sync_over_the_wire(&a, &b), 1);
+            assert!(b.bundle_get_undeleted("g1").unwrap().is_some_and(|x| !x.is_global), "an ordinary instruction set there");
+        }
+        assert!(a.bundle_delete_by("g1", "armory-ui").unwrap());
+        assert_eq!(sync_over_the_wire(&a, &b), 1);
+
+        assert!(b.bundle_is_deleted("g1").unwrap());
+        assert!(b.bundle_get_undeleted("g1").unwrap().is_none());
+        assert!(b.bundle_list().unwrap().iter().all(|x| x.id != "g1"));
+        let v = b.bundle_version_latest("g1").unwrap().unwrap();
+        let held = crate::backend::storage::bundle_versions::content_hash("Rules g1", "a rule");
+        assert_eq!((v.content_hash, v.written_by.as_str()), (held, "loap@chamber"), "its own name and text, to restore");
+        assert!(v.source_detail.contains(r#""edited_by":"armory-ui""#), "who deleted it: {}", v.source_detail);
+        assert_eq!((sync_over_the_wire(&a, &b), sync_over_the_wire(&b, &a)), (0, 0), "and it is sent once");
+
+        // Restored on the second machine, it is back on both.
+        let back = Bundle { is_global: true, name: "Rules g1".into(), updated_at: agentmux_common::time::now_ms() + 10, ..b.bundle_get("g1").unwrap().unwrap() };
+        b.bundle_upsert_with_version(&back, "armory-ui", "", "revert", "{}").unwrap();
+        assert_eq!(sync_over_the_wire(&b, &a), 1);
+        assert!(a.bundle_get_undeleted("g1").unwrap().is_some_and(|x| x.is_global));
+    }
+}
+
+/// A build from before the mark lists no `deleted` and ignores the one it is sent.
+#[test]
+fn a_delete_reaches_an_older_build_as_a_removal_and_is_not_sent_again_and_again() {
+    let a = store();
+    put(&a, &entry("g1", "a rule", 100));
+    a.bundle_delete("g1").unwrap();
+    let mine = list_meta(&a).unwrap();
+    let older = |updated_at: i64| serde_json::from_value::<FleetMeta>(serde_json::json!({ "id": "g1", "updated_at": updated_at, "hash": "removed", "removed": true })).unwrap();
+    assert_eq!(to_push(&mine, &[older(mine[0].updated_at)]), vec![]);
+
+    let b = store();
+    put(&b, &entry("g1", "a rule", 100));
+    let old_wire = serde_json::json!({ "id": "g1", "removed_at": 200 });
+    assert_eq!(apply_remove(&b, &serde_json::from_value(old_wire).unwrap(), REMOTE).unwrap(), Outcome::Applied(Applied::Removed));
+    assert!(!b.bundle_is_deleted("g1").unwrap(), "an older build's removal is only that");
+}
+
+#[test]
+fn text_that_looks_like_the_mark_deletes_nothing() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let removal = FleetRemoval { id: "g1".into(), removed_at: 200, edited_by: r#"x","deleted":true,"y":""#.into(), deleted: false };
+    apply_remove(&store, &removal, REMOTE).unwrap();
+    assert!(!store.bundle_is_deleted("g1").unwrap());
+}
+
+#[test]
+fn deleting_what_is_left_of_a_removed_entry_keeps_the_removal() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let theirs = list_meta(&store).unwrap();
+    let mut left = store.bundle_get("g1").unwrap().unwrap();
+    left.is_global = false;
+    store.bundle_upsert_with_version(&left, "armory-ui", "", "human", "{}").unwrap();
+    assert!(store.bundle_list().unwrap().iter().any(|b| b.id == "g1"), "an ordinary instruction set now");
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+    assert!(store.bundle_list().unwrap().iter().all(|b| b.id != "g1"));
+}
+
+/// An ordinary set's edit is not kept in the history, so the removal stays the entry's newest version.
+#[test]
+fn an_edit_of_what_is_left_of_a_removed_entry_does_not_bring_the_entry_back() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let theirs = list_meta(&store).unwrap();
+    let mut left = store.bundle_get("g1").unwrap().unwrap();
+    left.is_global = false;
+    store.bundle_upsert_with_version(&left, "armory-ui", "", "human", "{}").unwrap();
+
+    let edited = Bundle { name: "My set".to_string(), instructions: "edited".to_string(), updated_at: left.updated_at + 1, ..left };
+    store.bundle_upsert_with_version(&edited, "armory-ui", "", "human", "{}").unwrap();
+    stays_deleted(&store, &theirs);
+    store.bundle_upsert(&Bundle { instructions: "edited by an agent".to_string(), ..edited }).unwrap();
+    stays_deleted(&store, &theirs);
+    // What the other machine would send anyway changes nothing here.
+    assert_eq!(put(&store, &entry("g1", "a rule", 100)), Outcome::Skipped(Skipped::Older));
+    let kept = store.bundle_get("g1").unwrap().unwrap();
+    assert_eq!((kept.is_global, kept.instructions.as_str()), (false, "edited by an agent"));
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+}
+
+#[test]
+fn a_deleted_entrys_name_is_free_and_a_newer_write_elsewhere_still_brings_it_back() {
+    let store = store();
+    put(&store, &named("g1", "House rules", "a rule", 100));
+    assert!(store.bundle_delete("g1").unwrap());
+    let fresh = Bundle { name: "House rules".to_string(), ..bundle("g2", "new rule", true) };
+    store.bundle_upsert(&fresh).unwrap();
+
+    let later = agentmux_common::time::now_ms() + 60_000;
+    assert_eq!(put(&store, &named("g1", "Old house rules", "edited there", later)), Outcome::Applied(Applied::Restored));
+    assert!(store.bundle_list().unwrap().iter().any(|b| b.id == "g1" && b.is_global && b.name == "Old house rules"));
 }
 
 fn named(id: &str, name: &str, text: &str, updated_at: i64) -> FleetEntry {
@@ -94,7 +243,7 @@ fn an_entry_whose_name_a_live_entry_here_holds_under_another_id_is_reported_and_
 fn an_entry_removed_here_does_not_keep_its_name_from_the_entry_that_took_its_place() {
     let store = store();
     put(&store, &named("old-id", "Shared rule", "first", 1_000));
-    let removal = FleetRemoval { id: "old-id".into(), removed_at: 2_000, edited_by: String::new() };
+    let removal = FleetRemoval { id: "old-id".into(), removed_at: 2_000, edited_by: String::new(), deleted: false };
     assert_eq!(apply_remove(&store, &removal, REMOTE).unwrap(), Outcome::Applied(Applied::Removed));
 
     // Removed and written again elsewhere under a new id: the same name, another id.
@@ -127,7 +276,7 @@ fn an_entry_kept_on_this_machine_is_not_touched_by_a_write_or_a_removal() {
     put(&store, &entry("f1", "mine", 1_000));
     store.bundle_scope_set("f1", SCOPE_MACHINE).unwrap();
     assert_eq!(put(&store, &entry("f1", "theirs", 9_000)), Outcome::Skipped(Skipped::MachineScope));
-    let removal = FleetRemoval { id: "f1".into(), removed_at: 9_000, edited_by: String::new() };
+    let removal = FleetRemoval { id: "f1".into(), removed_at: 9_000, edited_by: String::new(), deleted: false };
     assert_eq!(apply_remove(&store, &removal, REMOTE).unwrap(), Outcome::Skipped(Skipped::MachineScope));
     let b = store.bundle_get("f1").unwrap().unwrap();
     assert!(b.is_global);
@@ -160,7 +309,7 @@ fn a_newer_write_replaces_an_entry_that_was_machine_only_by_default_and_it_then_
     let old = crate::backend::storage::bundle_versions::content_hash("Rules hand-copied", "local wording");
     assert!(versions.iter().any(|v| v.content_hash == old), "the old text stays in the history, though it had no version of its own");
     let latest = store.bundle_version_latest("hand-copied").unwrap().unwrap();
-    assert_eq!((latest.source.as_str(), latest.written_by.as_str()), (FLEET_SOURCE, "loap@charlie"));
+    assert_eq!((latest.source.as_str(), latest.written_by.as_str()), (FLEET_SOURCE, "loap@chamber"));
     let detail: serde_json::Value = serde_json::from_str(&latest.source_detail).unwrap();
     assert_eq!(detail["lifted_machine_default"], true);
 
@@ -195,7 +344,7 @@ fn an_entry_whose_owner_chose_machine_is_kept_even_when_it_was_machine_by_defaul
 #[test]
 fn a_removal_does_not_lift_a_default_machine_entry() {
     let store = store_with_default_machine_entry();
-    let removal = FleetRemoval { id: "hand-copied".into(), removed_at: 9_000, edited_by: String::new() };
+    let removal = FleetRemoval { id: "hand-copied".into(), removed_at: 9_000, edited_by: String::new(), deleted: false };
     assert_eq!(apply_remove(&store, &removal, REMOTE).unwrap(), Outcome::Skipped(Skipped::MachineScope));
     assert!(store.bundle_get("hand-copied").unwrap().unwrap().is_global);
 }
@@ -211,7 +360,7 @@ fn agentmux_own_entries_the_blank_bundle_and_agent_presets_are_never_written() {
     assert_eq!(put(&store, &entry("seed-rules", "hijack", 9_000)), Outcome::Skipped(Skipped::Protected));
     assert_eq!(put(&store, &entry("blank", "hijack", 9_000)), Outcome::Skipped(Skipped::Protected));
     assert_eq!(put(&store, &entry("preset-1", "hijack", 9_000)), Outcome::Skipped(Skipped::NotMemory));
-    let removal = |id: &str| FleetRemoval { id: id.into(), removed_at: 9_000, edited_by: String::new() };
+    let removal = |id: &str| FleetRemoval { id: id.into(), removed_at: 9_000, edited_by: String::new(), deleted: false };
     assert_eq!(apply_remove(&store, &removal("sys-1"), REMOTE).unwrap(), Outcome::Skipped(Skipped::Protected));
     assert_eq!(apply_remove(&store, &removal("preset-1"), REMOTE).unwrap(), Outcome::Skipped(Skipped::NotMemory));
     assert_eq!(store.bundle_get("sys-1").unwrap().unwrap().instructions, "agentmux rule");
@@ -224,22 +373,22 @@ fn a_removal_is_a_write_that_a_newer_edit_beats_and_an_older_one_loses_to() {
     put(&store, &entry("f1", "text", 1_000));
 
     assert_eq!(
-        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 500, edited_by: String::new() }, REMOTE).unwrap(),
+        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 500, edited_by: String::new(), deleted: false }, REMOTE).unwrap(),
         Outcome::Skipped(Skipped::Older),
         "an edit made after the removal wins"
     );
     assert_eq!(
-        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 2_000, edited_by: String::new() }, REMOTE).unwrap(),
+        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 2_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap(),
         Outcome::Applied(Applied::Removed)
     );
     assert!(!store.bundle_get("f1").unwrap().unwrap().is_global);
     assert!(store.bundle_is_removed_global("f1").unwrap());
     assert_eq!(
-        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 3_000, edited_by: String::new() }, REMOTE).unwrap(),
+        apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 3_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap(),
         Outcome::Skipped(Skipped::AlreadyRemoved)
     );
     assert_eq!(
-        apply_remove(&store, &FleetRemoval { id: "nope".into(), removed_at: 3_000, edited_by: String::new() }, REMOTE).unwrap(),
+        apply_remove(&store, &FleetRemoval { id: "nope".into(), removed_at: 3_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap(),
         Outcome::Skipped(Skipped::Unknown)
     );
 
@@ -254,9 +403,9 @@ fn a_removal_is_a_write_that_a_newer_edit_beats_and_an_older_one_loses_to() {
 fn a_removal_is_recorded_as_a_removal_by_the_remote_agent() {
     let store = store();
     put(&store, &entry("f1", "text", 1_000));
-    apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 2_000, edited_by: String::new() }, REMOTE).unwrap();
+    apply_remove(&store, &FleetRemoval { id: "f1".into(), removed_at: 2_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap();
     let v = store.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!((v.source.as_str(), v.written_by.as_str()), (REMOVE_SOURCE, "loap@charlie"));
+    assert_eq!((v.source.as_str(), v.written_by.as_str()), (REMOVE_SOURCE, "loap@chamber"));
 }
 
 #[test]
@@ -283,7 +432,7 @@ fn list_meta_has_the_fleet_entries_and_the_removals_and_nothing_else() {
     store.bundle_upsert(&bundle("seed-x", "s", true)).unwrap();
     put(&store, &entry("f1", "one", 1_000));
     put(&store, &entry("f2", "two", 2_000));
-    apply_remove(&store, &FleetRemoval { id: "f2".into(), removed_at: 3_000, edited_by: String::new() }, REMOTE).unwrap();
+    apply_remove(&store, &FleetRemoval { id: "f2".into(), removed_at: 3_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap();
 
     let mut metas = list_meta(&store).unwrap();
     metas.sort_by(|a, b| a.id.cmp(&b.id));
@@ -300,7 +449,7 @@ fn entry_for_push_returns_a_fleet_entry_and_nothing_for_the_rest() {
     store.bundle_scope_set("m1", SCOPE_MACHINE).unwrap();
     store.bundle_upsert(&bundle("p1", "preset", false)).unwrap();
 
-    let expected = FleetEntry { edited_by: "loap@charlie".into(), ..entry("f1", "text", 1_000) };
+    let expected = FleetEntry { edited_by: "loap@chamber".into(), ..entry("f1", "text", 1_000) };
     assert_eq!(entry_for_push(&store, "f1").unwrap(), Some(expected), "the writer it arrived from travels with it");
     assert_eq!(entry_for_push(&store, "m1").unwrap(), None);
     assert_eq!(entry_for_push(&store, "p1").unwrap(), None);
@@ -309,7 +458,7 @@ fn entry_for_push_returns_a_fleet_entry_and_nothing_for_the_rest() {
 }
 
 fn meta(id: &str, hash: &str, updated_at: i64, removed: bool) -> FleetMeta {
-    FleetMeta { id: id.into(), updated_at, hash: hash.into(), removed }
+    FleetMeta { id: id.into(), updated_at, hash: hash.into(), removed, deleted: removed.then_some(false) }
 }
 
 #[test]
@@ -347,7 +496,7 @@ fn two_machines_pushing_to_each_other_end_with_the_same_entries() {
     put(&a, &entry("only-a", "a only", 3_000));
     put(&b, &entry("gone", "b removes this", 1_000));
     put(&a, &entry("gone", "b removes this", 1_000));
-    apply_remove(&b, &FleetRemoval { id: "gone".into(), removed_at: 4_000, edited_by: String::new() }, REMOTE).unwrap();
+    apply_remove(&b, &FleetRemoval { id: "gone".into(), removed_at: 4_000, edited_by: String::new(), deleted: false }, REMOTE).unwrap();
 
     // Each side lists the other and sends what to_push says, as the catch-up will.
     let sync = |from: &Store, to: &Store| {
@@ -357,7 +506,7 @@ fn two_machines_pushing_to_each_other_end_with_the_same_entries() {
                     let _ = apply_put(to, &entry_for_push(from, &id).unwrap().unwrap(), REMOTE).unwrap();
                 }
                 Push::Remove { id, removed_at } => {
-                    let _ = apply_remove(to, &FleetRemoval { id, removed_at, edited_by: String::new() }, REMOTE).unwrap();
+                    let _ = apply_remove(to, &FleetRemoval { id, removed_at, edited_by: String::new(), deleted: false }, REMOTE).unwrap();
                 }
             }
         }
@@ -384,12 +533,12 @@ fn who_edited_it_travels_into_the_peer_history_and_is_not_part_of_the_content() 
     let sent = entry_for_push(&a, "f1").unwrap().unwrap();
     assert_eq!(sent.edited_by, "armory-ui");
 
-    apply_put(&b, &sent, Actor { label: "steward@narko", uid: "" }).unwrap();
+    apply_put(&b, &sent, Actor { label: "steward@niche", uid: "" }).unwrap();
     let v = b.bundle_version_latest("f1").unwrap().unwrap();
-    assert_eq!(v.written_by, "steward@narko", "attributed to the agent that sent it, never to the operator");
+    assert_eq!(v.written_by, "steward@niche", "attributed to the agent that sent it, never to the operator");
     let detail: serde_json::Value = serde_json::from_str(&v.source_detail).unwrap();
     assert_eq!(detail["edited_by"], "armory-ui");
-    assert_eq!(detail["fleet_from"], "steward@narko");
+    assert_eq!(detail["fleet_from"], "steward@niche");
 
     let other = FleetEntry { edited_by: "someone else".into(), ..sent.clone() };
     assert_eq!(sent.hash(), other.hash());

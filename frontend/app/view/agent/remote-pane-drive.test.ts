@@ -57,20 +57,20 @@ describe("createRemoteDrive", () => {
     });
 
     it("offers driving while the host has not said, and lets the host refuse the send", async () => {
-        const { drive } = setup(["Area54 has not let this computer drive."]);
+        const { drive } = setup(["Atrium has not let this computer drive."]);
         expect(drive.grant()).toBe("unknown");
         drive.start();
         expect(drive.driving()).toBe(true);
         expect(await drive.send("hello")).toBe(false);
-        expect(drive.error()).toBe("Area54 has not let this computer drive.");
+        expect(drive.error()).toBe("Atrium has not let this computer drive.");
     });
 
     it("sends the same text again under the same id, so the host takes it once, and a new send under a new one", async () => {
-        const { drive, sent } = setup(["Cannot reach Area54."]);
+        const { drive, sent } = setup(["Cannot reach Atrium."]);
         drive.learn("allowed");
         drive.start();
         expect(await drive.send("hello")).toBe(false);
-        expect(drive.error()).toBe("Cannot reach Area54.");
+        expect(drive.error()).toBe("Cannot reach Atrium.");
         expect(await drive.send("hello")).toBe(true);
         expect(drive.error()).toBe("");
         expect(sent[1].id).toBe(sent[0].id);

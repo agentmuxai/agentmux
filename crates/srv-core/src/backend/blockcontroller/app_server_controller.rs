@@ -269,7 +269,10 @@ impl AppServerController {
                     match incoming {
                         notification @ AppServerIncoming::Notification { .. } => {
                             if let Ok(event) = session.apply_incoming(notification) {
-                                if matches!(event, CodexAppServerEvent::TurnCompleted { .. }) {
+                                if let CodexAppServerEvent::TurnCompleted { status, .. } = &event {
+                                    if status == "failed" {
+                                        controller.health_monitor.note_turn_failed();
+                                    }
                                     controller.health_monitor.end_pass(turn_usage.take());
                                     controller.set_status(STATUS_RUNNING);
                                     // Send the next queued message (if any) now that
@@ -358,6 +361,7 @@ impl AppServerController {
                     }
                 }
                 if !turn_already_active {
+                    health.note_turn_failed();
                     health.set_active_turn(false);
                 }
                 if let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) {
@@ -482,6 +486,12 @@ impl AppServerController {
                 }
             });
         }
+    }
+}
+
+impl super::resync_steps::LeftStopped for AppServerController {
+    fn left_stopped(&self) {
+        self.set_status(STATUS_DONE);
     }
 }
 

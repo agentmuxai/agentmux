@@ -9,7 +9,7 @@
 // the reported symptom. This script measures pane B's keystroke-echo
 // latency while a DIFFERENT pane (A) floods output, to catch cross-pane
 // starvation on the shared WS priority egress lane (see
-// docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04.md).
+// ANALYSIS_CROSS_PANE_INPUT_DELAY_UNDER_OUTPUT_LOAD_2026_09_04).
 //
 // Scenario:
 //   1. Open two terminal panes, A and B.

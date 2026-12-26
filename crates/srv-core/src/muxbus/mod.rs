@@ -3,6 +3,7 @@
 
 pub mod agent_credentials;
 pub mod assistant_wake;
+pub mod away_install;
 pub mod body_seal;
 pub mod cloud_installs;
 pub mod cloud_limits;
@@ -95,6 +96,7 @@ mod capability_tests {
 pub mod relay;
 pub mod relay_watch;
 pub mod server_hooks;
+pub mod sign_in_ends;
 pub mod sign_out;
 pub mod wan_presence;
 pub mod wan_publish;

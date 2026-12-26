@@ -211,5 +211,79 @@ else
     bad "run_normally has the install script remove an older version's entry (one launcher entry per install)" "AGENTMUX_PRUNE_OLD_ENTRIES=1 is not passed"
 fi
 
+# ── 5. A rebuilt package of one version unpacks again ────────────────────
+# A release build has no label, and a release candidate (or a release) can be
+# built twice under one version number. Keyed on the version, the second
+# package ran the first one's unpacked binaries. The build stamps BUILD_ID
+# with a digest of what the package holds.
+STAMP="$HERE/appimage-build-id.sh"
+package() { # $1 = dir name, $2 = launcher content, $3 = build label ("" for a release) -> the unpack dir AppRun picks
+    local d="$TMP/pkg-$1"
+    mkdir -p "$d/usr/share/agentmux" "$d/usr/bin"
+    printf '1.2.3' > "$d/usr/share/agentmux/VERSION"
+    printf '%s' "$2" > "$d/usr/bin/agentmux-launcher"
+    bash "$STAMP" "$d" "$3" > /dev/null || return 1
+    (
+        set +u
+        this_dir="$d"
+        HOME="$TMP/home"
+        # shellcheck disable=SC1090
+        . "$KEYBLOCK"
+        printf '%s' "${EXTRACT_DIR##*/}"
+    )
+}
+first="$(package first 'build one' '')"
+again="$(package again 'build one' '')"
+rebuilt="$(package rebuilt 'build two' '')"
+case "$first" in
+    1.2.3-?*) ok "a release package unpacks under its version and a digest of its content" ;;
+    *) bad "a release package unpacks under its version and a digest of its content" "got '$first'" ;;
+esac
+[ -n "$first" ] && [ "$first" != "$rebuilt" ] \
+    && ok "a rebuilt package of the same version unpacks to another dir" \
+    || bad "a rebuilt package of the same version unpacks to another dir" "both '$first'"
+[ -n "$first" ] && [ "$first" = "$again" ] \
+    && ok "the same content reuses the dir" \
+    || bad "the same content reuses the dir" "'$first' then '$again'"
+labelled="$(package labelled 'build one' '1.2.3+gABC dirty/1')"
+case "$labelled" in
+    1.2.3+gABC_dirty_1-?*) ok "a local build keeps its label, made safe for a folder name" ;;
+    *) bad "a local build keeps its label, made safe for a folder name" "got '$labelled'" ;;
+esac
+# Stamping twice must not count the stamp itself.
+bash "$STAMP" "$TMP/pkg-first" "" > /dev/null
+[ -n "$first" ] && [ "$(cat "$TMP/pkg-first/usr/share/agentmux/BUILD_ID" 2>/dev/null)" = "$first" ] \
+    && ok "stamping again gives the same id" \
+    || bad "stamping again gives the same id" "'$(cat "$TMP/pkg-first/usr/share/agentmux/BUILD_ID" 2>/dev/null)' != '$first'"
+if grep -q '^bash "\$REPO_ROOT/scripts/appimage-build-id.sh" "\$APPDIR" "\${AGENTMUX_BUILD_LABEL:-}"$' "$HERE/build-appimage-linux.sh"; then
+    ok "the AppImage build stamps the finished AppDir"
+else
+    bad "the AppImage build stamps the finished AppDir" "build-appimage-linux.sh does not call appimage-build-id.sh"
+fi
+
+# ── 6. A link in the path to the cache ───────────────────────────────────
+# With HOME (or a folder below it) a link, the unpacked copy compared its real path with the one through the link and ran
+# itself again without end. The launcher here writes that it was reached; AppRun may run twice, the package's and the copy's.
+starts_once() { # $1 = name, $2 = HOME, $3 = the real cache folder -> what the launcher was reached as
+    local d="$TMP/app-$1" runs="$TMP/runs-$1"
+    mkdir -p "$d/usr/bin" "$d/usr/share/agentmux"
+    printf '9.9.9' > "$d/usr/share/agentmux/VERSION"
+    printf '#!/bin/sh\nreadlink -f "$0" > "%s.reached"\n' "$runs" > "$d/usr/bin/agentmux-launcher"
+    { sed -n 1p "$APPRUN"; printf 'echo run >> "%s"; [ "$(wc -l < "%s")" -gt 5 ] && exit 9\n' "$runs" "$runs"; sed 1d "$APPRUN"; } > "$d/AppRun"
+    chmod +x "$d/AppRun" "$d/usr/bin/agentmux-launcher"
+    env -u APPIMAGE -u AGENTMUX_EXTRACTED_RUN HOME="$2" timeout 20 "$d/AppRun" > /dev/null 2>&1
+    [ "$(cat "$runs.reached" 2>/dev/null)" = "$3/9.9.9/usr/bin/agentmux-launcher" ] && [ "$(wc -l < "$runs")" -eq 2 ]
+}
+mkdir -p "$TMP/real-home" "$TMP/plain-home" "$TMP/part-home/.local" "$TMP/other-disk/share"
+ln -s "$TMP/real-home" "$TMP/linked-home"
+ln -s "$TMP/other-disk/share" "$TMP/part-home/.local/share"
+real_tmp="$(readlink -f "$TMP")"
+for c in "plain|plain-home|plain-home/.local/share" "linked|linked-home|real-home/.local/share" "part|part-home|other-disk/share"; do
+    IFS='|' read -r name home cache <<< "$c"
+    starts_once "$name" "$TMP/$home" "$real_tmp/$cache/agentmux/extracted" \
+        && ok "the app starts from its unpacked copy ($name home)" \
+        || bad "the app starts from its unpacked copy ($name home)" "AppRun ran $(wc -l < "$TMP/runs-$name" 2>/dev/null) times"
+done
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

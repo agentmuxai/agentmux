@@ -807,6 +807,170 @@ fn a_deletion_while_running_is_not_recorded() {
     assert_eq!(f.head_body("notes.md").as_deref(), Some("v1"));
 }
 
+// ── A deletion made in the folder the agent used before ────────────────
+
+/// Another account's folder for the same agent, as a switch or a failover gives it.
+fn other_account() -> (tempfile::TempDir, String, PathBuf) {
+    let config = tempfile::tempdir().unwrap();
+    let cfg = config.path().display().to_string();
+    let dir = Fixture::dir_for(&cfg);
+    (config, cfg, dir)
+}
+
+#[test]
+fn a_note_deleted_during_a_run_does_not_come_back_in_the_next_accounts_folder() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("notes.md", "v1");
+    f.run();
+    std::fs::remove_file(f.dir().join("notes.md")).unwrap();
+    f.put("MEMORY.md", "idx without notes");
+    assert_eq!(capture_while_running(&f.fs, UID, &f.dir(), Duration::ZERO).unwrap(), 1, "only the index");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(std::fs::read_to_string(dir.join("MEMORY.md")).ok().as_deref(), Some("idx without notes"));
+    assert!(!dir.join("notes.md").exists(), "a deleted note is not written into the new folder");
+    assert_eq!(f.head_body("notes.md"), None, "the record holds the deletion");
+    assert_eq!(f.run().written, 0, "nor back into the folder it was deleted from");
+    assert!(f.get("notes.md").is_none());
+}
+
+/// A rename, or a merge into another note, just before the switch: nothing captured the new text yet.
+#[test]
+fn a_note_renamed_or_merged_before_the_switch_takes_its_text_along() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.put("other.md", "v1");
+    f.run();
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    f.put("new.md", "the text");
+    f.put("other.md", "v1 and the text");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    let there = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    assert_eq!(there("new.md").as_deref(), Some("the text"));
+    assert_eq!(there("other.md").as_deref(), Some("v1 and the text"));
+    assert_eq!((there("old.md"), f.head_body("old.md")), (None, None), "and the old name is gone");
+}
+
+/// A file changed in the old folder and elsewhere is kept beside the other version, and holds no deletion back.
+#[test]
+fn a_file_changed_on_both_sides_is_kept_as_a_copy_and_the_deletion_still_runs() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.put("other.md", "v1");
+    f.put("still.md", "s1");
+    f.run();
+    for (name, body) in [("MEMORY.md", "idx elsewhere"), ("other.md", "v2"), ("still.md", "s2")] {
+        f.change_elsewhere(name, Some(body));
+    }
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    f.put("other.md", "v1 and the text");
+    f.put("MEMORY.md", "idx changed here");
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    let bodies = |dir: &Path| -> BTreeMap<String, String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect()
+    };
+    let there = bodies(&dir);
+    assert_eq!((there.get("old.md"), f.head_body("old.md")), (None, None), "deleted: {there:?}");
+    assert_eq!((there["other.md"].as_str(), there["still.md"].as_str()), ("v2", "s2"));
+    let mut copies: Vec<&str> = there.iter().filter(|(n, _)| n.contains(CONFLICT_MARK)).map(|(_, b)| b.as_str()).collect();
+    copies.sort();
+    assert_eq!(copies, ["idx changed here", "v1 and the text"], "each text changed here, and only those");
+    assert!(there["MEMORY.md"].starts_with("idx elsewhere") && there["MEMORY.md"].matches(CONFLICT_MARK).count() == 2, "{there:?}");
+    f.run_in(&cfg);
+    assert_eq!(bodies(&dir), there, "the next start changes nothing");
+}
+
+/// The record takes no file over the cap from any folder: it is left where it is, and holds no deletion back.
+#[test]
+fn a_file_over_the_size_cap_in_the_old_folder_holds_no_deletion_back() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("old.md", "the text");
+    f.run();
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    let big = f.dir().join("big.md");
+    std::fs::File::create(&big).unwrap().set_len(record::MAX_BODY_BYTES as u64 + 1).unwrap();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert!(!dir.join("old.md").exists() && f.head_body("old.md").is_none());
+    assert!(big.exists() && !dir.join("big.md").exists());
+    let shas = record::version_shas(&f.fs, UID).unwrap();
+    assert!(shas.values().flatten().any(|s| *s == record::sha256_hex(b"the text")), "its text stays in the history");
+}
+
+#[test]
+fn a_note_deleted_during_a_run_goes_from_a_folder_that_already_held_it() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("notes.md", "v1");
+    f.put("mine.md", "v1");
+    f.run();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    put_in(&dir, "mine.md", "changed in the other folder");
+    for name in ["notes.md", "mine.md"] {
+        std::fs::remove_file(f.dir().join(name)).unwrap();
+    }
+    f.run_in(&cfg);
+    assert!(!dir.join("notes.md").exists());
+    let kept = std::fs::read_to_string(dir.join("mine.md")).ok();
+    assert_eq!(kept.as_deref(), Some("changed in the other folder"), "a file changed since is never removed");
+}
+
+#[test]
+fn a_folder_that_was_emptied_or_removed_deletes_nothing_in_the_next_one() {
+    for remove_the_folder in [false, true] {
+        let f = fixture();
+        f.put("MEMORY.md", "idx");
+        f.put("notes.md", "v1");
+        f.run();
+        std::fs::remove_dir_all(f.dir()).unwrap();
+        if !remove_the_folder {
+            f.put("unrelated.md", "not one of the files written there");
+        }
+        let (_config, cfg, dir) = other_account();
+        f.run_in(&cfg);
+        assert_eq!(std::fs::read_to_string(dir.join("notes.md")).ok().as_deref(), Some("v1"));
+        assert_eq!(f.head_body("notes.md").as_deref(), Some("v1"));
+    }
+}
+
+/// The folder missed a change made elsewhere: what it deleted is not what the record holds now.
+#[test]
+fn a_note_changed_elsewhere_since_survives_its_deletion_in_the_old_folder() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("notes.md", "v1");
+    f.run();
+    f.change_elsewhere("notes.md", Some("v2"));
+    std::fs::remove_file(f.dir().join("notes.md")).unwrap();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(std::fs::read_to_string(dir.join("notes.md")).ok().as_deref(), Some("v2"));
+}
+
+#[test]
+fn a_folder_another_agent_claims_too_has_no_say_in_deletions() {
+    let f = fixture();
+    f.put("MEMORY.md", "idx");
+    f.put("notes.md", "v1");
+    f.run();
+    let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+    other.working_directory = "/work/other".to_string();
+    f.store.agent_def_insert(&mut other).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    crate::backend::memory::dir_claims::check_and_claim(&f.fs, &f.store, "other", &f.dir(), "/work/other", deadline).unwrap();
+    std::fs::remove_file(f.dir().join("notes.md")).unwrap();
+    let (_config, cfg, dir) = other_account();
+    f.run_in(&cfg);
+    assert_eq!(std::fs::read_to_string(dir.join("notes.md")).ok().as_deref(), Some("v1"));
+}
+
 /// Claimed, but no spawn has reconciled it (the pass was skipped): its
 /// files are not the record's yet, so nothing is captured from it.
 #[test]

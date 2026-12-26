@@ -16,6 +16,17 @@
 //! PASSIVE copies what it can and never blocks; pages a reader still needs
 //! stay in the WAL until a later pass.
 //!
+//! **The log's length is bounded here too.** PASSIVE never restarts the log, and
+//! SQLite restarts it by itself only when a write starts while no reader is on
+//! it, a moment that reads which overlap never leave. So once the log holds
+//! [`RESTART_FRAMES`], this thread restarts it by force. A forced restart holds
+//! writes back while it copies what is left and while it waits, so the ordinary
+//! pass runs first and the restart is tried only when little is left to copy. It
+//! then waits, for at most [`RESTART_WAIT`], for the reads already running to end
+//! (later ones go to the database, so they are not in the way). Each refusal
+//! doubles the time to the next try, up to [`RESTART_RETRY_LONGEST`]. A log it
+//! can't restart is said, with its size.
+//!
 //! **When it runs** is decided by the frames the WAL holds that have not been
 //! copied back yet (`mxFrame - nBackfill`, read from the WAL index), not by the
 //! WAL *file's* size: a WAL file never shrinks once it has grown, so a size test
@@ -45,6 +56,19 @@ const POLL: Duration = Duration::from_millis(250);
 /// An idle srv then looks every two seconds instead of four times a second, and each look on
 /// Windows opens, reads and closes two files.
 const IDLE_BACKOFF: u32 = 8;
+/// A log this long, in frames (256 MB of 4 KB pages), is restarted by force.
+pub(super) const RESTART_FRAMES: u32 = 65_536;
+/// How long to the next forced restart after one that worked, or after the first refusal.
+const RESTART_RETRY: Duration = Duration::from_secs(5);
+/// The longest time between tries of a restart that keeps being refused.
+const RESTART_RETRY_LONGEST: Duration = Duration::from_secs(5 * 60);
+/// How long a forced restart waits for the reads on the log and for the write lock. Writes wait behind it, so it
+/// is well under their own 5 s busy timeout. It does not bound the copy, so a restart is tried only with little left.
+const RESTART_WAIT: Duration = Duration::from_secs(1);
+/// How often a log that still can't be restarted is said again.
+const SAY_EVERY: Duration = Duration::from_secs(10 * 60);
+/// The checkpoint connection's busy timeout otherwise.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cap the WAL file at 64 MB when a writer restarts the log after a complete
 /// checkpoint. It is per connection, so every connection to the store sets it.
 pub(super) const JOURNAL_SIZE_LIMIT: &str = "PRAGMA journal_size_limit=67108864;";
@@ -107,15 +131,141 @@ pub(super) fn run_quick_check(conn: &rusqlite::Connection, record: &Mutex<Option
     }
 }
 
+/// Copy the whole log back and cut it to nothing, waiting [`RESTART_WAIT`] for what is in the way. `false`: a
+/// read or a write stayed, or another checkpoint was running.
+fn restart_log(conn: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    conn.busy_timeout(RESTART_WAIT)?;
+    let busy = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| r.get::<_, i64>(0));
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    Ok(busy? == 0)
+}
+
+/// Forced restarts of a long log that did not happen. Only the tests read them.
+#[derive(Default)]
+struct Restarts {
+    /// Looks that did not try: too much of the log was still to be copied back.
+    held: AtomicU64,
+    /// Tries that a read, a write or another checkpoint kept from ending.
+    refused: AtomicU64,
+}
+
+/// When to restart a long log by force, and what was last said about one that wouldn't.
+struct Bound {
+    over: u32,
+    retry: Duration,
+    /// How long to the next try if the next one is refused.
+    wait: Duration,
+    next: std::time::Instant,
+    said: Option<std::time::Instant>,
+    counts: Arc<Restarts>,
+}
+
+impl Bound {
+    fn new(over: u32, retry: Duration, counts: Arc<Restarts>) -> Self {
+        Self { over, retry, wait: retry, next: std::time::Instant::now(), said: None, counts }
+    }
+
+    /// One look at a log of `frames`, `left` of them not yet copied back: restart it if it is too long, it is time to
+    /// try, and fewer than `little` are left, so that writes are not held back for a long copy.
+    fn look(&mut self, conn: &rusqlite::Connection, frames: u32, left: u32, little: u32, pass: &Mutex<()>) {
+        if frames < self.over {
+            self.start_over();
+            return;
+        }
+        if std::time::Instant::now() < self.next {
+            return;
+        }
+        if left >= little {
+            self.counts.held.fetch_add(1, Ordering::Relaxed);
+            self.say(frames, left, String::new());
+            return;
+        }
+        let running = pass.lock().unwrap_or_else(|e| e.into_inner());
+        let restarted = restart_log(conn);
+        drop(running);
+        let done = matches!(restarted, Ok(true));
+        self.schedule(done);
+        if done {
+            tracing::info!(frames, "filestore: the write-ahead log was too long and has been restarted");
+            self.said = None;
+        } else {
+            self.counts.refused.fetch_add(1, Ordering::Relaxed);
+            self.say(frames, left, restarted.err().map(|e| e.to_string()).unwrap_or_default());
+        }
+    }
+
+    /// The log is short, whoever restarted it: what refusals built up is over. After a restart of ours `wait` is
+    /// already `retry`, and the time to the next one stands.
+    fn start_over(&mut self) {
+        if self.wait > self.retry {
+            self.wait = self.retry;
+            self.next = std::time::Instant::now();
+        }
+        self.said = None;
+    }
+
+    /// Set the time of the next try after one that did or did not restart the log.
+    fn schedule(&mut self, restarted: bool) {
+        if restarted {
+            self.wait = self.retry;
+        }
+        self.next = std::time::Instant::now() + self.wait;
+        if !restarted {
+            self.wait = (self.wait * 2).min(RESTART_RETRY_LONGEST);
+        }
+    }
+
+    /// Warn of a long log that stays, at most every [`SAY_EVERY`].
+    fn say(&mut self, frames: u32, left: u32, error: String) {
+        if self.said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+            self.said = Some(std::time::Instant::now());
+            let mb = u64::from(frames) * 4096 / (1024 * 1024);
+            tracing::warn!(frames, left, mb, error = %error, "filestore: the write-ahead log is too long and could not be restarted; a read or a write is in the way");
+        }
+    }
+}
+
+/// One background pass: copy back what can be copied without holding anyone up.
+fn copy_back(conn: &rusqlite::Connection, pass: &Mutex<()>) {
+    let running = pass.lock().unwrap_or_else(|e| e.into_inner());
+    // (busy, frames in the WAL, frames copied back)
+    let made = conn.query_row("PRAGMA wal_checkpoint(PASSIVE);", [], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    });
+    drop(running);
+    match made {
+        Ok((busy, log, done)) => tracing::trace!(busy, log, done, "filestore: background checkpoint"),
+        Err(e) => tracing::debug!(error = %e, "filestore: background checkpoint failed; retrying next poll"),
+    }
+}
+
+/// Told the problem each time a check has found one.
+pub(super) type OnDamage = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Tell `told`, if anyone asked, of the problem the last check found, if it found one.
+fn tell_damage(record: &Mutex<Option<Integrity>>, told: &Mutex<Option<OnDamage>>) {
+    let Some(problem) = record.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|i| i.problem.clone()) else { return };
+    // Called with neither lock held.
+    let tell = told.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(tell) = tell {
+        tell(&problem);
+    }
+}
+
 pub(super) struct Checkpointer {
     stop: Arc<AtomicBool>,
     /// The last `quick_check` (at start, then every [`QUICK_CHECK_EVERY`]).
     integrity: Arc<Mutex<Option<Integrity>>>,
+    /// Who is told when a check finds a problem.
+    on_damage: Arc<Mutex<Option<OnDamage>>>,
     /// Ends a scan in progress when the store is dropped, so a close does not wait for the whole store to be read.
     interrupt: rusqlite::InterruptHandle,
     /// Checkpoints this thread has run. Only the tests read it.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     runs: Arc<AtomicU64>,
+    /// Forced restarts of a long log that did not happen. Only the tests read it.
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
+    restarts: Arc<Restarts>,
     /// Held while this thread's pass runs, and by the store's writer for a pass
     /// of its own ([`Checkpointer::hold_pass`]).
     pass: Arc<Mutex<()>>,
@@ -135,6 +285,11 @@ impl Checkpointer {
 
     /// [`Self::start_with`] with the time between structural checks given.
     pub(super) fn start_checking(db: &Path, poll: Duration, threshold: u32, check_every: Duration) -> Option<Self> {
+        Self::start_bounded(db, poll, threshold, check_every, (RESTART_FRAMES, RESTART_RETRY))
+    }
+
+    /// [`Self::start_checking`] with the length that forces a restart, and the time between tries, given.
+    pub(super) fn start_bounded(db: &Path, poll: Duration, threshold: u32, check_every: Duration, (over, retry): (u32, Duration)) -> Option<Self> {
         let conn = rusqlite::Connection::open(db).ok()?;
         conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {JOURNAL_SIZE_LIMIT} {SECURE_DELETE}")).ok()?;
         let wal = sidecar(db, "-wal");
@@ -145,7 +300,11 @@ impl Checkpointer {
         let integrity = Arc::new(Mutex::new(None));
         let interrupt = conn.get_interrupt_handle();
         let (thread_stop, thread_runs, thread_pass) = (Arc::clone(&stop), Arc::clone(&runs), Arc::clone(&pass));
+        let restarts = Arc::new(Restarts::default());
+        let mut bound = Bound::new(over, retry, Arc::clone(&restarts));
         let thread_integrity = Arc::clone(&integrity);
+        let on_damage: Arc<Mutex<Option<OnDamage>>> = Arc::default();
+        let thread_on_damage = Arc::clone(&on_damage);
         let slowest = poll * IDLE_BACKOFF;
         let thread = std::thread::Builder::new()
             .name("filestore-checkpoint".into())
@@ -156,6 +315,7 @@ impl Checkpointer {
                 // that is already being dropped is not scanned.
                 if !thread_stop.load(Ordering::Relaxed) {
                     run_quick_check(&conn, &thread_integrity);
+                    tell_damage(&thread_integrity, &thread_on_damage);
                 }
                 let mut next_check = std::time::Instant::now() + check_every;
                 while !thread_stop.load(Ordering::Relaxed) {
@@ -165,35 +325,41 @@ impl Checkpointer {
                     }
                     if std::time::Instant::now() >= next_check {
                         run_quick_check(&conn, &thread_integrity);
+                        tell_damage(&thread_integrity, &thread_on_damage);
                         next_check = std::time::Instant::now() + check_every;
                     }
                     let written = std::fs::metadata(&wal).and_then(|m| m.modified()).ok();
-                    let backlog = wal_backlog(&shm);
+                    let index = wal_index(&shm);
+                    let backlog = index.map(|(frames, copied)| frames.saturating_sub(copied));
                     wait = next_wait(wait, poll, slowest, last_look != Some((backlog, written)));
                     last_look = Some((backlog, written));
-                    if !due(backlog, threshold, written, &mut last_written) {
-                        continue;
+                    if due(backlog, threshold, written, &mut last_written) {
+                        thread_runs.fetch_add(1, Ordering::Relaxed);
+                        copy_back(&conn, &thread_pass);
                     }
-                    thread_runs.fetch_add(1, Ordering::Relaxed);
-                    let running = thread_pass.lock().unwrap_or_else(|e| e.into_inner());
-                    // (busy, frames in the WAL, frames copied back)
-                    let pass = conn.query_row("PRAGMA wal_checkpoint(PASSIVE);", [], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
-                    });
-                    drop(running);
-                    match pass {
-                        Ok((busy, log, done)) => tracing::trace!(busy, log, done, "filestore: background checkpoint"),
-                        Err(e) => tracing::debug!(error = %e, "filestore: background checkpoint failed; retrying next poll"),
+                    // After the pass, so that a forced restart has little left to copy: a long log is read again. A look
+                    // with no pass comes here too, as a log that is all copied back can still be too long. A short log
+                    // ends the back-off.
+                    let after = index.and_then(|before| if before.0 >= bound.over { wal_index(&shm) } else { Some(before) });
+                    if let Some((frames, copied)) = after {
+                        bound.look(&conn, frames, frames.saturating_sub(copied), threshold, &thread_pass);
                     }
                 }
             })
             .ok()?;
-        Some(Self { stop, integrity, interrupt, runs, pass, thread: Some(thread) })
+        Some(Self { stop, integrity, on_damage, interrupt, runs, restarts, pass, thread: Some(thread) })
     }
 
     /// The last structural check, or `None` before the first one has finished.
     pub(super) fn integrity(&self) -> Option<Integrity> {
         self.integrity.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Have `tell` told of a problem the checks find, one already found among them. It may be told of the same one again.
+    pub(super) fn on_damage(&self, tell: OnDamage) {
+        *self.on_damage.lock().unwrap_or_else(|e| e.into_inner()) = Some(tell);
+        // A check that ended before this line told nobody.
+        tell_damage(&self.integrity, &self.on_damage);
     }
 
     /// Wait for this thread's pass to end, if one is running, and keep the next
@@ -213,6 +379,12 @@ impl Checkpointer {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn runs(&self) -> u64 {
         self.runs.load(Ordering::Relaxed)
+    }
+
+    /// Forced restarts not tried for what was left to copy, and ones tried and refused, so far.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn restarts(&self) -> (u64, u64) {
+        (self.restarts.held.load(Ordering::Relaxed), self.restarts.refused.load(Ordering::Relaxed))
     }
 }
 
@@ -273,9 +445,14 @@ fn due(backlog: Option<u32>, threshold: u32, written: Option<SystemTime>, last_w
 /// the likeliest to be hit). One read-only handle per file is kept for the life of the
 /// process instead (https://www.sqlite.org/howtocorrupt.html §2.2).
 pub(super) fn wal_backlog(shm: &Path) -> Option<u32> {
+    wal_index(shm).map(|(frames, copied)| frames.saturating_sub(copied))
+}
+
+/// The same read, as (frames in the log, frames copied back).
+pub(super) fn wal_index(shm: &Path) -> Option<(u32, u32)> {
     let mut head = [0u8; 100];
     read_index_head(shm, &mut head)?;
-    backlog_from_index(&head)
+    from_index(&head)
 }
 
 #[cfg(unix)]
@@ -309,13 +486,13 @@ fn read_index_head(shm: &Path, head: &mut [u8; 100]) -> Option<()> {
     std::fs::File::open(shm).ok()?.read_exact(head).ok()
 }
 
-fn backlog_from_index(head: &[u8; 100]) -> Option<u32> {
+fn from_index(head: &[u8; 100]) -> Option<(u32, u32)> {
     // WAL index version 3007000, initialised; the two header copies agree.
     let word = |at: usize| u32::from_ne_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     if word(0) != 3_007_000 || head[12] != 1 || head[..48] != head[48..96] {
         return None;
     }
-    Some(word(16).saturating_sub(word(96)))
+    Some((word(16), word(96)))
 }
 
 pub(super) fn sidecar(db: &Path, suffix: &str) -> PathBuf {
@@ -341,19 +518,21 @@ mod tests {
 
     #[test]
     fn the_backlog_is_the_frames_after_the_last_one_copied_back() {
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 5000, 4200)), Some(800));
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 0, 0)), Some(0));
+        let backlog = |head| from_index(&head).map(|(frames, copied)| frames.saturating_sub(copied));
+        assert_eq!(from_index(&index(3_007_000, 1, 5000, 4200)), Some((5000, 4200)));
+        assert_eq!(backlog(index(3_007_000, 1, 5000, 4200)), Some(800));
+        assert_eq!(backlog(index(3_007_000, 1, 0, 0)), Some(0));
         // The log restarted (mxFrame 0) before the checkpoint info was reset.
-        assert_eq!(backlog_from_index(&index(3_007_000, 1, 0, 9)), Some(0));
+        assert_eq!(backlog(index(3_007_000, 1, 0, 9)), Some(0));
     }
 
     #[test]
     fn an_index_that_is_not_valid_or_is_being_rewritten_gives_no_backlog() {
-        assert_eq!(backlog_from_index(&index(3_006_000, 1, 5000, 0)), None, "another version");
-        assert_eq!(backlog_from_index(&index(3_007_000, 0, 5000, 0)), None, "not initialised");
+        assert_eq!(from_index(&index(3_006_000, 1, 5000, 0)), None, "another version");
+        assert_eq!(from_index(&index(3_007_000, 0, 5000, 0)), None, "not initialised");
         let mut torn = index(3_007_000, 1, 5000, 0);
         torn[50] ^= 0xff;
-        assert_eq!(backlog_from_index(&torn), None, "the two copies differ");
+        assert_eq!(from_index(&torn), None, "the two copies differ");
     }
 
     #[test]
@@ -367,6 +546,39 @@ mod tests {
         }
         assert_eq!(seen, [500, 1000, 2000, 2000, 2000], "doubles, then stays at the slowest");
         assert_eq!(next_wait(slowest, fast, slowest, true), fast, "a change brings the fast poll straight back");
+    }
+
+    #[test]
+    fn each_refused_restart_waits_twice_as_long_up_to_a_limit_and_one_that_works_starts_over() {
+        let mut bound = Bound::new(RESTART_FRAMES, RESTART_RETRY, Arc::default());
+        let waits: Vec<u64> = [false, false, false, false, false, false, false, false, true, false, false]
+            .into_iter()
+            .map(|restarted| {
+                let from = std::time::Instant::now();
+                bound.schedule(restarted);
+                bound.next.duration_since(from).as_secs()
+            })
+            .collect();
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300, 5, 5, 10]);
+    }
+
+    #[test]
+    fn a_log_that_got_short_some_other_way_ends_the_back_off() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let pass = Mutex::new(());
+        let mut bound = Bound::new(RESTART_FRAMES, RESTART_RETRY, Arc::default());
+        for _ in 0..3 {
+            bound.schedule(false);
+        }
+        bound.look(&conn, RESTART_FRAMES - 1, 0, 1, &pass);
+        assert_eq!(bound.wait, RESTART_RETRY);
+        assert!(bound.next <= std::time::Instant::now(), "the next long log is tried at once");
+
+        // After a restart of its own the time to the next one stands.
+        bound.schedule(true);
+        let next = bound.next;
+        bound.look(&conn, 0, 0, 1, &pass);
+        assert_eq!(bound.next, next);
     }
 
     #[test]

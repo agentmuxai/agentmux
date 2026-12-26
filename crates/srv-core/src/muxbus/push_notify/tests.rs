@@ -67,13 +67,13 @@ fn delivered(n: u64) -> Result<SendReply, RelayError> {
 async fn it_seals_one_blob_per_enabled_phone_and_labels_the_note_from_the_agent_and_this_computer() {
     let (a, b, off) = (phone("dev-a", true, 5), phone("dev-b", true, 6), phone("dev-off", false, 7));
     let relay = FakeRelay::new(vec![a.device.clone(), b.device.clone(), off.device.clone()], delivered(2));
-    let answer = notify(&relay, "Loap", "NARKO", &request(), NOW).await;
+    let answer = notify(&relay, "Loap", "NICHE", &request(), NOW).await;
     assert_eq!(answer, NotifyAnswer { ok: true, delivered_to: 2, held: None, message: "sent to 2 phones".into(), retry_after_seconds: None });
 
     let sent = relay.sent.lock().unwrap();
     let body = &sent[0];
     assert_eq!(body["agent_id"], "loap");
-    assert_eq!(body["from"], "loap@narko");
+    assert_eq!(body["from"], "loap@niche");
     assert_eq!(body["kind"], "info");
     assert_eq!(body["priority"], "normal");
     assert_eq!(body["thread"], "pr-9");
@@ -86,7 +86,7 @@ async fn it_seals_one_blob_per_enabled_phone_and_labels_the_note_from_the_agent_
         let blob: Sealed = serde_json::from_value(item["blob"].clone()).unwrap();
         let plain = open(&who.secret.to_bytes(), &blob, who.device.device_id.as_str(), "info").unwrap();
         let note: Value = serde_json::from_slice(&plain).unwrap();
-        assert_eq!(note["from"], "loap@narko");
+        assert_eq!(note["from"], "loap@niche");
         assert_eq!(note["title"], "PR #9 is ready");
         assert_eq!(note["body"], "Merge when you are.");
         assert_eq!(note["sent_at"], NOW);
@@ -101,7 +101,7 @@ async fn nothing_the_agent_wrote_is_in_the_clear_in_what_goes_to_the_cloud() {
     let a = phone("dev-a", true, 5);
     let relay = FakeRelay::new(vec![a.device.clone()], delivered(1));
     let req = NotifyRequest::from_args("Unique title text", "Unique body text", "normal", None).unwrap();
-    notify(&relay, "loap", "narko", &req, NOW).await;
+    notify(&relay, "loap", "niche", &req, NOW).await;
     let wire = relay.sent.lock().unwrap()[0].to_string();
     assert!(!wire.contains("Unique title text"));
     assert!(!wire.contains("Unique body text"));
@@ -110,17 +110,17 @@ async fn nothing_the_agent_wrote_is_in_the_clear_in_what_goes_to_the_cloud() {
 #[tokio::test]
 async fn it_answers_signed_out_unreachable_and_no_phone_without_sending() {
     let signed_out = FakeRelay { devices: Err(RelayError::SignedOut), ..FakeRelay::new(vec![], delivered(0)) };
-    let a = notify(&signed_out, "loap", "narko", &request(), NOW).await;
+    let a = notify(&signed_out, "loap", "niche", &request(), NOW).await;
     assert_eq!((a.ok, a.delivered_to, a.held.as_deref()), (false, 0, Some("signed_out")));
     assert!(a.message.contains("not signed in to AgentMux Cloud"));
 
     let down = FakeRelay { devices: Err(RelayError::Unreachable), ..FakeRelay::new(vec![], delivered(0)) };
-    assert_eq!(notify(&down, "loap", "narko", &request(), NOW).await.held.as_deref(), Some("relay_unreachable"));
+    assert_eq!(notify(&down, "loap", "niche", &request(), NOW).await.held.as_deref(), Some("relay_unreachable"));
 
     let none = FakeRelay::new(vec![], delivered(0));
-    assert_eq!(notify(&none, "loap", "narko", &request(), NOW).await.held.as_deref(), Some("no_devices"));
+    assert_eq!(notify(&none, "loap", "niche", &request(), NOW).await.held.as_deref(), Some("no_devices"));
     let all_off = FakeRelay::new(vec![phone("d", false, 5).device], delivered(0));
-    let a = notify(&all_off, "loap", "narko", &request(), NOW).await;
+    let a = notify(&all_off, "loap", "niche", &request(), NOW).await;
     assert_eq!(a.held.as_deref(), Some("no_devices"));
     assert!(a.message.contains("turned off"));
     assert!(none.sent.lock().unwrap().is_empty() && all_off.sent.lock().unwrap().is_empty());
@@ -131,16 +131,16 @@ async fn it_skips_a_phone_with_an_unusable_key_and_says_so_when_none_is_left() {
     let mut bad = phone("bad", true, 5).device;
     bad.push_pub = STANDARD.encode([4u8; 65]);
     let relay = FakeRelay::new(vec![bad.clone()], delivered(0));
-    assert_eq!(notify(&relay, "loap", "narko", &request(), NOW).await.held.as_deref(), Some("no_devices"));
+    assert_eq!(notify(&relay, "loap", "niche", &request(), NOW).await.held.as_deref(), Some("no_devices"));
     let good = phone("good", true, 6);
     let relay = FakeRelay::new(vec![bad, good.device], delivered(1));
-    assert!(notify(&relay, "loap", "narko", &request(), NOW).await.ok);
+    assert!(notify(&relay, "loap", "niche", &request(), NOW).await.ok);
     assert_eq!(relay.sent.lock().unwrap()[0]["items"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn it_maps_what_the_cloud_says() {
-    let ask = |r: Result<SendReply, RelayError>| async move { notify(&FakeRelay::new(vec![phone("d", true, 5).device], r), "loap", "narko", &request(), NOW).await };
+    let ask = |r: Result<SendReply, RelayError>| async move { notify(&FakeRelay::new(vec![phone("d", true, 5).device], r), "loap", "niche", &request(), NOW).await };
 
     let a = ask(reply(202, json!({ "delivered_to": 1 }))).await;
     assert_eq!((a.ok, a.message.as_str()), (true, "sent to 1 phone"));
@@ -176,7 +176,7 @@ async fn it_maps_what_the_cloud_says() {
 #[tokio::test]
 async fn a_phone_the_cloud_dropped_makes_the_next_call_read_the_list_again() {
     let relay = FakeRelay::new(vec![phone("d", true, 5).device], reply(202, json!({ "delivered_to": 0, "results": [{ "device_id": "d", "state": "gone", "reason": "unregistered" }] })));
-    notify(&relay, "loap", "narko", &request(), NOW).await;
+    notify(&relay, "loap", "niche", &request(), NOW).await;
     assert_eq!(*relay.forgot.lock().unwrap(), 1);
 }
 
@@ -238,13 +238,13 @@ async fn two_slow_cloud_calls_still_end_in_the_agents_answer_within_the_budget()
     // Each call is inside CALL_TIMEOUT (8 s), but together they are longer than the Notify tool used to wait (10 s).
     let relay = SlowRelay { each: Duration::from_secs(6), device: phone("d", true, 5).device };
     let started = tokio::time::Instant::now();
-    let answer = notify_within(&relay, "loap", "narko", &request(), NOW, TOTAL_BUDGET).await;
+    let answer = notify_within(&relay, "loap", "niche", &request(), NOW, TOTAL_BUDGET).await;
     assert!(answer.ok, "twelve seconds of cloud time is inside the budget: {answer:?}");
     assert!(started.elapsed() < TOTAL_BUDGET);
 
     let stuck = SlowRelay { each: Duration::from_secs(60), device: phone("d", true, 5).device };
     let started = tokio::time::Instant::now();
-    let answer = notify_within(&stuck, "loap", "narko", &request(), NOW, TOTAL_BUDGET).await;
+    let answer = notify_within(&stuck, "loap", "niche", &request(), NOW, TOTAL_BUDGET).await;
     assert_eq!((answer.ok, answer.held.as_deref()), (false, Some("timed_out")));
     assert_eq!(started.elapsed(), TOTAL_BUDGET, "the answer comes at the budget, not at the cloud's pace");
 }

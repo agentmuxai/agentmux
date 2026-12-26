@@ -39,6 +39,11 @@ use runtime::Where;
 const AUDIT_ACTION: &str = "agent.import";
 /// The names of the notes the agent is given, in its Personal Memory.
 const NOTE_FILE: &str = "arrival-note.md";
+
+/// Whether the agent `uid` came here by an import: only an import writes the arrival note into a memory record.
+pub(crate) fn was_imported(record: &crate::backend::storage::filestore::FileStore, uid: &str) -> bool {
+    place::knows_memory_file(record, uid, NOTE_FILE)
+}
 const CONVERSATION_FILE: &str = "imported-conversation.md";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -143,7 +148,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let body = card_body(&plan, &loaded);
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
     // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
-    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
+    let asked_twice = !plan.route_line.is_empty() || !plan.origin.verified();
+    announce_card(crate::sagas::agent_notice::Kind::Import, state, &leader, &req.user_instruction, asked_twice, headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
@@ -464,8 +470,11 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.memory_skipped.push(format!("{name} ({size} bytes): {e}")),
         }
     }
+    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let conversation = reader.read_part_bytes("history/transcript.md", 64 << 20).ok().filter(|_| !taken.contains(&CONVERSATION_FILE));
     let facts = NoteFacts {
         name: plan.name.clone(),
+        copy: plan.mode == Mode::Copy,
         host_hint: loaded.manifest.source.host_hint.clone(),
         os: loaded.manifest.source.os.clone(),
         app_version: loaded.manifest.source.app_version.clone(),
@@ -474,18 +483,16 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         left_out: loaded.parsed.definition.left_out.and_then(|left| left.words()),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
+        conversation_file: conversation.is_some(),
     };
-    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
     if !taken.contains(&NOTE_FILE) {
         notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
     } else {
         extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
     }
-    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        if !taken.contains(&CONVERSATION_FILE) {
-            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-        }
+    if let Some(md) = conversation {
+        notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
     }
     files.extend(notes);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
@@ -524,7 +531,32 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
     }
     keep_instructions(state, &plan, &mut extra.warnings);
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
+    place_initiatives(state, &mut reader, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// Whether an import takes the archive's initiatives. Each says who set it, the person among them, so they are taken only
+/// with the agent they belong to (a move), from a file a computer known here signed.
+fn takes_initiatives(mode: Mode, origin: &Origin) -> bool {
+    mode == Mode::Move && origin.verified()
+}
+
+fn place_initiatives(state: &AppState, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, warnings: &mut Vec<String>) {
+    use crate::backend::supervisor::initiative;
+    if !reader.manifest().parts.iter().any(|p| p.path == initiative::ARCHIVE_PART) {
+        return;
+    }
+    if !takes_initiatives(plan.mode, &plan.origin) {
+        warnings.push("its initiatives were not taken: they are only from a move whose file this computer, or one it pins, signed, since each says who set it".to_string());
+        return;
+    }
+    let placed = reader
+        .read_part_bytes(initiative::ARCHIVE_PART, 64 << 10)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| initiative::arrive(&state.mstore, &plan.uid, &bytes, agentmux_common::time::now_ms_u64()));
+    if let Err(e) = placed {
+        warnings.push(format!("its initiatives were not all placed: {e}"));
+    }
 }
 
 /// An archive's seat that ranks arrives only when the importing agent `by_uid` may give that role
@@ -660,7 +692,7 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         let told = gets_arrival_note(&plan.definition.harness);
         out["arrival_note_given_to_agent"] = json!(told);
         out["next"] = json!(if told {
-            "It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory."
+            "It is in My Agents, stopped. Start it with Agents open; its Personal Memory then has arrival-note.md, which says where it came from. The note is not sent to it as a message, so ask it to read it."
         } else {
             "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
         });
@@ -733,3 +765,19 @@ mod listed_tests;
 #[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;
+
+#[cfg(test)]
+mod initiative_rule_tests {
+    use super::origin::Pin;
+    use super::*;
+
+    #[test]
+    fn initiatives_come_only_with_a_move_that_a_known_computer_signed() {
+        let pinned = Origin::Pinned { computer: "desk".to_string(), how: Pin::Lan };
+        assert!(takes_initiatives(Mode::Move, &pinned));
+        assert!(!takes_initiatives(Mode::Copy, &pinned));
+        for unproven in [Origin::Unpinned, Origin::Unsigned, Origin::Invalid] {
+            assert!(!takes_initiatives(Mode::Move, &unproven));
+        }
+    }
+}

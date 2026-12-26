@@ -260,7 +260,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
             // "Use existing login" REMOVED 2026-08-31. It copied the user's
             // personal `~/.claude` credential into this agent, which defeated
             // per-channel isolation — see
-            // `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`
+            // `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`
             // #3. Every provider now recovers the same way: a real login, in
             // this channel. `canSeed` no longer branches the action list (it
             // only ever meant "provider is Claude"), so both arms collapse into

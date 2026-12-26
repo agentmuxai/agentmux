@@ -9,7 +9,7 @@
  * Each grammar is its own chunk, fetched the first time a file in that
  * language is highlighted, so nothing here costs anything at startup. All 24
  * together are about 600 KB raw, 84 KB gzipped
- * (docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §5).
+ * (ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §5).
  *
  * Import this module dynamically: it pulls in Shiki itself.
  */
