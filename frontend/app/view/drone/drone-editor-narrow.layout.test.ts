@@ -81,6 +81,9 @@ const CASES = [
 
 const ONE_TRIGGER_WIDTHS = [960, 520, 370];
 
+// The trigger editor's spending-caps line in the thinnest pane (168 px at 200% zoom), in the app's monospace.
+const NOTE_CASE = `<div class="note-case" style="width:168px;font-family:monospace"><div class="drone-pane"><section class="drone-trigger" style="zoom:2"><div class="drone-when-editor"><p class="drone-trigger-note">made-up-helper doesn't report what a run costs, so the spending caps can't stop it.</p></div></section></div></div>`;
+
 const MEASURE = `
 const reveal = (el) => {
   for (let i = 0; i < 4; i++) {
@@ -155,6 +158,9 @@ for (const pane of document.querySelectorAll(".case")) {
     pastPane: Math.max(0, trigger.getBoundingClientRect().right - paneBox.right, canvas.getBoundingClientRect().right - paneBox.right, kind.getBoundingClientRect().right - paneBox.right),
   };
 }
+const note = document.querySelector(".note-case .drone-trigger-note");
+const form = note.parentElement;
+result.note = { pastForm: Math.max(note.scrollWidth - note.clientWidth, note.getBoundingClientRect().right - form.getBoundingClientRect().right, 0) };
 const out = document.createElement("pre"); out.id = "result"; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Seen {
@@ -184,6 +190,7 @@ interface Measured {
     canvasTop: number;
     pastPane: number;
     cut: string[];
+    pastForm: number;
 }
 
 let measured: Record<string, Measured> = {};
@@ -192,6 +199,7 @@ if (BROWSER) beforeAll(async () => {
     const html = [
         ...CASES.map((c) => editor(c.id, c.width, c.height, c.zoom)),
         ...ONE_TRIGGER_WIDTHS.map((width) => editor(`one-${width}`, width, 720, 1, oneTrigger)),
+        NOTE_CASE,
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -223,6 +231,10 @@ describe.skipIf(!BROWSER)("Drone editor in a narrow pane", () => {
             expect(m.pastPane, JSON.stringify(m)).toBeLessThanOrEqual(1);
         });
     }
+
+    it("keeps the spending-caps line inside the trigger editor at 168px / 200%", () => {
+        expect(measured.note.pastForm, JSON.stringify(measured.note)).toBeLessThanOrEqual(1);
+    });
 
     for (const c of CASES) {
         if (c.fit) continue;

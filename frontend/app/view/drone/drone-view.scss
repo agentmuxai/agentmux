@@ -679,6 +679,10 @@ div.drone-trigger-tile {
     .drone-trigger-tile-name {
         -webkit-line-clamp: 1;
     }
+    // A word wider than the editor ("spending") breaks rather than running over its border.
+    .drone-when-editor .drone-trigger-note {
+        overflow-wrap: anywhere;
+    }
 }
 
 .drone-approval {

@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Drone: a saved trigger's tile and the Run on host box no longer cut their words off
+Drone: a trigger's kind wraps instead of being cut off, the Run on host box says "This computer", and the spending-caps line stays inside the editor
