@@ -187,13 +187,15 @@ fn names_a_private_thing(low: &str, host_names: &[&str]) -> bool {
         return true;
     }
     let cloud = low.contains("aws") || low.contains("account");
-    words(&low).any(|w| {
+    // Bound before it is returned: the iterator borrows `low`.
+    let found = words(&low).any(|w| {
         private_v4(w)
             // Twelve digits on their own or inside a longer name, such as a registry's address.
             || (cloud && w.split(['.', ':', '-']).any(|p| p.len() == 12 && p.bytes().all(|b| b.is_ascii_digit())))
             || host_names.iter().any(|h| is_host(w, h))
             || (low.contains("vault") && w.split('-').count() >= 4)
-    })
+    });
+    found
 }
 
 /// A private, link-local or shared-range (100.64/10) IPv4 address, with or without a port.
