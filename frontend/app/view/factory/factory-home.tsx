@@ -14,6 +14,7 @@ import { TemplateArt } from "@/app/view/art/TemplateArt";
 
 import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo } from "../kanban/kanban-types";
+import { stageEmoji } from "./factory-emoji";
 import { FactoryTemplateLook, useFactoryTemplates, type FactoryTemplateOption } from "./factory-templates";
 
 import "./factory-screens.scss";
@@ -27,7 +28,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
     const offered = createMemo(() => templates().filter((x) => matches(`${x.name} ${x.purpose}`)));
     const stepsOf = (board: KanbanBoardInfo) =>
         stagesOfBoard(board)
-            .map((s) => s.name)
+            .map((s) => stageEmoji(s.id, s.name))
             .join(" → ");
 
     const templateCard = (template: FactoryTemplateOption): JSX.Element => (

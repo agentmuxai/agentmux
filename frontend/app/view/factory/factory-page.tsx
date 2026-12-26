@@ -219,6 +219,11 @@ export function FactoryPage(props: {
                 pressed={picked()?.kind === kind && picked()?.id === step.id}
                 onClick={() => setPicked({ kind, id: step.id })}
             >
+                <Show when={step.emoji}>
+                    <span class="factory-flow__emoji" aria-hidden="true">
+                        {step.emoji}
+                    </span>
+                </Show>
                 <span>{factoryStepWords(step)}</span>
                 <Show when={sub()}>
                     <span class="factory-step__who">{sub()}</span>

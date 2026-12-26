@@ -104,10 +104,10 @@ function FactoryExplanation(props: { id: string }) {
             <dl class="factory-look__explain">
                 <For each={parts()}>
                     {(part) => (
-                        <>
+                        <div>
                             <dt>{t(`factory.explain.${part}`)}</dt>
                             <dd>{t(`factory.explain.${props.id}.${part}`)}</dd>
-                        </>
+                        </div>
                     )}
                 </For>
             </dl>
