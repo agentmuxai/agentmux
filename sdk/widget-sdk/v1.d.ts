@@ -222,6 +222,7 @@ export interface DroneInfo {
         /** Why it didn't start or was stopped. `closed`: AgentMux wasn't running. `busy`: other runs were in the way. `agent`: its
          *  agent was stopped or gone. `null` when it isn't one of these. */
         reason: "closed" | "paused" | "cap" | "busy" | "agent" | "not_started" | "no_report" | "timeout" | null;
+        /** For a run that was due and didn't start (`missed` or `pending`): when it was due. */
         startedAt: number;
         endedAt: number | null;
     } | null;

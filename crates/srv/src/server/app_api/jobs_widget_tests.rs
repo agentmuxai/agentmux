@@ -4,7 +4,7 @@
 use super::*;
 use crate::backend::cron::test_job;
 use crate::backend::jobs::RunLedger;
-use crate::backend::storage::job_runs::{infra, state as run_state, JobRun};
+use crate::backend::storage::job_runs::infra;
 use crate::drone::types::{DroneDefinition, DroneTrigger};
 
 /// A state whose cron store and run ledger are its test store.
@@ -162,6 +162,20 @@ async fn a_run_that_did_not_start_says_why_in_a_fixed_word() {
     let list = list_for_widget(&state).await.unwrap();
     assert_eq!((&of(&list, "closed")["lastRun"]["reason"], &of(&list, "closed")["lastRun"]["state"]), (&json!("closed"), &json!("skipped")));
     assert_eq!(of(&list, "words")["lastRun"]["reason"], Value::Null, "text that isn't one of ours stays here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_was_due_and_did_not_start_says_when_it_was_due() {
+    let state = state();
+    let due = agentmux_common::time::now_ms() - 120_000;
+    for (id, how) in [("missed", run_state::MISSED), ("pending", run_state::PENDING), ("ran", run_state::FINISHED)] {
+        job(&state, id, id);
+        ran(&state, id, how, 60_000, |r| r.scheduled_for_ms = Some(due));
+    }
+    let list = list_for_widget(&state).await.unwrap();
+    let started = |id: &str| of(&list, id)["lastRun"]["startedAt"].as_i64().unwrap();
+    assert_eq!((started("missed"), started("pending")), (due, due), "noticed a minute later");
+    assert!(started("ran") > due, "a run that did start says when it did");
 }
 
 #[tokio::test(flavor = "multi_thread")]

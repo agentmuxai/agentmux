@@ -12,7 +12,7 @@
 use serde_json::{json, Value};
 
 use super::jobs::{self, JobView};
-use crate::backend::storage::job_runs::reason;
+use crate::backend::storage::job_runs::{reason, state as run_state, JobRun};
 use crate::server::AppState;
 
 pub(in crate::server) const DRONES: &str = "drones:read";
@@ -47,11 +47,20 @@ fn why(recorded: &str) -> Option<&'static str> {
     })
 }
 
+/// When a run started. One that was due and didn't start gives the time it was due, not when that was noticed: a scheduled fire
+/// is spread by up to two minutes, so the two differ.
+fn started_or_due(run: &JobRun) -> i64 {
+    match run.state.as_str() {
+        run_state::MISSED | run_state::PENDING => run.scheduled_for_ms.unwrap_or(run.started_at_ms),
+        _ => run.started_at_ms,
+    }
+}
+
 /// Its name is one somebody gave it, never made from what it tells its agent: a schedule can't be saved without a name, and
 /// a trigger that has none is called after its drone (`drone_triggers::normalize`).
 fn row(j: &JobView) -> Value {
     let last = j.recent.first().map(|r| {
-        json!({ "state": r.run.state, "failed": r.failed, "reason": why(&r.run.reason), "startedAt": r.run.started_at_ms, "endedAt": r.run.ended_at_ms })
+        json!({ "state": r.run.state, "failed": r.failed, "reason": why(&r.run.reason), "startedAt": started_or_due(&r.run), "endedAt": r.run.ended_at_ms })
     });
     json!({
         "id": j.id,
