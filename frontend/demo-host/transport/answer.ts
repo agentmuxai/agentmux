@@ -73,8 +73,14 @@ export function createStore(mode: "empty" | "seed"): {
         nextBlockId: () => `block-made-${++blockSeq}`,
         /** How many second views of an agent have been made, so each shows the next teammate. */
         made: { agents: 0 },
-        // No first-run factory card over the board, no countdown that answers for the visitor, and no language server.
-        settings: { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "editor:lsp.enabled": false } as Obj,
+        // No first-run factory card over the board, no countdown that answers for the visitor, no language server,
+        // and no looping alert for the open question: the activity beeps stay, a web page has no business ringing.
+        settings: {
+            "factory:offer": "chosen",
+            "agent:askquestiontimeoutms": 2_000_000_000,
+            "editor:lsp.enabled": false,
+            "notify:sound:agent.waiting.for.input": false,
+        } as Obj,
         /** Files saved in the editor, by path, and each terminal pane's pretend shell: both live in the page. */
         saved: {} as Record<string, string>,
         shells: {} as Record<string, ShellState>,

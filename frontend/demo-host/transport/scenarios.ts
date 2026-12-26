@@ -46,7 +46,7 @@ export const CODE_JOBS: readonly Scenario[] = [
     },
     {
         job: "dark mode", slug: "theme", asks: /\b(?:dark|theme|colou?r scheme)/i, search: "--page-bg", tests: 7,
-        src: "src/theme.css", before: "body { background: var(--page-bg); }", after: "body { background: var(--page-bg); color: var(--page-ink); }",
+        src: "src/theme.css", before: "body { background: var(--page-bg); }", after: "body { background: var(--page-bg); color-scheme: light dark; }",
         helper: "src/useTheme.ts", helperBefore: "return stored ?? \"light\";", helperAfter: "return stored ?? systemTheme();",
         trip: "The toggle forgot which way it was.", note: "Two colours are written by hand in the header; both become variables.",
         done: "Dark mode is in", next: "Check dark mode on the checkout pages",

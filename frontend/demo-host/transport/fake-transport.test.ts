@@ -241,7 +241,7 @@ describe("the seeded answers", () => {
         // A widget for every view the demo offers, so the bar and the "+" menu list them all.
         expect(Object.values(widgets).map((w) => w.blockdef.meta.view).sort()).toEqual([...DEMO_ALLOWED_VIEWS].sort());
         // The question waits for the visitor, and no first-run card covers the board.
-        expect((config.data as { settings: Record<string, unknown> }).settings).toMatchObject({ "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 });
+        expect((config.data as { settings: Record<string, unknown> }).settings).toMatchObject({ "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "notify:sound:agent.waiting.for.input": false });
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
     });
 

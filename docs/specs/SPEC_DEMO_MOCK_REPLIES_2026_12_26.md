@@ -15,7 +15,7 @@ After this:
 3. **Every answer is different.** The mix of operations, their order, the files, the numbers and the words change each time.
 4. **The voice is open about it:** it says it is a demo and that the work is pretend.
 
-Nothing is run, nothing is sent anywhere, and no model is called. The "DEMO DATA" banner stays.
+Nothing is run, nothing is sent anywhere, and no model is called. The "DEMO DATA" banner stays. The app's activity beeps play as the agents work, once the visitor has clicked or typed; the looping alert for an open question is switched off.
 
 ### The five agents
 
