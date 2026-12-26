@@ -149,6 +149,18 @@ function loginAuthEnv(ctx: SlashCommandContext): Record<string, string> {
     return authEnv;
 }
 
+/** Who a /login signs in for: the agent a new account is linked to and, for a sign-in in the Sign in pane, the account it
+ *  reconnects, as "Sign in again" does. Without that account the pane reads no starting sign-in, and the old file passes its
+ *  check at once. An in-app link sign-in is polled here and would accept that file too, so it keeps a folder of its own. */
+async function loginTarget(ctx: SlashCommandContext, prov: NonNullable<ReturnType<SlashCommandContext["provider"]>>) {
+    const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
+    if (!agentDefinitionId) return { linkTarget: undefined, existingAccountId: undefined };
+    return {
+        linkTarget: { blockId: ctx.blockId, agentDefinitionId },
+        existingAccountId: prov.headlessLoginUrlUnsupported ? await accountToReconnect(agentDefinitionId, prov) : undefined,
+    };
+}
+
 async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     const prov = ctx.provider();
     let cliPath: string = ctx.block()?.meta?.["cmd"] ?? "";
@@ -209,11 +221,6 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
         // tier 1 opens the link in the AuthUrlBox, and a tier-1 "opened" is polled and persisted there.
         // linkTarget lets a new account bind to this agent
         // (PLAN_LOGIN_SINGLE_PATH_CONSOLIDATION_2026_07_20.md §7).
-        const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
-        // A sign-in in the Sign in pane reconnects the linked account, as "Sign in again" does. Without it the pane reads no
-        // starting sign-in, and the old file passes its check at once. An in-app link sign-in is polled here and would accept
-        // that file too, so it keeps a folder of its own.
-        const reconnect = agentDefinitionId && prov.headlessLoginUrlUnsupported ? await accountToReconnect(agentDefinitionId, prov) : undefined;
         const result = await logInAndConfirm({
             provider: prov,
             loginId: newLoginId(ctx.blockId),
@@ -222,8 +229,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             setAuthUrl: ctx.setAuthUrl,
             log: ctx.log,
             isCancelled: ctx.isCancelled,
-            linkTarget: agentDefinitionId ? { blockId: ctx.blockId, agentDefinitionId } : undefined,
-            existingAccountId: reconnect,
+            ...(await loginTarget(ctx, prov)),
             // Behavior-gate only: no catalog provider sets the flag since
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.
