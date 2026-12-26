@@ -57,6 +57,7 @@ function Quote(props: { text: string }): JSX.Element {
 export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: NoticeChoice) => Promise<void> } & PaneRequestProps): JSX.Element {
     const n = props.notice;
     const left = msLeft(n.deadline_ms);
+    const time = () => mmss(Math.ceil(left() / 1000));
     const total = Math.max(1, n.deadline_ms - n.opened_ms);
     const [error, setError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
@@ -79,11 +80,11 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in and sending mail
                     wait for the person and refuse on silence, so they say so. */}
                 {n.kind === "spawn" ? (
-                    <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                    <Rich k="agentNotice.startsIn" params={{ time: time() }} />
                 ) : n.kind === "move_in" || n.kind === "google_send" ? (
-                    <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                    <Rich k="agentNotice.answerWithin" params={{ time: time() }} />
                 ) : (
-                    <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                    <Rich k="agentNotice.goesAheadIn" params={{ time: time() }} />
                 )}
             </p>
             <div class="agent-notice-bar" aria-hidden="true">
@@ -101,7 +102,11 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <div class="agent-notice-actions">
                 <div class="agent-notice-stop">
                     <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
-                        {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
+                        {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}{" "}
+                        {/* For the eye, where the sentence above has no room: a screen reader has the timer. */}
+                        <span class="agent-notice-stop-time" aria-hidden="true">
+                            {time()}
+                        </span>
                     </Button>
                 </div>
                 <Show when={n.always_label}>
