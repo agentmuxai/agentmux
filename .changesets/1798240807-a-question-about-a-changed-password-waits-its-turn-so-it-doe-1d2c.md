@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A question about a changed password waits its turn, so it doesn't replace another save offer in the same tab
+A question about a changed password stays until you answer it or ten minutes pass, and an older one doesn't come up after a newer sign-in

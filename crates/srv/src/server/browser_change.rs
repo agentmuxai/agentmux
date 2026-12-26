@@ -446,6 +446,11 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
 /// The saved password stays, and the pane asks which one works. One made here is also kept in the sign-in's earlier
 /// values until the person says, so neither is lost.
 fn ask(state: &AppState, block_id: &str, w: Waiting) {
+    ask_after(state, block_id, w, false);
+}
+
+/// [`ask`]; `another`: it was held back for an earlier question about the account.
+fn ask_after(state: &AppState, block_id: &str, w: Waiting, another: bool) {
     let username = match &w.change {
         // The question about a password an agent typed says the site took it, so there is none here.
         Of::Agent { username, agent, .. } => return untold(state, block_id, &w.origin, username, agent),
@@ -459,7 +464,7 @@ fn ask(state: &AppState, block_id: &str, w: Waiting) {
         return hold_back(state, block_id, &username, w);
     }
     one_question(state, block_id, &w.origin, &username);
-    super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password);
+    super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password, another);
 }
 
 /// The account a sent change names; empty when its form named none.
@@ -482,14 +487,18 @@ fn pane_is_there(state: &AppState, block_id: &str) -> bool {
     state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten().is_some()
 }
 
-/// Holds the change `w` that pane `block_id` sent until the earlier question about its account is answered or gone and
-/// the pane holds no other offer, and asks about it then. Held no longer than a question is ([`ANSWER_WAIT`]); Activity
-/// says when one is let go unasked.
+/// Holds the change `w` that pane `block_id` sent until the earlier question about its account is answered or gone, and
+/// asks about it then, in the pane's turn. Held no longer than a question is ([`ANSWER_WAIT`]); Activity says when one is
+/// let go unasked.
 fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     let account = (profile, w.origin.clone(), username.to_string());
     let (at, since) = (w.at, Instant::now());
-    LATER.lock().insert(account.clone(), (block_id.to_string(), w));
+    {
+        let mut later = LATER.lock();
+        later.retain(|held, _| !same_as(held, &account.0, &account.1, &account.2));
+        later.insert(account.clone(), (block_id.to_string(), w));
+    }
     let (state, block_id) = (state.clone(), block_id.to_string());
     tokio::spawn(async move {
         loop {
@@ -499,10 +508,7 @@ fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
                 return;
             }
             let there = pane_is_there(&state, &block_id);
-            // A pane holds one offer at a time: a newer one is answered first.
-            let free = there
-                && !took_one_asked(&state, &block_id, &account.1, &account.2)
-                && !super::browser_signin_offer::holds_another(&block_id, &account.1, &account.2);
+            let free = there && !took_one_asked(&state, &block_id, &account.1, &account.2);
             if there && !free && since.elapsed() < ANSWER_WAIT {
                 continue;
             }
@@ -514,7 +520,7 @@ fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
                 }
             };
             match held {
-                Some((_, w)) if free => ask(&state, &block_id, w),
+                Some((_, w)) if free => ask_after(&state, &block_id, w, true),
                 Some(_) => not_asked(&state, &account),
                 None => {}
             }
@@ -523,8 +529,26 @@ fn hold_back(state: &AppState, block_id: &str, username: &str, w: Waiting) {
     });
 }
 
+/// Whether `held` may be the account `username` of `origin` in `profile`.
+fn same_as((p, o, u): &Account, profile: &str, origin: &str, username: &str) -> bool {
+    p == profile && o == origin && super::browser_signin_offer::same_account(u, username)
+}
+
+/// The person signed in as `username` on `origin` with `password`: a change of that account held back before is out of
+/// date. Activity says it was not asked about, unless it was to this very password.
+pub(crate) fn drop_held(state: &AppState, profile: &str, origin: &str, username: &str, password: &str) {
+    let gone: Vec<(Account, (String, Waiting))> = {
+        let mut later = LATER.lock();
+        let accounts: Vec<Account> = later.keys().filter(|held| same_as(held, profile, origin, username)).cloned().collect();
+        accounts.iter().filter_map(|account| later.remove_entry(account)).collect()
+    };
+    for (account, _) in gone.iter().filter(|(_, (_, w))| *w.password != password) {
+        not_asked(state, account);
+    }
+}
+
 /// Activity says the person was never asked about a change of this account.
-fn not_asked(state: &AppState, (profile, origin, username): &Account) {
+pub(crate) fn not_asked(state: &AppState, (profile, origin, username): &Account) {
     let listed = signins::offered_to_person(&state.identity_store, profile, std::slice::from_ref(origin)).unwrap_or_default();
     let of_account = listed.iter().find(|l| super::browser_signin_offer::same_account(&l.user, username));
     let Some(row) = of_account.and_then(|l| state.identity_store.vault_get(&l.entry).ok().flatten()) else {
@@ -541,15 +565,14 @@ fn one_question(state: &AppState, block_id: &str, origin: &str, username: &str) 
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return };
     super::browser_signin_offer::drop_change_questions(state, &profile, origin, username);
     withdraw(state, &profile, origin, username);
-    LATER.lock().retain(|(p, o, u), _| !(*p == profile && o == origin && super::browser_signin_offer::same_account(u, username)));
+    LATER.lock().retain(|held, _| !same_as(held, &profile, origin, username));
 }
 
 /// Takes down the Vault questions about a password an agent typed for `username` on `origin`.
 fn withdraw(state: &AppState, profile: &str, origin: &str, username: &str) {
     let gone: Vec<String> = {
         let mut asking = ASKING.lock();
-        let of = |(p, o, u): &Account| p == profile && o == origin && super::browser_signin_offer::same_account(u, username);
-        let keys: Vec<Account> = asking.keys().filter(|k| of(k)).cloned().collect();
+        let keys: Vec<Account> = asking.keys().filter(|k| same_as(k, profile, origin, username)).cloned().collect();
         keys.iter().filter_map(|k| asking.remove(k)).map(|(id, _)| id).collect()
     };
     if gone.is_empty() {
