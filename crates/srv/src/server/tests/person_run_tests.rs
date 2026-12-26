@@ -312,12 +312,25 @@ fn only_a_client_attached_to_the_tmux_a_process_runs_in_is_asked_about() {
         return;
     };
     let on = attached.attach();
-    let clients_of = |tmux: &Tmux| -> Vec<u32> {
-        let chain = crate::server::confirm_peer::with_ancestors(tmux.pane());
-        clients_of(tmux_server(&chain).expect("its server"), &chain).iter().map(|chain| chain[0]).collect()
+    assert_eq!(clients_on(&attached), [on.client]);
+    assert_eq!(clients_on(&alone), [0u32; 0], "nobody is attached to it");
+}
+
+/// The clients found for what runs in `tmux`.
+fn clients_on(tmux: &Tmux) -> Vec<u32> {
+    let chain = crate::server::confirm_peer::with_ancestors(tmux.pane());
+    clients_of(tmux_server(&chain).expect("its server"), &chain).iter().map(|chain| chain[0]).collect()
+}
+
+/// `tmux` typed in a terminal starts the server and is its first client.
+#[test]
+fn the_client_that_started_a_tmux_is_asked_about_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((tmux, first)) = Tmux::start_attached(dir.path().join("new")) else {
+        eprintln!("person_run tests: tmux is not installed, skipping");
+        return;
     };
-    assert_eq!(clients_of(&attached), [on.client]);
-    assert_eq!(clients_of(&alone), [0u32; 0], "nobody is attached to it");
+    assert_eq!(clients_on(&tmux), [first.client]);
 }
 
 /// The person started the server in their tmux, and is attached to it: what the server starts is not theirs for that.
