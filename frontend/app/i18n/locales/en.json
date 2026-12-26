@@ -115,6 +115,8 @@
     "toolRepeat.calls.other": "{{count}} calls",
     "toolRepeat.failed": "{{count}} failed",
     "agentPicker.notices.launchAborted": "Launch aborted",
+    "agentPicker.notices.reopenUnread": "{{agent}} was not opened, because AgentMux could not read where it last ran: {{reason}}. Nothing was changed. Try again.",
+    "agentPicker.notices.reopenGone": "{{agent}} was not opened: it is no longer in the list of agents, or this version of AgentMux can't read it.",
     "agentPicker.sharedFolder.title": "A container agent can write this folder",
     "agentPicker.sharedFolder.body": "{{containers}} can write the folder {{host}} works in, so a container agent can change what {{host}} runs.",
     "agentPicker.sharedFolder.hint": "To keep them apart, give them separate workspaces, or make the shared folder read-only for the container agent.",

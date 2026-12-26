@@ -52,6 +52,11 @@ fn identity_filter(cmd: &CommandListRecentSessionsData) -> Option<&str> {
     cmd.identity_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty())
 }
 
+/// The one agent asked for, if the request names one.
+fn agent_filter(cmd: &CommandListRecentSessionsData) -> Option<&str> {
+    cmd.definition_id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty())
+}
+
 pub(super) async fn list_recent_sessions(
     deps: &RecentSessionsDeps,
     data: serde_json::Value,
@@ -59,7 +64,8 @@ pub(super) async fn list_recent_sessions(
     let t0 = std::time::Instant::now();
     // A malformed request means the defaults.
     let cmd: CommandListRecentSessionsData = serde_json::from_value(data).unwrap_or_default();
-    let (limit, raw_limit) = request_limits(cmd.limit);
+    // One agent is looked for among as many as a request can pull, however long ago it was launched.
+    let (limit, raw_limit) = request_limits(if agent_filter(&cmd).is_some() { MAX_LIMIT } else { cmd.limit });
     let mut degraded: DegradedSources = Vec::new();
 
     let mut instances = load_instances(&deps.mstore, raw_limit, identity_filter(&cmd), &mut degraded);
@@ -70,6 +76,9 @@ pub(super) async fn list_recent_sessions(
     if identity_filter(&cmd).is_none() {
         let record = crate::backend::agent_session::global_transcript_store();
         backfill_unlisted_agents(&deps.mstore, record.map(|r| r.as_ref()), &sources.defs, &mut instances, &mut degraded);
+    }
+    if let Some(id) = agent_filter(&cmd) {
+        instances.retain(|i| i.definition_id == id);
     }
     let account_names = account_label::names_by_id(&sources.accounts, &sources.mirror_accounts);
     let links_by_agent = group_links(&sources.links);

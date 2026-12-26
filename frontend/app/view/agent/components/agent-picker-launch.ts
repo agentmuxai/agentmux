@@ -25,6 +25,7 @@ import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
 import { createdAgentStub } from "./created-agent-stub";
+import { t } from "@/app/i18n/i18n";
 import { isContainerAgentType } from "@/util/runtime-kind";
 import { attachRunningAgent } from "./attach-target";
 import type { HeldLaunch } from "../agent-model";
@@ -37,6 +38,37 @@ import {
     type SharedFolderAsk,
 } from "../shared-folder-ask";
 
+/** What srv names in `degraded` when it could not read whether an agent has run, or the agent itself. */
+const RUN_SOURCES = ["registry", "local_instances", "transcript", "snapshot_stat", "agent_defs"];
+
+/**
+ * The agent of a clicked My agents row, and its row, as srv has them now. The list can be older than the agent's last run
+ * (another agent may have started it since), and the row's folder and session decide where its work goes on. Throws, in words
+ * for the person, when they can't be read: a new folder must never stand in for one that wasn't found.
+ */
+async function readForReattach(clicked: RecentSessionRow): Promise<{ row: RecentSessionRow; def: AgentDefinition }> {
+    const agent = clicked.instance_name || clicked.definition_name;
+    const unread = (reason: string) => new Error(t("agentPicker.notices.reopenUnread", { agent, reason }));
+    const [listed, defs] = await Promise.all([
+        RpcApi.ListRecentSessionsCommand(TabRpcClient, { definition_id: clicked.definition_id }),
+        RpcApi.ListAgentDefinitionsCommand(TabRpcClient),
+    ]).catch((e) => {
+        throw unread(e instanceof Error ? e.message : String(e));
+    });
+    const rows = listed.rows.filter((r) => r.definition_id === clicked.definition_id);
+    const row = rows.find((r) => r.instance_id === clicked.instance_id) ?? rows[0];
+    const def = defs.find((a) => a.id === clicked.definition_id);
+    const missed = listed.degraded.filter((source) => RUN_SOURCES.includes(source));
+    if (!row || !def) throw missed.length > 0 ? unread(missed.join(", ")) : new Error(t("agentPicker.notices.reopenGone", { agent }));
+    // "Never ran" is believed only when nothing that could say otherwise is missing.
+    if (!row.working_directory?.trim() && !hasRun(row) && missed.length > 0) throw unread(missed.join(", "));
+    return { row, def };
+}
+
+function hasRun(row: RecentSessionRow): boolean {
+    return !!row.block_id_hint || !!row.session_id || row.has_snapshot;
+}
+
 /**
  * The folder a My agents row opens in: its saved one, else srv's default. A row with none that has run was only ever opened
  * by agents (`agent.open`), there, and would otherwise start in a new, empty folder. One that never ran has no folder yet:
@@ -45,8 +77,7 @@ import {
 function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | undefined {
     const saved = row.working_directory?.trim();
     if (saved) return saved;
-    const hasRun = !!row.block_id_hint || !!row.session_id || row.has_snapshot;
-    return hasRun ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
+    return hasRun(row) ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
 }
 
 /**
@@ -142,25 +173,25 @@ export function createPickerLaunch(
     // launchAgentDefinition directly with `continueOfInstanceId +
     // workDirOverride`. That keeps the continuation path single-sourced:
     // same backend RPCs, same CreateAgentInstance lineage, same env
-    // injection. If the row's definition no longer exists (rare, but
-    // possible if the user deleted it), it logs and does nothing.
+    // injection. The agent and its row are read again first; when they
+    // can't be, or the agent is gone, the picker says so and starts nothing.
     // See: MyAgentsList.tsx file header for the full mechanism
     // discussion.
-    const handleReattach = async (row: RecentSessionRow) => {
-        const def = agents().find((a) => a.id === row.definition_id);
-        if (!def) {
-            // Definition gone — log + no-op rather than spawn into a
-            // missing definition. The frontend logger forwards to the
-            // sidecar so this shows up in muxlog. Surfacing a toast is
-            // a UX polish follow-up; for the cascade-recovery flow,
-            // not crashing the picker is the priority.
-            // eslint-disable-next-line no-console
-            console.warn(`recent-session reattach: definition ${row.definition_id} not found`);
+    const handleReattach = async (clicked: RecentSessionRow) => {
+        setLaunching(clicked.definition_id);
+        const openBlockId = props.model.blockId;
+        beginAgentOpen(openBlockId, clicked.definition_name, "my-agents");
+        const fresh = await readForReattach(clicked).catch((e: Error) => {
+            props.model.launchError = e.message;
+            return null;
+        });
+        if (!fresh) {
+            finishAgentOpen(openBlockId, "failed");
+            takeLaunchError();
+            setLaunching(null);
             return;
         }
-        setLaunching(def.id);
-        const openBlockId = props.model.blockId;
-        beginAgentOpen(openBlockId, def.name, "my-agents");
+        const { row, def } = fresh;
         // The person opened it from My Agents: the resumed agent opens with its update.
         noteOpenedByPerson(def.id);
         try {

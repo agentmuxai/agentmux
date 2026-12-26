@@ -21,6 +21,26 @@ fn set_content(store: &Store, agent_id: &str, kind: &str, content: &str) {
         .unwrap();
 }
 
+/// My Agents was open before the agent's first run and went on saying that it never ran.
+#[tokio::test]
+async fn the_open_lists_are_told_of_an_agents_first_run_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("agent-first-run", "First Run", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let told = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    for _ in 0..2 {
+        record_launch_and_tell(&state, "agent-first-run", &uuid::Uuid::new_v4().to_string(), "/home/u/agents/first-run").unwrap();
+    }
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_never_override_auth() {
     let mut def = test_agent_def("agent-env-1", "Env One", "claude", "host", 1, "");

@@ -196,9 +196,8 @@ vi.mock("./HiddenTemplatesSection", () => ({
     HiddenTemplatesSection: () => null,
 }));
 
-vi.mock("./MyAgentsList", () => {
-    // Defined inline (not module-scope) so vi.mock's top-of-file hoisting
-    // doesn't read the fixture before its declaration runs.
+// Hoisted, because vi.mock below reads them before the file's own declarations run.
+const { forkSourceRow, forkSourceRowNoSession } = vi.hoisted(() => {
     const forkSourceRow = {
         instance_id: "inst-user-maks",
         instance_name: "Maks",
@@ -222,7 +221,10 @@ vi.mock("./MyAgentsList", () => {
     // reagent's review of PR #2725 — a row whose agent is open but hasn't
     // emitted a CLI session id yet (session_id empty). Forking this must
     // not request a session fork at all (no session to fork from).
-    const forkSourceRowNoSession = { ...forkSourceRow, session_id: "" };
+    return { forkSourceRow, forkSourceRowNoSession: { ...forkSourceRow, session_id: "" } };
+});
+
+vi.mock("./MyAgentsList", () => {
     return {
         MyAgentsList: (props: any) => (
             <div data-testid="my-agents-list-mock" data-name-filter={props.nameFilter?.() ?? ""}>
@@ -313,7 +315,12 @@ beforeEach(async () => {
     invalidateInstallCheck();
     ({ RpcApi } = await import("@/app/store/rpc-api"));
     vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([claudeTemplate, userAgent]);
+    srvHas(forkSourceRow);
 });
+
+/** The agent's row as srv has it at the click, whatever the list shows. */
+const srvHas = (row: object, degraded: string[] = []) =>
+    vi.mocked(RpcApi.ListRecentSessionsCommand).mockResolvedValue({ rows: [row], degraded } as any);
 
 afterEach(() => {
     cleanup();
@@ -767,7 +774,35 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(model.launchAgentDefinition.mock.calls[1][1].workDirOverride).toBeUndefined();
     });
 
+    it("handleReattach goes on where srv has the agent now, not where a list from before its first run has it", async () => {
+        srvHas({ ...forkSourceRow, working_directory: "/home/u/agents/maks", session_id: "sid-now", block_id_hint: "blk-9" });
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger-never-ran"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        const [, overrides] = model.launchAgentDefinition.mock.calls[0];
+        expect([overrides.workDirOverride, overrides.continueSessionId]).toEqual(["/home/u/agents/maks", "sid-now"]);
+        expect(RpcApi.ListRecentSessionsCommand).toHaveBeenCalledWith({}, { definition_id: "user-maks" });
+    });
+
+    it.each([
+        ["srv does not answer", () => vi.mocked(RpcApi.ListRecentSessionsCommand).mockRejectedValue(new Error("no answer")), "no answer"],
+        ["srv could not read whether it has run", () => srvHas(forkSourceRowNoSession, ["transcript"]), "transcript"],
+        ["the agent is gone", () => vi.mocked(RpcApi.ListRecentSessionsCommand).mockResolvedValue({ rows: [], degraded: [] }), "no longer in the list"],
+    ])("handleReattach starts nothing and says so when %s", async (_when, arrange, says) => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const trigger = await screen.findByTestId("reattach-trigger-never-ran");
+        takeOpenedByPerson("user-maks"); // what an earlier test left
+        arrange();
+        fireEvent.click(trigger);
+        expect(await screen.findByText(new RegExp(`Maks was not opened.*${says}`))).toBeTruthy();
+        expect(model.launchAgentDefinition).not.toHaveBeenCalled();
+        expect(takeOpenedByPerson("user-maks")).toBe(false);
+    });
+
     it("handleReattach lets an agent that never ran get a folder of its own", async () => {
+        srvHas(forkSourceRowNoSession);
         const model = makeMockModel();
         render(() => <AgentPicker model={model as any} />);
         fireEvent.click(await screen.findByTestId("reattach-trigger-never-ran"));

@@ -7,7 +7,7 @@
 // second block; a start with no pane runs it as a parked block. The agent's desired state, whether
 // it should be running, is block meta (`agent:desired`), the agent's own state while it has one block.
 
-use super::agent_open::record_agent_open_launch;
+use super::agent_open_steps::record_launch_and_tell;
 use super::*;
 use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
@@ -180,7 +180,7 @@ pub(super) fn start_controller(
     let _ = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta_update);
     // The launch is recorded before the resync: a controller can report its session id during it,
     // and that capture finds the row by block (#3584).
-    record_agent_open_launch(mstore, &agent.id, block_id, &super::agent_open_steps::agent_work_dir(agent))?;
+    record_launch_and_tell(state, &agent.id, block_id, &super::agent_open_steps::agent_work_dir(agent))?;
     let block = mstore.must_get::<Block>(block_id).map_err(|e| format!("agent.open: reload block: {e}"))?;
     resync_for_start(state, &block, tab_id)
 }
