@@ -157,8 +157,9 @@ describe.skipIf(!BROWSER)("a selection drag out of a text field", () => {
         it(`selects what the pointer is over, in a pane moved by a transform: ${c.kind}, pane at ${c.x}, zoom ${c.zoom}`, async (ctx) => {
             const moved = await run(c, "transform");
             const control = await run(c, "margin");
-            // Chrome's headless shell does not drag-select in a single-line input from synthetic mouse events (the caret
-            // just follows the pointer, with or without a transform): with no oracle there, the case needs a full Chrome.
+            // On Linux, headless Chrome (the shell and the full browser) does not drag-select in a single-line input from
+            // synthetic mouse events: the caret just follows the pointer, with or without a transform. With no oracle there the
+            // case skips, so a drag out of a single-line input is checked on macOS and not on Linux.
             if (c.kind === "input" && control.steps.inside[0] === control.steps.inside[1]) ctx.skip();
             expect(moved.steps).toEqual(control.steps);
             // The pane's slot sets `pointer-events: auto` inline: during the drag nothing in the pane but the field gets the pointer.
