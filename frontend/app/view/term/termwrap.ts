@@ -65,6 +65,18 @@ type TermWrapOptions = {
     sendDataHandler?: (data: string) => void;
 };
 
+/** Until `saysTypingReady`, public/early-boot.js keeps what is typed at the terminal in `elem`, which cannot send it. */
+function typingWaits<T extends Element>(elem: T): T {
+    elem.setAttribute("data-typing-wait", "");
+    return elem;
+}
+
+/** The terminal in `elem` sends what is typed into it from now on. */
+function saysTypingReady(elem: Element): void {
+    elem.removeAttribute("data-typing-wait");
+    window.dispatchEvent(new Event("agentmux:typing-ready"));
+}
+
 /**
  * TermWrap — xterm.js wrapper with a strict 3-phase lifecycle.
  *
@@ -268,7 +280,7 @@ export class TermWrap {
      */
     async init() {
         // Mount terminal to DOM
-        this.terminal.open(this.connectElem);
+        this.terminal.open(typingWaits(this.connectElem));
         this.repaintOnCanvasResize();
 
         // Enable cursor blink only while this pane is focused.  The textarea is
@@ -424,7 +436,7 @@ export class TermWrap {
         // backend drops setblocktermsize entirely (no queue/retry) when the block's
         // controller hasn't been created yet, and resyncController("init") is what
         // creates it.
-        this.initResyncPromise = this.resyncController("init");
+        this.initResyncPromise = this.resyncController("init").finally(() => saysTypingReady(this.connectElem));
 
         // Watchdog for a wedged parser. Recovery reuses the same path a crashed
         // controller takes, so this adds a trigger rather than a mechanism.

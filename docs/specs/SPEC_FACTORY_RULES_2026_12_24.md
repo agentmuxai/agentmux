@@ -1,7 +1,7 @@
 # SPEC: Factory rules: every agent knows its role and how work runs, without being reminded
 
 **Status:** living — the approved design. Steps 1 to 3 of section 10 are built, and of step 4 the fixed AgentMux rules; the workspace defaults are not.
-**Date:** 2026-12-24. **Author:** Sable@narko. **Base:** `origin/main` at `89366a572`, and the foreman role, which was still on its branch then.
+**Date:** 2026-12-24. **Author:** Sable. **Base:** `origin/main` at `89366a572`, and the foreman role, which was still on its branch then.
 **Related:** `SPEC_THE_AGENTMUX_WAY_GUIDANCE_2026_12_21.md` (teaching the person), the foreman pane spec (how a person gets a foreman).
 
 ## 1. Summary
