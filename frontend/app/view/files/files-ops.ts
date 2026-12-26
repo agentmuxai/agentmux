@@ -12,6 +12,7 @@ import { onReconnectRefresh } from "@/app/store/domain-store";
 import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { FsOpEvent } from "@/types/rpc/FsOpEvent";
@@ -56,7 +57,14 @@ export type OpView = FsOpEvent & {
     label: string;
     /** What the caller handed to `start` for this op, kept until it ends (the model's undo for a move). */
     tag?: unknown;
+    /** Its contents cross SSH, which carries no extended attributes (tags, comments, data streams). */
+    attributesNotKept?: boolean;
 };
+
+/** Whether a job between these connections writes files anew over SSH. A move within one host is a rename there. */
+function leavesAttributes(kind: "copy" | "move", from?: string, to?: string): boolean {
+    return Boolean(from || to) && !(kind === "move" && from === to);
+}
 
 /** Follows the jobs started from one pane (the events are scoped to it). */
 export class FilesOps {
@@ -64,6 +72,7 @@ export class FilesOps {
     private readonly setOps: (fn: (o: OpView[]) => OpView[]) => void;
     private readonly labels = new Map<string, string>();
     private readonly tags = new Map<string, unknown>();
+    private readonly unkept = new Set<string>();
     /** `fs.op.start` calls awaiting their reply. srv starts the op before it
      *  answers, so its events, even the last, can arrive first (muxreview on
      *  #4221): they wait here until the reply names the op. */
@@ -104,7 +113,7 @@ export class FilesOps {
     }
 
     private apply(data: FsOpEvent & { unseen?: boolean }): void {
-        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? "items", tag: this.tags.get(data.op_id) };
+        const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? "items", tag: this.tags.get(data.op_id), attributesNotKept: this.unkept.has(data.op_id) };
         const finished = isFinal(data.state);
         this.setOps((list) => {
             const rest = list.filter((o) => o.op_id !== data.op_id);
@@ -113,6 +122,7 @@ export class FilesOps {
         if (finished) {
             this.labels.delete(data.op_id);
             this.tags.delete(data.op_id);
+            this.unkept.delete(data.op_id);
             this.onFinished?.(view);
         }
     }
@@ -146,6 +156,7 @@ export class FilesOps {
         const label = sources.length === 1 ? baseName(sources[0]) : `${sources.length} items`;
         this.labels.set(res.op_id, label);
         if (tag !== undefined) this.tags.set(res.op_id, tag);
+        if (leavesAttributes(kind, where.sourceConnection, where.connection)) this.unkept.add(res.op_id);
         const held = this.early.get(res.op_id);
         this.early.delete(res.op_id);
         if (held) {
@@ -225,9 +236,11 @@ export function opFinishedText(op: OpView): { text: string; tone: "info" | "erro
     if (op.state === "canceled") return { text: `${op.kind === "move" ? "Move" : "Copy"} canceled after ${op.done_items} of ${op.total_items}`, tone: "info" };
     if (op.state === "failed") return { text: `Couldn't ${op.kind}: ${op.error ?? "it failed"}`, tone: "error" };
     const failed = op.failures?.length ?? 0;
+    // Said once something has landed without them.
+    const unkept = op.attributesNotKept && op.done_items > failed ? `. ${t("filesModel.attributesNotKept")}` : "";
     if (failed > 0) {
         const first = op.failures![0];
-        return { text: `${verb} ${op.done_items - failed} of ${op.total_items}; ${baseName(first.path)}: ${first.error ?? "failed"}${failed > 1 ? ` (and ${failed - 1} more)` : ""}`, tone: "error" };
+        return { text: `${verb} ${op.done_items - failed} of ${op.total_items}; ${baseName(first.path)}: ${first.error ?? "failed"}${failed > 1 ? ` (and ${failed - 1} more)` : ""}${unkept}`, tone: "error" };
     }
-    return { text: `${verb} ${op.label}`, tone: "info" };
+    return { text: `${verb} ${op.label}${unkept}`, tone: "info" };
 }
