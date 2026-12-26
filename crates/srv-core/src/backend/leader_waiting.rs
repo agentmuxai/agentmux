@@ -300,10 +300,15 @@ pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
 // ---- The live environment ----
 
 static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+/// The runtime srv runs on, for a note from a thread outside it ([`arrived`]).
+static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
-/// Keep the record in `store` from now on. Called once, at start.
+/// Keep the record in `store` from now on. Called once, at start, inside the runtime.
 pub fn install(store: Arc<Store>) {
     let _ = STORE.set(store);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        let _ = RUNTIME.set(runtime);
+    }
 }
 
 /// The store `install` was given.
@@ -414,9 +419,15 @@ pub fn expect(block_id: &str, msg_id: &str) -> Option<super::jekt_wait_panel::Ex
 
 /// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
 /// the delivery holds the handler, and the note goes through it. `expected` is let go once the record is made (or could not be).
+///
+/// The thread enters srv's runtime: a note to a lead between turns starts a turn, which spawns tasks. Outside the runtime that
+/// panicked under the handler's lock after the lead's process had read the note, so its pane never showed it; a note queued for a
+/// process that was starting stayed queued; and an agent that runs turn by turn was not told at all.
 pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expected>) {
     let Some(store) = store() else { return };
+    let runtime = tokio::runtime::Handle::try_current().ok().or_else(|| RUNTIME.get().cloned());
     std::thread::spawn(move || {
+        let _in_runtime = runtime.as_ref().map(|r| r.enter());
         let _expected = expected;
         keep(&store, &arrival);
     });
