@@ -335,4 +335,19 @@ mod tests {
         assert_eq!(word(b""), None);
         assert_eq!(word(b"\0--headless\0"), None);
     }
+
+    /// A server started from a terminal is in a session of its own that has no terminal, and so is what the server starts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_is_detached_has_a_session_of_its_own_and_no_terminal() {
+        let mut cmd = std::process::Command::new("sh");
+        detach(cmd.args(["-c", "cat /proc/$$/stat; sh -c 'cat /proc/$$/stat; :'; :"]));
+        let out = String::from_utf8(cmd.output().unwrap().stdout).unwrap();
+        // After the name: state, ppid, pgrp, session, tty_nr.
+        let read = |line: &str| -> Vec<String> { line.rsplit(')').next().unwrap().split_whitespace().map(str::to_string).collect() };
+        let (server, agent) = (read(out.lines().next().unwrap()), read(out.lines().nth(1).unwrap()));
+        let pid = out.split_whitespace().next().unwrap();
+        assert_eq!((server[3].as_str(), server[4].as_str()), (pid, "0"), "{out}");
+        assert_eq!((agent[1].as_str(), agent[3].as_str(), agent[4].as_str()), (pid, pid, "0"), "{out}");
+    }
 }
