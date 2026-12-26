@@ -138,6 +138,18 @@ function workingColumn(t: KanbanTask): ColumnId {
     return t.card.pr_url ? "review" : inProgress;
 }
 
+/** A held task that was taken and has something to show for it (a pull request, a note or a checklist): paused work,
+ *  which stays in the column it reached. srv's `is_paused_work` does the same. */
+function isPausedWork(t: KanbanTask): boolean {
+    return t.state === "held" && t.attempts > 0 && !!(t.card.pr_url || t.card.note || t.card.checklist?.length);
+}
+
+/** A task nobody is working on and somebody can be given: waiting, or on hold. It can be started, held or dragged
+ *  from whichever column it is in. */
+export function isWaiting(t: KanbanTask): boolean {
+    return t.state === "open" || t.state === "held";
+}
+
 /** The column a task belongs in: its stored state, its kind and what it starts after, its PR, and its
  *  holder's live state. Review is the PR's review (muxreview), not the operator's: a held task with a PR
  *  link sits there until the PR merges. A cancelled task sits under Merged, folded away. */
@@ -145,6 +157,7 @@ export function columnOf(t: KanbanTask): ColumnId {
     switch (t.state) {
         case "open":
         case "held":
+            if (isPausedWork(t)) return workingColumn(t);
             return isSpecd(t) ? "specd" : "backlog";
         case "review":
             return "review";

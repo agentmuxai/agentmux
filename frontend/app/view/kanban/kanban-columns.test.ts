@@ -128,6 +128,19 @@ describe("which column a task is in", () => {
         expect(stageWord(task(6, "review"))).toBe("build");
     });
 
+    it("keeps a paused task in the column its work reached", () => {
+        const paused = (card: Partial<KanbanTask["card"]>, over: Partial<KanbanTask> = {}) =>
+            columnOf(task(1, "held", { attempts: 1, ...over, card: card as KanbanTask["card"] }));
+        expect(paused({ note: "half way" })).toBe("progress");
+        expect(paused({ checklist: [{ text: "a", status: "completed" }] })).toBe("progress");
+        expect(paused({ note: "half way" }, { kind: "spec" })).toBe("research");
+        expect(paused({ pr_url: "https://github.com/o/r/pull/1" })).toBe("review");
+        expect(paused({ pr_url: "https://github.com/o/r/pull/1", pr: { merged_at: 5 } })).toBe("merged");
+        // Never taken, or taken with nothing to show: not started.
+        expect(paused({ note: "waiting on a reply" }, { attempts: 0 })).toBe("backlog");
+        expect(paused({})).toBe("backlog");
+    });
+
     it("does not take a merged pull request of another repository for the task's merge", () => {
         const working = { holder: agent("Naki-2", "working") };
         const linked = (pr_url: string, merged_at?: number) =>

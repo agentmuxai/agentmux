@@ -824,6 +824,12 @@ describe("KanbanDrawer: starting a waiting task", () => {
         expect(act.mock.calls[0][0]).toEqual({ id: "w1", action: "move", hold: false });
     });
 
+    it("still releases a paused task, which sits outside the Backlog", () => {
+        const paused = task({ state: "held", attempts: 1 });
+        mount({ ...paused, card: { ...paused.card, note: "half way" } });
+        expect(button("Release hold").disabled).toBe(false);
+    });
+
     it("shows the hold button's icon for what it does", () => {
         mount(task());
         expect(button("Hold").querySelector("i, svg")?.className.toString()).toContain("pause");

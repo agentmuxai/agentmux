@@ -24,6 +24,7 @@ import {
     checklistProgress,
     type ColumnId,
     columnOf,
+    isWaiting,
     isResearchKind,
     needsReason,
     prLabel,
@@ -203,12 +204,12 @@ function createCardState(props: KanbanCardProps): CardState {
 }
 
 function makeDraggable(s: CardState) {
-    const { t, column } = s;
+    const { t } = s;
     // An effect, not a mount step: a refresh that moves the task keeps this card, so it follows the column.
     createEffect(() => {
         const el = s.el.current;
         // Only a waiting task moves by drag: to another agent, to Anyone, or onto an agent to start it.
-        if (!el || (column() !== "backlog" && column() !== "specd")) return;
+        if (!el || !isWaiting(t())) return;
         const press = guardControlPress(el);
         const cleanup = draggable({
             element: el,

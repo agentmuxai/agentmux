@@ -74,9 +74,18 @@ fn working_column(t: &BoardTask) -> &'static str {
     pr_stage(t).unwrap_or(if is_research_kind(&t.item.kind) { "research" } else { "progress" })
 }
 
+/// A held task that was taken and has something to show for it (a pull request, a note or a checklist): paused work,
+/// which stays in the column it reached. The frontend's `isPausedWork`.
+fn is_paused_work(t: &BoardTask) -> bool {
+    t.item.state == work_state::HELD
+        && t.item.attempts > 0
+        && (!t.card.pr_url.is_empty() || !t.card.note.is_empty() || !t.card.checklist.is_empty())
+}
+
 /// The column a task belongs in: the port of the frontend's `columnOf`.
 pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
+        work_state::HELD if is_paused_work(t) => working_column(t),
         work_state::OPEN | work_state::HELD => {
             if is_specd(t) {
                 "specd"
@@ -378,6 +387,24 @@ mod tests {
         assert_eq!(column_of(&with_pr, Some("working")), "review");
         with_pr.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
         assert_eq!(column_of(&with_pr, Some("working")), "merged");
+    }
+
+    #[test]
+    fn a_paused_task_stays_in_the_column_its_work_reached() {
+        let mut t = task("held");
+        t.card.note = "half way".into();
+        assert_eq!(column_of(&t, None), "backlog", "never taken, so it has not started");
+        t.item.attempts = 1;
+        assert_eq!(column_of(&t, None), "progress");
+        t.item.kind = "spec".into();
+        assert_eq!(column_of(&t, None), "research");
+        t.card.pr_url = "https://github.com/acme/app/pull/8".into();
+        assert_eq!(column_of(&t, None), "review");
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        assert_eq!(column_of(&t, None), "merged");
+        let mut bare = task("held");
+        bare.item.attempts = 1;
+        assert_eq!(column_of(&bare, None), "backlog", "taken, with nothing to show");
     }
 
     #[test]

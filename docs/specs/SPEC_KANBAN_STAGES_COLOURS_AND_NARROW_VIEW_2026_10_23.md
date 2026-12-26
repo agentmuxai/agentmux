@@ -70,7 +70,7 @@ Two kinds sets, defined once in `kanban-columns.ts` and in srv's `work_deps.rs`,
 
 | Column | Holds | How it's computed |
 |---|---|---|
-| **Backlog** | Waiting tasks that are not Spec'd: requests, research and spec tasks not yet started, builds whose spec isn't accepted yet, plain tasks | `open` or `held`, and not Spec'd |
+| **Backlog** | Waiting tasks that are not Spec'd: requests, research and spec tasks not yet started, builds whose spec isn't accepted yet, plain tasks | `open` or `held`, and not Spec'd (a held task with work to show stays in the column it reached) |
 | **In Research** | A research or spec task being worked | `claimed`, kind in research kinds, holder fine (as In progress is today) |
 | **Spec'd** | A task whose spec or report was accepted and that nobody has started | `open` or `held`; it starts after at least one task of a research kind; every task it starts after is finished; and at least one of those research-kind tasks is `done` (accepted), not `cancelled` |
 | **In progress** | Build work and every other task being worked; untracked agents | `claimed`, kind not a research kind, holder fine |

@@ -159,7 +159,7 @@ A column is a function of the stored state and srv's live view of the holder, co
 
 | Column | Holds |
 |---|---|
-| **Backlog** | `open` and `held`, grouped by who each is for: one group per agent ("Loap-3 · 2 waiting, busy on #9"), then "Anyone". Within a group, in the order the agent will take them. A held card is greyed with "on hold". |
+| **Backlog** | `open` and `held`, grouped by who each is for: one group per agent ("Loap-3 · 2 waiting, busy on #9"), then "Anyone". Within a group, in the order the agent will take them. A held card is greyed with "on hold"; one with work to show stays in the column that work reached. |
 | **In progress** | `claimed` whose holder is working or idle; untracked agent work (§6.6) |
 | **Needs you** | `blocked`; `claimed` whose holder is waiting on a question, errored or gone; `failed` |
 | **Review** | `review` |
@@ -176,7 +176,7 @@ Each card in Needs you says why, in its first line: "asks: …", "question waiti
 | new → Backlog | operator | New task (title, prompt, optional agent, repo, kind, priority, "On hold") |
 | within Backlog: reorder, move to another agent or to Anyone | operator | drag, or the card's menu |
 | within Backlog: hold, unhold | operator or any agent | the card's menu; `Tasks` `hold` / `unhold` (`SPEC_KANBAN_AGENTS_HOLD_AND_UNHOLD_2026_10_22.md`) |
-| In progress → Backlog, on hold | agent (its holder) | `Tasks` `hold` with its attempt: a pause, which uses no attempt |
+| In progress → on hold (stays put with a PR, note or checklist, else Backlog) | agent (its holder) | `Tasks` `hold` with its attempt: a pause, which uses no attempt |
 | Backlog → In progress | agent | `claim` (as today): its own tasks first, then Anyone's |
 | Backlog → In progress | operator | **Start on…**: pick an agent (or "new worker"); §6.8 |
 | In progress → Needs you | agent | `ask` (new): a question; the task becomes `blocked` |

@@ -27,7 +27,7 @@ import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
 import { AcceptButton, DoneSection } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
-import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
+import { agentLabel, columnOf, isFinishedColumn, isResearchKind, isWaiting, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import type {
     KanbanActRequest,
@@ -540,7 +540,7 @@ function StartRows(props: { m: DrawerState }): JSX.Element {
     const m = props.m;
     const t = m.t;
     return (
-        <Show when={m.column() === "backlog" || m.column() === "specd"}>
+        <Show when={isWaiting(t())}>
             <div class="kanban-drawer__row">
                 <Select
                     value={m.startOn()}
