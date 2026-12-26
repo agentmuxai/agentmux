@@ -149,7 +149,6 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                 </div>
             </div>
             <div class="agent-history-body" onWheel={s.act.onWheel}>
-                <EarlierMessagesStatus phase={messageJump.phase} />
                 <AgentDocumentView
                     followingRef={(f) => s.setFollowingSource(() => f)}
                     scrollToBottomRef={(fn) => (s.scrollToBottom = fn)}
@@ -165,6 +164,9 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     jumpTargetId={messageJump.markedId}
                     zoomFactor={props.zoomFactor}
                 />
+                <div class="agent-transcript-actions">
+                    <EarlierMessagesStatus phase={messageJump.phase} />
+                </div>
             </div>
         </div>
     );

@@ -45,8 +45,8 @@ export interface AgentViewState {
      */
     newActivity: Accessor<boolean>;
 
-    /** The scroll height of the content as last observed, from the list's content observer. */
-    noteContentHeight: (scrollHeight: number) => void;
+    /** The height of the content from the newest row the reader has seen to the end, from the list's content observer. */
+    noteContentHeight: (height: number) => void;
 
     /**
      * Engage stick-to-bottom AND clear any captured head anchor.
@@ -159,9 +159,9 @@ export function createAgentViewState(docSignal: Accessor<DocumentNode[]>): Agent
     // baseline is always the latest height.
     const [contentHeight, setContentHeight] = createSignal(0);
     let heightWhenLeft = 0;
-    const noteContentHeight = (scrollHeight: number): void => {
-        if (untrack(stickToBottom)) heightWhenLeft = scrollHeight;
-        setContentHeight(scrollHeight);
+    const noteContentHeight = (height: number): void => {
+        if (untrack(stickToBottom)) heightWhenLeft = height;
+        setContentHeight(height);
     };
     const newActivity = createMemo(() => {
         // Following (again): whatever has arrived is seen, so the baseline is the height now, even when no

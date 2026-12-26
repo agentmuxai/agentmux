@@ -227,6 +227,8 @@ interface ListState {
     syncOverflowState: (geo?: ScrollGeometry) => void;
     dispatchScrollMargin: () => void;
     loadOlderFrom: (scrollTop: number) => void;
+    /** The content's height from the newest row the reader has seen, for the New activity pill. */
+    fromLastSeen: (scrollHeight: number) => number;
     fillOlder: () => void;
     // Set when the list unmounts: a frame still pending from a fill must not ask for another page.
     disposed: boolean;
@@ -784,7 +786,31 @@ function useAnimateEnabled(props: AgentDocumentVirtualListProps, s: ListState): 
     return animateEnabled;
 }
 
+/**
+ * How much content there is from the newest row the reader has seen (the last one, while they follow the bottom) to the
+ * end. Its growth is what arrived below them: older rows coming in above, or a row up there measured anew, don't count.
+ * When that row is gone, the growth of the whole content stands in for it from there on.
+ */
+function createFromLastSeen(props: AgentDocumentVirtualListProps, s: ListState): (scrollHeight: number) => number {
+    let seen: string | null = null;
+    let last = { value: 0, scrollHeight: 0 };
+    const topOf = (id: string): number | undefined => {
+        const at = props.viewState.indexOf(id);
+        if (at < 0) return undefined;
+        if (at < s.partition().splitIndex) return props.layoutView?.()?.rows[at]?.start;
+        return s.scrollRef.querySelector<HTMLElement>(`[data-node-id=${JSON.stringify(id)}]`)?.offsetTop; // perf:allow-layout-read — content ResizeObserver callback (layout clean)
+    };
+    return (scrollHeight) =>
+        untrack(() => {
+            if (seen === null || props.viewState.stickToBottom()) seen = props.viewState.nodes().at(-1)?.id ?? null;
+            const top = seen === null ? undefined : topOf(seen);
+            last = { value: top === undefined ? last.value + scrollHeight - last.scrollHeight : scrollHeight - top, scrollHeight };
+            return last.value;
+        });
+}
+
 function useScrollObservers(props: AgentDocumentVirtualListProps, s: ListState): void {
+    s.fromLastSeen = createFromLastSeen(props, s);
     // Viewport resize: any clientHeight change to this scroll container, not just hidden → visible. A *sibling*
     // below it resizing (the retry bar, AgentDecisionPanel, AgentQuestionPanel or PendingMessagesPanel appearing
     // mid-turn, per SPEC_AGENT_PANE_SCROLL_FOLLOW_AND_STATUS_OVERLAY_2026_07_24.md §3.3) shrinks the container by
@@ -826,7 +852,7 @@ function useScrollObservers(props: AgentDocumentVirtualListProps, s: ListState):
             s.syncOverflowState(geo);
             // The follow controller sees the content too. OneWayFlow pins, from its own observer.
             if (s.follow && geo) s.follow.observed("content", geo);
-            if (geo) props.viewState.noteContentHeight(geo.scrollHeight); // perf:allow-layout-read — the value observedGeometry() read just above, not a second read
+            if (geo) props.viewState.noteContentHeight(s.fromLastSeen(geo.scrollHeight)); // perf:allow-layout-read — the value observedGeometry() read just above, not a second read
         });
         if (s.virtualContainerRef) ro.observe(s.virtualContainerRef);
         if (s.streamingBufferRef) ro.observe(s.streamingBufferRef);

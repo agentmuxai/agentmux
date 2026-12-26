@@ -3,16 +3,11 @@
 
 @use "../../../element/menu-frame";
 
-// EarlierMessagesStatus: why the last Up has not landed yet, over the top of the transcript in the live pane and in
-// History. Out of flow, so nothing moves when it comes and goes.
-.agent-earlier-status {
-    position: absolute;
-    top: 8px;
-    // At the right, clear of the scrollbar: the message the view stands on is at the top, and its words start at the left.
-    right: calc(var(--agent-document-scrollbar-width, 14px) + var(--space-2));
-    z-index: var(--z-over-content);
+// EarlierMessagesStatus: why the last Up has not landed yet. In the transcript's bottom cluster (_document.scss), in the
+// live pane and in History, where it takes the New activity pill's place.
+.agent-transcript-actions > .agent-earlier-status {
     box-sizing: border-box;
-    max-width: calc(100% - var(--agent-document-scrollbar-width, 14px) - 2 * var(--space-2));
+    max-width: 100%;
     padding: 3px 10px;
     border: 1px solid var(--border-color);
 
@@ -26,13 +21,6 @@
         border-color: var(--error-color);
         color: var(--main-text-color);
     }
-}
-
-// The one about a failed read sits with the New activity pill, right above the strip that has the jump button.
-.agent-transcript-actions > .agent-earlier-status {
-    position: static;
-    max-width: 100%;
-    pointer-events: none;
 }
 
 // The spinner's glyph is a quarter em wider than the arrow's: it takes the arrow's room, so the strip doesn't move.

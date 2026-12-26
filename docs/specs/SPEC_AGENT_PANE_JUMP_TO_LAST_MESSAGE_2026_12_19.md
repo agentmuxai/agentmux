@@ -180,7 +180,7 @@ message looks further back, and the button stays enabled.
   shown returns there when the tab was opened by Up.
 - **While earlier messages are being read,** whoever asked for them (this press, a scroll near the top, the
   pane's first read), a press waits for that read and goes on when it ends. In the frame of the press the
-  button's arrow becomes a spinner and a line over the top of the transcript says **Loading earlier
+  button's arrow becomes a spinner and a line over the bottom of the transcript says **Loading earlier
   messages**. Nothing in the transcript or the strip moves for either. When the message is there, the view
   lands on it.
 - **Each press made meanwhile counts** as one message more. When a page holds fewer messages than were asked
@@ -188,12 +188,17 @@ message looks further back, and the button stays enabled.
 - **The person moving on calls the wait off:** Down (which also goes down as always), typing, a new scroll, a
   press in the transcript, going back to the bottom, or a newer message of theirs. The read ends by itself and
   moves nothing. The rest of a scroll that was already running at the press is not a new one.
-- **A read that fails says so,** over the transcript's bottom, right above the strip that has the button, and
-  in the button's own label. The next press tries again. In History a page that could not be read is read again
+- **A read that fails says so,** in the same place and in the button's own label. The next press tries again. In History a page that could not be read is read again
   first, before anything earlier is looked for.
-- **At the real start** a press says **No earlier message** over the top of the transcript for a few seconds.
+- **At the real start** a press says **No earlier message** there for a few seconds.
   An unread history is not a start: with the pane's first read under way the press waits for it, and when that
   read failed, Up opens Agent History at the newest message.
+- **Where the line is.** Bottom centre of the transcript, in the live pane above the strip and in History at the
+  same spot of its own pane. A message lands at the top, so the line never covers the one marked. While it shows it
+  takes the place of the New activity pill; the two are never stacked.
+- **New activity** means something arrived below the newest row the reader has seen. Older messages coming in above
+  don't count.
+- **When a press opens History,** presses made in the moment it opens are not carried over to it.
 - **Read ahead.** After an Up that leaves fewer than three loaded messages before the marked one, the next
   older page is read in the background, one at a time, with the reader's place kept, so most presses land at
   once. Nothing is shown for it, and nothing is read for a pane nobody walks. It stops where the live pane has

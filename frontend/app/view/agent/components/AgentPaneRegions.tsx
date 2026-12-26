@@ -55,10 +55,6 @@ export function AgentTranscriptRegion(
     return (
         <div class="agent-document-scroll-region">
             <HistoryLoadingRow readiness={props.readiness} />
-            {/* Where the earlier messages will come in. The loading row above already says it for the first read. */}
-            <Show when={!historyStillLoading(props.readiness)}>
-                <EarlierMessagesStatus phase={props.jumpPhase} only={["looking", "end"]} />
-            </Show>
             <AgentDocumentView
                 documentNodes={props.documentNodes}
                 documentStateAtom={props.documentStateAtom}
@@ -81,9 +77,13 @@ export function AgentTranscriptRegion(
                 layoutView={props.layoutView}
             />
             <div class="agent-transcript-actions">
-                {/* Right above the strip that has the jump button. */}
-                <EarlierMessagesStatus phase={props.jumpPhase} only={["failed"]} />
-                <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+                {/* One at a time: what Up waits for goes first. The loading row above already says it for the first read. */}
+                <Show
+                    when={props.jumpPhase() !== "idle" && !historyStillLoading(props.readiness)}
+                    fallback={<NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />}
+                >
+                    <EarlierMessagesStatus phase={props.jumpPhase} />
+                </Show>
             </div>
         </div>
     );
