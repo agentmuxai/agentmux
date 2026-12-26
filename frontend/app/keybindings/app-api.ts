@@ -108,6 +108,24 @@ export function registerPaneCommandRunner(blockId: string, run: PaneRun, refuse?
     };
 }
 
+/** A rule over a command whatever pane it lands in: why MuxAPI may not run it now, or undefined. */
+type CommandGuard = (command: string) => string | undefined;
+const commandGuards = new Set<CommandGuard>();
+
+/** Asked for every command and key MuxAPI is about to run, once its target has focus. Returns the unregister. */
+export function registerCommandGuard(guard: CommandGuard): () => void {
+    commandGuards.add(guard);
+    return () => void commandGuards.delete(guard);
+}
+
+export function guardRefusal(command: string): string | undefined {
+    for (const guard of commandGuards) {
+        const why = guard(command);
+        if (why) return why;
+    }
+    return undefined;
+}
+
 /** The first refusal a pane's guard gives for any of `commands`, or undefined. */
 export async function paneRefusal(blockId: string | null, commands: string[]): Promise<string | undefined> {
     const refuse = blockId ? paneRunners.get(blockId)?.refuse : undefined;

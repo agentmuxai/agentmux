@@ -193,6 +193,27 @@ for mode in pr queue; do
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
 done
+echo "the queue's two legs"
+# Each leg is one half of the targets; together they are what one run with no half named builds and runs.
+for half in all server core; do
+    log="$TMP/half-$half.log"
+    rm -f "$log"
+    env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+done
+targets() { grep -h -- "--profile queue" "$@" | grep -o -E -e '--lib|--bin [a-z-]+|--test [a-z_]+' | sort | tr '\n' ' '; }
+whole=$(targets "$TMP/half-all.log")
+both=$(targets "$TMP/half-server.log" "$TMP/half-core.log")
+[ -n "$whole" ] && [ "$whole" = "$both" ] && ok "the two legs build what one run does, and no target twice" || bad "the two legs build what one run does" "all: $whole / both: $both"
+run_packages() { grep -- "--profile queue" "$1" | packages; }
+[ "$(run_packages "$TMP/half-server.log")" = "$(run_packages "$TMP/half-all.log")" ] && [ "$(run_packages "$TMP/half-core.log")" = "$(run_packages "$TMP/half-all.log")" ] \
+    && ok "each leg names the same packages" || bad "each leg names the same packages" "$(cat "$TMP"/half-*.log)"
+if [ "$(grep -c '^cargo' "$TMP/half-core.log")" -eq 1 ]; then ok "the core leg is one call: no server build, no check"; else bad "the core leg is one call" "$(cat "$TMP/half-core.log")"; fi
+if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server leg checks the other crates"; else bad "the server leg checks the other crates" "$(cat "$TMP/half-server.log")"; fi
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+[ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
+workflow="$HERE/../.github/workflows/ci-pr.yml"
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F "'[\"server\", \"core\"]'" "$workflow"; then ok "the workflow runs both halves in the queue"; else bad "the workflow runs both halves in the queue"; fi
+
 echo "the generated RPC types (said before the tests, not an hour later)"
 order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
 case "$order" in
