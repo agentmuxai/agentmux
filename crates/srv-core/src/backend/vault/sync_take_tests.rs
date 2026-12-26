@@ -1393,3 +1393,69 @@ fn two_endings_made_while_a_clock_is_held_behind_are_told_apart() {
     ship(&b, &mut a, &p, NOW + 40);
     assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap(), "made without hearing of the second ending");
 }
+
+/// What a recheck brings into `to`'s Vault: the records it announced, taken.
+fn recheck_and_take(to: &Machine, at: i64) -> usize {
+    {
+        let conn = to.store.conn().lock().unwrap();
+        let source: &dyn AdapterSource = &VaultSource;
+        source.using(&conn, |adapter| log::recheck(&conn, VAULT, &to.id, adapter)).unwrap();
+    }
+    let own = key();
+    let taker = Taker { machine: &to.id, store: &to.store, ring: &to.ring, key: &own, profiles: &Known(&[]) };
+    taker.take_arrived(VAULT, at).unwrap().len()
+}
+
+/// `to` now holds that each machine had written `ended` records at the first key epoch, or (with none) that the epoch never ended.
+fn ends(to: &Machine, ended: Option<&Vector>) {
+    let conn = to.store.conn().lock().unwrap();
+    match ended {
+        Some(ended) => log::reset_epochs(&conn, VAULT, 1, &[(0, ended)]).unwrap(),
+        None => log::reset_epochs(&conn, VAULT, 0, &[]).unwrap(),
+    }
+}
+
+#[test]
+fn a_member_s_standing_moving_away_and_back_writes_nothing_into_an_entry_whose_conflict_is_settled() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let first: Vector = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 100);
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 200);
+    a.capture(VAULT, NOW + 100);
+    b.capture(VAULT, NOW + 200);
+    ship(&a, &mut b, &p, NOW + 300);
+    b.edit(&on_b, "sk_test_invented_settled", "[\"prod\"]", NOW + 400);
+    b.capture(VAULT, NOW + 400);
+    let (value, versions) = (b.value(&on_b), b.versions(&on_b));
+
+    // a's later write is void: it had written only its first when the epoch ended.
+    let mine = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    let mut ended = first.clone();
+    ended.insert(b.id.clone(), mine[&b.id]);
+    ends(&b, Some(&ended));
+    assert_eq!(recheck_and_take(&b, NOW + 500), 0, "what stands did not change");
+    assert_eq!((b.value(&on_b), b.versions(&on_b)), (value.clone(), versions.clone()));
+    ends(&b, None);
+    assert_eq!(recheck_and_take(&b, NOW + 600), 0);
+    assert_eq!((b.value(&on_b), b.versions(&on_b)), (value, versions));
+}
+
+#[test]
+fn a_recheck_that_changes_what_stands_brings_the_newest_version_once_and_no_earlier_one() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    for (i, value) in ["sk_test_invented_0002", "sk_test_invented_0003"].into_iter().enumerate() {
+        let at = NOW + 100 * (i as i64 + 1);
+        a.edit("entry-a", value, "[\"prod\"]", at);
+        a.capture(VAULT, at);
+        ship(&a, &mut b, &p, at + 5);
+    }
+    let all = log::vector(&b.store.conn().lock().unwrap(), VAULT).unwrap();
+    let mut ended = all.clone();
+    ended.insert(a.id.clone(), all[&a.id] - 1);
+    ends(&b, Some(&ended));
+    assert_eq!(recheck_and_take(&b, NOW + 500), 1, "the version before the void one, alone");
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0002"));
+    ends(&b, None);
+    assert_eq!(recheck_and_take(&b, NOW + 600), 1);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0003"));
+}

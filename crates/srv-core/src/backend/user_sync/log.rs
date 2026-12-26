@@ -333,17 +333,20 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
         let mut state: Option<&Header> = None;
         for r in &counted {
             put_back(tx, &r.header)?;
-            match adapter.merge(state, &r.header) {
+            match adapter.replay(state, &r.header) {
                 Merge::Applied | Merge::Conflict { current: Side::Incoming } => state = Some(&r.header),
                 Merge::KeptLocal | Merge::Conflict { current: Side::Local } => {}
             }
         }
         put_back_rest(tx)?;
-        let was = current(tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
-        if was != state.map(|h| (h.origin.clone(), h.seq)) {
+        let was = current(tx, collection, &record)?.map(|r| r.header);
+        if was.as_ref().map(|h| (&h.origin, h.seq)) != state.map(|h| (&h.origin, h.seq)) {
             moved += 1;
             match state {
-                Some(h) => point_state(tx, h)?,
+                Some(h) => {
+                    point_state(tx, h)?;
+                    adapter.settled(was.as_ref(), h);
+                }
                 None => {
                     tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
                 }

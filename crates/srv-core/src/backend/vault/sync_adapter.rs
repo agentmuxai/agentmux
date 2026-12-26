@@ -10,6 +10,9 @@
 //! The record's other versions are read from the layer's own log, so a late record that this machine already has an
 //! ancestor of is not taken for a change made apart.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use rusqlite::{params, Connection};
 
 use super::sync_activity;
@@ -84,25 +87,45 @@ pub struct VaultSource;
 
 impl AdapterSource for VaultSource {
     fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
-        f(&Noting(VaultAdapter { conn, rotations: &SqlRotations(conn) }))
+        f(&Noting { vault: VaultAdapter { conn, rotations: &SqlRotations(conn) }, replayed: Default::default() })
     }
 }
 
 /// The Vault's adapter in a round: what it decides about a record that is applied is noted, in the same step, for the store to
 /// take ([`super::sync_take::Taker::take_arrived`]), because the layer is told only `Merge` and a record it holds is never
 /// sent again.
-struct Noting<'a>(VaultAdapter<'a>);
+struct Noting<'a> {
+    vault: VaultAdapter<'a>,
+    /// What a recheck decided of each version it replayed, by origin and sequence, until it says which one stands.
+    replayed: RefCell<BTreeMap<(String, u64), Decision>>,
+}
 
 impl Adapter for Noting<'_> {
     fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge {
-        let decision = self.0.decide(local, incoming);
-        super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
+        let decision = self.vault.decide(local, incoming);
+        super::sync_capture::arrived_mark(self.vault.conn, incoming, &decision);
         merge_of(&decision)
+    }
+
+    fn replay(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        let decision = self.vault.decide(local, incoming);
+        let merge = merge_of(&decision);
+        self.replayed.borrow_mut().insert((incoming.origin.clone(), incoming.seq), decision);
+        merge
+    }
+
+    // A later version than the one that stood brings the conflict it won, if it won one. An earlier one, back because the
+    // later is void, is taken as it is: what it once won was settled by what came after.
+    fn settled(&self, was: Option<&Header>, state: &Header) {
+        let later = was.is_some_and(|w| w.version < state.version);
+        let replayed = self.replayed.borrow_mut().remove(&(state.origin.clone(), state.seq));
+        let decision = replayed.filter(|d| later && !matches!(d, Decision::KeptLocal)).unwrap_or(Decision::Applied);
+        super::sync_capture::arrived_mark(self.vault.conn, state, &decision);
     }
 
     // An entry that is here, which its person can keep or delete. Lines and site grants go with their entry.
     fn asks_about(&self, record: &str) -> bool {
-        super::sharing_review::is_entry_here(self.0.conn, record)
+        super::sharing_review::is_entry_here(self.vault.conn, record)
     }
 }
 
