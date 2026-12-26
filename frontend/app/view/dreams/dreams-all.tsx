@@ -45,12 +45,18 @@ export const dollars = (usd: number): string => `$${(Math.ceil(usd * 100 - 1e-6)
 /** The plan and the running batch, read at mount and again while passes are still open. */
 export function createDreamAll(onQueued: () => void) {
     const [plan, setPlan] = createSignal<DreamAllPlan | null>(null);
-    const [error, setError] = createSignal<string | null>(null);
+    // A failed read goes away with the next one that works; a failed start or stop stays until the next of those.
+    const [readError, setReadError] = createSignal<string | null>(null);
+    const [actError, setError] = createSignal<string | null>(null);
+    const error = () => actError() ?? readError();
     const [busy, setBusy] = createSignal(false);
     const read = () =>
         Promise.resolve(RpcApi.DreamAllPlanCommand(TabRpcClient, {})).then(
-            (p) => setPlan(p ?? null),
-            (e) => setError(t("memory.dreams.all.planFailed", { error: errorText(e) }))
+            (p) => {
+                setPlan(p ?? null);
+                setReadError(null);
+            },
+            (e) => setReadError(t("memory.dreams.all.planFailed", { error: errorText(e) }))
         );
     const act = (run: () => Promise<unknown>, failed: (error: string) => string) => {
         setBusy(true);
@@ -94,8 +100,8 @@ export function runnerLines(plan: DreamAllPlan): string[] {
             : [t("memory.dreams.all.assistantNoLimit"), t("memory.dreams.all.checkCost", { cost })];
     }
     const money = cost === null ? t("memory.dreams.all.noCost") : t("memory.dreams.all.cost", { cost });
-    if (!plan.assistant_takes) return [money];
-    const left = { left: plan.assistant_passes_left ?? 0, max: plan.assistant_passes_max ?? 0 };
+    if (plan.assistant_passes_max === null) return [money];
+    const left = { left: plan.assistant_passes_left ?? 0, max: plan.assistant_passes_max };
     return [t("memory.dreams.all.assistantLeft", left), money];
 }
 

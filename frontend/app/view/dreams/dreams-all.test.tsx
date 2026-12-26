@@ -96,6 +96,22 @@ describe("Dream now for all agents", () => {
         expect(await screen.findByText("Connected assistant: 4 of its 6 passes per 24 hours are left.")).toBeTruthy();
     });
 
+    it("says only what it can cost when the assistant does not take every pass first", async () => {
+        rpc.DreamAllPlanCommand.mockResolvedValue(plan({ assistant_takes: false, paid_proposals: true }));
+        chooseAll();
+        expect(await screen.findByText(/^Up to about \$0\.75 in paid models/)).toBeTruthy();
+        expect(screen.queryByText(/assistant takes/)).toBeNull();
+    });
+
+    it("drops the notice of a failed read once a later one works", async () => {
+        rpc.DreamAllPlanCommand.mockRejectedValueOnce(new Error("offline"));
+        render(() => <DreamPassControls agents={[]} secondModel={true} onQueued={() => {}} />);
+        const failed = /Couldn't work out what All agents would do/;
+        expect(await screen.findByText(failed)).toBeTruthy();
+        fireEvent.change(screen.getByRole("combobox", { name: "Agent to dream" }), { target: { value: "*all" } });
+        await waitFor(() => expect(screen.queryByText(failed)).toBeNull());
+    });
+
     it("Dream now queues them all, then shows how far they got, and Stop ends the waiting ones", async () => {
         rpc.DreamAllCommand.mockResolvedValue({ count: 3 });
         chooseAll();

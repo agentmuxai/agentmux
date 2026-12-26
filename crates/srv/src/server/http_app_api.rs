@@ -425,14 +425,16 @@ pub(super) async fn handle_agent_memory_dream_all(
     caller: Option<Extension<caller::Caller>>,
     Json(req): Json<AgentMemoryDreamAllRequest>,
 ) -> impl IntoResponse {
-    if let Err(e) = actor::require_token(&state, caller.as_deref(), actor::ActorSite::MemoryDreamAll, &req.agent_id) {
-        return app_api_response::<()>(Err(e)).into_response();
-    }
+    // The name on the record is the one the token proves, never the body's word.
+    let asked_by = match actor::require_token_actor(&state, caller.as_deref(), actor::ActorSite::MemoryDreamAll, &req.agent_id).await {
+        Ok((slug, _)) => slug,
+        Err(e) => return app_api_response::<()>(Err(e)).into_response(),
+    };
     let state = state.clone();
     let done = tokio::task::spawn_blocking(move || {
         let now = agentmux_common::time::now_ms();
         let left_out = app_api::dream_all::plan(&state, now)?.left_out;
-        let queued = app_api::dream_all::queue_all(&state, &req.agent_id, now)?;
+        let queued = app_api::dream_all::queue_all(&state, &asked_by, now)?;
         Ok::<_, String>(json!({ "queued": queued, "left_out": left_out }))
     })
     .await;

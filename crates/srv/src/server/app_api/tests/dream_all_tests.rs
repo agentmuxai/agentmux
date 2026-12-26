@@ -89,6 +89,57 @@ async fn a_group_with_a_harness_and_a_paid_proposer_says_what_it_can_cost() {
     }
 }
 
+/// A second start adds to what is running: the passes of the first stay counted and can still be stopped.
+#[tokio::test]
+async fn a_second_start_keeps_the_earlier_passes_in_progress_and_stop() {
+    let (_dirs, state) = seeded(&["a1"]);
+    assert_eq!(queue_all(&state, "person", NOW).unwrap(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    add_agent(&state, "a2", dir.path());
+    memory_write_impl(&state, "a2", "MEMORY.md", "- Push once.", None).unwrap();
+    assert_eq!(queue_all(&state, "person", NOW + 1).unwrap(), 1);
+    let batch = plan(&state, NOW + 1).unwrap().batch.unwrap();
+    assert_eq!((batch.total, batch.open, batch.queued), (2, 2, 2));
+    assert_eq!(stop_all(&state, NOW + 2).unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_pass_still_waiting_after_a_day_is_still_counted_and_stopped() {
+    let (_dirs, state) = seeded(&["a1"]);
+    queue_all(&state, "person", NOW).unwrap();
+    let later = NOW + 2 * dream_budget::WINDOW_MS;
+    assert_eq!(plan(&state, later).unwrap().batch.map(|b| (b.total, b.queued)), Some((1, 1)));
+    assert_eq!(stop_all(&state, later).unwrap(), 1);
+    assert!(plan(&state, later).unwrap().batch.is_none(), "a finished pass of more than a day ago is history");
+}
+
+#[tokio::test]
+async fn an_agent_starts_all_agents_only_under_its_own_name() {
+    use tower::ServiceExt;
+    let _counters = crate::server::tests::M4_ACTOR_COUNTERS.lock().await;
+    let (_dirs, state) = seeded(&["a1"]);
+    let token = crate::server::tests::token_for(&state, "caller");
+    crate::server::tests::token_for(&state, "other");
+    let post = |claimed: &str| {
+        axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/v1/agent/memory/dream-all")
+            .header("X-AuthKey", "test-secret-key")
+            .header("X-Agent-Token", &token)
+            .header("Content-Type", "application/json")
+            .body(axum::body::Body::from(serde_json::json!({ "agent_id": claimed }).to_string()))
+            .unwrap()
+    };
+    for claimed in ["other", "person"] {
+        let answer = crate::server::build_router(state.clone()).oneshot(post(claimed)).await.unwrap();
+        assert_eq!(answer.status(), axum::http::StatusCode::FORBIDDEN, "{claimed}");
+    }
+    assert!(dreams_of(&state, "a1").is_empty(), "nothing was queued under a name not proven");
+    let answer = crate::server::build_router(state.clone()).oneshot(post("caller")).await.unwrap();
+    assert_eq!(answer.status(), axum::http::StatusCode::OK);
+    assert!(dreams_of(&state, "a1").iter().all(|d| d.requested_by == "all:caller") && !dreams_of(&state, "a1").is_empty());
+}
+
 #[tokio::test]
 async fn stop_holds_the_passes_that_have_not_started() {
     let (_dirs, state) = seeded(&["a1", "a2"]);

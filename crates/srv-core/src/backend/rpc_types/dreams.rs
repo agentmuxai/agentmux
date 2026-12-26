@@ -375,9 +375,9 @@ pub struct DreamBatch {
 }
 
 /// What "All agents" would do now. `likely_reach` is how many of them today's limits are likely to reach, when that is
-/// fewer than all. `assistant_takes` says a connected assistant takes passes, and `assistant_passes_max` is the cap the
-/// person set on them, `null` for none. `paid_proposals` says a paid model may propose a pass, not only check one.
-/// `max_cost_usd` is the most the paid calls can cost, `null` when none is paid.
+/// fewer than all. `assistant_takes` says a connected assistant is offered every one of the passes first, and
+/// `assistant_passes_max` is the cap the person set on its passes, `null` for none. `paid_proposals` says a paid model may
+/// propose a pass, not only check one. `max_cost_usd` is about the most the paid calls can cost, `null` when none is paid.
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamAllPlan {

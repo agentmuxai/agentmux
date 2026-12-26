@@ -100,16 +100,17 @@ pub(crate) fn queue_all(state: &AppState, asked_by: &str, now_ms: i64) -> Result
     Ok(queued)
 }
 
-/// The passes of the last "All agents" of the past day, if there was one.
-fn last_batch(state: &AppState, now_ms: i64) -> Result<Vec<Dream>, String> {
+/// The passes "All agents" speaks for: every one of them still open, whichever start queued it and however long ago, so
+/// none is left running out of the person's reach; and the finished ones of the latest start, for a day.
+fn batch_rows(state: &AppState, now_ms: i64) -> Result<Vec<Dream>, String> {
     let recent = state
         .id_store
         .dream_list(Some(memory_kind::PERSONAL), None, None, RECENT)
         .map_err(|e| format!("dream.all: store: {e}"))?;
     let since = now_ms - dream_budget::WINDOW_MS;
-    let mut rows: Vec<Dream> = recent.into_iter().filter(|d| d.requested_by.starts_with(BATCH_PREFIX) && d.created_at_ms >= since).collect();
-    let Some(latest) = rows.iter().map(|d| d.created_at_ms).max() else { return Ok(Vec::new()) };
-    rows.retain(|d| d.created_at_ms == latest);
+    let mut rows: Vec<Dream> = recent.into_iter().filter(|d| d.requested_by.starts_with(BATCH_PREFIX)).collect();
+    let latest = rows.iter().filter(|d| is_open(d) || d.created_at_ms >= since).map(|d| d.created_at_ms).max();
+    rows.retain(|d| is_open(d) || Some(d.created_at_ms) == latest);
     Ok(rows)
 }
 
@@ -126,7 +127,7 @@ fn was_stopped(reason: &str) -> bool {
 }
 
 fn batch(state: &AppState, now_ms: i64) -> Result<Option<DreamBatch>, String> {
-    let rows = last_batch(state, now_ms)?;
+    let rows = batch_rows(state, now_ms)?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -159,11 +160,11 @@ fn batch(state: &AppState, now_ms: i64) -> Result<Option<DreamBatch>, String> {
     Ok(Some(b))
 }
 
-/// Stop the passes of the last "All agents" that have not started: the queued ones and those only waiting for an assistant.
+/// Stop the passes of "All agents" that have not started: the queued ones and those only waiting for an assistant.
 /// One being worked on finishes. Returns how many.
 pub(crate) fn stop_all(state: &AppState, now_ms: i64) -> Result<u32, String> {
     let mut stopped = 0;
-    let rows = last_batch(state, now_ms)?;
+    let rows = batch_rows(state, now_ms)?;
     for d in rows.iter().filter(|d| matches!(d.state.as_str(), dstate::RUNNING | dstate::CHECKING) && waiting_for_claim(&d.id)) {
         request_stop(&d.id);
         stopped += 1;
@@ -197,6 +198,8 @@ struct How {
     paid_proposer: bool,
     /// Nothing without a price proposes it, or a paid model checks it: what the limits are likely to stop.
     needs_money: bool,
+    /// The connection of the assistant it is offered to before anything else, when it is one.
+    assistant_first: Option<String>,
 }
 
 impl How {
@@ -210,7 +213,7 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
     let Some(g) = group else {
         let proposer = if settings.via == Via::Bedrock { Proposer::Paid } else { Proposer::Plan };
         let paid_proposer = proposer == Proposer::Paid;
-        return How { proposer, paid_proposer, needs_money: paid_proposer || settings.mode.is_some() };
+        return How { proposer, paid_proposer, needs_money: paid_proposer || settings.mode.is_some(), assistant_first: None };
     };
     let has = |kind: Kind| g.proposers.iter().any(|r| r.kind == kind);
     let proposer = if has(Kind::Harness) {
@@ -222,7 +225,8 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
     };
     let paid_check = g.checkers.iter().any(|r| r.kind == Kind::Route);
     let needs_money = paid_check || matches!(proposer, Proposer::Paid | Proposer::Assistant { then_paid: true });
-    How { proposer, paid_proposer: has(Kind::Route), needs_money }
+    let first = g.proposers.first().filter(|r| g.order == "fixed" && r.kind == Kind::Assistant);
+    How { proposer, paid_proposer: has(Kind::Route), needs_money, assistant_first: first.map(|r| r.connection.clone()) }
 }
 
 /// What the passes of the past week that had a price cost, on average; `None` with none to go by.
@@ -269,7 +273,10 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
     // The connected assistants that would take passes now, and what is left of the cap when the person set one.
     let connections: HashSet<&str> =
         used.iter().flat_map(|g| &g.proposers).filter(|r| r.kind == Kind::Assistant).map(|r| r.connection.as_str()).collect();
-    let live: Vec<_> = connections.iter().filter_map(|c| dream_pass::offer(c).ok()).collect();
+    let offers: Vec<(&str, _)> = connections.iter().filter_map(|c| dream_pass::offer(c).ok().map(|entry| (*c, entry))).collect();
+    let up = |c: &str| offers.iter().any(|(connected, _)| *connected == c);
+    let all_to_assistant = !hows.is_empty() && hows.iter().all(|h| h.assistant_first.as_deref().is_some_and(|c| up(c)));
+    let live: Vec<_> = offers.into_iter().map(|(_, entry)| entry).collect();
     let cap = dream_pass::max_passes(state).filter(|_| !live.is_empty());
     let left: Option<u64> = cap.map(|max| live.iter().map(|e| dream_pass::passes_left(state, e, max).unwrap_or(0)).sum());
 
@@ -313,7 +320,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
         }
     }
     Ok(Reach {
-        assistant_takes: !live.is_empty(),
+        assistant_takes: all_to_assistant,
         assistant_left: left.map(|l| l as u32),
         assistant_max: cap.map(|max| (max * live.len() as u64) as u32),
         paid_proposals: hows.iter().any(|h| h.paid_proposer),

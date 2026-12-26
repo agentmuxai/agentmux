@@ -4,8 +4,8 @@ import type { DreamLeftOut } from "./DreamLeftOut";
 
 /**
  * What "All agents" would do now. `likely_reach` is how many of them today's limits are likely to reach, when that is
- * fewer than all. `assistant_takes` says a connected assistant takes passes, and `assistant_passes_max` is the cap the
- * person set on them, `null` for none. `paid_proposals` says a paid model may propose a pass, not only check one.
- * `max_cost_usd` is the most the paid calls can cost, `null` when none is paid.
+ * fewer than all. `assistant_takes` says a connected assistant is offered every one of the passes first, and
+ * `assistant_passes_max` is the cap the person set on its passes, `null` for none. `paid_proposals` says a paid model may
+ * propose a pass, not only check one. `max_cost_usd` is about the most the paid calls can cost, `null` when none is paid.
  */
 export type DreamAllPlan = { will_dream: number, left_out: Array<DreamLeftOut>, likely_reach: number | null, assistant_takes: boolean, assistant_passes_left: number | null, assistant_passes_max: number | null, paid_proposals: boolean, max_cost_usd: number | null, dreams_on: boolean, batch: DreamBatch | null, };
