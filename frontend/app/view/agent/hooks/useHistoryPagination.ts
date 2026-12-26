@@ -279,6 +279,8 @@ interface HistoryState {
     gen?: string;
     /** Whether the context meter needs no more seeding. A first screen that held no call turns it on, so an older page that has one seeds it instead. */
     contextSeeded: boolean;
+    /** How often a remote pane has started over on another transcript: a page read before the last time is not of it. */
+    startOvers: number;
     /** False once the pane has closed: nothing is dispatched after that. */
     mounted: boolean;
     /** The background fill is running: it reads the lines a look back would. */
@@ -303,6 +305,7 @@ function createHistoryState(): HistoryState {
         setSnapshotIsForeignBlock,
         pageChain: Promise.resolve(),
         contextSeeded: true,
+        startOvers: 0,
         mounted: true,
         filling: false,
         sought: { ids: new Set() },
@@ -525,7 +528,16 @@ function startInitialLoad(opts: UseHistoryPaginationOptions, s: HistoryState): v
     // replaceChild quick-win).
     opts.model.dispatchPane({ type: "InitStart" });
     markAgentOpen(opts.blockId, "history_start");
+    if (opts.remote) onCleanup(followStartOvers(s, opts.remote));
     void (opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s));
+}
+
+/** The feed moved to another transcript: scrolling up reads from where the pane's copy of that one starts. */
+function followStartOvers(s: HistoryState, remote: RemotePaneSource): () => void {
+    return remote.onStartOver((from) => {
+        s.startOvers++;
+        s.setHistoryOffset(from);
+    });
 }
 
 /**
@@ -543,12 +555,13 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         const parsed = parseHistoryLines(page.lines, opts.outputFormat(), opts.agentName?.(), undefined, remoteParseOpts(opts, page));
         if (parsed.nodes.length > 0) batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: parsed.nodes }));
         const next = page.from_line + page.lines.length;
+        // Before settling: that lets the held events through at once, and one of them may start the pane over.
+        s.setHistoryOffset(page.from_line);
+        s.setHistoryTotal(next);
         // Live lines follow on from the last one shown. A feed that never connected says nothing: they join at the first.
         opts.transcriptSettle?.settle(page.gen ? { stream: remote.stream, gen: page.gen, next } : null);
         seedContextFromHistory(opts.model, parsed);
         s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
-        s.setHistoryOffset(page.from_line);
-        s.setHistoryTotal(next);
         nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
         opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
@@ -560,7 +573,10 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
 
 /** A remote pane's page above what it shows. None: it shows the start, as far as it can be read. */
 async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: HistoryState, remote: RemotePaneSource, maxLines: number) {
+    const startOvers = s.startOvers;
     const page = await remote.older(s.historyOffset(), maxLines);
+    // Read for a transcript the pane has left since: neither its lines nor its end are this one's.
+    if (s.startOvers !== startOvers) return null;
     if (!page || page.lines.length === 0) {
         s.setHistoryOffset(0);
         return null;
@@ -928,7 +944,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     // Hydrate the composer strip's context meter from the
     // resumed conversation's last main-agent call instead of
     // leaving it blank until the first live turn — see
-    // docs/plans/PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md.
+    // PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.
     seedContextFromHistory(opts.model, parsed);
     // Apply DocumentState + pane overlay via caller callback.
     applySnapshotOverlay(opts, snapshot);

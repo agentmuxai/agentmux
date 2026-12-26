@@ -12,7 +12,8 @@ export interface AssistantVendor {
     id: string;
     name: () => string;
     /** What to do in the assistant's own settings, in its words. */
-    steps: () => string;
+    /** `address`: the one shown beside the steps, for a step that depends on it. */
+    steps: (address?: string) => string;
     /** The vendor's own page on what it does with what it is sent. */
     policyUrl: string;
     /** Its data terms have not been read: it is offered public work only. */
@@ -23,8 +24,13 @@ export interface AssistantVendor {
     tokenVendor?: string;
 }
 
+/** What to call the connector: a staging address gets a name of its own, so it can sit beside the ordinary one. */
+function connectorName(address?: string): string {
+    return address?.includes(".staging.agentmux.ai") ? "AgentMux Staging" : "AgentMux";
+}
+
 export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
-    { id: "claude", name: () => "Claude", steps: () => t("connectors.assistants.vendor.claude.steps"), policyUrl: "https://www.anthropic.com/legal/privacy", publicOnly: false, verified: false },
+    { id: "claude", name: () => "Claude", steps: (address) => t("connectors.assistants.vendor.claude.steps", { name: connectorName(address) }), policyUrl: "https://www.anthropic.com/legal/privacy", publicOnly: false, verified: false },
     { id: "chatgpt", name: () => "ChatGPT", steps: () => t("connectors.assistants.vendor.chatgpt.steps"), policyUrl: "https://openai.com/policies/privacy-policy/", publicOnly: false, verified: false },
     { id: "gemini", name: () => "Gemini", steps: () => t("connectors.assistants.vendor.gemini.steps"), policyUrl: "https://policies.google.com/privacy", publicOnly: false, verified: false },
     { id: "grok", name: () => "Grok", steps: () => t("connectors.assistants.vendor.grok.steps"), policyUrl: "https://x.ai/legal/privacy-policy", publicOnly: true, verified: false, tokenVendor: "grok" },

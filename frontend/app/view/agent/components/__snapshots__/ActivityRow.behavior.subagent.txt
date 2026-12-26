@@ -11,7 +11,7 @@ pulse when=true on=agent-activity-row subagent running
         "Scout"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 -- one event
@@ -26,7 +26,7 @@ pulse when=true on=agent-activity-row subagent running
         <span class="agent-activity-tail">
           "1 event"
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 createDispatchDetail d1 ag1
@@ -42,7 +42,7 @@ createDispatchDetail d1 ag1
         <span class="agent-activity-tail">
           "4 events"
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -60,7 +60,7 @@ createDispatchDetail d1 ag1
         <span class="agent-activity-tail">
           "4 events"
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -89,7 +89,7 @@ dispose d1
         <span class="agent-activity-tail">
           "4 events"
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
 createDispatchDetail d1 ag1
@@ -107,7 +107,7 @@ createDispatchDetail d2 ag2
         <span class="agent-activity-tail">
           "4 events"
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">

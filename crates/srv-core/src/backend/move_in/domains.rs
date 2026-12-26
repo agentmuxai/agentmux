@@ -76,6 +76,8 @@ pub struct DomainState {
     pub plan_id: String,
     pub updated_ms: i64,
     pub domains: Vec<Domain>,
+    #[serde(default)]
+    pub privacy: super::privacy::Marks,
 }
 
 impl DomainState {
@@ -145,7 +147,7 @@ pub fn build(inventory: &Inventory, now_ms: i64) -> DomainState {
     if !general.is_empty() || domains.is_empty() {
         domains.push(domain_of("general".to_string(), general, true));
     }
-    let mut state = DomainState { version: DOMAINS_VERSION, plan_id: inventory.plan_id.clone(), updated_ms: now_ms, domains };
+    let mut state = DomainState { version: DOMAINS_VERSION, plan_id: inventory.plan_id.clone(), updated_ms: now_ms, domains, privacy: Default::default() };
     state.settle();
     state
 }

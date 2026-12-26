@@ -159,6 +159,7 @@
 /api/v1/agent/import	open
 /api/v1/agent/keep-running	open
 /api/v1/agent/memory/diff	open
+/api/v1/agent/memory/dream-all	open
 /api/v1/agent/memory/history	open
 /api/v1/agent/memory/history/search	open
 /api/v1/agent/memory/list	open
@@ -279,6 +280,7 @@
 /api/v1/host/more	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/pack_approval	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/shutdown	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/upgrade_request	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/vault	refused: this route is for the AgentMux app itself, not for agents.

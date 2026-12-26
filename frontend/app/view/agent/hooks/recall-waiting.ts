@@ -28,7 +28,7 @@ export interface Recalled {
 /** The latest message the person typed that srv has accepted and holds behind the agent's running process. */
 function latestWaiting(pending: readonly PendingMessage[]): PendingMessage | undefined {
     // `system`: what the pane sent on AgentMux's behalf (its start-up document) is never the person's to take back.
-    return [...pending].reverse().find((m) => m.enqueuedWhileBusy && m.flushing && m.waiting !== undefined && !m.system);
+    return [...pending].reverse().find((m) => m.waiting !== undefined && !m.system);
 }
 
 export interface WaitingRecall {
@@ -67,7 +67,8 @@ async function withdraw(r: WaitingRecall, entry: PendingMessage): Promise<Recall
         r.log("send", "too late to take that message back: it has already gone to the agent", "info");
         return null;
     }
-    const attachments = r.attachmentsByMessage.get(entry.id);
+    // The send's answer already dropped the map entry, so the row's own list is the one that still holds the images.
+    const attachments = entry.attachments ?? r.attachmentsByMessage.get(entry.id);
     r.attachmentsByMessage.delete(entry.id);
     r.systemMessages.delete(entry.id);
     r.reject(entry.id);

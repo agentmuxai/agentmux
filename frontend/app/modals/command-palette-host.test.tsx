@@ -63,6 +63,7 @@ vi.mock("@/app/platform/modal-floaters", () => ({
 import { Modal } from "@/app/element/modal";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
 import { modalsModel } from "@/app/store/modalmodel";
+import { drawnPanels } from "@/app/capture/capture-mask";
 import { CommandPaletteReveal, commandPaletteHostBuilt, mountCommandPaletteHost, unmountCommandPaletteHost } from "./command-palette-host";
 
 const root = () => document.querySelector(".command-palette-panel")?.closest<HTMLElement>(".modal-root") ?? null;
@@ -95,6 +96,17 @@ describe("the kept command palette", () => {
         expect(document.body.style.overflow).not.toBe("hidden");
         expect(h.clipped).toBe(0);
         expect(h.keys).toEqual({ off: 0, on: 0 });
+    });
+
+    it("is left out of a window picture while closed, and masked once open", async () => {
+        // jsdom has no stylesheet: this is modal.scss's rule for a kept modal.
+        document.head.insertAdjacentHTML("beforeend", "<style id='kept'>.modal-root[data-closed] { visibility: hidden; }</style>");
+        mountCommandPaletteHost();
+        expect(drawnPanels(document)).toHaveLength(0);
+        modalsModel.openModal(CommandPaletteReveal);
+        await tick();
+        expect(drawnPanels(document)).toHaveLength(1);
+        document.getElementById("kept")?.remove();
     });
 
     it("mounts once", () => {
