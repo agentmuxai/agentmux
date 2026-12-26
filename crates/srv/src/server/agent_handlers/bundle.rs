@@ -47,7 +47,7 @@ pub(crate) fn list_memories(state: &AppState) -> Result<Vec<Bundle>, String> {
 pub(crate) fn get_memory(state: &AppState, cmd: CommandGetBundleData) -> Result<Bundle, String> {
     match state
         .id_store
-        .bundle_get(&cmd.id)
+        .bundle_get_undeleted(&cmd.id)
         .map_err(|e| format!("getmemory: {e}"))?
     {
         Some(m) => Ok(m),
@@ -74,6 +74,9 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
     }
     if memory.id.is_empty() {
         memory.id = uuid::Uuid::new_v4().to_string();
+    }
+    if let Some(deleted) = crate::server::app_api::deleted_since(&state.id_store, &memory.id).map_err(|e| format!("upsertmemory: {e}"))? {
+        return Err(deleted);
     }
     let now = agentmux_common::time::now_ms();
     if memory.created_at == 0 {
@@ -108,16 +111,20 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
     state
         .id_store
         .bundle_upsert_with_version_based(&memory, written_by, "", source, "{}", base_sha256.as_deref())
-        .map_err(|e| format!("upsertmemory: {e}"))?;
+        .map_err(|e| match e {
+            // Deleted since the check above: the same words for the person.
+            crate::backend::storage::error::StoreError::Deleted => e.to_string(),
+            e => format!("upsertmemory: {e}"),
+        })?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     Ok(memory)
 }
 
 /// `deletememory`.
-pub(crate) fn delete_memory(state: &AppState, cmd: CommandDeleteBundleData) -> Result<DeleteBundleResult, String> {
+pub(crate) fn delete_memory(state: &AppState, ctx: &RpcContext, cmd: CommandDeleteBundleData) -> Result<DeleteBundleResult, String> {
     let deleted = state
         .id_store
-        .bundle_delete(&cmd.id)
+        .bundle_delete_by(&cmd.id, writer_of(ctx, "human").0)
         .map_err(|e| format!("deletememory: {e}"))?;
     if deleted {
         // This is the delete Memory actually calls
@@ -287,9 +294,9 @@ fn register_bundle_crud(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 
     let s = state.clone();
-    engine.register_typed(COMMAND_DELETE_MEMORY, move |cmd: CommandDeleteBundleData, _ctx| {
+    engine.register_typed(COMMAND_DELETE_MEMORY, move |cmd: CommandDeleteBundleData, ctx| {
         let s = s.clone();
-        async move { delete_memory(&s, cmd) }
+        async move { delete_memory(&s, &ctx, cmd) }
     });
 
     let s = state.clone();
@@ -576,7 +583,7 @@ fn global_memory_ui_diff(store: &Store, cmd: &CommandGlobalMemoryDiffData) -> Re
 /// (`armory-ui`, with `window_source`) only when the connection is the person's proven window, and `unproven` for a
 /// connection that holds the instance key and proved nothing more. A write is never recorded as the person's unless their
 /// window made it.
-fn writer_of<'a>(ctx: &'a RpcContext, window_source: &'a str) -> (&'a str, &'a str) {
+pub(crate) fn writer_of<'a>(ctx: &'a RpcContext, window_source: &'a str) -> (&'a str, &'a str) {
     use crate::backend::rpc::actor::{actor_of, Actor};
     match actor_of(ctx) {
         Actor::Agent(_) => (ctx.agent_id.as_str(), "agent"),
@@ -604,6 +611,9 @@ fn global_memory_ui_revert(store: &Store, cmd: &CommandGlobalMemoryRevertData, w
     // An entry removed from Global Memory comes back as Global Memory, last in
     // the order.
     let restoring = !bundle.is_global;
+    if let Some(taken) = crate::server::app_api::name_taken(store, &cmd.id, &target.name).map_err(|e| format!("globalmemory:revert: {e}"))? {
+        return Err(taken);
+    }
     bundle.is_global = true;
     bundle.name = target.name;
     bundle.instructions = target.instructions;
@@ -1177,6 +1187,125 @@ mod global_memory_ui_tests {
         assert_eq!(order, [other, id], "restored last");
         let after: GlobalMemoryRemovedResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REMOVED, json!({})).await;
         assert!(after.entries.is_empty());
+    }
+
+    // Deleted in Settings > Instruction sets: off that list, and restorable under its own name.
+    #[tokio::test]
+    async fn an_entry_deleted_as_an_instruction_set_is_listed_as_removed_and_restored() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        let deleted: DeleteBundleResult = ok(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
+        assert!(deleted.deleted);
+        assert!(list_memories(&state).unwrap().iter().all(|b| b.id != id));
+
+        let removed: GlobalMemoryRemovedResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REMOVED, json!({})).await;
+        let entry = removed.entries.first().cloned().expect("listed as removed");
+        assert_eq!((entry.id.as_str(), entry.name.as_str(), entry.removed_by.as_str()), (id.as_str(), "Alpha", "armory-ui"));
+
+        ok::<GlobalMemoryRevertResult>(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
+            "id": id, "target_version_id": entry.version_id,
+        }))
+        .await;
+        let row = list_memories(&state).unwrap().into_iter().find(|b| b.id == id).expect("back on the list");
+        assert!(row.is_global);
+        assert_eq!((row.name.as_str(), row.instructions.as_str()), ("Alpha", "the rules"));
+    }
+
+    async fn assert_not_found_by_id(engine: &Arc<WshRpcEngine>, rx: &mut tokio::sync::mpsc::UnboundedReceiver<RpcMessage>, id: &str) {
+        for command in [COMMAND_GET_MEMORY, crate::backend::rpc_types::COMMAND_BUNDLE_GET, crate::backend::rpc_types::COMMAND_BUNDLE_EXPORT] {
+            let gone = call(engine, rx, command, json!({ "id": id })).await;
+            assert!(gone.error.contains(id) && !format!("{gone:?}").contains("the rules"), "{command}: {gone:?}");
+        }
+    }
+
+    // The person's second machine, told of the delete by the first: the entry is as gone as where it was deleted.
+    #[tokio::test]
+    async fn an_entry_deleted_on_another_machine_is_gone_here_for_every_reader() {
+        use crate::backend::memory::fleet::{apply_remove, Actor, Applied, FleetRemoval, Outcome};
+        let state = test_state();
+        state.id_store.bundle_scope_ensure().unwrap();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        crate::server::app_api::bundle::register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        let mut def = crate::backend::storage::agents::test_agent_def("a1", "Ada", "claude", "agent", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state.mstore.agent_bundles_set("a1", std::slice::from_ref(&id)).unwrap();
+        let picked = || crate::backend::storage::agent_picked_bundles(&state.mstore, &state.id_store, "a1").len();
+        assert_eq!(picked(), 1);
+
+        let removal = FleetRemoval { id: id.clone(), removed_at: agentmux_common::time::now_ms() + 10, edited_by: "armory-ui".into(), deleted: true };
+        let outcome = apply_remove(&state.id_store, &removal, Actor { label: "ada@first", uid: "" }).unwrap();
+        assert!(matches!(outcome, Outcome::Applied(Applied::Removed)), "{outcome:?}");
+
+        assert!(list_memories(&state).unwrap().iter().all(|b| b.id != id));
+        assert_not_found_by_id(&engine, &mut rx, &id).await;
+        assert_eq!(picked(), 0);
+        let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
+        let refused = call(&engine, &mut rx, COMMAND_UPSERT_MEMORY, edit).await.error;
+        assert!(refused.starts_with("This entry was deleted"), "{refused}");
+        assert_eq!(global_memory_removed(&state).unwrap().entries.remove(0).name, "Alpha", "and it can be restored here");
+    }
+
+    // Both saves that take an id: a window that still shows the entry must not bring it back by saving over it.
+    #[tokio::test]
+    async fn saving_over_a_deleted_entry_is_refused_and_a_restore_makes_it_editable_again() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        crate::server::app_api::bundle::register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
+        let kept = state.id_store.bundle_get(&id).unwrap().unwrap();
+        let versions = state.id_store.bundle_version_list(&id).unwrap().len();
+        assert_not_found_by_id(&engine, &mut rx, &id).await;
+
+        let edit = json!({ "id": id, "name": "Alpha", "is_global": true, "instructions": "edited meanwhile" });
+        let mut based = edit.clone();
+        based["base_sha256"] = json!(hash("Alpha", "the rules"));
+        for (command, body) in [(COMMAND_UPSERT_MEMORY, edit.clone()), (COMMAND_UPSERT_MEMORY, based), (crate::backend::rpc_types::COMMAND_BUNDLE_UPSERT, edit.clone())] {
+            let refused = call(&engine, &mut rx, command, body).await.error;
+            assert!(refused.starts_with("This entry was deleted, so your change was not saved."), "{command}: {refused}");
+        }
+        let row = state.id_store.bundle_get(&id).unwrap().unwrap();
+        assert_eq!((row.name, row.instructions, row.updated_at), (kept.name, kept.instructions, kept.updated_at));
+        assert_eq!(state.id_store.bundle_version_list(&id).unwrap().len(), versions);
+
+        let entry = global_memory_removed(&state).unwrap().entries.remove(0);
+        let cmd = CommandGlobalMemoryRevertData { id: id.clone(), target_version_id: entry.version_id };
+        global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").expect("restored");
+        ok::<Bundle>(&engine, &mut rx, COMMAND_UPSERT_MEMORY, edit).await;
+        assert_eq!(state.id_store.bundle_get(&id).unwrap().unwrap().instructions, "edited meanwhile");
+    }
+
+    // The deleted entry's name is free, so another may have it by the time the person restores.
+    #[tokio::test]
+    async fn restoring_an_entry_whose_name_was_used_again_says_so_and_changes_nothing() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let first = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        ok::<DeleteBundleResult>(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": first })).await;
+        let second = create_entry(&engine, &mut rx, "Alpha", "newer rules").await;
+
+        let entry = global_memory_removed(&state).unwrap().entries.remove(0);
+        let cmd = CommandGlobalMemoryRevertData { id: first.clone(), target_version_id: entry.version_id.clone() };
+        let refused = global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").err().expect("refused");
+        assert_eq!(refused, "Another entry or instruction set is named \"Alpha\". Rename it, then try again.");
+        assert_eq!(global_memory_removed(&state).unwrap().entries.remove(0).version_id, entry.version_id);
+
+        let mut live = state.id_store.bundle_get(&second).unwrap().unwrap();
+        assert_eq!((live.name.as_str(), live.instructions.as_str()), ("Alpha", "newer rules"));
+        live.name = "Beta".into();
+        state.id_store.bundle_upsert(&live).unwrap();
+        global_memory_ui_revert(&state.id_store, &cmd, "armory-ui").expect("restored once the name is free");
+        assert_eq!(state.id_store.bundle_get(&first).unwrap().unwrap().name, "Alpha");
     }
 
     // The pane's reach switch: an entry that existed before reach stays on this machine, the
