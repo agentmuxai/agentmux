@@ -503,6 +503,20 @@ describe("useAgentFailure — a message that was not sent is not healed by a tur
             dispose();
         });
     });
+
+    // With no answer the message may have arrived, and a turn completing is its answer.
+    it("removes the row of a send that got no answer once a turn completes", async () => {
+        await createRoot(async (dispose) => {
+            const { ui, model } = mkUI(vi.fn());
+            await Promise.resolve();
+            raiseFailure(model, { source: "command", failure: refusedMessageFailure("EC-TIME: still running"), at: Date.now(), endsTurn: false });
+            expect(ui.row()).not.toBeNull();
+            vi.advanceTimersByTime(1000);
+            successfulTurnEnded();
+            expect(ui.row()).toBeNull();
+            dispose();
+        });
+    });
 });
 
 describe("useAgentFailure — a usage limit waits for its reset (#48173)", () => {

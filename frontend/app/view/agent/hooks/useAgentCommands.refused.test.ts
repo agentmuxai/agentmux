@@ -127,7 +127,7 @@ const KINDS: [string, string, string, boolean][] = [
     [
         "no answer from srv",
         "EC-TIME: timeout waiting for response",
-        "Not sent. AgentMux didn't answer in time. Check whether the agent has the message before you send it again.",
+        "AgentMux didn't answer in time. Check whether the agent has the message before you send it again.",
         false,
     ],
 ];
@@ -246,6 +246,49 @@ describe("a refused message", () => {
         const failure = shown();
         expect(failure && isRefusedMessage(failure) && failure.refused.retry).toBe(true);
         expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+    });
+
+    // A network failure whose retry was refused comes back at once, dated as it first happened (offline/failed-turn.ts).
+    it("leaves a network row that came back after the send, with the message kept for its Retry", async () => {
+        const model = pane();
+        const network = { code: "network", title: "Can't reach the API", detail: "", retryable: true } as AgentFailure;
+        hub.agentInput.mockImplementation(async () => {
+            setTimeout(() => raiseFailure(model, { source: "offline", failure: network, at: 1 }), 100);
+            throw new Error("no controller for block 1f0c");
+        });
+        await send(model);
+        expect(shown()).toBe(network);
+        expect(refusedSendOf(BLOCK_ID)?.text).toBe("see this");
+    });
+
+    // A held message goes out with no `TurnStart`, so nothing else would take an older not-sent row down.
+    it("loses the row when a held message gets through", async () => {
+        const model = pane();
+        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
+        await send(model, { busy: true });
+        expect(shown()).toBeDefined();
+        await send(model, { busy: true });
+        expect(shown()).toBeUndefined();
+    });
+
+    it("keeps the row when AgentMux's own message gets through: the person's words have still not gone", async () => {
+        const model = pane();
+        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockResolvedValue(undefined);
+        await send(model, { busy: true });
+        await send(model, { busy: true, text: STARTUP, system: true });
+        expect(sent().at(-1)).toEqual([STARTUP, true]);
+        expect(shown()?.title).toContain("Not sent.");
+    });
+
+    it("says the newer reason when a held message is refused too", async () => {
+        const model = pane();
+        model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block 1f0c")).mockRejectedValue(new Error("a turn is running"));
+        await send(model, { busy: true });
+        await send(model, { busy: true });
+        expect(shown()?.title).toBe("Not sent. The agent is busy with a turn. Send again when it ends.");
     });
 
     it("loses the row with the next message that gets through", async () => {

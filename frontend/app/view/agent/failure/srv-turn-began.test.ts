@@ -52,6 +52,12 @@ describe("takeDownForSrvTurn", () => {
         expect(model.dispatchPane).not.toHaveBeenCalled();
     });
 
+    it("takes down the row of a send that got no answer: the turn may be its message", () => {
+        const model = pane({ data: refusedMessageFailure("EC-TIME: still running") });
+        takeDownForSrvTurn("b1", model);
+        expect(model.dispatchPane).toHaveBeenCalledTimes(1);
+    });
+
     it("does nothing with no row up: the turn may be the pane's own, whose message is still kept until it is taken", () => {
         rememberRefusedSend("b1", { text: "are you there", attachments: [] });
         const model = pane(null);

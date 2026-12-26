@@ -19,6 +19,8 @@ export type RefusedMessageFailure = AgentFailure & {
         settings: boolean;
         /** The refused send was a Retry: its message is in the conversation, not in the box, so the row offers Retry. */
         retry: boolean;
+        /** No answer came, so the message may have been delivered: the row ends as any other failure's does. */
+        unsure: boolean;
     };
 };
 
@@ -26,10 +28,16 @@ export function isRefusedMessage(f: AgentFailure): f is RefusedMessageFailure {
     return "refused" in f;
 }
 
+/** Whether the row says a message was not sent. Only the next send or Dismiss ends such a row. */
+export function saysNotSent(f: AgentFailure): boolean {
+    return isRefusedMessage(f) && !f.refused.unsure;
+}
+
 interface Explained {
     reason: string;
     settings?: boolean;
     detail?: string;
+    unsure?: boolean;
 }
 
 /** srv's own sentences that are already meant for the person (agy_vertex, acp_vertex, acp, the sign-in gate). */
@@ -56,7 +64,7 @@ const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [/no controller for block|block \S+ not found|agentinput: load block/, () => ({ reason: t("failureRow.refused.notRunning") })],
     [/session is not open yet/, () => ({ reason: t("failureRow.refused.starting") })],
     [/a turn is running/, () => ({ reason: t("failureRow.refused.busy") })],
-    [/EC-TIME/, () => ({ reason: t("failureRow.refused.noAnswer") })],
+    [/EC-TIME/, () => ({ reason: t("failureRow.refused.noAnswer"), unsure: true })],
 ];
 
 function explain(error: string): Explained {
@@ -79,12 +87,12 @@ export function refersToEarlierFailure(error: string): boolean {
 
 /** The row for a send that came back with `error`. */
 export function refusedMessageFailure(error: string, retry = false): RefusedMessageFailure {
-    const { reason, settings = false, detail = "" } = explain(error);
+    const { reason, settings = false, detail = "", unsure = false } = explain(error);
     return {
         code: "unknown_non_zero",
-        title: t("failureRow.refused.title", { reason }),
+        title: unsure ? reason : t("failureRow.refused.title", { reason }),
         detail,
         retryable: false,
-        refused: { settings, retry },
+        refused: { settings, retry, unsure },
     };
 }

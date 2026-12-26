@@ -16,7 +16,7 @@
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
-import { isRefusedMessage } from "./refused-message";
+import { saysNotSent } from "./refused-message";
 
 export type FailureVerdict = "active" | "healed" | "lapsed";
 
@@ -63,7 +63,7 @@ export function failureVerdict(f: JudgedFailure, live: FailureLive, now: number)
     // The pre-launch "Not signed in" row is the pane's own: it ends with its login (`decideSyntheticRow`).
     if (f.turnAttempted === false) return "active";
     // A message that was not sent is still not sent when a turn completes around it: the next send or Dismiss ends it.
-    if (isRefusedMessage(f.data)) return "active";
+    if (saysNotSent(f.data)) return "active";
     const completedSince = live.completedTurnAt != null && live.completedTurnAt > f.at;
     switch (f.data.code) {
         case "auth":

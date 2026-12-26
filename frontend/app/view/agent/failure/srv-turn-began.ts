@@ -13,13 +13,13 @@
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { clearFailure } from "./failure-writer";
-import { isRefusedMessage } from "./refused-message";
+import { saysNotSent } from "./refused-message";
 import { refusedSendOf } from "./refused-send";
 import { restoreRefusedSend } from "./refused-send-restore";
 
 export function takeDownForSrvTurn(blockId: string, paneModel: Pick<AgentPaneModel, "state" | "dispatchPane">): void {
     const up = paneModel.state.failure;
-    if (!up || isRefusedMessage(up.data)) return;
+    if (!up || saysNotSent(up.data)) return;
     // A send of the pane's own still on its way (one made before its stream was live takes no row down): what is kept
     // may be that very message. Its answer forgets it or raises a new row.
     if (refusedSendOf(blockId) && paneModel.state.pending.length > 0) return;
