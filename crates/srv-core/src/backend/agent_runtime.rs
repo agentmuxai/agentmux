@@ -34,6 +34,9 @@ use serde_json::{json, Value};
 use crate::backend::obj::MetaMapType;
 use crate::backend::providers::default_model_for;
 
+mod endpoint;
+pub use endpoint::{endpoint_model, own_server, OwnServer};
+
 mod choice;
 mod container_mode;
 pub use container_mode::turn_flags;
@@ -545,32 +548,11 @@ pub(crate) fn model_takes_effort(model: &str) -> bool {
     !model.to_ascii_lowercase().contains("haiku")
 }
 
-/// The model a Claude Code agent pointed at a custom server (`ANTHROPIC_BASE_URL` in its `cmd:env` that is
-/// not Anthropic's) asks it for: `ANTHROPIC_MODEL`, else the alias (`sonnet`, `opus`, `haiku`) the CLI maps to
-/// that tier's `ANTHROPIC_DEFAULT_*_MODEL`. None where the agent is not on a custom server, or names no model.
-pub fn endpoint_model(meta: &MetaMapType) -> Option<String> {
-    let env = meta.get("cmd:env")?.as_object()?;
-    // Names are read without regard to case, as the launch does (`spawn_env::endpoint`).
-    let all = |name: &str| {
-        let mut spellings: Vec<_> = env.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name)).collect();
-        spellings.sort_by(|a, b| a.0.cmp(b.0));
-        spellings.into_iter().filter_map(|(_, v)| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).collect::<Vec<_>>()
-    };
-    let get = |name: &str| all(name).into_iter().next();
-    all("ANTHROPIC_BASE_URL").into_iter().find(|u| !crate::backend::agent_env::is_anthropic_url(u))?;
-    get("ANTHROPIC_MODEL").map(str::to_string).or_else(|| {
-        [("ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"), ("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"), ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku")]
-            .into_iter()
-            .find(|(name, _)| get(name).is_some())
-            .map(|(_, alias)| alias.to_string())
-    })
-}
-
 /// Claude model names: the aliases and concrete ids. A pane carried over from
 /// before per-provider models can have one stored for a Codex agent; it must
 /// never reach Codex, which rejects it (frontend `buildRuntimeArgs.ts` guards the
 /// same way).
-fn is_claude_model(m: &str) -> bool {
+pub fn is_claude_model(m: &str) -> bool {
     matches!(m, "opus" | "sonnet" | "haiku") || m.starts_with("claude-")
 }
 
@@ -608,7 +590,7 @@ pub fn runtime_over_stale_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<St
 pub fn with_runtime_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
     let raw_provider = crate::backend::obj::meta_get_string(meta, "agentProvider", "");
     let listed = account_listed_models(crate::backend::providers::resolve_provider_alias(&raw_provider));
-    let args = with_runtime_flags_listed(meta, args, &listed);
+    let args = with_runtime_flags_listed(meta, super::codex_turn_sandbox::with_picked_sandbox(meta, args), &listed);
     crate::backend::turn_gate_rows::with_hook_flag(meta, crate::backend::agent_mcp_flag::with_mcp_config_flag(meta, args))
 }
 

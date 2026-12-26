@@ -39,7 +39,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::backend::storage::db_copy::copy_database;
-use super::carry_missed::{self, same_bytes};
+use super::carry_missed;
+use super::carry_record;
 
 /// The databases copied, `objects.db` last: its presence is what marks a
 /// version as started, so a copy cut short is tried again on the next start.
@@ -517,6 +518,7 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<String> {
     for name in DATA_ROOT_DIRS {
         carry_missed::take_folder(from, to, name, true, &mut missed);
     }
+    carry_record::write(from, to, db_dir);
     missed
 }
 
@@ -525,21 +527,13 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) -> Vec<String> {
 pub(super) const CARRY_MISSED_FILE: &str = "carry-missed.json";
 
 /// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
-/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
-/// a file this version holds with the same bytes goes.
+/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. A file
+/// goes when this version holds it with the same bytes, or when it was carried ([`carry_record`]) and is still as it was
+/// then, whether or not this version still has its copy.
 fn retire_carried_dirs(data_dir: &Path) {
     let Some(from) = carried_from(&data_dir.join("db")).filter(|from| from != PRE_VERSIONING) else { return };
     let Some(versions) = data_dir.parent().and_then(Path::parent) else { return };
-    let older = versions.join(from).join("data");
-    for name in DATA_ROOT_DIRS {
-        let Ok(entries) = std::fs::read_dir(data_dir.join(name)) else { continue };
-        for entry in entries.flatten() {
-            let src = older.join(name).join(entry.file_name());
-            if same_bytes(&src, &entry.path()) {
-                let _ = std::fs::remove_file(src);
-            }
-        }
-    }
+    carry_record::retire(&versions.join(from).join("data"), data_dir);
 }
 
 /// A folder only this user can open, made if it is not there.
@@ -700,6 +694,7 @@ pub(crate) fn carried_forward_this_run() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrations::carry_missed::same_bytes;
     use rusqlite::Connection;
 
     fn db_dir(root: &Path, v: &str) -> PathBuf {

@@ -63,6 +63,11 @@ pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
     shows_person(&read(chain), &here())
 }
 
+/// Whether an ssh server is above the first process of `chain`.
+pub(super) fn through_ssh(chain: &[u32]) -> bool {
+    read(chain).iter().skip(1).any(|p| login_program(&p.name) == Some(Proof::Ssh))
+}
+
 /// The tmux server `chain` runs under. None when it runs under none, or below an AgentMux server.
 pub(super) fn tmux_server(chain: &[u32]) -> Option<u32> {
     tmux_server_of(&read(chain), &here())

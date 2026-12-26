@@ -171,6 +171,42 @@ mod deleting {
         assert_eq!(state.mstore.cron_get("made").unwrap().unwrap().paused_reason, "owner deleted");
     }
 
+    /// An agent `uid` copied here from another channel, with one job aimed at it.
+    fn seed_imported_copy(state: &AppState, uid: &str) {
+        let mut def = crate::backend::storage::agents::test_agent_def(uid, uid, "claude", "host", 1, "");
+        def.slug = uid.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        state.mstore.agent_def_note_imported(uid, "stable");
+        seed_job(state, uid, uid, uid, "");
+    }
+
+    /// A copy imported from another channel has the original's id, and on the machine's queue the jobs are the
+    /// original's too: deleting the copy leaves them running, through either delete, and so does retiring it.
+    #[tokio::test]
+    async fn deleting_an_imported_copy_leaves_the_originals_jobs_running() {
+        let mut state = state();
+        // The machine's queue: jobs in one store, the work in another.
+        state.work_store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        for uid in ["uid-copy", "uid-other-copy"] {
+            seed_imported_copy(&state, uid);
+        }
+        assert!(pause_jobs_of(&state, "uid-copy", "uid-copy", "owner retired").is_empty());
+        crate::server::agent_handlers::delete_agent_definition(&state, "uid-copy", "test").await.unwrap();
+        let cmd = crate::backend::rpc_types::CommandDeleteAgentInstanceData { id: "uid-other-copy".to_string() };
+        assert!(crate::server::agent_handlers::delete_agent_instance(&state, cmd).await.unwrap().deleted);
+        assert!(enabled(&state, "uid-copy"), "the original's job still fires");
+        assert!(enabled(&state, "uid-other-copy"), "and through the instance delete");
+    }
+
+    /// A channel with a work store of its own has its own jobs: a deleted copy's would fire at an agent that is gone.
+    #[tokio::test]
+    async fn where_a_channel_keeps_its_own_jobs_a_deleted_copys_are_paused() {
+        let state = state();
+        seed_imported_copy(&state, "uid-copy");
+        crate::server::agent_handlers::delete_agent_definition(&state, "uid-copy", "test").await.unwrap();
+        assert!(!enabled(&state, "uid-copy"));
+    }
+
     #[tokio::test]
     async fn a_job_already_paused_is_left_and_nothing_is_reported() {
         let state = state();

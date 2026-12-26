@@ -95,7 +95,7 @@ The same pattern holds for search — it was added later, needed the same capabi
 
 ## 3. The broader code structure — what else I bolted on
 
-Here's everything I added to the agent pane during Phases 1–4 of [`docs/plans/ultra-long-sessions.md`](../plans/ultra-long-sessions.md). Each is a child of the outer `.agent-pane` flex column, a sibling of `AgentDocumentView`:
+Here's everything I added to the agent pane during Phases 1–4 of `ultra-long-sessions.md`. Each is a child of the outer `.agent-pane` flex column, a sibling of `AgentDocumentView`:
 
 ### Current render tree (agent-view.tsx:1099-1178)
 
