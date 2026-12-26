@@ -347,6 +347,11 @@ impl HostJob<'_, '_> {
         self.job.tick();
     }
 
+    /// A file or folder was written anew on the destination.
+    pub fn wrote_anew(&mut self) {
+        self.job.wrote_anew = true;
+    }
+
     pub fn fail(&mut self, path: &str, error: String) {
         tracing::debug!(op_id = %self.job.op_id, path = %path, error = %error, "fs.op: an item failed");
         self.job.failures.push(FsOpResult { path: path.to_string(), ok: false, error: Some(error) });
@@ -569,6 +574,8 @@ struct Job<'a> {
     total_bytes: u64,
     current: Option<String>,
     failures: Vec<FsOpResult>,
+    /// A host transfer has written something anew ([`FsOpEvent::wrote_anew`]).
+    wrote_anew: bool,
     /// An answer given with "apply to all".
     /// The answer given for every conflict, and what it was given about (source and destination a folder or not).
     sticky: Option<(FsOpChoice, (bool, bool))>,
@@ -593,6 +600,7 @@ impl<'a> Job<'a> {
             total_bytes: 0,
             current: None,
             failures: Vec::new(),
+            wrote_anew: false,
             sticky: None,
             stop_reason: None,
             last_running: None,
@@ -619,6 +627,7 @@ impl<'a> Job<'a> {
             conflict: None,
             error: None,
             failures: None,
+            wrote_anew: self.wrote_anew.then_some(true),
         }
     }
 

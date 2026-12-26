@@ -262,7 +262,7 @@ Edited (removed all references to the above, end to end):
 - [`frontend/app/view/agent/agent-view.tsx`](../../frontend/app/view/agent/agent-view.tsx) — `handleSubagentClick`, `useSubagentEvents` call, `onSubagentClick` prop
 - `frontend/app/view/agent/components/{AgentDocumentView,ToolBlock}.tsx` — prop threading; the "⧉" button entirely
 - `frontend/app/view/agent/virtualization/{AgentDocumentVirtualList,DocumentRow,renderers,expansion-source,index}.ts(x)` — `subagent_link` `DocumentNode` variant removed from the estimator/streaming-capability/expansion registries end to end
-- [`frontend/app/view/agent/types.ts`](../../frontend/app/view/agent/types.ts) — `SubagentLinkNode` interface and its `DocumentNode` union member deleted
+- `frontend/app/view/agent/types.ts` — `SubagentLinkNode` interface and its `DocumentNode` union member deleted
 - [`frontend/app/view/agent/hooks/useInSessionSearch.ts`](../../frontend/app/view/agent/hooks/useInSessionSearch.ts) — search-text case
 - [`frontend/app/view/agent/styles/_document-nodes.scss`](../../frontend/app/view/agent/styles/_document-nodes.scss) — `.agent-subagent-link` and `.agent-tool-open-pane` style blocks
 - Test files (`renderers.test.ts`, `expansion-source.test.ts`, `perf-probe.test.ts`) updated to drop subagent-link-specific fixtures/assertions
@@ -282,6 +282,6 @@ change).
   still-unresolved flag (§6).
 - [`docs/specs/SPEC_SWARM_DISPATCH_NAMING_AND_ROW_MODEL_2026_07_19.md`](../specs/SPEC_SWARM_DISPATCH_NAMING_AND_ROW_MODEL_2026_07_19.md) — the
   naming/row-model work that fixed the Swarm pane but never revisited this.
-- [`docs/analysis/ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md`](../analysis/ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md)
+- `ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md`
 - `CLAUDE.md` ("Not widgets" table, "Subagent" row) — needs correction per §6
   step 3 regardless of which removal option is implemented.

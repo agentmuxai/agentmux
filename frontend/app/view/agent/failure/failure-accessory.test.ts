@@ -74,7 +74,7 @@ describe("failureToRow", () => {
     // REWRITTEN 2026-08-31: "Use existing login" was removed (it copied the
     // operator's personal ~/.claude credential into the agent, defeating
     // per-channel isolation — see
-    // docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3).
+    // ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3).
     // The auth row no longer branches on `canSeed`, so there is ONE auth
     // action set for every provider, Claude included.
     it("auth → 🔐 sigil, Login Again primary, terminal + Connectors secondary, for every provider", () => {

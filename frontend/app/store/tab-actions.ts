@@ -256,7 +256,7 @@ async function buildCreatedTab(creation: Creation, tabId: string): Promise<void>
     // Built while hidden, and kept laid out: the same state as a
     // tab already shown, so it takes the same one-frame switch —
     // no reveal gate, no cross-fade, no wait for the round trip
-    // (docs/analysis/ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md
+    // (ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30
     // §3.2). With the setting off it's content-visibility: hidden
     // and not laid out, so its first reveal stays gated.
     if (keepInactiveTabsLaidOut()) markTabShown(tabId);

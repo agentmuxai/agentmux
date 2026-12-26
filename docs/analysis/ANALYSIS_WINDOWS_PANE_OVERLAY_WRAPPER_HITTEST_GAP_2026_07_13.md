@@ -45,7 +45,7 @@ silent behavioral gap, not a fault.
 
 ## 2. Background: how the airspace hole-punch works (unchanged since May)
 
-Fully described in [`docs/analysis/ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`](ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md)
+Fully described in `ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`
 (read in full before this doc); short version:
 
 On Windows, an embedded browser pane is a **native child HWND**, which always
@@ -145,7 +145,7 @@ separately, which is exactly how Win32 treats them:
 
 ## 5. Why macOS was clean (and why AgentO's verification didn't catch this)
 
-macOS/Linux don't use child HWNDs for panes at all — [`docs/analysis/ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`](ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md)
+macOS/Linux don't use child HWNDs for panes at all — `ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`
 §1: panes there are `CefBrowserView`s, and the "hide the whole pane instead
 of punching a hole" workaround is architecturally different (no
 `SetWindowRgn` equivalent, no wrapper window, no region-vs-rectangle
@@ -208,7 +208,7 @@ and report first.
   only handles `WM_SIZE`/`WM_DESTROY`), `peek_wrapper_hwnd` (`:66-68`)
 - [`docs/specs/SPEC_BROWSER_PANE_WINDOWS_TEARDOWN_SPIKE_2026_07_03.md`](../specs/SPEC_BROWSER_PANE_WINDOWS_TEARDOWN_SPIKE_2026_07_03.md) — why
   the wrapper exists (renderer-teardown leak, unrelated to airspace)
-- [`docs/analysis/ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md`](ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md) —
+- `ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md` —
   the airspace/overlay-clip mechanism this gap sits inside; predates the
   wrapper by 5 weeks
 - [`frontend/app/platform/pane-overlay.ts`](../../frontend/app/platform/pane-overlay.ts) — `usePaneOverlay`, frontend side

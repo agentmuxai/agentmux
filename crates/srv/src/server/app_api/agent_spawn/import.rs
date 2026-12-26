@@ -39,6 +39,11 @@ use runtime::Where;
 const AUDIT_ACTION: &str = "agent.import";
 /// The names of the notes the agent is given, in its Personal Memory.
 const NOTE_FILE: &str = "arrival-note.md";
+
+/// Whether the agent `uid` came here by an import: only an import writes the arrival note into a memory record.
+pub(crate) fn was_imported(record: &crate::backend::storage::filestore::FileStore, uid: &str) -> bool {
+    place::knows_memory_file(record, uid, NOTE_FILE)
+}
 const CONVERSATION_FILE: &str = "imported-conversation.md";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

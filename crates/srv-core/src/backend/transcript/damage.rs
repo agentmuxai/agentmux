@@ -231,6 +231,16 @@ fn agent_of(zone: &str) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// Whose data `zone` holds, for a sentence.
+pub(super) fn owner_of(zone: &str) -> String {
+    match kind_of(zone) {
+        Kind::History(id) => format!("the saved history of agent {}", short(id)),
+        Kind::Memory(id) => format!("the memory record of agent {}", short(id)),
+        _ if zone.starts_with("global-memory") => "the saved history of Global Memory".to_string(),
+        _ => "other saved data".to_string(),
+    }
+}
+
 fn short(id: &str) -> &str {
     id.char_indices().nth(8).map_or(id, |(i, _)| &id[..i])
 }

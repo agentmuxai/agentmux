@@ -13,6 +13,8 @@ describe("createLaunchPhaseStore", () => {
     it("projects reducer state into per-field accessors", () => {
         createRoot((dispose) => {
             const store = createLaunchPhaseStore("block-1", () => 0);
+            store.dispatch({ type: "MountStarted" });
+            store.dispatch({ type: "MountFinished", result: "auth_failed", authConfirmed: false });
             store.dispatch({ type: "LoginRequested", via: "relogin", retryAfterLogin: false });
             expect(store.loginWaiting()).toBe(true);
             expect(store.phase()).toEqual({ kind: "checking-auth" });

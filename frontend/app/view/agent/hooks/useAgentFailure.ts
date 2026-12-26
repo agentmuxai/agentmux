@@ -9,7 +9,7 @@
  * reducer as `FailureObserved` — which is what makes an authoritative
  * backend failure classification unconditionally end a working turn,
  * closing the "stuck Waiting after a rate-limit interruption" bug (see
- * docs/analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md).
+ * ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06).
  * The *active failure itself* (`state.failure`) now lives in
  * `AgentPaneState` — this hook reads it back via the `failure` accessor
  * passed in, instead of holding its own local copy that nothing else could

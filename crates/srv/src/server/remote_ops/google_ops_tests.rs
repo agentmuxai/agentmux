@@ -13,7 +13,7 @@ fn caller() -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-claimed-by-the-requester".into(),
         slug: "naki-2".into(),
-        machine: "narko".into(),
+        machine: "niche".into(),
         instance_id: "inst-1".into(),
         install_trusted: true,
         verification: Verification::Lan,
@@ -65,7 +65,7 @@ async fn a_grant_goes_to_the_named_agent_and_is_recorded_as_the_remote_agent() {
     assert_eq!(state.identity_store.google_grant_get("def-2", "acc-1", "gmail").unwrap(), Some(GrantLevel::Read));
     let calls = state.identity_store.google_calls("acc-1", 10).unwrap();
     let line = calls.iter().find(|c| c.action == "grant").expect("the grant is logged");
-    assert_eq!((line.agent_name.as_str(), line.ids.as_str()), ("naki-2@narko", "Peer:read"), "never the signed agent_uid, never the operator");
+    assert_eq!((line.agent_name.as_str(), line.ids.as_str()), ("naki-2@niche", "Peer:read"), "never the signed agent_uid, never the operator");
     // Off takes it away again.
     grant(&state, &caller(), set("off")).await.unwrap();
     assert_eq!(state.identity_store.google_grant_get("def-2", "acc-1", "gmail").unwrap(), None);

@@ -236,6 +236,9 @@ import type { CommandDeleteBundleData } from "@/types/rpc/CommandDeleteBundleDat
 import type { CommandDeleteIdentityAccountData } from "@/types/rpc/CommandDeleteIdentityAccountData";
 import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBlockData";
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
+import type { CommandDreamAllData } from "@/types/rpc/CommandDreamAllData";
+import type { CommandDreamAllPlanData } from "@/types/rpc/CommandDreamAllPlanData";
+import type { CommandDreamAllStopData } from "@/types/rpc/CommandDreamAllStopData";
 import type { CommandDreamApplyData } from "@/types/rpc/CommandDreamApplyData";
 import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
 import type { CommandDreamGroupsData } from "@/types/rpc/CommandDreamGroupsData";
@@ -421,6 +424,8 @@ import type { DeleteDroneResp } from "@/types/rpc/DeleteDroneResp";
 import type { DeleteEditorFileReq } from "@/types/rpc/DeleteEditorFileReq";
 import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAccountResult";
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
+import type { DreamAllPlan } from "@/types/rpc/DreamAllPlan";
+import type { DreamAllResult } from "@/types/rpc/DreamAllResult";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
@@ -2673,7 +2678,7 @@ export const GeneratedApi = {
   // command "listrecentsessions"
   ListRecentSessionsCommand(
     client: RpcClient,
-    data: { limit?: number; identity_id?: string },
+    data: { limit?: number; identity_id?: string; definition_id?: string },
     opts?: RpcOpts
   ): Promise<ListRecentSessionsResult> {
     return client.rpcCall("listrecentsessions", data, opts);
@@ -2875,6 +2880,18 @@ export const GeneratedApi = {
   // command "agent:memory:dream_groups"
   DreamGroupsCommand(client: RpcClient, data: CommandDreamGroupsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dream_groups", data, opts);
+  },
+  // command "agent:memory:dream_all"
+  DreamAllCommand(client: RpcClient, data: CommandDreamAllData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all", data, opts);
+  },
+  // command "agent:memory:dream_all_plan"
+  DreamAllPlanCommand(client: RpcClient, data: CommandDreamAllPlanData, opts?: RpcOpts): Promise<DreamAllPlan> {
+    return client.rpcCall("agent:memory:dream_all_plan", data, opts);
+  },
+  // command "agent:memory:dream_all_stop"
+  DreamAllStopCommand(client: RpcClient, data: CommandDreamAllStopData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all_stop", data, opts);
   },
   // command "agent:memory:dream_now"
   DreamNowCommand(client: RpcClient, data: CommandDreamNowData, opts?: RpcOpts): Promise<DreamNowResult> {

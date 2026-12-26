@@ -4,7 +4,7 @@
 // A pane that mounts has up to 1024 persisted `tool_chunk` events replayed at
 // it before its history has made the tool nodes (the reducer drops each as
 // `unknown-tool-id`). The store logs that as ONE line per burst per pane, not
-// one console.warn (one IPC log line) per chunk: narko logged 1,379 lines in
+// one console.warn (one IPC log line) per chunk: niche logged 1,379 lines in
 // 1.7 s on a tab tear-off.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";

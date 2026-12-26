@@ -26,11 +26,13 @@ export type DurableAction =
     /** Go to the agent, opening it in the active tab when it is parked. */
     | { kind: "go-to-agent"; agentId: string; name?: string }
     /** Open Connectors on a section (`accounts`, where the other agents' rows are), or as it is without one. */
-    | { kind: "open-connectors"; section?: string };
+    | { kind: "open-connectors"; section?: string }
+    /** Start the AgentMux Cloud sign-in. */
+    | { kind: "cloud-sign-in" };
 
 type DurableKind = DurableAction["kind"];
 
-const KINDS: readonly DurableKind[] = ["open-pane", "open-settings", "open-vault", "open-url", "install-update", "go-to-agent", "open-connectors"];
+const KINDS: readonly DurableKind[] = ["open-pane", "open-settings", "open-vault", "open-url", "install-update", "go-to-agent", "open-connectors", "cloud-sign-in"];
 
 const MAX_FIELD = 300;
 
@@ -59,6 +61,8 @@ export function parseDurableAction(json: string | undefined | null): DurableActi
             return isText(o.url) && /^https:\/\//i.test(o.url) ? { kind: "open-url", url: o.url } : null;
         case "install-update":
             return { kind: "install-update" };
+        case "cloud-sign-in":
+            return { kind: "cloud-sign-in" };
         case "go-to-agent":
             return isText(o.agentId) ? { kind: "go-to-agent", agentId: o.agentId, name: isText(o.name) ? o.name : undefined } : null;
         case "open-connectors":
@@ -134,6 +138,11 @@ export async function runDurableAction(action: DurableAction): Promise<void> {
                     expiration: Date.now() + 8000,
                 });
             }
+            return;
+        }
+        case "cloud-sign-in": {
+            const { signInToAgentMuxCloud } = await import("@/app/view/accounts/AgentMuxConnectPanel");
+            await signInToAgentMuxCloud();
             return;
         }
         case "open-connectors": {

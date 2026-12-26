@@ -14,7 +14,7 @@
 1875 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs
 2273 crates/srv-core/src/backend/history/index.rs
 1696 crates/srv-core/src/backend/history/mod.rs
-3076 crates/srv-core/src/backend/lan/discovery.rs
+3072 crates/srv-core/src/backend/lan/discovery.rs
 2444 crates/srv-core/src/identity/resolver/inject.rs
 2056 crates/srv-core/src/muxbus/cloud_subscriber.rs
 1955 crates/srv-core/src/persist_subscriber.rs

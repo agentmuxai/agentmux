@@ -699,10 +699,6 @@
     // back by who the groups cover, but it runs on its group's runners.
     // "dreams:groups": [],
 
-    // The most Dreams passes one connected assistant is offered in 24 hours. A pass past that
-    // goes to the next runner of the group. 0 offers none.
-    // "dreams:assistantmaxpasses": 10,
-
     // Agents, by id, that never dream on their own, whatever the groups say.
     // "dreams:never": [],
 
@@ -1645,6 +1641,9 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
+    // dreams:assistantmaxpasses: The most Dreams passes one connected assistant is offered in
+    // 24 hours. Unset: no limit. A pass past a limit goes to the next runner of the group. 0
+    // offers none.
     // agy:vertex:confirmed_project: The Google Cloud project IDs the person confirmed for local
     // billing guardrails: a list, or the one ID an earlier version wrote.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity

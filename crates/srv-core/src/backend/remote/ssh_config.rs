@@ -163,7 +163,7 @@ mod tests {
             dir.path(),
             "config",
             "# a comment\n\
-             Host area54 starpower\n\
+             Host atrium stockroom\n\
              \x20 HostName 10.0.0.5\n\
              Host=prod/web\n\
              host db+replica \"two words\"\n\
@@ -182,14 +182,14 @@ mod tests {
             hosts_in(&config, dir.path()),
             [
                 "alpha",
-                "area54",
+                "atrium",
                 "beta",
                 "box",
                 "db+replica",
                 "delta",
                 "gamma",
                 "prod/web",
-                "starpower"
+                "stockroom"
             ]
         );
     }

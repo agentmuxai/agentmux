@@ -24,10 +24,10 @@ fn round(ended: Ended, pulled: usize) -> Round {
 #[test]
 fn only_members_that_are_on_the_lan_are_asked() {
     let plans = [plan("kanban.main", &["m-a", "m-b"], "f1"), plan("kanban.other", &["m-c"], "f2")];
-    let lan = [seen("m-a", "Area54"), seen("", "no-id"), seen("m-z", "stranger")];
+    let lan = [seen("m-a", "Atrium"), seen("", "no-id"), seen("m-z", "stranger")];
     let t = targets(&plans, &lan);
     assert_eq!(t.len(), 1);
-    assert_eq!((t[0].collection.as_str(), t[0].machine.as_str(), t[0].host.as_str()), ("kanban.main", "m-a", "Area54"));
+    assert_eq!((t[0].collection.as_str(), t[0].machine.as_str(), t[0].host.as_str()), ("kanban.main", "m-a", "Atrium"));
 }
 
 #[test]

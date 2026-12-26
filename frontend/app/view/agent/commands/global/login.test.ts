@@ -20,6 +20,7 @@ const hub = vi.hoisted(() => ({
     persistAndLinkAccount: vi.fn(),
     shellCommand: undefined as string | undefined,
     signInInShell: vi.fn(),
+    accountToReconnect: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -32,6 +33,10 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("../../flows/run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
     persistAndLinkAccount: (...args: unknown[]) => hub.persistAndLinkAccount(...args),
+}));
+
+vi.mock("../../flows/shared-account-relogin", () => ({
+    accountToReconnect: (...args: unknown[]) => hub.accountToReconnect(...args),
 }));
 
 vi.mock("../../flows/shell-sign-in", () => ({
@@ -86,6 +91,7 @@ beforeEach(() => {
         return "opened";
     });
     hub.persistAndLinkAccount.mockReset();
+    hub.accountToReconnect.mockReset().mockResolvedValue(undefined);
     hub.shellCommand = undefined;
     hub.signInInShell.mockReset().mockResolvedValue(undefined);
 });
@@ -189,6 +195,25 @@ describe("/login preserves terminal-only providers", () => {
                 allowTerminalFallback: true,
             }),
         );
+    });
+
+    // Without the linked account the Sign in pane signs in outside the account's folder, or reads no starting sign-in, and the
+    // old sign-in file passes its check at once.
+    it.each([
+        ["a pane sign-in reconnects the linked account", true, "acct-linked"],
+        ["an in-app link sign-in is left as it was", false, undefined],
+    ])("%s", async (_name, terminalOnly, expected) => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        hub.accountToReconnect.mockResolvedValue("acct-linked");
+        const ctx = makeCtx();
+        ctx.provider = () => ({ ...claude, id: "agy", headlessLoginUrlUnsupported: terminalOnly }) as any;
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(hub.runProviderLogin.mock.calls[0][0].existingAccountId).toBe(expected);
     });
 });
 

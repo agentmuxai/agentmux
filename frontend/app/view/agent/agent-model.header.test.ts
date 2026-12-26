@@ -20,9 +20,9 @@ import { describe, expect, it, vi } from "vitest";
 // Two other computers are on the LAN: a local pane still carries no computer chip.
 vi.mock("@/app/store/global", async (orig) => ({
     ...(await orig<object>()),
-    lanInstancesAtom: () => [{ hostname: "gamerlove" }, { hostname: "charlie" }],
+    lanInstancesAtom: () => [{ hostname: "greenroom" }, { hostname: "chamber" }],
 }));
-vi.mock("@/app/store/misc-utils", async (orig) => ({ ...(await orig<object>()), getHostName: () => "narko" }));
+vi.mock("@/app/store/misc-utils", async (orig) => ({ ...(await orig<object>()), getHostName: () => "niche" }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { agentPaneTabManifest } from "./agent-manifest";
