@@ -7,6 +7,8 @@
 use std::fs::FileType;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::Duration;
 
 use super::carry_forward::{
     carried_from_name, copy_private, make_dir_private, CARRY_MISSED_FILE, DATA_ROOT_COPIED_DIRS, DATA_ROOT_DIRS,
@@ -19,6 +21,10 @@ const HOLDS_ENTRIES: [&str; 1] = ["agy-keys/agents"];
 
 /// The extension of a name that is still being copied.
 const PART: &str = "carrying";
+
+/// How long the try of a normal start runs before the supervisor is told to wait: well inside the 30 s it gives srv, and far
+/// longer than it takes to find that there is nothing it can copy.
+const SLOW_RETRY: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Missed {
@@ -86,9 +92,26 @@ pub fn retry_at_start(data: &Path) {
     if !data.join(CARRY_MISSED_FILE).exists() {
         return;
     }
-    // What is waited on can be large: this line moves a supervisor's ESTART deadline from 30 s to 30 minutes.
-    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("copying-previous-version", "what the last update left"));
-    crate::boot_timing::time("retry_carry_missed", || retry_missed(data));
+    // What is waited on can be large: this line moves a supervisor's ESTART deadline from 30 s to 30 minutes. It is said only
+    // once the try is taking long: a name that stays waited on for good would otherwise have every start say it, and a srv
+    // that hangs would be noticed late.
+    let say = || eprintln!("{}", agentmux_common::srv_stderr::migrating_line("copying-previous-version", "what the last update left"));
+    when_slow(SLOW_RETRY, say, || crate::boot_timing::time("retry_carry_missed", || retry_missed(data)));
+}
+
+/// Runs `work`, and calls `say` once, meanwhile, if it is still running after `after`.
+fn when_slow(after: Duration, say: impl FnOnce() + Send, work: impl FnOnce()) {
+    std::thread::scope(|threads| {
+        // Dropped when `work` is over, also by a panic in it, which ends the wait below.
+        let (done, over) = channel::<()>();
+        threads.spawn(move || {
+            if over.recv_timeout(after) == Err(RecvTimeoutError::Timeout) {
+                say();
+            }
+        });
+        work();
+        drop(done);
+    });
 }
 
 /// Tries again what an update did not take into `data`.
