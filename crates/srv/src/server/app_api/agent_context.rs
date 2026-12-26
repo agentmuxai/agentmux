@@ -465,8 +465,10 @@ async fn wait_for_turn_end(block_id: &str) -> bool {
 }
 
 /// What every `/compact` with text that AgentMux sends says first. A summarizer otherwise reads the text as the person's
-/// own instruction: the turn looks like a command they typed.
-const SCHEDULED_COMPACT_NOTE: &str = "Scheduled by AgentMux, not typed by the person. The person's words are only those from messages headed [USER: or [BROADCAST:.";
+/// own instruction: the turn looks like a command they typed. It names the person's headers without the bracket against the
+/// word: text on its way to an agent has a header written that way marked as quoted (`neutralize_markers`), which would
+/// name the quoted form as the person's own.
+const SCHEDULED_COMPACT_NOTE: &str = "Scheduled by AgentMux, not typed by the person. The person's words are only those in messages whose first line is a header in square brackets that begins USER:FROM=user or BROADCAST:FROM=user.";
 /// What stands before the focus: whose words it is.
 const FOCUS_LEAD: &str = "The agent's own note on what to keep:";
 
@@ -700,7 +702,9 @@ mod tests {
         for message in [compact_message(None), compact_message(Some("   ")), compact_message(Some("keep: PR #5401"))] {
             assert!(message.starts_with("/compact "), "the harness still reads it as its command: {message}");
             assert!(message.contains("not typed by the person"), "{message}");
-            assert!(message.contains("[USER: or [BROADCAST:"), "{message}");
+            assert!(message.contains("USER:FROM=user or BROADCAST:FROM=user"), "{message}");
+            // It reaches the agent as written: nothing in it is taken for a marker and rewritten.
+            assert_eq!(crate::backend::reactive::sanitize::neutralize_markers(&message), message);
         }
         let with_focus = compact_message(Some("keep: PR #5401"));
         assert!(with_focus.ends_with("The agent's own note on what to keep: keep: PR #5401"), "{with_focus}");
