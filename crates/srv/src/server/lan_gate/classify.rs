@@ -82,6 +82,31 @@ fn answers() -> std::sync::MutexGuard<'static, HashMap<String, (i64, Dir)>> {
     ANSWERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// When the directory last answered that an install is listed live. Unlike `lan_live_at`, which moves on every request
+/// that reads a kept answer, this is the time of the answer itself; "not listed" and "revoked" drop it.
+static LIVE_ANSWERS: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
+
+fn note_answer(id: &str, dir: Dir, now: i64) {
+    let mut live = LIVE_ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    match dir {
+        Dir::Live => {
+            if live.len() >= MAX_ANSWERS && !live.contains_key(id) {
+                live.retain(|_, at| now - *at < ANSWER_TTL_SECS);
+            }
+            live.insert(id.to_string(), now);
+        }
+        Dir::NotLive | Dir::Revoked => {
+            live.remove(id);
+        }
+        Dir::Unknown | Dir::NoSignIn => {}
+    }
+}
+
+/// Whether the directory's own answer listing `id` live is at most ten minutes old (the time an answer is kept).
+pub(crate) fn listed_within_answer_ttl(id: &str, now: i64) -> bool {
+    LIVE_ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|at| now - at <= ANSWER_TTL_SECS)
+}
+
 fn cached(id: &str, now: i64) -> Option<Dir> {
     let (at, dir) = *answers().get(id)?;
     let ttl = if dir == Dir::Unknown { UNKNOWN_TTL_SECS } else { ANSWER_TTL_SECS };
@@ -92,6 +117,7 @@ fn remember(id: &str, dir: Dir, now: i64) {
     if dir == Dir::NoSignIn {
         return; // nothing was asked
     }
+    note_answer(id, dir, now);
     let mut seen = answers();
     if seen.len() >= MAX_ANSWERS && !seen.contains_key(id) {
         seen.retain(|_, (at, d)| now - *at < if *d == Dir::Unknown { UNKNOWN_TTL_SECS } else { ANSWER_TTL_SECS });
@@ -353,6 +379,12 @@ pub(crate) fn note_excused(install_id: &str, version: &str, now: i64) -> bool {
 #[cfg(test)]
 pub(crate) fn seed_directory_for_test(install_id: &str, dir: Dir) {
     remember(install_id, dir, agentmux_common::time::now_secs());
+}
+
+/// A listing the directory gave `age` seconds ago.
+#[cfg(test)]
+pub(crate) fn seed_listing_age_for_test(install_id: &str, age: i64) {
+    note_answer(install_id, Dir::Live, agentmux_common::time::now_secs() - age);
 }
 
 #[cfg(test)]

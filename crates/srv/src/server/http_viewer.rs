@@ -131,6 +131,7 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
     let Some(device_id) = device_id else {
         return unauthorized();
     };
+    super::http_viewer_computers::refresh(&state, &device_id).await;
     if let Some(refused) = super::http_viewer_computers::admit(&state, &device_id, req.uri().path()) {
         return refused;
     }
@@ -260,7 +261,7 @@ pub(crate) fn send_state(device: &crate::backend::storage::viewer_devices::Viewe
 /// whether it may send.
 async fn handle_viewer_hello(State(state): State<AppState>, Extension(caller): Extension<ViewerCaller>) -> Response {
     let send = match state.mstore.viewer_device_get(&caller.device_id) {
-        Ok(Some(device)) => send_state(&device),
+        Ok(Some(device)) if super::http_viewer_computers::list_lets_it_drive(&state, &caller.device_id) => send_state(&device),
         _ => "off",
     };
     let mut out = json!({
