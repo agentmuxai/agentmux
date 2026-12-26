@@ -464,11 +464,17 @@ async fn wait_for_turn_end(block_id: &str) -> bool {
     true
 }
 
-/// `/compact` with the focus, trimmed to [`FOCUS_MAX_CHARS`] and to one
-/// paragraph's worth of whitespace.
+/// What every `/compact` with text that AgentMux sends says first. A summarizer otherwise reads the text as the person's
+/// own instruction: the turn looks like a command they typed.
+const SCHEDULED_COMPACT_NOTE: &str = "Scheduled by AgentMux, not typed by the person. The person's words are only those from messages headed [USER: or [BROADCAST:.";
+/// What stands before the focus: whose words it is.
+const FOCUS_LEAD: &str = "The agent's own note on what to keep:";
+
+/// `/compact` with [`SCHEDULED_COMPACT_NOTE`] and the focus, the focus trimmed to [`FOCUS_MAX_CHARS`] and to one
+/// paragraph's worth of whitespace. Only for a harness whose command takes text; the others get `/compact` alone.
 pub(crate) fn compact_message(focus: Option<&str>) -> String {
     let focus: String = focus.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(FOCUS_MAX_CHARS).collect();
-    if focus.is_empty() { "/compact".to_string() } else { format!("/compact {focus}") }
+    if focus.is_empty() { format!("/compact {SCHEDULED_COMPACT_NOTE}") } else { format!("/compact {SCHEDULED_COMPACT_NOTE} {FOCUS_LEAD} {focus}") }
 }
 
 /// srv's own compaction of a route agent whose context is far over its budget: the compaction `Agents compact` schedules,
@@ -624,7 +630,7 @@ mod tests {
 
     #[test]
     fn a_claude_agent_compacts_in_a_container_as_on_the_host() {
-        assert_eq!(compact_request("claude", true, None), Ok("/compact".to_string()));
+        assert_eq!(compact_request("claude", true, None), Ok(compact_message(None)));
         assert_eq!(compact_request("claude", true, Some("keep: PR #1")), compact_request("claude", false, Some("keep: PR #1")));
         assert_eq!(compact_request("codex", false, None), Ok("/compact".to_string()));
         assert!(compact_request("codex", true, None).is_err_and(|why| why.contains("container")));
@@ -683,10 +689,23 @@ mod tests {
 
     #[test]
     fn the_focus_rides_after_compact_on_one_line_within_its_limit() {
-        assert_eq!(compact_message(None), "/compact");
-        assert_eq!(compact_message(Some("   ")), "/compact");
-        assert_eq!(compact_message(Some("keep: PR #5401\n\nthe failing test")), "/compact keep: PR #5401 the failing test");
-        let long = "x".repeat(FOCUS_MAX_CHARS + 50);
-        assert_eq!(compact_message(Some(&long)).chars().count(), "/compact ".len() + FOCUS_MAX_CHARS);
+        let m = compact_message(Some("keep: PR #5401\n\nthe failing test"));
+        assert!(m.ends_with(" keep: PR #5401 the failing test") && !m.contains('\n'), "{m}");
+        let long = compact_message(Some(&"x".repeat(FOCUS_MAX_CHARS + 50)));
+        assert!(long.ends_with(&format!(" {}", "x".repeat(FOCUS_MAX_CHARS))), "{long}");
+    }
+
+    #[test]
+    fn a_compaction_agentmux_sends_says_the_person_did_not_type_it() {
+        for message in [compact_message(None), compact_message(Some("   ")), compact_message(Some("keep: PR #5401"))] {
+            assert!(message.starts_with("/compact "), "the harness still reads it as its command: {message}");
+            assert!(message.contains("not typed by the person"), "{message}");
+            assert!(message.contains("[USER: or [BROADCAST:"), "{message}");
+        }
+        let with_focus = compact_message(Some("keep: PR #5401"));
+        assert!(with_focus.ends_with("The agent's own note on what to keep: keep: PR #5401"), "{with_focus}");
+        assert!(!compact_message(None).contains("agent's own note"), "without a focus there is no note to name");
+        // A harness that takes no text still gets its command alone.
+        assert_eq!(compact_request("codex", false, Some("keep: PR #5401")), Ok("/compact".to_string()));
     }
 }
