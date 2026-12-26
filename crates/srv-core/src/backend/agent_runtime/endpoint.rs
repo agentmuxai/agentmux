@@ -41,11 +41,21 @@ fn on_own_server(meta: &MetaMapType) -> bool {
 }
 
 /// A Claude Code agent pointed at a custom server, and the model its environment names for that server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OwnServer {
     /// The server's own name for the model: what [`endpoint_model`] passes at launch, a tier alias read through that
     /// tier's variable. None where the environment names none.
     pub model: Option<String>,
+    /// Each tier alias whose variable names a model, with that model.
+    pub tiers: Vec<(&'static str, String)>,
+}
+
+impl OwnServer {
+    /// The model that `name`, a tier alias (`sonnet`, `opus`, `haiku`), stands for on this server. None for any other
+    /// name, and for a tier whose variable names nothing.
+    pub fn tier_model(&self, name: &str) -> Option<&str> {
+        self.tiers.iter().find(|(alias, _)| *alias == name).map(|(_, model)| model.as_str())
+    }
 }
 
 /// None where the agent is not on a custom server.
@@ -53,11 +63,10 @@ pub fn own_server(meta: &MetaMapType) -> Option<OwnServer> {
     if !on_own_server(meta) {
         return None;
     }
-    let model = endpoint_model(meta).map(|m| {
-        let tier = TIER_VARS.iter().find(|(alias, _)| *alias == m).and_then(|(_, var)| env_values(meta, var).first().copied());
-        tier.map_or_else(|| m.clone(), str::to_string)
-    });
-    Some(OwnServer { model })
+    let tiers = TIER_VARS.iter().filter_map(|(alias, var)| env_values(meta, var).first().map(|m| (*alias, m.to_string())));
+    let mut server = OwnServer { model: None, tiers: tiers.collect() };
+    server.model = endpoint_model(meta).map(|m| server.tier_model(&m).map(str::to_string).unwrap_or(m));
+    Some(server)
 }
 
 #[cfg(test)]
@@ -79,5 +88,15 @@ mod tests {
         assert_eq!(named(alias), Some(Some("m:20b".to_string())));
         assert_eq!(named(json!({"ANTHROPIC_BASE_URL": server})), Some(None));
         assert_eq!(named(json!({"ANTHROPIC_BASE_URL": "https://api.anthropic.com", "ANTHROPIC_MODEL": "claude-opus-5-5"})), None);
+    }
+
+    #[test]
+    fn a_tier_alias_reads_through_to_the_model_its_variable_names() {
+        let mut meta = MetaMapType::new();
+        meta.insert("cmd:env".to_string(), json!({"ANTHROPIC_BASE_URL": "http://localhost:11434", "ANTHROPIC_MODEL": "m:20b", "ANTHROPIC_DEFAULT_OPUS_MODEL": "big:40b"}));
+        let server = own_server(&meta).unwrap();
+        assert_eq!(server.tier_model("opus"), Some("big:40b"));
+        assert_eq!(server.tier_model("sonnet"), None, "no variable names this tier");
+        assert_eq!(server.tier_model("m:20b"), None, "not an alias");
     }
 }
