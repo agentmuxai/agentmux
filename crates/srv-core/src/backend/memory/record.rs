@@ -106,7 +106,9 @@ pub(crate) struct Heads {
     /// Head per file name.
     #[serde(default)]
     pub files: BTreeMap<String, Head>,
-    /// Per directory, per file: the version last projected there.
+    /// Per directory, per file: the version last projected there. A
+    /// directory with no file: reconciled, and nothing was there
+    /// ([`mark_met`]).
     #[serde(default)]
     pub projected: BTreeMap<String, BTreeMap<String, String>>,
     /// When the agent's per-channel version history was imported
@@ -362,6 +364,20 @@ pub(crate) fn reset_projections(fs: &FileStore, agent_uid: &str, dir_id: &str) -
             write_heads(z, &heads)?;
         }
         Ok(())
+    })
+}
+
+/// Remember that a pass has reconciled `dir_id`, though nothing may be projected there: a folder that was empty then holds
+/// only what the agent wrote since.
+pub(crate) fn mark_met(fs: &FileStore, agent_uid: &str, dir_id: &str) -> Result<(), StoreError> {
+    if heads(fs, agent_uid)?.projected.contains_key(dir_id) {
+        return Ok(());
+    }
+    let zone = zone_or_err(agent_uid)?;
+    fs.zone_txn(&zone, |z| {
+        let mut heads = read_heads(z.read(HEADS_FILE)?)?;
+        heads.projected.entry(dir_id.to_string()).or_default();
+        write_heads(z, &heads)
     })
 }
 

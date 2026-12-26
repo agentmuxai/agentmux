@@ -168,6 +168,8 @@ describe("a card with a countdown", () => {
         decide.mockRejectedValue(new Error("FORBIDDEN: not the window"));
         fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
         expect(await screen.findByText("FORBIDDEN: not the window")).toBeTruthy();
+        // Not in the text, which scrolls and may show one line only.
+        expect(screen.getByRole("alert").closest(".agent-notice-body")).toBeNull();
         expect(close).not.toHaveBeenCalled();
     });
 

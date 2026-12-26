@@ -59,6 +59,7 @@ import { formatResetTime } from "@/app/store/agent-unavailable";
 import { agoLabel, failureVerdict, inLabel, isAccountCause, type AccountState, type FailureVerdict, type JudgedFailure } from "../failure/failure-verdict";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
+import { isRefusedMessage } from "../failure/refused-message";
 import { IN_FLIGHT_BLOCKER, registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
@@ -69,6 +70,7 @@ import { watchNoAnswerRow } from "../failure/no-answer-row";
 import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
 
 /** How long an armed Take over waits for its confirming click. */
 export const TAKEOVER_CONFIRM_MS = 5000;
@@ -781,7 +783,8 @@ function dismissRow(s: FailureHookState, f: PaneFailure["data"]) {
     }
     // Before the row clears: a clear the recovery didn't hear
     // about first reads as the operator's send, not a dismiss.
-    opts.reconnect?.failureDismissed();
+    // Not for a message that was not sent: its row is not the turn the recovery tracks.
+    if (!isRefusedMessage(f)) opts.reconnect?.failureDismissed();
     // Dismissed is the person's answer: the limit's resend is not made behind it.
     cancelResend(s);
     // A message this pane refused has nobody to send it once the row is gone (not signed in, a send that failed, the
@@ -805,6 +808,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
         // Same single-source forwarding as loginAgain above.
         loginViaTerminal: () => opts.onLoginViaTerminal(pf.turnAttempted ?? true),
         openAccounts: opts.onOpenAccounts,
+        openSettings: () => void openSettingsAt("advanced"),
         bindAccount: opts.onBindAccount ?? (() => {}),
         newSession: opts.onNewSession,
         toggleDetails: () => s.setExpanded((v) => !v),
