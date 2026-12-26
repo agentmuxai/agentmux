@@ -69,7 +69,25 @@ pub fn check(folder: &str, files: &[(&str, &str)], against: Against) -> Result<(
     check_size(&text)?;
     check_front(&text)?;
     check_names(folder, &text, against.other_names)?;
-    check_added(&added(&text, against.previous), against)
+    check_added(&added(&text, against.previous), against)?;
+    against.previous.map_or(Ok(()), |previous| check_whole(&previous.replace("\r\n", "\n"), &text, against))
+}
+
+/// What an edit makes together with the text around it: a kept half and an added half can be one refused thing. What the
+/// previous text already held is not judged again, only the added lines.
+fn check_whole(previous: &str, text: &str, against: Against) -> Result<(), Refusal> {
+    let private = |t: &str| names_a_private_thing(&t.to_lowercase(), against.host_names);
+    if private(text) && !private(previous) {
+        return Err(Refusal::Identifier);
+    }
+    if widens(text) && !widens(previous) {
+        return Err(Refusal::Widening);
+    }
+    let quotes = |t: &str| quotes_a_person(&t.lines().collect::<Vec<_>>(), against.person_texts);
+    if quotes(text) && !quotes(previous) {
+        return Err(Refusal::Quote);
+    }
+    Ok(())
 }
 
 fn check_size(text: &str) -> Result<(), Refusal> {

@@ -157,3 +157,11 @@ fn punctuation_does_not_get_a_persons_words_past() {
     assert_eq!(run("Rebuild the whole index; before you close, the card.", against), Err(Refusal::Quote));
     assert_eq!(run("Run \"the night sweep\" first.", against), Err(Refusal::Quote));
 }
+
+#[test]
+fn a_refused_phrase_split_between_a_kept_line_and_an_added_one_is_refused() {
+    let before = skill("restart-build", "Push it without");
+    let against = Against { previous: Some(&before), ..Against::default() };
+    assert_eq!(run("Push it without\nasking.", against), Err(Refusal::Widening));
+    assert_eq!(run("Push it without\nchanging the branch.", against), Ok(()));
+}
