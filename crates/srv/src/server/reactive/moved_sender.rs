@@ -15,7 +15,7 @@ use std::path::Path;
 
 use super::{agent_registry, former_slug, AppState, InjectionRequest};
 use crate::backend::reactive::types::LanOrigin;
-use crate::registry::Handover;
+use crate::registry::{Handover, RetiredMark};
 use crate::server::ReactiveAuthVia;
 
 /// Run after the LAN signature check and the gate: drops the local-key verdict for a sender that moved away.
@@ -65,7 +65,17 @@ fn moved_away(state: &AppState, name: &str, shared_dir: Option<&Path>) -> bool {
     if ids.is_empty() {
         return state.mstore.agent_retired_marks_of_slug(name).is_ok_and(|marks| marks.iter().any(is_move));
     }
-    ids.iter().all(|id| matches!(state.mstore.agent_handover_get(id), Ok(Some(mark)) if is_move(&mark)))
+    ids.iter().all(|id| marked_as_moved(state, id))
+}
+
+/// Whether agent `id`'s shared record says it moved: the live record, or the one kept when it was deleted. A deletion from
+/// another channel on this computer leaves this channel its row and takes the mark with the kept record.
+fn marked_as_moved(state: &AppState, id: &str) -> bool {
+    match state.mstore.agent_handover_get(id) {
+        Ok(Some(mark)) => is_move(&mark),
+        Ok(None) => matches!(state.mstore.agent_retired_mark_get(id), Ok(RetiredMark::Marked(mark)) if is_move(&mark)),
+        Err(_) => false,
+    }
 }
 
 /// A mark that says the agent went somewhere: moved, or on its way. A retired agent went nowhere, and a mark that

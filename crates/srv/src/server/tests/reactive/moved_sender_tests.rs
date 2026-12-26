@@ -151,6 +151,25 @@ async fn deleting_an_agent_that_never_moved_changes_nothing() {
     assert_eq!(rig.by_lan("m-removed").await, (Some(true), Some(false)));
 }
 
+/// Deleted from another channel on this computer: this channel keeps its row, and the mark is on the kept record.
+fn deleted_in_another_channel(rig: &Rig) {
+    rig.state.mstore.agent_retired_keep_again(&rig.uid).unwrap();
+}
+
+#[tokio::test]
+async fn a_moved_agent_deleted_from_another_channel_is_still_recognised() {
+    let rig = moved("mvd-elsewhere");
+    deleted_in_another_channel(&rig);
+    assert_eq!(rig.by_lan("m-elsewhere").await, (Some(true), None));
+}
+
+#[tokio::test]
+async fn an_agent_that_never_moved_deleted_from_another_channel_keeps_the_local_verdict() {
+    let rig = lived_here("mvd-stayed");
+    deleted_in_another_channel(&rig);
+    assert_eq!(rig.by_lan("m-stayed").await, (Some(true), Some(false)));
+}
+
 #[tokio::test]
 async fn a_name_that_still_lives_here_keeps_the_local_verdict() {
     let rig = lived_here("mvd-home");
