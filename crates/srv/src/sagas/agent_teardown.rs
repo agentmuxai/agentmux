@@ -9,9 +9,12 @@
 //
 // | Consumer                                              | Policy            |
 // |-------------------------------------------------------|-------------------|
-// | pane × / tab × / window-tab × / window ×, ClosePane    | `Policy::close()` |
+// | pane × / tab × / window-tab ×, ClosePane, a window ×   | `Policy::close()` |
+// |   that deletes the window's contents                  |                   |
 // |   (`close_pane`, `delete_block`, `delete_tab`,        |                   |
 // |   `delete_workspace`; the orphan reaper via close_pane)|                   |
+// | A window × or a workspace switch that keeps the       | `Policy::keep_window()` |
+// |   window's contents (`session_closed::keep_workspace`)|                   |
 // | `/quit`, `QuitSelf`, no-arg `ClosePane` (`self_quit`)  | `Policy::quit()`  |
 // | Stop, `agent.stop`, `FleetBulkStop` Stop               | `Policy::stop(..)`|
 // | The pane's `AgentStop`, the watchdog (no `AppState`)   | `Policy::stop_cli_only(..)` |

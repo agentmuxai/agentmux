@@ -11,8 +11,12 @@
 //! - `AMR <protocol> ATTACH <session> <offset> <cols> <rows>`: attach to the
 //!   session (created with a login shell if it does not exist), replaying its
 //!   output from `offset`, then live. One client at a time: a new attach takes
-//!   the session over and the old connection is closed.
+//!   the session over; the old client is sent `Frame::TakenOver`, so it doesn't
+//!   take the session straight back, and its connection is closed.
 //! - `AMR <protocol> END <session>`: end it. Answered `ok` or `none`.
+//! - `AMR <protocol> END-DETACHED <session>`: end it unless a client is
+//!   attached. Answered `ok`, `attached` (left running) or `none`. A daemon
+//!   older than this answers it as a bad request, and ends nothing.
 //! - `AMR <protocol> LIST`: one line per session, `id end exited`.
 //! - `AMR <protocol> STOP`: end every session, then the daemon itself
 //!   (Remotes' Remove helper). Answered `ok`. A daemon older than this
