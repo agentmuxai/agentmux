@@ -185,6 +185,19 @@ fn lines_in_another_agents_history_are_not_put_in_this_ones() {
 }
 
 #[test]
+fn the_same_typed_words_in_another_agents_history_do_not_drop_this_ones() {
+    let s = stores();
+    let typed = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"continue\"}}\n";
+    let reply = |session: &str| format!("{{\"type\":\"assistant\",\"session_id\":\"{session}\"}}\n");
+    // The same words twice in the pane: once to the agent that used it before, once to this one.
+    put(&s.own, BLOCK, &[typed, &reply("theirs"), typed, &reply("ours")].concat());
+    put(&s.global, &agent_current_zone("def-other"), &[typed, &reply("theirs")].concat());
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (2, Placed::Current), "{report:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), [typed, &reply("ours")].concat());
+}
+
+#[test]
 fn a_pane_two_agents_used_gives_the_second_no_line_of_the_first() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..4));

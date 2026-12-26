@@ -330,13 +330,54 @@ impl Held {
         }
     }
 
-    /// Takes from `counts` the lines that agents other than `def` hold.
-    fn take_others(&self, def: &str, counts: &mut HashMap<u128, usize>) {
+    /// How many times agents other than `def` hold `line`.
+    fn of_others(&self, def: &str, line: u128) -> usize {
+        self.by_line.get(&line).map_or(0, |agents| agents.iter().filter(|(agent, _)| agent != def).map(|(_, n)| n).sum())
+    }
+
+    /// Takes from `counts` the lines that agents other than `def` hold, but for the `ours` of each that are `def`'s.
+    fn take_others(&self, def: &str, counts: &mut HashMap<u128, usize>, ours: &HashMap<u128, usize>) {
         for (line, n) in counts.iter_mut() {
-            let theirs = self.by_line.get(line).map_or(0, |agents| agents.iter().filter(|(agent, _)| agent != def).map(|(_, n)| n).sum());
-            *n = n.saturating_sub(theirs);
+            let keep = ours.get(line).map_or(0, |ours| (*ours).min(*n));
+            *n = n.saturating_sub(self.of_others(def, *line)).max(keep);
         }
     }
+}
+
+/// A line that another agent's history could hold word for word: a message as a person typed it, or a bare start of a
+/// turn.
+fn could_be_anyones(line: &[u8]) -> bool {
+    if crate::backend::history::record::line_session_id(line).is_some() {
+        return false;
+    }
+    let value = serde_json::from_slice::<serde_json::Value>(line).ok();
+    matches!(value.as_ref().and_then(|v| v["type"].as_str()), Some("user" | "turn.started"))
+}
+
+/// How many of each such line in `lacking` are this agent's: the next distinctive line of the copy (past the last one,
+/// that one) is not another agent's, as `theirs` says. A copy with no distinctive line says nothing about any.
+fn our_shared_words(fs: &FileStore, block: &str, lacking: &HashMap<u128, usize>, theirs: impl Fn(u128) -> bool) -> Result<HashMap<u128, usize>, Fail> {
+    let mut ours: HashMap<u128, usize> = HashMap::new();
+    let (mut waiting, mut last_ours): (Vec<u128>, bool) = (Vec::new(), false);
+    reduced_lines(fs, block, &mut |_, line| {
+        let hash = key(line);
+        if could_be_anyones(line) {
+            if lacking.contains_key(&hash) {
+                waiting.push(hash);
+            }
+            return;
+        }
+        last_ours = !(lacking.contains_key(&hash) && theirs(hash));
+        for hash in waiting.drain(..) {
+            if last_ours {
+                *ours.entry(hash).or_insert(0) += 1;
+            }
+        }
+    })?;
+    if last_ours {
+        waiting.into_iter().for_each(|hash| *ours.entry(hash).or_insert(0) += 1);
+    }
+    Ok(ours)
 }
 
 /// What one look at a copy came to.
@@ -638,7 +679,8 @@ impl Run<'_> {
             if lacking.keys().any(|line| !held.asked.contains(line)) {
                 return Ok(Checked::Done(Outcome::Changed));
             }
-            held.take_others(def, &mut lacking);
+            let ours = our_shared_words(self.own, block, &lacking, |line| held.of_others(def, line) > 0)?;
+            held.take_others(def, &mut lacking, &ours);
             lacking.retain(|_, n| *n > 0);
         }
         report.missing = lacking.values().sum();
