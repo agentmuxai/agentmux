@@ -70,7 +70,7 @@ describe("Dream now for all agents", () => {
         chooseAll();
         expect(await screen.findByText("3 agents have something new to dream about.")).toBeTruthy();
         expect(screen.getByText("Left out: 2 with no change since their last pass, 1 set never to dream.")).toBeTruthy();
-        expect(screen.getByText(/^About \$0\.75 in paid models/)).toBeTruthy();
+        expect(screen.getByText(/^Up to about \$0\.75 in paid models/)).toBeTruthy();
         expect(screen.queryByText(/assistant takes/)).toBeNull();
         expect(rpc.DreamAllCommand).not.toHaveBeenCalled();
     });
@@ -79,15 +79,15 @@ describe("Dream now for all agents", () => {
         rpc.DreamAllPlanCommand.mockResolvedValue(plan({ likely_reach: 2, assistant_takes: true }));
         chooseAll();
         expect(await screen.findByText("Today's limits are likely to reach about 2 of them.")).toBeTruthy();
-        expect(screen.getByText(/takes them, with no limit\. If it doesn't, paid models do, about \$0\.75 a day/)).toBeTruthy();
-        expect(screen.queryByText(/^About \$/)).toBeNull();
+        expect(screen.getByText(/takes them, with no limit\. If it doesn't, paid models do, up to about \$0\.75 a day/)).toBeTruthy();
+        expect(screen.queryByText(/^Up to about \$/)).toBeNull();
     });
 
     it("says only the check costs money when no paid model may propose", async () => {
         rpc.DreamAllPlanCommand.mockResolvedValue(plan({ assistant_takes: true, paid_proposals: false, max_cost_usd: 0.02 }));
         chooseAll();
         expect(await screen.findByText("Your connected assistant takes them, with no limit.")).toBeTruthy();
-        expect(screen.getByText("The second check costs about $0.02.")).toBeTruthy();
+        expect(screen.getByText("The second check costs up to about $0.02.")).toBeTruthy();
     });
 
     it("shows the assistant's count only when the person set a limit on it", async () => {
