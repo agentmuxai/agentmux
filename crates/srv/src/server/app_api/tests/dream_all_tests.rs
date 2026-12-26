@@ -89,6 +89,20 @@ async fn a_group_with_a_harness_and_a_paid_proposer_says_what_it_can_cost() {
     }
 }
 
+/// With no assistant connected, a pass only an assistant may propose can't run: it is said so, not blamed on the limits,
+/// and its paid check promises no cost.
+#[tokio::test]
+async fn a_pass_with_no_assistant_to_take_it_is_counted_apart_from_the_limits() {
+    let (_dirs, state) = seeded(&["a1"]);
+    let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().default_model;
+    let assistant = serde_json::json!({ "id": "asst", "kind": "assistant", "connection": "conn_gone", "model": "assistant" });
+    let route = serde_json::json!({ "id": "paid", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" } });
+    let groups = serde_json::json!([{ "id": "all", "selector": { "include": [{ "all": true }] }, "proposers": [assistant], "checkers": [route] }]);
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:groups": groups })).unwrap());
+    let plan = plan(&state, NOW).unwrap();
+    assert_eq!((plan.will_dream, plan.no_assistant, plan.likely_reach, plan.max_cost_usd), (1, 1, None, None), "{plan:?}");
+}
+
 /// A second start adds to what is running: the passes of the first stay counted and can still be stopped.
 #[tokio::test]
 async fn a_second_start_keeps_the_earlier_passes_in_progress_and_stop() {
@@ -114,7 +128,10 @@ async fn a_pass_still_waiting_after_a_day_is_still_counted_and_stopped() {
     let later = NOW + 2 * dream_budget::WINDOW_MS;
     assert_eq!(plan(&state, later).unwrap().batch.map(|b| (b.total, b.queued)), Some((1, 1)));
     assert_eq!(stop_all(&state, later).unwrap(), 1);
-    assert!(plan(&state, later).unwrap().batch.is_none(), "a finished pass of more than a day ago is history");
+    let batch = plan(&state, later).unwrap().batch.map(|b| (b.total, b.open, b.stopped));
+    assert_eq!(batch, Some((1, 0, 1)), "a batch that just ended is shown, however long ago it began");
+    let next_day = later + dream_budget::WINDOW_MS + 1;
+    assert!(plan(&state, next_day).unwrap().batch.is_none(), "a batch that ended more than a day ago is history");
 }
 
 #[tokio::test]
