@@ -1,6 +1,6 @@
 # SPEC — Window transparency: one cross-platform problem (GPU-composited Chromium)
 
-**Status:** Diagnosis complete · fix direction for decision
+**Status:** analysis — Diagnosis complete · fix direction for decision
 **Date:** 2026-05-21 (rev. 2 — widened from Windows-only after reviewing the
 transparency history)
 **Author:** AgentA
@@ -173,11 +173,11 @@ bug.
 ## 10. Source history
 
 - `docs/specs/cef-transparency-architecture.md` — intended A+B design.
-- `docs/research/cef-transparency-research-2026-05-10.md`,
+- `cef-transparency-research-2026-05-10`,
   `docs/retro/cef-transparency-empirical-2026-05-11.md`,
   `docs/retro/cef-transparency-session-2-2026-05-11.md` — the Linux attempts
   and the unresolved opaque-raster finding.
-- `docs/analysis/opacity-inconsistency.md`, `specs/SPEC_WINDOW_TRANSPARENCY.md`.
+- `opacity-inconsistency`, `specs/SPEC_WINDOW_TRANSPARENCY.md`.
 - `scripts/resolve-cef-runtime.sh` — how the patched `libcef` is bundled.
-- `docs/analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md` — the GPU crashes that
+- `CRASH_GPU_PROCESS_FATAL_2026_05_20` — the GPU crashes that
   masked this bug (separate problem).

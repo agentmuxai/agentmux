@@ -250,6 +250,18 @@ pub(crate) fn queue_dream_scoped(
     scope: &str,
     now_ms: i64,
 ) -> Result<String, String> {
+    queue_dream_by(state, agent_id, trigger_kind, scope, "", now_ms)
+}
+
+/// [`queue_dream_scoped`], recording who asked (`requested_by`; "All agents" marks its passes so they are counted together).
+pub(crate) fn queue_dream_by(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    requested_by: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -275,6 +287,7 @@ pub(crate) fn queue_dream_scoped(
     let id = uuid::Uuid::new_v4().to_string();
     let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
     dream.scope = scope.to_string();
+    dream.requested_by = requested_by.to_string();
     state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }
@@ -442,6 +455,18 @@ enum ScopedSessions {
     Held(String),
 }
 
+/// Why a pass over `scope` may not be sent, as the plan's records are now, if it may not. No session text is read.
+fn not_to_be_sent(scope: &move_in_dream::Scope) -> Option<String> {
+    if scope.private {
+        return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
+    }
+    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), scope) {
+        Ok(false) => None,
+        Ok(true) => Some("some of this work was marked private or skipped, so this pass was not sent; run it again once the work is unmarked, or leave it".to_string()),
+        Err(e) => Some(format!("whether this work is marked private could not be read: {e}")),
+    }
+}
+
 /// The sessions a dream may read. A Move in scope carries the imported store files; only their trusted text is read
 /// and tool output never is. A private domain's pass has no local model in this build, so it is refused here in code
 /// before any call and never sent to a cloud route (SPEC_MOVE_IN §10.2, §11).
@@ -459,20 +484,9 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
         Ok(scope) => scope,
         Err(e) => return ScopedSessions::Held(format!("the pass's scope could not be read: {e}")),
     };
-    if scope.private {
-        return ScopedSessions::Held(
-            "this domain is private: its memory runs only on a local model, and this build has none".to_string(),
-        );
-    }
     // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
-    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), &scope) {
-        Ok(false) => {}
-        Ok(true) => {
-            return ScopedSessions::Held(
-                "some of this work is now marked private or skipped, so this pass was not sent; unmark the domain to run it again, or leave it".to_string(),
-            )
-        }
-        Err(e) => return ScopedSessions::Held(format!("whether this work is marked private could not be read: {e}")),
+    if let Some(why) = not_to_be_sent(&scope) {
+        return ScopedSessions::Held(why);
     }
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let trusted = move_in_dream::read_trusted(&fs, &scope);
@@ -725,7 +739,8 @@ static MOVE_IN_LOOP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) async fn run_move_in_queue(state: &AppState) {
     let _guard = MOVE_IN_LOOP.lock().await;
     loop {
-        let Some(dream) = next_move_in_queued(state) else { break };
+        hold_marked_move_in(state, agentmux_common::time::now_ms());
+        let Some(dream) = queued_move_in(state).into_iter().next() else { break };
         let settings = settings(state);
         let now = agentmux_common::time::now_ms();
         match run_move_in_one(state, &settings, now, &dream).await {
@@ -739,11 +754,24 @@ pub(crate) async fn run_move_in_queue(state: &AppState) {
     }
 }
 
-fn next_move_in_queued(state: &AppState) -> Option<Dream> {
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200).ok()?;
-    all.into_iter()
-        .filter(|d| d.state == dstate::QUEUED && !d.scope.is_empty())
-        .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)))
+/// The Move in passes waiting to run, oldest first.
+fn queued_move_in(state: &AppState) -> Vec<Dream> {
+    let mut all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200).unwrap_or_default();
+    all.retain(|d| d.state == dstate::QUEUED && !d.scope.is_empty());
+    all.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)));
+    all
+}
+
+/// Hold every waiting Move in pass whose work may not be sent, wherever it stands in the queue: behind a long pass it
+/// would otherwise read `queued` until its turn.
+fn hold_marked_move_in(state: &AppState, now_ms: i64) {
+    for dream in queued_move_in(state) {
+        let why = serde_json::from_str::<move_in_dream::Scope>(&dream.scope).ok().and_then(|scope| not_to_be_sent(&scope));
+        let Some(why) = why else { continue };
+        if let Err(e) = hold_move_in_pass(state, &dream, &why, now_ms) {
+            tracing::warn!(dream = %dream.id, "move-in dream: {e}");
+        }
+    }
 }
 
 /// Run one queued Move in pass now. A pass the schedule holds (a cap, or another pass running) is moved to `held`

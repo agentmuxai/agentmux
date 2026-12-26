@@ -4,7 +4,7 @@
 // Every command cef-api.ts sends has a route in the CEF host (crates/cef/src/ipc.rs, or the stub
 // list in commands/stubs.rs). `open_native_path` was sent for a month with no route at all, and the
 // host answered "Unknown command" to a button that was never checked against it
-// (RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md §4).
+// (RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 §4).
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

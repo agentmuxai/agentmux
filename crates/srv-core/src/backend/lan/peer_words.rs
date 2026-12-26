@@ -65,7 +65,7 @@ pub fn install_words(install: &str) -> &'static str {
     }
 }
 
-/// A peer in words, so the real cause of a missing agent shows: "Area54/stable (release, Microsoft Store, no agents)".
+/// A peer in words, so the real cause of a missing agent shows: "Atrium/stable (release, Microsoft Store, no agents)".
 /// `host/channel` is the peer's address (the channel is where its data lives); what kind of build it is
 /// comes from the build itself, so a release that kept a local build's channel still reads "release".
 /// "No agents" is said only of a peer that was asked and runs nobody.

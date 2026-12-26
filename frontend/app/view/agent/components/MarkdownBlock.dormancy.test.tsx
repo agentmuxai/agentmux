@@ -11,7 +11,7 @@
  * (`pane-leaf-chrome.tsx`), so a backgrounded agent tab stays MOUNTED. With no
  * gate on the render path, four streaming agents means four panes parsing
  * markdown on one main thread — and the one you are typing into gets a
- * quarter of it. See ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md §4.
+ * quarter of it. See ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22 §4.
  *
  * These assert on the deterministic work counters rather than wall-clock, for
  * the same reason as markdown-render-work.test.tsx: a timing gate on shared CI

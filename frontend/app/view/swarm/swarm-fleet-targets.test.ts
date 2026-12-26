@@ -14,18 +14,18 @@ import {
 import { remoteSections, type SwarmOtherInstances } from "./swarm-remote";
 
 const data: SwarmOtherInstances = {
-    hostname: "narko",
+    hostname: "niche",
     channel: "stable",
     hosts: [
         {
-            host_id: "host:narko",
-            display_name: "narko",
+            host_id: "host:niche",
+            display_name: "niche",
             tier: "host",
             channels: [{ channel: "dev-fix-lan", seen_at_ms: 1, stale: false, os: "windows", agents: [{ name: "Loap", block_id: "blk-loap" }] }],
         },
         {
-            host_id: "lan:area54#1",
-            display_name: "Area54",
+            host_id: "lan:atrium#1",
+            display_name: "Atrium",
             tier: "lan",
             channels: [
                 { channel: "stable", seen_at_ms: 1, stale: false, os: "macos", agents: [{ name: "Manoz", block_id: "" }, { name: "Opaz", block_id: "" }] },
@@ -40,11 +40,11 @@ const data: SwarmOtherInstances = {
     ],
 };
 const remote = remoteFleetTargets(remoteSections(data));
-const MANOZ = "remote:lan:area54#1/stable/Manoz";
+const MANOZ = "remote:lan:atrium#1/stable/Manoz";
 
 describe("remoteAgentKey", () => {
     it("is the block id when the agent has one, so the fleet RPCs can name it", () => {
-        expect(remoteAgentKey({ key: "host:narko/dev-fix-lan" }, { name: "Loap", block_id: "blk-loap" })).toBe("blk-loap");
+        expect(remoteAgentKey({ key: "host:niche/dev-fix-lan" }, { name: "Loap", block_id: "blk-loap" })).toBe("blk-loap");
     });
 
     it("is where it is and its name when it has none, and differs between machines", () => {
@@ -59,14 +59,14 @@ describe("remoteFleetTargets", () => {
     it("describes each remote agent with its machine, platform and how it was found", () => {
         expect(remote.get("blk-loap")).toMatchObject({
             name: "Loap",
-            where: "narko · dev-fix-lan",
+            where: "niche · dev-fix-lan",
             badge: "this machine",
             platform: "Windows",
             remote: true,
             otherMachine: false,
             stale: false,
         });
-        expect(remote.get(MANOZ)).toMatchObject({ where: "Area54", badge: "LAN", platform: "macOS", otherMachine: true });
+        expect(remote.get(MANOZ)).toMatchObject({ where: "Atrium", badge: "LAN", platform: "macOS", otherMachine: true });
     });
 
     it("can act on another channel on this machine, and on nothing found over the LAN or cloud", () => {
@@ -90,7 +90,7 @@ describe("unavailableReason", () => {
     it("reaches nothing on a cloud install yet, and says why", () => {
         const cloud = remoteFleetTargets(
             remoteSections({
-                hostname: "narko",
+                hostname: "niche",
                 channel: "stable",
                 hosts: [{ host_id: "cloud:home#3", display_name: "home", tier: "cloud", channels: [{ channel: "stable", seen_at_ms: 1, stale: false, agents: [{ name: "Rook", block_id: "" }] }] }],
             })
@@ -164,7 +164,7 @@ describe("targetLabel", () => {
 
     it("names an agent here by name alone, and one elsewhere with its machine", () => {
         expect(targetLabel("blk-korp", known)).toBe("Korp");
-        expect(targetLabel("blk-loap", known)).toBe("Loap · narko · dev-fix-lan");
+        expect(targetLabel("blk-loap", known)).toBe("Loap · niche · dev-fix-lan");
     });
 
     it("falls back to the key for something no longer listed", () => {

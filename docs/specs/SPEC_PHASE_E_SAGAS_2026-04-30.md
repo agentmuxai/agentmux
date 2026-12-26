@@ -1,7 +1,7 @@
 # Phase E Sagas — Full Specification
 
 **Date:** 2026-04-30
-**Status:** implemented — #619 and #621: `crates/srv/src/sagas/` (13 sagas). Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** implemented — #619 and #621: `crates/srv/src/sagas/` (13 sagas). Verified against code 2026-10-14 (triage).
 **Supersedes the "Option D register-after" plan in** [`docs/retro/phase-e-tear-off-and-remaining-2026-04-30.md`](../retro/phase-e-tear-off-and-remaining-2026-04-30.md).
 **Replaces spec §7 of** [`docs/specs/SPEC_PHASE_E_SRV_REDUCER_2026_04_29.md`](SPEC_PHASE_E_SRV_REDUCER_2026_04_29.md) **with concrete per-saga state machines.**
 
@@ -486,4 +486,4 @@ Four robustness gaps remain after E.5 ships. They are documented in [`docs/retro
 | Saga state lost on srv crash mid-saga | "Phase F or beyond" stub deferral | Disk-backed saga journal. Probably wait for Phase G's event-sourced model to subsume it. |
 
 Anyone reading this spec and inferring "tear-off becomes transactional after E.5" is mistaken: tear-off becomes srv-side-atomic. Cross-process orphans remain possible.
-- [`docs/retro/multi-reducer-status-2026-04-29.md`](../retro/multi-reducer-status-2026-04-29.md) — running phase progress
+- `multi-reducer-status-2026-04-29.md` — running phase progress

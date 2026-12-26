@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use agentmux_common::DataPaths;
 
 use crate::state::ServerState;
-use crate::{account, browsers, process, reach, running, service_here, state, winsvc_cli, START_WAIT, VERSION};
+use crate::{account, browsers, logout_note, process, reach, running, service_here, state, winsvc_cli, START_WAIT, VERSION};
 
 pub fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
     let record = running(paths);
@@ -57,6 +57,9 @@ pub fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
         if let Some(a) = &account {
             println!("  account: {}", account::line(a));
         }
+        if let Some(line) = logout_note::if_it_stops(paths, s.pid) {
+            tell!("  {line}");
+        }
         if s.version != VERSION {
             tell!("  installed version is {VERSION}: `agentmux restart` runs it");
         }
@@ -100,6 +103,7 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
             if process::health_ok(s.web_port) {
                 println!("AgentMux is running: {}", s.url());
                 tell!("Open it in your browser with: `agentmux open`");
+                logout_note::say(paths, s.pid);
                 return 0;
             }
         }

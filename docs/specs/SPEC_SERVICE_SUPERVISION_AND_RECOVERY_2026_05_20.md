@@ -5,7 +5,7 @@
 **Author:** AgentA
 **Tracking:** to get a long-lived GitHub Discussion thread (sibling of #707 for
 the reducer stack)
-**Case study:** [`docs/analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md`](../analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md)
+**Case study:** `CRASH_GPU_PROCESS_FATAL_2026_05_20.md`
 
 ---
 
@@ -517,7 +517,7 @@ Each phase ships only when the previous one is boringly reliable.
 
 ## 17. References
 
-- [`docs/analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md`](../analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md) — case study #1.
+- `CRASH_GPU_PROCESS_FATAL_2026_05_20.md` — case study #1.
 - [`docs/specs/MASTER_REDUCER_STACK_STATUS_2026-05-05.md`](MASTER_REDUCER_STACK_STATUS_2026-05-05.md) — reducer stack.
 - [`docs/specs/SPEC_PHASE_E_SAGAS_2026-04-30.md`](SPEC_PHASE_E_SAGAS_2026-04-30.md) — saga crash-resume precedent.
 - Discussion #707 — reducer-stack tracking thread (model for this spec's

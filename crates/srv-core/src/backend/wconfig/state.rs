@@ -22,7 +22,7 @@ fn is_widgets_error(e: &ConfigError) -> bool {
 /// two have coexisted since: similar names, one module doing the thing the
 /// other is named for. That cost real time while tracing the settings-reload
 /// path; see
-/// `docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §7.
+/// `REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §7.
 ///
 /// Readers get a cheap `Arc` clone of the current snapshot; writers swap the
 /// whole `Arc` under the lock, so no reader ever observes a half-applied

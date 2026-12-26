@@ -62,14 +62,14 @@ pub fn identity_key_from_oauth_dir(provider: &str, dir: &str) -> Option<String> 
 
 /// The provider's own id of the account a login in `dir` is signed in as, for telling copies of one login apart
 /// (`account_merge`): Claude's account and organisation ([`identity_key_from_oauth_dir`]), Codex's workspace (the
-/// ChatGPT account id in its `auth.json`). `None` for a provider that keeps no such id, or a folder that doesn't say.
-/// Hashed, as the identity key is.
+/// ChatGPT account id in its `auth.json`, or the one kept beside it while that file is sealed away between runs).
+/// `None` for a provider that keeps no such id, or a folder that doesn't say. Hashed, as the identity key is.
 pub fn merge_key_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
     if provider != "codex" {
         return identity_key_from_oauth_dir(provider, dir);
     }
-    let id = super::account_identity_files::codex_account_id(dir)?;
+    let id = super::account_identity_files::codex_workspace(dir)?;
     let digest = Sha256::digest(format!("codex\0{id}").as_bytes());
     Some(hex::encode(digest)[..16].to_string())
 }
@@ -212,6 +212,16 @@ mod tests {
         assert_eq!(key(&tempfile::tempdir().unwrap()), None, "no auth.json");
         assert_eq!(merge_key_from_oauth_dir("codex", ""), None);
         assert_eq!(merge_key_from_oauth_dir("grok", personal.path().to_str().unwrap()), None, "no key kept for grok");
+
+        // Between runs the file is sealed away and only the workspace it named is left beside it.
+        let auth = std::fs::read_to_string(again.path().join("auth.json")).unwrap();
+        crate::identity::account_identity_files::keep_codex_workspace(again.path(), &auth);
+        std::fs::remove_file(again.path().join("auth.json")).unwrap();
+        assert_eq!(key(&again).as_deref(), Some(k.as_str()), "a sealed sign-in is the same workspace");
+
+        // A file that is there is read, never the id left by an earlier sign-in.
+        std::fs::write(again.path().join("auth.json"), r#"{"OPENAI_API_KEY":"sk-x"}"#).unwrap();
+        assert_eq!(key(&again), None, "a sign-in that names no workspace");
     }
 
     #[test]

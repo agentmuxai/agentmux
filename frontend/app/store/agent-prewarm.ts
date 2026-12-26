@@ -4,7 +4,7 @@
 /**
  * Draws the agent transcripts of window tabs that were never shown, while the
  * window is idle, so the first visit shows the whole tab at once
- * (docs/analysis/ANALYSIS_WINDOW_TAB_PREWARM_2026_10_25.md).
+ * (ANALYSIS_WINDOW_TAB_PREWARM_2026_10_25).
  *
  * An agent pane in a hidden window tab is dormant: it keeps its store current
  * but skips the expensive drawing (markdown, tool bodies; `agent-dormancy.tsx`),

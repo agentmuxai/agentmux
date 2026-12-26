@@ -108,23 +108,23 @@ const on = (hostname: string, channel = "stable") => ({ hostname, channel });
 
 describe("hostsWithSeveralInstances", () => {
     it("lists a host only once two instances of it are listed", () => {
-        expect([...hostsWithSeveralInstances([on("charlie")])]).toEqual([]);
-        expect([...hostsWithSeveralInstances([on("charlie"), on("area54")])]).toEqual([]);
-        expect([...hostsWithSeveralInstances([on("charlie"), on("charlie", "local-3948424")])]).toEqual(["charlie"]);
+        expect([...hostsWithSeveralInstances([on("chamber")])]).toEqual([]);
+        expect([...hostsWithSeveralInstances([on("chamber"), on("atrium")])]).toEqual([]);
+        expect([...hostsWithSeveralInstances([on("chamber"), on("chamber", "local-3948424")])]).toEqual(["chamber"]);
     });
 
     it("counts three channels on one host and keeps the other hosts out", () => {
-        const peers = [on("charlie"), on("charlie", "dev"), on("charlie", "local-1"), on("area54")];
-        expect([...hostsWithSeveralInstances(peers)]).toEqual(["charlie"]);
+        const peers = [on("chamber"), on("chamber", "dev"), on("chamber", "local-1"), on("atrium")];
+        expect([...hostsWithSeveralInstances(peers)]).toEqual(["chamber"]);
     });
 
     it("groups hostnames without regard to case or edge spaces", () => {
-        expect([...hostsWithSeveralInstances([on("Charlie"), on("charlie "), on("CHARLIE", "dev")])]).toEqual(["charlie"]);
+        expect([...hostsWithSeveralInstances([on("Chamber"), on("chamber "), on("CHAMBER", "dev")])]).toEqual(["chamber"]);
     });
 
     it("counts this machine's own instance, which is not a row", () => {
-        expect([...hostsWithSeveralInstances([on("narko", "local-2")], "NARKO")]).toEqual(["narko"]);
-        expect([...hostsWithSeveralInstances([on("charlie")], "narko")]).toEqual([]);
+        expect([...hostsWithSeveralInstances([on("niche", "local-2")], "NICHE")]).toEqual(["niche"]);
+        expect([...hostsWithSeveralInstances([on("chamber")], "niche")]).toEqual([]);
     });
 
     it("ignores a peer that has no hostname yet", () => {
@@ -133,11 +133,11 @@ describe("hostsWithSeveralInstances", () => {
 });
 
 describe("showsChannel", () => {
-    const shared = new Set(["charlie"]);
+    const shared = new Set(["chamber"]);
     it("names the channel only on a shared host, and only when the peer advertised one", () => {
-        expect(showsChannel(on("Charlie", "dev"), shared)).toBe(true);
-        expect(showsChannel(on("charlie", ""), shared)).toBe(false);
-        expect(showsChannel(on("area54", "stable"), shared)).toBe(false);
+        expect(showsChannel(on("Chamber", "dev"), shared)).toBe(true);
+        expect(showsChannel(on("chamber", ""), shared)).toBe(false);
+        expect(showsChannel(on("atrium", "stable"), shared)).toBe(false);
     });
 });
 

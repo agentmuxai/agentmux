@@ -185,7 +185,7 @@ mod tests {
     /// The receiving agent's keys, its lease offer, and the key a sender takes from the offer once it checks out.
     fn receiver() -> (([u8; 32], [u8; 32]), SealOffer, Recipient) {
         let (public, private) = generate_wan_keypair([1; 32]);
-        let record = WanKeyRecord::certify(&[9; 32], "lazo", "stable", &public, "starpower", 1_792_000_000).unwrap();
+        let record = WanKeyRecord::certify(&[9; 32], "lazo", "stable", &public, "stockroom", 1_792_000_000).unwrap();
         let offer = crate::backend::jekt_seal::offer(&record.instance_id, "lazo", &public, &private).unwrap();
         let to = crate::backend::jekt_seal::check_offer(&offer, &record, "lazo").unwrap();
         ((public, private), offer, to)
@@ -193,7 +193,7 @@ mod tests {
 
     fn held(offer: Option<SealOffer>) -> Holder {
         let features = vec![body_seal::FEATURE.to_string(), WAN_V2_FEATURE.to_string()];
-        Holder::Other(HeldBy { desc: "computer starpower".into(), channel: "stable".into(), seal: offer, features })
+        Holder::Other(HeldBy { desc: "computer stockroom".into(), channel: "stable".into(), seal: offer, features })
     }
 
     async fn sent(req: &InjectionRequest, holder: &Holder, to: &Recipient) -> Result<String, String> {

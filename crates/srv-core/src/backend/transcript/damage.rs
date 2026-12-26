@@ -7,7 +7,7 @@
 //! Until now that was a WARN line per failed append: on one machine a single
 //! agent's zone logged 218,133 of them over thirteen days while nothing told the
 //! user and every line kept being sent to the damaged pages
-//! (docs/analysis/RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md §6). Now
+//! (RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 §6). Now
 //! the first corrupt error on a zone, from an append, a tail read or an index
 //! rebuild:
 //!
@@ -229,6 +229,16 @@ fn agent_of(zone: &str) -> Option<&str> {
         .split(':')
         .next()
         .filter(|id| !id.is_empty())
+}
+
+/// Whose data `zone` holds, for a sentence.
+pub(super) fn owner_of(zone: &str) -> String {
+    match kind_of(zone) {
+        Kind::History(id) => format!("the saved history of agent {}", short(id)),
+        Kind::Memory(id) => format!("the memory record of agent {}", short(id)),
+        _ if zone.starts_with("global-memory") => "the saved history of Global Memory".to_string(),
+        _ => "other saved data".to_string(),
+    }
 }
 
 fn short(id: &str) -> &str {

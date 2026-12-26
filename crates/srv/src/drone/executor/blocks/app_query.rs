@@ -1040,17 +1040,17 @@ mod tests {
     fn lan_peers_say_who_answered_the_poll_lately_and_leave_out_this_machines_own() {
         let own: std::collections::HashSet<std::net::IpAddr> = ["203.0.113.21".parse().unwrap()].into_iter().collect();
         let now = 10_000;
-        let peers = vec![peer("narko", "203.0.113.10", now - 5, now - 30), peer("charlie", "203.0.113.11", now - 5, now - 600), peer("area54", "203.0.113.12", now - 5, 0), peer("starpower-2", "203.0.113.21", now, now)];
+        let peers = vec![peer("niche", "203.0.113.10", now - 5, now - 30), peer("chamber", "203.0.113.11", now - 5, now - 600), peer("atrium", "203.0.113.12", now - 5, 0), peer("stockroom-2", "203.0.113.21", now, now)];
         let a = lan_peers_answer(&peers, &own, now);
         assert_eq!((a["count"].clone(), a["answered"].clone()), (json!(3), json!(1)), "this machine's own address is another channel here");
         let hosts: Vec<&str> = a["peers"].as_array().unwrap().iter().map(|p| p["host"].as_str().unwrap()).collect();
-        assert_eq!(hosts, vec!["area54", "charlie", "narko"], "by host name");
+        assert_eq!(hosts, vec!["atrium", "chamber", "niche"], "by host name");
         let by = |h: &str| a["peers"].as_array().unwrap().iter().find(|p| p["host"] == h).unwrap().clone();
-        assert_eq!(by("narko")["answered"], json!(true));
-        assert_eq!(by("charlie")["answered"], json!(false), "answered ten minutes ago");
-        assert!(by("area54").get("last_answered_ms").is_none() && by("area54")["answered"] == json!(false), "never answered");
-        assert_eq!(by("narko")["last_answered_ms"], json!((now - 30) * 1000));
-        assert_eq!(by("narko")["agents"], json!(2));
+        assert_eq!(by("niche")["answered"], json!(true));
+        assert_eq!(by("chamber")["answered"], json!(false), "answered ten minutes ago");
+        assert!(by("atrium").get("last_answered_ms").is_none() && by("atrium")["answered"] == json!(false), "never answered");
+        assert_eq!(by("niche")["last_answered_ms"], json!((now - 30) * 1000));
+        assert_eq!(by("niche")["agents"], json!(2));
     }
 
     /// A test state whose store holds the jobs and, through `job_runs_ensure_schema`, their runs.

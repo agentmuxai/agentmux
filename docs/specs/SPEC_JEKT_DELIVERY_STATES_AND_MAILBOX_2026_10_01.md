@@ -10,7 +10,7 @@
 - `SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24.md` — the relay lease, so one instance at a time owns an agent.
 - `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` — trust fields a stored jekt must keep (§8).
 - [`docs/retro/RETRO_DEFERRED_RESTART_NEVER_RESPAWNS_2026_09_29.md`](../retro/RETRO_DEFERRED_RESTART_NEVER_RESPAWNS_2026_09_29.md) — four jekts sat "QUEUED… starting up" for an hour.
-- `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` (AgentX, proposed) — the same afternoon, LAN jekts between two machines failed with no warning anywhere because a Windows Firewall rule covered only the Public profile. The LAN tier fails silently in the same way the relay tier does (§3.4).
+- `SPEC_LAN_FIREWALL_SETUP_2026_10_01` — the LAN tier can fail as silently as the relay tier does (§3.4): a firewall rule that does not cover the active profile drops LAN jekts with no warning.
 - Superseded, kept for history: `SPEC_NO_MIDTURN_DELIVERY_2026_09_23.md`, `SPEC_JEKT_DEFERRED_DELIVERY_NO_MIDTURN_INTERRUPT_2026_09_10.md`.
 
 ## 1. The incident that prompted this (2026-10-01, UTC)
@@ -114,7 +114,7 @@ or the failures.
 - **G7. There is no mailbox to read.** No MCP tool or RPC lists held, deferred or relay-pending messages. An agent coming online cannot ask "what did I miss?".
 - **G8. Presence is only "registered".** `DiscoverAgents.addressable` means "in the handler's name map" (`handler.rs:616-623`); a CLI that is up but unauthenticated is `addressable: true`. No auth state, no queue depth.
 - **G9. The sender never learns the end of the story.** The relay's `status` endpoint exists (`GET /reactive/status/:id`) but nothing calls it, and it never reports `expired`: after 30 min the message just stops appearing.
-- **G11. A broken LAN tier is invisible to the sender.** `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` records two machines on one LAN where each saw a different peer list and no LAN jekt could be sent, with no warning in either log. A send to a LAN peer that never resolved looks the same as a send to a name that does not exist.
+- **G11. A broken LAN tier is invisible to the sender.** `SPEC_LAN_FIREWALL_SETUP_2026_10_01` records two machines on one LAN where each saw a different peer list and no LAN jekt could be sent, with no warning in either log. A send to a LAN peer that never resolved looks the same as a send to a name that does not exist.
 - **G10. `SendMessage`'s description is stale** (omits `HELD` and the errors, still says an unknown name "also returns QUEUED" as the only caveat).
 
 ### 3.4 Silent failure is the common thread
@@ -203,7 +203,7 @@ notice on its next sync, like any relay message. This is what makes "Do not rese
 
 ### 5.6 Presence
 
-Where a LAN peer was expected but not resolved, the result says so (`QUEUED via the cloud relay (LAN peer not found — LAN may be unavailable here)`). The indicator and reasons from `SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` (§ on the status-bar LAN state) are the source for "LAN unavailable"; this spec only asks that the send result use them rather than duplicate the check.
+Where a LAN peer was expected but not resolved, the result says so (`QUEUED via the cloud relay (LAN peer not found — LAN may be unavailable here)`). The indicator and reasons from `SPEC_LAN_FIREWALL_SETUP_2026_10_01` (§ on the status-bar LAN state) are the source for "LAN unavailable"; this spec only asks that the send result use them rather than duplicate the check.
 
 `DiscoverAgents` adds, per agent: `state` (§5.2), `mailbox_pending`, and `last_turn_at`. `addressable` stays
 (back-compat) but is documented as "registered". A sender that cares can check `needs_login` before sending;

@@ -218,14 +218,14 @@ mod tests {
 
     #[test]
     fn ssh_destinations_parse_as_written() {
-        assert_eq!(ConnTarget::parse("area54"), Ok(ssh("area54", None)));
+        assert_eq!(ConnTarget::parse("atrium"), Ok(ssh("atrium", None)));
         assert_eq!(
-            ConnTarget::parse("asaf@area54"),
-            Ok(ssh("asaf@area54", None))
+            ConnTarget::parse("asaf@atrium"),
+            Ok(ssh("asaf@atrium", None))
         );
         assert_eq!(
-            ConnTarget::parse("asaf@area54:2222"),
-            Ok(ssh("asaf@area54", Some(2222)))
+            ConnTarget::parse("asaf@atrium:2222"),
+            Ok(ssh("asaf@atrium", Some(2222)))
         );
         assert_eq!(
             ConnTarget::parse("deploy@10.0.0.5"),
@@ -283,7 +283,7 @@ mod tests {
         assert!(!same_connection("local", "wsl://Ubuntu"));
         assert!(!same_connection("wsl://Ubuntu", "wsl://Debian"));
         assert!(
-            !same_connection("Area54", "area54"),
+            !same_connection("Atrium", "atrium"),
             "ssh aliases keep their case"
         );
     }
@@ -293,8 +293,8 @@ mod tests {
         for n in [
             "local",
             "wsl://Ubuntu",
-            "area54",
-            "asaf@area54:2222",
+            "atrium",
+            "asaf@atrium:2222",
             "[fe80::1]:22",
         ] {
             assert_eq!(ConnTarget::parse(n).unwrap().name(), n);

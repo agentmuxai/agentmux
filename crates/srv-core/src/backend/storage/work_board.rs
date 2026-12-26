@@ -1379,16 +1379,19 @@ impl Store {
     /// Extend the lease of a claim whose holder srv knows is alive (§6.8:
     /// activity is the heartbeat). Only the live claim, never a newer one.
     pub fn work_extend_lease(&self, work_id: &str, attempt: i64, now_ms: i64, lease_ms: i64) -> Result<bool, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
-            &format!(
-                "UPDATE db_work_queue SET claim_expires = ?3
-                  WHERE id = ?1 AND attempts = ?2 AND state = '{c}'
-                    AND (claim_expires IS NULL OR claim_expires < ?3)",
-                c = work_state::CLAIMED
-            ),
-            params![work_id, attempt, now_ms + lease_ms],
-        )? > 0)
+        // Called from async handlers, and the write waits for the disk: off the runtime worker, and done on return.
+        crate::backend::storage::filestore::off_worker::off_worker(|| {
+            let conn = self.conn().lock().unwrap();
+            Ok(conn.execute(
+                &format!(
+                    "UPDATE db_work_queue SET claim_expires = ?3
+                      WHERE id = ?1 AND attempts = ?2 AND state = '{c}'
+                        AND (claim_expires IS NULL OR claim_expires < ?3)",
+                    c = work_state::CLAIMED
+                ),
+                params![work_id, attempt, now_ms + lease_ms],
+            )? > 0)
+        })
     }
 
     /// Every claimed task, for the liveness check.

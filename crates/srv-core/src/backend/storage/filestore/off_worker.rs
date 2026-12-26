@@ -16,7 +16,9 @@
 /// runtime, a test without a runtime) it just calls `f`.
 pub(crate) fn off_worker<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current() {
-        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| crate::backend::thread_roles::handed_off(f))
+        }
         _ => f(),
     }
 }

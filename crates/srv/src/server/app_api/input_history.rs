@@ -177,7 +177,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_AGENT_INPUT_DRAFT, move |cmd: CommandInputDraftData, ctx| {
         let s = s.clone();
         async move {
-            if cmd.text.is_some() {
+            if cmd.text.is_some() || cmd.add_files.is_some() || cmd.take_files == Some(true) {
                 ctx.operator_only(TYPED_BY_THE_PERSON)?;
             }
             input_draft(&s, cmd)
@@ -312,7 +312,8 @@ pub(crate) fn input_history_restore(
     Ok(InputHistoryRestoredResult { restored: count as u32 })
 }
 
-/// `agent.input-draft`: store the composer's draft when one is sent, and answer with what is stored.
+/// `agent.input-draft`: store the composer's draft when one is sent, and answer with what is stored; the files kept
+/// with it are added to or taken as asked.
 pub(crate) fn input_draft(s: &AppState, cmd: CommandInputDraftData) -> Result<InputDraftResult, String> {
     if let Some(text) = &cmd.text {
         let known = s
@@ -324,7 +325,21 @@ pub(crate) fn input_draft(s: &AppState, cmd: CommandInputDraftData) -> Result<In
         }
     }
     let text = s.mstore.input_draft_get(&cmd.agent_id).map_err(|e| format!("agent.input-draft: {e}"))?;
-    Ok(InputDraftResult { text })
+    let files = draft_files(s, &cmd)?;
+    Ok(InputDraftResult { text, files })
+}
+
+/// What `add_files` or `take_files` answers; `None` when neither was asked, or there is no such agent to add to.
+fn draft_files(s: &AppState, cmd: &CommandInputDraftData) -> Result<Option<Vec<AttachmentRef>>, String> {
+    if let Some(add) = &cmd.add_files {
+        let files = s.mstore.input_draft_files_add(&cmd.agent_id, add).map_err(|e| format!("agent.input-draft: {e}"))?;
+        return Ok(files);
+    }
+    if cmd.take_files == Some(true) {
+        let files = s.mstore.input_draft_files_take(&cmd.agent_id).map_err(|e| format!("agent.input-draft: {e}"))?;
+        return Ok(Some(files));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -485,9 +500,17 @@ mod tests {
     #[tokio::test]
     async fn a_draft_reads_back_what_was_stored_and_no_text_only_reads() {
         let state = state_with_agent("uid-h4").await;
-        let set = |text: Option<&str>| CommandInputDraftData { agent_id: "uid-h4".into(), text: text.map(String::from) };
+        let set = |text: Option<&str>| CommandInputDraftData { agent_id: "uid-h4".into(), text: text.map(String::from), add_files: None, take_files: None };
         assert_eq!(input_draft(&state, set(None)).unwrap().text.as_deref().unwrap_or(""), "");
         assert_eq!(input_draft(&state, set(Some("half a thought"))).unwrap().text.as_deref(), Some("half a thought"));
         assert_eq!(input_draft(&state, set(None)).unwrap().text.as_deref(), Some("half a thought"), "reading leaves it");
+
+        let file = AttachmentRef { id: "f1".into(), name: "shot.png".into() };
+        let added = input_draft(&state, CommandInputDraftData { add_files: Some(vec![file.clone()]), ..set(None) }).unwrap();
+        assert_eq!(added.files, Some(vec![file.clone()]));
+        assert_eq!(input_draft(&state, set(None)).unwrap().files, None, "a plain read leaves them");
+        let take = || CommandInputDraftData { take_files: Some(true), ..set(None) };
+        assert_eq!(input_draft(&state, take()).unwrap().files, Some(vec![file]));
+        assert_eq!(input_draft(&state, take()).unwrap().files, Some(vec![]));
     }
 }

@@ -93,7 +93,7 @@ interface LaunchFlowOptions {
      * Returns the pane's current `{rows, cols}` (or undefined if not laid out
      * yet). Used to seed the PTY size on the Phase-3 resync so the agent CLI is
      * born at the right width, avoiding the post-spawn resize race. See
-     * docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+     * AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
      */
     getInitialTermSize?: () => { rows: number; cols: number } | undefined;
     /**
