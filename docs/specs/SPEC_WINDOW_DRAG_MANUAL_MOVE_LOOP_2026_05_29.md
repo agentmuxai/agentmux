@@ -7,7 +7,7 @@ front: window-drag (UX-latency umbrella #1161)
 supersedes_approach: "Option B (raw WM_NCLBUTTONDOWN) in SPEC_WINDOW_DRAG_NATIVE_MOVE_LOOP_2026_05_29.md — proven dead, see §1"
 related:
   - "docs/specs/SPEC_WINDOW_DRAG_NATIVE_MOVE_LOOP_2026_05_29.md (problem statement + Option A/B)"
-  - "docs/analysis/ANALYSIS_UX_LATENCY_THREE_FRONTS_2026_05_29.md"
+  - "ANALYSIS_UX_LATENCY_THREE_FRONTS_2026_05_29"
   - "docs/specs/SPEC_WINDOW_DRAG_DPI_FIX_2026-05-13.md (the DPI hack this removes)"
 ---
 

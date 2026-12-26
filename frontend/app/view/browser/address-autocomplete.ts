@@ -13,7 +13,7 @@
  * changed is never shown. A host without the API answers `supported: false`,
  * and the address bar keeps its plain behavior.
  *
- * Spike: docs/analysis/ANALYSIS_BROWSER_ADDRESS_BAR_AUTOCOMPLETE_SPIKE_2026_10_12.md.
+ * Spike: ANALYSIS_BROWSER_ADDRESS_BAR_AUTOCOMPLETE_SPIKE_2026_10_12.
  */
 
 import { createSignal, type Accessor } from "solid-js";

@@ -5,7 +5,7 @@
 // floating-pane redock-hover feedback.
 //
 // Second carve of the `commands::window` modularization
-// (docs/analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md,
+// (ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28,
 // Plan 1). All handlers are `pub` and dispatched by ipc.rs (re-exported
 // `pub use motion::*` from the parent). Pure move — no behavior change.
 
@@ -422,7 +422,7 @@ pub fn resolve_window_at_cursor(
     // the same `backend_window_id` projection (populated directly on non-Windows
     // by `register_backend_window`, since there's no launcher). Mirrors the
     // Windows return shape. See
-    // docs/analysis/REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.md.
+    // REPORT_MACOS_FLOATING_PANE_REDOCK_2026_05_30.
     #[cfg(not(target_os = "windows"))]
     {
         let _ = args;

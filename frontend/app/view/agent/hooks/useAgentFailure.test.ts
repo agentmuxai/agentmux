@@ -403,7 +403,7 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
 });
 
 // The countdown runs to a fixed deadline, whether or not the pane is visible
-// (docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.2).
+// (REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.2).
 describe("useAgentFailure — a failed turn ends too, and that is not a success (#48173)", () => {
     beforeEach(() => {
         hub.handlers.clear();

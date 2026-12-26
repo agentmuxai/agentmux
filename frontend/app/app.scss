@@ -111,7 +111,7 @@ body {
 // ─── Cursor layer ──────────────────────────────────────────────────────────
 // Rule: `cursor: pointer` (the link hand) appears ONLY on genuine hyperlinks
 // and filesystem-path openers. All buttons, menus, tabs, and controls use the
-// arrow. See `docs/analysis/ANALYSIS_CURSOR_POINTER_AUDIT_2026_06_20.md`.
+// arrow. See `ANALYSIS_CURSOR_POINTER_AUDIT_2026_06_20`.
 //
 // The single global pointer rule — all <a href> elements:
 a[href] {
@@ -187,7 +187,7 @@ a {
 // frame). 120ms matches the constant the opacity-fade this replaces used to
 // animate over (SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md), the closest
 // available approximation within a single-renderer architecture — see
-// ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15.md for why a literal
+// ANALYSIS_CHROME_PARITY_TAB_SWITCH_LATENCY_2026_09_15 for why a literal
 // zero-cost cached-texture swap isn't available here.
 ::view-transition-old(workspace-tab-content),
 ::view-transition-new(workspace-tab-content) {

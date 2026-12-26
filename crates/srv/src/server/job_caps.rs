@@ -31,6 +31,7 @@ use crate::backend::providers::resolve_provider_alias;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
+use crate::drone::types::DroneGraph;
 
 use super::app_api::agent_spawn::{self, RUN_ACCOUNT_META_KEY};
 use super::AppState;
@@ -102,23 +103,39 @@ pub(crate) fn job_action(state: &AppState, job: &CronJob) -> Action {
     let action = JobDefinition::from_job(job).action;
     let Action::Drone { drone_id, run_on: None } = &action else { return action };
     let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return action };
-    if drone.graph.nodes.len() != 2 {
-        return action;
+    one_step_action(&drone.graph).unwrap_or(action)
+}
+
+/// The message, task or spawn a drone of one step stands for: `graph` is a `response` after a step called `act`.
+fn one_step_action(graph: &DroneGraph) -> Option<Action> {
+    if graph.nodes.len() != 2 {
+        return None;
     }
-    let Some(data) = drone.graph.nodes.iter().find(|n| n.id == "act").map(|n| &n.data) else { return action };
+    step_action(&graph.nodes.iter().find(|n| n.id == "act")?.data)
+}
+
+/// The message, task or spawn a step with `data` is.
+fn step_action(data: &Value) -> Option<Action> {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match text("kind").as_str() {
-        "message" => Action::Message { to: text("to"), brief: text("body") },
-        "task" => Action::Task { title: text("title"), payload: text("body"), target: text("target") },
-        "spawn" => Action::Spawn {
+        "message" => Some(Action::Message { to: text("to"), brief: text("body") }),
+        "task" => Some(Action::Task { title: text("title"), payload: text("body"), target: text("target") }),
+        "spawn" => Some(Action::Spawn {
             leader: text("leader"),
             brief: text("brief"),
             model: text("model"),
             account: text("account"),
             keep_worker: data.get("keep_worker").and_then(Value::as_bool).unwrap_or(false),
-        },
-        _ => action,
+        }),
+        _ => None,
     }
+}
+
+/// The timeout a trigger of a drone with `graph` gets when it names none: the drone is one message or spawn to an agent
+/// whose runs report no cost, so the timeout is the only limit on what a run spends.
+pub(crate) fn no_cost_timeout(state: &AppState, graph: &DroneGraph) -> Option<u32> {
+    let provider = action_provider(state, &one_step_action(graph)?)?;
+    (!provider.is_empty() && !caps::reports_cost(&provider)).then_some(NO_COST_TIMEOUT_MINUTES)
 }
 
 /// The provider of `job`'s agent when its runs report no cost.
@@ -183,6 +200,20 @@ fn pane_target(state: &AppState, job: &CronJob) -> Target {
         .map(|def| provider_of(state, &def))
         .unwrap_or_default();
     Target { account, provider, ..Default::default() }
+}
+
+/// Why an agent may not turn on a trigger of a drone with `graph`, in the words a job is refused with, or `None`: the
+/// rule `apply_rules` has for a message or spawn job, asked of each such step. `was_on` is the graph a trigger was
+/// already on for, whose agents were answered for when it was turned on.
+pub(crate) fn no_cost_refusal(state: &AppState, def: &JobDefinition, graph: &DroneGraph, was_on: Option<&DroneGraph>) -> Option<String> {
+    let steps = |g: &DroneGraph| g.nodes.iter().filter_map(|n| step_action(&n.data)).collect::<Vec<_>>();
+    let answered_for = was_on.map(steps).unwrap_or_default();
+    steps(graph).into_iter().find_map(|action| {
+        let before = answered_for.iter().find(|b| agent_of(b) == agent_of(&action)).map(|b| JobDefinition { action: b.clone(), ..def.clone() });
+        let mut step = JobDefinition { action, ..def.clone() };
+        let (_, Json(body)) = apply_rules(state, &mut step, before.as_ref(), Origin::default()).err()?;
+        body.get("error").and_then(Value::as_str).map(str::to_string)
+    })
 }
 
 fn refuse(status: StatusCode, body: Value) -> Answer {

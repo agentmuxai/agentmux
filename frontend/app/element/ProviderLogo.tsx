@@ -95,6 +95,8 @@ interface ProviderLogoProps {
     class?: string;
 }
 
+// Every wrapper carries the size asked for, the letter mark's too: a container that sizes a logo's svg in `em` (the tab's
+// badge) then gets that size, not its own.
 export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
     const size = () => props.size ?? 24;
 
@@ -200,7 +202,7 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
     }
 
     return (
-        <span class={cls} aria-hidden="true">
+        <span class={cls} style={{ "font-size": `${size()}px` }} aria-hidden="true">
             {r.jsx}
         </span>
     );

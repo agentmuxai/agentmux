@@ -61,7 +61,7 @@ fn world_with(description: &str) -> World {
 }
 
 fn opts(history: bool, scrub_shape: bool) -> Options {
-    Options { memory: true, history, scrub_shape, hand_over_to: None, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
+    Options { memory: true, history, scrub_shape, hand_over_to: None, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "niche".into() }
 }
 
 fn read_all(bytes: Vec<u8>) -> (ArchiveReader<Cursor<Vec<u8>>>, Vec<String>) {
@@ -251,11 +251,11 @@ fn only_a_hand_over_writes_the_mark_and_the_signature_covers_it() {
     assert!(!plain.manifest().was_handed_over() && !plain_paths.iter().any(|p| p == "handover.json"), "{plain_paths:?}");
     assert!(matches!(plain.signature(), SignatureState::Valid { .. }));
 
-    let (mut handed, paths) = read_all(build_with(Some("narko")));
+    let (mut handed, paths) = read_all(build_with(Some("niche")));
     assert!(handed.manifest().was_handed_over() && paths.iter().any(|p| p == "handover.json"), "{paths:?}");
     assert!(matches!(handed.signature(), SignatureState::Valid { .. }));
     let mark: serde_json::Value = serde_json::from_slice(&handed.read_part_bytes("handover.json", 1 << 16).unwrap()).unwrap();
-    assert_eq!(mark["to"], "narko");
+    assert_eq!(mark["to"], "niche");
     // The mark is in what the signature covers: taking it out of the manifest changes the signed bytes.
     let mut without = handed.manifest().clone();
     without.parts.retain(|p| p.path != "handover.json");

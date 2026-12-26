@@ -112,7 +112,7 @@ pub(super) async fn take_over(state: &AppState, caller: Option<&super::caller::C
     crate::muxbus::wan_lease::forget_elsewhere(&name).await;
     // ...and take the relay lease now. A holder older than #3899 answers the
     // release but keeps renewing the lease for as long as it runs, so the new
-    // pane would be fenced seconds after starting (narko 2026-09-27; see
+    // pane would be fenced seconds after starting (niche 2026-09-27; see
     // INVESTIGATION_TAKE_OVER_OLD_HOLDER_RELAY_LEASE_2026_09_27).
     // Unknown (no MuxBus session, an unreachable relay) fails open as before.
     match crate::muxbus::cloud_subscriber::take_over_lease_now(&state.id_store, &state.http_client, &name).await {
@@ -235,7 +235,7 @@ pub(super) async fn handle_agent_release(
         }
     }
     // The relay may still see this srv as the holder — even with no pane
-    // running it: a subscription that outlived its panes (charlie,
+    // running it: a subscription that outlived its panes (chamber,
     // 2026-09-26) renews the WAN lease every tick. Let go of it now, and
     // before answering, so the requester's retry can claim the lease.
     //
@@ -372,7 +372,7 @@ pub(crate) fn surface_classified_failure(state: &AppState, block_id: &str, failu
 }
 
 /// Who holds `agent` per the relay, when no local lease or running
-/// instance does. Charlie 2026-09-26: a same-computer instance (another
+/// instance does. Chamber 2026-09-26: a same-computer instance (another
 /// channel) held only the relay lease, and Take over looked nowhere else,
 /// answered `released: false`, and the pane was refused again.
 #[derive(Debug, PartialEq, Eq)]
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(f.title, "Taken over by another AgentMux instance");
     }
 
-    // Charlie 2026-09-26: the relay said 0.57.6 on the same computer held
+    // Chamber 2026-09-26: the relay said 0.57.6 on the same computer held
     // Opaz, but Take over only looked at the local lease file and running
     // instances, found nobody, answered `released: false` and did nothing.
     #[test]

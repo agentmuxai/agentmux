@@ -9,7 +9,7 @@
  * reducer as `FailureObserved` — which is what makes an authoritative
  * backend failure classification unconditionally end a working turn,
  * closing the "stuck Waiting after a rate-limit interruption" bug (see
- * docs/analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md).
+ * ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06).
  * The *active failure itself* (`state.failure`) now lives in
  * `AgentPaneState` — this hook reads it back via the `failure` accessor
  * passed in, instead of holding its own local copy that nothing else could
@@ -40,7 +40,7 @@
  * offline/failed-turn.ts).
  *
  * Spec: docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md §4–§6,
- * docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.2,
+ * REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.2,
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.3.
  */
 

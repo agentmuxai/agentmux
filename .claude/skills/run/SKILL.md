@@ -393,6 +393,6 @@ scripts/linux-branch-check.sh stop                                      # stop w
 - [`docs/retro/RETRO_AGENT_TASK_DEV_LIVENESS_AND_PORT_COLLISION_2026_09_27.md`](../../../docs/retro/RETRO_AGENT_TASK_DEV_LIVENESS_AND_PORT_COLLISION_2026_09_27.md) — full incident, evidence, and the plan this skill implements (P1).
 - [`docs/specs/SPEC_DEV_VITE_UNSAFE_PORT_GUARD_2026_10_02.md`](../../../docs/specs/SPEC_DEV_VITE_UNSAFE_PORT_GUARD_2026_10_02.md) — why §2 forbids a hand-rolled probe and a blocked port.
 - [`docs/retro/RETRO_CEF_C1083_PARALLEL_BUILD_RACE_2026_07_14.md`](../../../docs/retro/RETRO_CEF_C1083_PARALLEL_BUILD_RACE_2026_07_14.md) — the `MAX_PATH` root cause.
-- [`docs/analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md`](../../../docs/analysis/ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md) — the `AGENTMUX_VITE_PORT` mechanism this skill works around.
+- `ANALYSIS_MULTI_CLONE_TASK_DEV_ISOLATION_2026-05-26.md` — the `AGENTMUX_VITE_PORT` mechanism this skill works around.
 - [`docs/specs/SPEC_MULTI_INSTANCE_ISOLATION_HARDENING_2026_06_03.md`](../../../docs/specs/SPEC_MULTI_INSTANCE_ISOLATION_HARDENING_2026_06_03.md) — the I1–I6 invariants this skill's guidance is careful not to violate.
 - [`frontend/util/window-title.ts`](../../../frontend/util/window-title.ts), [`frontend/app-init.ts`](../../../frontend/app-init.ts) — the title-formatting and application logic §3 relies on.

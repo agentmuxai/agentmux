@@ -17,7 +17,7 @@
 //!
 //! What it does not do: it never reads `~/.grok` or `~/.config/muse` (the person's own logins outside
 //! AgentMux are not these agents' logins, and copying them in is the per-channel isolation bypass
-//! removed on 2026-08-31, `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`). An agent with no login
+//! removed on 2026-08-31, `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`). An agent with no login
 //! in the shared folder was not working and is left to sign in. Idempotent: a second run finds every
 //! agent linked.
 

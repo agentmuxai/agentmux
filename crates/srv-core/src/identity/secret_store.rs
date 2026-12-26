@@ -38,7 +38,7 @@
 //! ([`get_optional_if_trusted`]; signing in again writes a fresh entry), and
 //! everything else reports it. A write
 //! over such an item replaces it ([`put`]), so the new one trusts this build.
-//! docs/analysis/ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.md.
+//! ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.
 //!
 //! **Reads are bounded by [`TIMEOUT`]; writes are not — see below.** Every
 //! operation here can require interactive OS consent ("App wants to access

@@ -12,7 +12,7 @@ fn files() -> Vec<MemoryFile> {
         f("MEMORY.md", "h-index", "- [Gates](gates.md) - the checks before a push\n"),
         f("gates.md", "h-gates", "Run the gates before every push.\nSee https://example.test/gates for the list.\n"),
         f("tests.md", "h-tests", "Run cargo tests one at a time.\n"),
-        f("tests__conflict_ab12.md", "h-conflict", "Run cargo tests one at a time on narko.\n"),
+        f("tests__conflict_ab12.md", "h-conflict", "Run cargo tests one at a time on niche.\n"),
     ]
 }
 
@@ -84,14 +84,14 @@ fn a_removal_needs_no_quote() {
 #[test]
 fn a_merge_names_the_files_it_takes_from_and_they_must_exist() {
     let ok = run(json!({"ops": [{"op": "merge", "file": "tests.md", "merged_from": ["tests__conflict_ab12.md"],
-        "new_text": "Run cargo tests one at a time on narko.\n",
+        "new_text": "Run cargo tests one at a time on niche.\n",
         "evidence": [{"source": "tests.md", "quote": "Run cargo tests one at a time."}]}]}));
     assert_eq!(ok.ops[0].merged_from, r#"["tests__conflict_ab12.md"]"#);
     assert!(flags_of(&ok.ops[0]).is_empty());
     let bases: Vec<Value> = serde_json::from_str(&ok.ops[0].merged_bases).unwrap();
     assert_eq!(
         bases,
-        [json!({"file": "tests__conflict_ab12.md", "hash": "h-conflict", "text": "Run cargo tests one at a time on narko.
+        [json!({"file": "tests__conflict_ab12.md", "hash": "h-conflict", "text": "Run cargo tests one at a time on niche.
 "})],
         "what the merged-away file was, so apply can tell it changed and a revert can put it back"
     );

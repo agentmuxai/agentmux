@@ -22,10 +22,12 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+mod initiatives;
 mod journal;
 mod look;
 mod stuck_watch;
 
+pub use initiatives::{set_wake_source, WakeSource};
 use journal::{JudgeNote, LastTurn};
 use look::Due;
 
@@ -107,6 +109,12 @@ fn parse_turn_ended(data: &serde_json::Value) -> Option<TurnEnded> {
     })
 }
 
+/// The pane of a turn that ended by its process exiting, from an `agentturn` payload.
+fn parse_turn_exited(data: &serde_json::Value) -> Option<String> {
+    let t = PublishedTurn::deserialize(data).ok()?;
+    matches!(t.end, Some(TurnEnd::Exited)).then_some(t.block_id)
+}
+
 /// A turn that has not ended, from an `agentturn` payload: the pane and when the turn started.
 fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
     let t = PublishedTurn::deserialize(data).ok()?;
@@ -120,6 +128,8 @@ fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
 enum Seen {
     Started(String),
     Ended(TurnEnded),
+    /// Its process exited under it: not judged, but the initiatives' books hear of it.
+    Exited(String),
 }
 
 /// Whether a turn is AgentMux's own hidden memory turn: none of the agent's, so nothing about the pane changes with it.
@@ -183,6 +193,19 @@ pub struct Supervisor {
     /// The "finished" notice of the turn a pane's evaluation holds while it judges or waits out its cooldown (the trigger that
     /// started the turn, for the notice's rule): sent by [`Supervisor::note`] when a mute or a limit cancels that evaluation.
     pending_finish: Mutex<HashMap<String, Option<TriggerKind>>>,
+    /// When this Supervisor started (unix ms): an agent it has seen end no turn is quiet since then.
+    started_ms: u64,
+    /// When each pane's last turn ended (unix ms), for the looks at initiatives.
+    turn_ended: Mutex<HashMap<String, u64>>,
+    /// Each pane's agent with an initiative and since when the sweep has seen it running there (unix ms).
+    arrived: Mutex<HashMap<String, (String, u64)>>,
+    /// The panes whose last turn was the one a reminder started: a stop it asks for is raised as ever.
+    after_reminder: Mutex<std::collections::HashSet<String>>,
+    /// The reminders sent, for the tests: nothing delivers them there.
+    #[cfg(test)]
+    sent_reminders: Mutex<Vec<(String, String)>>,
+    #[cfg(test)]
+    during_delivery: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The notices sent, for the tests: the router that carries them out does not exist there.
     #[cfg(test)]
     sent_notices: Mutex<Vec<(String, NotifyKind)>>,
@@ -221,6 +244,14 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         stuck: Default::default(),
         delivering: Mutex::default(),
         pending_finish: Mutex::default(),
+        started_ms: agentmux_common::time::now_ms_u64(),
+        turn_ended: Mutex::default(),
+        arrived: Mutex::default(),
+        #[cfg(test)]
+        sent_reminders: Mutex::default(),
+        after_reminder: Mutex::default(),
+        #[cfg(test)]
+        during_delivery: Mutex::default(),
         #[cfg(test)]
         sent_notices: Mutex::default(),
         #[cfg(test)]
@@ -243,6 +274,8 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         let Some(data) = ev.data.as_ref() else { return };
         if let Some(end) = parse_turn_ended(data) {
             let _ = tx.send(Seen::Ended(end));
+        } else if let Some(block_id) = parse_turn_exited(data) {
+            let _ = tx.send(Seen::Exited(block_id));
         } else if let Some((block_id, started_ms)) = parse_turn_running(data) {
             watching.stuck.running(&block_id, started_ms);
             if starts.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.clone(), started_ms) != Some(started_ms) {
@@ -251,11 +284,17 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         }
     }));
     sup.spawn_stuck_sweep();
+    sup.spawn_initiative_sweep();
     tokio::spawn(async move {
         while let Some(seen) = rx.recv().await {
             let end = match seen {
                 Seen::Started(block_id) => {
                     sup.turn_started(&block_id);
+                    continue;
+                }
+                Seen::Exited(block_id) => {
+                    crate::backend::turn_failed::note(&block_id);
+                    sup.aims_turn_ended(&block_id);
                     continue;
                 }
                 Seen::Ended(end) => end,
@@ -269,6 +308,10 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
             }
             if !hidden_turn(&end.block_id, end.trigger) {
                 sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
+                sup.aims_turn_ended(&end.block_id);
+            } else {
+                // AgentMux's own turn: a failure of it says nothing about the agent's next.
+                crate::backend::turn_failed::take(&end.block_id);
             }
             let sup = sup.clone();
             tokio::spawn(async move {
@@ -332,6 +375,21 @@ impl Supervisor {
         let n = g.entry(block_id.to_string()).or_insert(0);
         *n += 1;
         *n
+    }
+
+    /// The pane's generation as it is now; 0 when nothing has taken it.
+    fn generation_of(&self, block_id: &str) -> u64 {
+        self.generations.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0)
+    }
+
+    /// The next generation, only while the pane is still at `seen`: what was asked for since then is not overtaken.
+    fn next_generation_if(&self, block_id: &str, seen: u64) -> Option<u64> {
+        let mut g = self.generations.lock().unwrap_or_else(|e| e.into_inner());
+        let n = g.entry(block_id.to_string()).or_insert(0);
+        (*n == seen).then(|| {
+            *n += 1;
+            *n
+        })
     }
 
     fn is_current(&self, block_id: &str, generation: u64) -> bool {
@@ -557,7 +615,10 @@ impl Supervisor {
         }
         let ms = started.elapsed().as_millis() as u64;
         let judged = self.note_judgement(block_id, outcome, used, ms)?;
-        self.count_judgement(block_id, judged.is_ok(), judged.as_ref().err().map_or("", String::as_str));
+        // A look at initiatives alone judged no turn: it neither adds to nor ends a run of unjudged ones.
+        if !matches!(turn.aims, judge::Aims::Alone { .. }) {
+            self.count_judgement(block_id, judged.is_ok(), judged.as_ref().err().map_or("", String::as_str));
+        }
         Some(match judged {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),
@@ -704,7 +765,9 @@ impl Supervisor {
         }
         let (mode, auto) = task_facts::mode_in_force(&self.mstore, &block);
         if mode == SupervisorMode::Off {
-            return self.release_auto(block_id, generation, &block);
+            self.release_auto(block_id, generation, &block);
+            // No verdict is asked for it: asked from here, so the look comes after this evaluation and not across it.
+            return self.aims_look_if_overdue(block_id, initiatives::Call::Alone);
         }
         let now_ms = agentmux_common::time::now_ms_u64();
         if self.muted(block_id, generation, &block, mode, now_ms) {
@@ -735,8 +798,11 @@ impl Supervisor {
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         let pre = policy::on_turn_end(&mut state, mode, &facts);
         state.auto = auto;
+        // A stop for the person is told to the person alone: a look taken at its turn sends the agent nothing.
+        let look = if matches!(pre, PreJudge::Pause(_)) { initiatives::Call::AtAsk } else { initiatives::Call::Alone };
         if self.settle_pre_judge(pre, block_id, generation, &mut state, &facts, (notify, trigger)) {
-            return;
+            // No verdict is asked about this turn, so an overdue look at its initiatives is not carried by one.
+            return self.aims_look_if_overdue(block_id, look);
         }
 
         let due = Due::of(mode, &facts, notify);
@@ -904,7 +970,7 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => {
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) | Action::Reminded(_) => {
                 if let Some(trigger) = finished {
                     self.notify_finished(block_id, trigger);
                 }
@@ -1253,6 +1319,11 @@ pub(super) fn fingerprint(digest_text: &str) -> String {
 }
 
 #[cfg(test)]
+pub(super) fn parse_turn_exited_for_test(data: &serde_json::Value) -> Option<String> {
+    parse_turn_exited(data)
+}
+
+#[cfg(test)]
 pub(super) fn parse_turn_ended_for_test(data: &serde_json::Value) -> Option<(String, Option<TriggerKind>, u32)> {
     parse_turn_ended(data).map(|t| (t.block_id, t.trigger, t.steps))
 }
@@ -1316,6 +1387,12 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         stuck: Default::default(),
         delivering: Mutex::default(),
         pending_finish: Mutex::default(),
+        started_ms: agentmux_common::time::now_ms_u64(),
+        turn_ended: Mutex::default(),
+        arrived: Mutex::default(),
+        sent_reminders: Mutex::default(),
+        after_reminder: Mutex::default(),
+        during_delivery: Mutex::default(),
         sent_notices: Mutex::default(),
         told_leads: Mutex::default(),
     })

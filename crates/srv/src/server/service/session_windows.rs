@@ -30,7 +30,7 @@
 //! (`window:theme`, `window:opacity`, [`INHERITED_KEYS`]), under `window.meta`.
 //! They live only on the Window row, and a quit deletes the row, so without
 //! this every quit and relaunch put them back to the defaults
-//! (`RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md` §2). `window:transparent`
+//! (`RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19` §2). `window:transparent`
 //! is not among them: it is a setting of the whole app, in settings.json.
 //!
 //! A window's name and appearance wait in the client's meta

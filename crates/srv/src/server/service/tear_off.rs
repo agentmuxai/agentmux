@@ -25,7 +25,7 @@ struct TearOffArgs {
     /// Optional: the pane's whole tab stack, in order, `block_id` being its
     /// visible tab. Absent (a single block, or one pane tab's pill) → just
     /// `block_id`. Dragging a pane by its header sends it, so no tab is left
-    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+    /// behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
     members: Vec<String>,
 }
 
@@ -273,7 +273,7 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
     // The block now belongs to the target tab. Take its leaf out of the
     // source tree first: a failure below must never leave the source showing
     // a block it no longer owns (the window would mirror that stale tree).
-    if let Err(e) = queue_source_layout_delete(state, &a.source_tab_id, &a.block_id).await {
+    if let Err(e) = leave_source(state, &a.source_tab_id, &a.block_id).await {
         tracing::error!(
             source_tab = %a.source_tab_id,
             "RedockFloatingPane: source layout delete failed — moving the block back: {}",
@@ -402,11 +402,51 @@ fn redock_updates(state: &AppState, source_tab_id: &str, target_tab_id: &str) ->
     updates
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// Set by a test: the floating window closes itself once the move has emptied its tab, before the layout is edited,
+    /// as it can in the app.
+    pub(crate) static SOURCE_WINDOW_CLOSES: ();
+}
+
+/// What a test's `SOURCE_WINDOW_CLOSES` does: the close the app's window would do, only once its tab is empty.
+#[cfg(test)]
+async fn close_source_window_if_a_test_asks(state: &AppState, source_tab_id: &str) {
+    if SOURCE_WINDOW_CLOSES.try_with(|_| ()).is_err() {
+        return;
+    }
+    let emptied = state.srv_state.lock().await.tabs.get(source_tab_id).filter(|t| t.block_ids.is_empty()).map(|t| t.workspace_id.clone());
+    if let Some(workspace_id) = emptied {
+        crate::server::app_api::pane::delete_floater_workspace(state, &workspace_id).await;
+    }
+}
+
+/// Take a moved block's leaf out of the source tree. A floating window closes itself as soon as its tab is empty, which
+/// can be before this runs, and takes the tab with it. With no tab there is no leaf to take out, so that is no failure:
+/// the move goes on and the block gets its place in the target.
+async fn leave_source(state: &AppState, source_tab_id: &str, block_id: &str) -> Result<(), String> {
+    #[cfg(test)]
+    close_source_window_if_a_test_asks(state, source_tab_id).await;
+    let Err(e) = queue_source_layout_delete(state, source_tab_id, block_id).await else { return Ok(()) };
+    if state.srv_state.lock().await.tabs.contains_key(source_tab_id) {
+        return Err(e);
+    }
+    tracing::info!(source_tab = %source_tab_id, block_id = %block_id, "RedockFloatingPane: the floating window closed before its layout was edited: {e}");
+    Ok(())
+}
+
 /// Undo a redock whose layout step failed after the `MoveBlock` saga moved
 /// `block_id` to `target_tab_id`: move it back to `source_tab_id` and, if the
 /// source tree no longer holds it, append it there. Best effort; the caller
 /// is already returning the original error.
 async fn put_redocked_block_back(state: &AppState, block_id: &str, target_tab_id: &str, source_tab_id: &str) {
+    // With the floating window closed there is nowhere to go back to: the block stays where it was moved, with a place.
+    if !state.srv_state.lock().await.tabs.contains_key(source_tab_id) {
+        if let Err(e) = queue_target_layout_insert(state, target_tab_id, block_id, true).await {
+            tracing::error!(target_tab = %target_tab_id, "RedockFloatingPane: placing the block whose source tab is gone failed: {}", e);
+        }
+        return;
+    }
     super::reducer_helpers::compensate_via_reducer(
         state,
         agentmux_common::ipc::Command::MoveBlock {
@@ -458,7 +498,7 @@ async fn redock_stack_member(
         None,
     )
     .await?;
-    if let Err(e) = queue_source_layout_delete(state, source_tab_id, block_id).await {
+    if let Err(e) = leave_source(state, source_tab_id, block_id).await {
         put_redocked_block_back(state, block_id, target_tab_id, source_tab_id).await;
         return Err(format!("redock layout delete failed: {e}"));
     }

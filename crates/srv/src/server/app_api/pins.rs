@@ -363,8 +363,8 @@ mod tests {
         };
         let (_sdir, sender) = tmp("sender.db");
         let (_rdir, receiver) = tmp("receiver.db");
-        let host = sender.instance_ensure("starpower").unwrap();
-        receiver.instance_ensure("narko").unwrap();
+        let host = sender.instance_ensure("stockroom").unwrap();
+        receiver.instance_ensure("niche").unwrap();
         receiver.agent_instance_pin_get_or_set("clare", "stable", &host.instance_id, &host.host_hint, agentmux_common::time::now_secs()).unwrap();
         state.mstore.set_wan_identity(receiver);
 

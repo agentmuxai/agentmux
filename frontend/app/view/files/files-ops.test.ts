@@ -124,3 +124,25 @@ describe("a file job's status line", () => {
         }
     });
 });
+
+describe("what a finished job says when srv wrote something anew over SSH", () => {
+    const note = "Tags and other extended attributes aren't kept over SSH.";
+    const ended = (end: Partial<OpView>) =>
+        opFinishedText({ op_id: "op", kind: "copy", state: "done", done_items: 1, total_items: 1, done_bytes: 1, total_bytes: 1, label: "notes.md", ...end });
+    const failures = [{ path: "/a/x", ok: false, error: "no" }];
+
+    it("adds the note however the job ended", () => {
+        expect(ended({ wrote_anew: true }).text).toBe(`Copied notes.md. ${note}`);
+        expect(ended({ wrote_anew: true, kind: "move" }).text).toBe(`Moved notes.md. ${note}`);
+        expect(ended({ wrote_anew: true, done_items: 2, total_items: 2, failures }).text).toBe(`Copied 1 of 2; x: no. ${note}`);
+        expect(ended({ wrote_anew: true, state: "canceled", total_items: 2 }).text).toBe(`Copy canceled after 1 of 2. ${note}`);
+        expect(ended({ wrote_anew: true, state: "canceled", error: "Nobody answered." }).text).toBe(`Nobody answered. ${note}`);
+        expect(ended({ wrote_anew: true, state: "failed", error: "gone" })).toEqual({ text: `Couldn't copy: gone. ${note}`, tone: "error" });
+    });
+
+    it("says nothing of it when nothing was written anew: a rename, a skip, a job on this computer", () => {
+        expect(ended({}).text).toBe("Copied notes.md");
+        expect(ended({ kind: "move", state: "canceled", total_items: 2 }).text).toBe("Move canceled after 1 of 2");
+        expect(ended({ failures }).text).toBe("Copied 0 of 1; x: no");
+    });
+});

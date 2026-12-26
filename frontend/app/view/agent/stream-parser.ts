@@ -207,6 +207,12 @@ function stripJektEnvelope(body: string, tier: JektTier): string {
 const EMPTY_SKIP_SET: ReadonlySet<string> = new Set<string>();
 const STATIC_EMPTY_SKIP_SET_FN = (): ReadonlySet<string> => EMPTY_SKIP_SET;
 
+/** The open row with `drawn`, the part of a block it ends with, made the `whole` block; null when it doesn't end with it. */
+function rowMadeWhole<T extends { content: string }>(row: T | null, drawn: string, whole: string): T | null {
+    if (!row?.content.endsWith(drawn)) return null;
+    return { ...row, content: row.content.slice(0, row.content.length - drawn.length) + whole };
+}
+
 export class ClaudeCodeStreamParser {
     private buffer: string = "";
     private nodeIdCounter: number = 0;
@@ -614,7 +620,12 @@ export class ClaudeCodeStreamParser {
      * Consecutive text deltas accumulate into the same mutable node (same id,
      * content appended). Switches away from thinking accumulation.
      */
-    private textToNode(event: TextEvent): DocumentNode {
+    private textToNode(event: TextEvent): DocumentNode | null {
+        if (event.replaces !== undefined) {
+            const row = rowMadeWhole(this.currentTextNode, event.replaces, event.content);
+            if (row) this.currentTextNode = row;
+            return row && { ...row };
+        }
         if (this.currentThinkingNode) this.releaseHeldJekts(); // thinking block ended
         this.currentThinkingNode = null;
         if (!this.currentTextNode) {
@@ -632,7 +643,12 @@ export class ClaudeCodeStreamParser {
      * Consecutive thinking deltas accumulate into the same logical node.
      * Switches away from text accumulation.
      */
-    private thinkingToNode(event: ThinkingEvent): DocumentNode {
+    private thinkingToNode(event: ThinkingEvent): DocumentNode | null {
+        if (event.replaces !== undefined) {
+            const row = rowMadeWhole(this.currentThinkingNode, event.replaces, event.content);
+            if (row) this.currentThinkingNode = row;
+            return row && { ...row };
+        }
         if (this.currentTextNode) this.releaseHeldJekts(); // text block ended
         this.currentTextNode = null;
         if (!this.currentThinkingNode) {

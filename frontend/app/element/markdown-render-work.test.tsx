@@ -19,7 +19,7 @@
  * streaming the text grows ~11 commits/sec, so rendering one 32KB response
  * burned 1.7s of main thread in blocks up to 92ms and starved keystrokes in the
  * composer — measured in
- * `docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md` §6, with
+ * `ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22` §6, with
  * `tools/tests/bench-markdown-parse.mjs`. Separately, the unified processor was
  * being rebuilt inside the render memo, adding a fixed ~4ms to every one of
  * those commits.
@@ -197,7 +197,7 @@ describe("Markdown streaming-render work invariants", () => {
 
     /**
      * The DOM half of incremental rendering
-     * (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §6.1).
+     * (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §6.1).
      *
      * #3521 made the PARSE incremental but the render still handed
      * `toJsxRuntime` the whole frozen+tail hast every commit and swapped the

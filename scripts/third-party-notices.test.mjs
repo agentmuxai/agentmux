@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildNotices,
   chooseLicences,
   chromiumCredits,
   jsPackagesFromModules,
@@ -199,6 +200,26 @@ describe("packages on disk", () => {
   it("reports a package it can't cover", () => {
     const { problem } = packageNoticeText(REPO, { name: "x", license: "SSPL-1.0", authors: [], dir: tmp() });
     expect(problem).toMatch(/SSPL-1.0/);
+  });
+});
+
+// The vendored art in Factory and Drone: its licences ask for the credit to go with every copy, and the notices
+// file is the only place the app carries it.
+describe("credits for the vendored art", () => {
+  const notices = () => buildNotices({ repoRoot: REPO, jsPackages: [], rustPackages: null, rustError: "test" }).text;
+
+  it("credits hwn-design: author, source, licence with its link, and what was changed", () => {
+    const text = notices();
+    expect(text).toContain("hwn-design by hina-kura49");
+    expect(text).toContain("https://github.com/hina-kura49/hwn-design");
+    expect(text).toContain("Creative Commons Attribution 4.0 International (CC BY 4.0)");
+    expect(text).toContain("https://creativecommons.org/licenses/by/4.0/");
+    expect(text).toContain("Changes: recolored for AgentMux themes");
+  });
+
+  it("carries useAnimations' copyright and permission text whole", () => {
+    const licence = fs.readFileSync(path.join(REPO, "third_party", "useanimations", "LICENSE"), "utf8");
+    expect(notices()).toContain(licence.replace(/\r\n/g, "\n").trim());
   });
 });
 

@@ -169,6 +169,7 @@ pub(crate) fn test_state() -> AppState {
         identity_store: mstore.clone(),
         work_store: mstore.clone(),
         cron_store: None,
+        jobs_are_the_hosts: false,
         filestore,
         global_transcript_store: None,
         event_bus: event_bus.clone(),
@@ -5269,7 +5270,7 @@ async fn askpass_answers_only_a_live_secret_and_only_through_the_user() {
     let secret = askpass::grant(askpass::AskpassGrant {
         agent_block_id: "askpass-no-such-block".into(),
         agent: "korp".into(),
-        connection: "area54".into(),
+        connection: "atrium".into(),
         user_pane: false,
     });
     let (status, json) = post_json(
