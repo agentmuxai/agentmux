@@ -35,10 +35,13 @@ impl Fixture {
         Self::dir_for(&self.cfg())
     }
     fn run_in(&self, cfg: &str) -> Report {
+        self.run_at(cfg, CWD)
+    }
+    fn run_at(&self, cfg: &str, cwd: &str) -> Report {
         reconcile_before_spawn(
             &self.fs,
             &self.store,
-            &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) },
+            &SpawnMemory { uid: UID, provider: "claude", config_dir: Some(cfg), cwd, overridden: false, history_stores: Some(&[]) },
             Duration::from_secs(10),
         )
     }
@@ -1038,6 +1041,7 @@ fn a_new_agents_first_notes_are_recorded_while_it_runs() {
 fn a_new_agents_first_notes_follow_a_switch_made_before_anything_recorded_them() {
     let f = fixture();
     f.run();
+    log_start(&f, &f.cfg(), CWD);
     f.put("MEMORY.md", "- [a](a.md)\n");
     f.put("a.md", "the first fact");
     let (_config, cfg, dir) = other_account();
@@ -1055,6 +1059,7 @@ fn a_change_made_just_before_the_switch_follows_with_no_deletion_beside_it() {
     f.put("MEMORY.md", "idx");
     f.put("notes.md", "v1");
     f.run();
+    log_start(&f, &f.cfg(), CWD);
     f.put("notes.md", "v2");
     f.put("new.md", "added");
     let (_config, cfg, dir) = other_account();
@@ -1175,6 +1180,58 @@ fn an_old_folder_that_cannot_be_listed_is_passed_over() {
     if unlisted {
         assert_eq!((r.skipped, read(&dir, "MEMORY.md").as_deref()), (None, Some("idx")));
     }
+}
+
+/// A folder the agent had to itself, and that is no longer its alone since: what is written there now may be somebody else's.
+/// The agent has moved to another working directory.
+#[test]
+fn a_folder_met_before_gives_nothing_once_it_is_no_longer_the_agents_alone() {
+    let taken = |since: &dyn Fn(&Fixture)| {
+        let f = fixture();
+        f.put("MEMORY.md", "idx");
+        f.put("gone.md", "v1");
+        f.run();
+        log_start(&f, &f.cfg(), CWD);
+        since(&f);
+        f.put("a.md", "whose is it");
+        std::fs::remove_file(f.dir().join("gone.md")).unwrap();
+        let (_config, cfg, _) = other_account();
+        let r = f.run_at(&cfg, "/work/moved");
+        assert_eq!(r.skipped, None);
+        let dir = crate::backend::memory::native_files::memory_dir_for_cwd(&cfg, "/work/moved");
+        (read(&dir, "MEMORY.md"), read(&dir, "a.md"), read(&dir, "gone.md"))
+    };
+    let own = Some("idx".to_string());
+    assert_eq!(taken(&|_| {}), (own.clone(), Some("whose is it".into()), None), "while it is its alone");
+    let nothing = (own, None, Some("v1".to_string()));
+    // Another agent works inside that directory, and hasn't started yet, so it has no claim.
+    let another = |f: &Fixture| {
+        let mut other = crate::backend::storage::agents::test_agent_def("other", "other", "claude", "agent", 1, "");
+        other.working_directory = format!("{CWD}/sub");
+        f.store.agent_def_insert(&mut other).unwrap();
+    };
+    assert_eq!(taken(&another), nothing, "another agent's working directory");
+    // A settings file moves the account's memory folder.
+    let settings = |f: &Fixture| std::fs::write(f.config.path().join("settings.json"), r#"{"autoMemoryDirectory": "/elsewhere"}"#).unwrap();
+    assert_eq!(taken(&settings), nothing, "the memory folder is set elsewhere");
+}
+
+/// The folder's repository has linked worktrees since: whoever works in one of them writes to the same folder.
+#[test]
+fn a_folder_met_before_gives_nothing_once_its_repository_has_worktrees() {
+    let f = fixture();
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = repo.path().canonicalize().unwrap().display().to_string();
+    std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+    let of = |cfg: &str| crate::backend::memory::native_files::memory_dir_for_cwd(cfg, &cwd);
+    put_in(&of(&f.cfg()), "MEMORY.md", "idx");
+    assert_eq!(f.run_at(&f.cfg(), &cwd).adopted, 1);
+    log_start(&f, &f.cfg(), &cwd);
+    std::fs::create_dir_all(repo.path().join(".git/worktrees/side")).unwrap();
+    assert!(crate::backend::claude_layout::has_linked_worktrees(repo.path()), "the repository has a linked worktree");
+    put_in(&of(&f.cfg()), "a.md", "whose is it");
+    f.run();
+    assert_eq!((f.head_body("MEMORY.md").as_deref(), f.head_body("a.md")), (Some("idx"), None));
 }
 
 /// Another agent's record holds the text already: held for the adoption list, as at any first sighting.
