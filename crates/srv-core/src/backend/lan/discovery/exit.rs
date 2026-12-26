@@ -9,8 +9,32 @@
 //! stopped by name, the process outlives its own shutdown until something kills it.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use super::LanDiscoveryController;
+use super::{LanDiscovery, LanDiscoveryController};
+
+/// How long each of the daemon's two answers is waited for. It answers in milliseconds.
+const DAEMON_ANSWER_WAIT: Duration = Duration::from_millis(500);
+
+impl LanDiscovery {
+    /// Withdraws the service, then ends the daemon, waiting for its answer to each: the goodbye has been sent by the
+    /// time this returns, and there is still someone to take the answers.
+    pub(super) fn stop_daemon(&self) {
+        match self.daemon.unregister(&self.service_fullname) {
+            Ok(answer) => {
+                let _ = answer.recv_timeout(DAEMON_ANSWER_WAIT);
+            }
+            // Likely already unregistered; do not warn loudly.
+            Err(e) => tracing::debug!("mDNS unregister returned: {e}"),
+        }
+        match self.daemon.shutdown() {
+            Ok(answer) => {
+                let _ = answer.recv_timeout(DAEMON_ANSWER_WAIT);
+            }
+            Err(e) => tracing::debug!("mDNS daemon shutdown returned: {e}"),
+        }
+    }
+}
 
 impl LanDiscoveryController {
     /// Stops the daemon, which withdraws this instance's record and its mDNS service, and starts no

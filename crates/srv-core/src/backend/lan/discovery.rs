@@ -1329,13 +1329,7 @@ impl LanDiscovery {
             let _ = tx.send(());
         }
         self.withdraw_instance_record();
-        if let Err(e) = self.daemon.unregister(&self.service_fullname) {
-            // Likely already unregistered; do not warn loudly.
-            tracing::debug!("mDNS unregister returned: {e}");
-        }
-        if let Err(e) = self.daemon.shutdown() {
-            tracing::debug!("mDNS daemon shutdown returned: {e}");
-        }
+        self.stop_daemon();
     }
 }
 
