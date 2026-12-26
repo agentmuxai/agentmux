@@ -3,11 +3,10 @@
 
 //! Would the OS firewall let LAN peers reach us? Pure rule logic, no OS calls.
 //!
-//! SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2 and 4.3. On 2026-09-30 narko had LAN
-//! enabled, started its listeners, registered its mDNS service, logged no
-//! warning, and never saw a peer, because Windows Defender Firewall had no
-//! inbound allow rule for the active Private profile (and 606 stale per-path
-//! rules, none of them for the running binary). Nothing in AgentMux could say so.
+//! SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2 and 4.3. A host can have LAN on, its
+//! listeners started and its mDNS service registered, log no warning and never
+//! see a peer, when Windows Defender Firewall has no inbound allow rule for the
+//! active profile (rules for other copies of the program do not count).
 //!
 //! This module decides, from a snapshot of the firewall rules and the adapters'
 //! network categories, whether each interface is covered, and what the status

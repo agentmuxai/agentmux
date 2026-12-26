@@ -805,8 +805,8 @@ mod tests {
             !conflicts,
             "this platform was measured as ALLOWING the wildcard bind \
              alongside loopback (Windows 2026-09-06, macOS 2026-09-09 — \
-             issue #3137); if it now conflicts, the platform note in the same \
-             report is stale"
+             issue #3137); if it now conflicts, update the platform note above \
+             this test and check the listeners that rely on it"
         );
     }
 

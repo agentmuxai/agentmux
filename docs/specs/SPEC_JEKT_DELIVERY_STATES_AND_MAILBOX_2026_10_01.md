@@ -10,7 +10,7 @@
 - `SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24.md` — the relay lease, so one instance at a time owns an agent.
 - `SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` — trust fields a stored jekt must keep (§8).
 - [`docs/retro/RETRO_DEFERRED_RESTART_NEVER_RESPAWNS_2026_09_29.md`](../retro/RETRO_DEFERRED_RESTART_NEVER_RESPAWNS_2026_09_29.md) — four jekts sat "QUEUED… starting up" for an hour.
-- `SPEC_LAN_FIREWALL_SETUP_2026_10_01` (AgentX, proposed) — the same afternoon, LAN jekts between two machines failed with no warning anywhere because a Windows Firewall rule covered only the Public profile. The LAN tier fails silently in the same way the relay tier does (§3.4).
+- `SPEC_LAN_FIREWALL_SETUP_2026_10_01` — the LAN tier can fail as silently as the relay tier does (§3.4): a firewall rule that does not cover the active profile drops LAN jekts with no warning.
 - Superseded, kept for history: `SPEC_NO_MIDTURN_DELIVERY_2026_09_23.md`, `SPEC_JEKT_DEFERRED_DELIVERY_NO_MIDTURN_INTERRUPT_2026_09_10.md`.
 
 ## 1. The incident that prompted this (2026-10-01, UTC)

@@ -5,7 +5,6 @@ recent or canonical spec is listed first; earlier specs are shown when they
 document a different decision or design phase.
 
 See also:
-- `docs/analysis/` — root-cause analyses and investigations
 - [`docs/retro/`](../retro/) — incident retrospectives
 - [`docs/architecture/`](../architecture/) — long-lived architecture docs
 

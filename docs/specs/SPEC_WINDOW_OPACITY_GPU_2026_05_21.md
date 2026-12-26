@@ -177,7 +177,7 @@ bug.
   `docs/retro/cef-transparency-empirical-2026-05-11.md`,
   `docs/retro/cef-transparency-session-2-2026-05-11.md` — the Linux attempts
   and the unresolved opaque-raster finding.
-- `docs/analysis/opacity-inconsistency.md`, `specs/SPEC_WINDOW_TRANSPARENCY.md`.
+- `opacity-inconsistency`, `specs/SPEC_WINDOW_TRANSPARENCY.md`.
 - `scripts/resolve-cef-runtime.sh` — how the patched `libcef` is bundled.
-- `docs/analysis/CRASH_GPU_PROCESS_FATAL_2026_05_20.md` — the GPU crashes that
+- `CRASH_GPU_PROCESS_FATAL_2026_05_20` — the GPU crashes that
   masked this bug (separate problem).

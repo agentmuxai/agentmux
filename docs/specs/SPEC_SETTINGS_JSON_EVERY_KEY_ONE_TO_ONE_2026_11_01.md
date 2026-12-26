@@ -5,7 +5,7 @@
 **Requested by:** the operator, through AgentY (task #16467, build #16468). Their words (2026-11-01): "in that case, should the settings.json should have all the settings with defaults commented out. currently it appears to be a subset. we also want to add a guard that gets 1-to-1. This makes it easy for users save and restore their settings. for now they can just copy/paste into the file. lets also think through edge cases and add guards".
 **Author:** Loap@narko.
 **Checked against:** `origin/main` at `e4f374c61` (v0.60.10). Numbers below are from that commit.
-**Related:** `frontend/app/view/settings/settings-defaults.test.ts` (the existing check that defaults agree), `docs/analysis/settings-json-divergence.md` (why old files look different), Agent1's #16466 (opens settings.json in AgentMux's Editor), Opaz (the docs page).
+**Related:** `frontend/app/view/settings/settings-defaults.test.ts` (the existing check that defaults agree), `settings-json-divergence` (why old files look different), Agent1's #16466 (opens settings.json in AgentMux's Editor), Opaz (the docs page).
 
 ---
 

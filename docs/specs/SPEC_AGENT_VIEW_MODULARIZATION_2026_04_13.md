@@ -167,7 +167,7 @@ frontend/app/view/agent/
 │   │                                              regardless of banner state.
 │   │                                              (Separate from this spec — just
 │   │                                              referenced as the target structure;
-│   │                                              see docs/analysis/agent-pane-rich-
+│   │                                              see agent-pane-rich-
 │   │                                              features-structure-2026-04-13.md §4.1.)
 │   │
 │   └── (20 existing components unchanged)

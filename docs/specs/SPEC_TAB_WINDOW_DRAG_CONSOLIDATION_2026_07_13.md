@@ -132,8 +132,8 @@ Already has an accurate, current status comment (2026-07-11, on the issue itself
 - `docs/specs/SPEC_FLOATING_PANE_DND_RETHINK_2026_06_22.md` — R1/R2/R3 (§2.6, §2.7, §3.5)
 
 **Analysis:**
-- `docs/analysis/ANALYSIS_TEAR_OFF_PERF_2026_06_13.md` — pane-vs-tab tear-off perf, VS Code comparison
-- `docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15.md` — #1461's defect triage
+- `ANALYSIS_TEAR_OFF_PERF_2026_06_13` — pane-vs-tab tear-off perf, VS Code comparison
+- `ANALYSIS_BROWSER_PANE_REDOCK_BLACK_TYPING_LOCK_2026_06_15` — #1461's defect triage
 - `docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md` — persistence clobber mechanism behind §2.4
 
 **Tracking:**
