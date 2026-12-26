@@ -60,6 +60,17 @@ function textFieldOf(target: EventTarget | null): HTMLInputElement | HTMLTextAre
 /** How far the pointer moves, in CSS px, before a press in a field counts as a drag. */
 export const DRAG_SLOP_PX = 4;
 
+/** A field's selection, as read from it. */
+interface Held {
+    start: number;
+    end: number;
+    dir: "forward" | "backward" | "none";
+}
+
+function selectionOf(field: Field): Held {
+    return { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0, dir: field.selectionDirection ?? "none" };
+}
+
 interface Drag {
     field: HTMLInputElement | HTMLTextAreaElement;
     /** Where the press was, to tell a drag from a click. */
@@ -71,7 +82,9 @@ interface Drag {
     pointerId: number;
     /** The field's box, read once in the drag (the page does not move under a held press), or null before. */
     box: DOMRect | null;
-    /** The fixed end of the selection, read at the first move. */
+    /** The selection at the first move, before the engine moved anything. */
+    first: Held | null;
+    /** The fixed end of the selection, known once the drag is marked. Null for a word or line drag. */
     anchor: number | null;
     /** Where the pointer is now. */
     at: { x: number; y: number };
@@ -80,7 +93,7 @@ interface Drag {
     /** The press was a double or triple click: the engine selects by word or line and keeps doing so. */
     multi: boolean;
     /** Where the selection was when the focus left, to put back. */
-    lost: { start: number; end: number; dir: "forward" | "backward" | "none" } | null;
+    lost: Held | null;
 }
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -106,18 +119,18 @@ function selectionToward(doc: Document, field: Field, anchor: number, x: number,
 }
 
 /**
- * The end of the selection that stays put while the pointer drags the other. Read at the first move, before the
- * engine has moved anything: later, a selection with no direction no longer says which end the press was.
+ * The end of the selection that stays put while the pointer drags the other. It comes from the press and the
+ * selection at the first move, before the engine had moved anything: later, a selection with no direction no longer
+ * says which end the press was. Finding the press's caret lays the page out, so only a drag asks, not a click.
  */
-function anchorOf(doc: Document, d: Drag): number {
-    const press = caretInField(doc, d.field, d.x, d.y);
+function anchorOf(doc: Document, d: Drag, box: DOMRect): number {
+    const press = caretInField(doc, d.field, d.x, d.y, box);
     // A plain press starts the selection where it lands, whatever was selected: on macOS a press inside a selection
     // leaves it in place until the pointer moves.
     if (!d.shift && press !== null) return press;
-    const start = d.field.selectionStart ?? 0;
-    const end = d.field.selectionEnd ?? 0;
-    if (d.field.selectionDirection === "backward") return end;
-    if (d.field.selectionDirection === "forward" || start === end) return start;
+    const { start, end, dir } = d.first ?? selectionOf(d.field);
+    if (dir === "backward") return end;
+    if (dir === "forward" || start === end) return start;
     // A Shift+press that extended a selection with no direction: the end farther from the press stays.
     return press !== null && press - start < end - press ? end : start;
 }
@@ -131,6 +144,11 @@ function anchorOf(doc: Document, d: Drag): number {
 function markDrag(doc: Document, d: Drag): void {
     d.marked = true;
     beginSelectDrag();
+    // Before the attribute below goes on: the box is read once for the drag, and here it costs least.
+    if (!d.multi) {
+        d.box = d.field.getBoundingClientRect();
+        d.anchor = anchorOf(doc, d, d.box);
+    }
     d.field.setAttribute(FIELD_ATTR, "");
     // The field keeps the pointer: nothing else is hovered and the release lands on the field, not on a pane or row, with no
     // rule that restyles the page (the old root attribute restyled all of it at this first move).
@@ -159,9 +177,8 @@ function restoreFocus(d: Drag): void {
  */
 function followPointer(doc: Document, d: Drag): void {
     if (!d.marked || d.anchor === null || d.multi || !d.field.isConnected) return;
-    // The box is read once for the drag, on the first move that needs it: a read on every move laid out a page the drag had just restyled.
-    d.box ??= d.field.getBoundingClientRect();
-    const sel = selectionToward(doc, d.field, d.anchor, d.at.x, d.at.y, d.box);
+    // The box was read once, when the drag was marked: a read on every move laid out a page the drag had just restyled.
+    const sel = selectionToward(doc, d.field, d.anchor, d.at.x, d.at.y, d.box ?? undefined);
     const f = d.field;
     if (!sel || (f.selectionStart === sel.start && f.selectionEnd === sel.end && f.selectionDirection === sel.dir)) return;
     try {
@@ -191,7 +208,7 @@ export function installTextDragGuard(win: Window = window): () => void {
         if (p.button !== 0 || (p.pointerType && p.pointerType !== "mouse" && p.pointerType !== "pen")) return;
         const field = textFieldOf(p.target);
         if (!field) return;
-        drag = { field, x: p.clientX, y: p.clientY, marked: false, pointerId: p.pointerId, box: null, anchor: null, at: { x: p.clientX, y: p.clientY }, shift: p.shiftKey, multi: false, lost: null };
+        drag = { field, x: p.clientX, y: p.clientY, marked: false, pointerId: p.pointerId, box: null, first: null, anchor: null, at: { x: p.clientX, y: p.clientY }, shift: p.shiftKey, multi: false, lost: null };
     };
 
     // A double or triple click selects by word or line: the engine keeps that granularity, so leave it be.
@@ -219,11 +236,7 @@ export function installTextDragGuard(win: Window = window): () => void {
         const related = (e as FocusEvent).relatedTarget;
         // Focus leaving the page (a window switch) is not a theft.
         if (!related) return;
-        d.lost = {
-            start: d.field.selectionStart ?? 0,
-            end: d.field.selectionEnd ?? 0,
-            dir: d.field.selectionDirection ?? "none",
-        };
+        d.lost = selectionOf(d.field);
         win.requestAnimationFrame(() => {
             if (drag === d) restoreFocus(d);
         });
@@ -238,7 +251,7 @@ export function installTextDragGuard(win: Window = window): () => void {
             return;
         }
         drag.at = { x: p.clientX, y: p.clientY };
-        drag.anchor ??= anchorOf(doc, drag);
+        drag.first ??= selectionOf(drag.field);
         if (!drag.marked && Math.hypot(p.clientX - drag.x, p.clientY - drag.y) >= DRAG_SLOP_PX) markDrag(doc, drag);
         follow();
     };

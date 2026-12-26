@@ -95,6 +95,26 @@ describe("the text drag guard", () => {
         expect(dragging()).toBe(true);
     });
 
+    it("lays nothing out for a click whose pointer moves a pixel or two", () => {
+        // Where the press was costs a layout to find out, so it waits for a move that is a drag (#45977).
+        const root = mount('<input id="f" value="hello world">');
+        const f = root.querySelector("input")!;
+        const probe = vi.fn(() => null);
+        Object.assign(document, { caretPositionFromPoint: probe });
+        const rect = vi.spyOn(Element.prototype, "getBoundingClientRect");
+        try {
+            press(f);
+            pointer("pointermove", 1, f, 1);
+            pointer("pointermove", 1, f, 2);
+            pointer("pointerup", 0, f, 2);
+            expect(rect).not.toHaveBeenCalled();
+            expect(probe).not.toHaveBeenCalled();
+        } finally {
+            rect.mockRestore();
+            delete (document as Partial<Document> & { caretPositionFromPoint?: unknown }).caretPositionFromPoint;
+        }
+    });
+
     it.each(["text", "search", "email", "url", "tel", "password", "number"])("guards a %s field and a textarea", (type) => {
         const root = mount(`<input type="${type}"><textarea></textarea>`);
         drag(root.querySelector("input")!);
