@@ -9,6 +9,7 @@ import type { AnswerKind } from "./log";
 import {
     AGENT_BLOCK_IDS,
     AGENTS,
+    ASKER,
     DEMO,
     type DemoStoryState,
     seedAgentLines,
@@ -55,6 +56,8 @@ export function createStore(mode: "empty" | "seed"): {
     turns: Record<string, turns.TurnState>;
     dealer: Dealer;
     io: turns.TurnIo;
+    /** Counts the controller statuses sent, as srv numbers them. */
+    statusVersion: number;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
@@ -81,7 +84,8 @@ export function createStore(mode: "empty" | "seed"): {
             phase: 0,
             moves: {},
             started: {},
-            busy: AGENTS.filter((agent) => agent.state === "working").map((agent) => agent.slug),
+            // The question is open when the page loads, so its agent is mid-turn.
+            busy: [ASKER],
             filed: [],
         },
         list: () => [...copy.values()],
@@ -90,6 +94,7 @@ export function createStore(mode: "empty" | "seed"): {
         dealer: createDealer(Date.now()),
         // The socket sets `emit`; until it does there is nobody to tell.
         io: { emit: () => {}, after: (ms, run) => void setTimeout(run, ms) },
+        statusVersion: 1,
     };
 }
 
@@ -156,7 +161,8 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
 
 function answerController(blockId: string, mode: "empty" | "seed", store: DemoStore): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
-    const agent = AGENTS.find((row) => row.blockId === blockId);
+    // A second view of an agent is in the same turn as its first.
+    const agent = turns.agentFor(store, blockId);
     if (!agent) return { body: { data: null }, answer: "empty" };
     const turnActive = Boolean(store.story.busy?.includes(agent.slug));
     return {
@@ -181,6 +187,9 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
     if (!existing || !meta || typeof meta !== "object") return { body: { data: null }, answer: "empty" };
     const nextMeta: Obj = { ...((existing.meta as Obj | undefined) ?? {}) };
     for (const [name, value] of Object.entries(meta as Obj)) {
+        // A pane marks itself as waiting on the person, which turns its tab's moving bar into a still line. The
+        // demo's tab stays in progress while it asks.
+        if (name === "term:awaiting_user") continue;
         if (value === null) delete nextMeta[name];
         else nextMeta[name] = value;
     }
@@ -330,28 +339,12 @@ function answerTurn(command: string, data: Obj, store: DemoStore): { data: unkno
         return { data: { withdrawn: turns.withdraw(store, block, String(data.message_id ?? "")) }, answer: "copy" };
     }
     if (command === "agentcancel") {
-        dismissQuestion(store);
+        if (turns.dismiss(store)) turns.drain(store, turns.agentFor(store, DEMO.askerBlock)!);
         return { data: null, answer: "copy" };
     }
     // The pane's own shutdown is answered by agents.ts; its turn ends first.
     if (command === "agentshutdown") turns.halt(store, block);
     return null;
-}
-
-function dismissQuestion(store: DemoStore): void {
-    if (store.story.paymentProvider !== null || store.story.dismissed) return;
-    store.story.dismissed = true;
-    const foreman = AGENTS.find((a) => a.blockId === DEMO.agentBlock)!;
-    const lines = [
-        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "denied", duration: 0.1, result: "Cancelled" },
-        { type: "text", content: "No answer, so I'll leave the payment stub for now." },
-        { type: "result", subtype: "success" },
-    ];
-    const events = [...turns.append(store, foreman, lines.map((line) => JSON.stringify(line))), boardChanged(), ...runtimeChanged(store.story)];
-    store.io.after(0, () => {
-        for (const event of events) store.io.emit(event);
-        turns.drain(store, foreman);
-    });
 }
 
 type KanbanAct = { action?: string; id?: string; agent?: string; text?: string; rank?: number };
@@ -408,29 +401,17 @@ function boardChanged(): Obj {
     return { event: "workqueue:changed", data: null };
 }
 
-/** The foreman's and the tester's rows, so the status bar and Fleet follow what they are doing. */
-function runtimeChanged(story: DemoStoryState): Obj[] {
-    return seedRuntime(story)
-        .filter((r) => r.name === "foreman" || r.name === "endpoint-tests")
-        .map((row) => ({ event: `agentruntime:changed:${String(row.agent_id)}`, data: row }));
-}
-
 /**
- * The lines the story has added to a pane's agent since phase `from`: written to its transcript, and sent to the open
+ * The lines the story has added since phase `from`: written to the asking agent's transcript, and sent to its open
  * pane, which reads its history only once.
  */
-function appended(store: DemoStore, from: number, block: string): Obj[] {
+function appended(store: DemoStore, from: number): Obj[] {
     const story = store.story;
-    const agent = turns.agentFor(store, block)!;
+    const agent = turns.agentFor(store, DEMO.askerBlock)!;
     const now = Date.now();
-    const read = (at: DemoStoryState) => (block === DEMO.agentBlock ? seedAgentLines(now, at) : seedNeutralAgentLines(now, block, at));
+    const read = (at: DemoStoryState) => seedNeutralAgentLines(now, DEMO.askerBlock, at);
     const before = read({ ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
     return turns.append(store, agent, read(story).slice(before));
-}
-
-/** The panes the story writes in after the answer: the foreman's, and the tester's who does the work. */
-function told(store: DemoStore, from: number): Obj[] {
-    return [DEMO.agentBlock, "demo-agent-endpoint-tests"].flatMap((block) => appended(store, from, block));
 }
 
 /** When each later step of the story happens after the answer, in milliseconds. */
@@ -443,29 +424,31 @@ function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; d
         store.story.paymentProvider = provider;
         return {};
     }
-    // Their transcripts are read before the answer lands, and a turn the tester is in ends before the story writes.
-    for (const block of [DEMO.agentBlock, "demo-agent-endpoint-tests"]) turns.transcript(store, turns.agentFor(store, block)!);
-    turns.cut(store, turns.agentFor(store, "demo-agent-endpoint-tests")!);
-    store.story.paymentProvider = provider;
-    store.story.dismissed = false;
-    store.story.phase = 1;
+    const asker = turns.agentFor(store, DEMO.askerBlock)!;
+    // Its transcript is read before the answer lands, and a turn it is in ends before the story writes.
+    turns.transcript(store, asker);
+    turns.cut(store, asker);
+    Object.assign(store.story, { paymentProvider: provider, dismissed: false, halted: false, phase: 1 });
     const later = STORY_STEPS.map((after, i) => ({
         after,
         make: () => {
+            if (store.story.halted) return [];
             const from = store.story.phase ?? 1;
             store.story.phase = i + 2;
-            const events = told(store, from);
+            const events = appended(store, from);
             if (store.story.phase >= STORY_DONE) {
-                events.push(boardChanged(), ...runtimeChanged(store.story));
-                // Whatever waited behind the story runs once these events are out.
+                events.push(boardChanged());
+                // Once these events are out the turn is over, and whatever waited behind the story runs.
                 store.io.after(0, () => {
-                    for (const block of [DEMO.agentBlock, "demo-agent-endpoint-tests"]) turns.drain(store, turns.agentFor(store, block)!);
+                    turns.setWorking(store, asker, false);
+                    turns.drain(store, asker);
                 });
             }
             return events;
         },
     }));
-    const events = [...told(store, 0), boardChanged(), ...runtimeChanged(store.story)];
+    turns.setWorking(store, asker, true);
+    const events = [...appended(store, 0), boardChanged()];
     return { events, delay: REPLY_DELAY_MS, later };
 }
 
@@ -666,6 +649,8 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
 }
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    // A Claude pane holds what is typed until it knows the model API can be reached.
+    if (command === "connectivity.status") return { data: connectivityStatus(), answer: "shape" };
     // The Memory pages read these, and break without the lists; the demo keeps nothing yet.
     if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
     if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
@@ -712,7 +697,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
         const lines = agent
             ? turns.transcript(store!, agent)
             : blockId === DEMO.agentBlock
-              ? seedAgentLines(Date.now(), store?.story)
+              ? seedAgentLines(Date.now())
               : seedNeutralAgentLines(Date.now(), blockId, store?.story);
         if (command === "blockfile:line_count") {
             return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
@@ -733,6 +718,11 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     if (command === "agent:open_tail") return { data: null, answer: "empty" };
     if (command === "agent:session:read") return { data: { content: undefined, modts: 0 }, answer: "empty" };
     return null;
+}
+
+function connectivityStatus(): Obj {
+    const online = (service: string, label: string) => ({ service, label, state: "online", since_ms: 0, last_error: null });
+    return { revision: 1, services: [online("internet", "Internet"), online("model_api:anthropic", "Anthropic API")] };
 }
 
 function fileProbe(data?: Obj): Obj | null {

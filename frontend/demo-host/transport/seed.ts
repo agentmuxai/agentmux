@@ -21,6 +21,8 @@ export const DEMO = {
     board: "demo-board",
     boardSlug: "acme-web",
     agentBlock: "demo-agent-foreman",
+    /** The agent that loads with the open question. */
+    askerBlock: "demo-agent-totals-service",
     editorFile: "/acme-web/src/components/Header.tsx",
     product: "acme-web",
     boardName: "Acme Web",
@@ -31,9 +33,12 @@ type Obj = Record<string, unknown>;
 /** The size the app gives a pane (frontend/layout/lib/types.ts). */
 const DefaultNodeSize = 10;
 
+/** The agent in the second pane tab: it is mid-task and waits on the visitor's answer. */
+export const ASKER = "totals-service";
+
 /** Story branches the visitor's own actions can take in the in-memory demo. */
 export type DemoStoryState = {
-    /** The payment-provider option chosen for the question the foreman brings. */
+    /** The payment-provider option chosen for the question the Codex agent asks. */
     paymentProvider: string | null;
     /** The one named Kanban card was dragged to its agent. */
     movedCard: boolean;
@@ -51,6 +56,8 @@ export type DemoStoryState = {
     filed?: string[];
     /** The visitor closed the payment question without answering it. */
     dismissed?: boolean;
+    /** The visitor stopped the work that followed the answer. */
+    halted?: boolean;
 };
 
 function row(otype: string, oid: string, extra: Obj): Obj {
@@ -83,8 +90,7 @@ export const AGENTS = [
         color: "#e0808c", // colour: fixed
         provider: "claude",
         model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
-        state: "idle",
-        line: "Waiting for your answer on the payment stub",
+        line: "Split the cart work and passed it on",
         seat: { role: "foreman", lead: null, area: null },
         tab: "web",
     },
@@ -95,8 +101,7 @@ export const AGENTS = [
         color: "#d89161", // colour: fixed
         provider: "codex",
         model: { id: "gpt-6-astra", label: "GPT-6-Astra" },
-        state: "working",
-        line: "Adding GET /cart/total with tax",
+        line: "Waiting for your answer on the payment stub",
         seat: { role: "worker", lead: "delivery-lead", area: null },
         tab: "web",
     },
@@ -107,7 +112,6 @@ export const AGENTS = [
         color: "#7c9ee8", // colour: fixed
         provider: "opencode",
         model: { id: "openai/gpt-5.6-terra", label: "GPT-5.6-Terra" },
-        state: "idle",
         line: "Header shows the cart total",
         seat: { role: "worker", lead: "delivery-lead", area: null },
         tab: "web",
@@ -119,8 +123,7 @@ export const AGENTS = [
         color: "#67b58c", // colour: fixed
         provider: "hermes",
         model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
-        state: "idle",
-        line: "Ready to write the stub tests",
+        line: "Wrote the header total test",
         seat: { role: "platform_tester", lead: "delivery-lead", area: null },
         tab: "web",
     },
@@ -131,7 +134,6 @@ export const AGENTS = [
         color: "#d6c168", // colour: fixed
         provider: "agy",
         model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
-        state: "idle",
         line: "Split the cart total work and checked it",
         seat: { role: "leader", lead: "foreman", area: "cart and checkout" },
         tab: "web",
@@ -143,7 +145,6 @@ export const AGENTS = [
         color: "#b48ad6", // colour: fixed
         provider: "claude",
         model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
-        state: "idle",
         line: "Wrote the checkout plan",
         seat: { role: "leader", lead: "foreman", area: "product" },
         tab: "product",
@@ -155,7 +156,6 @@ export const AGENTS = [
         color: "#5fb8c4", // colour: fixed
         provider: "agy",
         model: { id: "gemini-3-pro", label: "Gemini 3 Pro" },
-        state: "idle",
         line: "Read the checkout support notes",
         seat: { role: "worker", lead: "product-lead", area: null },
         tab: "product",
@@ -167,7 +167,6 @@ export const AGENTS = [
         color: "#9bb85c", // colour: fixed
         provider: "claude",
         model: { id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
-        state: "idle",
         line: "Rollback is one click now",
         seat: { role: "leader", lead: "foreman", area: "platform" },
         tab: "platform",
@@ -179,7 +178,6 @@ export const AGENTS = [
         color: "#d683ad", // colour: fixed
         provider: "codex",
         model: { id: "gpt-6-astra", label: "GPT-6-Astra" },
-        state: "idle",
         line: "Test run is down to 4 minutes",
         seat: { role: "worker", lead: "platform-lead", area: null },
         tab: "platform",
@@ -260,7 +258,7 @@ export function seedObjects(): Map<string, Obj> {
             pinnedtabids: [],
             activetabid: DEMO.tab,
         }),
-        // The story is on the first tab: the agent with the open question beside the board it is on.
+        // The story is on the first tab: its crew beside the board the open question is on.
         ...windowTab(DEMO.tab, DEMO.layout, DEMO.boardName, "web", { id: DEMO.kanban, meta: { view: "kanban" } }),
         ...windowTab(DEMO.productTab, DEMO.productLayout, "Acme Product", "product", {
             id: DEMO.productEditor,
@@ -275,16 +273,17 @@ export function seedObjects(): Map<string, Obj> {
 }
 
 /**
- * A created agent pane shows one of the story's agents, not an empty picker: the foreman, which holds the
- * question, unless its pane is already open, then the next one that is not. With all of them open, a second view of
+ * A created agent pane shows one of the story's agents, not an empty picker: the foreman, unless its pane is
+ * already open, then the next one that is not. With all of them open, a second view of
  * the next teammate, in a block of its own.
  */
 export function seededCreatedBlock(def: unknown, shown: Set<string> = new Set(), made = 0): { oid?: string; meta: Obj } | null {
     const meta = (def as { meta?: Obj } | null)?.meta ?? {};
     if (meta.view !== "agent") return null;
     const free = AGENTS.find((a) => !shown.has(a.blockId));
-    // With every agent open, a second view of a teammate: there is one foreman, so never of the foreman.
-    const crew = AGENTS.slice(1);
+    // With every agent open, a second view of a teammate: never of the foreman, of which there is one, nor of the
+    // agent with the open question, which would then be asked twice.
+    const crew = AGENTS.filter((a) => a.slug !== "foreman" && a.slug !== ASKER);
     const agent = free ?? crew[made % crew.length];
     return { ...(free ? { oid: free.blockId } : {}), meta: { ...meta, ...agentMeta(agent) } };
 }
@@ -306,8 +305,8 @@ function toolRun(name: string, id: string, params: Obj, duration: number, result
     ];
 }
 
-/** The front pane's transcript: the person's request to the foreman and the one decision that comes back. */
-export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string[] {
+/** The front pane's transcript: finished, ordinary work, ready for whatever the visitor types. */
+export function seedAgentLines(now = Date.now()): string[] {
     const raws: Obj[] = [
         {
             type: "user",
@@ -318,14 +317,51 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             type: "text",
             content: "I've handed it to delivery-lead, who leads the cart work. I'll come back when something needs your call.",
         },
-        fromAgent(
-            "delivery-lead",
-            "foreman",
-            "The header and the endpoint are moving. The tests need one decision: which payment provider should they stub?",
-            isoAt(now, 5)
-        ),
+        fromAgent("delivery-lead", "foreman", "The header total is in and its test is written. The endpoint is next.", isoAt(now, 5)),
         // The app files messages between agents apart from the transcript, so the foreman says what it was told.
-        { type: "text", content: "\n\ndelivery-lead says the header and the endpoint are moving. The tests need one decision from you first." },
+        { type: "text", content: "\n\ndelivery-lead says the header total is in and tested. The endpoint is next." },
+        { type: "result", subtype: "success" },
+    ];
+    return raws.map((raw) => JSON.stringify(raw));
+}
+
+/** The last phase of the story: the tests are written, they pass, and the card is in review. */
+export const STORY_DONE = 4;
+
+/** The payment question is on screen: nobody has answered or closed it. */
+export const questionOpen = (story?: DemoStoryState): boolean => !story?.paymentProvider && !story?.dismissed;
+
+/** The answer is in and the work that follows it is still going. */
+export const storyRunning = (story?: DemoStoryState): boolean =>
+    Boolean(story?.paymentProvider) && (story?.phase ?? STORY_DONE) < STORY_DONE && !story?.halted;
+
+const stubFile = (provider: string) =>
+    `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
+
+/** What the person reads after the answer, up to `phase`. */
+function replyLines(provider: string, phase: number): Obj[] {
+    const lines: Obj[] = [
+        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "success", duration: 0.4, result: provider },
+        { type: "text", content: `Using ${provider} as the test stub. Writing it now.` },
+    ];
+    if (phase >= 2) lines.push(...toolRun("Bash", "demo-tool-stub", { command: "git diff --stat" }, 0.3, { stdout: ` ${stubFile(provider)} | 5 +++++\n 1 file changed, 5 insertions(+)\n` }));
+    if (phase >= 3) lines.push(...toolRun("Bash", "demo-tool-run", { command: "npm test -- cart" }, 6.2, { stdout: "\u2713 cart total (12 tests)\n\nTests  12 passed (12)\n" }));
+    if (phase >= STORY_DONE) {
+        // colour: fixed (a pull request reference in demo copy, not a colour)
+        lines.push({ type: "text", content: "\n\nAll 12 cart total tests pass. Pull request #143 is up, and the card is in Review for you." });
+        // The turn ends here; without it a live pane stays on "Working\u2026".
+        lines.push({ type: "result", subtype: "success" });
+    }
+    return lines;
+}
+
+/** The Codex agent's transcript: its task, the work so far, and the one decision it needs from the person. */
+function askerLines(now: number, story?: DemoStoryState): Obj[] {
+    const lines: Obj[] = [
+        fromAgent("delivery-lead", ASKER, "Add GET /cart/total with tax, with its tests.", isoAt(now, 30)),
+        { type: "text", content: "On it." },
+        ...toolRun("Bash", "demo-tool-endpoint", { command: "git diff --stat" }, 0.3, { stdout: " src/api/cart.ts | 9 ++++++---\n 1 file changed, 6 insertions(+), 3 deletions(-)\n" }),
+        { type: "text", content: "The endpoint is up for review. Its tests still need one decision from you: which payment provider should they stub?" },
         {
             type: "tool_call",
             tool: "AskUserQuestion",
@@ -346,57 +382,22 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             },
         },
     ];
-    if (story?.paymentProvider) raws.push(...replyLines(story.paymentProvider, story.phase ?? STORY_DONE));
-    return raws.map((raw) => JSON.stringify(raw));
-}
-
-/** The last phase of the story: the tests are written, they pass, and the card is in review. */
-export const STORY_DONE = 4;
-
-const stubFile = (provider: string) =>
-    `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
-
-/** What the person reads after the answer, up to `phase`: the crew does the work, the foreman reports it. */
-function replyLines(provider: string, phase: number): Obj[] {
-    const lines: Obj[] = [
-        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "success", duration: 0.4, result: provider },
-        { type: "text", content: `Using ${provider} as the test stub. I've told delivery-lead.` },
-    ];
-    if (phase >= 2) lines.push({ type: "text", content: "\n\nendpoint-tests has the answer and is writing the stub." });
-    if (phase >= 3) lines.push({ type: "text", content: "\n\nAll 12 cart total tests pass." });
-    if (phase >= STORY_DONE) {
-        // colour: fixed (a pull request reference in demo copy, not a colour)
-        lines.push({ type: "text", content: "\n\nPull request #143 is up. The card is in Review for you." });
-        // The turn ends here; without it a live pane stays on "Working…".
-        lines.push({ type: "result", subtype: "success" });
-    }
+    if (story?.paymentProvider) lines.push(...replyLines(story.paymentProvider, story.phase ?? STORY_DONE));
     return lines;
 }
 
-/** The tester's own transcript: the work itself, ordered by its lead. */
-function testerLines(now: number, story?: DemoStoryState): Obj[] {
-    const lines: Obj[] = [
-        fromAgent("delivery-lead", "endpoint-tests", "Write tests for the cart total and the new endpoint.", isoAt(now, 30)),
-        { type: "text", content: "I'll cover the header total and the endpoint total." },
+/** The tester's transcript: the work its lead ordered, finished. */
+function testerLines(now: number): Obj[] {
+    return [
+        fromAgent("delivery-lead", "endpoint-tests", "Write tests for the cart total in the header.", isoAt(now, 30)),
+        { type: "text", content: "I'll cover the header total." },
         ...toolRun("Write", "demo-tool-tests", { file_path: "/acme-web/tests/cart.test.ts" }, 0.2),
-        { type: "text", content: "The header test is ready. The stub tests need one decision: which payment provider? I've asked delivery-lead." },
+        { type: "text", content: "The header test is ready and passes." },
         { type: "result", subtype: "success" },
     ];
-    const provider = story?.paymentProvider;
-    const phase = story?.phase ?? STORY_DONE;
-    if (provider) {
-        lines.push(fromAgent("delivery-lead", "endpoint-tests", `Stub ${provider}.`, isoAt(now, 0)));
-        if (phase >= 2) lines.push(...toolRun("Bash", "demo-tool-stub", { command: "git diff --stat" }, 0.3, { stdout: ` ${stubFile(provider)} | 5 +++++\n 1 file changed, 5 insertions(+)\n` }));
-        if (phase >= 3) lines.push(...toolRun("Bash", "demo-tool-run", { command: "npm test -- cart" }, 6.2, { stdout: "\u2713 cart total (12 tests)\n\nTests  12 passed (12)\n" }));
-        if (phase >= STORY_DONE) {
-            lines.push({ type: "text", content: "All 12 cart total tests pass. The pull request is up." });
-            lines.push({ type: "result", subtype: "success" });
-        }
-    }
-    return lines;
 }
 
-/** What each of the others was told, and by whom; only the foreman's pane carries the pending question. */
+/** What each of the others was told, and by whom. */
 const CREW_WORK: Record<string, { from: string; told: string; says: string }> = {
     "delivery-lead": {
         from: "foreman",
@@ -406,12 +407,7 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
     "web-frontend": {
         from: "delivery-lead",
         told: "Show the cart total in the header.",
-        says: "Editing Header.tsx now. I'll report when it's done.",
-    },
-    "totals-service": {
-        from: "delivery-lead",
-        told: "Add GET /cart/total with tax.",
-        says: "On it.",
+        says: "Header.tsx shows the total now. I've reported it to delivery-lead.",
     },
     "product-lead": {
         from: "foreman",
@@ -438,25 +434,23 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
 /** The transcript of a pane other than the foreman's. */
 export function seedNeutralAgentLines(now = Date.now(), blockId = "", story?: DemoStoryState): string[] {
     const slug = AGENTS.find((a) => a.blockId === blockId)?.slug ?? "web-frontend";
-    if (slug === "endpoint-tests") return testerLines(now, story).map((line) => JSON.stringify(line));
+    if (slug === ASKER) return askerLines(now, story).map((line) => JSON.stringify(line));
+    if (slug === "endpoint-tests") return testerLines(now).map((line) => JSON.stringify(line));
     const work = CREW_WORK[slug] ?? CREW_WORK["web-frontend"];
-    const raws: Obj[] = [fromAgent(work.from, slug, work.told, isoAt(now, 60)), { type: "text", content: work.says }];
-    if (AGENTS.find((a) => a.slug === slug)?.state !== "working") raws.push({ type: "result", subtype: "success" });
+    const raws: Obj[] = [
+        fromAgent(work.from, slug, work.told, isoAt(now, 60)),
+        { type: "text", content: work.says },
+        { type: "result", subtype: "success" },
+    ];
     return raws.map((raw) => JSON.stringify(raw));
 }
 
-/** The foreman waits on the person and the tester on that answer; both work after it and rest when it is done. */
-function storyState(agent: (typeof AGENTS)[number], story?: DemoStoryState): string {
-    if (agent.slug !== "foreman" && agent.slug !== "endpoint-tests") return agent.state;
-    if (!story?.paymentProvider) return agent.slug === "foreman" && !story?.dismissed ? "waiting_on_user" : "idle";
-    return (story.phase ?? 0) >= STORY_DONE ? "idle" : "working";
-}
-
-/** What an agent is doing now. One seeded as working is so only while its turn runs. */
+/** What an agent is doing now. */
 function liveState(agent: (typeof AGENTS)[number], story?: DemoStoryState): string {
     if (story?.stopped?.includes(agent.slug)) return "stopped";
-    if (story?.busy?.includes(agent.slug)) return "working";
-    return story?.busy && agent.state === "working" ? "idle" : storyState(agent, story);
+    if (agent.slug === ASKER && questionOpen(story)) return "waiting_on_user";
+    if (story?.busy?.includes(agent.slug) || (agent.slug === ASKER && storyRunning(story))) return "working";
+    return "idle";
 }
 
 /** Every agent's live row: what the status bar counts and what "Open agent" looks the pane up in. */
@@ -657,8 +651,8 @@ function seedTaskListWaiting(now: number, agentOf: (slug: string) => Obj): Obj[]
             "Build: Stub the payment provider in tests",
             "build",
             "blocked",
-            "endpoint-tests",
-            "endpoint-tests",
+            ASKER,
+            ASKER,
             {
                 branch: "team/cart-tests",
                 question: "Which payment provider should the tests stub?",
@@ -788,7 +782,7 @@ function applyStoryToTasks(tasks: Obj[], agentOf: (slug: string) => Obj, story?:
     if (story?.paymentProvider) {
         const answered = tasks.find((t) => t.id === "demo-task-5");
         if (answered) {
-            const holder = agentOf("endpoint-tests");
+            const holder = agentOf(ASKER);
             const phase = story.phase ?? STORY_DONE;
             answered.v = `v5-answered-${phase}`;
             answered.state = "claimed";
@@ -824,7 +818,7 @@ function inReview(task: Obj, now: number): Obj {
                     title: "Stub the payment provider in the cart tests",
                     state: "open",
                     draft: false,
-                    author: "endpoint-tests",
+                    author: ASKER,
                     reviewers: [],
                     review_decision: "",
                     checks: [{ name: "tests", state: "success" }],
@@ -860,7 +854,9 @@ export function seedTaskDetail(id: string, now = Date.now(), story?: DemoStorySt
 }
 
 export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
-    const agents = agentsOf("web").map((a) => kanbanAgent(a.slug, liveState(a, story) === "working" ? "working" : "idle"));
+    // An agent waiting on an answer is still on its task.
+    const onTask = ["working", "waiting_on_user"];
+    const agents = agentsOf("web").map((a) => kanbanAgent(a.slug, onTask.includes(liveState(a, story)) ? "working" : "idle"));
     const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
     const tasks = [
         ...seedTaskListEarly(now, agentOf),

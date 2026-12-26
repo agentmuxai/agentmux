@@ -10,7 +10,7 @@ Today five of six agents sit at "working" forever, and a typed message only show
 
 After this:
 
-1. **Agents start idle, except one.** The second tab (Codex) is busy, shown by the progress bar on its tab. The first tab is the one in front, with the payment question.
+1. **Agents start idle, except one.** The second tab (Codex) is mid-task with the payment question open, shown by the progress bar on its tab. The first tab is the one in front, its work finished, ready for a message.
 2. **Type to any agent and it answers**, by doing a run of pretend work in front of you: prose, shell commands with output, file reads, searches, edits with diffs, tests.
 3. **Every answer is different.** The mix of operations, their order, the files, the numbers and the words change each time.
 4. **The voice is open about it:** it says it is a demo and that the work is pretend.
@@ -23,8 +23,8 @@ Five pane tabs, in this order:
 
 | Tab | Agent | Harness | Model | At load |
 |---|---|---|---|---|
-| 1 | foreman | Claude Code | Claude (Anthropic) | in front, asking its question |
-| 2 | totals-service | Codex | OpenAI | busy, not in front |
+| 1 | foreman | Claude Code | Claude (Anthropic) | in front, idle, ready for a message |
+| 2 | totals-service | Codex | OpenAI | asking its question, in progress, not in front |
 | 3 | web-frontend | OpenCode | OpenAI | idle |
 | 4 | endpoint-tests | Hermes | Gemini (Google) | idle |
 | 5 | delivery-lead | Antigravity | Gemini (Google) | idle |
@@ -120,12 +120,12 @@ The visitor's text is never pasted into a command or an output. A message that n
 | `transport/mock-work.ts` (new) | builds one answer: transcript lines and the wait before each |
 | `transport/turns.ts` (new) | one transcript per agent; accepts, queues, stops and ends turns |
 | `transport/answer.ts` | a message starts a turn; Stop, taking a message back, closing the question and shutdown |
-| `transport/seed.ts` | the three window tabs and their agents; only one busy at load; filed cards |
-| `transport/fake-transport.ts` | lets a turn write to the open socket, and starts the busy agent's job |
+| `transport/seed.ts` | the three window tabs and their agents; the Codex agent's question and what follows it; filed cards |
+| `transport/fake-transport.ts` | lets a turn write to the open socket |
 | `shiki-engine.ts` (new), `vite.config.ts` | the demo build colours code with Shiki's JavaScript engine, as its page allows no WebAssembly |
-| `tour.ts` | the headless tour opens each window tab |
+| `tour.ts` | the headless tour opens each window tab, and the second pane tab to answer the question |
 
-The app's own panes are not changed: the demo writes the same transcript lines a real agent does.
+The app's own panes are not changed: the demo writes the same transcript lines a real agent does, and says when a turn starts and ends, which is what draws a tab's progress bar. Two answers differ from a desktop's. The model API is reported reachable, or a Claude pane holds what is typed until it knows. And a pane's own "waiting for you" flag is dropped, so the asking tab keeps the moving bar where the app would draw a still line.
 
 ## 6. Turns that cross
 
@@ -134,15 +134,18 @@ The app's own panes are not changed: the demo writes the same transcript lines a
 | A second message while an agent works | it waits, shown as queued, and runs next; it can be taken back until then |
 | Stop or Esc | the turn ends where it is; a waiting message runs |
 | Shutdown or stop of the process | the turn ends and nothing waiting is run |
-| A message to the foreman while its question is open | it waits until the question is answered and the work is done, or closed |
-| The question is answered while the tester is mid-answer | that answer ends first |
+| A message to the asking agent while its question is open | it waits until the question is answered and the work is done, or closed |
+| Stop or Esc while the question is open | the question closes unanswered |
+| Stop during the work that follows the answer | nothing more is written |
+| The question is answered on the board while its agent is mid-answer | that answer ends first |
 | A message sent again, an empty one, or one of AgentMux's own | no second turn |
-| A second view of an agent's pane | shows the same conversation |
+| A second view of an agent's pane | shows the same conversation; a new agent pane never picks the one asking |
 | The board | an answer may file a follow-up card, four at most |
 
 ## 7. Done when
 
-- At load only the second tab is busy; no other agent is until the visitor gives it something to do.
+- At load only the second tab is busy, with the question; the first takes a message at once.
+- A tab's progress bar starts and stops with its agent's turn.
 - Typing to each of the nine agents gets an answer that ends and leaves it idle.
 - A test runs 1,000 seeds: every answer is well formed, follows the mix rules and has no unfilled blank.
 - The demo makes no network request while answering, and the existing bundle checks pass.
@@ -153,4 +156,4 @@ The demo file is built by an AgentMux release, so this reaches agentmux.ai with 
 
 ## 9. Choices made
 
-The payment question waits at the start. About one answer in eight ends with a question back. The demo joke is told once per answer. Idle agents do nothing until asked. The busy agent finishes after about a minute.
+The payment question waits on the second tab. About one answer in eight ends with a question back. The demo joke is told once per answer. Idle agents do nothing until asked.

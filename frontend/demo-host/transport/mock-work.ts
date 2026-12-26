@@ -383,23 +383,3 @@ export function reply(dealer: Dealer, message: string, who: Who): Work {
     pen.steps.push({ after: 200, lines: [resultLine(rng, durationMs + 200, written)] });
     return { steps: pen.steps, beats, job, durationMs: durationMs + 200 };
 }
-
-/** The job the Codex agent is in the middle of when the page opens: the endpoint its lead asked for, about a minute. */
-export function bootWork(who: Who): Step[] {
-    const rng = seeded(1);
-    const pen = new Pen(rng, who);
-    const file = `${who.root}/src/api/cart.ts`;
-    const before = "return { total: subtotal };";
-    const after = "const tax = Math.round(subtotal * TAX_RATE);\nreturn { subtotal, tax, total: subtotal + tax };";
-    pen.say("\n\nAdding the endpoint now. First the route as it stands.");
-    pen.tool("Read", { file_path: file }, { content: `18\t${before}` }, { took: 1_500 });
-    pen.say("It only adds up the lines. Tax goes in here, in cents, so nothing is rounded twice.");
-    pen.tool("Edit", { file_path: file, old_string: before, new_string: after }, {}, { took: 1_200 });
-    pen.tool("Bash", { command: "npm test -- cart-total" }, { stdout: "✓ cart-total (12 tests)\n\nTests  12 passed (12)\n", exitCode: 0 }, { took: 6_000 });
-    pen.say("All 12 pass. Checking the types before I put it up.");
-    pen.tool("Bash", { command: "npx tsc --noEmit" }, { stdout: "", exitCode: 0 }, { took: 4_000 });
-    pen.say("The endpoint's pull request is up for review.");
-    const durationMs = pace(pen.steps, 58_000);
-    pen.steps.push({ after: 200, lines: [resultLine(rng, durationMs, 1_200)] });
-    return pen.steps;
-}

@@ -8,8 +8,8 @@
  */
 
 import type { DemoStore } from "./answer";
-import { bootWork, type Obj, reply, type Step, type Who } from "./mock-work";
-import { AGENTS, DEMO, seedAgentLines, seedNeutralAgentLines, seedRuntime, STORY_DONE } from "./seed";
+import { type Obj, reply, type Step, type Who } from "./mock-work";
+import { AGENTS, ASKER, DEMO, questionOpen, seedAgentLines, seedNeutralAgentLines, seedRuntime, storyRunning } from "./seed";
 
 export type Agent = (typeof AGENTS)[number];
 
@@ -26,8 +26,8 @@ export const ACCEPT_DELAY_MS = 150;
 const MAX_FILED = 4;
 const ROOTS = { web: "/acme-web", product: "/acme-product", platform: "/acme-platform" } as const;
 
-/** Said when a message waits behind the foreman's question. */
-export const ANSWER_FIRST = "foreman is waiting for your answer to its question. Your message is next.";
+/** Said when a message waits behind the open question. */
+export const ANSWER_FIRST = `${ASKER} is waiting for your answer to its question. Your message is next.`;
 
 export function agentFor(store: DemoStore, block: string): Agent | undefined {
     const meta = store.get(`block:${block}`)?.meta as Obj | undefined;
@@ -47,7 +47,7 @@ function blocksOf(store: DemoStore, agent: Agent): string[] {
 export function transcript(store: DemoStore, agent: Agent): string[] {
     return (store.logs[agent.slug] ??=
         agent.blockId === DEMO.agentBlock
-            ? seedAgentLines(Date.now(), store.story)
+            ? seedAgentLines(Date.now())
             : seedNeutralAgentLines(Date.now(), agent.blockId, store.story));
 }
 
@@ -79,20 +79,27 @@ function write(store: DemoStore, agent: Agent, lines: Obj[]): void {
     for (const event of append(store, agent, lines.map((line) => JSON.stringify(line)))) store.io.emit(event);
 }
 
-/** The foreman and the tester are also busy while the story about the payment stub plays. */
+/** The asking agent is also busy while its question is open and while the work after the answer plays. */
 function inStory(store: DemoStore, agent: Agent): boolean {
-    const { paymentProvider, phase, dismissed } = store.story;
-    const finished = (phase ?? 0) >= STORY_DONE;
-    if (agent.slug === "foreman") return paymentProvider === null ? !dismissed : !finished;
-    return agent.slug === "endpoint-tests" && paymentProvider !== null && !finished;
+    return agent.slug === ASKER && (questionOpen(store.story) || storyRunning(store.story));
 }
 
 export const isBusy = (store: DemoStore, agent: Agent): boolean => turnOf(store, agent).active || inStory(store, agent);
 
-/** The agent's row changed: its pane tab, Fleet, the status bar and the board read it. */
-function setWorking(store: DemoStore, agent: Agent, working: boolean): void {
+/** What a pane's tab draws its progress bar from, as srv says it when a turn starts and ends. */
+function controllerStatus(store: DemoStore, block: string, working: boolean): Obj {
+    return {
+        event: "controllerstatus",
+        scopes: [`block:${block}`],
+        data: { blockid: block, version: ++store.statusVersion, shellprocstatus: "running", shellprocexitcode: 0, is_agent_pane: true, turn_active: working },
+    };
+}
+
+/** A turn started or ended: the pane tab, Fleet, the status bar and the board are told. */
+export function setWorking(store: DemoStore, agent: Agent, working: boolean): void {
     const others = (store.story.busy ?? []).filter((slug) => slug !== agent.slug);
     store.story.busy = working ? [...others, agent.slug] : others;
+    for (const block of blocksOf(store, agent)) store.io.emit(controllerStatus(store, block, working));
     const id = `demo-uid-${agent.slug}`;
     const row = seedRuntime(store.story).find((r) => r.agent_id === id);
     store.io.emit({ event: `agentruntime:changed:${id}`, data: row });
@@ -208,7 +215,7 @@ export function input(store: DemoStore, data: Input): { handled: boolean; notice
     store.io.after(ACCEPT_DELAY_MS, () => {
         if (state.queue.includes(item)) sayWaiting(store, item, ahead);
     });
-    const asking = agent.slug === "foreman" && store.story.paymentProvider === null && !store.story.dismissed;
+    const asking = agent.slug === ASKER && questionOpen(store.story);
     return { handled: true, ...(asking ? { notice: ANSWER_FIRST } : {}) };
 }
 
@@ -223,12 +230,40 @@ export function cut(store: DemoStore, agent: Agent): boolean {
     return true;
 }
 
+/** Closes the open question without an answer; false when none is open. */
+export function dismiss(store: DemoStore): boolean {
+    if (!questionOpen(store.story)) return false;
+    const agent = agentFor(store, DEMO.askerBlock)!;
+    // Read before the flag changes, so the question is in the transcript it closes.
+    transcript(store, agent);
+    store.story.dismissed = true;
+    write(store, agent, [
+        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "denied", duration: 0.1, result: "Cancelled" },
+        { type: "text", content: "No answer, so I'll leave the payment stub for now." },
+        { type: "result", subtype: "success" },
+    ]);
+    setWorking(store, agent, false);
+    return true;
+}
+
+/** Ends whatever the agent is in the middle of: its question, the work after the answer, or a turn. */
+function end(store: DemoStore, agent: Agent): boolean {
+    if (agent.slug === ASKER && dismiss(store)) return true;
+    if (agent.slug === ASKER && storyRunning(store.story)) {
+        store.story.halted = true;
+        write(store, agent, [{ type: "result", subtype: "success" }]);
+        setWorking(store, agent, false);
+        return true;
+    }
+    return cut(store, agent);
+}
+
 /** Stop, or Esc: the turn ends here and the next waiting message gets its go. */
 export function interrupt(store: DemoStore, block: string): void {
     const agent = agentFor(store, block);
     if (!agent) return;
-    // The pane shows "Stopping…" until a turn ends, whoever's lines it was showing.
-    if (!cut(store, agent)) write(store, agent, [{ type: "result", subtype: "success" }]);
+    // The pane shows "Stopping\u2026" until a turn ends, whoever's lines it was showing.
+    if (!end(store, agent)) write(store, agent, [{ type: "result", subtype: "success" }]);
     drain(store, agent);
 }
 
@@ -236,7 +271,7 @@ export function interrupt(store: DemoStore, block: string): void {
 export function halt(store: DemoStore, block: string): void {
     const agent = agentFor(store, block);
     if (!agent) return;
-    cut(store, agent);
+    end(store, agent);
     const state = turnOf(store, agent);
     for (const item of state.queue.splice(0)) accept(store, agent, item);
 }
@@ -250,16 +285,4 @@ export function withdraw(store: DemoStore, block: string, messageId: string): bo
     if (at < 0) return false;
     state.queue.splice(at, 1);
     return true;
-}
-
-/** The page has opened: the agent that loads busy gets on with its job and finishes it. */
-export function boot(store: DemoStore): void {
-    for (const agent of AGENTS) {
-        if (agent.state !== "working") continue;
-        const state = turnOf(store, agent);
-        const run = ++state.run;
-        state.active = true;
-        transcript(store, agent);
-        play(store, agent, run, bootWork(whoIs(store, agent, run)));
-    }
 }

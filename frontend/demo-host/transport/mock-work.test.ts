@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { Bag, expand, seeded } from "./grammar";
-import { bootWork, createDealer, MAX_TURN_MS, MIN_TURN_MS, PROSE_BEATS, reply, SHELL_BEATS, tiltOf, type Who, type Work } from "./mock-work";
+import { createDealer, MAX_TURN_MS, MIN_TURN_MS, PROSE_BEATS, reply, SHELL_BEATS, tiltOf, type Who, type Work } from "./mock-work";
 import { CODE_JOBS, DOC_JOBS } from "./scenarios";
 
 const who = (patch: Partial<Who> = {}): Who => ({
@@ -200,15 +200,5 @@ describe("an answer", () => {
         }
         const filed = Array.from({ length: 100 }, (_, seed) => reply(createDealer(seed), "carry on", who())).find((w) => w.beats.includes("board"))!;
         expect(filed.steps.find((s) => s.card)?.card).toBe(filed.job.next);
-    });
-});
-
-describe("the job under way when the page opens", () => {
-    it("takes about a minute and ends its turn", () => {
-        const steps = bootWork(who({ slug: "totals-service" }));
-        const total = steps.reduce((sum, step) => sum + step.after, 0);
-        expect(total).toBeGreaterThan(50_000);
-        expect(total).toBeLessThan(70_000);
-        expect(steps.at(-1)?.lines[0]).toMatchObject({ type: "result" });
     });
 });

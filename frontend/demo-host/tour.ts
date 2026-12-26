@@ -3,7 +3,7 @@
 
 import { commandRegistry } from "@/app/store/command-registry";
 import type { DemoLog } from "./transport/log";
-import { DEMO } from "./transport/seed";
+import { ASKER, DEMO } from "./transport/seed";
 
 const STEPS: { phase: string; label: string; command?: string }[] = [
     { phase: "agent", label: "Agent", command: "open:agent" },
@@ -102,6 +102,9 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
                 views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
                 if (step.phase === "agent") {
                     log.setPhase("question");
+                    // The question is on the second pane tab.
+                    views.push({ phase: "question", label: ASKER, opened: clickPaneTab(ASKER), calls: 0 });
+                    await quiet(log, 800, 4000);
                     try {
                         await answerQuestion(log, interactions);
                     } catch (err) {
@@ -160,6 +163,12 @@ function clickTab(id: string): boolean {
     const tab = document.querySelector<HTMLElement>(`.tab[data-tab-id="${id}"]`);
     tab?.click();
     return tab !== null;
+}
+
+function clickPaneTab(name: string): boolean {
+    const label = [...document.querySelectorAll<HTMLElement>(".pane-tab-label")].find((el) => el.textContent?.trim() === name);
+    label?.click();
+    return label !== undefined;
 }
 
 function clickWidget(label: string): boolean {

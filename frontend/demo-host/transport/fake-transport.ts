@@ -4,7 +4,6 @@
 import { showDemoNotice } from "../banner";
 import { answerRpc, answerTerminalInput, answerService, createStore, type DemoStore } from "./answer";
 import { createLog, type DemoLog } from "./log";
-import { boot } from "./turns";
 
 type Mode = "empty" | "seed";
 
@@ -18,7 +17,6 @@ export function installDemoTransport(mode: Mode): DemoLog {
     active = { store, mode, log };
     // The turns write to whatever socket the app holds; before it has one, the transcripts keep what was said.
     store.io.emit = (event) => socket?.push(event);
-    if (mode === "seed") boot(store);
     hookConsole(log);
     globalThis.fetch = demoFetch;
     globalThis.WebSocket = DemoSocket as unknown as typeof WebSocket;

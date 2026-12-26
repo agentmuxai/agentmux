@@ -98,7 +98,7 @@ describe("the seeded answers", () => {
             "agentanswer",
             "seed",
             {
-                blockid: "demo-agent-foreman",
+                blockid: "demo-agent-totals-service",
                 tool_use_id: "demo-tool-ask",
                 answers: { "Which payment provider should the tests stub?": "Stripe" },
             },
@@ -114,7 +114,7 @@ describe("the seeded answers", () => {
         expect(testsCard.state).toBe("claimed");
         expect(testsCard.card.question).toBe("");
         expect(testsCard.card.note).toContain("Stripe");
-        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-foreman", offset: 0, limit: 20 }, store).data as { lines: string[] };
+        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-totals-service", offset: 0, limit: 20 }, store).data as { lines: string[] };
         expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
 
         // A waiting card dropped on another agent's group stays there; dropped on an agent's name, it starts.
@@ -201,12 +201,15 @@ describe("the seeded answers", () => {
         expect(grown.children.map((c) => c.id)).toEqual(["n-first", "n-second"]);
     });
 
-    it("shows the pending question only in the foreman's transcript", () => {
+    it("shows the pending question only in the second tab's transcript", () => {
         const store = createStore("seed");
-        const other = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-web-frontend", offset: 0, limit: 50 }, store).data as { lines: string[] };
-        expect(other.lines.join("\n")).not.toMatch(/AskUserQuestion/);
-        const front = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-foreman", offset: 0, limit: 50 }, store).data as { lines: string[] };
-        expect(front.lines.join("\n")).toMatch(/AskUserQuestion/);
+        const read = (block: string) =>
+            (answerRpc("blockfile:read_range", "seed", { block_id: block, offset: 0, limit: 50 }, store).data as { lines: string[] }).lines.join("\n");
+        const asking = seedRuntime().filter((row) => read(String(row.block_id)).includes("AskUserQuestion"));
+        expect(asking.map((row) => row.name)).toEqual(["totals-service"]);
+        const front = store.get("layout:demo-layout")?.rootnode as { children: Array<{ data: { blockStack?: string[]; activeBlockId?: string } }> };
+        expect(front.children[0].data.blockStack?.[1]).toBe("demo-agent-totals-service");
+        expect(front.children[0].data.activeBlockId).toBe("demo-agent-foreman");
     });
 
     it("seats the crew under one foreman, and the work goes down the chain", () => {
@@ -279,7 +282,7 @@ describe("the seeded answers", () => {
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
         // Every agent already has a pane tab, so a new agent pane is a second view of a teammate, never an empty picker.
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "totals-service" } });
+        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "web-frontend" } });
         const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-endpoint-tests"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
@@ -297,7 +300,7 @@ describe("the seeded answers", () => {
         expect(file.answer).toBe("seed");
         expect((file.data as { read_only: boolean }).read_only).toBe(false);
 
-        // Only the Codex agent is in a turn when the page opens.
+        // Only the Codex agent, waiting on its question, is mid-turn when the page opens.
         const status = (block: string) => answerService({ service: "block", method: "GetControllerStatus", args: [block] }, store, "seed");
         expect(status("demo-agent-totals-service").answer).toBe("seed");
         expect((status("demo-agent-totals-service").body.data as { turn_active: boolean }).turn_active).toBe(true);
@@ -347,7 +350,7 @@ describe("the fake transport", () => {
 });
 
 describe("what the open panes are told", () => {
-    const tests = "demo-agent-foreman";
+    const tests = "demo-agent-totals-service";
     const answer = (store: ReturnType<typeof createStore>, provider: string) =>
         answerRpc("agentanswer", "seed", { blockid: tests, tool_use_id: "demo-tool-ask", answers: { q: provider } }, store);
     const read = (store: ReturnType<typeof createStore>) =>
@@ -392,30 +395,18 @@ describe("what the open panes are told", () => {
         const detail = answerRpc("kanban.task", "seed", { id: "demo-task-5" }, store).data as { events: Array<{ kind: string }> };
         expect(detail.events.map((e) => e.kind)).toEqual(["created", "claimed", "asked", "answered", "submitted"]);
     });
-    it("appends to the tester's pane as well, never rewriting what it already showed", () => {
-        const store = createStore("seed");
-        const tester = () => (answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 50 }, store).data as { lines: string[] }).lines;
-        const kinds = () => tester().map((line) => JSON.parse(line).type);
-        const before = kinds();
-        const { events, later } = answer(store, "Stripe");
-        const scopes = (events as Array<{ scopes?: string[] }>).flatMap((e) => e.scopes ?? []);
-        expect(scopes).toEqual([`block:${tests}`, "block:demo-agent-endpoint-tests"]);
-        later!.forEach((step) => step.make());
-        expect(kinds().slice(0, before.length)).toEqual(before);
-        expect(tester().join("\n")).toContain("npm test -- cart");
-    });
-
-    it("lists every agent, the foreman waiting until it is answered and only the Codex one busy", () => {
+    it("lists every agent, only the Codex one busy: waiting, then working, then done", async () => {
         const store = createStore("seed");
         const rows = () => answerRpc("agentruntime.list", "seed", {}, store).data as Array<{ name: string; state: string; block_id: string }>;
-        const state = (name: string) => rows().find((r) => r.name === name)?.state;
+        const busy = () => rows().filter((r) => r.state !== "idle").map((r) => [r.name, r.state]);
         expect(rows()).toHaveLength(9);
-        expect(rows().filter((r) => r.state === "working").map((r) => r.name)).toEqual(["totals-service"]);
-        expect([state("foreman"), state("endpoint-tests")]).toEqual(["waiting_on_user", "idle"]);
+        expect(busy()).toEqual([["totals-service", "waiting_on_user"]]);
         const { later } = answer(store, "Stripe");
-        expect([state("foreman"), state("endpoint-tests")]).toEqual(["working", "working"]);
+        expect(busy()).toEqual([["totals-service", "working"]]);
         later!.forEach((step) => step.make());
-        expect([state("foreman"), state("endpoint-tests")]).toEqual(["idle", "idle"]);
+        // The turn ends once the last step's events are out.
+        await new Promise((done) => setTimeout(done, 1));
+        expect(busy()).toEqual([]);
     });
     it("counts the seeded tasks under each stage", () => {
         const store = createStore("seed");
@@ -452,9 +443,8 @@ describe("what the open panes are told", () => {
             expect(frames[0].data.data?.event).toBe("srvinfo");
             socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
             await vi.advanceTimersByTimeAsync(1000);
-            // The Codex agent is working meanwhile, in its own pane.
-            const answered = frames.filter((f) => !f.data.data?.scopes?.includes("block:demo-agent-totals-service"));
-            expect(answered.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-foreman", "agentruntime:changed:demo-uid-endpoint-tests"]);
+            // The agent is told it is still in a turn at once; its reply and the board follow the answer.
+            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "controllerstatus", "agentruntime:changed:demo-uid-totals-service", "workqueue:changed", "r1", "blockfile", "workqueue:changed"]);
         } finally {
             vi.useRealTimers();
         }
