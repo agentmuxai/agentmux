@@ -668,8 +668,10 @@ pub(super) fn refused_at(row: &VaultRow, origin: &str) -> bool {
     other_site(row, origin).is_some_and(|site| tags_of(row).contains(&refusal_at(&site)))
 }
 
-/// [`refused_at`], unless the entry was given a value since that refusal. A version before 0.60.97 keeps the mark when
-/// the person saves a new password there; its history line still says one was saved.
+/// [`refused_at`], unless this computer saw that refusal and the entry was given a value since. A version before 0.60.97
+/// keeps the mark when the person saves a new password there; its history line still says one was saved. A mark with no
+/// refusal line here (Vault sync brings tags, not these lines) stays. So does one on a password an older version
+/// replaced by a file import, which writes no line for the entry: saving the password here clears it.
 pub(super) fn still_refused_at(store: &Store, row: &VaultRow, origin: &str) -> Result<bool, String> {
     if !refused_at(row, origin) {
         return Ok(false);
@@ -677,9 +679,16 @@ pub(super) fn still_refused_at(store: &Store, row: &VaultRow, origin: &str) -> R
     let mut actions = vec![REFUSED_BY_SITE];
     actions.extend(VALUE_SETTING);
     let lines = store.vault_activity_for_entry(&row.id, &actions, row.created_at, 1000).map_err(|e| e.to_string())?;
-    // Newest first: whichever came last, this site's refusal or a value written.
-    let last = lines.iter().find(|l| if l.action == REFUSED_BY_SITE { same_site(&l.target, origin) } else { l.outcome == "done" });
-    Ok(!matches!(last, Some(l) if l.action != REFUSED_BY_SITE))
+    // Newest first: the mark is lifted only by a value written after this site's refusal line.
+    let mut value_since = false;
+    for l in &lines {
+        if l.action != REFUSED_BY_SITE {
+            value_since |= l.outcome == "done";
+        } else if same_site(&l.target, origin) {
+            return Ok(!value_since);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `tag` says a site turned the login's password down: its own ([`REFUSED`]) or one of its other sites.

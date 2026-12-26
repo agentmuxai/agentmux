@@ -564,3 +564,19 @@ fn a_password_saved_by_a_version_that_keeps_the_mark_is_tried_again() {
     signins::refused_by_id(&s, &id, OTHER_SITE).unwrap();
     assert_eq!(why(&s, &there(REALM), None), Why::Refused);
 }
+
+#[test]
+fn a_refusal_mark_that_came_without_its_history_line_is_kept() {
+    // As Vault sync brings one: the tags travel with the entry, the other computer's history lines don't land here.
+    let other = store();
+    let from = listed(&other, &[]);
+    signins::refused_by_id(&other, &from, OTHER_SITE).unwrap();
+    let tags = other.vault_get(&from).unwrap().unwrap().tags;
+    let s = store();
+    let id = listed(&s, &[]);
+    let was = s.vault_get(&id).unwrap().unwrap();
+    let marked = VaultRow { tags, ..was.clone() };
+    assert!(s.vault_update_kept(&marked, &was.sealed, &was.fields, None).unwrap());
+    crate::backend::vault::record(&s, &id, &was.label, "you", "replaced", "password", "done");
+    assert_eq!(why(&s, &there(REALM), None), Why::Refused);
+}
