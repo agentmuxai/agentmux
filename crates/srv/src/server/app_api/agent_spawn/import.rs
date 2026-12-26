@@ -465,6 +465,8 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.memory_skipped.push(format!("{name} ({size} bytes): {e}")),
         }
     }
+    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let conversation = reader.read_part_bytes("history/transcript.md", 64 << 20).ok().filter(|_| !taken.contains(&CONVERSATION_FILE));
     let facts = NoteFacts {
         name: plan.name.clone(),
         copy: plan.mode == Mode::Copy,
@@ -476,18 +478,16 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         left_out: loaded.parsed.definition.left_out.and_then(|left| left.words()),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
+        conversation_file: conversation.is_some(),
     };
-    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
     if !taken.contains(&NOTE_FILE) {
         notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
     } else {
         extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
     }
-    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        if !taken.contains(&CONVERSATION_FILE) {
-            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-        }
+    if let Some(md) = conversation {
+        notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
     }
     files.extend(notes);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
