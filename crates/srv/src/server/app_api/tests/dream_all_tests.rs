@@ -119,6 +119,21 @@ fn a_pass_the_assistant_takes_first_is_free_of_the_money_limits() {
     assert_eq!(free_passes(&hows, &HashSet::new(), None), 0);
 }
 
+/// A pass that can't run for want of an assistant does not change who takes the others.
+#[test]
+fn a_pass_with_no_assistant_does_not_change_who_takes_the_rest() {
+    let of = |connection: &str, then_paid: bool| {
+        let proposer = Proposer::Assistant { then_paid };
+        let asst = Some(connection.to_string());
+        How { proposer, paid_proposer: then_paid, needs_money: then_paid, paid_check: false, assistant_first: asst, assistants: vec![connection.to_string()] }
+    };
+    let up: HashSet<&str> = ["c1"].into();
+    assert!(assistant_takes_all(&[of("c1", false), of("gone", false)], &up));
+    assert!(!assistant_takes_all(&[of("c1", false), of("gone", true)], &up), "the second runs on its paid runner");
+    assert!(!assistant_takes_all(&[of("gone", false)], &up));
+    assert!(!assistant_takes_all(&[], &up));
+}
+
 /// A second start adds to what is running: the passes of the first stay counted and can still be stopped.
 #[tokio::test]
 async fn a_second_start_keeps_the_earlier_passes_in_progress_and_stop() {

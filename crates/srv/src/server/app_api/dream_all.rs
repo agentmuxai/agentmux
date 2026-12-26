@@ -251,6 +251,17 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
     How { proposer, paid_proposer: has(Kind::Route), needs_money, paid_check, assistant_first, assistants }
 }
 
+/// A pass only an assistant may propose, with none of its group's connected: it can't run, whatever the limits say.
+fn stranded(h: &How, up: &HashSet<&str>) -> bool {
+    h.proposer == Proposer::Assistant { then_paid: false } && !h.assistants.iter().any(|c| up.contains(c.as_str()))
+}
+
+/// Whether a connected assistant is offered every pass that can run first.
+fn assistant_takes_all(hows: &[How], up: &HashSet<&str>) -> bool {
+    let mut can_run = hows.iter().filter(|h| !stranded(h, up)).peekable();
+    can_run.peek().is_some() && can_run.all(|h| h.assistant_first.as_deref().is_some_and(|c| up.contains(c)))
+}
+
 /// How many of the passes that can run have no price the money limits could stop: those with none anywhere, and those a
 /// connected assistant is offered first and no paid model checks, while its cap lasts.
 fn free_passes(hows: &[How], up: &HashSet<&str>, assistant_left: Option<u64>) -> usize {
@@ -314,19 +325,16 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
         used.iter().flat_map(|g| &g.proposers).filter(|r| r.kind == Kind::Assistant).map(|r| r.connection.as_str()).collect();
     let offers: Vec<(&str, _)> = connections.iter().filter_map(|c| dream_pass::offer(c).ok().map(|entry| (*c, entry))).collect();
     let up_now: HashSet<&str> = offers.iter().map(|(c, _)| *c).collect();
-    let all_to_assistant = !hows.is_empty() && hows.iter().all(|h| h.assistant_first.as_deref().is_some_and(|c| up_now.contains(c)));
+    let all_to_assistant = assistant_takes_all(&hows, &up_now);
     let live: Vec<_> = offers.into_iter().map(|(_, entry)| entry).collect();
     let cap = dream_pass::max_passes(state).filter(|_| !live.is_empty());
     let left: Option<u64> = cap.map(|max| live.iter().map(|e| dream_pass::passes_left(state, e, max).unwrap_or(0)).sum());
 
-    // A pass only an assistant may propose, with none of its group's connected: it can't run, whatever the limits say.
-    let only_assistant = |h: &How| h.proposer == Proposer::Assistant { then_paid: false };
-    let stranded = |h: &How| only_assistant(h) && !h.assistants.iter().any(|c| up_now.contains(c.as_str()));
-    let no_assistant = hows.iter().filter(|h| stranded(h)).count();
+    let no_assistant = hows.iter().filter(|h| stranded(h, &up_now)).count();
 
     // What the paid calls can cost: under the pass cap, the day's cap for all agents and, when every paid runner has one,
     // the runners' own night caps.
-    let paid = hows.iter().filter(|h| h.may_cost() && !stranded(h)).count();
+    let paid = hows.iter().filter(|h| h.may_cost() && !stranded(h, &up_now)).count();
     let spend = Spend::read(state, now_ms, std::iter::empty()).map_err(|e| format!("dream.all: store: {e}"))?;
     let usd = |micro: u64| micro as f64 / 1_000_000.0;
     let mut room = usd(dream_budget::FLEET_DAY_MICRO_USD.saturating_sub(spend.fleet));
@@ -349,7 +357,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
     let max_cost_usd = (paid > 0).then(|| room.min(paid as f64 * usd(dream_budget::PASS_MICRO_USD)));
 
     // How many of the passes that can run the limits are likely to reach.
-    let waiting_on_cap = hows.iter().filter(|h| only_assistant(h) && !stranded(h)).count();
+    let waiting_on_cap = hows.iter().filter(|h| h.proposer == Proposer::Assistant { then_paid: false } && !stranded(h, &up_now)).count();
     let over_cap = left.map_or(0, |left| waiting_on_cap.saturating_sub(left as usize));
     let runnable = queue.len() - no_assistant;
     let mut likely = runnable - over_cap;
