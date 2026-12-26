@@ -288,12 +288,12 @@ async fn a_failed_answer_keeps_the_sign_in_only_within_its_two_minutes() {
     sign_in(&s, &p, &site, "alex", "correct horse");
     // As `answer` does: the pair is out of the map while the answer is tried.
     let held = OFFERS.lock().held.remove(&p).unwrap();
-    keep_after_failure(&s, &p, held);
+    keep_after_failure(&p, held);
     assert!(OFFERS.lock().held.contains_key(&p), "a failed save keeps it, to try again");
 
     let mut held = OFFERS.lock().held.remove(&p).unwrap();
     held.at = Instant::now() - HOLD - Duration::from_secs(1);
-    keep_after_failure(&s, &p, held);
+    keep_after_failure(&p, held);
     assert!(!OFFERS.lock().held.contains_key(&p), "its expiry has run: nothing would drop it again");
 }
 
@@ -312,4 +312,147 @@ async fn a_bar_saved_with_a_pane_srv_holds_no_sign_in_for_is_cleared_when_the_ho
     reset_bars(&s);
     assert!(shown(&s, &stale).is_null(), "a bar offering a sign-in srv no longer holds goes");
     assert!(!shown(&s, &live).is_null());
+}
+
+fn asks(state: &AppState, block_id: &str, site: &str, user: &str, password: &str) {
+    ask_change(state, block_id, site, z(user), z(password), false);
+}
+
+/// The strip of `block_id` once it is another than `not`, and how long that took.
+async fn next(state: &AppState, block_id: &str, not: &Value) -> (Value, Duration) {
+    let from = Instant::now();
+    for _ in 0..300 {
+        let strip = shown(state, block_id);
+        if !strip.is_null() && strip["id"] != not["id"] {
+            return (strip, from.elapsed());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("nothing else came up: {}", shown(state, block_id));
+}
+
+#[tokio::test]
+async fn what_waits_comes_up_oldest_first_and_only_after_a_pause() {
+    let s = state();
+    let p = pane(&s, None);
+    let sites = [site(), site(), site()];
+    sites.iter().for_each(|site| asks(&s, &p, site, "alex", "new"));
+    let first = shown(&s, &p);
+    assert_eq!(first["origin"], sites[0].as_str());
+    answer(&s, &p, first["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    assert_eq!(shown(&s, &p), Value::Null);
+    // A question asked in the pause waits behind those that are there.
+    let fourth = site();
+    asks(&s, &p, &fourth, "alex", "new");
+    assert_eq!(shown(&s, &p), Value::Null);
+    let (second, after) = next(&s, &p, &first).await;
+    assert!(after >= turns::PAUSE, "{after:?}");
+    assert_eq!(second["origin"], sites[1].as_str());
+    answer(&s, &p, second["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    let (third, _) = next(&s, &p, &second).await;
+    assert_eq!(third["origin"], sites[2].as_str());
+    answer(&s, &p, third["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    assert_eq!(next(&s, &p, &third).await.0["origin"], fourth.as_str());
+}
+
+#[tokio::test]
+async fn a_newer_question_about_the_same_account_takes_the_place_of_the_one_up_or_waiting() {
+    let s = state();
+    let (p, site, other) = (pane(&s, None), site(), site());
+    asks(&s, &p, &site, "alex", "first");
+    let first = shown(&s, &p);
+    asks(&s, &p, &other, "alex", "waits");
+    asks(&s, &p, &other, "alex", "waits too");
+    asks(&s, &p, &site, "alex", "second");
+    let second = shown(&s, &p);
+    assert_eq!(second["origin"], site.as_str());
+    assert_ne!(second["id"], first["id"]);
+    answer(&s, &p, second["id"].as_str().unwrap(), Answer::Save).unwrap();
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&site), "alex", "second").unwrap(), Some(true));
+    let (third, _) = next(&s, &p, &second).await;
+    answer(&s, &p, third["id"].as_str().unwrap(), Answer::Save).unwrap();
+    assert_eq!(signins::saved_as(&s.identity_store, &personal(&other), "alex", "waits too").unwrap(), Some(true));
+    tokio::time::sleep(turns::PAUSE * 4).await;
+    assert_eq!(shown(&s, &p), Value::Null, "nothing else waited");
+}
+
+#[tokio::test]
+async fn a_newer_sign_in_takes_the_place_of_its_accounts_question_while_another_waits() {
+    let s = state();
+    let (p, site, other) = (pane(&s, None), site(), site());
+    asks(&s, &p, &site, "alex", "unclear");
+    asks(&s, &p, &other, "sam", "waits");
+    sign_in(&s, &p, &site, "alex", "signed in with");
+    assert_eq!(shown(&s, &p), Value::Null);
+    settled(&s, &p);
+    let strip = shown(&s, &p);
+    assert_eq!((strip["origin"].as_str(), strip["saved"].as_bool()), (Some(site.as_str()), Some(true)), "{strip}");
+    answer(&s, &p, strip["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    assert_eq!(next(&s, &p, &strip).await.0["origin"], other.as_str());
+}
+
+#[tokio::test]
+async fn a_question_about_a_sign_up_is_not_replaced_by_one_about_a_changed_password() {
+    let s = state();
+    let (p, site) = (pane(&s, None), site());
+    let made = signups::create_by(&s.identity_store, &personal(&site), "alex", "made", None, "person").unwrap().0;
+    ask_sign_up(&s, &p, &site, z("alex"), z("made"), made);
+    let first = shown(&s, &p);
+    asks(&s, &p, &self::site(), "sam", "new");
+    assert_eq!(shown(&s, &p), first);
+    drop_sign_up_question(&s, &p);
+    assert_eq!(next(&s, &p, &first).await.0["user"], "sa***");
+}
+
+#[tokio::test]
+async fn never_for_a_site_ends_what_waits_there_and_not_what_waits_for_another() {
+    let s = state();
+    let (p, site, other) = (pane(&s, None), site(), site());
+    let never = |site: &str| s.identity_store.browser_signin_never_add(signins::PERSONAL, site, 1).unwrap();
+    asks(&s, &p, &self::site(), "alex", "new");
+    let first = shown(&s, &p);
+    asks(&s, &p, &site, "alex", "new");
+    asks(&s, &p, &other, "alex", "new");
+    never(&site);
+    answer(&s, &p, first["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    assert_eq!(next(&s, &p, &first).await.0["origin"], other.as_str());
+}
+
+#[tokio::test]
+async fn while_an_answer_is_carried_out_nothing_takes_the_strip_and_one_that_fails_keeps_it() {
+    let s = state();
+    let (p, site) = (pane(&s, None), site());
+    asks(&s, &p, &site, "alex", "new");
+    let first = shown(&s, &p);
+    let (held, answering) = turns::Answering::of(&p, first["id"].as_str().unwrap()).unwrap();
+    assert!(answer(&s, &p, first["id"].as_str().unwrap(), Answer::Save).is_err(), "it is being answered");
+    asks(&s, &p, &self::site(), "sam", "new");
+    sign_in(&s, &p, &self::site(), "kim", "new");
+    assert!(!OFFERS.lock().held.contains_key(&p));
+    keep_after_failure(&p, held);
+    drop(answering);
+    turns::refresh(&s, &p);
+    assert_eq!(shown(&s, &p), first);
+
+    // Unless a newer one of the account came meanwhile.
+    let (held, answering) = turns::Answering::of(&p, first["id"].as_str().unwrap()).unwrap();
+    asks(&s, &p, &site, "alex", "newer");
+    keep_after_failure(&p, held);
+    drop(answering);
+    assert!(!OFFERS.lock().held.contains_key(&p));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_goes_when_its_time_is_over() {
+    let s = state();
+    let p = pane(&s, None);
+    asks(&s, &p, &site(), "alex", "new");
+    tokio::time::sleep(ASK_HOLD - HOLD - Duration::from_secs(60)).await;
+    let first = shown(&s, &p);
+    sign_in(&s, &p, &site(), "sam", "a sign-in");
+    settled(&s, &p);
+    assert_eq!(OFFERS.lock().waiting[&p].len(), 1);
+    tokio::time::sleep(HOLD + Duration::from_secs(1)).await;
+    assert!(OFFERS.lock().waiting.get(&p).is_none_or(Vec::is_empty), "a sign-in's password isn't kept past two minutes");
+    assert_eq!(shown(&s, &p), first, "the question's own time isn't over");
 }
