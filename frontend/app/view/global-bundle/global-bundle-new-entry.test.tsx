@@ -83,6 +83,28 @@ describe("the view of a memory just added", () => {
         model.dispose();
     });
 
+    it("keeps an open draft and its buttons when the entry is removed elsewhere", async () => {
+        const { GlobalBundleViewModel } = await import("./global-bundle-model");
+        const { GlobalMemoryFullView } = await import("./GlobalMemoryFullView");
+        const model = new GlobalBundleViewModel();
+        h.rows.push(existing("g-draft", "Draft"));
+        await model.refresh();
+        model.open({ kind: "entry", id: "g-draft" });
+        const view = render(() => <GlobalMemoryFullView model={model} />);
+        model.startEdit();
+        model.draft.setDraft({ name: "Draft", instructions: "half written" });
+        h.rows.splice(h.rows.findIndex((r) => (r as { id: string }).id === "g-draft"), 1);
+        await model.refresh();
+
+        const labels = () => [...view.container.querySelectorAll("button")].map((b) => b.textContent?.trim());
+        expect(view.container.querySelector("textarea")?.value).toBe("half written");
+        expect(labels()).toContain(t("globalMemory.full.cancel"));
+        model.draft.cancel();
+        await waitFor(() => expect(labels()).not.toContain(t("globalMemory.full.cancel")));
+        expect(labels()).not.toContain(t("globalMemory.full.edit"));
+        model.dispose();
+    });
+
     it("mounts an entry whose list lands late, and says gone for one the list never gets", async () => {
         const { GlobalBundleViewModel } = await import("./global-bundle-model");
         const { GlobalMemoryFullView } = await import("./GlobalMemoryFullView");
@@ -96,6 +118,8 @@ describe("the view of a memory just added", () => {
         h.rows.push(existing("g-late", "Late"));
         await model.refresh();
         await waitFor(() => expect(view.container.textContent).toContain("rules for Late"));
+        const actions = () => [...view.container.querySelectorAll(".memory-editor-actions button, .memory-editor-actions [role=switch]")].length;
+        expect(actions()).toBeGreaterThan(0);
         expect(view.container.textContent).not.toContain(gone);
 
         // Removed elsewhere while it is open: it can come back, and the view says where.
@@ -103,6 +127,7 @@ describe("the view of a memory just added", () => {
         await model.refresh();
         await waitFor(() => expect(view.container.textContent).toContain(t("globalMemory.full.removedElsewhere")));
         expect(view.container.textContent).not.toContain(gone);
+        expect(actions(), "nothing to edit, share or remove there").toBe(0);
 
         model.open({ kind: "entry", id: "g-never" });
         await waitFor(() => expect(view.container.textContent).toContain(gone));
