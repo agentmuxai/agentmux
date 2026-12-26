@@ -18,6 +18,8 @@ use crate::backend::storage::StoreError;
 
 /// The window's own writer name: the person's edit.
 const PERSON: &str = "armory-ui";
+/// What every built-in entry's name starts with.
+const BUILT_IN_PREFIX: &str = "AgentMux Operator Config: ";
 /// The most of a removed line that is quoted to say which it was.
 const REMOVED_QUOTE_CHARS: usize = 60;
 
@@ -113,9 +115,11 @@ fn keep(store: &Arc<Store>, entry: &SeedEntry, changes: &str, writer: &str) -> R
         None => changes.to_string(),
     };
     let last = store.bundle_list_global()?.iter().map(|b| b.sort_order).max().unwrap_or(0);
+    // The entry's own words first: a tile shows only the start of a name.
+    let own = entry.name.strip_prefix(BUILT_IN_PREFIX).unwrap_or(&entry.name);
     let bundle = Bundle {
         id: id.clone(),
-        name: format!("Changes moved from {}", entry.name),
+        name: format!("{own}: moved changes"),
         instructions,
         is_system: false,
         is_global: true,

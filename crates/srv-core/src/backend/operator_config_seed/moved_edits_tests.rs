@@ -58,6 +58,8 @@ fn an_earlier_edit_becomes_a_workspace_rule_and_the_entry_goes_back_to_the_shipp
     auto_seed_on_startup(&store);
 
     assert_eq!(text_of(&store, ID).unwrap(), shipped);
+    let name = store.bundle_get(&format!("moved-{ID}")).unwrap().unwrap().name;
+    assert_eq!(name, "Your workspace: moved changes");
     let moved = text_of(&store, &format!("moved-{ID}")).unwrap();
     assert!(moved.contains("- Keep clones on the big disk."), "{moved}");
     assert!(moved.contains("removed apply again"), "{moved}");
