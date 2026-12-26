@@ -193,7 +193,10 @@ function makePane(
         if (outcome === "pending") return new Promise((resolve) => (answer = resolve));
         return Promise.resolve(outcome);
     });
-    const restoreFailure = vi.fn((f: PaneFailure) => setFailure(f));
+    // As the reducer ranks them: a command's row (a message not sent) is not replaced by a restored one.
+    const restoreFailure = vi.fn((f: PaneFailure) => {
+        if (failure()?.source !== "command") setFailure(f);
+    });
     const clearFailure = vi.fn(() => setFailure(null));
     const settleMs = opts.settleMs ?? 0;
     let ui!: FailedTurnRecovery;
@@ -207,6 +210,7 @@ function makePane(
             ready,
             working,
             held,
+            refusalUnsaid: () => false,
             document: doc,
             ownSend: opts.own ?? (() => sentBy(doc())),
             autoRetryOn,
@@ -258,6 +262,10 @@ function makePane(
             setFailure({ data, at, turnAttempted: true });
             return at;
         },
+        /** The row of a message of the person's that was refused. */
+        notSent: () => setFailure({ data: refusedMessageFailure("no controller for block b"), at: nextAt++, source: "command" }),
+        /** Dismiss on that row: not the recovery's turn, so it is not told. */
+        dismissNotSent: () => setFailure(null),
         /** One read back on mount, or replayed by the broker to a pane that ran nothing. */
         failReadBack: (data: AgentFailure = network()) => setFailure({ data, at: nextAt++, turnAttempted: true }),
         /** The failure row's Dismiss, as useAgentFailure calls it. */
@@ -573,6 +581,58 @@ describe("a turn that failed on the network", () => {
         expect(q.restoreFailure).not.toHaveBeenCalled();
         expect(q.failure()).toBeNull();
         q.dispose();
+    });
+
+    // The person's next message, or one the pane sent for itself (which the composer never saw).
+    it.each([true, false])(
+        "a not-sent row up when the failed turn's row is due back doesn't lose it: it returns once that row goes (typed: %s)",
+        async (typed) => {
+            const p = makePane({ api: "online", startsTurn: true });
+            p.outcomes.push("unknown");
+            const at = p.failLive();
+            await flush();
+            p.setApi("offline");
+            // While the retried turn runs, a message is refused.
+            if (typed) p.typeAndSend();
+            p.notSent();
+            await flush();
+            p.setWorking(false);
+            await flush();
+            expect(p.failure()?.source).toBe("command");
+            p.dismissNotSent();
+            await flush();
+            expect(p.failure()?.at).toBe(at);
+            expect(p.sent).toHaveLength(1);
+            expect(p.ui.retry()).toBe(true);
+            p.dispose();
+        },
+    );
+
+    // The pane reads idle before it reports the turn's end, so the row is back for that moment.
+    it("a later message that gets through ends the failed turn's Retry that was waiting on a not-sent row", async () => {
+        const p = makePane({ api: "online", startsTurn: true });
+        p.outcomes.push("unknown");
+        p.failLive();
+        await flush();
+        p.setApi("offline");
+        p.typeAndSend();
+        p.notSent();
+        await flush();
+        p.setWorking(false);
+        await flush();
+        // Sent again, and this one goes: TurnStart takes the not-sent row down.
+        p.typeAndSend();
+        p.setStarted({ at: 6_000, content: "and this", hidden: false });
+        p.setWorking(true);
+        await flush();
+        p.setWorking(false);
+        await flush();
+        p.ui.turnCompleted();
+        await flush();
+        expect(p.failure()).toBeNull();
+        expect(p.ui.retry()).toBe(false);
+        expect(p.sent).toHaveLength(1);
+        p.dispose();
     });
 
     it("the retried turn completing settles an unanswered retry as sent", async () => {

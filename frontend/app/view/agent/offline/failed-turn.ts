@@ -192,6 +192,8 @@ interface FailedTurnDeps {
     retrying: Accessor<boolean>;
     ready: Accessor<boolean>;
     working: Accessor<boolean>;
+    /** A refused message's row is about to go up: a restored one must not take its place. */
+    refusalUnsaid: Accessor<boolean>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
@@ -279,6 +281,10 @@ interface RecoveryState {
     lastFailureAt: number;
     /** A retry that didn't go, or whose answer never came, waits here for the pane to be idle. */
     putBackDue: Accessor<FailedTurn | null>;
+    /** A row that is no turn's failure is up, or about to be (a message not sent): it goes ahead of a restored one. */
+    otherRowUp: Accessor<boolean>;
+    /** The failed turn (its failure's time) whose put-back has had to wait behind such a row. */
+    heldBehindAt: number | null;
     setPutBackDue: Setter<FailedTurn | null>;
 }
 
@@ -332,7 +338,8 @@ function watchFailure(r: RecoveryState): void {
         untrack(() => {
             const t = r.turn();
             if (!f) {
-                if (!t || t.offered || flying(r)) return;
+                // One waiting to be put back is away already: the row seen going is not its own.
+                if (!t || t.offered || flying(r) || isTurn(r.putBackDue(), t.failure.at)) return;
                 if (!t.typedSince) r.setTurn(null);
                 // Its Retry went with the row: decide again, to offer it once their message has gone.
                 else if (t.decided) r.setTurn({ ...t, decided: false });
@@ -386,7 +393,12 @@ function putBack(r: RecoveryState, t: FailedTurn): void {
 function watchPutBack(r: RecoveryState): void {
     createEffect(() => {
         const t = r.putBackDue();
-        if (!t || r.deps.working()) return;
+        if (!t) return;
+        if (r.otherRowUp()) {
+            r.heldBehindAt = t.failure.at;
+            return;
+        }
+        if (r.deps.working()) return;
         untrack(() => {
             r.setPutBackDue(null);
             const cur = r.turn();
@@ -575,6 +587,18 @@ function typed(r: RecoveryState): void {
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
 
+/** A turn started after the failed one went through while its Retry waited behind a not-sent row: that Retry, still
+ *  waiting or already back, is over. The pane reads idle before it reports the turn's end, so it may be back by now. */
+function passedBy(r: RecoveryState, s: TurnStarted): void {
+    const t = untrack(r.turn);
+    if (!t || t.failure.at !== r.heldBehindAt || s.hidden || s.at <= t.failure.at) return;
+    const up = untrack(r.deps.failure)?.at === t.failure.at;
+    if (!up && !isTurn(untrack(r.putBackDue), t.failure.at)) return;
+    r.setPutBackDue(null);
+    r.setTurn(null);
+    if (up) r.deps.clearFailure();
+}
+
 function turnCompleted(r: RecoveryState): void {
     const m = untrack(r.deps.storage.mark);
     const s = untrack(r.deps.started);
@@ -584,6 +608,7 @@ function turnCompleted(r: RecoveryState): void {
         const t = untrack(r.turn);
         if (t && untrack(() => snapshotOf(r, t)).message?.text === m.text) untrack(() => went(r, t, m, null, m.auto));
     }
+    if (s) passedBy(r, s);
     // A turn that completed is done with its retry.
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
@@ -616,6 +641,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         lastFailureAt: -Infinity,
         putBackDue,
         setPutBackDue,
+        otherRowUp: () => deps.refusalUnsaid() || (!!deps.failure() && !turnFailure(deps.failure())),
+        heldBehindAt: null,
     };
     onCleanup(() => {
         r.disposed = true;
