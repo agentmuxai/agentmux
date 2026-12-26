@@ -11,7 +11,7 @@ pub(super) fn container_hostname(raw: Option<&str>) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// The hostname a new container is given: this machine's name as the fleet writes it (`narko`, lower case), the same
+/// The hostname a new container is given: this machine's name as the fleet writes it (`niche`, lower case), the same
 /// one the commit trailers carry (`AGENTMUX_GIT_HOST`).
 pub(in crate::backend::container) fn host_name_for_new_container() -> Option<String> {
     container_hostname(crate::identity::github_tokens::host_label().as_deref())
@@ -23,8 +23,8 @@ mod tests {
 
     #[test]
     fn a_host_name_becomes_a_hostname_docker_accepts() {
-        assert_eq!(container_hostname(Some("charlie")).as_deref(), Some("charlie"));
-        assert_eq!(container_hostname(Some("Area54.local")).as_deref(), Some("Area54"), "the first label");
+        assert_eq!(container_hostname(Some("chamber")).as_deref(), Some("chamber"));
+        assert_eq!(container_hostname(Some("Atrium.local")).as_deref(), Some("Atrium"), "the first label");
         assert_eq!(container_hostname(Some("  Yas's MacBook_Pro ")).as_deref(), Some("YassMacBookPro"), "odd characters dropped");
         assert_eq!(container_hostname(Some(&"a".repeat(80))).map(|n| n.len()), Some(63));
         assert_eq!(container_hostname(Some("-x-")).as_deref(), Some("x"));

@@ -180,12 +180,12 @@ mod tests {
 
     #[test]
     fn the_sender_id_is_a_valid_agent_id_and_stable() {
-        let id = instance_sender_id("Area54 (office)!", "local-main-b28b7a-1713be7f");
+        let id = instance_sender_id("Atrium (office)!", "local-main-b28b7a-1713be7f");
         assert!(crate::backend::reactive::sanitize::validate_agent_id(&id), "{id}");
-        assert!(id.starts_with("swarm-area54office-"), "{id}");
-        assert_eq!(id, instance_sender_id("Area54 (office)!", "local-main-b28b7a-1713be7f"));
+        assert!(id.starts_with("swarm-atriumoffice-"), "{id}");
+        assert_eq!(id, instance_sender_id("Atrium (office)!", "local-main-b28b7a-1713be7f"));
         // Another channel, or another machine of the same name, is another sender.
-        assert_ne!(id, instance_sender_id("Area54 (office)!", "stable"));
+        assert_ne!(id, instance_sender_id("Atrium (office)!", "stable"));
         let long = instance_sender_id(&"x".repeat(200), "stable");
         assert!(long.len() <= 64 && crate::backend::reactive::sanitize::validate_agent_id(&long), "{long}");
         assert!(instance_sender_id("", "stable").starts_with("swarm-host-"));
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_remote_key_splits_into_its_section_and_name() {
-        assert_eq!(parse_remote_key("remote:lan:area54#1a2b3c4d/stable/Manoz"), Some(("lan:area54#1a2b3c4d/stable", "Manoz")));
+        assert_eq!(parse_remote_key("remote:lan:atrium#1a2b3c4d/stable/Manoz"), Some(("lan:atrium#1a2b3c4d/stable", "Manoz")));
         assert_eq!(parse_remote_key("blk-123"), None);
         assert_eq!(parse_remote_key("remote:nosep"), None);
         assert_eq!(parse_remote_key("remote:lan:x/stable/"), None);
@@ -201,8 +201,8 @@ mod tests {
 
     fn host(tier: &'static str, channel: &str, stale: bool) -> RemoteHost {
         RemoteHost {
-            host_id: "lan:area54#1".into(),
-            display_name: "Area54".into(),
+            host_id: "lan:atrium#1".into(),
+            display_name: "Atrium".into(),
             needs_newer: None,
             tier,
             channels: vec![RemoteChannel {
@@ -220,23 +220,23 @@ mod tests {
     #[test]
     fn a_route_is_found_only_for_a_listed_fresh_lan_instance() {
         let hosts = [host("lan", "stable", false)];
-        assert_eq!(route_for(&hosts, "lan:area54#1/stable").map(|r| r.url), Some("http://192.0.2.7:29700".to_string()));
-        assert!(route_for(&hosts, "lan:area54#1/dev").is_none());
-        assert!(route_for(&[host("lan", "stable", true)], "lan:area54#1/stable").is_none(), "stale");
-        assert!(route_for(&[host("host", "stable", false)], "lan:area54#1/stable").is_none(), "not LAN");
+        assert_eq!(route_for(&hosts, "lan:atrium#1/stable").map(|r| r.url), Some("http://192.0.2.7:29700".to_string()));
+        assert!(route_for(&hosts, "lan:atrium#1/dev").is_none());
+        assert!(route_for(&[host("lan", "stable", true)], "lan:atrium#1/stable").is_none(), "stale");
+        assert!(route_for(&[host("host", "stable", false)], "lan:atrium#1/stable").is_none(), "not LAN");
     }
 
     #[test]
     fn the_lookup_answers_for_this_sender_only_once_its_key_exists() {
         let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
-        let sender = this_sender_id("Area54");
-        assert!(sender_lookup(&store, "Area54", &sender).is_none(), "no key minted yet");
+        let sender = this_sender_id("Atrium");
+        assert!(sender_lookup(&store, "Atrium", &sender).is_none(), "no key minted yet");
         let key = store.agent_lan_key_ensure(&sender).unwrap();
-        let answer = sender_lookup(&store, "Area54", &sender.to_uppercase()).expect("answers, case-insensitively");
+        let answer = sender_lookup(&store, "Atrium", &sender.to_uppercase()).expect("answers, case-insensitively");
         assert_eq!(answer["agent_id"], sender);
         assert_eq!(answer["lan_public_key"], key.public_key);
         assert!(answer.get("private_key").is_none() && !answer.to_string().contains(&key.private_key));
-        assert!(sender_lookup(&store, "Area54", "Manoz").is_none());
+        assert!(sender_lookup(&store, "Atrium", "Manoz").is_none());
     }
 
     #[test]
@@ -249,14 +249,14 @@ mod tests {
     fn the_request_is_signed_so_the_receiver_can_verify_it() {
         let (public, seed) = agentmux_common::jekt_sign::generate_lan_keypair([7u8; 32]);
         use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-        let text = broadcast_text("Area54", 2, "merge on approval");
-        let req = signed_request("swarm-area54-0000abcd", &BASE64.encode(seed), "Manoz", &text, "msg-1", 1_000).unwrap();
-        assert_eq!(req.source_agent.as_deref(), Some("swarm-area54-0000abcd"));
+        let text = broadcast_text("Atrium", 2, "merge on approval");
+        let req = signed_request("swarm-atrium-0000abcd", &BASE64.encode(seed), "Manoz", &text, "msg-1", 1_000).unwrap();
+        assert_eq!(req.source_agent.as_deref(), Some("swarm-atrium-0000abcd"));
         assert!(req.delivery_tier.is_none(), "the receiver sets the tier from how the request authenticated");
         assert!(agentmux_common::jekt_sign::verify_lan_jekt(
             &public,
             "msg-1",
-            "swarm-area54-0000abcd",
+            "swarm-atrium-0000abcd",
             "Manoz",
             1_000,
             &text,
@@ -294,8 +294,8 @@ mod tests {
     fn request() -> (InjectionRequest, [u8; 32]) {
         use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
         let (public, seed) = agentmux_common::jekt_sign::generate_lan_keypair([9u8; 32]);
-        let text = broadcast_text("Area54", 1, "hi");
-        (signed_request("swarm-area54-0000abcd", &BASE64.encode(seed), "Manoz", &text, "m-1", 1_000).unwrap(), public)
+        let text = broadcast_text("Atrium", 1, "hi");
+        (signed_request("swarm-atrium-0000abcd", &BASE64.encode(seed), "Manoz", &text, "m-1", 1_000).unwrap(), public)
     }
 
     #[tokio::test]
@@ -306,7 +306,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].0.as_deref(), Some("peer-lan-key"));
         let body = &seen[0].1;
-        assert_eq!(body["source_agent"], "swarm-area54-0000abcd");
+        assert_eq!(body["source_agent"], "swarm-atrium-0000abcd");
         assert_eq!(body["target_agent"], "Manoz");
         assert!(agentmux_common::jekt_sign::verify_lan_jekt(
             &public,
@@ -347,9 +347,9 @@ mod tests {
     #[test]
     fn the_text_says_where_it_came_from_and_how_many_got_it() {
         assert_eq!(
-            broadcast_text("Area54", 3, "stop and commit"),
-            "Fleet broadcast from Area54, sent by its operator to 3 agents:\n\nstop and commit"
+            broadcast_text("Atrium", 3, "stop and commit"),
+            "Fleet broadcast from Atrium, sent by its operator to 3 agents:\n\nstop and commit"
         );
-        assert!(broadcast_text("Area54", 1, "x").contains("to 1 agent:"));
+        assert!(broadcast_text("Atrium", 1, "x").contains("to 1 agent:"));
     }
 }

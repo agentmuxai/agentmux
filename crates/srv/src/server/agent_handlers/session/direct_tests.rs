@@ -353,8 +353,8 @@ async fn a_row_says_where_an_agent_went_and_says_nothing_for_one_that_is_here() 
     let mut def = crate::backend::storage::agents::test_agent_def(&id, "Went-away", "claude", "host", 1, "");
     state.mstore.agent_def_insert(&mut def).unwrap();
     assert!(handover_of(&state.mstore, &id).is_none(), "an agent that is here has no mark");
-    let mark = crate::registry::Handover { state: crate::registry::Handover::MOVED.to_string(), to: "starpower".into(), at_ms: 42, manifest_hash: "h".into() };
+    let mark = crate::registry::Handover { state: crate::registry::Handover::MOVED.to_string(), to: "stockroom".into(), at_ms: 42, manifest_hash: "h".into() };
     state.mstore.agent_handover_set(&id, Some(&mark)).unwrap();
     let there = handover_of(&state.mstore, &id).expect("the mark is shown");
-    assert_eq!((there.state.as_str(), there.to.as_str(), there.at_ms), ("moved", "starpower", 42));
+    assert_eq!((there.state.as_str(), there.to.as_str(), there.at_ms), ("moved", "stockroom", 42));
 }

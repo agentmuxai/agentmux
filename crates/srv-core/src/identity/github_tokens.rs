@@ -331,7 +331,7 @@ use agentmux_common::github_broker_shim::{GH_FUNCTION_BODY, GH_FUNCTION_NAME, GI
 /// The machine's name for a commit trailer, set with the git setup (read by `agentmux-bashwrap`).
 const GIT_HOST_ENV: &str = "AGENTMUX_GIT_HOST";
 
-/// This machine's name as the fleet writes it (`narko`): lower case, without a domain.
+/// This machine's name as the fleet writes it (`niche`): lower case, without a domain.
 pub(crate) fn host_label() -> Option<String> {
     let name = whoami::fallible::hostname().ok()?;
     short_host(&name)
@@ -875,8 +875,8 @@ mod tests {
 
     #[test]
     fn the_host_is_the_machines_short_lower_case_name() {
-        assert_eq!(short_host("NARKO").as_deref(), Some("narko"));
-        assert_eq!(short_host(" Area54.lan. ").as_deref(), Some("area54"));
+        assert_eq!(short_host("NICHE").as_deref(), Some("niche"));
+        assert_eq!(short_host(" Atrium.lan. ").as_deref(), Some("atrium"));
         assert_eq!(short_host("").as_deref(), None);
         assert_eq!(short_host(".local").as_deref(), None);
     }

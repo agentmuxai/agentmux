@@ -53,7 +53,7 @@ function pairing(over: Partial<Pairing> = {}): Pairing {
 }
 
 function legacy(over: Partial<LegacyPeer> = {}): LegacyPeer {
-    return { install_id: "amx-old", host: "starpower", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
+    return { install_id: "amx-old", host: "stockroom", agents: ["clare"], state: "legacy", why: "", ends_at: Math.floor(Date.now() / 1000) + 5 * 86400, ...over };
 }
 
 function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] = [], agents: string[] = ["Clare", "Masty"]) {
@@ -348,7 +348,7 @@ describe("the first-start panel", () => {
         const { calls } = machine({ legacy: [legacy()] });
         const panel = await screen.findByTestId("lan-pair-legacy");
         expect(panel.textContent).toContain("1 computer was trusted before pairing existed");
-        expect(panel.textContent).toContain("starpower");
+        expect(panel.textContent).toContain("stockroom");
         expect(panel.textContent).toContain("agents: clare");
         expect(panel.textContent).toContain("keeps working as before until");
         fireEvent.click(screen.getByRole("button", { name: "Mine" }));
@@ -360,7 +360,7 @@ describe("the first-start panel", () => {
     });
 
     it("offers Pair or Forget, not Mine, for a machine the account says is not its own", async () => {
-        const { calls } = machine({ legacy: [legacy({ state: "unpaired", why: "not on this account" })] }, [{ install_id: "amx-old", hostname: "starpower", address: "10.0.0.2" }]);
+        const { calls } = machine({ legacy: [legacy({ state: "unpaired", why: "not on this account" })] }, [{ install_id: "amx-old", hostname: "stockroom", address: "10.0.0.2" }]);
         const panel = await screen.findByTestId("lan-pair-legacy");
         expect(panel.textContent).toContain("is not on your account");
         expect(screen.queryByRole("button", { name: "Mine" })).toBeNull();

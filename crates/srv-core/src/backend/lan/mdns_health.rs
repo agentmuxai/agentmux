@@ -9,7 +9,7 @@
 //! interface** (mdns-sd's service daemon, "bind a socket to {}: {}. Skipped."). The
 //! daemon still starts and `LAN discovery started (mDNS)` is still logged, so a
 //! host can hear its peers (over IPv6) and never be heard. That is exactly what
-//! happened on Area54 on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 8.1).
+//! happened on Atrium on 2026-10-01 (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 8.1).
 //!
 //! The daemon already says which interfaces it announced on: its monitor
 //! channel emits `DaemonEvent::Announce(fullname, addresses)` only for
@@ -36,7 +36,7 @@ pub const STRIKES_BEFORE_REBUILD: u32 = 2;
 /// value repeats for ever. At the 15 s tick that is 30 s, 1 min, 2 min, 5 min, then
 /// every 10 min. There is NO cap on the number of attempts.
 ///
-/// A cap of three, 30 s apart, was the first version and it failed on Area54
+/// A cap of three, 30 s apart, was the first version and it failed on Atrium
 /// (0.59.4, 2026-10-02): the holder of UDP 5353 was a long-lived program (Chrome had
 /// started 14 s before srv), all three attempts landed inside the same 90 s of
 /// contention, the watchdog gave up, and by 06:32 the port was free again with
@@ -383,9 +383,9 @@ mod tests {
 
     #[test]
     fn parses_the_host_colon_addr_payload_shape() {
-        assert_eq!(ipv4_in("Area54.local.:192.168.1.26"), vec![ip("192.168.1.26")]);
+        assert_eq!(ipv4_in("Atrium.local.:198.51.100.7"), vec![ip("198.51.100.7")]);
         // A host label with digits must not be mistaken for an address.
-        assert!(ipv4_in("Area54.local.").is_empty());
+        assert!(ipv4_in("Atrium.local.").is_empty());
         assert!(ipv4_in("").is_empty());
     }
 
@@ -442,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn the_area54_case_is_undiscoverable() {
+    fn the_atrium_case_is_undiscoverable() {
         // Both IPv4 interfaces expected; the daemon announced on neither.
         let e = ifaces(&["192.168.1.26", "172.17.16.1"]);
         let h = evaluate(&e, &set(&[]));
@@ -550,7 +550,7 @@ mod tests {
 
     /// Never gives up, and backs off: the gaps between attempts are 2, 4, 8, 20 then 40
     /// ticks, for ever. (The first version stopped after three, 30 s apart, and failed on
-    /// Area54: the port was free again minutes later and nothing was left to retry.)
+    /// Atrium: the port was free again minutes later and nothing was left to retry.)
     #[test]
     fn rebuilds_back_off_and_never_stop() {
         let mut w = Watchdog::default();
@@ -568,7 +568,7 @@ mod tests {
         assert!(at.len() > 10, "far more than the old cap of 3: {}", at.len());
     }
 
-    /// The Area54 timeline: a long-lived program holds the port for minutes, then lets
+    /// The Atrium timeline: a long-lived program holds the port for minutes, then lets
     /// go. Every attempt while it holds fails; the first one after it lets go succeeds.
     /// Under the old cap this never recovered.
     #[test]

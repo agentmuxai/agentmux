@@ -1181,7 +1181,7 @@ where
 /// rule, and a registration already gone (`false`) read as "a newer spawn
 /// owns it" — so the agent stayed subscribed, and the lease tick renewed
 /// its WAN lease for as long as the srv ran, fencing it on every other
-/// instance (charlie, 2026-09-26). Keep it only while a live block holds it.
+/// instance (chamber, 2026-09-26). Keep it only while a live block holds it.
 pub(crate) fn drop_cloud_subscription_on_exit(registration_was_ours: bool, still_held: bool) -> bool {
     registration_was_ours || !still_held
 }
@@ -1376,7 +1376,7 @@ mod tests {
         assert_eq!(token, "fresh");
     }
 
-    // Charlie 2026-09-26: a spawn's exit found its block's registration
+    // Chamber 2026-09-26: a spawn's exit found its block's registration
     // already gone, took that for "a newer spawn owns it" and kept the
     // agent in the cloud subscription — whose lease tick then renewed its
     // WAN lease for as long as the srv ran, fencing the agent everywhere.

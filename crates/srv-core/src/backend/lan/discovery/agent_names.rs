@@ -738,8 +738,8 @@ mod tests {
 
     fn instance() -> LanInstance {
         LanInstance {
-            instance_id: "area54-29700".into(),
-            hostname: "Area54".into(),
+            instance_id: "atrium-29700".into(),
+            hostname: "Atrium".into(),
             version: "0".into(),
             channel: "stable".into(),
             os: String::new(),

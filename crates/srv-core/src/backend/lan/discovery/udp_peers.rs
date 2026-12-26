@@ -6,7 +6,7 @@
 //! `docs/specs/SPEC_LAN_UDP_PEER_DISCOVERY_2026_10_02.md`).
 //!
 //! mDNS can fail for reasons nothing on our side can fix: another program holds
-//! UDP 5353 (Area54, 2026-10-01: Chrome, then the DNS Client service), a guest
+//! UDP 5353 (Atrium, 2026-10-01: Chrome, then the DNS Client service), a guest
 //! network filters multicast, an interface never gets a socket. The UDP probe
 //! responder on 47891 only ever served mobile clients, so two desktops had one
 //! route to each other and no second.
@@ -342,7 +342,7 @@ pub(super) fn drop_udp_duplicates(instances: &mut HashMap<String, LanInstance>) 
 /// Where to send a probe: the limited broadcast address, plus each non-loopback
 /// IPv4 interface's directed broadcast. The limited broadcast alone leaves by
 /// one interface only on Windows, which is the wrong one on a host with a VPN or
-/// a virtual adapter (narko has four).
+/// a virtual adapter (niche has four).
 pub(super) fn probe_targets(
     broadcasts: impl IntoIterator<Item = Ipv4Addr>,
     port: u16,
@@ -690,7 +690,7 @@ mod tests {
 
     fn reply(id: &str, port: u64) -> Vec<u8> {
         serde_json::to_vec(&json!({
-            "type": UDP_RESPONSE_TYPE, "v": 1, "instance_id": id, "hostname": "area54",
+            "type": UDP_RESPONSE_TYPE, "v": 1, "instance_id": id, "hostname": "atrium",
             "version": "0.59.4", "port": port, "auth_key": "k-secret",
         }))
         .unwrap()
@@ -924,11 +924,11 @@ mod tests {
         let mut t = HashMap::new();
         merge_udp_peer(&mut t, &peer("abc", "10.0.0.26", 29700), 100);
         let mut renamed = peer("abc", "10.0.0.26", 29700);
-        renamed.hostname = "area54-renamed".into();
+        renamed.hostname = "atrium-renamed".into();
         assert_eq!(merge_udp_peer(&mut t, &renamed, 200), Merge::Refreshed);
         assert_eq!(t.len(), 1);
         let e = &t["udp:10.0.0.26:29700"];
-        assert_eq!((e.hostname.as_str(), e.last_seen), ("area54-renamed", 200));
+        assert_eq!((e.hostname.as_str(), e.last_seen), ("atrium-renamed", 200));
     }
 
     /// Codex P1 on #4241: the instance id is the release (`v<version>`), so two

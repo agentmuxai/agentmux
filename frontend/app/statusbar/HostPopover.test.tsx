@@ -21,7 +21,7 @@ vi.mock("@/app/util/menu-position", () => ({
         style: { position: "fixed", left: "0px", top: "0px" },
     })),
 }));
-const hostName = vi.hoisted(() => ({ value: "narko" }));
+const hostName = vi.hoisted(() => ({ value: "niche" }));
 vi.mock("@/store/global", () => ({
     getHostName: () => hostName.value,
     getApi: () => ({
@@ -86,7 +86,7 @@ const settingsMock = vi.fn((): Record<string, unknown> => ({}));
 const DATA_DIR = "C:\\Users\\me\\.agentmux\\channels\\stable\\data";
 
 const hostInfo = {
-    hostname: "narko",
+    hostname: "niche",
     os: "Windows x86_64",
     localIp: "192.168.1.20",
     version: "0.57.5",
@@ -112,7 +112,7 @@ function renderPanel(mux = muxbus, extra: Record<string, unknown> = {}) {
         <HostPopoverPanel
             anchor={null}
             onClose={() => {}}
-            hostname="narko"
+            hostname="niche"
             hostInfo={() => hostInfo}
             lanInstances={() => []}
             lanCount={() => 0}
@@ -332,7 +332,7 @@ describe("MuxBus Cloud visibility setting", () => {
         const { container } = renderTrigger(signedIn);
         expect(container.querySelector(".status-muxbus-dot")).toBeNull();
         expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
-        expect(screen.getByText("narko")).toBeInTheDocument();
+        expect(screen.getByText("niche")).toBeInTheDocument();
     });
 
     it("trigger: a highlight runs along the LAN diamond while LAN is on and searching, and not when it is off", () => {
@@ -422,7 +422,7 @@ describe("MuxBus Cloud visibility setting", () => {
             await new Promise((r) => setTimeout(r, 30));
             expect(screen.queryByRole("dialog")).toBeNull();
         } finally {
-            hostName.value = "narko";
+            hostName.value = "niche";
             pairingMock.list = null;
         }
     });
@@ -461,7 +461,7 @@ describe("MuxBus Cloud visibility setting", () => {
             // The open path was never taken, so nothing is left open for when the name arrives.
             expect(invokeCommandMock).not.toHaveBeenCalledWith("get_host_info", expect.anything());
         } finally {
-            hostName.value = "narko";
+            hostName.value = "niche";
         }
     });
 
@@ -495,7 +495,7 @@ describe("HostPopoverPanel — many LAN peers on a short window", () => {
         cleanup();
     });
 
-    // Clare@starpower, macOS look check of #7002: four open peers made the popover 795 px tall in a 750 px
+    // Clare@stockroom, macOS look check of #7002: four open peers made the popover 795 px tall in a 750 px
     // window, so its top went off the window. jsdom has no layout; guard the structure and the two declarations.
     it("keeps the peer list in its own scroll area, between the peer count and the MuxBus section", () => {
         renderPanel(muxbus, {
@@ -528,7 +528,7 @@ describe("HostPopoverPanel — undiscoverable warning", () => {
         cleanup();
     });
 
-    // Area54, 2026-10-01: it listed three peers while none of them listed it.
+    // Atrium, 2026-10-01: it listed three peers while none of them listed it.
     it("warns that other machines cannot see this one, even with peers listed", () => {
         renderPanel(muxbus, {
             lanDiscoveryEnabled: () => true,
@@ -660,7 +660,7 @@ describe("HostPopoverPanel — the network block without the host's facts (the H
         renderPanel(muxbus, { hostInfo: () => null });
         expect(screen.getByRole("switch", { name: "LAN discovery" })).toBeInTheDocument();
         expect(screen.getByTestId("network-settings-link")).toBeInTheDocument();
-        expect(screen.getByTestId("lan-this-computer")).toHaveTextContent("narko");
+        expect(screen.getByTestId("lan-this-computer")).toHaveTextContent("niche");
         // The host's own facts stay out: they would describe another machine.
         expect(screen.queryByText("PID")).toBeNull();
         expect(screen.queryByText("IPC")).toBeNull();
@@ -753,7 +753,7 @@ describe("in a cloud workspace", () => {
 
     it("the pill has no LAN mark", () => {
         const { container } = render(() => <HostPopover />);
-        expect(container.querySelector(".status-hostname")?.textContent).toBe("narko");
+        expect(container.querySelector(".status-hostname")?.textContent).toBe("niche");
         expect(container.querySelector(".status-lan-diamond")).toBeNull();
     });
 });

@@ -14,8 +14,8 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-const AREA54: RemoteComputerInfo = { id: "c1", hostname: "Area54", address: "10.0.0.2:5000", paired_ms: Date.now() - 5 * 60_000 };
-const STARPOWER: RemoteComputerInfo = { id: "c2", hostname: "starpower", address: "10.0.0.3:5000", paired_ms: Date.now() - 3 * 3600_000 };
+const ATRIUM: RemoteComputerInfo = { id: "c1", hostname: "Atrium", address: "10.0.0.2:5000", paired_ms: Date.now() - 5 * 60_000 };
+const STOCKROOM: RemoteComputerInfo = { id: "c2", hostname: "stockroom", address: "10.0.0.3:5000", paired_ms: Date.now() - 3 * 3600_000 };
 
 function mount(computers: RemoteComputerInfo[], opts: { forgetError?: string } = {}) {
     const forgotten: string[] = [];
@@ -34,8 +34,8 @@ function mount(computers: RemoteComputerInfo[], opts: { forgetError?: string } =
 
 describe("WatchedComputersList", () => {
     it("lists each computer with its address and when it paired", async () => {
-        const { container } = mount([AREA54, STARPOWER]);
-        await screen.findByText("Area54");
+        const { container } = mount([ATRIUM, STOCKROOM]);
+        await screen.findByText("Atrium");
         expect(container.textContent).toContain("10.0.0.2:5000");
         expect(container.textContent).toContain("5 min ago");
         expect(container.textContent).toContain("3 h ago");
@@ -47,11 +47,11 @@ describe("WatchedComputersList", () => {
     });
 
     it("forgets a computer on one click, and the list is read again without it", async () => {
-        const { forgotten, container } = mount([AREA54, STARPOWER]);
-        fireEvent.click(await screen.findByRole("button", { name: "Forget Area54" }));
+        const { forgotten, container } = mount([ATRIUM, STOCKROOM]);
+        fireEvent.click(await screen.findByRole("button", { name: "Forget Atrium" }));
         await waitFor(() => expect(forgotten).toEqual(["c1"]));
-        await waitFor(() => expect(container.textContent).not.toContain("Area54"));
-        expect(container.textContent).toContain("starpower");
+        await waitFor(() => expect(container.textContent).not.toContain("Atrium"));
+        expect(container.textContent).toContain("stockroom");
     });
 
     it("reads the list again now and then, so a computer paired elsewhere appears, and a failed read goes when one works", async () => {
@@ -69,30 +69,30 @@ describe("WatchedComputersList", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(screen.getByRole("alert").textContent).toBe("The computers you watch could not be read: srv is busy");
         failing = false;
-        held = [AREA54];
+        held = [ATRIUM];
         await vi.advanceTimersByTimeAsync(5_000);
-        expect(container.textContent).toContain("Area54");
+        expect(container.textContent).toContain("Atrium");
         expect(screen.queryByRole("alert")).toBeNull();
     });
 
     it("keeps a row, and the Forget button a keyboard user is on, when a read finds the same computers", async () => {
         vi.useFakeTimers();
         // Each read gives new objects, as an RPC answer does.
-        const api: WatchedComputersApi = { list: async () => [{ ...AREA54 }, { ...STARPOWER }], forget: async () => {} };
+        const api: WatchedComputersApi = { list: async () => [{ ...ATRIUM }, { ...STOCKROOM }], forget: async () => {} };
         render(() => <WatchedComputersList id="devices.watched_computers" description="About" api={api} />);
         await vi.advanceTimersByTimeAsync(0);
-        const forget = screen.getByRole("button", { name: "Forget Area54" });
+        const forget = screen.getByRole("button", { name: "Forget Atrium" });
         forget.focus();
         await vi.advanceTimersByTimeAsync(5_000);
-        expect(screen.getByRole("button", { name: "Forget Area54" })).toBe(forget);
+        expect(screen.getByRole("button", { name: "Forget Atrium" })).toBe(forget);
         expect(document.activeElement).toBe(forget);
     });
 
     it("says in words when a computer could not be forgotten, and keeps it listed", async () => {
-        const { container } = mount([AREA54], { forgetError: "srv is not answering" });
-        fireEvent.click(await screen.findByRole("button", { name: "Forget Area54" }));
+        const { container } = mount([ATRIUM], { forgetError: "srv is not answering" });
+        fireEvent.click(await screen.findByRole("button", { name: "Forget Atrium" }));
         const alert = await screen.findByRole("alert");
-        expect(alert.textContent).toBe("Area54 could not be forgotten: srv is not answering");
+        expect(alert.textContent).toBe("Atrium could not be forgotten: srv is not answering");
         expect(container.textContent).toContain("10.0.0.2:5000");
     });
 });

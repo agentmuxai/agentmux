@@ -10,7 +10,7 @@
 /// from a dependency that logs through the `log` crate was dropped, at every level:
 /// `mdns-sd` included, whose `error!("bind a socket to {}: {}. Skipped.")` is exactly
 /// what was missing when an instance could hear its peers and not be heard
-/// (Area54, 2026-10-02), and which cost several cloud round trips to find by hand.
+/// (Atrium, 2026-10-02), and which cost several cloud round trips to find by hand.
 ///
 /// The cap is `Info`: the `log` macros skip anything above it before formatting, so
 /// the chatty `debug!`/`trace!` records of `mdns-sd`, `hyper` and friends cost

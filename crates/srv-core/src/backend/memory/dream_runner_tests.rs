@@ -22,7 +22,7 @@ fn files() -> Vec<MemoryFile> {
     vec![
         f("MEMORY.md", "h0", "- [Tests](tests.md)\n"),
         f("tests.md", "h1", "Run cargo tests one at a time.\n"),
-        f("tests__conflict_ab12.md", "h2", "Run cargo tests one at a time on narko.\n"),
+        f("tests__conflict_ab12.md", "h2", "Run cargo tests one at a time on niche.\n"),
     ]
 }
 

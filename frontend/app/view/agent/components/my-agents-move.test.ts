@@ -113,7 +113,7 @@ describe("what an answer says", () => {
 describe("movedLine with warnings", () => {
     it("says what did not arrive as it was", () => {
         const cut = "memory file notes.md could not be read and was left out";
-        expect(movedLine({ status: "moved", warnings: [cut] }, "charlie")).toContain(cut);
-        expect(movedLine({ status: "moved", warnings: [] }, "charlie")).toBe("Moved to charlie.");
+        expect(movedLine({ status: "moved", warnings: [cut] }, "chamber")).toContain(cut);
+        expect(movedLine({ status: "moved", warnings: [] }, "chamber")).toBe("Moved to chamber.");
     });
 });

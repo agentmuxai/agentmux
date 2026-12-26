@@ -482,7 +482,7 @@ async fn a_key_written_by_an_agent_on_another_machine_may_not_name_a_vault_entry
     let lolly = agent(&state, "host", false);
     let key = vault_key(&state, &[&lolly]);
     let req: AgentEnvRequest = serde_json::from_value(with_key(&lolly, &format!("vault:{key}"))).unwrap();
-    let (status, _) = run_remote(&state, "narko-2@elsewhere", req).unwrap_err();
+    let (status, _) = run_remote(&state, "niche-2@elsewhere", req).unwrap_err();
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(stored(&state, &lolly), None);
 }
@@ -773,7 +773,7 @@ async fn a_container_agent_and_an_agent_on_another_machine_get_no_provider_key_r
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(stored(&state, &container), None);
     let req: AgentEnvRequest = serde_json::from_value(json!({ "action": "set", "agent": host.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).unwrap();
-    let (status, _) = run_remote(&state, "narko-2@elsewhere", req).unwrap_err();
+    let (status, _) = run_remote(&state, "niche-2@elsewhere", req).unwrap_err();
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(stored(&state, &host), None);
 }

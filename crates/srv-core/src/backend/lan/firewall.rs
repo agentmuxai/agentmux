@@ -3,7 +3,7 @@
 
 //! Would the OS firewall let LAN peers reach us? Pure rule logic, no OS calls.
 //!
-//! SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2 and 4.3. On 2026-09-30 narko had LAN
+//! SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2 and 4.3. On 2026-09-30 niche had LAN
 //! enabled, started its listeners, registered its mDNS service, logged no
 //! warning, and never saw a peer, because Windows Defender Firewall had no
 //! inbound allow rule for the active Private profile (and 606 stale per-path
@@ -253,7 +253,7 @@ pub struct FwRule {
     /// Bound to something other than a program path: a Windows service, a Store
     /// app package (`LocalAppPackageId`), particular users or machines, or secure
     /// (authenticated) traffic only. Such a rule has an empty program path and
-    /// looks like "any program", which it is not. Found on narko, 2026-10-01: 25
+    /// looks like "any program", which it is not. Found on niche, 2026-10-01: 25
     /// Store-app rules ("Solitaire", "Microsoft Store", ...) made coverage look
     /// complete for a binary no rule named. Skipped, never assumed to apply.
     pub restricted: bool,
@@ -701,7 +701,7 @@ pub struct LanFirewallAdapter {
 }
 
 /// How often the firewall is read while LAN discovery is wanted. A read is cheap
-/// (about 60 ms for 1,300 rules on narko) and a changed rule or network should
+/// (about 60 ms for 1,300 rules on niche) and a changed rule or network should
 /// show promptly.
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -957,11 +957,11 @@ mod tests {
 
     // ---- coverage: the cases that actually happened
 
-    /// narko, 2026-09-30: 606 per-program rules, none for the running binary,
+    /// niche, 2026-09-30: 606 per-program rules, none for the running binary,
     /// nothing for the Private profile. LAN was on, nothing warned, no peer
     /// was ever seen.
     #[test]
-    fn narko_with_only_stale_per_path_rules_needs_setup() {
+    fn niche_with_only_stale_per_path_rules_needs_setup() {
         let mut rules: Vec<FwRule> = (0..606)
             .map(|i| program_rule(&format!(r"C:\old\{i}\agentmux-srv.exe"), Proto::Any, ALL, true))
             .collect();
@@ -971,9 +971,9 @@ mod tests {
         assert_eq!(adapter_state(&rules, EXE, &needs(), &a), AdapterState::NeedsSetup);
     }
 
-    /// Area54: Private allow rules for the CURRENT binary, among 400 stale ones.
+    /// Atrium: Private allow rules for the CURRENT binary, among 400 stale ones.
     #[test]
-    fn area54_with_rules_for_the_current_binary_is_covered() {
+    fn atrium_with_rules_for_the_current_binary_is_covered() {
         let mut rules: Vec<FwRule> = (0..390)
             .map(|i| program_rule(&format!(r"C:\old\{i}\agentmux-srv.exe"), Proto::Any, ALL, true))
             .collect();
@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn a_rule_bound_to_a_service_or_store_app_is_not_an_any_program_rule() {
-        // Found on narko: 25 Store-app rules have an empty program path.
+        // Found on niche: 25 Store-app rules have an empty program path.
         let store = FwRule { restricted: true, program: None, ..rule("Microsoft Store") };
         let rules = vec![store];
         assert_eq!(coverage(&rules, EXE, &needs(), Category::Private), Coverage::Missing);

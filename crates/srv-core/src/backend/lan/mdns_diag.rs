@@ -5,7 +5,7 @@
 //!
 //! `mdns-sd` skips an interface whose socket cannot be set up and says so only at
 //! `debug!`, so when `lan::mdns_health` finds the host undiscoverable the log has no
-//! reason. On Area54 (2026-10-02, 0.59.4) the watchdog rebuilt the daemon three
+//! reason. On Atrium (2026-10-02, 0.59.4) the watchdog rebuilt the daemon three
 //! times and gave up while the cause, Chrome and then the Windows DNS client taking
 //! turns holding UDP 5353, had to be found by hand over several cloud round trips.
 //! This replays what `mdns-sd` does on one interface, and names who holds the port,
@@ -292,10 +292,10 @@ mod tests {
         PortHolder { pid, process: process.to_string(), address: address.to_string() }
     }
 
-    /// The Area54 situation of 2026-10-02: Chrome and the DNS client holding the port,
+    /// The Atrium situation of 2026-10-02: Chrome and the DNS client holding the port,
     /// and a bind that fails, in one readable line.
     #[test]
-    fn the_area54_case_reads_as_one_line_naming_the_holders() {
+    fn the_atrium_case_reads_as_one_line_naming_the_holders() {
         let probes = vec![(
             ip("192.168.1.26"),
             Err(BindFailure { step: "bind", os_error: Some(10048), message: "Only one usage of each socket address".into() }),
@@ -319,7 +319,7 @@ mod tests {
         assert!(text.contains("agentmux-srv.exe (pid 10708, this process) on 0.0.0.0"), "{text}");
     }
 
-    /// Read off narko on 2026-10-02: one program holds a socket per interface and family, so
+    /// Read off niche on 2026-10-02: one program holds a socket per interface and family, so
     /// the raw list repeated Chrome and node dozens of times.
     #[test]
     fn a_program_holding_many_sockets_is_one_entry_with_a_count_and_the_list_is_capped() {

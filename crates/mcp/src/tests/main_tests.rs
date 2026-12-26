@@ -214,9 +214,9 @@ fn send_message_outcome_names_the_state_and_the_id() {
     let t = ok(json!({ "success": true, "request_id": "inj-48", "did_you_mean": [] }));
     assert!(!t.contains("Did you mean"), "{t}");
     // srv says which LAN peers it saw: the sender can tell at once the target is not on any of them.
-    let t = ok(json!({ "success": true, "request_id": "inj-45", "lan_peers": ["Area54/stable (Microsoft Store, no agents)", "charlie/stable"] }));
+    let t = ok(json!({ "success": true, "request_id": "inj-45", "lan_peers": ["Atrium/stable (Microsoft Store, no agents)", "chamber/stable"] }));
     assert!(t.contains("Camper is not running on this machine or on any LAN peer"), "{t}");
-    assert!(t.contains("LAN peers: Area54/stable (Microsoft Store, no agents); charlie/stable"), "{t}");
+    assert!(t.contains("LAN peers: Atrium/stable (Microsoft Store, no agents); chamber/stable"), "{t}");
     assert!(t.contains("you get a note that it was never confirmed"), "{t}");
     let t = ok(json!({ "success": true, "request_id": "inj-46", "lan_peers": [] }));
     assert!(t.contains("(no LAN peers found)") && t.ends_with(" id=inj-46") && !t.contains("  "), "{t:?}");
@@ -287,9 +287,9 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(!t.contains("not running") && !t.contains("  "), "{t:?}");
     // Held for an agent of a LAN peer that is down: the cloud relay would have dropped it after 30 minutes.
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "retry_when": "peer_online",
-        "held_host": "charlie", "request_id": "1-2-3", "error": "agent Camper is on charlie, which is not answering" }));
+        "held_host": "chamber", "request_id": "1-2-3", "error": "agent Camper is on chamber, which is not answering" }));
     assert!(t.starts_with("HELD for Camper (peer_offline)"), "{t}");
-    assert!(t.contains("charlie") && t.contains("24 hours") && t.contains("30 minutes") && t.contains("Do not resend"), "{t}");
+    assert!(t.contains("chamber") && t.contains("24 hours") && t.contains("30 minutes") && t.contains("Do not resend"), "{t}");
     assert!(t.ends_with(" id=1-2-3") && !t.contains("  ") && !t.contains("not running"), "{t:?}");
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "request_id": "1-2-3" }));
     assert!(t.contains("its machine"), "{t}");
@@ -345,9 +345,9 @@ fn send_message_outcome_names_the_state_and_the_id() {
 #[test]
 fn a_message_that_went_by_the_relay_and_is_also_held_says_so() {
     use serde_json::json;
-    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Area54" })).unwrap();
+    let t = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1", "held_copy_host": "Atrium" })).unwrap();
     assert!(t.starts_with("QUEUED for Posa via the cloud relay"), "{t}");
-    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Area54 answers again"), "{t}");
+    assert!(t.contains("A copy is also held on this AgentMux for up to 24 hours and sent when Atrium answers again"), "{t}");
     let plain = send_message_outcome("Posa", &json!({ "success": true, "request_id": "inj-1" })).unwrap();
     assert!(!plain.contains("also held"), "{plain}");
 }
