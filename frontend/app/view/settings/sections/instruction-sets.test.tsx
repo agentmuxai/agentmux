@@ -10,6 +10,7 @@ vi.mock("@/app/view/bundle/bundle-manager", () => ({ BundleManager: () => <div d
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => ({}) }));
+vi.mock("@/app/store/dev-mode", () => ({ DEV_MODE_KEY: "app:devmode", devModeOn: () => false }));
 
 import { SETTINGS_INDEX, searchSettings } from "../settings-index";
 import { AGENTS_SETTINGS, AgentsSection } from "./agents-section";

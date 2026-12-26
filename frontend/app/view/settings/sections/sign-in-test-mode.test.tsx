@@ -13,11 +13,14 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
+let devMode = true;
+vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => devMode }));
 
 // The instruction sets manager needs the pane's modal layer; this test is about the rows around it.
 vi.mock("@/app/view/bundle/bundle-manager", () => ({ BundleManager: () => null }));
 import { AGENTS_SETTINGS, AgentsSection } from "./agents-section";
 import { driversOf, SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING } from "./sign-in-test-mode";
+import { shownHere } from "../settings-model";
 
 const testSwitch = () => document.getElementById(`setting-${SIGN_IN_TEST_MODE_SETTING.id}`)?.querySelector('[role="switch"]') ?? null;
 
@@ -25,6 +28,7 @@ afterEach(() => {
     cleanup();
     setConfig.mockReset();
     settings = {};
+    devMode = true;
 });
 
 describe("Sign-in test mode in Settings", () => {
@@ -42,6 +46,26 @@ describe("Sign-in test mode in Settings", () => {
         expect(testSwitch()?.getAttribute("aria-checked")).toBe("true");
         fireEvent.click(testSwitch()!);
         expect(setConfig).toHaveBeenCalledWith({}, { "browser:signintestmode": false });
+    });
+
+    it("is not there outside developer mode while nothing is set", () => {
+        devMode = false;
+        render(() => <AgentsSection />);
+        expect(testSwitch()).toBeNull();
+        expect(screen.queryByText("Sign-in test mode")).toBeNull();
+        expect(shownHere(AGENTS_SETTINGS.signInTestMode)).toBe(false);
+        expect(shownHere(AGENTS_SETTINGS.signInTestDrivers)).toBe(false);
+    });
+
+    it("stays there outside developer mode while it is on or an agent is listed, so it can be turned off", () => {
+        devMode = false;
+        for (const set of [{ "browser:signintestmode": true }, { "browser:signintestdrivers": ["korp"] }]) {
+            settings = set;
+            render(() => <AgentsSection />);
+            expect(testSwitch()).not.toBeNull();
+            expect(shownHere(AGENTS_SETTINGS.signInTestMode)).toBe(true);
+            cleanup();
+        }
     });
 
     it("is found by searching for a sign-in", () => {

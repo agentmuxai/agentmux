@@ -48,6 +48,8 @@ pub const PERSON_ONLY: &[&str] = &[
     "agy:vertex:monthly_cap_usd",
     "agy:vertex:owner_confirmed",
     "agy:vertex:confirmed_project",
+    "browser:signintestmode",
+    "browser:signintestdrivers",
 ];
 
 /// Is `key` one only the person changes.
@@ -159,6 +161,17 @@ mod tests {
         let error = refuse_unless_person(&agent, write.as_object().unwrap()).unwrap_err();
         assert!(error.contains("turn_gate"), "{error}");
         assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write.as_object().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn sign_in_test_mode_is_the_persons_to_change() {
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        for write in [json!({"browser:signintestmode": true}), json!({"browser:signintestdrivers": ["korp"]})] {
+            let write = write.as_object().unwrap();
+            let error = refuse_unless_person(&agent, write).unwrap_err();
+            assert!(error.contains("browser:signintest"), "{error}");
+            assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write).is_ok());
+        }
     }
 
     #[test]

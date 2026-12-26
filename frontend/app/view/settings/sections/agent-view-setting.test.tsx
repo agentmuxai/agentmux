@@ -13,6 +13,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
+vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => false }));
 
 import { VIEW_PRESETS } from "@/app/view/agent/virtualization/verbosity";
 // The instruction sets manager needs the pane's modal layer; this test is about the rows around it.

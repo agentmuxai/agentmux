@@ -6,7 +6,7 @@
 // build chained, and updating them (fork-slug-migration.tsx). Under Advanced: the instruction sets (instruction-sets.tsx).
 
 import { t } from "@/app/i18n/i18n";
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 
 import { SectionHeader } from "../settings-controls";
 import { AGENT_VIEW_SETTING, AgentViewSetting } from "./agent-view-setting";
@@ -15,7 +15,12 @@ import { DESKTOP_DRIVING_SETTING, DesktopDriving } from "./desktop-driving";
 import { FLOAT_BROWSERS_SETTING, FloatBrowsers } from "./float-browsers";
 import { FORK_SLUG_SETTING, ForkSlugMigration } from "./fork-slug-migration";
 import { INSTRUCTION_SETS_SETTING, InstructionSets } from "./instruction-sets";
-import { SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING, SignInTestMode } from "./sign-in-test-mode";
+import {
+    SIGN_IN_TEST_DRIVERS_SETTING,
+    SIGN_IN_TEST_MODE_SETTING,
+    SignInTestMode,
+    signInTestModeShown,
+} from "./sign-in-test-mode";
 import { START_AGENTS_SETTING, StartAgents } from "./start-agents";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
@@ -43,8 +48,10 @@ export function AgentsSection(): JSX.Element {
             <StartAgents />
             <SectionHeader label={t("settings.agents.group.browserWindows")} />
             <FloatBrowsers />
-            <SectionHeader label={t("settings.agents.group.signInTestMode")} />
-            <SignInTestMode />
+            <Show when={signInTestModeShown()}>
+                <SectionHeader label={t("settings.agents.group.signInTestMode")} />
+                <SignInTestMode />
+            </Show>
             <SectionHeader label={t("settings.agents.group.agentView")} />
             <AgentViewSetting />
             <SectionHeader label={t("settings.agents.group.agentIds")} />

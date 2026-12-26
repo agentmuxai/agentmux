@@ -3,16 +3,24 @@
 //
 // Settings → Agents → Sign-in test mode: the switch that opens an agent's sign-in page in an AgentMux browser pane the
 // agent owns, rather than in the person's own browser (`browser:signintestmode`). Off by default; it is for test
-// accounts, so a test can sign in with nobody present.
+// accounts, so a test can sign in with nobody present. The rows show in developer mode, and while anything is set, so
+// it can always be turned off.
 
 import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { devModeOn } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import "@/app/view/browser/browser-profiles.scss";
 import { SettingRow, ToggleControl, set } from "../settings-controls";
 import { settingEntry } from "../settings-model";
+
+/** Whether the two rows are there: in developer mode, or while the mode is on or an agent is listed. */
+export function signInTestModeShown(): boolean {
+    const settings = settingsAtom() ?? ({} as Record<string, unknown>);
+    return devModeOn() || settings["browser:signintestmode"] === true || driversOf(settings["browser:signintestdrivers"]).length > 0;
+}
 
 export const SIGN_IN_TEST_MODE_SETTING = settingEntry({
     id: "agents.sign_in_test_mode",
@@ -21,6 +29,7 @@ export const SIGN_IN_TEST_MODE_SETTING = settingEntry({
     section: "agents",
     groupKey: "settings.agents.group.signInTestMode",
     keywords: ["sign in", "login", "log in", "test", "test mode", "browser", "oauth", "harness", "browser:signintestmode"],
+    when: signInTestModeShown,
 });
 
 export const SIGN_IN_TEST_DRIVERS_SETTING = settingEntry({
@@ -30,6 +39,7 @@ export const SIGN_IN_TEST_DRIVERS_SETTING = settingEntry({
     section: "agents",
     groupKey: "settings.agents.group.signInTestMode",
     keywords: ["sign in", "login", "test", "test mode", "driver", "drive", "take control", "tester", "agents", "browser:signintestdrivers"],
+    when: signInTestModeShown,
 });
 
 /** The agent ids in a settings value, as the person wrote them (lowercased: ids are lowercase). */
