@@ -293,9 +293,16 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
         gate.digest_open &= running;
         let digest_open = gate.digest_open;
         let mstore = state.mstore.clone();
+        let block_id = state.reactive_handler.block_for_uid(&uid);
         // A digest goes whole: its messages are one turn.
         let budget = if digest_open { (REPLAY_PER_PASS - spent).max(crate::backend::message_digest::MAX_WAITING as usize) } else { REPLAY_PER_PASS - spent };
-        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_ready_for(&uid, budget, &gate))
+        let rows = tokio::task::spawn_blocking(move || {
+            // Nothing held is a reason to start an agent with no process: it all waits, its 24 hours included.
+            if block_id.is_some_and(|block| super::jekt_start::holds_all_waiting(&mstore, &block, &uid)) {
+                return Ok(Vec::new());
+            }
+            mstore.jekt_held_ready_for(&uid, budget, &gate)
+        })
             .await
             .ok()
             .and_then(Result::ok)

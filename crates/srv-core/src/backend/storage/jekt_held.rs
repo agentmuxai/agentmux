@@ -120,7 +120,7 @@ pub struct ReplayGate {
     pub quota_open: bool,
     /// When the agent last wrote output: a quota row sent before it goes (the agent has been active since).
     pub active_at_ms: i64,
-    /// The waiting digest is due, a turn is in flight, or the digest is off: rows held for a digest go, while `warm`.
+    /// The waiting digest is due, a turn is in flight, or the digest is off: rows held for a digest go, warm or not.
     pub digest_open: bool,
 }
 

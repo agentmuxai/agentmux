@@ -195,7 +195,52 @@ pub(super) async fn hold_before_delivery(
     if let Some(held) = hold_if_api_offline(state, auth_via, req, replay).await {
         return Some(held);
     }
+    if let Some(held) = hold_if_waiting_for_a_start(state, auth_via, req, replay).await {
+        return Some(held);
+    }
     super::jekt_cold::hold_if_cold(state, auth_via, req, replay).await
+}
+
+/// A message for a registered agent with no process that is no reason to start one (`jekt_start::waits_for_a_start`):
+/// held as for an agent that is not running, or refused where nothing can keep it. `None` delivers.
+async fn hold_if_waiting_for_a_start(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    use crate::backend::reactive::handler::LookupOutcome;
+    use crate::backend::reactive::sanitize::route_name;
+    let route = route_name(&req.target_agent)?;
+    if req.source_agent.as_deref().and_then(route_name).as_deref() == Some(route.as_str()) {
+        return None;
+    }
+    let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else {
+        return None;
+    };
+    let (mstore, asked) = (state.mstore.clone(), req.clone());
+    let uid = reg.uid.unwrap_or_default();
+    let waits = tokio::task::spawn_blocking(move || super::jekt_start::waits_for_a_start(&mstore, &asked, &reg.block_id, &uid)).await;
+    if !waits.unwrap_or(false) {
+        return None;
+    }
+    let target = &req.target_agent;
+    let resp = crate::backend::reactive::types::InjectionResponse {
+        deferred: None,
+        success: false,
+        request_id: req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        block_id: None,
+        error: Some(format!("agent {target} is not running")),
+        timestamp: agentmux_common::time::now_ms_u64(),
+        effective_tier: None,
+        requires_stop: None,
+        channel_verified: None,
+    };
+    if let Some(held) = hold_with_reason(state, auth_via, req, &resp, HoldReason::NotRunning, None, replay).await {
+        return Some(held);
+    }
+    let reason = crate::backend::agent_availability::WaitReason::NotRunning;
+    Some(with_refusal(serde_json::to_value(&resp).unwrap_or_default(), reason, None))
 }
 
 /// Whether a message to the agent on `block_id` would start a turn its offline model API fails
@@ -360,7 +405,7 @@ async fn hold_with_reason(
     // display and stable ones): it is running, so deliver by UID now rather
     // than tell the sender it is not. Not for a spawn-gate refusal: that
     // target is registered, and a retry now would only be refused again.
-    if reason == HoldReason::NotRunning && state.reactive_handler.has_uid_registration(&outcome.target_uid) {
+    if reason == HoldReason::NotRunning && state.reactive_handler.has_uid_registration(&outcome.target_uid) && !super::jekt_start::registered_agent_waits(state, req, &outcome.target_uid) {
         let by_uid = req.addressed_by_uid(&outcome.target_uid);
         let resp = state.reactive_handler.inject_message(by_uid);
         if resp.success {
@@ -517,8 +562,19 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
         attempts: 0,
         last_error: String::new(),
         hold_reason: String::new(),
-        wan_json: wan_json_of(req),
+        wan_json: noting_no_reply(wan_json_of(req), req),
     }
+}
+
+/// `wan_json` with the fact that no reply was wanted, so the replay asks the same of the message at any age, after a
+/// restart too (the row has no `reply` column).
+fn noting_no_reply(wan_json: String, req: &InjectionRequest) -> String {
+    if req.reply.as_deref() != Some("none") {
+        return wan_json;
+    }
+    let mut kept = serde_json::from_str(&wan_json).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| json!({}));
+    kept["no_reply"] = json!(true);
+    kept.to_string()
 }
 
 /// The row for an outside assistant's message to its leader: [`held_row`], and the service name and kind the message was
@@ -628,7 +684,8 @@ pub(crate) fn hold_wan_for_unavailable(
     let LookupOutcome::One(reg) = handler.lookup_delivery_target(&target) else {
         return false;
     };
-    if holding_unavailable(mstore, &reg.block_id).is_none() {
+    let uid = reg.uid.as_deref().unwrap_or_default();
+    if holding_unavailable(mstore, &reg.block_id).is_none() && !super::jekt_start::waits_for_a_start(mstore, req, &reg.block_id, uid) {
         return false;
     }
     let Some((uid, _slug)) = defined_here(mstore, &req.target_agent) else {
@@ -654,7 +711,23 @@ pub(crate) fn give_back_for_unavailable(
     handler: &crate::backend::reactive::handler::ReactiveHandler,
     req: &InjectionRequest,
 ) -> bool {
-    req.source_agent.as_deref() != Some("cron") && agent_unavailable(mstore, handler, &req.target_agent)
+    req.source_agent.as_deref() != Some("cron") && (agent_unavailable(mstore, handler, &req.target_agent) || waits_here(mstore, handler, req))
+}
+
+/// Whether the agent here that `req` is for is registered with no process, and `req` is no reason to start it.
+fn waits_here(
+    mstore: &crate::backend::storage::store::Store,
+    handler: &crate::backend::reactive::handler::ReactiveHandler,
+    req: &InjectionRequest,
+) -> bool {
+    use crate::backend::reactive::handler::LookupOutcome;
+    let Some(target) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else {
+        return false;
+    };
+    let LookupOutcome::One(reg) = handler.lookup_delivery_target(&target) else {
+        return false;
+    };
+    super::jekt_start::waits_for_a_start(mstore, req, &reg.block_id, reg.uid.as_deref().unwrap_or_default())
 }
 
 /// Whether the agent here that `target` names can't work now (out of quota, or signed out). `false` for a

@@ -95,3 +95,13 @@ A warm agent that is between turns still pays a turn for each status that asked 
 **What is kept.** The held row (`hold_reason` `digest`): sender, proof, words, send time, and for a message that came in an envelope its kind. It survives a stop, a restart and an upgrade; an older build delivers it at once. The sender's expiry drops it, never AgentMux's own 24 h limit. A row delivered just before a stop is recorded by message id and not delivered again. Switching the setting off delivers what waits; a closed agent gets it as other held messages.
 
 **The sender.** `held: true, held_reason: "digest"`, with the latest time it goes. The tool text says to mark a failure, a stop or a changed head urgent: AgentMux does not read those from the words.
+
+## 11. A message never starts what it should not
+
+One rule, asked by every path (live, relayed, send-ahead and replay), whatever the message's age, after a restart too:
+
+- **An agent somebody stopped** is started by `Agents start`, the person's own message, or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
+- **Any other agent with no process** (it crashed, or was never started) is not started by a message that asks nothing (`reply: none`, not urgent). Work and urgent messages start it, and what was waiting goes with them, oldest first.
+- **Waiting rows** are not let go by their 24-hour mark or a due digest. An agent that was just started and waits for its first message gets them.
+
+The agent stays registered for delivery meanwhile: the registration is its address, and a never-run agent is registered so that work can start it.

@@ -413,6 +413,7 @@ async fn start_admitted(state: &AppState, agent_id: &str) -> Result<String, Stri
             .is_some_and(|p| !p.needs_spawn())
     });
     if !spawned {
+        crate::server::jekt_start::note_started(&opened.block_id);
         crate::server::jekt_start::make_addressable(state, agent_id, &opened.block_id, 0);
     }
     Ok(opened.block_id)

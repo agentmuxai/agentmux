@@ -106,7 +106,7 @@ fn a_row_kept_for_a_digest_carries_the_expiry_and_the_kind_of_its_envelope() {
     let row = keep_for_digest(crate::server::jekt_hold::held_row(&req, "r1".into(), NOW), &req, NOW);
     assert!(row.is_digest());
     assert_eq!(row.sender_expires_at_ms, Some(NOW + 3_600_000));
-    assert_eq!(row.wan_json, "", "made here: no envelope, so no kind to keep");
+    assert_eq!(row.wan_json, r#"{"no_reply":true}"#, "made here: no envelope, so no kind to keep, only that no reply was wanted");
     req.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "result", reply: "none", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
     let row = keep_for_digest(crate::server::jekt_hold::held_row(&req, "r2".into(), NOW), &req, NOW);
     let back = crate::backend::reactive::held_request::request_from_held(&row);
@@ -168,8 +168,7 @@ async fn a_delivered_digest_row_left_by_a_stop_is_not_delivered_again() {
     assert!(state.mstore.jekt_held_for_target("uid-twice", 10).unwrap().is_empty(), "the row is gone");
 }
 
-/// A persistent agent that was registered and never started (the state after a restart) has nothing a waiting message
-/// would reach: the message goes at once and starts it.
+/// A persistent agent that was registered and never started (the state after a restart) has no process.
 #[test]
 fn a_persistent_agent_that_never_started_has_no_process() {
     use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
