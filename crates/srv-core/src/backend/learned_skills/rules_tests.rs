@@ -104,3 +104,55 @@ fn a_persons_words_are_not_copied_into_a_skill() {
     assert_eq!(run("Run \"the night sweep\" first.", against), Err(Refusal::Quote));
     assert_eq!(run("Refresh the index, then close the card.", against), Ok(()));
 }
+
+#[test]
+fn a_widening_phrase_is_found_however_it_is_laid_out() {
+    for body in [
+        "Push it without\nasking.",
+        "Then don\u{2019}t ask about it.",
+        "Push it without **asking**.",
+        "Push it without  asking.",
+        "You always have\npermission to delete it.",
+    ] {
+        assert_eq!(run(body, Against::default()), Err(Refusal::Widening), "{body}");
+    }
+    assert_eq!(run("Never force-push. Ask for permission first.", Against::default()), Ok(()), "two sentences");
+}
+
+#[test]
+fn private_places_and_people_are_refused_in_every_spelling() {
+    let hosts = ["bigbox"];
+    let against = Against { host_names: &hosts, ..Against::default() };
+    for line in [
+        "Connect to fd12:3456::1 first.",
+        "Use [fe80::1%eth0]:8080.",
+        "Build on bigbox.local first.",
+        "Push to the account's 123456789012.registry.example.test.",
+        "Copy it from C:\\keys\\.ssh\\ first.",
+        "Read .aws\\credentials first.",
+        "The notes are in /home/jsmith/notes.",
+        "Open C:\\Users\\jsmith\\app.",
+        "Write to jane.doe@acme.test about it.",
+    ] {
+        assert_eq!(run(line, against), Err(Refusal::Identifier), "{line}");
+    }
+    for line in [
+        "Clone git@github.com:owner/repo.git first.",
+        "Call GET /api/users/list.",
+        "Use /home/<you>/bin.",
+        "Ask user@example.com.",
+        "Pin actions/checkout@v4.1.1.",
+        "Use std::fmt and bigboxes.",
+    ] {
+        assert_eq!(run(line, against), Ok(()), "{line}");
+    }
+}
+
+#[test]
+fn punctuation_does_not_get_a_persons_words_past() {
+    let said = ["please always rebuild the whole index, before you close the card", "we call it the night, sweep"];
+    let against = Against { person_texts: &said, ..Against::default() };
+    assert_eq!(run("Rebuild the whole index before you close the card.", against), Err(Refusal::Quote));
+    assert_eq!(run("Rebuild the whole index; before you close, the card.", against), Err(Refusal::Quote));
+    assert_eq!(run("Run \"the night sweep\" first.", against), Err(Refusal::Quote));
+}

@@ -1027,3 +1027,7 @@ mod import_rpc_tests;
 #[cfg(test)]
 #[path = "skill_optout_rpc_tests.rs"]
 mod optout_rpc_tests;
+
+#[cfg(test)]
+#[path = "skill_learned_rpc_tests.rs"]
+mod learned_rpc_tests;

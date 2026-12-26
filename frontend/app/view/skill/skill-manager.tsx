@@ -28,6 +28,7 @@ import { SkillMatrix } from "./skill-matrix";
 import { AppFilterRow, SkillAppDetail } from "./skill-app";
 import { SkillBrowse } from "./skill-browse";
 import { SkillLearnedDetail, SkillLearnedList } from "./skill-learned";
+import { reachFacts } from "./skill-reach";
 import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type AppFilter } from "./skill-app-model";
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
@@ -166,14 +167,6 @@ function goBack(m: ManagerState): void {
     m.model.setDraft(null);
 }
 
-/** Who gets a skill, as the short facts a card shows: every agent, the new ones, or how many it is bound to. */
-function reachFacts(skill: SkillCatalogItem): string[] {
-    if (skill.all_agents) return [t("skill.manager.everyAgent")];
-    const bound = t("skill.manager.agents", { count: skill.bound_count });
-    if (!skill.new_agents) return [bound];
-    return skill.bound_count > 0 ? [t("skill.manager.newAgents"), bound] : [t("skill.manager.newAgents")];
-}
-
 function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element {
     const app = () => p.skill.app;
     const here = () => p.m.appHere()[p.skill.id];
@@ -284,7 +277,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                         renderCard={(skill) => <SkillCard m={p.m} skill={skill} />}
                     />
                     <Show when={learned().length > 0}>
-                        <SkillLearnedList items={learned()} agents={model.agentsAtom()} onOpen={openLearned} />
+                        <SkillLearnedList items={learned()} agents={model.agentsAtom()} catalog={model.skillsAtom()} onOpen={openLearned} />
                     </Show>
                 </div>
             </Show>

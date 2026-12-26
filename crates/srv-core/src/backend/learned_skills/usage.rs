@@ -153,4 +153,42 @@ mod tests {
         assert_eq!(fresh(line.as_bytes(), &mut counted), ["fix-ci"]);
         assert!(fresh(line.as_bytes(), &mut counted).is_empty());
     }
+
+    /// The whole path of a use: the attached store, an agent's transcript append, and the record.
+    #[test]
+    fn a_skill_call_an_agent_appends_is_counted_once_the_store_is_attached() {
+        use crate::backend::learned_skills::record::Record;
+        use crate::backend::storage::filestore::FileStore;
+        use crate::backend::storage::skills::Skill;
+
+        let catalog = Arc::new(Store::open_in_memory().unwrap());
+        catalog.apply_identity_schema_for_tests().unwrap();
+        let skill = Skill {
+            id: "used-k".to_string(),
+            name: "used-by-hook".to_string(),
+            trigger: String::new(),
+            skill_type: "agent-skill".to_string(),
+            description: "d".to_string(),
+            content: "c".to_string(),
+            is_global: true,
+            created_at: 1,
+            updated_at: 1,
+        };
+        catalog.skill_upsert_unique_global(&skill).unwrap();
+        catalog.learned_skill_put("used-k", &Record { agent: "a1".to_string(), ..Record::default() }).unwrap();
+        attach_store(catalog.clone());
+
+        let files = Arc::new(FileStore::open_in_memory().unwrap());
+        let line = format!("{}\n", call("hook-1", "Skill", json!({ "skill": "used-by-hook" })));
+        let zone = "agent:a1:current";
+        crate::backend::transcript::append::append_transcript(None, "blk-skill-use", line.as_bytes(), None, Some((&files, zone)), None, None);
+
+        // The count is written on its own thread.
+        let uses = || catalog.learned_skill_get("used-k").unwrap().unwrap().use_count;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while uses() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(uses(), 1);
+    }
 }

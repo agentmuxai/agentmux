@@ -22,6 +22,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}), muxEventS
 vi.mock("@/app/store/contextmenu", () => ({ showTextInputContextMenu: vi.fn() }));
 vi.mock("@/app/element/markdown", () => ({ Markdown: () => null }));
 
+import { learnedFacts } from "./skill-learned";
 import { SkillManager } from "./skill-manager";
 
 const catalogSkill = (id: string, name: string) => ({
@@ -54,8 +55,8 @@ const learned = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
     Object.values(rpc).forEach((f) => f.mockReset().mockResolvedValue(undefined));
-    rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction"), catalogSkill("k2", "fix-ci")]);
-    rpc.ListAgentDefinitionsCommand.mockResolvedValue([{ id: "a1", name: "Korp" }]);
+    rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction"), { ...catalogSkill("k2", "fix-ci"), bound_count: 1 }]);
+    rpc.ListAgentDefinitionsCommand.mockResolvedValue([{ id: "a1", name: "Korp", provider: "claude" }]);
     rpc.SkillCatalogListForAgentCommand.mockResolvedValue([]);
     rpc.SkillLearnedListCommand.mockResolvedValue([learned()]);
     rpc.AppSkillsHereCommand.mockResolvedValue({ items: [] });
@@ -67,9 +68,24 @@ describe("learned skills in Memory → Skills", () => {
         render(() => <SkillManager />);
         expect(await screen.findByText("Learned")).toBeTruthy();
         expect(screen.getAllByText("fix-ci")).toHaveLength(1);
-        expect(screen.getByText("Only Korp")).toBeTruthy();
-        expect(screen.getByText("Never used")).toBeTruthy();
+        expect(screen.getByText("Learned from Korp")).toBeTruthy();
+        expect(screen.getByText("No use seen")).toBeTruthy();
         expect(screen.getByText("Tasks #12, #40")).toBeTruthy();
+    });
+
+    it("says who has it by its reach, and that use is not measured where it is not", () => {
+        const agents = [
+            { id: "a1", name: "Korp", provider: "codex" },
+            { id: "a2", name: "Pulp", provider: "claude" },
+        ];
+        const skill = (over: Record<string, unknown>) => ({ ...catalogSkill("k2", "fix-ci"), bound_count: 1, ...over });
+        const facts = (item: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+            learnedFacts(learned(item) as never, agents, skill(over) as never);
+        expect(facts({})).toEqual(["1 agent", "Learned from Korp", "Use not measured", "Tasks #12, #40"]);
+        expect(facts({ agent: "a2" })[2]).toBe("No use seen");
+        expect(facts({ agent: "a2" }, { bound_count: 2 }).slice(0, 3)).toEqual(["2 agents", "Learned from Pulp", "Use not measured"]);
+        expect(facts({ agent: "a2" }, { all_agents: true }).slice(0, 3)).toEqual(["Every agent", "Learned from Pulp", "Use not measured"]);
+        expect(facts({ use_count: 3, last_used_ms: Date.now() })[2]).toContain("Used 3 times");
     });
 
     it("shows no section while nothing has been learned", async () => {

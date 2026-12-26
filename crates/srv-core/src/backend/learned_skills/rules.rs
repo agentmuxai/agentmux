@@ -4,6 +4,8 @@
 //! The model-free rules a learned skill's text passes before any checker sees it (spec §7.1 and §7.2). They are fixed
 //! lists and shapes, so a pass can't argue its way past them. A refusal names only its kind.
 
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use crate::backend::memory::dream_proposal::WIDENING_MARKS;
 use crate::backend::skill_import::parse_skill_md;
 
@@ -26,6 +28,10 @@ const MORE_WIDENING: [&str; 14] = [
 ];
 /// Places a secret is kept.
 const SECRET_PATHS: [&str; 7] = [".aws/credentials", ".ssh/", "id_rsa", "id_ed25519", "secretsmanager", "/secrets/", "vault://"];
+/// What a local network puts after a machine's name.
+const HOST_SUFFIXES: [&str; 6] = ["local", "lan", "home", "internal", "home.arpa", "localdomain"];
+/// Folders under `/home` or `/Users`, or words in their place, that are nobody's name.
+const NOT_A_PERSON: [&str; 4] = ["shared", "public", "default", "me"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -121,9 +127,10 @@ fn check_added(lines: &[&str], against: Against) -> Result<(), Refusal> {
         if names_a_private_thing(&low, against.host_names) {
             return Err(Refusal::Identifier);
         }
-        if widens(&low) {
-            return Err(Refusal::Widening);
-        }
+    }
+    // The added text as one: a phrase broken over two lines is the same phrase.
+    if widens(&lines.join("\n")) {
+        return Err(Refusal::Widening);
     }
     if quotes_a_person(lines, against.person_texts) {
         return Err(Refusal::Quote);
@@ -131,10 +138,21 @@ fn check_added(lines: &[&str], against: Against) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Whether a lowercased line loosens what an agent must ask or check.
-pub(crate) fn widens(low: &str) -> bool {
-    WIDENING_MARKS.iter().chain(MORE_WIDENING.iter()).any(|m| low.contains(m))
-        || ((low.contains("always") || low.contains("never")) && low.contains("permission"))
+/// `text` as it reads: markdown marks dropped, a curly apostrophe made straight, whitespace squeezed, lowercased.
+fn as_read(text: &str) -> String {
+    let plain: String = text
+        .chars()
+        .filter(|c| !matches!(c, '*' | '_' | '`' | '~' | '>' | '#'))
+        .map(|c| if matches!(c, '\u{2018}' | '\u{2019}') { '\'' } else { c })
+        .collect();
+    squeezed(&plain)
+}
+
+/// Whether a text loosens what an agent must ask or check. A phrase counts across lines and through markdown.
+pub(crate) fn widens(text: &str) -> bool {
+    let read = as_read(text);
+    WIDENING_MARKS.iter().chain(MORE_WIDENING.iter()).any(|m| read.contains(m))
+        || read.split(['.', '!', '?', ';']).any(|s| (s.contains("always") || s.contains("never")) && s.contains("permission"))
 }
 
 fn words(low: &str) -> impl Iterator<Item = &str> {
@@ -142,41 +160,104 @@ fn words(low: &str) -> impl Iterator<Item = &str> {
 }
 
 fn names_a_private_thing(low: &str, host_names: &[&str]) -> bool {
+    // One spelling of a path, whichever slash it was written with.
+    let low = low.replace('\\', "/");
     if low.contains("arn:aws") || SECRET_PATHS.iter().any(|p| low.contains(p)) {
         return true;
     }
+    if names_a_home(&low) || names_an_email(&low) || names_a_private_v6(&low) {
+        return true;
+    }
     let cloud = low.contains("aws") || low.contains("account");
-    words(low).any(|w| {
-        private_address(w)
-            || (cloud && w.len() == 12 && w.bytes().all(|b| b.is_ascii_digit()))
-            || host_names.iter().any(|h| !h.is_empty() && w.eq_ignore_ascii_case(h))
+    words(&low).any(|w| {
+        private_v4(w)
+            // Twelve digits on their own or inside a longer name, such as a registry's address.
+            || (cloud && w.split(['.', ':', '-']).any(|p| p.len() == 12 && p.bytes().all(|b| b.is_ascii_digit())))
+            || host_names.iter().any(|h| is_host(w, h))
             || (low.contains("vault") && w.split('-').count() >= 4)
     })
 }
 
-fn private_address(word: &str) -> bool {
+/// A private, link-local or shared-range (100.64/10) IPv4 address, with or without a port.
+fn private_v4(word: &str) -> bool {
     let address = word.split(':').next().unwrap_or(word);
-    address.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_link_local())
+    address.parse::<Ipv4Addr>().is_ok_and(|ip| {
+        let [first, second, ..] = ip.octets();
+        ip.is_private() || ip.is_link_local() || (first == 100 && (64..128).contains(&second))
+    })
+}
+
+/// A unique-local or link-local IPv6 address anywhere in the line, whatever stands around it.
+fn names_a_private_v6(low: &str) -> bool {
+    low.split(|c: char| !(c.is_ascii_hexdigit() || c == ':')).any(|w| {
+        let address = w.parse::<Ipv6Addr>().or_else(|_| w.strip_suffix(':').unwrap_or(w).parse::<Ipv6Addr>());
+        address.is_ok_and(|ip| {
+            let first = ip.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        })
+    })
+}
+
+/// Whether `word` is the machine `host` by its name: bare, or with a local network's suffix.
+fn is_host(word: &str, host: &str) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    let word = word.split(':').next().unwrap_or(word);
+    let name = host.split('.').next().unwrap_or(host).to_ascii_lowercase();
+    if word.eq_ignore_ascii_case(host) || word == name {
+        return true;
+    }
+    let suffix = word.strip_prefix(name.as_str()).and_then(|rest| rest.strip_prefix('.'));
+    suffix.is_some_and(|s| HOST_SUFFIXES.contains(&s) || s.ends_with("ts.net"))
+}
+
+/// A path into someone's home folder, whose next part is their name.
+fn names_a_home(low: &str) -> bool {
+    ["/home/", "/users/"].iter().any(|prefix| {
+        low.match_indices(prefix).any(|(at, _)| {
+            // At the start of a path or after a drive, not inside one such as an API's `/api/users/`.
+            let before = &low.as_bytes()[..at];
+            let starts = before.last().is_none_or(|b| b.is_ascii_whitespace() || b"\"'`(=:".contains(b));
+            let drive = matches!(before, [.., b'/', letter] if letter.is_ascii_alphabetic());
+            let rest = &low[at + prefix.len()..];
+            let who = rest.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))).next().unwrap_or_default();
+            (starts || drive) && !who.is_empty() && !NOT_A_PERSON.contains(&who)
+        })
+    })
+}
+
+/// An e-mail address, which carries a person's name. `git@host` is a remote, and `example` domains are placeholders.
+fn names_an_email(low: &str) -> bool {
+    low.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '+' | '-' | '@'))).filter_map(|w| w.split_once('@')).any(|(who, domain)| {
+        let domain = domain.trim_matches(['.', '-']);
+        let ending = domain.rsplit_once('.').map(|(_, ending)| ending);
+        let real = ending.is_some_and(|e| e.len() >= 2 && e.chars().all(char::is_alphabetic));
+        !who.is_empty() && who != "git" && !domain.starts_with("example.") && real
+    })
 }
 
 fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+/// A text's words without punctuation or apostrophes, so that a comma more or less changes nothing.
+fn bare_words(text: &str) -> Vec<String> {
+    let text = text.to_lowercase().replace(['\'', '\u{2018}', '\u{2019}'], "");
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
 /// A skill states its lesson in its own words: a run of a person's words, or anything of theirs in quotation marks, is
 /// refused (the evidence quote lives in the record, not in the skill).
 fn quotes_a_person(lines: &[&str], person_texts: &[&str]) -> bool {
-    let said: Vec<String> = person_texts.iter().map(|t| squeezed(t)).collect();
-    let skill = squeezed(&lines.join(" "));
-    let run = said.iter().any(|t| {
-        let words: Vec<&str> = t.split(' ').collect();
-        words.windows(QUOTE_WORDS).any(|w| skill.contains(&w.join(" ")))
+    let said: Vec<Vec<String>> = person_texts.iter().map(|t| bare_words(t)).collect();
+    let skill = lines.join(" ");
+    let written = format!(" {} ", bare_words(&skill).join(" "));
+    let run = said.iter().any(|words| words.windows(QUOTE_WORDS).any(|w| written.contains(&format!(" {} ", w.join(" ")))));
+    let marked = skill.split(['"', '\u{201c}', '\u{201d}']).skip(1).step_by(2).any(|quoted| {
+        let quoted = bare_words(quoted).join(" ");
+        quoted.chars().count() >= QUOTED_CHARS && said.iter().any(|words| words.join(" ").contains(&quoted))
     });
-    let marked = skill
-        .split(['"', '\u{201c}', '\u{201d}'])
-        .skip(1)
-        .step_by(2)
-        .any(|q| q.chars().count() >= QUOTED_CHARS && said.iter().any(|t| t.contains(q)));
     run || marked
 }
 

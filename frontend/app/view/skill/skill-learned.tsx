@@ -11,12 +11,14 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
 import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { LearnedSkillState } from "@/types/rpc/LearnedSkillState";
+import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 import { t } from "@/app/i18n/i18n";
 import { Button, Card, CardGrid, ConfirmPanel, type PillTone, Pill } from "@/app/element/ui";
 import { formatTimeAgo } from "@/util/format-time";
 import type { SkillCatalogModel } from "./skill-model";
+import { reachFacts } from "./skill-reach";
 
-type Agent = { id: string; name: string };
+type Agent = { id: string; name: string; provider?: string };
 
 function stateLabel(state: LearnedSkillState): string {
     switch (state) {
@@ -33,15 +35,20 @@ function stateLabel(state: LearnedSkillState): string {
 
 const stateTone = (state: LearnedSkillState): PillTone => (state === "active" ? "ok" : state === "stale" ? "warn" : "neutral");
 
-/** Who has it, how often and how lately it was used, and the tasks that taught it. */
-export function learnedFacts(item: LearnedSkillItem, agents: Agent[]): string[] {
-    const agent = agents.find((a) => a.id === item.agent)?.name ?? item.agent;
-    const facts = [
-        item.scope === "workspace" ? t("skill.learned.everyAgent") : t("skill.learned.oneAgent", { name: agent }),
-        item.last_used_ms === null
-            ? t("skill.learned.neverUsed")
-            : t("skill.learned.used", { count: item.use_count, ago: formatTimeAgo(item.last_used_ms) }),
-    ];
+/**
+ * Who has it, which agent it was learned from, how often and how lately it was used, and the tasks that taught it. Who has
+ * it is the catalog's reach, which a person can change. Use is read only from what Claude writes, so for any other agent,
+ * or more than one, no recorded use says nothing about whether it was used.
+ */
+export function learnedFacts(item: LearnedSkillItem, agents: Agent[], skill?: SkillCatalogItem): string[] {
+    const learner = agents.find((a) => a.id === item.agent);
+    const facts = [...(skill ? reachFacts(skill) : []), t("skill.learned.from", { name: learner?.name ?? item.agent })];
+    const oneAgent = !!skill && !skill.all_agents && !skill.new_agents && skill.bound_count === 1;
+    if (item.last_used_ms !== null) {
+        facts.push(t("skill.learned.used", { count: item.use_count, ago: formatTimeAgo(item.last_used_ms) }));
+    } else {
+        facts.push(oneAgent && learner?.provider === "claude" ? t("skill.learned.noUseSeen") : t("skill.learned.useNotMeasured"));
+    }
     if (item.taught_by.length > 0) {
         facts.push(t("skill.learned.taughtBy", { tasks: item.taught_by.map((n) => `#${n}`).join(", ") }));
     }
@@ -49,7 +56,13 @@ export function learnedFacts(item: LearnedSkillItem, agents: Agent[]): string[] 
 }
 
 /** The learned skills as cards. The caller leaves it out while there are none. */
-export function SkillLearnedList(props: { items: LearnedSkillItem[]; agents: Agent[]; onOpen: (id: string) => void }): JSX.Element {
+export function SkillLearnedList(props: {
+    items: LearnedSkillItem[];
+    agents: Agent[];
+    catalog: SkillCatalogItem[];
+    onOpen: (id: string) => void;
+}): JSX.Element {
+    const inCatalog = (id: string) => props.catalog.find((skill) => skill.id === id);
     return (
         <>
             <span class="agent-primitive-modal-field-label">{t("skill.learned.title")}</span>
@@ -65,7 +78,7 @@ export function SkillLearnedList(props: { items: LearnedSkillItem[]; agents: Age
                         subtitle={item.description || undefined}
                         meta={[
                             <Pill tone={stateTone(item.state)}>{stateLabel(item.state)}</Pill>,
-                            ...learnedFacts(item, props.agents).map((fact) => <span>{fact}</span>),
+                            ...learnedFacts(item, props.agents, inCatalog(item.id)).map((fact) => <span>{fact}</span>),
                         ]}
                         onSelect={() => props.onOpen(item.id)}
                     />
@@ -81,12 +94,13 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
     const [asking, setAsking] = createSignal<string | null>(null);
     let asker: HTMLButtonElement | undefined;
     const archived = () => props.item.state === "archived";
+    const inCatalog = () => props.model.skillsAtom().find((skill) => skill.id === props.item.id);
     return (
         <>
             <span class="agent-primitive-modal-field-label">{t("skill.learned.recordLabel")}</span>
             <p class="agent-primitive-modal-global-note">
                 <Pill tone={stateTone(props.item.state)}>{stateLabel(props.item.state)}</Pill>{" "}
-                <For each={learnedFacts(props.item, props.model.agentsAtom())}>{(fact) => <span>{fact}. </span>}</For>
+                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog())}>{(fact) => <span>{fact}. </span>}</For>
             </p>
             <Show when={archived()}>
                 <p class="agent-primitive-modal-global-note">{t("skill.learned.archivedNote")}</p>
