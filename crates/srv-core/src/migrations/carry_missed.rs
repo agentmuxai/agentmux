@@ -126,7 +126,8 @@ fn retry_one(older: &Path, data: &Path, path: &str) -> Vec<String> {
         // Gone from the older version: nothing is left to wait for.
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
-        Ok(_) => dst.parent().map_or(Ok(()), make_dir_private).and_then(|()| take_entry(&src, &dst, path, false)),
+        // A file of the data root itself makes no folder: the data root keeps the access it has.
+        Ok(_) => dst.parent().filter(|parent| *parent != data).map_or(Ok(()), make_dir_private).and_then(|()| take_entry(&src, &dst, path, false)),
     };
     if let Err(e) = done {
         tracing::warn!(entry = path, error = %e, "carry-forward: still not copied; the older version keeps it");

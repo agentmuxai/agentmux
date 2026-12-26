@@ -169,9 +169,17 @@ fn a_pack_record_that_cannot_be_copied_is_waited_on_and_tried_again() {
     for name in files {
         unblock(&new, name);
     }
+    #[cfg(unix)]
+    let shared = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        || std::fs::metadata(&new).unwrap().permissions().mode() & 0o777
+    };
     assert!(from_previous_version(&new.join("db"), NEW).is_none());
     for name in ["pack-kept.json", "pack-unsettled.json"] {
         assert_eq!(read(&new, name).unwrap(), name);
     }
+    #[cfg(unix)]
+    assert_eq!(shared(), 0o755, "trying a file again leaves the data folder's access alone");
     assert!(!new.join(CARRY_MISSED_FILE).exists());
 }
