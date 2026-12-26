@@ -399,6 +399,14 @@ impl FileStore {
         self.checkpointer.as_ref().and_then(|c| c.integrity())
     }
 
+    /// Have `tell` told of a problem that check finds, one already found among them. It may be told of the same one again,
+    /// and is called on the thread that checks, or on this one.
+    pub fn on_damage(&self, tell: impl Fn(&str) + Send + Sync + 'static) {
+        if let Some(checkpointer) = &self.checkpointer {
+            checkpointer.on_damage(std::sync::Arc::new(tell));
+        }
+    }
+
     fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64, durable: bool) -> Result<Self, StoreError> {
         // The global transcript store is opened by every srv instance on the
         // machine, possibly at the same moment. busy_timeout comes first so

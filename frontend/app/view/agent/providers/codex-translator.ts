@@ -44,7 +44,7 @@ export class CodexTranslator implements OutputTranslator {
             case "item.started":
             case "item.updated":
             case "item.completed":
-                return this.translateItem(rawEvent.item, rawEvent.type === "item.completed");
+                return this.translateItem(rawEvent.item, rawEvent.type === "item.completed", rawEvent.agentmux_turn);
             case "turn.completed":
                 return this.finishTurn(rawEvent, false);
             case "turn.failed":
@@ -88,10 +88,13 @@ export class CodexTranslator implements OutputTranslator {
         return events;
     }
 
-    private translateItem(item: any, completed: boolean): StreamEvent[] {
+    /** `turn` is srv's key for the turn (`agentmux_turn`): Codex numbers items from item_0 again in each one, and
+     *  the pane keys a row by id. It is on every item line, so one line read back alone gives the same id. */
+    private translateItem(item: any, completed: boolean, turn?: unknown): StreamEvent[] {
         if (!item || typeof item !== "object") return [];
         const itemType = typeof item.type === "string" ? item.type : "";
-        const itemId = typeof item.id === "string" ? item.id : `${itemType}:anonymous`;
+        const nativeId = typeof item.id === "string" ? item.id : `${itemType}:anonymous`;
+        const itemId = typeof turn === "string" && turn ? `${turn}:${nativeId}` : nativeId;
         const state = this.itemState(itemId);
         if (state.completed) return [];
 
@@ -143,7 +146,7 @@ export class CodexTranslator implements OutputTranslator {
                     completed
                 );
             case "function_call":
-                return this.translateLegacyFunctionCall(item, state, completed);
+                return this.translateLegacyFunctionCall(itemId, item, state, completed);
             case "function_call_output": {
                 state.completed = completed;
                 return [this.tools.result(item.call_id ?? itemId, "success", wrapOutput(item.output ?? ""))];
@@ -211,10 +214,10 @@ export class CodexTranslator implements OutputTranslator {
         return events;
     }
 
-    private translateLegacyFunctionCall(item: any, state: ItemState, completed: boolean): StreamEvent[] {
+    private translateLegacyFunctionCall(itemId: string, item: any, state: ItemState, completed: boolean): StreamEvent[] {
         if (state.opened) return [];
         const name = typeof item.name === "string" ? item.name : "unknown";
-        const callId = item.call_id ?? item.id ?? `call-${Date.now()}`;
+        const callId = item.call_id ?? (item.id != null ? itemId : `call-${Date.now()}`);
         state.opened = true;
         state.completed = completed;
         return [this.tools.call(name, callId, this.objectValue(item.arguments))];

@@ -11,7 +11,7 @@ pulse when=true on=agent-activity-row shell running expanded
         "dev server"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -29,7 +29,7 @@ pulse when=true on=agent-activity-row shell running expanded
         "build"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -47,7 +47,7 @@ toolOutputChunks
         "Run the tests"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -66,7 +66,7 @@ toolOutputChunks
         "Run the tests"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -86,7 +86,7 @@ toolOutputChunks
         "Run the tests"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
     <div class="agent-activity-log agent-tool-overlay-log">
@@ -105,6 +105,6 @@ toolOutputChunks
         "Run the tests"
       <span class="agent-activity-stats">
         <span class="agent-activity-elapsed">
-          "1m 5s"
+          "1m5s"
       <span data-cb="onClick" data-stand="IconButton:Stop" data-props="{\"icon\":\"stop\",\"tone\":\"danger\",\"density\":\"compact\",\"class\":\"agent-activity-stop\",\"tooltip\":false}">
         "Stop"
