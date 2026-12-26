@@ -10,6 +10,7 @@
 
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
+import { placeText } from "@/app/deeplinks/place-markup";
 
 /** A failure row for a message that was not sent: its title is the whole reason. */
 export type RefusedMessageFailure = AgentFailure & {
@@ -44,11 +45,11 @@ const PLAIN = [
 const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [
         /billing guardrails require owner confirmation[\s\S]*\(the project is ([^)]+)\)/,
-        (m) => ({ reason: t("failureRow.refused.billingUnconfirmed", { project: m[1] }), settings: true }),
+        (m) => ({ reason: placeText("failureRow.refused.billingUnconfirmed", { project: m[1] }), settings: true }),
     ],
     [
         /would exceed the (\$[\d.]+) monthly cap \(used (\$[\d.]+)/,
-        (m) => ({ reason: t("failureRow.refused.billingCap", { cap: m[1], used: m[2] }), settings: true }),
+        (m) => ({ reason: placeText("failureRow.refused.billingCap", { cap: m[1], used: m[2] }), settings: true }),
     ],
     [/Vertex spend estimate is unavailable for model ([^:]+):/, (m) => ({ reason: t("failureRow.refused.billingModel", { model: m[1] }) })],
     [/Vertex spend ledger storage is unavailable/, () => ({ reason: t("failureRow.refused.billingRecord") })],
