@@ -83,6 +83,12 @@ describe("a locked keyring", () => {
 });
 
 describe("muxbusSignOutWarning", () => {
+    it("asks while the keyring is locked: the sign-in is kept, and signing out deletes it", () => {
+        for (const state of ["keyring_locked", "connected"] as const) {
+            expect(muxbusSignOutWarning(at(state, { keyring_locked: true }))).toContain("unlocking the keyring");
+        }
+    });
+
     it("warns only while MuxBus can't be reached", () => {
         const text = muxbusSignOutWarning(at("reconnecting", { since_ms: NOW }));
         expect(text).toContain(clockTime(NOW));

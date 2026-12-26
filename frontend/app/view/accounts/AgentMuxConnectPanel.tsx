@@ -34,7 +34,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
-import { muxbusDelivery, muxbusOffersSignIn } from "@/store/muxbus-delivery";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
@@ -375,7 +375,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
     const { muxbus } = props;
     // A locked keyring keeps the stored sign-in from being read, so the status says "not connected" though it is there:
     // unlocking is all that is needed, unless the sign-in itself was refused.
-    const onlyLocked = () => !!muxbusDelivery()?.keyring_locked && !muxbusOffersSignIn(muxbusDelivery());
+    const onlyLocked = () => muxbusOnlyLocked(muxbusDelivery());
     return (
         <div class="accounts-chooser-modes">
             <Show when={accountSignInOffered()} fallback={<div class="oauth-byo-note">{t("signin.workspaceProvided")}</div>}>

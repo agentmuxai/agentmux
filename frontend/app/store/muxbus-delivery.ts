@@ -163,10 +163,14 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
  * stored sign-in is fine and recovers by itself; signing out deletes it, and
  * signing in again needs both to be reachable. It also says signing out ends
  * every other window's sign-in on this channel: the stored sign-in is the
- * channel's, shared by all its processes.
+ * channel's, shared by all its processes. A locked keyring is asked about
+ * too: the sign-in in it is only out of reach, and signing out deletes it.
  */
 export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined): string | null {
     const alsoEndsOtherWindows = ` ${t("muxbusSignOut.alsoEndsOtherWindows")}`;
+    if (muxbusOnlyLocked(s)) {
+        return `${t("muxbusDelivery.signOutWhileLocked")}${alsoEndsOtherWindows}`;
+    }
     if (s?.state === "reconnecting") {
         return `${t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) })}${alsoEndsOtherWindows}`;
     }
@@ -179,4 +183,9 @@ export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined)
 /** Settings offers "Sign in" in these states, "Sign out" in the others. */
 export function muxbusOffersSignIn(s: MuxBusDeliveryStatus | null | undefined): boolean {
     return !s || s.state === "signed_out" || s.state === "needs_sign_in";
+}
+
+/** The keyring that holds the sign-in is locked and no new sign-in is called for: Unlock is what helps. */
+export function muxbusOnlyLocked(s: MuxBusDeliveryStatus | null | undefined): boolean {
+    return !!s?.keyring_locked && !muxbusOffersSignIn(s);
 }
