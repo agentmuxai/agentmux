@@ -360,13 +360,18 @@ fn first_to_tell(tag: &str) -> bool {
     true
 }
 
-/// What the agent is told, once.
-pub fn agent_note() -> String {
-    "[AgentMux] The saved copy of your conversation history in the shared transcript database is damaged (the database reported corruption). \
-     AgentMux has stopped writing it there and keeps new messages in its own copy, so nothing new is lost; your own session context is not affected. \
-     Until it is repaired, reading your history back may give only the messages since then, and some earlier ones may not come back. \
-     You need not do anything. AgentMux rebuilds the shared database the next time it starts with no other AgentMux running: if the user asks, tell them to quit every AgentMux window and start it again, and not to delete the shared transcripts folder."
-        .to_string()
+/// What the agent is told, once. A repair that is not asked for is not promised to it.
+fn agent_note(asked: Asked) -> String {
+    let user = match asked {
+        Asked::Yes => "AgentMux rebuilds the shared database the next time it starts with no other AgentMux running: if the user asks, tell them to quit every AgentMux window and start it again, and not to delete the shared transcripts folder.",
+        Asked::GivenUp | Asked::Unsaved => "If the user asks, tell them not to delete the shared transcripts folder.",
+    };
+    format!(
+        "[AgentMux] The saved copy of your conversation history in the shared transcript database is damaged (the database reported corruption). \
+         AgentMux has stopped writing it there and keeps new messages in its own copy, so nothing new is lost; your own session context is not affected. \
+         Until it is repaired, reading your history back may give only the messages since then, and some earlier ones may not come back. \
+         You need not do anything. {user}"
+    )
 }
 
 /// What the person is told in place of the coming repair, when the last one failed.
@@ -502,14 +507,15 @@ fn tell_person(zone: &str, op: &str, asked: Asked) {
 }
 
 fn announce(zone: &str, op: &str) {
-    tell_person(zone, op, request_repair(zone, op));
+    let asked = request_repair(zone, op);
+    tell_person(zone, op, asked);
     // Only the agent's saved history is news to the agent; a memory record is not.
     let Kind::History(id) = kind_of(zone) else { return };
     let id = id.to_string();
     if !first_to_tell(&zone_tag(zone)) {
         return;
     }
-    let text = agent_note();
+    let text = agent_note(asked);
     let tell = move || {
         let handler = crate::backend::reactive::get_global_handler();
         // It asks nothing of the agent, so it waits for its next turn.
@@ -744,9 +750,18 @@ mod tests {
 
     #[test]
     fn the_agent_note_is_a_system_note_that_says_what_to_do() {
-        let t = agent_note();
+        let t = agent_note(Asked::Yes);
         assert!(t.starts_with("[AgentMux] "));
         assert!(t.contains("own copy") && t.contains("quit every AgentMux window") && t.contains("not to delete"));
+    }
+
+    #[test]
+    fn the_agent_is_not_promised_a_repair_that_is_not_asked_for() {
+        for asked in [Asked::GivenUp, Asked::Unsaved] {
+            let t = agent_note(asked);
+            assert!(t.starts_with("[AgentMux] ") && t.contains("not to delete"), "{t}");
+            assert!(!t.contains("rebuilds") && !t.contains("quit every AgentMux window"), "{asked:?}: {t}");
+        }
     }
 
     #[test]
