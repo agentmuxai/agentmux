@@ -290,3 +290,32 @@ fn a_replayed_workflow_that_ended_long_ago_is_not_shown_running() {
         .unwrap();
     assert_eq!(dispatch.status, DispatchStatus::Completed);
 }
+
+fn maop_restarted(name: &str, turn_active: bool) -> (SubagentWatcher, Session, String, String) {
+    let block_id = parent(name, turn_active);
+    let mut session = Session::new();
+    let id = format!("{name}-again");
+    session.helper(&id, AFTER);
+    session.parent_got_result(&id);
+    let watcher = watcher();
+    session.open_pane(&watcher, &block_id);
+    assert_eq!(status(&watcher, &id), SubAgentStatus::Completed);
+    let line = serde_json::json!({"type": "system", "subtype": "task_started", "task_id": id, "task_type": "local_agent"});
+    watcher.apply_helper_changes(&block_id, &super::super::live_end::changes_in(&line));
+    assert_eq!(status(&watcher, &id), SubAgentStatus::Active, "running again");
+    (watcher, session, block_id, id)
+}
+
+#[test]
+fn maop_probe_a_helper_running_again_stays_running_when_the_pane_opens_again() {
+    let (watcher, session, block_id, id) = maop_restarted("maop-open", true);
+    session.open_pane(&watcher, &block_id);
+    assert_eq!(status(&watcher, &id), SubAgentStatus::Active);
+}
+
+#[test]
+fn maop_probe_a_helper_running_again_stays_running_when_the_parents_turn_ends() {
+    let (watcher, _session, block_id, id) = maop_restarted("maop-turn", false);
+    watcher.reconcile_stale_subagents(&block_id, SESSION);
+    assert_eq!(status(&watcher, &id), SubAgentStatus::Active);
+}

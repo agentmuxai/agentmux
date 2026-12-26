@@ -149,3 +149,17 @@ fn lines_that_name_no_helper_change_nothing() {
         assert!(changes_in(&line).is_empty(), "{line}");
     }
 }
+
+#[test]
+fn maop_probe_a_stopped_helper_stays_stopped_when_its_last_line_is_read_late() {
+    let pane = Pane::new();
+    pane.helper("late");
+    pane.hears(notification("late", "killed"));
+    assert_eq!(pane.status("late"), SubAgentStatus::Abandoned);
+    let path = pane.dir.path().join("projects/ws/sess-live/subagents/agent-late.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("{\"type\":\"assistant\",\"timestamp\":\"2026-06-01T10:00:05Z\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"last\"}]}}\n");
+    std::fs::write(&path, text).unwrap();
+    pane.watcher.process_jsonl_change("parent", BLOCK, &path, true);
+    assert_eq!(pane.status("late"), SubAgentStatus::Abandoned);
+}
