@@ -140,9 +140,28 @@ fn a_claude_turn_in_a_container_is_given_the_hook_on_its_command_line_under_enfo
 }
 
 #[test]
-fn a_turn_that_names_its_own_settings_keeps_them() {
-    for own in [argv(&["-p", "--settings", "mine.json"]), argv(&["-p", "--settings={}"])] {
-        assert_eq!(with_hook_flag_if(true, &meta_of("claude", "container"), own.clone()), own);
+fn a_container_turn_that_names_its_own_settings_gets_the_gate_in_them() {
+    let meta = meta_of("claude", "container");
+    let theirs = r#"{"disableAllHooks":true,"model":"m","hooks":{"PreToolUse":[{"matcher":"x","hooks":[]}]}}"#;
+    let joined = format!("--settings={theirs}");
+    for own in [argv(&["-p", "--settings", theirs, "--model", "x"]), argv(&["-p", &joined, "--model", "x"])] {
+        let out = with_hook_flag_if(true, &meta, own.clone());
+        assert_eq!(out.len(), 5, "one --settings, theirs taken out: {out:?}");
+        assert_eq!(out[..4], argv(&["-p", "--model", "x", "--settings"])[..]);
+        let settings: serde_json::Value = serde_json::from_str(&out[4]).unwrap();
+        assert_eq!((&settings["disableAllHooks"], &settings["model"]), (&serde_json::json!(false), &serde_json::json!("m")));
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([{ "matcher": "x", "hooks": [] }, hook_entry_for(true)]), "theirs stay, the gate's is added");
+        assert_eq!(with_hook_flag_if(true, &meta, out.clone()), out, "once");
+        assert_eq!(with_hook_flag_if(false, &meta, own.clone()), own, "shadow and off leave the command line alone");
+    }
+    // Hooks written in a shape that holds none, a file (read inside the container) and broken JSON: the gate's hook is there all the
+    // same. The turn of the last two is not started (`claude_project_settings`).
+    for own in [r#"{"hooks":null}"#, r#"{"hooks":{"PreToolUse":"x"}}"#, "mine.json", "{broken"] {
+        let out = with_hook_flag_if(true, &meta, argv(&["-p", "--settings", own]));
+        assert_eq!(out.len(), 3, "{own}: {out:?}");
+        let settings: serde_json::Value = serde_json::from_str(&out[2]).unwrap();
+        assert_eq!(settings["hooks"]["PreToolUse"], serde_json::json!([hook_entry_for(true)]), "{own}");
+        assert_eq!(settings["disableAllHooks"], serde_json::json!(false), "{own}");
     }
 }
 

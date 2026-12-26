@@ -113,6 +113,11 @@ fn merge(ours: Value, theirs: Value) -> Value {
     }
 }
 
+/// The settings a `--settings` value gives inline: a JSON object. `None` for a file, and for JSON that can't be read.
+pub(crate) fn inline_settings(value: &str) -> Option<Value> {
+    value.trim_start().starts_with('{').then(|| serde_json::from_str::<Value>(value).ok()).flatten().filter(Value::is_object)
+}
+
 /// The settings a `--settings` value names: inline JSON, or a file (relative to the working folder). `None` when it
 /// can't be read, or is not an object.
 fn read_settings(value: &str, work_dir: &str) -> Option<Value> {
@@ -172,29 +177,42 @@ fn gate_kept_if(enforcing: bool, ours: &Path) -> PathBuf {
 
 /// Why a turn of the Claude Code agent on a pane with `meta` is not started: while the turn gate enforces, an agent on the
 /// host in a user's project whose own `--settings` can't be read would run without AgentMux's hooks, the gate among them.
+/// So would a container agent whose own `--settings` is not written inline, as the gate's hook can't be put in it.
 pub fn turn_refusal(meta: &crate::backend::obj::MetaMapType) -> Option<String> {
     turn_refusal_if(crate::backend::turn_gate::enforcing(), meta)
 }
 
 fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
     use crate::backend::runtime_adapter::RuntimeKind;
-    // A container agent is given the gate's hook another way, and a folder a container agent can write keeps nothing of
-    // the agent's own `--settings` (`agent_mcp_flag`).
-    if !enforcing || RuntimeKind::of_block_meta(meta).is_container() || crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
+    if !enforcing {
+        return None;
+    }
+    let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"])?;
+    // A container agent's `--settings` file is inside its container: only settings written inline can take the gate's hook
+    // (`turn_gate_rows::with_hook_flag`).
+    if RuntimeKind::of_block_meta(meta).is_container() {
+        return inline_settings(named).is_none().then(|| {
+            not_started(named, "can't be read from outside its container, so the turn gate can't be added to it, and the gate is on enforce. Give the settings as inline JSON, or take --settings out of the agent's flags.")
+        });
+    }
+    // A folder a container agent can write keeps nothing of the agent's own `--settings` (`agent_mcp_flag`).
+    if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
         return None;
     }
     let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
     let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir, &crate::backend::mcp_config_file::agent_of(meta)).filter(|p| p.is_file())?;
-    let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"])?;
     if named == ours.to_string_lossy() || is_merged_file(named, &ours) || read_settings(named, &work_dir).is_some() {
         return None;
     }
+    Some(not_started(named, "can't be read, so it can't be merged with AgentMux's, and the turn gate is on enforce. Fix it, or take --settings out of the agent's flags."))
+}
+
+/// What the person is told of a turn not started because of its own `--settings` (`named`).
+fn not_started(named: &str, why: &str) -> String {
     // Inline JSON is not repeated: it can hold the agent's environment values.
     let shown = if named.trim_start().starts_with('{') { "the JSON given inline" } else { named };
-    Some(format!(
-        "This agent's turn was not started. Its own --settings ({shown}) can't be read, so it can't be merged with AgentMux's, and the turn gate is on enforce. Fix it, or take --settings out of the agent's flags."
-    ))
+    format!("This agent's turn was not started. Its own --settings ({shown}) {why}")
 }
 
 /// Removes the merged files beside `current` that nothing has written for [`MERGED_KEPT`]: they can hold the values of an
@@ -412,6 +430,30 @@ mod tests {
             assert_eq!(refusal(false, "mine.json"), None);
             std::fs::write(project.path().join("mine.json"), "{}").unwrap();
             assert_eq!(refusal(true, "mine.json"), None);
+        });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_a_container_turn_needs_its_own_settings_written_inline() {
+        let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let work_dir = folder.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            // There on this computer, which is not the file the CLI in the container reads.
+            std::fs::write(folder.path().join("mine.json"), "{}").unwrap();
+            let refusal = |enforcing, own: &str| {
+                let mut meta = crate::backend::obj::MetaMapType::default();
+                meta.insert("agentProvider".to_string(), json!("claude"));
+                meta.insert("agentMode".to_string(), json!("container"));
+                meta.insert("cmd:cwd".to_string(), json!(work_dir));
+                meta.insert("cmd:args".to_string(), json!(["-p", "--settings", own]));
+                turn_refusal_if(enforcing, &meta)
+            };
+            let why = refusal(true, "mine.json").expect("a file");
+            assert!(why.contains("--settings") && why.contains("mine.json"), "{why}");
+            let inline = refusal(true, r#"{"env":{"A":"secret-value""#).expect("broken JSON");
+            assert!(!inline.contains("secret-value"), "{inline}");
+            assert_eq!(refusal(true, r#"{"model":"m"}"#), None);
+            assert_eq!(refusal(false, "mine.json"), None);
         });
     }
 

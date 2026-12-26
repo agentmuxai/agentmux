@@ -218,23 +218,64 @@ pub fn hook_entry_for(enforcing: bool) -> serde_json::Value {
 /// `.claude/settings.json` is written once, when the agent opens, and the agent can edit it in an unmarked turn, so the file alone
 /// does not keep the hook there for the marked one. Claude runs a hook that two sources name once, so the file's entry is not doubled.
 /// The command line also says hooks are on, which a settings file cannot then undo.
-/// A turn that already names `--settings` is left as it is.
+/// A turn that already names `--settings` gets both put in what it names ([`with_gate_inline`]).
 pub fn with_hook_flag(meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
     with_hook_flag_if(super::turn_gate::enforcing(), meta, args)
 }
 
-fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, mut args: Vec<String>) -> Vec<String> {
+fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, args: Vec<String>) -> Vec<String> {
     let provider = super::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(meta, "agentProvider", ""));
     if !enforcing || args.is_empty() || provider != "claude" || !super::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
         return args;
     }
-    if super::agent_runtime::flag_value(&args, &["--settings"]).is_some() || args.iter().any(|a| a.starts_with("--settings=")) {
+    with_gate_inline(args)
+}
+
+/// `settings` with hooks on and the gate's hook among its `PreToolUse` ones, whatever shape it had them in.
+fn with_gate(mut settings: serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let entry = hook_entry_for(true);
+    if let Some(map) = settings.as_object_mut() {
+        // Its own files may turn every hook off; what the command line says is read above them.
+        map.insert("disableAllHooks".to_string(), json!(false));
+        let hooks = map.entry("hooks").or_insert_with(|| json!({}));
+        if !hooks.is_object() {
+            *hooks = json!({});
+        }
+        if let Some(hooks) = hooks.as_object_mut() {
+            let before = hooks.entry("PreToolUse").or_insert_with(|| json!([]));
+            if !before.is_array() {
+                *before = json!([]);
+            }
+            if let Some(list) = before.as_array_mut() {
+                if !list.contains(&entry) {
+                    list.push(entry);
+                }
+            }
+        }
+    }
+    settings
+}
+
+/// `args` with the gate in what they name by `--settings`, or with the gate's settings alone when they name none, or one that
+/// can't take it because it is not written inline: the turn of that one is not started (`claude_project_settings::turn_refusal`).
+fn with_gate_inline(args: Vec<String>) -> Vec<String> {
+    let theirs = super::agent_runtime::flag_value(&args, &["--settings"]).and_then(super::claude_project_settings::inline_settings);
+    let given = with_gate(theirs.clone().unwrap_or_else(|| serde_json::json!({})));
+    if theirs.as_ref() == Some(&given) {
         return args;
     }
-    args.push("--settings".to_string());
-    // Its own files may turn every hook off; what the command line says is read above them.
-    args.push(serde_json::json!({ "disableAllHooks": false, "hooks": { "PreToolUse": [hook_entry_for(true)] } }).to_string());
-    args
+    let mut out = Vec::with_capacity(args.len() + 2);
+    let mut rest = args.into_iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--settings" {
+            rest.next();
+        } else if !arg.starts_with("--settings=") {
+            out.push(arg);
+        }
+    }
+    out.extend(["--settings".to_string(), given.to_string()]);
+    out
 }
 
 /// Every MuxAPI tool action the gate refuses to a marked agent. A tool with no `action` has the one action `call`.
