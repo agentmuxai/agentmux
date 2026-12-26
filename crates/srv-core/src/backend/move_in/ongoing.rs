@@ -524,6 +524,20 @@ mod tests {
                 map.domains.push(other);
             }
         };
+        // A folder above that was marked: a private one covers this folder too, a skipped one does not.
+        let above = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-above".into();
+                other.private = private;
+                other.skipped = !private;
+                other.sessions[0].session_id = "s0".into();
+                other.sessions[0].cwd = Some("/work".into());
+                map.domains.push(other);
+            }
+        };
+        assert_eq!(held_after_a_new_session(above(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(above(false)), ["s1", "s2"]);
         assert_eq!(held_after_a_new_session(shared(true)), ["s1"]);
         assert_eq!(held_after_a_new_session(shared(false)), ["s1"]);
         assert_eq!(held_after_a_new_session(|map| map.domains[0].private = true), ["s1"]);

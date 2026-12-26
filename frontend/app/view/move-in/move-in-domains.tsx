@@ -56,6 +56,15 @@ function confidenceTone(confidence: string): "ok" | "warn" | "neutral" {
     return "neutral";
 }
 
+/** The private folder holding one of an open domain's folders, if any: new sessions there are held. */
+function privateAbove(domain: Domain, all: Domain[]): string | null {
+    if (domain.private || domain.skipped) return null;
+    const inside = (folder: string, above: string) =>
+        folder === above || folder.startsWith(above.endsWith("/") ? above : `${above}/`);
+    const closed = all.filter((d) => d.private).flatMap((d) => d.folders);
+    return closed.find((above) => domain.folders.some((folder) => inside(folder, above))) ?? null;
+}
+
 /** The map: one row per domain, with the evidence, and the edits that need no second pick. */
 export function DomainsPanel(props: {
     domains: {
@@ -103,7 +112,7 @@ export function DomainsPanel(props: {
             >
                 {(state) => (
                     <For each={state().domains}>
-                        {(domain) => <DomainRow domain={domain} onEdit={edit} />}
+                        {(domain) => <DomainRow domain={domain} heldBy={privateAbove(domain, state().domains)} onEdit={edit} />}
                     </For>
                 )}
             </Show>
@@ -112,7 +121,11 @@ export function DomainsPanel(props: {
 }
 
 /** One domain: its name (editable), the evidence, and whether it is included or private. */
-function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promise<boolean> }): JSX.Element {
+function DomainRow(props: {
+    domain: Domain;
+    heldBy: string | null;
+    onEdit: (edit: DomainEdit) => Promise<boolean>;
+}): JSX.Element {
     const [name, setName] = createSignal(props.domain.name);
     const save = async () => {
         const next = name().trim();
@@ -188,6 +201,13 @@ function DomainRow(props: { domain: Domain; onEdit: (edit: DomainEdit) => Promis
             </span>
             <Show when={props.domain.folders.length > 0}>
                 <span class="move-in-path">{props.domain.folders.join(" · ")}</span>
+            </Show>
+            <Show when={props.heldBy}>
+                {(folder) => (
+                    <span class="move-in-muted move-in-domain-held" data-testid="move-in-domain-held">
+                        {t("moveIn.domains.heldByPrivate", { folder: folder() })}
+                    </span>
+                )}
             </Show>
         </div>
     );
