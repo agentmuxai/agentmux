@@ -204,12 +204,16 @@ fn rewritten(
     match find_edit(base_path, wd, marker, filename, existing) {
         Found::Ours => Some(managed_file(marker, body)),
         Found::Lines(theirs) => Some(format!("{}\n\n{theirs}\n", managed_file(marker, body).trim_end())),
-        // Theirs, and git shows it again.
+        // Theirs, and git shows it again. The agent goes on with the old text, so say so.
         Found::Whole(_) => {
+            tracing::warn!(file = filename, "startup file: edited in a way AgentMux's own text can't be told apart from, so it is left as it is");
             crate::backend::git_exclude::show_to_git(base_path, &[filename]);
             None
         }
-        Found::Leave => None,
+        Found::Leave => {
+            tracing::warn!(file = filename, "startup file: edited, and it could not be saved first, so it is left as it is");
+            None
+        }
     }
 }
 
