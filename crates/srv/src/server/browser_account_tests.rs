@@ -1114,6 +1114,121 @@ async fn a_held_change_waits_while_its_pane_offers_another_sites_sign_in() {
     assert_eq!(strip_in(&s, &other)["unconfirmed"].as_bool(), Some(true), "{}", strip_in(&s, &other));
 }
 
+/// The strip of `block` once it is another than `not`.
+async fn next_strip(s: &Setup, block: &str, not: &Value) -> Value {
+    for _ in 0..200 {
+        let strip = strip_in(s, block);
+        if !strip.is_null() && strip["id"] != not["id"] {
+            return strip;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nothing else came up: {}", strip_in(s, block));
+}
+
+fn answer_in(s: &Setup, block: &str, strip: &Value, answer: super::super::browser_signin_offer::Answer) {
+    super::super::browser_signin_offer::answer(&s.state, block, strip["id"].as_str().unwrap(), answer).unwrap();
+}
+
+/// The person signs in to `site` in `pane`, and the page moves on.
+fn signs_in(s: &Setup, pane: &str, site: &str, username: &str, password: &str) {
+    use super::super::browser_signin_offer as offers;
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    offers::offer(&s.state, pane, site, text(username), Some(text(password)));
+    offers::settled(&s.state, pane);
+}
+
+#[tokio::test]
+async fn a_question_asked_at_once_waits_for_the_one_about_another_account() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    let alex = change_form(&s, "alex@example.com", "the one that works");
+    let sam = change_form(&s, "sam@example.com", "another");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the first new one");
+    let first = strip_of(&s);
+    unclear_change_in(&s, &s.block, "sam@example.com", "the second new one");
+    assert_eq!(strip_of(&s), first);
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["unconfirmed"].as_bool()), (Some("sa***"), Some(true)), "{second}");
+    answer_in(&s, &s.block, &second, Answer::Save);
+    assert_eq!((password_of(&s, &alex), password_of(&s, &sam)), ("the one that works".into(), "the second new one".into()));
+}
+
+#[tokio::test]
+async fn a_change_waiting_for_a_yes_is_not_replaced_by_a_question_about_another_site() {
+    let s = setup(None).await;
+    let saved = change_form(&s, "alex@example.com", "the one that works");
+    takes_unnamed(&s, "the one the site took");
+    let first = strip_of(&s);
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, &s.block, &site(), text("sam@example.com"), text("elsewhere"), false);
+    super::super::browser_change::landed(&s.state, &s.block, true, true);
+    assert_eq!(strip_of(&s), first);
+    say_yes(&s);
+    assert_eq!(password_of(&s, &saved), "the one the site took");
+    next_strip(&s, &s.block, &first).await;
+}
+
+#[tokio::test]
+async fn a_change_the_site_took_is_saved_while_its_strip_waits_for_the_question_that_is_up() {
+    use super::super::browser_signin_offer::Answer;
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let sam = change_form(&s, "sam@example.com", "another");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the first new one");
+    let first = strip_of(&s);
+    person_sends(&s, "sam@example.com", "the second new one");
+    site_answers(&s, false, true);
+    assert_eq!(strip_of(&s), first);
+    assert_eq!(password_of(&s, &sam), "the second new one");
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["user"].as_str(), second["saved"].as_bool()), (Some("sa***"), Some(true)), "{second}");
+    answer_in(&s, &s.block, &second, Answer::Undo);
+    assert_eq!(password_of(&s, &sam), "another");
+}
+
+#[tokio::test]
+async fn a_sign_in_elsewhere_waits_for_the_question_that_is_up_and_is_kept_only_then() {
+    use super::super::browser_signin_offer::Answer;
+    use crate::backend::vault::signins::{self, Space};
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    unclear_change_in(&s, &s.block, "alex@example.com", "the new one");
+    let first = strip_of(&s);
+    let elsewhere = site();
+    let space = Space { profile: "personal".into(), origin: elsewhere.clone(), realm: String::new(), proxy: false };
+    let there = || signins::saved_as(&s.state.identity_store, &space, "sam@example.com", "sam's").unwrap();
+    signs_in(&s, &s.block, &elsewhere, "sam@example.com", "sam's");
+    assert_eq!(strip_of(&s), first);
+    assert_eq!(there(), None, "nothing is kept that no strip says");
+    answer_in(&s, &s.block, &first, Answer::NotNow);
+    let second = next_strip(&s, &s.block, &first).await;
+    assert_eq!((second["origin"].as_str(), second["saved"].as_bool()), (Some(elsewhere.as_str()), Some(true)), "{second}");
+    assert_eq!(there(), Some(true));
+}
+
+#[tokio::test]
+async fn a_later_sign_in_makes_a_held_change_of_its_account_out_of_date() {
+    use super::super::browser_signin_offer::Answer;
+    // In the tab that holds the change, and in another.
+    for same_tab in [true, false] {
+        let s = setup(None).await;
+        let other = taken_then_unclear(&s);
+        let saved = kept(&s)[0].0.clone();
+        answer_in(&s, &s.block, &strip_of(&s), Answer::NotNow);
+        let pane = if same_tab { other.clone() } else { another_pane(&s) };
+        signs_in(&s, &pane, &s.site, "alex@example.com", "signed in with");
+        let strip = strip_in(&s, &pane);
+        answer_in(&s, &pane, &strip, Answer::NotNow);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(strip_in(&s, &other).is_null(), "{}", strip_in(&s, &other));
+        assert_eq!(password_of(&s, &saved), "signed in with");
+        assert!(activity(&s).contains("a password change was not asked about"), "{}", activity(&s));
+    }
+}
+
 #[tokio::test]
 async fn an_unclear_change_never_asked_about_is_said_in_activity() {
     let s = setup(None).await;
