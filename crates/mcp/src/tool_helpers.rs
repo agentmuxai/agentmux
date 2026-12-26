@@ -363,11 +363,16 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         let why = result.get("error").and_then(|v| v.as_str()).unwrap_or("Not sent.");
         return Ok(format!("NOT SENT to {to} — {why}"));
     }
+    // The sender's own deadline, when srv says it ends before the 24 hours a held message is kept.
+    let kept = |text: String| match result.get("held_for_s").and_then(|v| v.as_u64()) {
+        Some(secs) => text.replace("24 hours", &agentmux_common::jekt_windows::held_window_words(secs)),
+        None => text,
+    };
     if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return sent_text(to, result, &id).map(|text| text + &reminder_line(result));
+        return sent_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id).map(|text| text + &reminder_line(result));
+        return held_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
     }
     delivery_failure(to, result)
 }
