@@ -302,6 +302,15 @@ const IS_DELETED: &str = "(b.is_global = 0 AND EXISTS (
       AND v.rowid = (SELECT n.rowid FROM db_bundle_versions n WHERE n.bundle_id = b.id
                      ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)))";
 
+/// Whether the entry `id` was deleted, on the caller's own connection or transaction.
+fn is_deleted(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM db_bundles b WHERE b.id = ?3 AND {IS_DELETED})"),
+        params![REMOVE_SOURCE, DELETE_MARK, id],
+        |r| r.get(0),
+    )
+}
+
 /// Extracts a `{"manifest_version": N}` field from a version row's
 /// `source_detail` JSON, defaulting to `0` when absent or unparseable — so a
 /// pre-existing row seeded before this field existed is always treated as
@@ -472,12 +481,7 @@ impl Store {
     /// Whether `id` is an entry that was deleted and not restored since. Its row is kept so it can be restored and so
     /// other machines learn of the delete; for everything else it is gone.
     pub fn bundle_is_deleted(&self, id: &str) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        Ok(conn.query_row(
-            &format!("SELECT EXISTS (SELECT 1 FROM db_bundles b WHERE b.id = ?3 AND {IS_DELETED})"),
-            params![REMOVE_SOURCE, DELETE_MARK, id],
-            |r| r.get(0),
-        )?)
+        Ok(is_deleted(&self.conn.lock().unwrap(), id)?)
     }
 
     /// The ids of the deleted entries.
@@ -618,13 +622,20 @@ impl Store {
         source: &str,
         source_detail: &str,
     ) -> Result<Option<BundleVersion>, StoreError> {
-        self.bundle_upsert_with_version_based(memory, written_by, written_by_uid, source, source_detail, None)
+        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, None, true)
     }
 
-    /// [`Self::bundle_upsert_with_version_based_unobserved`], then tell the Global Memory record's
-    /// observer (`GlobalMemoryChange`).
+    /// An edit of an entry: [`Self::bundle_upsert_with_version`] with an optional base, refused with
+    /// `StoreError::Deleted` when the entry was deleted. Both are checked in the write's own transaction, so a
+    /// delete that lands while somebody saves is never undone by the save.
     pub fn bundle_upsert_with_version_based(&self, memory: &Bundle, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str, base_sha256: Option<&str>) -> Result<Option<BundleVersion>, StoreError> {
-        let r = self.bundle_upsert_with_version_based_unobserved(memory, written_by, written_by_uid, source, source_detail, base_sha256);
+        self.versioned_upsert(memory, written_by, written_by_uid, source, source_detail, base_sha256, false)
+    }
+
+    /// [`Self::versioned_upsert_unobserved`], then tell the Global Memory record's observer (`GlobalMemoryChange`).
+    #[allow(clippy::too_many_arguments)]
+    fn versioned_upsert(&self, memory: &Bundle, written_by: &str, written_by_uid: &str, source: &str, source_detail: &str, base_sha256: Option<&str>, over_deleted: bool) -> Result<Option<BundleVersion>, StoreError> {
+        let r = self.versioned_upsert_unobserved(memory, written_by, written_by_uid, source, source_detail, base_sha256, over_deleted);
         if r.is_ok() {
             self.notify_global_memory(super::store::GlobalMemoryChange::Entry(memory.id.clone()));
         }
@@ -639,7 +650,9 @@ impl Store {
     /// and nothing is written. A missing row is a conflict too. `None`
     /// behaves exactly like `bundle_upsert_with_version`. Memory →
     /// Global's editor sends it (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.4).
-    fn bundle_upsert_with_version_based_unobserved(
+    /// `over_deleted` is whether the write may land on a deleted entry (a restore, the fleet, an import).
+    #[allow(clippy::too_many_arguments)]
+    fn versioned_upsert_unobserved(
         &self,
         memory: &Bundle,
         written_by: &str,
@@ -647,10 +660,14 @@ impl Store {
         source: &str,
         source_detail: &str,
         base_sha256: Option<&str>,
+        over_deleted: bool,
     ) -> Result<Option<BundleVersion>, StoreError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
+        if !over_deleted && is_deleted(&tx, &memory.id)? {
+            return Err(StoreError::Deleted);
+        }
         if let Some(base) = base_sha256 {
             check_bundle_base_tx(&tx, &memory.id, base)?;
         }

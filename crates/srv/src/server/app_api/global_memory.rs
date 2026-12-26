@@ -96,7 +96,7 @@ pub(crate) fn global_memory_write_inner(
         before_write(&bundle.id)?;
     }
     state.id_store
-        .bundle_upsert_with_version(&bundle, agent_id, written_by_uid, source, source_detail)
+        .bundle_upsert_with_version_based(&bundle, agent_id, written_by_uid, source, source_detail, None)
         .map_err(|e| format!("globalmemory.write: {e}"))?;
 
     // New entries sort LAST, matching Memory → Global's own "+ New section"
@@ -567,7 +567,7 @@ pub(crate) fn bundle_version_diff(
 /// Why a save over `id` is refused, in words for the person: the entry was deleted while they edited it. Only a restore, or a
 /// newer write from another machine, brings a deleted entry back; saved over, it would come back without anyone asking for it.
 pub(crate) fn deleted_since(store: &Store, id: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
-    Ok(store.bundle_is_deleted(id)?.then(|| "This entry was deleted, so your change was not saved. Restore it in Memory, or save your text as a new entry.".to_string()))
+    Ok(store.bundle_is_deleted(id)?.then(|| crate::backend::storage::error::StoreError::Deleted.to_string()))
 }
 
 /// Why `id` can't have `name` back, in words for the person: names are unique, and another entry has it by now.

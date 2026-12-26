@@ -111,7 +111,11 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
     state
         .id_store
         .bundle_upsert_with_version_based(&memory, written_by, "", source, "{}", base_sha256.as_deref())
-        .map_err(|e| format!("upsertmemory: {e}"))?;
+        .map_err(|e| match e {
+            // Deleted since the check above: the same words for the person.
+            crate::backend::storage::error::StoreError::Deleted => e.to_string(),
+            e => format!("upsertmemory: {e}"),
+        })?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     Ok(memory)
 }
