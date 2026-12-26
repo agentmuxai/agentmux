@@ -140,6 +140,63 @@ async function removeAfterConfirm(confirm: PaneConfirm, name: string, restorable
     remove();
 }
 
+/** What can be done with an open entry that is not being edited. */
+function EntryActions(props: { model: GlobalBundleViewModel; entry: Bundle; confirm: PaneConfirm }): JSX.Element {
+    const model = props.model;
+    const id = props.entry.id;
+    const isSystem = () => !!props.entry.is_system;
+    const ordIndex = () => model.ordinarySectionsAtom().findIndex((s) => s.id === id);
+    // An AgentMux entry never leaves the machine, so it has no switch; neither does an
+    // entry before srv has said where it goes.
+    const reach = () => (isSystem() ? null : model.reachOf(id));
+    return (
+        <div class="memory-editor-actions">
+            <Button density="compact" class="memory-editor-btn" onClick={() => model.startEdit()}>
+                {t("globalMemory.full.edit")}
+            </Button>
+            {/* ↑/↓ stay here as the keyboard-reachable fallback for the
+                grid's drag-to-reorder. System entries never reorder. */}
+            <Show when={!isSystem()}>
+                <Button
+                    density="compact"
+                    class="memory-editor-btn"
+                    title={t("globalMemory.full.moveEarlier")}
+                    disabled={ordIndex() <= 0}
+                    onClick={() => model.move(id, -1)}
+                >
+                    ↑
+                </Button>
+                <Button
+                    density="compact"
+                    class="memory-editor-btn"
+                    title={t("globalMemory.full.moveLater")}
+                    disabled={ordIndex() === -1 || ordIndex() === model.ordinarySectionsAtom().length - 1}
+                    onClick={() => model.move(id, 1)}
+                >
+                    ↓
+                </Button>
+            </Show>
+            <ReachSwitch model={model} id={id} reach={reach()} />
+            <Show when={!isSystem()}>
+                <ShareSwitch model={model} id={id} />
+            </Show>
+            <span class="memory-editor-actions-spacer" />
+            <Button
+                density="compact"
+                tone="danger"
+                class="memory-editor-btn is-danger"
+                title={t("globalMemory.full.removeThis")}
+                pending={false}
+                onClick={() =>
+                    removeAfterConfirm(props.confirm, props.entry.name, !isSystem(), () => void (isSystem() ? model.removeSystem(id) : model.remove(id)))
+                }
+            >
+                {t("globalMemory.full.remove")}
+            </Button>
+        </div>
+    );
+}
+
 /** Mounted once per entry id (not per list refresh — the refreshed Bundle is
  *  a new object every time, and a remount would drop the draft and the open
  *  history selection). If the entry is deleted while open, the last-known
@@ -163,60 +220,16 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
     });
     const entry = (): Bundle => liveEntry() ?? (last as Bundle);
     const isSystem = () => !!entry().is_system;
-    const ordIndex = () => model.ordinarySectionsAtom().findIndex((s) => s.id === id);
-    // An AgentMux entry never leaves the machine, so it has no switch; neither does an
-    // entry before srv has said where it goes.
-    const reach = () => (isSystem() ? null : model.reachOf(id));
 
     const top = (
         <>
             <Show
                 when={draft.editingAtom()}
                 fallback={
-                    <div class="memory-editor-actions">
-                        <Button density="compact" class="memory-editor-btn" onClick={() => model.startEdit()}>
-                            {t("globalMemory.full.edit")}
-                        </Button>
-                        {/* ↑/↓ stay here as the keyboard-reachable fallback for the
-                            grid's drag-to-reorder. System entries never reorder. */}
-                        <Show when={!isSystem()}>
-                            <Button
-                                density="compact"
-                                class="memory-editor-btn"
-                                title={t("globalMemory.full.moveEarlier")}
-                                disabled={ordIndex() <= 0}
-                                onClick={() => model.move(id, -1)}
-                            >
-                                ↑
-                            </Button>
-                            <Button
-                                density="compact"
-                                class="memory-editor-btn"
-                                title={t("globalMemory.full.moveLater")}
-                                disabled={ordIndex() === -1 || ordIndex() === model.ordinarySectionsAtom().length - 1}
-                                onClick={() => model.move(id, 1)}
-                            >
-                                ↓
-                            </Button>
-                        </Show>
-                        <ReachSwitch model={model} id={id} reach={reach()} />
-                        <Show when={!isSystem()}>
-                            <ShareSwitch model={model} id={id} />
-                        </Show>
-                        <span class="memory-editor-actions-spacer" />
-                        <Button
-                            density="compact"
-                            tone="danger"
-                            class="memory-editor-btn is-danger"
-                            title={t("globalMemory.full.removeThis")}
-                            pending={false}
-                            onClick={() =>
-                                removeAfterConfirm(props.confirm, entry().name, !isSystem(), () => void (isSystem() ? model.removeSystem(id) : model.remove(id)))
-                            }
-                        >
-                            {t("globalMemory.full.remove")}
-                        </Button>
-                    </div>
+                    // Removed elsewhere while open: nothing to edit, move, share or remove.
+                    <Show when={liveEntry()}>
+                        <EntryActions model={model} entry={entry()} confirm={props.confirm} />
+                    </Show>
                 }
             >
                 <EditorBar model={model} isNew={false} confirm={props.confirm} />
