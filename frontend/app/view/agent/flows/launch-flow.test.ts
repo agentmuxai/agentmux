@@ -944,3 +944,30 @@ describe("runLaunchFlow, Gemini CLI, which has no sign-in command", () => {
         });
     });
 });
+
+describe("runLaunchFlow — a start srv refuses", () => {
+    /** The notices of a signed-in agent whose start fails with `error`. */
+    async function noticesOfFailedStart(error: string): Promise<string[]> {
+        hub.checkCliAuth.mockResolvedValue({ authenticated: true });
+        hub.controllerResync.mockRejectedValue(new Error(error));
+        const notices: string[] = [];
+        await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), onNotify: (text) => notices.push(text) });
+        expect(hub.controllerResync).toHaveBeenCalled();
+        return notices;
+    }
+
+    // The row of the refused message gives the reason and what to do; reopening the pane would not help.
+    it("adds no general setup warning to a refusal every send will explain", async () => {
+        const notices = await noticesOfFailedStart(
+            "This agent is set to use Google Cloud (AGY_ADC_AUTH) but names no project, so its spend can't be capped and it was not started. Set GOOGLE_CLOUD_PROJECT in the agent's Environment.",
+        );
+        expect(notices).toEqual([]);
+    });
+
+    it.each(["not enough memory to start another agent", "EC-TIME: timeout waiting for response"])(
+        "keeps the general setup warning for %s",
+        async (error) => {
+            expect(await noticesOfFailedStart(error)).toEqual([expect.stringContaining("Something went wrong finishing setup")]);
+        },
+    );
+});

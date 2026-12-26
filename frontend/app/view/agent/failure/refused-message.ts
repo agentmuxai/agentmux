@@ -87,6 +87,12 @@ function explain(error: string): Explained {
     return { reason: t("failureRow.refused.unknown"), detail: error };
 }
 
+/** Whether a refused message's row says by itself why `error` refused it, so no general advice is owed beside it. */
+export function explainsItself(error: string): boolean {
+    const { detail, unsure } = explain(error);
+    return !detail && !unsure;
+}
+
 /** Whether `error` sends the person back to a failure shown earlier: a session that never opened. srv raises no row for it
  *  again, and the send itself took the earlier one down. */
 export function refersToEarlierFailure(error: string): boolean {
