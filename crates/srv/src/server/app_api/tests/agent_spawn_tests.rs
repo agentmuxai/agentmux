@@ -382,6 +382,31 @@ async fn a_worker_that_does_not_open_leaves_no_definition_behind() {
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.name != "Lead 4"));
 }
 
+/// The worker is in My Agents, on its account, before it is first started, and a list that is already open is told once it is.
+#[tokio::test]
+async fn a_worker_is_in_my_agents() {
+    let state = test_state();
+    let (def, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    let leader = leader_at(&state, block_id).map_err(|e| e.message).unwrap();
+    let mut worker = crate::server::agent_handlers::copy_definition(&state.mstore, &state.id_store, &state.identity_store, &def.id, "Lead 6", false).unwrap();
+    let account = account_of(&leader_account(&def));
+    // What an open list finds each time it is told to look again.
+    let found = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let (seen, store, id) = (found.clone(), state.mstore.clone(), worker.id.clone());
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            let rows = store.instance_list_named(10, None, None, true).unwrap();
+            seen.lock().unwrap().push(rows.iter().any(|i| i.definition_id == id));
+        }
+    }));
+    set_up_worker(&state, &leader, &mut worker, &WorkerRuntime::default(), &account).unwrap();
+    assert_eq!(found.lock().unwrap().last(), Some(&true), "an open list is told when the worker is in it");
+
+    let listed = state.mstore.instance_list_named(10, None, Some(&account.id), true).unwrap();
+    assert_eq!(listed.iter().map(|i| (i.definition_id.as_str(), i.instance_name.as_str(), i.status.as_str())).collect::<Vec<_>>(), [(worker.id.as_str(), "Lead 6", "stopped")]);
+    assert_eq!(worker_of(&state.mstore, &worker.id).as_deref(), Some(def.id.as_str()));
+}
+
 /// An open that fails after it made the worker's pane (a step after
 /// `CreateBlock`) leaves neither the pane nor the definition: the leader's
 /// place is free again.

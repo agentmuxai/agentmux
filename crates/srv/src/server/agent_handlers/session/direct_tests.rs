@@ -56,6 +56,48 @@ fn the_limit_defaults_to_twenty_is_capped_at_a_hundred_and_pulls_ten_times_as_ma
     assert_eq!(request_limits(5000), (100, 500));
 }
 
+/// Workers and imported agents made before those paths wrote the name row: listed from now on, and one that has run keeps
+/// its session, its pane and its times.
+#[tokio::test]
+async fn a_worker_and_an_imported_agent_with_no_name_row_are_listed_with_what_they_have() {
+    use crate::backend::storage::{agents::test_agent_def, filestore::FileStore, store::AgentContent, InstanceUpdate};
+    use crate::server::app_api::agent_spawn::WORKER_OF_CONTENT;
+    let state = test_state();
+    let make = |id: &str, name: &str, created: i64| {
+        let mut def = test_agent_def(id, name, "claude", "host", created, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    };
+    let worker = |id: &str| {
+        let mark = AgentContent { agent_id: id.into(), content_type: WORKER_OF_CONTENT.into(), content: "{}".into(), updated_at: 1 };
+        state.mstore.agent_content_set(&mark).unwrap();
+    };
+    make("w-ran", "Ran", 5);
+    worker("w-ran");
+    state.mstore.instance_record_launch("w-ran", "block-1", 70, "/home/u/agents/ran").unwrap();
+    state.mstore.instance_update_partial("w-ran", &InstanceUpdate { session_id: Some("s-1".into()), ..Default::default() }).unwrap();
+    make("w-new", "New", 6);
+    worker("w-new");
+    make("imported", "Came", 7);
+    let record = FileStore::open_in_memory().unwrap();
+    crate::backend::agent_archive::place::place_memory(&record, "imported", &[("arrival-note.md".to_string(), b"from elsewhere".to_vec())]);
+    make("plain", "Deliberately not listed", 8);
+
+    let defs = state.mstore.agent_def_list().unwrap();
+    let (mut listed, mut degraded) = (Vec::new(), Vec::new());
+    backfill_unlisted_agents(&state.mstore, Some(&record), &defs, &mut listed, &mut degraded);
+    let mut rows: Vec<_> = listed.iter().map(|i| (i.id.as_str(), i.instance_name.as_str(), i.started_at, i.status.as_str(), i.session_id.as_str(), i.block_id.as_str())).collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [("imported", "Came", 7, "stopped", "", ""), ("w-new", "New", 6, "stopped", "", ""), ("w-ran", "Ran", 70, "running", "s-1", "block-1")]
+    );
+    assert!(degraded.is_empty());
+
+    let mut again = Vec::new();
+    backfill_unlisted_agents(&state.mstore, Some(&record), &defs, &mut again, &mut degraded);
+    assert!(again.is_empty(), "once: they have their row now");
+}
+
 #[test]
 fn the_registry_records_are_filtered_deduped_ordered_and_cut() {
     let records = vec![
@@ -283,6 +325,23 @@ async fn archiving_nothing_answers_an_empty_zone_and_no_time_and_a_fresh_agent_h
 
     let listed = zone::list_archives(&state.filestore, &CommandAgentSessionListArchivesData { definition_id: id, limit: 10 }).unwrap();
     assert!(listed.is_empty());
+}
+
+/// Start a new session archives the agent's conversation: an open from My Agents, or by another agent, resumed it all the same.
+#[tokio::test]
+async fn an_archived_conversation_is_not_resumed_by_the_next_open() {
+    let (state, id, slug) = zone_agent("ended");
+    let ran = crate::backend::storage::InstanceUpdate { session_id: Some("sess-old".to_string()), ..Default::default() };
+    state.mstore.instance_update_partial(&id, &ran).unwrap();
+    let next = || crate::server::app_api::agent_open::newest_session(&state.mstore, &id);
+    let archive = CommandAgentSessionArchiveData { definition_id: id.clone() };
+
+    zone::archive(&state.filestore, &state.mstore, &as_agent("someone-else"), &archive).unwrap_err();
+    assert_eq!(next().as_deref(), Some("sess-old"), "another agent can't end it");
+
+    zone::archive(&state.filestore, &state.mstore, &as_agent(&slug), &archive).unwrap();
+    assert_eq!(next(), None);
+    assert_eq!(state.mstore.instance_get(&id).unwrap().unwrap().session_id, "", "what My Agents opens it with");
 }
 
 #[tokio::test]

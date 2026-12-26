@@ -2682,7 +2682,7 @@ export const GeneratedApi = {
   // command "listrecentsessions"
   ListRecentSessionsCommand(
     client: RpcClient,
-    data: { limit?: number; identity_id?: string },
+    data: { limit?: number; identity_id?: string; definition_id?: string },
     opts?: RpcOpts
   ): Promise<ListRecentSessionsResult> {
     return client.rpcCall("listrecentsessions", data, opts);

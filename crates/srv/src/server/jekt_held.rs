@@ -147,6 +147,37 @@ async fn target_decision(state: &AppState, uid: &str, cold_after_ms: Option<u64>
     .unwrap_or(Decision::Wait { reason: WaitReason::UsageLimit, until_ms: None })
 }
 
+/// What held messages find at a registered agent that can be delivered to.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Reachable {
+    /// Its session is warm: what was held because it was cold may go.
+    pub warm: bool,
+    /// It has a process.
+    pub running: bool,
+}
+
+/// `None` when nothing is to be delivered to `uid` now: its controller is not there yet, or it is signed out, out of
+/// quota or refused, or its model API is offline.
+pub(super) async fn reachable(state: &AppState, uid: &str, cold_after_ms: Option<u64>) -> Option<Reachable> {
+    // Its pane registered it, but its controller is not there yet (every resumed pane, for seconds, when AgentMux
+    // starts): as absent as an unregistered one, so nothing is tried or counted. The controller registering wakes the
+    // replay (`controller_wait`).
+    if state.reactive_handler.block_for_uid(uid).is_some_and(|b| crate::backend::reactive::controller_wait::awaits_controller(&b)) {
+        return None;
+    }
+    if still_needs_login(state, uid).await {
+        return None;
+    }
+    let (warm, running) = match target_decision(state, uid, cold_after_ms).await {
+        Decision::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin | WaitReason::ApiOffline, .. } => return None,
+        Decision::Wait { reason: WaitReason::Cold, .. } => (false, true),
+        // A session with no process is not warm, whatever it last wrote.
+        Decision::Wait { reason: WaitReason::NotRunning, .. } => (false, false),
+        _ => (true, true),
+    };
+    Some(Reachable { warm, running })
+}
+
 /// Longest one replay pass for messages held for peers' agents may take: it asks the relay about each
 /// agent whose machine is down, and a relay that does not answer costs seconds per agent.
 const PEER_PASS_LIMIT: Duration = Duration::from_secs(60);
@@ -242,6 +273,8 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
     let extra = state.config_watcher.get_full_config().settings.extra.clone();
     let cold_after_ms = crate::backend::cold_hold::cold_after_ms(&extra).and_then(|ms| u64::try_from(ms).ok());
     let quota_tight = crate::backend::quota_mode::is_tight(&extra);
+    // Turn starts wake this loop only while something waits in a digest.
+    crate::backend::message_digest::note_waiting(state.mstore.jekt_held_any_digest().unwrap_or(true));
     let mut outcomes = Vec::new();
     let mut spent = 0;
     for uid in targets {
@@ -251,35 +284,17 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
         if !state.reactive_handler.has_uid_registration(&uid) {
             continue;
         }
-        // Its pane registered it, but its controller is not there yet (every resumed pane, for
-        // seconds, when AgentMux starts): as absent as an unregistered one, so nothing is tried or
-        // counted. The controller registering wakes this loop (`controller_wait`).
-        if state.reactive_handler.block_for_uid(&uid).is_some_and(|b| crate::backend::reactive::controller_wait::awaits_controller(&b)) {
-            continue;
-        }
-        if still_needs_login(state, &uid).await {
-            continue;
-        }
         // What was held because the session was cold waits until it is warm (the agent wrote
         // something since: the operator typed, or an urgent message started a turn), or
         // until it has waited out its 24 hours.
-        let warm = match target_decision(state, &uid, cold_after_ms).await {
-            Decision::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin | WaitReason::ApiOffline, .. } => continue,
-            // A session with no process is not warm, whatever it last wrote: its `idle` rows wait.
-            Decision::Wait { reason: WaitReason::Cold | WaitReason::NotRunning, .. } => false,
-            _ => true,
-        };
-        // What quota mode held goes once the mode is off, a turn is in flight (it joins it), or the agent
-        // has written output since it was sent.
-        let activity = state.reactive_handler.block_for_uid(&uid).and_then(|block_id| crate::backend::cold_hold::session_activity(&block_id));
-        let gate = crate::backend::storage::jekt_held::ReplayGate {
-            now_ms: now,
-            warm,
-            quota_open: !quota_tight || matches!(activity, Some((true, _))),
-            active_at_ms: activity.and_then(|(_, last_output)| last_output).unwrap_or(0),
-        };
+        let Some(Reachable { warm, running }) = reachable(state, &uid, cold_after_ms).await else { continue };
+        let mut gate = replay_gate(state, &uid, now, warm, quota_tight);
+        // A digest that is due goes to a session gone cold, but never to an agent with no process.
+        gate.digest_open &= running;
+        let digest_open = gate.digest_open;
         let mstore = state.mstore.clone();
-        let budget = REPLAY_PER_PASS - spent;
+        // A digest goes whole: its messages are one turn.
+        let budget = if digest_open { (REPLAY_PER_PASS - spent).max(crate::backend::message_digest::MAX_WAITING as usize) } else { REPLAY_PER_PASS - spent };
         let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_ready_for(&uid, budget, &gate))
             .await
             .ok()
@@ -314,6 +329,21 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
 
 pub(crate) use crate::backend::reactive::held_request::request_from_held;
 
+/// Which of `uid`'s held rows may go now. What quota mode held goes once the mode is off, a turn is in flight (it joins
+/// it), or the agent has written output since it was sent; what waits in a digest, as `jekt_digest::open` says.
+fn replay_gate(state: &AppState, uid: &str, now: i64, warm: bool, quota_tight: bool) -> crate::backend::storage::jekt_held::ReplayGate {
+    let block_id = state.reactive_handler.block_for_uid(uid);
+    let activity = block_id.as_deref().and_then(crate::backend::cold_hold::session_activity);
+    let joins = block_id.as_deref().is_some_and(super::jekt_digest::joins_running_turns);
+    crate::backend::storage::jekt_held::ReplayGate {
+        now_ms: now,
+        warm,
+        quota_open: !quota_tight || matches!(activity, Some((true, _))),
+        active_at_ms: activity.and_then(|(_, last_output)| last_output).unwrap_or(0),
+        digest_open: super::jekt_digest::open(&state.mstore, uid, activity, joins, now),
+    }
+}
+
 /// [`replay_one`], unless the row's files may still be only in an older version's store: it waits, and so does what is
 /// behind it.
 async fn replay_row(state: &AppState, row: HeldJekt, files_pending: bool) -> ReplayOutcome {
@@ -323,7 +353,20 @@ async fn replay_row(state: &AppState, row: HeldJekt, files_pending: bool) -> Rep
     replay_one(state, row).await
 }
 
-async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
+/// Held from before a digest row is claimed until it is delivered: by the replay for its one row, by a send-ahead for
+/// all of its sender's, so neither overtakes the other.
+pub(super) static DIGEST_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
+    let _order = match row.is_digest() {
+        true => Some(DIGEST_ORDER.lock().await),
+        false => None,
+    };
+    replay_in_order(state, row).await
+}
+
+/// [`replay_one`] for a caller that already holds [`DIGEST_ORDER`] when the row is a digest's.
+pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     // The sender's expiry (issue #3894): a notice that mattered for ten
     // minutes is worse delivered an hour late, in a burst, than dropped.
     // Delivery time — the moment this row would be injected — is the last
@@ -358,6 +401,9 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     if !claimed {
         return ReplayOutcome::Taken;
     }
+    if removed_as_delivered(state, &row).await {
+        return ReplayOutcome::Taken;
+    }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
@@ -369,13 +415,7 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
-        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
-        crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
-        if let Some(owed) = row.owed() {
-            owed.send(crate::backend::jekt_receipts::State::Delivered);
-        }
-        // A held urgent resend that has now landed: the copies it replaced are told too.
-        crate::backend::jekt_receipts::resend_landed(&state.mstore, Some(&row.request_id));
+        finish_delivered(state, &row).await;
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -421,6 +461,49 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     }
     release_claim(state, &row.request_id).await;
     ReplayOutcome::Failed
+}
+
+/// The name the delivered digest rows are recorded under, apart from every sender's: no agent name starts with `!`.
+const DELIVERED_DIGEST: &str = "!digest";
+
+/// AgentMux may have stopped between a delivery and the removal of its row: a digest row recorded as delivered is
+/// removed, not delivered again. `true` when it was one.
+async fn removed_as_delivered(state: &AppState, row: &HeldJekt) -> bool {
+    let now = agentmux_common::time::now_secs();
+    if !row.is_digest() || !state.mstore.jekt_seen_contains(DELIVERED_DIGEST, &row.target_uid, &row.request_id, now).unwrap_or(false) {
+        return false;
+    }
+    remove_row(state, &row.request_id).await;
+    true
+}
+
+async fn remove_row(state: &AppState, request_id: &str) {
+    let mstore = state.mstore.clone();
+    let id = request_id.to_string();
+    let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
+}
+
+/// A held row was delivered: remove it and tell whoever is owed a receipt.
+async fn finish_delivered(state: &AppState, row: &HeldJekt) {
+    if row.is_digest() {
+        record_delivered(state, row);
+    }
+    remove_row(state, &row.request_id).await;
+    crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
+    if let Some(owed) = row.owed() {
+        owed.send(crate::backend::jekt_receipts::State::Delivered);
+    }
+    // A held urgent resend that has now landed: the copies it replaced are told too.
+    crate::backend::jekt_receipts::resend_landed(&state.mstore, Some(&row.request_id));
+}
+
+/// Remember that `row` was delivered, for longer than the row can live, before the row is removed.
+fn record_delivered(state: &AppState, row: &HeldJekt) {
+    let now = agentmux_common::time::now_secs();
+    let until = now + 3 * agentmux_common::jekt_windows::HELD_TTL_MS / 1000;
+    if let Err(e) = state.mstore.jekt_seen_record(DELIVERED_DIGEST, &row.target_uid, &row.request_id, until, now) {
+        tracing::warn!(error = %e, "durable jekt: could not record a delivered digest message");
+    }
 }
 
 /// Give back a replay pass's claim after a delivery that did not happen, so the row can be replayed

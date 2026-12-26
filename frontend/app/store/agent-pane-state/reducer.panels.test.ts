@@ -380,7 +380,7 @@ describe("agent-pane-state reducer", () => {
         });
     });
 
-    // Issue 2 of ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md:
+    // Issue 2 of ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06:
     // StreamFlushObserved's Streaming arm previously spread the whole prior
     // phase forward unchanged, so a stale `waitingReason`/`retryAfterMs` from
     // an earlier rate-limit rode along through any later plain-text flush —

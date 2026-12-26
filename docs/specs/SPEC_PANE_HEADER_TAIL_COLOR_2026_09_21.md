@@ -6,7 +6,7 @@
 **Related:**
 [`docs/specs/SPEC_AGENT_HEADER_COLOR_UNIFICATION_2026_09_20.md`](SPEC_AGENT_HEADER_COLOR_UNIFICATION_2026_09_20.md) (established
 the one header-background rule this refines),
-[`docs/analysis/ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md`](../analysis/ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md) (the
+`ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md` (the
 root-cause analysis for the sibling bug — uncolored *pills* showing the
 header tint through — fixed in `agento/pane-tab-color-consolidation`),
 [`docs/specs/SPEC_PANE_TABS_UNIVERSAL_CMUX_REDESIGN_2026_09_17.md`](SPEC_PANE_TABS_UNIVERSAL_CMUX_REDESIGN_2026_09_17.md) (the

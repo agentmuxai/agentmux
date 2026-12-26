@@ -20,7 +20,7 @@
 # Audit baseline (2026-05-29): the input path is CLEAN — keyDownHandlers are
 # synchronous boolean-returning functions, fire-and-forget invokeCommand is
 # compliant, no synchronous XHR. This guard locks that in.
-# See docs/analysis/ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.md.
+# See ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29.
 #
 # Scope (the input-dispatch surface):
 #   - frontend/app/store/keymodel.ts                       — central appHandleKeyDown dispatch

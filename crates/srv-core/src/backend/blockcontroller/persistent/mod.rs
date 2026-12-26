@@ -1474,7 +1474,7 @@ impl Controller for PersistentSubprocessController {
         // (it can't tell a PTY-backed controller from a PTY-less one). Returning
         // an error here surfaced a spurious "resize to N cols failed" warning in
         // the agent pane's activity log. Mirror SubprocessController, which
-        // already no-ops termsize. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+        // already no-ops termsize. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
         Ok(())
     }
 
