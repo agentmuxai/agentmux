@@ -16,7 +16,7 @@ import { t } from "@/app/i18n/i18n";
 import { Button, Card, CardGrid, ConfirmPanel, type PillTone, Pill } from "@/app/element/ui";
 import { formatTimeAgo } from "@/util/format-time";
 import type { SkillCatalogModel } from "./skill-model";
-import { reachFacts } from "./skill-reach";
+import { reachFacts, reachSentences } from "./skill-reach";
 
 type Agent = { id: string; name: string; provider?: string };
 
@@ -37,12 +37,18 @@ const stateTone = (state: LearnedSkillState): PillTone => (state === "active" ? 
 
 /**
  * Who has it, which agent it was learned from, how often and how lately it was used, and the tasks that taught it. Who has
- * it is the catalog's reach, which a person can change. Use is read only from what Claude writes, so for any other agent,
+ * it is the catalog's reach, which a person can change, worded by `reach`: short on a card, in sentences in the details.
+ * Use is read only from what Claude writes, so for any other agent,
  * or more than one, no recorded use says nothing about whether it was used.
  */
-export function learnedFacts(item: LearnedSkillItem, agents: Agent[], skill?: SkillCatalogItem): string[] {
+export function learnedFacts(
+    item: LearnedSkillItem,
+    agents: Agent[],
+    skill?: SkillCatalogItem,
+    reach: (skill: SkillCatalogItem) => string[] = reachFacts,
+): string[] {
     const learner = agents.find((a) => a.id === item.agent);
-    const facts = [...(skill ? reachFacts(skill) : []), t("skill.learned.from", { name: learner?.name ?? item.agent })];
+    const facts = [...(skill ? reach(skill) : []), t("skill.learned.from", { name: learner?.name ?? item.agent })];
     const oneAgent = !!skill && !skill.all_agents && !skill.new_agents && skill.bound_count === 1;
     if (item.last_used_ms !== null) {
         facts.push(t("skill.learned.used", { count: item.use_count, ago: formatTimeAgo(item.last_used_ms) }));
@@ -96,11 +102,13 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
     const archived = () => props.item.state === "archived";
     const inCatalog = () => props.model.skillsAtom().find((skill) => skill.id === props.item.id);
     return (
-        <>
+        <div class="skill-learned-record">
             <span class="agent-primitive-modal-field-label">{t("skill.learned.recordLabel")}</span>
             <p class="agent-primitive-modal-global-note">
                 <Pill tone={stateTone(props.item.state)}>{stateLabel(props.item.state)}</Pill>{" "}
-                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog())}>{(fact) => <span>{fact}. </span>}</For>
+                <For each={learnedFacts(props.item, props.model.agentsAtom(), inCatalog(), reachSentences)}>
+                    {(fact) => <span>{fact}. </span>}
+                </For>
             </p>
             <Show when={archived()}>
                 <p class="agent-primitive-modal-global-note">{t("skill.learned.archivedNote")}</p>
@@ -125,6 +133,8 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
                     title={t("skill.learned.archiveTitle", { name: props.item.name })}
                     confirmLabel={t("skill.learned.archiveConfirm")}
                     cancelLabel={t("skill.manager.cancel")}
+                    // Nothing is permitted here: the person confirms their own action.
+                    promptClass="confirm"
                     onConfirm={async () => {
                         await props.model.setLearnedArchived(props.item.id, true);
                         setAsking(null);
@@ -137,6 +147,6 @@ export function SkillLearnedDetail(props: { model: SkillCatalogModel; item: Lear
                     {t("skill.learned.archiveBody")}
                 </ConfirmPanel>
             </Show>
-        </>
+        </div>
     );
 }

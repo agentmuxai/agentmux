@@ -247,6 +247,8 @@
     "skill.learned.stale": "Stale",
     "skill.learned.archived": "Archived",
     "skill.learned.pinned": "Pinned",
+    "skill.learned.givenEvery": "Given to every agent",
+    "skill.learned.givenNew": "Given to new agents",
     "skill.learned.from": "Learned from {{name}}",
     "skill.learned.noUseSeen": "No use seen",
     "skill.learned.useNotMeasured": "Use not measured",

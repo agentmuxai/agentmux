@@ -24,6 +24,7 @@ vi.mock("@/app/element/markdown", () => ({ Markdown: () => null }));
 
 import { learnedFacts } from "./skill-learned";
 import { SkillManager } from "./skill-manager";
+import { reachSentences } from "./skill-reach";
 
 const catalogSkill = (id: string, name: string) => ({
     id,
@@ -94,6 +95,34 @@ describe("learned skills in Memory → Skills", () => {
         await screen.findByText("pdf-extraction");
         expect(screen.queryByText("Learned")).toBeNull();
         expect(screen.getByText("fix-ci")).toBeTruthy();
+    });
+
+    it("says in a learned skill's details who has it in sentences, not as the card's short facts", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([{ ...catalogSkill("k2", "fix-ci"), new_agents: true, bound_count: 1 }]);
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        const line = (await screen.findByText("Learned from finished tasks")).nextElementSibling!;
+        expect(line.textContent).toContain("Given to new agents. Used by 1 agent. Learned from Korp.");
+    });
+
+    it.each([
+        [{ all_agents: true, bound_count: 2 }, ["Given to every agent"]],
+        [{ new_agents: true }, ["Given to new agents"]],
+        [{ new_agents: true, bound_count: 2 }, ["Given to new agents", "Used by 2 agents"]],
+        [{ bound_count: 1 }, ["Used by 1 agent"]],
+        [{}, ["Used by 0 agents"]],
+    ])("puts the reach %o into sentences", (over, sentences) => {
+        expect(reachSentences({ ...catalogSkill("k2", "fix-ci"), ...over } as never)).toEqual(sentences);
+    });
+
+    it("asks to archive as a confirmation, not as a permission", async () => {
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        const panel = (await screen.findByText("Archive “fix-ci”?")).closest("[data-prompt-class]")!;
+        expect(panel.getAttribute("data-prompt-class")).toBe("confirm");
     });
 
     it("Archive asks first, then archives through srv and offers Restore", async () => {

@@ -191,5 +191,10 @@
     margin-top: var(--space-2);
 }
 
+// A learned skill's record ends with its Archive button or the question under it: keep what follows off both.
+.skill-learned-record {
+    margin-bottom: var(--space-2);
+}
+
 // The footer buttons are element/ui Buttons: primary accent, danger a red
 // line, the rest neutral.
