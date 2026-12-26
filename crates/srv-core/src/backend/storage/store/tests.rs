@@ -4024,6 +4024,37 @@
         assert_eq!(folder(), "/home/u/agents/scout");
     }
 
+    /// The lists take the shared record's folder over this channel's. A first launch saved the folder here only, so they said
+    /// that the agent had none, and the next open from My Agents went to a new one.
+    #[test]
+    fn the_folder_a_launch_saves_is_the_one_the_agent_list_gives() {
+        let (tmp, store, _reg) = store_with_registry();
+        let shared = Arc::new(crate::registry::DefinitionStore::open(tmp.path().join("definitions")).unwrap());
+        store.set_def_registry(shared.clone());
+        for id in ["by-agent", "by-person", "own-folder"] {
+            let mut def = sample_agent(id, id);
+            def.working_directory = if id == "own-folder" { "/home/u/work".to_string() } else { String::new() };
+            store.agent_def_insert(&mut def).unwrap();
+        }
+        // Another channel changed the agent since this one read it.
+        let mut newer = shared.get("by-agent").unwrap().unwrap();
+        newer.data.description = "changed elsewhere".to_string();
+        shared.upsert(&newer).unwrap();
+
+        assert!(store.instance_record_launch("by-agent", "block-1", 1, "/home/u/agents/by-agent").unwrap());
+        assert!(store.instance_record_launch("own-folder", "block-2", 1, "/elsewhere").unwrap());
+        let mut opened = make_named_inst("inst-person", "by-person", &tmp.path().join("agents"));
+        opened.definition_id = "by-person".to_string();
+        store.instance_create(&opened).unwrap();
+
+        let listed = store.agent_def_list().unwrap();
+        let of = |id: &str| listed.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(of("by-agent").working_directory, "/home/u/agents/by-agent");
+        assert_eq!(of("by-agent").description, "changed elsewhere", "only the folder is written");
+        assert_eq!(of("by-person").working_directory, opened.working_directory);
+        assert_eq!(of("own-folder").working_directory, "/home/u/work");
+    }
+
     /// #3586: recording a launch mirrors the local row, whose session id can
     /// be older than one another channel has since written to the shared
     /// registry. The launch must not roll the registry back; a session

@@ -367,6 +367,7 @@ impl Store {
         drop(allocating);
         let canonical = self.instance_get(&key)?.ok_or(StoreError::NotFound)?;
         self.registry_upsert_if_named(&canonical, !inst.session_id.is_empty());
+        self.registry_def_fill_folder(&canonical.id, &canonical.working_directory);
         // A freshly created launch's session_id is never a genuine capture
         // in production (continuations start with ""), so only a non-empty
         // one is worth propagating to the registry.
@@ -862,6 +863,7 @@ impl Store {
         }
         if let Some(fresh) = self.instance_get(id)? {
             self.registry_upsert_if_named(&fresh, false);
+            self.registry_def_fill_folder(id, &fresh.working_directory);
         }
         Ok(true)
     }
