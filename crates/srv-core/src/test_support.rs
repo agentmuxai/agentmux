@@ -40,6 +40,30 @@ impl Drop for EnvRestore {
     }
 }
 
+/// Runs the calling test in a copy of the test program, for a test that changes what the whole process reads (the channel,
+/// the cloud gateway) or that such a change would break: the tests of one program run side by side. `true` in the shared
+/// program, where the copy has run the test and passed, so the caller returns. `false` in the copy, which goes on.
+#[cfg(test)]
+pub(crate) fn ran_in_own_process() -> bool {
+    const INSIDE: &str = "AGENTMUX_TEST_IN_OWN_PROCESS";
+    // The test runner names each test's thread after the test.
+    let name = std::thread::current().name().expect("a test's thread").to_string();
+    if std::env::var(INSIDE).is_ok_and(|inside| inside == name) {
+        return false;
+    }
+    // Not what another test has set just now.
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact"])
+        .env(INSIDE, &name)
+        .env_remove("AGENTMUX_CHANNEL")
+        .env_remove(crate::muxbus::gateway::ENV_VAR)
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success() && said.contains("1 passed"), "{name}, in a program of its own:\n{said}");
+    true
+}
+
 static OWN_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 /// How the name of such a folder starts.
 const OWN_FOLDER_PREFIX: &str = "agentmux-test-";
