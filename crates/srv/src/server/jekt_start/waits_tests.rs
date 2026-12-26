@@ -229,3 +229,20 @@ async fn a_job_runs_message_to_a_stopped_agent_is_not_kept() {
     }
     assert!(state.mstore.jekt_held_for_target("ag-w-job", 10).unwrap().is_empty());
 }
+
+/// The person's own Chat post is the person's own message, which starts an agent they stopped. Only srv's chat bridge can
+/// say a message is one (no request body sets `chat`), and it wakes nobody for an agent's post.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_persons_chat_post_is_not_held_for_an_agent_they_stopped() {
+    let state = test_state();
+    registered_without_process(&state, "ag-w-chat", true).await;
+    let post = InjectionRequest {
+        chat: Some(crate::backend::reactive::ChatVia { conversation: "conv-1".to_string() }),
+        source_agent: Some(crate::backend::reactive::CHAT_SENDER.to_string()),
+        delivery_tier: None,
+        ..message("ag-w-chat", "c-post", None, None)
+    };
+    assert!(!waits_for_a_start(&state.mstore, &post, &state.reactive_handler.block_for_uid("ag-w-chat").unwrap(), "ag-w-chat"));
+    let answer = send(&state, post).await;
+    assert!(answer.get("held").is_none(), "{answer}");
+}

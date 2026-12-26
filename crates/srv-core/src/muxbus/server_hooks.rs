@@ -136,6 +136,10 @@ impl ServerHooks for NotReady {
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) static TEST_LIMITED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// The agents a delivery test declares stopped, so their messages wait for a start: given back to the relay as well.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) static TEST_WAITING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// What a delivery test gets when nothing registered: no hold, no files, no transcript request, and no agent
 /// out of quota unless the test says so ([`TEST_LIMITED`]).
 #[cfg(any(test, feature = "test-support"))]
@@ -147,7 +151,7 @@ impl ServerHooks for PlainSteps {
         false
     }
     fn give_back_for_unavailable(&self, _: &Store, _: &ReactiveHandler, req: &InjectionRequest) -> bool {
-        TEST_LIMITED.lock().unwrap().contains(&req.target_agent)
+        TEST_LIMITED.lock().unwrap().contains(&req.target_agent) || TEST_WAITING.lock().unwrap().contains(&req.target_agent)
     }
     fn agent_unavailable(&self, _: &Store, _: &ReactiveHandler, target: &str) -> bool {
         TEST_LIMITED.lock().unwrap().iter().any(|a| a == target)
