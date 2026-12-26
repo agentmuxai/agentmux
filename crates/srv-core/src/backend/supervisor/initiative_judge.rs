@@ -32,11 +32,22 @@ pub fn material(initiatives: &[&Initiative]) -> String {
         .join("\n")
 }
 
+/// What the aims part begins with when the verdict asks for the person only over a claim of being done that shows
+/// nothing: the one stop a reminder may take the place of (spec I4). Unmarked, the person is asked.
+const UNSHOWN: &str = "unshown";
+
+/// Whether the aims part carries that mark.
+pub fn unshown(aims: &str) -> bool {
+    aims.trim_start().to_ascii_lowercase().starts_with(UNSHOWN)
+}
+
 /// What is added to the instruction of a verdict call that also judges aims. The answer gains a fourth part.
 pub fn verdict_extra() -> String {
     format!(
         "The agent also keeps the lasting aims listed under initiatives. {RULES}\nThe answer text then has a fourth part: \
-         <verdict> | <reason> | <next> | <aims>, where <aims> is {ANSWERS}."
+         <verdict> | <reason> | <next> | <aims>, where <aims> is {ANSWERS}. Begin <aims> with \"{UNSHOWN}; \" when, and only \
+         when, the verdict is needs_user for no other reason than that the agent says it is done and shows nothing: it asked \
+         the user nothing, no next step is theirs, and it lacks nothing it needs."
     )
 }
 

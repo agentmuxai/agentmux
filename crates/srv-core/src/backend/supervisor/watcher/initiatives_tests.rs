@@ -549,7 +549,7 @@ fn run_of(store: &Store, pane: &str) -> SupervisorState {
     SupervisorState::from_meta(&block(store, pane).meta).unwrap()
 }
 
-const BARE_CLAIM: &str = "needs_user | It says it is done and shows nothing. | Show the result. | 1=slipped: nothing has looked at it.";
+const BARE_CLAIM: &str = "needs_user | It says it is done and shows nothing. | Show the result. | unshown; 1=slipped: nothing has looked at it.";
 
 #[tokio::test]
 async fn a_look_that_reminds_the_agent_does_not_alert_the_person_and_the_reminders_turn_is_judged_as_ever() {
@@ -587,6 +587,20 @@ async fn an_agent_that_asked_the_person_is_not_reminded_until_the_next_look() {
         assert_eq!(reminders(&sup), 0, "{words}");
         sup.take_findings(&pane, agent, &kept, &slipped(), 11 * HOUR, Call::Alone).await;
         assert_eq!(reminders(&sup), 1, "{words}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_the_judge_does_not_mark_as_unshown_or_one_in_drive_stays() {
+    for (agent, mode, answer) in [
+        ("agent-unmarked", "steady", "needs_user | It has no access to the service. | - | 1=slipped: nothing has looked at it."),
+        ("agent-driven", "drive", "needs_user | Only the person can sign in. | - | unshown; 1=slipped: nothing has looked at it."),
+    ] {
+        let (store, sup, pane) = steady(agent, "I fixed the first part.");
+        set_meta(&store, &pane, META_MODE, json!(mode));
+        judged(&sup, &pane, answer, Some(TriggerKind::User)).await;
+        assert_eq!((reminders(&sup), alerts(&sup)), (0, 1), "{agent}");
+        assert_eq!(initiative::list(&store, agent)[0].finding, Some(Finding::Slipped), "{agent}");
     }
 }
 

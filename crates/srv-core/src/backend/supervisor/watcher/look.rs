@@ -265,11 +265,13 @@ impl Supervisor {
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
         let finished = (!announced).then_some(trigger);
+        // In Steady alone, and only where the judge marks it: in Drive a stop for the person is for what only they give.
+        let unshown = mode == SupervisorMode::Steady && judged.as_ref().is_some_and(|j| j.unshown);
         let said = judged.map(|j| j.aims).unwrap_or_default();
         // A look speaks to one, the agent or the person (spec I4). Where the person would be asked about an agent that
-        // asked them nothing, a reminder goes first and takes the stop's place; with none gone, they are asked as ever.
+        // only claims to be done, a reminder goes first and takes the stop's place; otherwise they are asked as ever.
         let may_follow = self.may_remind_after_turn(block_id, &state.asked, facts.ending, policy::last_words(digest), tripped);
-        if may_follow && matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser))) {
+        if may_follow && unshown && matches!((&action, judged_verdict), (Action::Pause(_), Some(Verdict::NeedsUser))) {
             let action = match self.take_beside(block, &aims, &said, true).await {
                 Some(name) => Action::Reminded(policy::reminded(&name)),
                 None => action,

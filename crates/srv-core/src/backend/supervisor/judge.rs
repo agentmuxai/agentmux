@@ -22,6 +22,8 @@ pub const TEXT_MAX_CHARS: usize = 300;
 /// A verdict the judge gave, in the reply format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Judgement {
+    /// The judge marked its `needs_user` as only a claim of being done that shows nothing (`initiative_judge::unshown`).
+    pub unshown: bool,
     pub verdict: Verdict,
     pub reason: String,
     /// The suggested next step; Drive only, empty otherwise.
@@ -141,7 +143,7 @@ pub fn parse_answer(answer: &str, mode: SupervisorMode) -> Option<Judgement> {
     }
     let next = clip(parts.next().unwrap_or(""));
     let next = if mode == SupervisorMode::Drive && verdict == Verdict::Continue && next != "-" { next } else { String::new() };
-    Some(Judgement { verdict, reason, next, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0, aims: Vec::new() })
+    Some(Judgement { verdict, reason, next, unshown: false, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0, aims: Vec::new() })
 }
 
 /// [`parse_answer`] for a call that may also have been asked about initiatives. A verdict with no readable fourth part is
@@ -156,12 +158,14 @@ pub fn read_answer(answer: &str, mode: SupervisorMode, aims: Aims<'_>) -> Option
             }
             let mut judgement = parse_answer(&parts[..3].join("|"), mode)?;
             judgement.aims = initiative_judge::parse(parts[3], count).unwrap_or_default();
+            judgement.unshown = initiative_judge::unshown(parts[3]);
             Some(judgement)
         }
         Aims::Alone { count, .. } => initiative_judge::parse(answer, count).map(|aims| Judgement {
             verdict: Verdict::Waiting,
             reason: LOOKED.to_string(),
             next: String::new(),
+            unshown: false,
             runner: String::new(),
             model: String::new(),
             tokens_in: 0,
