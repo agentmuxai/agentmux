@@ -10,7 +10,7 @@
 //! gate that is not computed. A gate that needs a **person's** word counts a mark only with a quote of words this
 //! machine itself heard the person type (`quote_of`, `jekt_quotes`): the agent gives the number of the message and
 //! never the words, so nothing here can put words in a person's mouth. A mark without a quote is stored, shown as
-//! "agent says the person approved; no quote", and not counted.
+//! "agent says you approved; no quote", and not counted.
 //!
 //! Every mark is recorded as the agent that made it, never as the person.
 

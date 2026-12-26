@@ -88,7 +88,7 @@ describe("KanbanDrawer: gate marks", () => {
 
     it("says an unquoted pass for a person's gate is only the agent's word", async () => {
         mount([{ gate: "operator-word", label: "word", task: "#12", state: "passed", effect: "passed_unattested", by: "Rafe", at: 0 }]);
-        await screen.findByText(/an agent says the person approved; no quote/);
+        await screen.findByText(/an agent says you approved; no quote/);
     });
 
     it("has no section for a task with no marks", async () => {
