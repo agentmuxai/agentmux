@@ -214,6 +214,8 @@ struct How {
     paid_proposer: bool,
     /// Nothing without a price proposes it, or a paid model checks it: what the limits are likely to stop.
     needs_money: bool,
+    /// A paid model checks it, whoever proposes it.
+    paid_check: bool,
     /// The connection of the assistant it is offered to before anything else, when it is one.
     assistant_first: Option<String>,
     /// The connections of the assistants its group lists.
@@ -231,7 +233,7 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
     let Some(g) = group else {
         let proposer = if settings.via == Via::Bedrock { Proposer::Paid } else { Proposer::Plan };
         let paid_proposer = proposer == Proposer::Paid;
-        return How { proposer, paid_proposer, needs_money: paid_proposer || settings.mode.is_some(), assistant_first: None, assistants: Vec::new() };
+        return How { proposer, paid_proposer, needs_money: paid_proposer || settings.mode.is_some(), paid_check: false, assistant_first: None, assistants: Vec::new() };
     };
     let has = |kind: Kind| g.proposers.iter().any(|r| r.kind == kind);
     let proposer = if has(Kind::Harness) {
@@ -245,7 +247,24 @@ fn how(group: Option<&Group>, settings: &Settings) -> How {
     let needs_money = paid_check || matches!(proposer, Proposer::Paid | Proposer::Assistant { then_paid: true });
     let first = g.proposers.first().filter(|r| g.order == "fixed" && r.kind == Kind::Assistant);
     let assistants = g.proposers.iter().filter(|r| r.kind == Kind::Assistant).map(|r| r.connection.clone()).collect();
-    How { proposer, paid_proposer: has(Kind::Route), needs_money, assistant_first: first.map(|r| r.connection.clone()), assistants }
+    let assistant_first = first.map(|r| r.connection.clone());
+    How { proposer, paid_proposer: has(Kind::Route), needs_money, paid_check, assistant_first, assistants }
+}
+
+/// How many of the passes that can run have no price the money limits could stop: those with none anywhere, and those a
+/// connected assistant is offered first and no paid model checks, while its cap lasts.
+fn free_passes(hows: &[How], up: &HashSet<&str>, assistant_left: Option<u64>) -> usize {
+    let only = |h: &&How| h.proposer == Proposer::Assistant { then_paid: false };
+    let connected = |h: &&How| h.assistants.iter().any(|c| up.contains(c.as_str()));
+    let no_price = hows.iter().filter(|h| !h.needs_money && (!only(h) || connected(h))).count();
+    let assistant_first = hows
+        .iter()
+        .filter(|h| h.proposer == Proposer::Assistant { then_paid: true } && !h.paid_check)
+        .filter(|h| h.assistant_first.as_deref().is_some_and(|c| up.contains(c)))
+        .count();
+    // Those only an assistant may run have no other way, so the cap is counted as theirs first.
+    let cap_room = assistant_left.map_or(usize::MAX, |left| (left as usize).saturating_sub(hows.iter().filter(only).filter(connected).count()));
+    no_price + assistant_first.min(cap_room)
 }
 
 /// What the passes of the past week that had a price cost, on average; `None` with none to go by.
@@ -336,7 +355,7 @@ fn reach(state: &AppState, extra: &HashMap<String, Value>, queue: &[AgentDefinit
     let mut likely = runnable - over_cap;
     if paid > 0 {
         if let Some(cost) = usual_cost_usd(state, now_ms) {
-            let free = hows.iter().filter(|h| !h.needs_money && !stranded(h)).count();
+            let free = free_passes(&hows, &up_now, left);
             let paid_fit = (room / cost).floor() as usize;
             likely = likely.min(free + paid_fit);
         }

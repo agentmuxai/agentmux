@@ -103,6 +103,22 @@ async fn a_pass_with_no_assistant_to_take_it_is_counted_apart_from_the_limits() 
     assert_eq!((plan.will_dream, plan.no_assistant, plan.likely_reach, plan.max_cost_usd), (1, 1, None, None), "{plan:?}");
 }
 
+/// A pass a connected assistant is offered first costs nothing while its cap lasts, paid fallback or not; a paid check,
+/// or no connection, leaves it to the money limits.
+#[test]
+fn a_pass_the_assistant_takes_first_is_free_of_the_money_limits() {
+    let of = |paid_check: bool| {
+        let proposer = Proposer::Assistant { then_paid: true };
+        let asst = Some("c1".to_string());
+        How { proposer, paid_proposer: true, needs_money: true, paid_check, assistant_first: asst, assistants: vec!["c1".to_string()] }
+    };
+    let up: HashSet<&str> = ["c1"].into();
+    let hows = [of(false), of(false), of(false), of(true)];
+    assert_eq!(free_passes(&hows, &up, None), 3);
+    assert_eq!(free_passes(&hows, &up, Some(2)), 2);
+    assert_eq!(free_passes(&hows, &HashSet::new(), None), 0);
+}
+
 /// A second start adds to what is running: the passes of the first stay counted and can still be stopped.
 #[tokio::test]
 async fn a_second_start_keeps_the_earlier_passes_in_progress_and_stop() {
