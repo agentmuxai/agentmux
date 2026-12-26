@@ -24,6 +24,7 @@ use crate::backend::agent_status::{decide, AgentStatus, Decision, Intent, Pane, 
 use crate::backend::obj::Block;
 use crate::backend::reactive::held_request::request_from_held;
 use crate::backend::reactive::InjectionRequest;
+use crate::backend::storage::jekt_held::HeldJekt;
 use crate::backend::storage::store::Store;
 
 use super::app_api::agent_attach::stopped_on_purpose;
@@ -153,12 +154,27 @@ fn wanted_stopped(state: &AppState, uid: &str) -> bool {
         .is_some_and(|b| stopped_on_purpose(&b.block))
 }
 
-/// Whether `req` is a message of a job's run (a scheduled prompt is one) to an agent somebody stopped. That is a missed run: it
-/// starts nothing and nothing keeps it, or every run's copy would arrive together when the agent is started. BLOCKING.
+/// Whether `req` is a message of a job's run (a scheduled prompt is one).
+fn from_a_job_run(req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone") && req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty())
+}
+
+/// Whether the agent runs where this instance does not register it: in another channel on this computer, or under a lease
+/// held elsewhere.
+fn runs_elsewhere(uid: &str, slug: &str) -> bool {
+    crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
+        crate::backend::jobs::registered_in_another_channel(&dir, uid, &crate::backend::reactive::registry::local_channel_id())
+    }) || crate::muxbus::wan_lease::held_elsewhere(slug).is_some()
+}
+
+/// Whether `req` is a message of a job's run to an agent somebody stopped. That is a missed run: it starts nothing and
+/// nothing keeps it, or every run's copy would arrive together when the agent is started. One that is stopped here and runs
+/// elsewhere misses nothing: the message goes to it there. BLOCKING.
 pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
-    req.source_agent.as_deref() == Some("drone")
-        && req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty())
-        && super::reactive::defined_here(&state.mstore, &req.target_agent).is_some_and(|(uid, _)| wanted_stopped(state, &uid))
+    from_a_job_run(req)
+        && super::reactive::defined_here(&state.mstore, &req.target_agent).is_some_and(|(uid, slug)| {
+            wanted_stopped(state, &uid) && (state.reactive_handler.has_uid_registration(&uid) || !runs_elsewhere(&uid, &slug))
+        })
 }
 
 /// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
@@ -178,8 +194,8 @@ fn urgent_from_lead(mstore: &Store, req: &InjectionRequest, target_uid: &str) ->
 /// work can start it, so registration can't answer this.
 ///
 /// Only source `cron`, the scheduler's own send before delivery is installed, is exempt. A scheduled prompt is a one-step drone
-/// (source `drone`, with a job run) and is not: it starts an agent with no process, as work does, and one to a stopped agent is
-/// not even kept ([`misses_a_stopped_agent`]). BLOCKING.
+/// (source `drone`, with a job run) and is not. A job's message is what its run is for, not a note: it starts an agent with no
+/// process whether or not it wants a reply, and one to a stopped agent is not even kept ([`misses_a_stopped_agent`]). BLOCKING.
 pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id: &str, target_uid: &str) -> bool {
     if req.source_agent.as_deref() == Some("cron") {
         return false;
@@ -187,7 +203,7 @@ pub(super) fn waits_for_a_start(mstore: &Store, req: &InjectionRequest, block_id
     if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| stopped_on_purpose(&b)) {
         return !urgent_from_lead(mstore, req, target_uid);
     }
-    asks_no_turn(req) && super::jekt_digest::awaits_a_process(block_id) && !just_started(block_id)
+    asks_no_turn(req) && !from_a_job_run(req) && super::jekt_digest::awaits_a_process(block_id) && !just_started(block_id)
 }
 
 /// [`waits_for_a_start`] for the agent `uid` where it is registered. BLOCKING.
@@ -195,11 +211,11 @@ pub(super) fn registered_agent_waits(state: &AppState, req: &InjectionRequest, u
     state.reactive_handler.block_for_uid(uid).is_some_and(|block| waits_for_a_start(&state.mstore, req, &block, uid))
 }
 
-/// Whether everything held for the agent `uid` on `block_id` waits for a start, so the replay leaves it. One message that
-/// may start the agent lets all of it go, in the order it was sent. BLOCKING.
-pub(super) fn holds_all_waiting(mstore: &Store, block_id: &str, uid: &str) -> bool {
-    let rows = mstore.jekt_held_for_target(uid, 500).unwrap_or_default();
-    !rows.is_empty() && rows.iter().all(|row| waits_for_a_start(mstore, &request_from_held(row), block_id, uid))
+/// Whether every one of `ready`, what may go now to the agent `uid` on `block_id`, waits for a start, so the replay leaves
+/// it. One message among them that may start the agent lets all of them go, in the order they were sent. One that is still
+/// held back lets nothing go. BLOCKING.
+pub(super) fn all_wait_for_a_start(mstore: &Store, block_id: &str, uid: &str, ready: &[HeldJekt]) -> bool {
+    !ready.is_empty() && ready.iter().all(|row| waits_for_a_start(mstore, &request_from_held(row), block_id, uid))
 }
 
 /// How long an agent that was started and waits for its first message counts as running: what was held for it goes then,
@@ -389,12 +405,7 @@ async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: 
     let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &name)).await.ok().flatten() else {
         return;
     };
-    let running_elsewhere = || {
-        crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
-            crate::backend::jobs::registered_in_another_channel(&dir, &uid, &crate::backend::reactive::registry::local_channel_id())
-        }) || crate::muxbus::wan_lease::held_elsewhere(&slug).is_some()
-    };
-    if state.reactive_handler.has_uid_registration(&uid) || running_elsewhere() {
+    if state.reactive_handler.has_uid_registration(&uid) || runs_elsewhere(&uid, &slug) {
         return;
     }
     if let Err(e) = start_once(state, &uid, sender_key).await {
