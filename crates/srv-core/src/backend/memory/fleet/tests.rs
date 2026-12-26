@@ -125,15 +125,16 @@ fn an_entry_deleted_on_one_machine_is_deleted_on_the_others_also_where_it_was_on
         assert_eq!(sync_over_the_wire(&a, &b), 1);
 
         assert!(b.bundle_is_deleted("g1").unwrap());
-        assert_eq!(b.bundle_get_undeleted("g1").unwrap(), None);
+        assert!(b.bundle_get_undeleted("g1").unwrap().is_none());
         assert!(b.bundle_list().unwrap().iter().all(|x| x.id != "g1"));
         let v = b.bundle_version_latest("g1").unwrap().unwrap();
-        assert_eq!((v.name.as_str(), v.instructions.as_str(), v.written_by.as_str()), ("Rules g1", "a rule", "loap@charlie"));
+        let held = crate::backend::storage::bundle_versions::content_hash("Rules g1", "a rule");
+        assert_eq!((v.content_hash, v.written_by.as_str()), (held, "loap@charlie"), "its own name and text, to restore");
         assert!(v.source_detail.contains(r#""edited_by":"armory-ui""#), "who deleted it: {}", v.source_detail);
         assert_eq!((sync_over_the_wire(&a, &b), sync_over_the_wire(&b, &a)), (0, 0), "and it is sent once");
 
         // Restored on the second machine, it is back on both.
-        let back = Bundle { is_global: true, name: v.name, updated_at: agentmux_common::time::now_ms() + 10, ..b.bundle_get("g1").unwrap().unwrap() };
+        let back = Bundle { is_global: true, name: "Rules g1".into(), updated_at: agentmux_common::time::now_ms() + 10, ..b.bundle_get("g1").unwrap().unwrap() };
         b.bundle_upsert_with_version(&back, "armory-ui", "", "revert", "{}").unwrap();
         assert_eq!(sync_over_the_wire(&b, &a), 1);
         assert!(a.bundle_get_undeleted("g1").unwrap().is_some_and(|x| x.is_global));
