@@ -490,3 +490,6 @@ pub fn tick(store: &Store) -> usize {
 #[cfg(test)]
 #[path = "leader_waiting_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "leader_waiting_note_tests.rs"]
+mod note_tests;
