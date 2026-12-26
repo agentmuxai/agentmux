@@ -217,8 +217,15 @@ fn start_in_place(
     tab_id: &str,
 ) -> Result<(), String> {
     ensure_controller(state, agent, provider, block_id, tab_id)?;
-    set_desired(&state.mstore, block_id, DESIRED_RUNNING);
+    want_running(state, block_id);
     Ok(())
+}
+
+/// Record a started agent as wanted running and send its block to the open windows. The write alone
+/// reaches the store, not a pane, which went on saying the agent was stopped while it ran.
+fn want_running(state: &AppState, block_id: &str) {
+    set_desired(&state.mstore, block_id, DESIRED_RUNNING);
+    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
 }
 
 /// Bring the window to the pane that shows `block_id` in `tab_id`: `block.reveal` makes it its pane's
