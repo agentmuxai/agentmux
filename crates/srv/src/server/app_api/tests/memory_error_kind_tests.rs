@@ -213,7 +213,7 @@ fn launched_in(state: &AppState, agent: &str, pane_of: &str, cwd: &std::path::Pa
     pane.meta.insert("agentId".into(), serde_json::json!(pane_of));
     pane.meta.insert("cmd:cwd".into(), serde_json::json!(cwd.to_string_lossy()));
     state.mstore.insert(&mut pane).unwrap();
-    assert!(state.mstore.instance_record_launch(agent, &block_id, 1_000).unwrap());
+    assert!(state.mstore.instance_record_launch(agent, &block_id, 1_000, "").unwrap());
 }
 
 /// `agent` with the account folder `config` and a blank working directory.

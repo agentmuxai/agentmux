@@ -844,7 +844,7 @@ pub(super) async fn handle_cron_run_now(
 }
 
 /// Run `job` now and say how it went.
-async fn run_job_now(state: &AppState, job: &CronJob, triggered_by: &str) -> Answer {
+pub(super) async fn run_job_now(state: &AppState, job: &CronJob, triggered_by: &str) -> Answer {
     let fired = state.cron_scheduler.run_now(job, triggered_by).await;
     if let Some(why) = fired.waiting {
         let body = json!({"run_id": fired.run_id, "outcome": "queued", "error": null, "waiting_for": why});

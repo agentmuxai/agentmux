@@ -2982,7 +2982,7 @@
         a.instance_rename("inst-two", "NewName").unwrap();
         b.instance_update_partial("inst-two", &stopped()).unwrap();
         assert_eq!(reg.get("inst-two").unwrap().unwrap().data.instance_name, "NewName");
-        b.instance_record_launch("inst-two", "block-b", 5_000).unwrap();
+        b.instance_record_launch("inst-two", "block-b", 5_000, "").unwrap();
         let data = reg.get("inst-two").unwrap().unwrap().data;
         assert_eq!((data.instance_name.as_str(), data.last_launched_at_ms), ("NewName", 5_000));
     }
@@ -2992,7 +2992,7 @@
         let (_tmp, a, b, reg) = two_channels();
         a.instance_set_hidden("inst-two", true).unwrap();
         b.instance_update_partial("inst-two", &stopped()).unwrap();
-        b.instance_record_launch("inst-two", "block-b", 5_000).unwrap();
+        b.instance_record_launch("inst-two", "block-b", 5_000, "").unwrap();
         assert!(reg.list_active().unwrap().is_empty(), "a pane close must not list a retired agent again");
         assert!(reg.root().join("retired").join("inst-two.json").exists());
     }
@@ -3000,7 +3000,7 @@
     #[test]
     fn a_close_in_one_channel_does_not_move_the_last_launch_back() {
         let (_tmp, a, b, reg) = two_channels();
-        a.instance_record_launch("inst-two", "block-a", 8_000).unwrap();
+        a.instance_record_launch("inst-two", "block-a", 8_000, "").unwrap();
         b.instance_update_partial("inst-two", &stopped()).unwrap();
         assert_eq!(reg.get("inst-two").unwrap().unwrap().data.last_launched_at_ms, 8_000);
     }
