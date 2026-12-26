@@ -382,7 +382,7 @@ for which in "cargo nextest build" "cargo nextest"; do
     read -r q2 p2 <<< "$(step_of "$which" | grep 'CI_ATTEMPT2_SECONDS:' | pair)"
     read -r qstep pstep <<< "$(step_of "$which" | grep -E '^ *timeout-minutes:' | pair)"
     qsum=$((qsum + ${qstep:-0})) psum=$((psum + ${pstep:-0}))
-    step_of "$which" | grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' && ok "$which is told the queue leg it is" || bad "$which is told the queue leg it is"
+    grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' <<< "$(step_of "$which")" && ok "$which is told the queue leg it is" || bad "$which is told the queue leg it is"
     for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0}"; do
         read -r name a1 a2 step <<< "$lane"
         need=$((a1 + a2))
