@@ -93,7 +93,8 @@ async fn live_in_another_instance(state: &AppState, req: &RegisterRequest, uid: 
         agent_id = %req.agent_id,
         block_id = %req.block_id,
         uid,
-        "reactive register refused: agent is live in another AgentMux instance on this host"
+        why = %refusal,
+        "reactive register refused: the agent may not run here now"
     );
     Some((StatusCode::CONFLICT, Json(json!({ "success": false, "error": refusal }))).into_response())
 }

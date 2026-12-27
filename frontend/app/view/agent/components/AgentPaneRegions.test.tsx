@@ -6,8 +6,9 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./AgentDocumentView", () => ({ AgentDocumentView: () => <div data-doc="1" /> }));
-vi.mock("./HistoryLoadingRow", () => ({ HistoryLoadingRow: () => null }));
+vi.mock("./HistoryLoadingRow", () => ({ historyStillLoading: () => false, HistoryLoadingRow: () => null }));
 
+import type { JumpPhase } from "../hooks/walk-back";
 import { AgentTranscriptRegion } from "./AgentPaneRegions";
 
 afterEach(cleanup);
@@ -19,6 +20,7 @@ const props = (over: Record<string, unknown> = {}) =>
         onOpenHistory: () => {},
         readiness: {},
         newActivityVisible: () => false,
+        jumpPhase: () => "idle",
         onJumpToNewActivity: () => {},
         ...over,
     }) as any;
@@ -55,5 +57,27 @@ describe("AgentTranscriptRegion's bottom actions", () => {
         const cluster = container.querySelector(".agent-transcript-actions")!;
         expect(cluster.querySelector("button.agent-jump-last-message")).toBeNull();
         expect(cluster.querySelector(".agent-new-activity-pill")).not.toBeNull();
+    });
+
+    it("says what Up is waiting for above the strip, in the New activity pill's place", () => {
+        const [phase, setPhase] = createSignal<JumpPhase>("idle");
+        const { container } = render(() => <AgentTranscriptRegion {...props({ jumpPhase: phase, newActivityVisible: () => true })} />);
+        const cluster = container.querySelector(".agent-transcript-actions")!;
+        const pill = () => container.querySelector(".agent-new-activity-pill");
+        const said = () => [...container.querySelectorAll(".agent-earlier-status")].map((e) => (cluster.contains(e) ? e.textContent : "elsewhere"));
+        expect(pill()).not.toBeNull();
+        expect(said()).toEqual([]);
+        for (const [now, words] of [
+            ["looking", "Loading earlier messages…"],
+            ["failed", "Couldn't load earlier messages. Press again to retry."],
+            ["end", "No earlier message"],
+        ] as const) {
+            setPhase(now);
+            expect(said()).toEqual([words]);
+            expect(pill()).toBeNull();
+        }
+        setPhase("idle");
+        expect(said()).toEqual([]);
+        expect(pill()).not.toBeNull();
     });
 });

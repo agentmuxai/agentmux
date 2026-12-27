@@ -136,8 +136,8 @@ async fn send(uid: &str) {
 fn one_try<'a>(from: &'a Requests, uid: &str, hand_over: impl FnOnce(&str) -> Result<(), Undelivered>) -> Result<Option<ForNote<'a>>, Undelivered> {
     let Some(mine) = from.for_note(uid) else { return Ok(None) };
     if mine.untold.is_empty() {
-        // That note may fail, and its tries may be over.
-        return Err(Undelivered::Retry("another note has it".to_string()));
+        // That one may fail, and a note's tries may be over.
+        return Err(Undelivered::Retry("a call or another note has it".to_string()));
     }
     hand_over(&note(&mine.untold))?;
     Ok(Some(mine))
@@ -299,7 +299,13 @@ mod tests {
     fn an_ask_between_two_tries_gets_the_answer_and_the_next_try_sends_nothing() {
         let (r, store) = dismissed(&["Mail"]);
         assert!(one_try(&r, "uid-1", |_| failed()).is_err());
-        assert!(matches!(r.ask_kept(asked_for("Mail"), "uid-1").unwrap(), Asked::Answered { answer: Answer::Declined, .. }));
+        match r.ask_kept(asked_for("Mail"), "uid-1").unwrap() {
+            Asked::Answered { answer: Answer::Declined, call, .. } => {
+                assert!(matches!(one_try(&r, "uid-1", |_| panic!("the call has it")), Err(Undelivered::Retry(_))));
+                call.told();
+            }
+            other => panic!("expected the answer, got {other:?}"),
+        }
         let next = one_try(&r, "uid-1", |text| panic!("it is told a second time: {text}"));
         assert!(matches!(next, Ok(None)));
         assert!(started(&store).owed().is_empty(), "nor after a restart");

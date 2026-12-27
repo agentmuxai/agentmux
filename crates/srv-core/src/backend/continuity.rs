@@ -563,7 +563,8 @@ pub(crate) fn with_handoff_first(packet: &str, section: &str) -> String {
 
 /// `line` (one stream-json stdin envelope) with `packet` placed ahead of its
 /// content, when it is a user message; `None` for anything else (control
-/// responses must pass through untouched).
+/// responses must pass through untouched), and for a command the CLI runs, which must stay first in its
+/// message: the packet waits for the next one.
 pub(crate) fn prefix_user_message(line: &str, packet: &str) -> Option<String> {
     let mut v: Value = serde_json::from_str(line).ok()?;
     if v.get("type").and_then(Value::as_str) != Some("user") {
@@ -571,7 +572,10 @@ pub(crate) fn prefix_user_message(line: &str, packet: &str) -> Option<String> {
     }
     let content = v.get_mut("message")?.get_mut("content")?;
     match content {
+        Value::String(s) if crate::backend::message_origin::is_cli_command(s) => return None,
         Value::String(s) => *s = format!("{packet}\n\n{s}"),
+        // Words and pictures: the words may be the command.
+        Value::Array(blocks) if blocks.iter().any(|b| b.get("text").and_then(Value::as_str).is_some_and(crate::backend::message_origin::is_cli_command)) => return None,
         Value::Array(blocks) => blocks.insert(0, serde_json::json!({ "type": "text", "text": packet })),
         _ => return None,
     }
@@ -1043,6 +1047,23 @@ mod tests {
         assert_eq!(p.matches(PACKET_CLOSE).count(), 1, "{p}");
         assert!(p.ends_with(PACKET_CLOSE));
         assert!(!p.contains(concat!("ghp", "_abcdef")));
+    }
+
+    #[test]
+    fn a_command_the_cli_runs_goes_alone_and_the_packet_waits() {
+        for command in ["/compact", "/compact keep the open PRs", "/context"] {
+            assert!(prefix_user_message(&user(command), "PACKET").is_none(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_command_with_a_picture_goes_alone_too() {
+        let line = |text: &str| {
+            let content = serde_json::json!([{ "type": "text", "text": text }, { "type": "image", "source": { "type": "base64", "data": "AA==" } }]);
+            serde_json::json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
+        };
+        assert!(prefix_user_message(&line("/compact keep what the picture shows"), "PACKET").is_none());
+        assert!(prefix_user_message(&line("what is this"), "PACKET").is_some());
     }
 
     #[test]
