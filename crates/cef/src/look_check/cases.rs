@@ -249,7 +249,9 @@ impl Check {
         self.page("user.value = 'alex'").await;
         let user = self.read("document.querySelector('#user').value").await;
         self.expect(user.as_ref().is_ok_and(|a| a["text"] == "alex"), "an ordinary field can be read", &user);
-        for field in ["pw", "cc"] {
+        let hidden = self.read("document.querySelector('[name=_token]').value").await;
+        self.expect(hidden.as_ref().is_ok_and(|a| a["text"] == "made-up-form"), "a form's own hidden token doesn't stop a read", &hidden);
+        for field in ["pw", "cc", "key"] {
             self.page(&format!("{field}.value = 'made-up-4242'")).await;
             for script in [format!("document.querySelector('#{field}').value"), "1".to_string()] {
                 let answer = self.read(&script).await;
@@ -300,6 +302,13 @@ impl Check {
         self.page("clearInterval(timer)").await;
         let sizes = seen.as_ref().ok().and_then(|s| s.pointer("/sizes/list").cloned()).unwrap_or_default();
         self.expect(sizes[0]["name"] == "#foot" && sizes[0]["min"] == 20.0 && sizes[0]["max"] == 44.0, "a box that changes size is told", &sizes);
+
+        self.start("rebuild").await;
+        let seen = self.watch(2.0).await;
+        self.page("clearInterval(timer)").await;
+        let sizes = seen.as_ref().ok().and_then(|s| s.pointer("/sizes/list").cloned()).unwrap_or_default();
+        let told = sizes.as_array().is_some_and(|l| l.iter().any(|x| x["name"] == "#late" && x["min"] == 20.0 && x["max"] == 44.0));
+        self.expect(told && seen.as_ref().is_ok_and(|s| s["many"] == false), "a box added late is told on a page that keeps making its list anew", &seen);
         self.page("delete window.timer").await;
         let after = self.page(names).await;
         self.expect(before == after, "a watch leaves nothing in the page", &(before, after));

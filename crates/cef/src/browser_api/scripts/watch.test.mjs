@@ -29,6 +29,9 @@ beforeEach(() => {
         observe(el) {
             (play.observed ??= []).push(el);
         }
+        unobserve(el) {
+            (play.dropped ??= []).push(el);
+        }
         disconnect() {}
     };
     window.PerformanceObserver = class {
@@ -107,6 +110,55 @@ describe("watch: what moved", () => {
         document.dispatchEvent(new window.Event("visibilitychange"));
         expect(stop()).toMatchObject({ frames: 2, hidden: true, many: true });
         expect(play.observed).toHaveLength(2);
+    });
+
+    it("follows what is added later on a page that keeps making its list anew", async () => {
+        const rows = (n) => at("list").replaceChildren(...Array.from({ length: n }, () => document.createElement("p")));
+        rows(5);
+        // Room for three more than there are.
+        const all = document.querySelectorAll("*").length;
+        start(all + 3);
+        for (let i = 0; i < 20; i++) {
+            rows(5);
+            await null;
+        }
+        expect(play.dropped).toHaveLength(100);
+        at("main").insertAdjacentHTML("beforeend", "<div id=late></div>");
+        await null;
+        play.resize(["late", 20]);
+        frame();
+        play.resize(["late", 44]);
+        const seen = stop();
+        expect([play.observed.at(-1).id, seen.many, seen.sizes.list.map((l) => l.name)]).toEqual(["late", false, ["#late"]]);
+    });
+
+    it("counts an element once that is put elsewhere, and follows it on", async () => {
+        const all = document.querySelectorAll("*").length;
+        start(all);
+        for (let i = 0; i < 3; i++) {
+            at("main").append(at("list"));
+            await null;
+        }
+        expect([play.observed.length, play.dropped, stop().many]).toEqual([all, undefined, false]);
+    });
+
+    it("keeps what it saw of an element that is gone, and its place in the count", async () => {
+        start(document.querySelectorAll("*").length);
+        play.resize(["foot", 20]);
+        frame();
+        play.resize(["foot", 44]);
+        const foot = at("foot");
+        foot.remove();
+        await null;
+        // The browser tells an element that is gone as one of no size.
+        expect(play.dropped).toEqual([foot]);
+        at("list").innerHTML = "<p></p>";
+        await null;
+        at("main").append(foot);
+        await null;
+        expect(play.observed.at(-1)).toBe(foot);
+        const seen = stop();
+        expect([seen.sizes.list.map((l) => l.max), seen.many]).toEqual([[44], true]);
     });
 
     it("puts elements that share a name on one line, and counts the lines it left out", () => {

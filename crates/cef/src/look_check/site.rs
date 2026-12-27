@@ -33,7 +33,16 @@ function mover() {
   const step = k++ % 4;
   if (step === 0) list.scrollTo(0, 30); else if (step === 1) list.scrollBy(0, 3); else if (step === 2) list.lastElementChild.scrollIntoView(); else document.querySelector("input").focus();
 }
-window.start = (what) => { window.timer = setInterval({ keepAtEnd, growFooter, mover }[what], 40); };
+// Makes its list anew all the time, and after a while adds a box that changes size.
+let made = 0;
+const late = document.createElement("div");
+late.id = "late";
+function rebuild() {
+  list.replaceChildren(...Array.from({ length: 400 }, () => document.createElement("p")));
+  if (++made === 20) document.body.append(late);
+  late.style.height = made % 2 ? "20px" : "44px";
+}
+window.start = (what) => { window.timer = setInterval({ keepAtEnd, growFooter, mover, rebuild }[what], 40); };
 window.clicks = 0;
 document.getElementById("go").addEventListener("click", (e) => { e.preventDefault(); window.clicks++; fetch("/ordered", { method: "POST" }); });
 Object.defineProperty(window, "trap", { configurable: true, get() { window.trapped = true; return 1; } });"#;
@@ -50,7 +59,8 @@ const BUSY: &str = r#"<title>busy</title><iframe src=/part></iframe><script>(fun
   if (document.querySelectorAll("iframe").length > 6) document.querySelector("iframe").remove();
 })();</script>"#;
 const LOGIN: &str = r#"<title>login</title><form><label>User <input id=user name=user></label><label>Password <input id=pw type=password name=pw></label>
-<label>Card <input id=cc name=cc autocomplete=cc-number></label></form>"#;
+<label>Card <input id=cc name=cc autocomplete=cc-number></label>
+<input type=hidden name=_token value=made-up-form><input type=hidden id=key name=api_key></form>"#;
 const ONCE: &str = "<title>once</title><h1>Your new key</h1><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code>";
 const STILL: &str = "<title>still</title><p>nothing moves here</p>";
 
