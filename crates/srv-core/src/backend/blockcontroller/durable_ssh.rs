@@ -996,9 +996,9 @@ impl Run {
     }
 
     /// Say `line`, show the pane done without ending the session (a restart
-    /// reattaches to it), and stay until the pane leaves: closing it still
-    /// ends the session (one `end`, best effort, any prompt to the user), as
-    /// for any durable pane, unless the session isn't this pane's any more
+    /// reattaches to it), and stay until the pane leaves: closing it then asks
+    /// the host to end the session if nobody is attached to it
+    /// ([`Self::end_remote`]), unless the session isn't this pane's any more
     /// (`ends`). A restart replaces this run: its leave sender
     /// goes, and this returns.
     async fn wait_for_user(
