@@ -234,18 +234,39 @@ pub(super) struct Filing {
     pub review: Option<bool>,
 }
 
+/// The repository stored on a card. A filing that names none stores none: the filer's checkout is the
+/// filer's, and in a fork it is the fork, so the task's own pull request would read as another repository's.
+pub(super) fn stored_repo(named: Option<&str>) -> String {
+    named.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("").to_string()
+}
+
+/// The repository a privacy notice warns about. A named one, otherwise the filer's checkout when the
+/// filing is local. That checkout is not stored on the card.
+pub(super) fn notice_repo(stored: &str, remote: bool, filer_checkout: &str) -> String {
+    let stored = stored.trim();
+    if remote || !stored.is_empty() { stored.to_string() } else { filer_checkout.to_string() }
+}
+
+/// `notice_repo` for a card already built. The filer's checkout is read only when the card stored none.
+pub(super) async fn repo_for_notice(state: &AppState, caller: Option<&Caller>, stored: &str, remote: bool) -> String {
+    let checkout = if remote || !stored.is_empty() {
+        String::new()
+    } else {
+        repo_of(state, caller_reg(state, caller).as_ref()).await.0
+    };
+    notice_repo(stored, remote, &checkout)
+}
+
 /// The card of a task about to be enqueued: who asked, the repository, the
 /// filer. Worked out before the row exists, so nothing awaits between the
 /// row and its card (`file_card`).
-pub(super) async fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
+pub(super) fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
     let reg = caller_reg(state, caller);
     let (requested_by, kind, request_text) = provenance(state, reg.as_ref());
     // Not the branch the filer is on: that is its current work's, not this
     // task's. The task's branch comes from the PR it opens (kanban::on_new_prs).
-    let repo = match f.repo.filter(|r| !r.trim().is_empty()) {
-        Some(r) => r.trim().to_string(),
-        None => repo_of(state, reg.as_ref()).await.0,
-    };
+    // Not the filer's checkout either (`stored_repo`).
+    let repo = stored_repo(f.repo.as_deref());
     let filer = reg.as_ref().map(|r| r.agent_id.clone()).unwrap_or_else(|| created_by.to_string());
     NewCard {
         board: f.board,
@@ -1192,14 +1213,7 @@ async fn finish_task(
             // A result naming one PR links it, so the card shows it and its
             // merge can close the task, once GitHub says it is from the
             // branch the agent is on (kanban::prs).
-            if let Ok(Some(t)) = state.work_store.work_board_get(id) {
-                let found = pr_in_text(result, &t.card.repo)
-                    .filter(|pr| t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo));
-                if let Some(pr) = found {
-                    let (repo, branch) = repo_of(state, caller_reg(state, caller).as_ref()).await;
-                    link_if_from(id.to_string(), pr, repo, branch);
-                }
-            }
+            link_named_pr(state, caller, id, result).await;
             let _ = state.work_store.work_card_set_question(id, "", now);
             let to = if review { work_state::REVIEW } else { work_state::DONE };
             record(state, id, agent_id, "agent", if review { "submitted" } else { "completed" }, &before, to, result);
@@ -1225,6 +1239,29 @@ async fn finish_task(
         Ok(None) => conflict(),
         Err(e) => failed(e),
     }
+}
+
+/// A result naming one pull request links it, once GitHub says it is from the branch the agent is on.
+/// A bare number is read against the card's repository, or the filer's checkout when the card names none.
+/// The checkout is not written onto the card. A link already there stays unless the new one is the task's own.
+async fn link_named_pr(state: &AppState, caller: Option<&Caller>, id: &str, result: &str) {
+    let Ok(Some(t)) = state.work_store.work_board_get(id) else { return };
+    let own = if t.card.repo.is_empty() {
+        Some(repo_of(state, caller_reg(state, caller).as_ref()).await)
+    } else {
+        None
+    };
+    let against = own.as_ref().map(|(repo, _)| repo.as_str()).unwrap_or(t.card.repo.as_str());
+    let Some(pr) = pr_in_text(result, against)
+        .filter(|pr| t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo))
+    else {
+        return;
+    };
+    let (repo, branch) = match own {
+        Some(pair) => pair,
+        None => repo_of(state, caller_reg(state, caller).as_ref()).await,
+    };
+    link_if_from(id.to_string(), pr, repo, branch);
 }
 
 /// A pull request named in the hand-in's own links counts for its points.
