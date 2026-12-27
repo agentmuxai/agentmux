@@ -147,6 +147,48 @@ async fn a_message_that_waits_for_claude_comes_along_when_the_agent_leaves_its_p
     }
 }
 
+/// What another agent sent Claude that waits in the holder pane is taken along, in order and with its marker, and is not in
+/// the message box. The pane it goes to can't take it here, as it has no controller: it waits for the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_agents_messages_that_wait_for_claude_go_with_it() {
+    use crate::backend::blockcontroller::waiting_others;
+    let f = Fixture::new();
+    let state = crate::server::tests::test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def(&f.uid, "Waiter", "claude", "agent", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let [holder, claimant] = [(); 2].map(|_| f.controller_in("this-srv", uuid::Uuid::new_v4().to_string()));
+    let held = crate::backend::agent_admission::acquire(&f.store(), &f.uid, "Waiter", &Arc::from("this-srv"), holder.block_id(), None, |_| {}).unwrap();
+    let stop = holder.hold_lease_for_test(held);
+    crate::backend::blockcontroller::register_controller(holder.block_id(), holder.clone());
+    for id in [holder.block_id(), claimant.block_id()] {
+        let mut pane = crate::backend::obj::Block { oid: id.to_string(), ..Default::default() };
+        pane.meta.insert("agentId".to_string(), serde_json::json!(f.uid));
+        state.mstore.insert(&mut pane).unwrap();
+    }
+    let exiting = Arc::clone(&holder);
+    let stopped = tokio::spawn(async move {
+        stop.was_graceful().await;
+        exiting.drop_lease_for_test();
+    });
+    let sent = ["[JEKT:FROM=agent1 TO=Waiter MSGID=m1]\nfirst", "[JEKT:FROM=agent1 TO=Waiter MSGID=m2]\nsecond"];
+    holder.defer_for_test(sent[0], "agent1", "[AgentMux] a note");
+    holder.queue_for_test("[USER:FROM=user TS=1798400000]\ntyped");
+    holder.defer_for_test(sent[1], "agent1", "[AgentMux] a note");
+
+    crate::server::agent_move_here::move_here(&state, claimant.block_id()).await.unwrap();
+    stopped.await.unwrap();
+    crate::backend::blockcontroller::delete_controller(holder.block_id());
+
+    assert_eq!(state.mstore.input_draft_get(&f.uid).unwrap().as_deref(), Some("typed"));
+    for text in sent {
+        let next = waiting_others::next_for(&f.uid, 0).unwrap_or_else(|| panic!("{text} is gone"));
+        assert_eq!((next.text.as_str(), next.origin.from.as_deref()), (text, Some("agent1")));
+        assert_eq!(next.notes, [("a-key".to_string(), "[AgentMux] a note".to_string())]);
+        waiting_others::given(&f.uid, &next);
+    }
+    assert_eq!(waiting_others::next_for(&f.uid, 0), None);
+}
+
 /// Nobody else holds the agent: nothing to move, and the caller just retries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn moving_an_agent_nobody_else_holds_is_a_no_op() {

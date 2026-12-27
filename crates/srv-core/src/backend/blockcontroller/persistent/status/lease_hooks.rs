@@ -43,6 +43,14 @@ impl PersistentSubprocessController {
         inner.pending_send_messages.push_back(QueuedMessage::fresh(seq, Self::encode_user_message(message), record));
     }
 
+    /// `message` from another agent, with a note of srv's behind it, while this pane's process can't take a write: it is deferred.
+    pub fn defer_for_test(&self, message: &str, from: &str, note: &str) {
+        let line = Self::encode_user_message(&format!("{message}\n\n{note}"));
+        let record = RecordOrigin { notes: vec![note.to_string()], ..RecordOrigin::new(MessageOrigin::from_sender(from)) };
+        let deferred = Deferred { line, record, expires_at_ms: None, notes: vec![("a-key".to_string(), note.to_string())] };
+        self.inner.lock().unwrap().deferred_deliveries.push_back(deferred);
+    }
+
     /// For the tests of the layer above (`server::http_viewer_input`): make this pane's process take messages, as a
     /// running one does. The lines written to its stdin arrive on the receiver, which the test keeps.
     pub fn take_stdin_for_test(&self) -> mpsc::Receiver<String> {
