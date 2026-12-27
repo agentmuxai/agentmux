@@ -147,13 +147,39 @@ pub(in crate::server) fn holding_unavailable(
     block_id: &str,
 ) -> Option<crate::backend::agent_state::Unavailable> {
     let now_ms = agentmux_common::time::now_ms_u64();
-    use crate::backend::agent_availability::{of_unavailable, verdict, Verdict, WaitReason};
     crate::backend::agent_state::unavailable_of_block(mstore, None, block_id, now_ms)
-        .filter(|unavailable| {
-            let rule = verdict(&of_unavailable(unavailable), false, true, None, || false);
-            matches!(rule, Verdict::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin, .. })
-        })
+        .filter(holds_messages)
         .or_else(|| super::limit_probe::unavailable_while_probing(mstore, block_id, now_ms))
+}
+
+/// Whether messages to an agent that is `unavailable` wait for it.
+fn holds_messages(unavailable: &crate::backend::agent_state::Unavailable) -> bool {
+    use crate::backend::agent_availability::{of_unavailable, verdict, Verdict, WaitReason};
+    let rule = verdict(&of_unavailable(unavailable), false, true, None, || false);
+    matches!(rule, Verdict::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin, .. })
+}
+
+/// The limit messages to the agent on `block_id` would wait for if it were started now. [`holding_unavailable`] asks its controller,
+/// and an agent nothing has started since AgentMux did has none; what its last turn failed on is still stored. Only a failure with a
+/// known end counts, by the same rules: a refused sign-in or account can have been put right since without the stored failure being
+/// cleared, and the start is what finds that out. `None` for one that has a controller. BLOCKING.
+pub(super) fn limit_if_started(mstore: &crate::backend::storage::store::Store, block_id: &str) -> Option<crate::backend::agent_state::Unavailable> {
+    use crate::backend::agent_state::{decide, failure_of_block, StateInputs, Unavailable};
+    use crate::backend::blockcontroller::{get_controller, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
+    if get_controller(block_id).is_some() {
+        return None;
+    }
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let failure = failure_of_block(&mstore.get::<crate::backend::obj::Block>(block_id).ok()??).filter(|f| f.resets_at_ms.is_some())?;
+    let state = decide(&StateInputs {
+        controller_type: BLOCK_CONTROLLER_PERSISTENT,
+        process_status: STATUS_RUNNING,
+        failure: Some((failure.code, failure.resets_at_ms)),
+        now_ms,
+        ..Default::default()
+    })?;
+    let since_ms = failure.at_ms.unwrap_or(now_ms).min(now_ms);
+    Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id: None }).filter(holds_messages)
 }
 
 /// Whether a peer's answer to a forwarded jekt is a refusal by an instance
