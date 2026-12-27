@@ -161,6 +161,16 @@ function domShift(scroller: HTMLElement, anchor: DomAnchor, nodes: readonly Docu
     return null;
 }
 
+/**
+ * The list itself has just scrolled to `scrollTop`. When that is farther than the rows drawn around the screen reach,
+ * the rows there are drawn now: the scroll event says it a frame later, and that frame would be painted without them.
+ */
+export function drawAt(blockId: string | undefined, scrollTop: number, viewportPx: number): void {
+    const snap = blockId ? snapshotLayout(blockId) : null;
+    if (!blockId || !snap || Math.abs(scrollTop - snap.scrollTop) <= snap.overscanPx) return;
+    dispatchLayoutIfRegistered(blockId, { type: "Scrolled", scrollTop, viewportPx });
+}
+
 /** Frames a restore is repeated at most while the rows it moved are measured. */
 const SETTLE_FRAMES = 12;
 const settling = new Map<string, { stop: () => void; drawn: boolean; moved: () => void; again: () => void }>();
@@ -171,6 +181,11 @@ interface RestoreOnScreen {
     rows: readonly OnScreenRow[];
     /** The topmost row as drawn, captured before a view change; held first when it is still drawn. */
     dom?: DomAnchor | null;
+    /**
+     * The change only puts rows in above `dom`, so nothing but the reader moves the scroll position from here on, also
+     * with a scroll that runs on from a wheel or a touch made before the change.
+     */
+    above?: boolean;
     latest: () => LayoutView | null | undefined;
     scroller: HTMLElement | undefined;
     nodes?: readonly DocumentNode[];
@@ -215,7 +230,8 @@ function restoreOnce(o: RestoreOnScreen): boolean {
  * the scroll, it is repeated each frame until two passes in a row agree, the pane follows the bottom
  * (`following`; the slice's own bottom is the end of the virtualized rows, which a reader in the turn's
  * tail is always past) or the reader takes over. A wheel or a touch doesn't end it: the row goes with
- * their scroll, and only what the rows above it do is put right. The browser's own anchoring is off
+ * their scroll, and only what the rows above it do is put right. With `above`, that holds from the start.
+ * The browser's own anchoring is off
  * meanwhile, so that a change of the scroll position is theirs.
  */
 export function restoreOnScreen(o: RestoreOnScreen): void {
@@ -234,10 +250,10 @@ export function restoreOnScreen(o: RestoreOnScreen): void {
     let frame = 0;
     let agreed = 0;
     let raf = 0;
-    let scrolling = false;
+    let scrolling = !!o.above && !!dom;
     let leaving = false;
-    let at = 0;
-    /** Notes where the reader's scroll goes on from. Read only once they scroll: the rows have just changed. */
+    let at = scrolling ? scroller.scrollTop : 0; // perf:allow-layout-read — once per older page
+    /** Notes where the reader's scroll goes on from. Read only if they may scroll: the rows have just changed. */
     const moved = (): void => {
         if (scrolling) at = scroller.scrollTop; // perf:allow-layout-read — the reader scrolls while rows are put back
     };
@@ -261,8 +277,10 @@ export function restoreOnScreen(o: RestoreOnScreen): void {
         moved();
     };
     const listeners = [["wheel", scrolls], ["touchmove", scrolls], ["pointerdown", leaves], ["keydown", leaves]] as const;
+    /** Content that got shorter takes the position up to its new end: that is no scroll of the reader's. */
+    const cutShort = (now: number): boolean => now < at && now >= scroller.scrollHeight - scroller.clientHeight - 1; // perf:allow-layout-read — a few frames after a view change
     const put = (now: number): boolean => {
-        if (scrolling && dom) dom = { ...dom, offsetPx: dom.offsetPx + now - at };
+        if (scrolling && dom && !cutShort(now)) dom = { ...dom, offsetPx: dom.offsetPx + now - at };
         const still = restoreOnce({ ...o, dom });
         moved();
         return still;

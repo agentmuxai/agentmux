@@ -53,7 +53,7 @@ import {
     type LayoutView,
     type RowPosition,
 } from "@/app/store/agent-pane-layout-store";
-import { captureDomAnchor, captureOnScreen, restoreOnScreen, rowsMeasured, stopKeepingOnScreen, type DomAnchor } from "./keep-on-screen";
+import { captureDomAnchor, captureOnScreen, drawAt, restoreOnScreen, rowsMeasured, stopKeepingOnScreen, type DomAnchor } from "./keep-on-screen";
 import { agentViewControls } from "../agent-view-controls";
 import { SWITCH_KEYS } from "./verbosity";
 import { useSettleOnShow } from "../scroll/settle-on-show";
@@ -701,29 +701,44 @@ const PUT_IN: Record<DocumentNode["type"], boolean> = {
     session_outcome: false, cli_notice: false, ambient_narration: false,
 };
 
+/** The conversation's own rows, oldest first, with those a run of hidden rows holds. */
+function* ownRows(nodes: readonly DocumentNode[]): Generator<string> {
+    for (const n of nodes) {
+        if (n.type === "hidden_run") yield* n.hiddenIds;
+        else if (!PUT_IN[n.type]) yield n.id;
+    }
+}
+
+/** Whether older messages came in above the oldest one as `before` became `now`. A run that opens or closes brings in none. */
+function olderCameIn(before: readonly DocumentNode[], now: readonly DocumentNode[]): boolean {
+    if (ownRows(before).next().value === ownRows(now).next().value) return false;
+    const [had, has] = [[...new Set(ownRows(before))], [...new Set(ownRows(now))]];
+    const place = new Map(has.map((id, i) => [id, i]));
+    const kept = had.findIndex((id) => place.has(id));
+    // The oldest row may have been the end of a longer text: with the page it is read whole, and has another id.
+    return kept >= 0 && place.get(had[kept])! > Math.max(0, kept - 1);
+}
+
 /**
  * Rows come in above the oldest one, a page of older messages: the row the reader is at now stays where it is. Now, not
  * when the page was asked for: they can have scrolled or jumped since. It is read from the page before the rows change,
  * as the row can be in the turn's tail, which the layout slice does not hold, and it is one of the conversation's own: a
  * day's divider goes to the first row the page has of that day. This is the only thing that keeps the reader's place,
- * whatever asked for the page. Set up after the slice's feed, so the slice has the new rows.
+ * whatever asked for the page. A jump that is still landing keeps its own aim instead. Set up after the slice's feed,
+ * so the slice has the new rows.
  */
 function useOlderPageHold(props: AgentDocumentVirtualListProps, s: ListState): void {
     if (!props.blockId) return;
     const blockId = props.blockId;
     const [hold, setHold] = createSignal<DomAnchor | null>(null);
-    createComputed<{ id: string; at: number } | null>((before) => {
+    createComputed<readonly DocumentNode[]>((before) => {
         const nodes = props.viewState.nodes();
-        // The oldest message, also one inside a run: a run that opens or closes brings in nothing older.
-        const at = nodes.findIndex((n) => n.type === "hidden_run" || !PUT_IN[n.type]);
-        const oldest = nodes[at];
-        const id = oldest?.type === "hidden_run" ? oldest.hiddenIds[0] : oldest?.id;
-        if (before && id !== before.id && nodes.findIndex((n) => n.id === before.id || (n.type === "hidden_run" && n.hiddenIds.includes(before.id))) > before.at) {
+        if (olderCameIn(before, nodes)) {
             const own = (rowId: string): boolean => !PUT_IN[nodes[untrack(() => props.viewState.indexOf(rowId))]?.type ?? "hidden_run"];
-            setHold(drawnRow(props, s, own));
+            setHold(s.settleNode?.active() ? null : drawnRow(props, s, own));
         }
-        return id === undefined ? null : { id, at };
-    }, null);
+        return nodes;
+    }, []);
     createEffect(() => {
         const dom = hold();
         if (!dom) return;
@@ -731,6 +746,7 @@ function useOlderPageHold(props: AgentDocumentVirtualListProps, s: ListState): v
             blockId,
             rows: [],
             dom,
+            above: true,
             latest: () => untrack(() => props.layoutView?.()),
             scroller: s.scrollRef,
             nodes: untrack(props.viewState.nodes),
@@ -1104,6 +1120,7 @@ function useScrollHandling(props: AgentDocumentVirtualListProps, s: ListState): 
 
 function createMeasureObserver(
     props: AgentDocumentVirtualListProps,
+    s: ListState,
     nodeById: Accessor<Map<string, DocumentNode>>,
     elNodeId: WeakMap<Element, string>,
 ): ResizeObserver | undefined {
@@ -1138,6 +1155,7 @@ function createMeasureObserver(
             }
             dispatchLayoutIfRegistered(blockId, { type: "RowsMeasured", rows });
             rowsMeasured(blockId);
+            s.settleNode?.measured();
         })
         : undefined;
     return measureRO;
@@ -1157,12 +1175,7 @@ function useOneWayFlow(props: AgentDocumentVirtualListProps, s: ListState): Acce
             s.pendingProgrammaticScroll = true;
             s.pinnedGeometry = geo;
             s.follow?.noteGeometry(geo);
-            // Farther than the rows drawn around the screen reach (a page came in above): the rows there are drawn now.
-            // The scroll event says it a frame later, and that frame would be painted without them.
-            const blockId = props.blockId;
-            const snap = blockId ? snapshotLayout(blockId) : null;
-            if (!blockId || !snap || Math.abs(geo.scrollTop - snap.scrollTop) <= snap.overscanPx) return; // perf:allow-layout-read — the geometry the pin read, not a DOM read
-            dispatchLayoutIfRegistered(blockId, { type: "Scrolled", scrollTop: geo.scrollTop, viewportPx: geo.clientHeight }); // perf:allow-layout-read — the geometry the pin read, not a DOM read
+            drawAt(props.blockId, geo.scrollTop, geo.clientHeight); // perf:allow-layout-read — the geometry the pin read, not a DOM read
         },
         // Collapsing held-open tools that scrolled off the top changes layout, so it
         // runs before the observation is measured and is compensated in the same frame.
@@ -1229,7 +1242,7 @@ function useRowRendering(props: AgentDocumentVirtualListProps, s: ListState): Ro
     // stay in unzoomed CSS px (INV-2/3). Rows observe on mount, unobserve on
     // unmount (the Key child's onCleanup).
     const elNodeId = new WeakMap<Element, string>();
-    const measureRO = createMeasureObserver(props, nodeById, elNodeId);
+    const measureRO = createMeasureObserver(props, s, nodeById, elNodeId);
     onCleanup(() => measureRO?.disconnect());
     const showCovered = useOneWayFlow(props, s);
 
