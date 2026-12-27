@@ -1,0 +1,73 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// A pane close that the end of srv cut off, finished at the next start. A close first stops what is in the pane, which can
+// take seconds, and only then deletes the blocks. Ended in between, the blocks were left in their tab with no place on
+// screen, and the start gave them a pane again: a pane the person had closed was back.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use super::close_pane::{self, CloseOpts};
+use super::log::{SagaOutcome, UnresolvedSaga};
+use crate::server::AppState;
+
+/// How long the start waits for one close. Nothing of the last run is left to stop, so it takes a moment; one that takes
+/// longer (a container that is slow to stop) goes on beside the start, as a close the person makes does.
+const START_WAITS: Duration = Duration::from_secs(5);
+
+/// What the close was asked, as its row in the saga log says.
+#[derive(Deserialize)]
+pub(super) struct CutOffClose {
+    tab_id: String,
+    block_ids: Vec<String>,
+    /// Required: a row of an earlier version doesn't say whether it was a detach, whose agent must not be deleted.
+    park_agents: bool,
+}
+
+/// The close `saga` is, when the end of srv cut it off: still `running`. One that `failed` had its answer, and its pane
+/// is the person's to close again.
+pub(super) fn cut_off_close(saga: &UnresolvedSaga) -> Option<CutOffClose> {
+    if saga.name != "close_pane" || saga.state != "running" {
+        return None;
+    }
+    serde_json::from_str(&saga.input_json).ok()
+}
+
+/// Close again what the close had not got to, by the same path, so an agent it would have parked is parked. The row stays
+/// `running` until that is done: a start that is itself cut off leaves it to the next one. Should it fail, the blocks are
+/// in the pane the start gave them.
+pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose) {
+    let st = state.clone();
+    let closing = tokio::spawn(async move {
+        let outcome = match close_what_is_left(&st, close).await {
+            Ok(closed) => {
+                tracing::info!(saga_id, blocks = ?closed, "[saga] finished a pane close that the last run was cut off from");
+                SagaOutcome::Completed
+            }
+            Err(e) => {
+                tracing::warn!(saga_id, "[saga] a pane close that the last run was cut off from could not be finished: {e}");
+                SagaOutcome::Compensated { reason: format!("cut off, and closing it again failed: {e}") }
+            }
+        };
+        if let Err(e) = st.saga_log.terminate(saga_id, outcome) {
+            tracing::warn!(saga_id, "[saga] recording a finished pane close failed: {e}");
+        }
+    });
+    if tokio::time::timeout(START_WAITS, closing).await.is_err() {
+        tracing::warn!(saga_id, "[saga] a pane close of the last run takes long; the start goes on beside it");
+    }
+}
+
+/// Returns the blocks it closed or parked. Those the close had deleted are gone, and those it had parked are in no tab.
+async fn close_what_is_left(state: &AppState, close: CutOffClose) -> Result<Vec<String>, String> {
+    let left: Vec<String> = {
+        let s = state.srv_state.lock().await;
+        close.block_ids.into_iter().filter(|id| s.blocks.get(id).is_some_and(|b| b.tab_id == close.tab_id)).collect()
+    };
+    if !left.is_empty() {
+        close_pane::run_with(state, left.clone(), CloseOpts { park_agents: close.park_agents, ..Default::default() }).await?;
+    }
+    Ok(left)
+}

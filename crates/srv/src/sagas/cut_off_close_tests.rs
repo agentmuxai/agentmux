@@ -1,0 +1,274 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// A pane close that the end of srv cut off, and what the next start makes of it: the window took the pane out of the
+// layout first, srv stops what is in it (seconds), and only then deletes the blocks.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use agentmux_common::ipc::Command;
+use agentmux_common::{FlexDirection, LayoutNode, LayoutNodeData};
+use serde_json::{json, Value};
+
+use super::close_pane;
+use super::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
+use crate::backend::blockcontroller;
+use crate::backend::layout::find_leaf_containing_block;
+use crate::backend::obj::{Block, LayoutState, Tab};
+use crate::server::tests::test_state;
+use crate::server::AppState;
+
+/// A pane's process that takes long to stop.
+struct SlowStop(String);
+
+impl blockcontroller::Controller for SlowStop {
+    fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn shutdown(&self, _: std::time::Instant) -> blockcontroller::ShutdownFuture {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            blockcontroller::StopOutcome::Exited
+        })
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "slow-stop-test"
+    }
+    fn block_id(&self) -> &str {
+        &self.0
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn leaf(block_id: &str, size: f32) -> LayoutNode {
+    let data = LayoutNodeData { block_id: block_id.into(), ..Default::default() };
+    LayoutNode { id: format!("leaf-{block_id}"), size, data: Some(data), ..Default::default() }
+}
+
+/// A leaf in a row: a child's direction is always the other one than its parent's.
+fn in_row(block_id: &str, size: f32) -> LayoutNode {
+    LayoutNode { flex_direction: FlexDirection::Column, ..leaf(block_id, size) }
+}
+
+async fn show(state: &AppState, tab_id: &str, tree: LayoutNode) {
+    let cmd = Command::LayoutSetTree { tab_id: tab_id.into(), new_tree: Some(tree), correlation_id: String::new(), slices: None };
+    dispatch_apply(state, cmd).await;
+}
+
+/// `close` (blocks, options), with srv ending while `slow` (one of them) is being stopped.
+async fn close_cut_off(state: &AppState, blocks: &[&String], slow: &str, opts: close_pane::CloseOpts) {
+    blockcontroller::register_controller(slow, Arc::new(SlowStop(slow.to_string())));
+    let ids = blocks.iter().map(|b| b.to_string()).collect();
+    let st = state.clone();
+    let close = tokio::spawn(async move { close_pane::run_with(&st, ids, opts).await });
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while blockcontroller::get_controller(slow).is_some() {
+        assert!(std::time::Instant::now() < until, "the close never got to stopping the block");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    close.abort();
+    let _ = close.await;
+    blockcontroller::unmark_closing(slow);
+    assert!(stored(state, slow), "cut off before the delete");
+}
+
+/// The next start of srv on the same store and saga log, up to where it takes requests.
+async fn next_start(before: &AppState, always_available: bool) -> AppState {
+    let mut state = test_state();
+    state.mstore = Arc::clone(&before.mstore);
+    state.saga_log = Arc::clone(&before.saga_log);
+    state.saga_id_alloc = Arc::clone(&before.saga_id_alloc);
+    set_always_available(&state, always_available);
+    crate::persist::bootstrap_state_from_mstore(&state.srv_state, &state.mstore).await;
+    super::recovery::compensate_unresolved(&state).await.unwrap();
+    state
+}
+
+fn stored(state: &AppState, block_id: &str) -> bool {
+    state.mstore.get::<Block>(block_id).unwrap().is_some()
+}
+
+fn stored_tab(state: &AppState, tab_id: &str) -> (Vec<String>, LayoutState) {
+    let tab = state.mstore.must_get::<Tab>(tab_id).unwrap();
+    let layout = state.mstore.must_get::<LayoutState>(&tab.layoutstate).unwrap();
+    (tab.blockids, layout)
+}
+
+fn on_screen(state: &AppState, tab_id: &str, block_id: &str) -> bool {
+    stored_tab(state, tab_id).1.rootnode.is_some_and(|root| find_leaf_containing_block(&root, block_id).is_some())
+}
+
+/// The state each `close_pane` of the log ended in, oldest first.
+fn closes(state: &AppState) -> Vec<String> {
+    let mut rows = state.saga_log.snapshot_recent(20).unwrap();
+    rows.sort_by_key(|s| s.saga_id);
+    rows.into_iter().filter(|s| s.name == "close_pane").map(|s| s.state).collect()
+}
+
+#[tokio::test]
+async fn a_close_cut_off_before_the_delete_is_finished_at_the_next_start() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        ids.push(seed_block(&state, &tabs[0], json!({ "view": "term" })).await);
+    }
+    let [left, top, bottom, closing, lost] = <[String; 5]>::try_from(ids).unwrap();
+    // What the window left behind: the closing pane is out of the tree. `lost` is out of it for a reason nobody knows.
+    let column = LayoutNode {
+        id: "column".into(),
+        flex_direction: FlexDirection::Column,
+        size: 7.0,
+        children: vec![leaf(&top, 3.0), leaf(&bottom, 9.0)],
+        ..Default::default()
+    };
+    let tree = LayoutNode { id: "root".into(), size: 10.0, children: vec![in_row(&left, 5.0), column], ..Default::default() };
+    show(&state, &tabs[0], tree.clone()).await;
+    close_cut_off(&state, &[&closing], &closing, Default::default()).await;
+
+    let next = next_start(&state, true).await;
+
+    assert!(!stored(&next, &closing), "the closed pane's block is gone");
+    assert!(!on_screen(&next, &tabs[0], &closing), "and so is its pane");
+    assert_eq!(in_tab(&next, &closing).await, None);
+    assert_eq!(stored_tab(&next, &tabs[0]).0, vec![left.clone(), top.clone(), bottom.clone(), lost.clone()]);
+    for id in [&left, &top, &bottom] {
+        assert!(on_screen(&next, &tabs[0], id));
+    }
+    assert!(on_screen(&next, &tabs[0], &lost), "a block that no close named gets a pane again");
+    assert!(next.saga_log.unresolved_sagas().unwrap().is_empty());
+}
+
+/// Nothing else in the tab moves: the tree is the one the person left, whichever pane was closed.
+#[tokio::test]
+async fn finishing_a_close_leaves_the_rest_of_the_tab_as_it_was() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(seed_block(&state, &tabs[0], json!({ "view": "term" })).await);
+    }
+    let [left, top, bottom, closing] = <[String; 4]>::try_from(ids).unwrap();
+    let column = LayoutNode {
+        id: "column".into(),
+        flex_direction: FlexDirection::Column,
+        size: 7.0,
+        children: vec![leaf(&top, 3.0), leaf(&bottom, 9.0)],
+        ..Default::default()
+    };
+    for tree in [
+        LayoutNode { id: "root".into(), size: 10.0, children: vec![in_row(&left, 5.0), column.clone()], ..Default::default() },
+        LayoutNode { id: "root".into(), size: 10.0, children: vec![in_row(&left, 5.0), in_row(&top, 3.0), in_row(&bottom, 9.0)], ..Default::default() },
+    ] {
+        show(&state, &tabs[0], tree).await;
+        let before = stored_tab(&state, &tabs[0]).1;
+        close_cut_off(&state, &[&closing], &closing, Default::default()).await;
+        let next = next_start(&state, true).await;
+        let after = stored_tab(&next, &tabs[0]).1;
+        assert_eq!(serde_json::to_value(&after.rootnode).unwrap(), serde_json::to_value(&before.rootnode).unwrap());
+        assert_eq!((after.focusednodeid, after.magnifiednodeid), (before.focusednodeid, before.magnifiednodeid));
+        // The next round closes the same pane again.
+        let mut again = Block { oid: closing.clone(), parentoref: format!("tab:{}", tabs[0]), ..Default::default() };
+        state.mstore.insert(&mut again).unwrap();
+        let mut tab = state.mstore.must_get::<Tab>(&tabs[0]).unwrap();
+        tab.blockids.push(closing.clone());
+        state.mstore.update(&mut tab).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_the_cut_off_close_had_parked_is_kept_and_the_rest_is_closed() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let agent = seed_agent_block(&state, &tabs[0], "cut-off-parked").await;
+    let term = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    let other = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    show(&state, &tabs[0], leaf(&other, 10.0)).await;
+    close_cut_off(&state, &[&agent, &term], &term, Default::default()).await;
+    assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(""), "parked before the cut");
+
+    let next = next_start(&state, true).await;
+
+    assert_eq!(in_tab(&next, &agent).await.as_deref(), Some(""), "still parked");
+    assert!(stored(&next, &agent) && !on_screen(&next, &tabs[0], &agent));
+    assert!(!stored(&next, &term));
+    assert!(next.saga_log.unresolved_sagas().unwrap().is_empty());
+}
+
+/// Cut off before the park: what the close meant for the agent still holds. A close with `agents:always_available` on,
+/// and a detach whatever the setting says, park it. Only a close with the setting off deletes it, as it always has.
+#[tokio::test]
+async fn an_agent_the_cut_off_close_had_not_parked_yet_is_parked_when_the_close_would_have() {
+    for (case, park_agents, always_available, kept) in
+        [("close, setting on", false, true, true), ("detach, setting off", true, false, true), ("close, setting off", false, false, false)]
+    {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let agent = seed_agent_block(&state, &tabs[0], "cut-off-early").await;
+        let other = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        show(&state, &tabs[0], leaf(&other, 10.0)).await;
+        let input = json!({ "tab_id": tabs[0], "block_ids": [agent], "park_agents": park_agents });
+        state.saga_log.start_saga(900, "close_pane", &input).unwrap();
+
+        let next = next_start(&state, always_available).await;
+
+        assert_eq!(stored(&next, &agent), kept, "{case}");
+        assert_eq!(in_tab(&next, &agent).await.as_deref(), kept.then_some(""), "{case}");
+        assert!(!on_screen(&next, &tabs[0], &agent), "{case}");
+        assert!(next.saga_log.unresolved_sagas().unwrap().is_empty(), "{case}");
+    }
+}
+
+/// Not cut off: a close that failed said so and left its pane, and a row of an earlier version doesn't say whether it was
+/// a detach. Their blocks stay, in a pane.
+#[tokio::test]
+async fn a_close_that_failed_or_does_not_say_what_it_was_deletes_nothing() {
+    for (case, failed) in [("failed", true), ("an earlier version's", false)] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        let block = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        show(&state, &tabs[0], leaf(&shown, 10.0)).await;
+        let mut input = json!({ "tab_id": tabs[0], "block_ids": [block] });
+        if failed {
+            input["park_agents"] = json!(false);
+        }
+        state.saga_log.start_saga(900, "close_pane", &input).unwrap();
+        if failed {
+            state.saga_log.terminate(900, super::log::SagaOutcome::Failed { reason: "disk full".into() }).unwrap();
+        }
+
+        let next = next_start(&state, true).await;
+
+        assert!(stored(&next, &block) && on_screen(&next, &tabs[0], &block), "{case}");
+        assert!(next.saga_log.unresolved_sagas().unwrap().is_empty(), "{case}");
+    }
+}
+
+/// Cut off between the delete and the log's last row: there is nothing left to do, and the log says the close is done.
+#[tokio::test]
+async fn a_close_cut_off_after_the_delete_is_recorded_as_done() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    show(&state, &tabs[0], leaf(&shown, 10.0)).await;
+    let input = json!({ "tab_id": tabs[0], "block_ids": ["already-gone"], "park_agents": false });
+    state.saga_log.start_saga(900, "close_pane", &input).unwrap();
+
+    let next = next_start(&state, true).await;
+
+    assert_eq!(closes(&next), vec!["completed"]);
+    assert!(on_screen(&next, &tabs[0], &shown));
+}
