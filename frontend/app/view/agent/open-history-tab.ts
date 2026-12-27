@@ -30,6 +30,7 @@ import { pushNotification, MOS } from "@/app/store/global";
 import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reveal";
 import { KEPT_AT_MOST_MS, keepTabInFront, tabKeptInFront } from "@/app/store/tab-kept-in-front";
 import { focusArrow, focusedArrow, markIsInView } from "./jump-place";
+import { messageJumpControlsFor } from "./message-jump-bridge";
 import { historyLanded } from "./history/history-landing";
 import { HISTORY_AT_META_KEY, type HistoryAt } from "./history/history-start-at";
 import { getProvider } from "./providers";
@@ -89,6 +90,8 @@ interface HistoryTabTarget {
     at?: HistoryAt;
     /** With `at.prompt` (Up from the conversation): the person has moved on meanwhile, so the conversation stays in front. */
     left?: () => boolean;
+    /** With `at.prompt`: how many messages further back the person has asked for by now, while the conversation is in front. */
+    further?: () => number;
 }
 
 export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<void> {
@@ -146,21 +149,35 @@ async function openLanded(opts: HistoryTabTarget, at: HistoryAt): Promise<string
     const conversation = opts.currentBlockId;
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(conversation);
-    if (!node) return;
-    // Known from the start for a tab that is open; a new one is the one that was not there.
-    const before = node.data?.blockStack?.length ? [...node.data.blockStack] : [conversation];
-    let history = before.find((id) => isHistoryTabFor(id, opts.agentId));
-    const showNow = keepTabInFront(node.id, conversation, (id) => (history ? id === history : !before.includes(id)));
+    // The person may have chosen another tab of the pane since the press, and may still while the tab is being added.
+    const onConversation = (): boolean => {
+        const data = layoutModel.getNodeByBlockId(conversation)?.data;
+        // A pane that never had a second tab names only its block.
+        return (data?.activeBlockId ?? data?.blockId) === conversation;
+    };
+    if (!node || !onConversation()) return;
+    let history: string | undefined;
+    const showNow = keepTabInFront(node.id, conversation, (id) => id === history);
     const landed = historyLanded(at.n, KEPT_AT_MOST_MS);
     try {
-        const tab = await showHistoryTab(opts, node.id);
+        const tab = await showHistoryTab(opts, node.id, (id) => {
+            history = id;
+            return onConversation();
+        });
         if (!tab) return;
-        history = tab;
         // Whether the person has not chosen another tab of the pane meanwhile.
         const active = (): boolean => layoutModel.getNodeByBlockId(tab)?.data?.activeBlockId === tab;
+        if (!active()) return tab;
+        let gone = 0;
+        // The presses made on the conversation's Up while it is still the one drawn: History goes on with them.
+        const goOn = (): void => {
+            for (; active() && !opts.left?.() && gone < (opts.further?.() ?? 0); gone++) messageJumpControlsFor(tab)?.previous();
+        };
         await landed;
+        goOn();
         await settledOn(tab, () => active() && tabKeptInFront(node.id, tab) === conversation);
         if (!active()) return tab;
+        goOn();
         if (opts.left?.()) setActiveBlockInStack(layoutModel, node.id, conversation);
         else focusArrow(tab, focusedArrow());
         return tab;
@@ -187,14 +204,15 @@ async function openBehindGate(opts: HistoryTabTarget): Promise<string | undefine
     }
 }
 
-/** Makes the History tab the pane's active one, opening it when there is none. */
-async function showHistoryTab(opts: HistoryTabTarget, nodeId: string): Promise<string | undefined> {
+/** Makes the History tab the pane's active one, opening it when there is none; with `show`, only if that says so then. */
+async function showHistoryTab(opts: HistoryTabTarget, nodeId: string, show?: (tab: string) => boolean): Promise<string | undefined> {
     const { currentBlockId, agentId } = opts;
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(currentBlockId);
     const stack = node?.data?.blockStack?.length ? node.data.blockStack : [currentBlockId];
     const existing = stack.find((id) => isHistoryTabFor(id, agentId));
     if (existing) {
+        if (show && !show(existing)) return existing;
         setActiveBlockInStack(layoutModel, nodeId, existing);
         if (opts.at) await setBlockMeta(existing, { [HISTORY_AT_META_KEY]: opts.at });
         return existing;
@@ -222,7 +240,7 @@ async function showHistoryTab(opts: HistoryTabTarget, nodeId: string): Promise<s
             agentOutputFormat: format,
             agentName: ownPane ? liveMeta?.["agentName"] : opts.agentName,
             ...(opts.at ? { [HISTORY_AT_META_KEY]: opts.at } : {}),
-        });
+        }, ...(show ? [show] : []));
         return opened ?? undefined;
     } catch (e: unknown) {
         pushNotification({

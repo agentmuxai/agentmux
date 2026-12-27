@@ -48,8 +48,19 @@ const hasNewer = (list: readonly { id: string }[], newest: string | null): boole
 type Messages = Accessor<readonly { id: string }[]>;
 type Mark = ReturnType<typeof createMark>;
 
-/** The mark: which of `messages` the jump stands on, kept in step with them. `onNewer`: the person wrote a newer one. */
-function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop: (nodeId: string) => void, onNewer: () => void, onBottom: () => void) {
+interface MarkInput {
+    messages: Messages;
+    following: Accessor<boolean>;
+    jumpToTop: (nodeId: string) => void;
+    /** Whether messages after the loaded ones come as a page of older reading, and not because the person wrote them. */
+    pages: () => boolean;
+    /** The person wrote a newer message. */
+    onNewer: () => void;
+    onBottom: () => void;
+}
+
+/** The mark: which of `messages` the jump stands on, kept in step with them. */
+function createMark({ messages, following, jumpToTop, pages, onNewer, onBottom }: MarkInput) {
     const [markedId, setMarkedId] = createSignal<string | null>(null);
     let state = initialJumpState();
     // A jump took the person to a message, and they have not been back at the bottom since.
@@ -65,7 +76,13 @@ function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop:
     createEffect(
         on(messages, (list) => {
             const before = state.cursor;
-            if (hasNewer(list, state.newest)) onNewer();
+            if (hasNewer(list, state.newest)) {
+                if (pages() && untrack(moving) && list.some((m) => m.id === before)) {
+                    state = { cursor: before, newest: list[list.length - 1].id };
+                    return;
+                }
+                onNewer();
+            }
             state = syncJumpState(state, list);
             setMarkedId(state.cursor);
             // A newer person message during a jump becomes the mark, and the scroll follows it.
@@ -169,6 +186,8 @@ export interface LaterMessages {
     take: (at: DocumentNode | undefined, next: DocumentNode | undefined) => boolean;
     /** Call off a step that waits for messages to load. */
     stop: () => void;
+    /** What is added after the loaded messages is a page that was read, not a message just written. */
+    pages: () => boolean;
 }
 
 export function usePersonMessageJump(
@@ -190,7 +209,7 @@ export function usePersonMessageJump(
     };
     // A newer message of theirs, or the bottom again: the wait for an old one is over. Not that for a later one, whose
     // page looks like that when it arrives.
-    const mark = createMark(messages, following, jumpToTop, back.leave, back.leave);
+    const mark = createMark({ messages, following, jumpToTop, pages: () => later?.pages() ?? false, onNewer: back.leave, onBottom: back.leave });
     const next = (): void => {
         back.leave();
         const at = mark.index();

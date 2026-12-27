@@ -15,6 +15,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { untrack } from "solid-js";
 import { watchForLeaving } from "../hooks/leaving";
 import type { LaterMessages } from "../hooks/usePersonMessageJump";
+import { whenDone } from "../hooks/walk-back";
 import type { MessageJumpControls } from "../message-jump-bridge";
 import { HISTORY_PAGE, type HistoryReader } from "./history-reader-state";
 
@@ -41,6 +42,11 @@ async function newerZone(s: HistoryReader): Promise<string | null | undefined> {
  */
 async function loadLater(p: LaterSource, current: () => boolean, further: () => number): Promise<"loaded" | "replaced" | "there" | "end" | "failed"> {
     const { s } = p;
+    const had = untrack(s.endLine);
+    // A page is being read already, older or newer: another read would be turned away.
+    await whenDone(s.loadingOlder);
+    if (!current()) return "failed";
+    if (untrack(s.endLine) > had) return "loaded";
     // What should be shown could not be read: that comes first, not what is after it.
     if (untrack(s.loadError) && s.accLines.length === 0) {
         const placesItself = await s.act.again(() => !current());
@@ -114,6 +120,7 @@ export function historyLaterMessages(p: LaterSource): LaterMessages {
 
     return {
         stop,
+        pages: () => untrack(s.mode) !== "live",
         take: (at, next) => {
             if (wanted > 0) {
                 wanted++;

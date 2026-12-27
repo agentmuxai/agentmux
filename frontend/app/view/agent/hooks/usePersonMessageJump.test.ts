@@ -215,7 +215,7 @@ describe("standing on an older message", () => {
 
     it("calls the wait for a later message off when the person goes back, writes, or leaves", () => {
         const stop = vi.fn();
-        const t = setup(["a", "b", "c"], true, { take: () => false, stop });
+        const t = setup(["a", "b", "c"], true, { take: () => false, stop, pages: () => false });
         t.controls.next();
         expect(stop).not.toHaveBeenCalled();
         t.controls.previous();
@@ -227,7 +227,7 @@ describe("standing on an older message", () => {
 
     it("lets who knows more messages take the step, and steps itself when they do not", () => {
         const take = vi.fn(() => true);
-        const t = setup(["a", "b"], true, { take, stop: () => {} });
+        const t = setup(["a", "b"], true, { take, stop: () => {}, pages: () => false });
         t.controls.previous();
         t.controls.next();
         expect(take).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "b" }));

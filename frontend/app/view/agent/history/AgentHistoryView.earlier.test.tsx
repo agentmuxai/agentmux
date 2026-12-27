@@ -248,6 +248,54 @@ describe("opened by Up from the conversation", () => {
             expect(back).not.toHaveBeenCalled();
         });
 
+        it("waits for a page that is already being read, and then goes on", async () => {
+            // After the point asked for there is one page more than the landing loads.
+            disk.lines = Array.from({ length: 2 * HISTORY_PAGE }, (_, i) => user(`m${i}`));
+            live.holds = [];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            const last = words().at(-1)!;
+            const newest = Number(last.slice(1));
+            expect(newest).toBeLessThan(disk.lines.length - 1);
+            controls().landOn(shown.at(-1)!.id);
+            disk.hold = true;
+            header.onShowNewer();
+            await settle();
+            expect(disk.waiting).toHaveLength(1);
+            controls().next();
+            controls().next();
+            await release();
+            expect(marked()).toBe(`m${newest + 2}`);
+        });
+
+        describe("a newer page that arrives is not a message just written: the reader stays", () => {
+            const scroll = () => void fireEvent.keyDown(document.querySelector(".agent-history-body")!, { key: "PageUp" });
+            it.each([
+                ["a Next called off by a scroll", 0, () => controls().next(), scroll, 0],
+                ["a Next called off by Up", 0, () => controls().next(), () => controls().previous(), -1],
+                ["Show newer, from an older message", -9, () => header.onShowNewer(), () => {}, -9],
+            ])("%s", async (_what, from, ask, move, stands) => {
+                disk.lines = Array.from({ length: 2 * HISTORY_PAGE }, (_, i) => user(`m${i}`));
+                open(vi.fn());
+                await settle();
+                const newest = shown.length - 1;
+                const older = words().at(from - 1);
+                controls().landOn(shown[newest + from].id);
+                expect(marked()).toBe(older);
+                const expected = words().at(stands - 1);
+                disk.hold = true;
+                ask();
+                await settle();
+                expect(disk.waiting).toHaveLength(1);
+                move();
+                await settle();
+                await release();
+                expect(shown.length).toBeGreaterThan(newest + 1);
+                expect(marked()).toBe(expected);
+            });
+        });
+
         it("hands the presses made while a page was read over with the message", async () => {
             const back = vi.fn();
             open(back);
