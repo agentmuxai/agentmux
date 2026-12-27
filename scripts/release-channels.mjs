@@ -205,12 +205,13 @@ const PROBES = {
     async "website-demo"(ctx) {
         const meta = await ctx.get(`${SITE}/release.json`);
         if (meta.status !== 200) throw new Error(`release.json answered ${meta.status}`);
-        const served = JSON.parse(text(meta)).demo?.version;
+        const demo = JSON.parse(text(meta)).demo;
+        const served = demo?.version;
         if (served === ctx.version) return ok();
         // Only adds a note: a release that cannot be read must not hide what the site answered.
         const r = await readRelease(ctx).catch(() => undefined);
         const none = r && !notOut(r) && r.manifest && !r.manifest.files.some((f) => f.name === `agentmux-demo-${ctx.version}.tar.gz`);
-        const state = typeof served === "string" ? `serves ${served}` : "the site states no demo version";
+        const state = typeof served === "string" ? `serves ${served}` : demo ? "serves a demo built between releases" : "the site states no demo version";
         return { status: "behind", detail: `${state}, release is ${ctx.version}${none ? "; this release carries no demo" : ""}` };
     },
 

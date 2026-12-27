@@ -322,3 +322,11 @@ describe("the website demo when the release cannot be read", () => {
         expect(results["website-demo"]).toEqual({ status: "behind", detail: "serves 0.60.54, release is 0.60.55", advisory: true });
     });
 });
+
+describe("the website demo built between releases", () => {
+    it("is named as such, not as a site that states nothing", async () => {
+        const results = await run((pages, r) => (pages[`${SITE}/release.json`] = r(200, JSON.stringify({ version: V, demo: { sha256: "d".repeat(64), commit: "abc" } }))));
+        expect(results["website-demo"].detail).toContain("serves a demo built between releases");
+        expect(results["website-demo"].advisory).toBe(true);
+    });
+});
