@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Fleet rows: a waiting agent's "question · paused" status no longer covers the checkbox and Supervisor button in a narrow pane; the countdown takes its own line
+Fleet rows: in a narrow pane a status no longer covers the checkbox and Supervisor button, and its dot or spinner stays on the line with its word; the age or countdown moves first
