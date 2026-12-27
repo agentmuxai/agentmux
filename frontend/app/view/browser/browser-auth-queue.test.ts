@@ -368,6 +368,34 @@ describe("browser-auth-queue", () => {
         expect(modalLayer.open).toHaveBeenCalledTimes(1);
     });
 
+    it("dispose cancels the active on-screen box and waiting queue, without duplicate cancel on modal close", () => {
+        const queue = createSignInQueue({
+            model,
+            modalLayer: modalLayer as unknown as ModalLayerApi,
+            diag,
+        });
+
+        queue.add(challenge("r1")); // r1 is on screen (active)
+        queue.add(challenge("r2")); // r2 is waiting in queue
+
+        expect(modalLayer.open).toHaveBeenCalledTimes(1);
+        expect(modalLayer.open.mock.calls[0][0].requestId).toBe("r1");
+
+        // Dispose with r1 on screen and r2 waiting
+        queue.dispose();
+
+        // r1 and r2 are each cancelled exactly once
+        expect(apiMocks.authCancel).toHaveBeenCalledTimes(2);
+        expect(apiMocks.authCancel).toHaveBeenNthCalledWith(1, "r1");
+        expect(apiMocks.authCancel).toHaveBeenNthCalledWith(2, "r2");
+        expect(queue.asking()).toBe(false);
+
+        // When the on-screen box then unmounts/closes and runs its onCancel cleanup,
+        // pending was already cleared so no second authCancel is sent for r1
+        modalLayer.open.mock.calls[0][0].onCancel();
+        expect(apiMocks.authCancel).toHaveBeenCalledTimes(2);
+    });
+
     it("forwards is_proxy flag to both the modal dialog and authSave", async () => {
         const queue = createSignInQueue({
             model,
