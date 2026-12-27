@@ -101,6 +101,13 @@ vi.mock("@/app/window/pane-media-capture-indicator", () => ({
         return el;
     },
 }));
+vi.mock("@/app/window/pane-media-permission-prompt", () => ({
+    PaneMediaPermissionPrompt: () => {
+        const el = document.createElement("div");
+        el.className = "permission-prompt";
+        return el;
+    },
+}));
 vi.mock("@/app/tab/tabcontent", () => ({
     TabContent: (p: { tabId: string }) => {
         const el = document.createElement("div");
@@ -208,6 +215,11 @@ describe("FloatingPaneWorkspace: what it renders", () => {
         expect(container.querySelector(".centered")?.textContent).toBe("Loading pane…");
         setTab("tab1");
         expect(container.querySelector(".tab-content")?.getAttribute("data-tab")).toBe("tab1");
+    });
+
+    it("listens for a page that asks for the camera or microphone, once", () => {
+        const { container } = mount();
+        expect(container.querySelectorAll(".permission-prompt")).toHaveLength(1);
     });
 
     it("has the camera and microphone line, below the pane and not inside it", () => {

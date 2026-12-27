@@ -3,15 +3,16 @@
 
 import { t } from "@/app/i18n/i18n";
 import { describe, expect, it } from "vitest";
+import { PROVIDERS } from "../providers";
 import { fitChipLabel, unknownAccount } from "./account-unknown";
 
 describe("the unknown-address chip", () => {
-    it("names Muse, Copilot and Grok, and no other provider", () => {
-        expect(unknownAccount("muse")?.label).toBe("Muse account (email unknown)");
-        expect(unknownAccount("copilot")?.label).toBe("Copilot account (email unknown)");
-        expect(unknownAccount("grok")?.why).toContain("Grok has not told AgentMux which address");
-        expect(unknownAccount("claude")).toBeUndefined();
-        expect(unknownAccount(undefined)).toBeUndefined();
+    it("names every harness, and never leaves one without a label", () => {
+        expect(unknownAccount("muse").label).toBe("Muse account (email unknown)");
+        expect(unknownAccount("agy").label).toBe("Antigravity account (email unknown)");
+        expect(unknownAccount("grok").why).toContain("Grok has not told AgentMux which address");
+        expect(unknownAccount(undefined).label).toBe("Account (email unknown)");
+        for (const id of Object.keys(PROVIDERS)) expect(unknownAccount(id).label).not.toContain(`${id} account`);
     });
 
     it("keeps the whole label when it fits, else gives way to a short statement, then to the name, before cutting", () => {

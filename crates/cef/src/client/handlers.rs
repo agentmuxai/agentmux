@@ -1269,16 +1269,12 @@ wrap_permission_handler! {
                 // would show the prompt in the wrong window — or nowhere — and
                 // the request would silently time out to denial. Same defect
                 // already fixed twice for other pane events (#2548, #2597).
-                let window_label = self
-                    .state
-                    .browser_pane_window_label(&block_id)
-                    .unwrap_or_else(|| "main".to_string());
-                let payload = serde_json::json!({
-                    "requestId": request_id,
-                    "blockId": block_id,
-                    "origin": origin,
-                    "requested": requested_permissions,
-                });
+                //
+                // The window may not listen yet (it is loading): it asks for
+                // its open questions once it does (`open_in_window`).
+                let window_label = crate::browser_panes::media_prompt::window_of(&self.state, &block_id);
+                let question = crate::browser_panes::media_prompt::ask_person(request_id);
+                let payload = serde_json::to_value(question).unwrap_or_default();
                 let delivered = crate::events::emit_event_to_window(
                     &self.state,
                     &window_label,

@@ -46,6 +46,7 @@ pub mod credential;
 pub mod image;
 mod image_tools;
 mod agent_caps;
+mod podman_caps;
 pub mod gateway_fwd;
 pub mod key_route;
 pub mod runtime_socket;
@@ -186,6 +187,8 @@ struct ContainerManagerInner {
     /// The runtime in use, for the pane: `Podman at unix:///…`. `None` for a connection made
     /// without detection ([`ContainerManager::connect`]).
     runtime: Option<String>,
+    /// Where that connection goes, for the question the Docker API has no call for (`podman_caps`). `None` with `runtime`.
+    endpoint: Option<runtime::Endpoint>,
     /// Per-container serialization lock: prevents concurrent ensure_running calls
     /// for the same container from both seeing "not found" in Docker and both
     /// attempting create_container (which would fail with a 409 name-conflict
@@ -348,7 +351,7 @@ impl ContainerManager {
             Ok(found) => {
                 let label = found.label();
                 tracing::info!(runtime = %label, "container runtime found");
-                Ok(Self::with_docker(found.docker, Some(label)))
+                Ok(Self::with_docker(found.docker, Some(label)).at(found.endpoint))
             }
             Err(missing) => Err(ContainerError::NoRuntime(missing.message())),
         }
@@ -359,6 +362,7 @@ impl ContainerManager {
             inner: Arc::new(ContainerManagerInner {
                 docker,
                 runtime,
+                endpoint: None,
                 ensure_locks: Mutex::new(HashMap::new()),
                 exec_identities: Mutex::new(HashMap::new()),
                 cli_ready: Mutex::new(std::collections::HashSet::new()),
@@ -366,6 +370,14 @@ impl ContainerManager {
                 dev_proxy: std::sync::OnceLock::new(),
             }),
         }
+    }
+
+    /// The same connection, knowing where it goes. Only on a manager not yet shared.
+    pub(crate) fn at(mut self, endpoint: runtime::Endpoint) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.endpoint = Some(endpoint);
+        }
+        self
     }
 
     /// Which runtime this connection is to, e.g. `Podman at unix:///run/user/1000/podman/podman.sock`.
@@ -1083,7 +1095,7 @@ impl ContainerManager {
         if !Self::extra_hosts_match(&details) {
             return Some("extra_hosts missing host.docker.internal:host-gateway");
         }
-        if !agent_caps::drops_net_raw(&details) {
+        if !self.lacks_net_raw(&details).await {
             return Some("NET_RAW not dropped");
         }
         None

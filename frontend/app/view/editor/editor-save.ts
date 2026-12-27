@@ -134,10 +134,12 @@ export async function saveUnsavedTabs(host: SaveHost, show: (tabId: string) => v
 export async function saveScratchAs(host: SaveHost, destPath: string, report: boolean, tabId?: string): Promise<string | null> {
     const asked = tabId ?? host.activeTab()?.id;
     if (!asked) return null;
+    let moved = false;
     return inTurn(
         lineOf(host, asked),
-        (turn) => moveScratch(host, asked, destPath, report, turn, tabId !== undefined),
+        (turn) => moveScratch(host, asked, destPath, report, turn, tabId !== undefined, () => (moved = true)),
         () => {
+            if (moved) return null; // the file is there: only showing it was still under way
             const message = t("editorModel.saveNoAnswer");
             if (report && openTab(host, asked)) fail(host, asked, t("editorModel.saveAsFailed", { message }));
             return message;
@@ -151,15 +153,17 @@ async function moveScratch(
     destPath: string,
     report: boolean,
     turn: Turn,
-    byId: boolean
+    byId: boolean,
+    onMoved: () => void
 ): Promise<string | null> {
     const tab = byId || turn.waited ? openTab(host, tabId) : host.activeTab();
     if (!tab?.isScratch || !tab.scratchId) return byId || turn.waited ? t("editorModel.notUntitled") : null;
+    const written = host.text(tab.id);
+    let newPath: string;
     try {
         // Flush the live in-memory buffer to the scratch file on disk first.
         // MoveScratchFileCommand copies from disk, so without this step any
         // edits typed since the last auto-save would be silently discarded.
-        const written = host.text(tab.id);
         if (written !== undefined) {
             await RpcApi.WriteEditorFileCommand(TabRpcClient, {
                 path: tab.filePath,
@@ -172,17 +176,24 @@ async function moveScratch(
             scratch_id: tab.scratchId,
             destination_path: destPath,
         });
-        dispatch(host.blockId, { type: "PromoteScratch", tabId: tab.id, newPath: result.file_path, source: "user" });
-        if (written !== undefined) recordHash(host, tab, await sha256Hex(written));
-        // Typed while the write or the move ran: not in the new file yet.
-        if (host.text(tab.id) !== written) dispatch(host.blockId, { type: "MarkDirty", tabId: tab.id, source: "system" });
-        await host.showSaved(tab.id, result.file_path);
-        return null;
+        newPath = result.file_path;
     } catch (e: unknown) {
         const message = errorSentence(e);
         if (report && turn.live()) fail(host, tab.id, t("editorModel.saveAsFailed", { message }));
         return message;
     }
+    // The file is there: whatever fails from here on, the Save As did not.
+    onMoved();
+    try {
+        dispatch(host.blockId, { type: "PromoteScratch", tabId: tab.id, newPath, source: "user" });
+        // Typed while the write or the move ran: not in the new file yet. Before anything that can fail.
+        if (host.text(tab.id) !== written) dispatch(host.blockId, { type: "MarkDirty", tabId: tab.id, source: "system" });
+        if (written !== undefined) recordHash(host, tab, await sha256Hex(written));
+        await host.showSaved(tab.id, newPath);
+    } catch (e: unknown) {
+        console.error(`[editor] ${newPath} is saved, but showing it failed:`, e);
+    }
+    return null;
 }
 
 /** The tab's file now holds the text with this hash: what the next check compares the disk with. */
