@@ -436,9 +436,36 @@ describe("dispatchSlashCommand", () => {
             expect(handler).toHaveBeenCalledWith(ctx, "session-1");
         });
 
-        it("returns silent ok when completions or picker rejects", async () => {
+        it("returns silent ok when picker rejects upon dismissal", async () => {
+            const choices: SlashChoice[] = [{ value: "session-1", label: "Session 1" }];
+            const completions = vi.fn(async () => choices);
+            const ctx = makeContext({
+                openPicker: vi.fn(async () => {
+                    throw new Error("picker dismissed");
+                }),
+            });
+            const handler = vi.fn();
+            const cmd: SlashCommand = {
+                name: "resume",
+                description: "Resume session",
+                category: "session",
+                arg: { kind: "dynamic", placeholder: "<session-id>", completions },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/resume", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(completions).toHaveBeenCalledWith(ctx);
+            expect(ctx.openPicker).toHaveBeenCalled();
+            expect(handler).not.toHaveBeenCalled();
+            expect(ctx.log).not.toHaveBeenCalled();
+            expect(ctx.showLog).not.toHaveBeenCalled();
+        });
+
+        it("logs warning and opens log without opening picker when completions lookup fails", async () => {
             const completions = vi.fn(async () => {
-                throw new Error("network failed");
+                throw new Error("network failed to fetch choices");
             });
             const ctx = makeContext();
             const handler = vi.fn();
@@ -453,9 +480,43 @@ describe("dispatchSlashCommand", () => {
 
             const res = await dispatchSlashCommand("/resume", registry, ctx);
             expect(res).toEqual({ kind: "handled" });
+            expect(ctx.openPicker).not.toHaveBeenCalled();
             expect(handler).not.toHaveBeenCalled();
-            expect(ctx.log).not.toHaveBeenCalled();
-            expect(ctx.showLog).not.toHaveBeenCalled();
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/resume: choices couldn't be loaded: network failed to fetch choices",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("handles non-Error thrown string in completions lookup with readable text", async () => {
+            const completions = vi.fn(async () => {
+                throw "backend offline";
+            });
+            const ctx = makeContext();
+            const cmd: SlashCommand = {
+                name: "resume",
+                description: "Resume session",
+                category: "session",
+                arg: { kind: "dynamic", placeholder: "<session-id>", completions },
+                handler: vi.fn(),
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/resume", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/resume: choices couldn't be loaded: backend offline",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.logs[0].message).not.toContain("undefined");
+            expect(ctx.showLogCalled).toBe(1);
         });
 
         it("invokes handler directly with arg when dynamic arg is provided", async () => {
@@ -587,6 +648,235 @@ describe("dispatchSlashCommand", () => {
             expect(ctx.logs).toEqual([
                 { channel: "system", message: "some error", level: "warn" },
             ]);
+        });
+    });
+
+    describe("handler errors (throws and rejects)", () => {
+        it("catches synchronous handler throw in arg kind none, logs warn, opens log, and returns handled", async () => {
+            const ctx = makeContext();
+            const handler = vi.fn(() => {
+                throw new Error("sync crash in handler");
+            });
+            const cmd: SlashCommand = {
+                name: "boom",
+                description: "Boom command",
+                category: "system",
+                arg: { kind: "none" },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/boom: failed: sync crash in handler",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches asynchronous handler rejection in arg kind none", async () => {
+            const ctx = makeContext();
+            const handler = vi.fn(async () => {
+                throw new Error("async failure");
+            });
+            const cmd: SlashCommand = {
+                name: "async-boom",
+                description: "Async boom",
+                category: "system",
+                arg: { kind: "none" },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/async-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/async-boom: failed: async failure",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches handler throwing synchronously AFTER enum pick without swallowing in picker catch", async () => {
+            const ctx = makeContext({
+                openPicker: vi.fn(async () => "choice-a"),
+            });
+            const handler = vi.fn(() => {
+                throw new Error("handler failed after enum pick");
+            });
+            const cmd: SlashCommand = {
+                name: "enum-boom",
+                description: "Enum boom",
+                category: "runtime",
+                arg: {
+                    kind: "enum",
+                    choices: [{ value: "choice-a", label: "Choice A" }],
+                    required: true,
+                },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/enum-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/enum-boom: failed: handler failed after enum pick",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches handler rejecting asynchronously AFTER enum pick", async () => {
+            const ctx = makeContext({
+                openPicker: vi.fn(async () => "choice-a"),
+            });
+            const handler = vi.fn(async () => {
+                throw new Error("async rejection after enum pick");
+            });
+            const cmd: SlashCommand = {
+                name: "enum-async-boom",
+                description: "Enum async boom",
+                category: "runtime",
+                arg: {
+                    kind: "enum",
+                    choices: [{ value: "choice-a", label: "Choice A" }],
+                    required: true,
+                },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/enum-async-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/enum-async-boom: failed: async rejection after enum pick",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches handler throwing synchronously AFTER dynamic completions pick without swallowing in picker catch", async () => {
+            const ctx = makeContext({
+                openPicker: vi.fn(async () => "dyn-1"),
+            });
+            const completions = vi.fn(async () => [{ value: "dyn-1", label: "Dyn 1" }]);
+            const handler = vi.fn(() => {
+                throw new Error("sync failure after dynamic pick");
+            });
+            const cmd: SlashCommand = {
+                name: "dyn-boom",
+                description: "Dynamic boom",
+                category: "session",
+                arg: { kind: "dynamic", placeholder: "<id>", completions },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/dyn-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/dyn-boom: failed: sync failure after dynamic pick",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches handler rejecting asynchronously AFTER dynamic completions pick", async () => {
+            const ctx = makeContext({
+                openPicker: vi.fn(async () => "dyn-1"),
+            });
+            const completions = vi.fn(async () => [{ value: "dyn-1", label: "Dyn 1" }]);
+            const handler = vi.fn(async () => {
+                throw new Error("async rejection after dynamic pick");
+            });
+            const cmd: SlashCommand = {
+                name: "dyn-async-boom",
+                description: "Dynamic async boom",
+                category: "session",
+                arg: { kind: "dynamic", placeholder: "<id>", completions },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/dyn-async-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/dyn-async-boom: failed: async rejection after dynamic pick",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("catches handler failure in freeform argument command", async () => {
+            const ctx = makeContext();
+            const handler = vi.fn(() => {
+                throw new Error("invalid arg processing");
+            });
+            const cmd: SlashCommand = {
+                name: "free-boom",
+                description: "Freeform boom",
+                category: "runtime",
+                arg: { kind: "freeform", placeholder: "<text>", required: true },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/free-boom some-arg", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/free-boom: failed: invalid arg processing",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.showLogCalled).toBe(1);
+        });
+
+        it("handles non-Error thrown string from handler with readable text", async () => {
+            const ctx = makeContext();
+            const handler = vi.fn(() => {
+                throw "permission denied by server";
+            });
+            const cmd: SlashCommand = {
+                name: "str-boom",
+                description: "String boom",
+                category: "system",
+                arg: { kind: "none" },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/str-boom", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(ctx.logs).toEqual([
+                {
+                    channel: "system",
+                    message: "/str-boom: failed: permission denied by server",
+                    level: "warn",
+                },
+            ]);
+            expect(ctx.logs[0].message).not.toContain("undefined");
+            expect(ctx.showLogCalled).toBe(1);
         });
     });
 });

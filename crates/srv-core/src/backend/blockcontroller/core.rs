@@ -31,6 +31,11 @@ pub fn stopped_on_purpose(meta: &crate::backend::obj::MetaMapType) -> bool {
     meta_get_string(meta, META_DESIRED, "") == DESIRED_STOPPED && meta_get_string(meta, META_STOPPED_BY_AGENTMUX, "").is_empty()
 }
 
+/// Whether the pane's last failure says it was closed for an agent open in another pane (`open_in_other_pane`).
+pub fn closed_for_another_pane(meta: &crate::backend::obj::MetaMapType) -> bool {
+    meta.get(META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
+}
+
 /// The signal that ended a process, when one did: its exit code is then not reported.
 pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
