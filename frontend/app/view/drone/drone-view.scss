@@ -644,6 +644,20 @@ div.drone-trigger-tile {
     }
 }
 
+// A text or number box keeps its heading beside it, on one line like the selects. The two share the row; a heading too
+// long for its share wraps between words. Where they do not fit side by side, the box drops below its heading.
+.drone-when-editor .ui-field-compact-row:has(> .ui-field-control > input) {
+    > .ui-field-heading {
+        flex: 1 1 5em;
+        min-width: min-content;
+    }
+
+    > .ui-field-control {
+        flex: 1 1 7em;
+        min-width: 0;
+    }
+}
+
 .drone-when-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -719,47 +733,10 @@ div.drone-trigger-tile {
         .ui-field-label {
             font-size: var(--text-xs);
         }
-        // The info mark goes under its box, which then has the editor's width.
-        .ui-field--ghosted .ui-field-compact-row > .ui-field-control {
-            flex-basis: 100%;
-        }
     }
     // A word wider than the editor ("spending") breaks rather than running over its border.
     .drone-when-editor .drone-trigger-note {
         overflow-wrap: anywhere;
-    }
-}
-
-// A text box's heading is its ghost text, which a box this narrow cuts ("Stop after this long (seconds)" needs a
-// box of some 216 px): the heading drops above its box, whole, as the other labels of the strip do.
-@container (max-width: 18rem) {
-    .drone-when-editor .ui-field--ghosted {
-        .ui-field-compact-row {
-            flex-wrap: wrap;
-
-            > .ui-field-heading {
-                display: block;
-                flex: 1 1 100%;
-            }
-
-            > .ui-field-control {
-                flex: 1 1 4em;
-            }
-        }
-
-        .ui-field-label--sr {
-            position: static;
-            width: auto;
-            height: auto;
-            margin: 0;
-            overflow: visible;
-            clip-path: none;
-            white-space: normal;
-        }
-
-        :is(input, textarea)::placeholder {
-            color: transparent;
-        }
     }
 }
 
