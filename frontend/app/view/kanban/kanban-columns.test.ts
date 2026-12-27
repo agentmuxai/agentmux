@@ -341,6 +341,21 @@ describe("the Backlog", () => {
         });
     });
 
+    it("keeps a list with no id distinct from the lists that share its slug", () => {
+        const same = task(1, "open", { target_agent: "ada", target_agent_uid: "ada", target_agent_name: "Same" });
+        const other = task(2, "open", { target_agent: "ada", target_agent_uid: "u-two", target_agent_name: "Two" });
+        const loose = task(3, "open", { target_agent: "ada" });
+        bothWays([same, other, loose], [], (groups) => {
+            expect(groups).toHaveLength(3);
+            expect(groups.every((g) => g.key === "ada")).toBe(true);
+            expect(new Set(groups.map((g) => g.id)).size).toBe(3);
+            const noUid = groups.find((g) => g.tasks.every((t) => !t.target_agent_uid));
+            const named = groups.find((g) => g.tasks.some((t) => t.target_agent_uid === "ada"));
+            expect(noUid?.tasks.map((t) => t.card.num)).toEqual([3]);
+            expect(noUid?.id).not.toBe(named?.id);
+        });
+    });
+
     it("keeps a running agent's list off a stopped agent that wrote the same slug", () => {
         const live = { ...agent("ada", "working", "u-live"), display: "Ada" };
         const owned = task(1, "open", { target_agent: "ada", target_agent_uid: "u-live" });

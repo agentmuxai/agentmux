@@ -58,7 +58,9 @@ vi.mock("./kanban-card", () => ({
             data-agents={p.agents.map((a) => a.name).join(",")}
             data-colors={JSON.stringify(p.colors ?? null)}
             onClick={() => p.onOpen(p.task)}
-        />
+        >
+            {p.task.title}
+        </div>
     ),
     UntrackedCard: (p: {
         agent: KanbanAgent;
@@ -763,6 +765,32 @@ describe("KanbanBoard: Backlog and Spec'd, grouped by the agent each task waits 
         mount({ tasks: [], agents: [] });
         expect(column("Spec'd").querySelectorAll(".kanban-group")).toHaveLength(0);
         expect(column("Backlog").querySelectorAll(".kanban-group")).toHaveLength(1);
+    });
+
+    it("draws both stopped agents when they share a slug", () => {
+        const one = task(1, "open", {
+            title: "One's work",
+            target_agent: "ada",
+            target_agent_uid: "u-one",
+            target_agent_name: "One",
+        });
+        const two = task(2, "open", {
+            title: "Two's work",
+            target_agent: "ada",
+            target_agent_uid: "u-two",
+            target_agent_name: "Two",
+        });
+        for (const tasks of [
+            [one, two],
+            [two, one],
+        ]) {
+            cleanup();
+            targets.length = 0;
+            mount({ tasks, agents: [] });
+            const backlog = column("Backlog");
+            expect(within(backlog).getAllByText("One's work")).toHaveLength(1);
+            expect(within(backlog).getAllByText("Two's work")).toHaveLength(1);
+        }
     });
 
     it("keeps a group mounted, and its drop target registered, while its tasks change", () => {
