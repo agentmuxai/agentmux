@@ -327,20 +327,6 @@ impl Drop for Attached {
     }
 }
 
-/// [`attach`] for a turn from `origin`, except that a `/compact` AgentMux
-/// sends for the agent carries no notes: they would become part of its
-/// instructions, and Codex compacts only on exactly `/compact`
-/// (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.3). They stay held for the
-/// next turn.
-pub fn attach_for_turn(block_id: &str, message: &str, origin: crate::backend::blockcontroller::health::TurnOrigin) -> (String, Attached) {
-    let own_compact = origin == crate::backend::blockcontroller::health::TurnOrigin::System
-        && (message.trim() == "/compact" || message.starts_with("/compact "));
-    if own_compact {
-        return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
-    }
-    attach(block_id, message)
-}
-
 /// [`attach`], except that a slash command goes as written: a note after it would become part of it, and Codex compacts
 /// only on exactly `/compact`. The notes wait for the next message.
 pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached) {
@@ -352,6 +338,11 @@ pub fn attach_unless_command(block_id: &str, message: &str) -> (String, Attached
 
 /// `message` with the notes held for `block_id` after it, and the guard that
 /// holds them again if the message doesn't go.
+///
+/// A command the CLI runs carries none, and they stay held for the next
+/// message: after it they would be read as its arguments, and Codex compacts
+/// only on exactly `/compact`
+/// (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.3).
 pub fn attach(block_id: &str, message: &str) -> (String, Attached) {
     before_take(block_id);
     attach_under_lock(block_id, message)
@@ -366,6 +357,9 @@ pub fn before_take(block_id: &str) {
 
 /// [`attach`] without [`before_take`], which the caller has run before taking its controller's lock.
 pub fn attach_under_lock(block_id: &str, message: &str) -> (String, Attached) {
+    if crate::backend::message_origin::is_cli_command(message) {
+        return (message.to_string(), Attached { block_id: block_id.to_string(), notes: Vec::new(), suffix: None });
+    }
     let notes = held().take(block_id);
     let full = with_notes(message, &notes);
     let suffix = (!notes.is_empty() && !message.trim().is_empty()).then(|| full[message.len()..].to_string());
@@ -436,23 +430,18 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn agentmuxs_own_compact_carries_no_notes_and_they_stay_held() {
-        use crate::backend::blockcontroller::health::TurnOrigin;
+    fn a_command_the_cli_runs_carries_no_notes_and_they_stay_held() {
         let b = format!("hn-{}", uuid::Uuid::new_v4());
         hold(&b, "compact-hint", "[AgentMux] Your context is 512K");
-        for message in ["/compact", "/compact keep: PR #5401"] {
-            let (sent, guard) = attach_for_turn(&b, message, TurnOrigin::System);
+        // Whoever sends it, the person or AgentMux.
+        for message in ["/compact", "/compact keep: PR #5401", "/context"] {
+            let (sent, guard) = attach(&b, message);
             assert_eq!(sent, message, "Codex compacts only on exactly /compact");
             guard.delivered();
             assert!(held().holds(&b, "compact-hint"), "kept for the next turn");
         }
-        // The user typing /compact, or any other turn of AgentMux's, takes them.
-        let (sent, guard) = attach_for_turn(&b, "/compact", TurnOrigin::User);
+        let (sent, guard) = attach(&b, "hello");
         assert!(sent.contains("[AgentMux] Your context is 512K"));
-        guard.delivered();
-        hold(&b, "compact-hint", "[AgentMux] again");
-        let (sent, guard) = attach_for_turn(&b, "hello", TurnOrigin::System);
-        assert!(sent.contains("[AgentMux] again"));
         guard.delivered();
     }
 

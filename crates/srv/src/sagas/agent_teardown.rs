@@ -505,7 +505,15 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
+            // A block the close would have kept, deleted all the same (a second block of its agent, or a failed park):
+            // its view's unregister was ignored, so what was filed under its names goes here.
+            let dropped = if policy == Policy::close() && super::park_agents::keeps_block(state, block_id) {
+                state.reactive_handler.names_for_block(block_id)
+            } else {
+                Vec::new()
+            };
             report.survivors = close_cli(state, block_id, &who, &before, policy.keeps_sessions, deadline, started).await;
+            super::park_agents::forget_unheld_names(state, &dropped);
             if policy.stop_container {
                 report.stopped_container = stop_container(state, block_id, &before, deadline).await;
             }

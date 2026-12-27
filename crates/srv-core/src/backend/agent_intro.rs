@@ -84,7 +84,7 @@ pub fn note(name: &str, provider: &str, container: bool) -> String {
 
 /// Hold the introduction for `block_id` when `message` is the first turn of the new agent `agent_id`, whoever starts it.
 ///
-/// Held, not sent: the turn that is being made takes it ([`held_notes::attach_for_turn`]) and puts it after the message. It
+/// Held, not sent: the turn that is being made takes it ([`held_notes::attach`]) and puts it after the message. It
 /// is taken off the list in the same step, so a second turn, a resent message or another caller gets nothing. A message
 /// resent, and a slash command (a note after it would change what the command is), leave the agent on the list for its
 /// next message.

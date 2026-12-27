@@ -119,10 +119,12 @@ doc exists to prevent).
 
 ## 4. Window-HWND resolution — the fragile core
 
-`commands/window/lifecycle.rs`. **Three-tier `resolve_window_hwnd(state, label)`** (line 207):
-1. **Cache** (`window_hwnds[label]`) guarded by `IsWindow` (lazy-evict on stale — `SPEC_WINDOW_HWND_CACHE_STALE_FIX`). **Cache hits are returned verbatim — never GA_ROOT-walked** (that would land on the floater's owner=main).
-2. **Reducer registry** (`get_browser(label).host().window_handle()` → `GA_ROOT`) — GA_ROOT needed because `set_as_child` returns the inner `WS_CHILD`.
-3. **EnumWindows fallback:** `label=="main"` → `find_main_window` (skips `AgentMuxFloatingPane` class **and** off-screen pool windows < `OFFSCREEN_POOL_THRESHOLD_X = -20000`); else → `find_own_top_level_window` (first visible — **the trap**).
+`commands/window/lifecycle.rs`. **One resolver, `resolve_own_window_hwnd(state, label) -> Option<HWND>`** (the rule is the pure `own_window`): the label's own window, or none. The old `resolve_window_hwnd`, which ended at "some window of ours", is gone.
+1. **Table** (`window_hwnds[label]`) guarded by `IsWindow` (lazy-evict on stale). **Hits are returned verbatim, never GA_ROOT-walked** (that could land on the floater's owner, main). For `floating-*` this is the only place asked, and the window must still have the floating windows' class.
+2. **Reducer registry** (`get_browser(label).host().window_handle()` → `GA_ROOT`), not for `floating-*`.
+3. **`main` only:** `find_main_window` (skips the `AgentMuxFloatingPane` class **and** off-screen pool windows < `OFFSCREEN_POOL_THRESHOLD_X = -20000`).
+
+`browser-pane-*` labels have no window. `resolve_window_hwnd_strict` is the same without step 3, for callers that destroy the window. A window is in the table before its page starts, so for a label a page sends, "none" means the window is gone: a close is done, a read answers zeros or "unknown", and no browser pane is made.
 
 **Cache writers:** `floating_pane.rs:145` (pre-registers the floater outer HWND at create — without it, `close_window_by_label("floating-…")` would WM_CLOSE **main**), and `capture_hwnd_for_label` (walks to GA_ROOT once at window-ready, guarded against overwriting pre-registered floaters and against binding to off-screen pool windows).
 

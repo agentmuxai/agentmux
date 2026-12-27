@@ -35,13 +35,15 @@ const revokeMedia = vi.fn(async (_blockId: string) => ({ live: true, capturing: 
 /** What the host says this window's panes capture. */
 let captures: PaneMediaCapture[] = [];
 const mediaCaptures = vi.fn(async () => captures);
+/** What the host says this window's panes still wait for. */
+const mediaQuestions = vi.fn(async (): Promise<PaneMediaQuestion[]> => []);
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({
         listen: async (name: string, cb: (payload: unknown) => void) => {
             listeners.set(name, cb);
             return () => listeners.delete(name);
         },
-        browserPanes: { respondMediaPermission, mediaCaptures, revokeMedia },
+        browserPanes: { respondMediaPermission, mediaCaptures, mediaQuestions, revokeMedia },
     }),
 }));
 
@@ -64,8 +66,15 @@ function TwoPanes() {
 
 const VIDEO = 1 << 1;
 const AUDIO = 1 << 0;
+const wants = (requestId: number, blockId: string, requested = VIDEO, expiresInMs = 60_000): PaneMediaQuestion => ({
+    requestId,
+    blockId,
+    origin: "https://meet.example.com/room/1",
+    requested,
+    expiresInMs,
+});
 const ask = (requestId: number, blockId: string, requested = VIDEO) =>
-    listeners.get("pane-media-permission-request")!({ requestId, blockId, origin: "https://meet.example.com/room/1", requested });
+    listeners.get("pane-media-permission-request")!(wants(requestId, blockId, requested));
 const TITLE = "meet.example.com wants to use your camera";
 
 beforeEach(async () => {
@@ -149,6 +158,55 @@ describe("media permission prompt", () => {
     });
 });
 
+describe("a window that wasn't listening yet when its page asked", () => {
+    /** The window loads again; the host answers its question about open questions with what `answer` gives. */
+    const load = async (answer: () => Promise<PaneMediaQuestion[]>) => {
+        cleanup();
+        __resetPaneRequests();
+        listeners.clear();
+        mediaQuestions.mockImplementationOnce(answer);
+        render(() => <TwoPanes />);
+        await vi.waitFor(() => expect(mediaQuestions).toHaveBeenCalledTimes(2));
+    };
+
+    it("shows the question the host still holds, and the answer reaches it", async () => {
+        await load(async () => [wants(3, "b")]);
+        await vi.waitFor(() => expect(screen.getByTestId("pane-b").textContent).toContain(TITLE));
+        fireEvent.click(screen.getByText("Allow"));
+        expect(respondMediaPermission).toHaveBeenCalledExactlyOnceWith(3, true);
+    });
+
+    it("asks once when the question came both ways, also after it was answered", async () => {
+        let give!: (q: PaneMediaQuestion[]) => void;
+        await load(() => new Promise((r) => (give = r)));
+        ask(3, "a");
+        fireEvent.click(screen.getByText("Allow"));
+        give([wants(3, "a")]);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(screen.queryByText(TITLE)).toBeNull();
+        expect(respondMediaPermission).toHaveBeenCalledExactlyOnceWith(3, true);
+    });
+
+    it("an older question of the same pane doesn't take the place of the one being read", async () => {
+        let give!: (q: PaneMediaQuestion[]) => void;
+        await load(() => new Promise((r) => (give = r)));
+        ask(4, "a", AUDIO);
+        give([wants(3, "a"), wants(4, "a", AUDIO)]);
+        await vi.waitFor(() => expect(respondMediaPermission).toHaveBeenCalledExactlyOnceWith(3, false));
+        expect(screen.queryByText("meet.example.com wants to use your microphone")).not.toBeNull();
+        expect(screen.queryByText(TITLE)).toBeNull();
+    });
+
+    it("takes the question away when the host's minute is up, not a minute after it was shown", async () => {
+        await load(async () => []);
+        vi.useFakeTimers();
+        listeners.get("pane-media-permission-request")!(wants(3, "a", VIDEO, 20_000));
+        vi.advanceTimersByTime(20_000);
+        expect(screen.queryByText(TITLE)).toBeNull();
+    });
+});
+
 const camera = (blockId: string, over: Partial<PaneMediaCapture> = {}): PaneMediaCapture => ({
     blockId,
     hasVideo: true,
@@ -167,7 +225,7 @@ const say = (c: PaneMediaCapture) => {
     if (c.hasVideo || c.hasAudio) captures.push(c);
     listeners.get("pane-media-capture-changed")!(c);
 };
-const QUESTION = "Stop camera and microphone access?";
+const QUESTION = "Stop access to your camera?";
 const line = () => screen.queryByRole("status")?.textContent ?? "";
 
 describe("the capture line", () => {
@@ -219,6 +277,24 @@ describe("Stop camera and microphone access", () => {
         expect(screen.getByTestId("pane-a").querySelector(".modal-root")).toBeNull();
         expect(document.querySelectorAll(".modal-panel")).toHaveLength(1);
         expect(revokeMedia).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["camera and microphone", { hasAudio: true, microphone: true }],
+        ["screen", { camera: false, screen: true }],
+        ["microphone", { hasVideo: false, camera: false, hasAudio: true, microphone: true }],
+    ])("names only what is in use: %s", async (devices, over) => {
+        say(camera("b", over));
+        fireEvent.click(screen.getByText("Stop"));
+        expect(await screen.findByText(`Stop access to your ${devices}?`)).toBeTruthy();
+    });
+
+    it("a device that starts while the question is open is named in it", async () => {
+        say(camera("b"));
+        fireEvent.click(screen.getByText("Stop"));
+        await screen.findByText(QUESTION);
+        say(camera("b", { hasAudio: true, microphone: true }));
+        expect(screen.queryByText("Stop access to your camera and microphone?")).not.toBeNull();
     });
 
     it("Stop and reload revokes that pane's grant; Cancel does nothing and can be asked again", async () => {
@@ -307,5 +383,51 @@ describe("Stop camera and microphone access", () => {
         fireEvent.click(yes);
         await vi.advanceTimersByTimeAsync(6_000);
         expect(line()).toContain("Close the pane to end it");
+    });
+
+    describe("when the host doesn't answer", () => {
+        type Left = { live: boolean; capturing: boolean };
+        /** Stop, with an answer that comes only when `give` is called. */
+        const stopUnanswered = async () => {
+            let give!: (left: Left) => void;
+            revokeMedia.mockImplementationOnce(() => new Promise<Left>((r) => (give = r)));
+            fireEvent.click(screen.getByText("Stop"));
+            fireEvent.click(await screen.findByText("Stop and reload"));
+            return (left: Left) => give(left);
+        };
+
+        it("Stop says so and can be used again; the line stays", async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            say(camera("b"));
+            await stopUnanswered();
+            expect(line()).toContain("Stopping");
+            await vi.advanceTimersByTimeAsync(11_000);
+            expect(line()).toContain("AgentMux couldn't stop it");
+            expect(line()).toContain("is using your camera");
+            expect((screen.getByText("Stop").closest("button") as HTMLButtonElement).disabled).toBe(false);
+        });
+
+        it("a late answer that it is over takes the line away on the host's word", async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            say(camera("b"));
+            const give = await stopUnanswered();
+            await vi.advanceTimersByTimeAsync(11_000);
+            captures = [];
+            give({ live: true, capturing: false });
+            await vi.waitFor(() => expect(line()).toBe(""));
+        });
+
+        it("the late answer to a first Stop doesn't change what the second one says", async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            say(camera("b"));
+            const first = await stopUnanswered();
+            await vi.advanceTimersByTimeAsync(11_000);
+            await stopUnanswered();
+            expect(line()).toContain("Stopping");
+            first({ live: false, capturing: true });
+            await vi.advanceTimersByTimeAsync(100);
+            expect(line()).toContain("Stopping");
+            expect(line()).not.toContain("Quit AgentMux");
+        });
     });
 });

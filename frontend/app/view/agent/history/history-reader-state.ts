@@ -96,8 +96,8 @@ interface HistoryActions {
     appendRecords(text: string): void;
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
-    /** Read again what could not be read. True when the reader then lands on a message by itself. */
-    again(): Promise<boolean>;
+    /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
+    again(left: () => boolean): Promise<boolean>;
     load(): Promise<void>;
     loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
     loadOlder(): Promise<void>;
@@ -106,11 +106,22 @@ interface HistoryActions {
     loadNewer(): Promise<void>;
     backToLatest(): Promise<void>;
     openArchive(zone: string | null): void;
+    /** A place picked before its line is known. Answers whether it is still the newest one asked for. */
+    pickPlace(): () => boolean;
     jumpTo(line: number): void;
     onWheel(e: WheelEvent): void;
 }
 
 export type HistoryReader = ReturnType<typeof createHistoryReader>;
+
+/** The reader chose a place here: what was asked for before it, a landing too, moves nothing any more. */
+export function choosePlace(s: HistoryReader): number {
+    if (untrack(s.landing)) {
+        s.forgetLanding?.();
+        s.setLanding(false);
+    }
+    return ++s.placeSeq;
+}
 
 /** What the reader shows and how far it has read: the mode, the lines loaded, the loading and error flags. */
 function createReadSignals(props: AgentHistoryViewProps) {
@@ -248,6 +259,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         disposed: false,
         cursor: null as TranscriptCursor | null,
         loadSeq: 0,
+        // Counts the places asked for, from outside or in the reader: only the newest moves it.
+        placeSeq: 0,
         skippedSeen: 0,
         genChangesSeen: 0,
         // What arrived while the tab was hidden:
@@ -258,7 +271,7 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         // Set by the list: read the next older page with the reader's place kept; false when it is busy and read nothing.
         pageOlder: undefined as (() => boolean) | undefined,
         // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
-        landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
+        landOnNewest: undefined as ((beforeLine?: number, left?: () => boolean) => void) | undefined,
         // Set by the view: the reader was put somewhere by something other than Up.
         forgetLanding: undefined as (() => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,

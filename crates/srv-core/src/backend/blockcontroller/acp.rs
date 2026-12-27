@@ -365,7 +365,7 @@ pub const NOT_RUNNING: &str = "ACP process not running";
 pub const SESSION_NOT_OPEN: &str = "the agent's session is not open yet";
 
 /// Whether `text` is AgentMux's own `/compact` (with or without a focus).
-pub(super) fn is_compact_command(text: &str) -> bool {
+pub(crate) fn is_compact_command(text: &str) -> bool {
     text.trim() == "/compact" || text.starts_with("/compact ")
 }
 
@@ -378,19 +378,25 @@ pub(super) struct AnnouncedCommand {
 }
 
 impl AcpInner {
-    /// `message` waits in the queue (`pending_prompt`) behind what is already there.
-    fn queue(&mut self, message: String) {
+    /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
+    /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
+    /// the message is queued with, so the process or a model choice cannot change between the two.
+    fn queue(&mut self, message: String) -> Result<(), String> {
+        if is_compact_command(&message) {
+            return Err(SESSION_NOT_OPEN.to_string());
+        }
         self.pending_prompt = Some(self.joined_with_queue(message));
+        Ok(())
     }
 
     /// Queue `message` and answer true while a local→hosted model choice is held: nothing is sent until the person
     /// picks (#49491).
-    fn hold_for_model_choice(&mut self, message: &str) -> bool {
+    fn hold_for_model_choice(&mut self, message: &str) -> Result<bool, String> {
         if self.pending_model_choice.is_none() {
-            return false;
+            return Ok(false);
         }
-        self.queue(message.to_string());
-        true
+        self.queue(message.to_string())?;
+        Ok(true)
     }
 
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
@@ -735,7 +741,7 @@ impl AcpController {
                         if inner.pending_model_choice.is_some() {
                             kept(may_wait)?;
                         }
-                        if inner.hold_for_model_choice(&message) {
+                        if inner.hold_for_model_choice(&message)? {
                             return Ok(SendOutcome::Deferred);
                         }
                         // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
@@ -747,7 +753,7 @@ impl AcpController {
                                     return Err(TURN_RUNNING.to_string());
                                 }
                                 kept(may_wait)?;
-                                inner.queue(message);
+                                inner.queue(message)?;
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
@@ -785,7 +791,7 @@ impl AcpController {
                         // flushes, after the sender was told "delivered": it is told now.
                         check_confirmed(&inner)?;
                         kept(may_wait)?;
-                        inner.queue(message);
+                        inner.queue(message)?;
                         return Ok(SendOutcome::Deferred);
                     }
                 }
@@ -1176,6 +1182,8 @@ impl Controller for AcpController {
         };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {
+            // The host's key and sign-in don't apply in the container: the last host run's note goes.
+            crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, None);
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
         let mut env_vars = self.start_env(&block_meta)?;
@@ -1187,8 +1195,10 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
-        let (vertex, vertex_project) =
-            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
+        let (vertex, vertex_project, signs_in_with) =
+            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())
+                .inspect_err(|_| crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, None))?; // no address from the last run
+        crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, signs_in_with.as_ref());
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));

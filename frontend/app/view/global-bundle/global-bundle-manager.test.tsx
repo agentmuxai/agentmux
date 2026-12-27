@@ -348,6 +348,23 @@ describe("GlobalBundleManager — share with limited providers", () => {
 });
 
 describe("GlobalBundleManager — tiles first", () => {
+    // Cut at one line, a tile wide enough for only the shared words reads like every other built-in one.
+    test("a built-in entry's tile is named by what differs, with the full name in its hover and for screen readers", async () => {
+        const full = "AgentMux Operator Config: Building widgets";
+        listMemoriesMock.mockResolvedValue([
+            bundle("sys-1", full, "w", { is_system: true }),
+            bundle("sys-2", "AgentMux Operator Config: MuxAPI", "m", { is_system: true }),
+            bundle("mine", "AgentMux Operator Config: my notes", "n"),
+        ]);
+        render(() => <GlobalBundleManager />);
+
+        // A person's own entry keeps its whole name, whatever it starts with.
+        await waitFor(() => expect(tileTitles().slice(0, 3)).toEqual(["Building widgets", "MuxAPI", "AgentMux Operator Config: my notes"]));
+        const tile = document.querySelector('[data-id="sys-1"]');
+        expect(tile?.querySelector(".memory-file-card-title")?.getAttribute("data-hover-tip")).toBe(full);
+        expect(tile?.getAttribute("aria-label")?.startsWith(full)).toBe(true);
+    });
+
     test("one tile per entry (system first, badged), then CLAUDE.md, what a host agent is delivered, and + Add memory last", async () => {
         listMemoriesMock.mockResolvedValue([
             bundle("g-b", "Beta", "b", { sort_order: 1 }),
