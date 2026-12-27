@@ -1,0 +1,84 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// read_guard.js, what read_script.rs puts in a reading script's world: run as the same text the host sends. That the browser
+// stops a script that would change something is tested against the real browser (scripts/browser-look).
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import { beforeEach, describe, expect, it } from "vitest";
+
+const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "read_guard.js"), "utf8");
+let window, fields;
+
+/** The page `html` with the guard in it, under the name `check`. */
+function guard(html, before = () => {}) {
+    window = new JSDOM(html, { url: "https://shop.example/", runScripts: "outside-only" }).window;
+    window.opener = {};
+    before(window.document);
+    fields = window.eval(`(${src})("check")`).fields;
+}
+const run = (script) => window.eval(`check();\n${script}`);
+
+beforeEach(() => guard("<p id=a>text</p><iframe id=f></iframe><input name=q>"));
+
+describe("read_guard: what a reading script can't get at", () => {
+    it.each(["document.cookie", "localStorage.length", "sessionStorage", "opener"])("%s", (read) => {
+        expect(() => run(read)).toThrow("a reading script can't use");
+    });
+
+    it("closes them in a frame of the page too, also by the frame's own getter", () => {
+        for (const read of [
+            "f.contentDocument.cookie",
+            "window[0].localStorage",
+            `Object.getOwnPropertyDescriptor(window[0].Document.prototype, "cookie").get.call(document)`,
+        ]) {
+            expect(() => run(read), read).toThrow("a reading script can't use");
+        }
+    });
+
+    it("lets the text of the page be read", () => {
+        expect(run(`document.querySelector("#a").textContent`)).toBe("text");
+    });
+});
+
+describe("read_guard: the check in the same step as the script", () => {
+    it("stops when a frame was added after the page was prepared", () => {
+        window.document.body.append(window.document.createElement("iframe"));
+        expect(() => run("1")).toThrow("the page changed");
+    });
+
+    it("stops when a field was filled after the page was prepared, and goes on for one that was looked at", () => {
+        window.document.querySelector("input").value = "made-up";
+        expect(() => run("1")).toThrow("the page changed");
+        guard("<input name=q value=made-up>");
+        window.check.allow();
+        expect(run("1")).toBe(1);
+    });
+
+    it("can't be taken away by a function the script declares", () => {
+        window.document.body.append(window.document.createElement("iframe"));
+        expect(() => run("function Set(){ return { has: () => true, add() {} } }\nfunction Error(){}\n1")).toThrow("the page changed");
+        expect(() => run("function check(){}\n1")).toThrow();
+    });
+});
+
+describe("read_guard: the fields it answers", () => {
+    it("are those that hold something, with what tells their kind and never what they hold", () => {
+        guard(`<label>Password <input type=password name=pw value=made-up-secret></label><input name=empty><input type=checkbox value=on>
+               <textarea aria-label=Note>made-up-note</textarea><input type=hidden name=token value=made-up-token>`);
+        expect(fields.map((f) => f.localName)).toEqual(["input", "textarea", "input"]);
+        expect(fields[0]).toEqual({ localName: "input", attributes: ["type", "password", "name", "pw"], label: "Password" });
+        expect(fields[1].label).toBe("Note");
+        expect(JSON.stringify(fields)).not.toMatch(/made-up/);
+    });
+
+    it("are found in a frame and in a shadow root", () => {
+        guard("<iframe></iframe><div></div>", (doc) => {
+            doc.querySelector("iframe").contentDocument.body.innerHTML = "<input name=in-frame value=x>";
+            doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = "<input name=in-shadow value=x>";
+        });
+        expect(fields.map((f) => f.attributes[1]).sort()).toEqual(["in-frame", "in-shadow"]);
+    });
+});

@@ -10,7 +10,7 @@
 // check on code nobody compiled. So each rule gets its own adversarial cases,
 // and every case that should RUN is written as the assertion, not implied.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -931,6 +931,49 @@ describe("R11 — the known-vulnerability check runs when a lock file, a manifes
         const run = (...files) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), ...files], { encoding: "utf8" }).stdout;
         expect(run("Cargo.lock")).toContain("deps=true\n");
         expect(run("crates/srv/src/lib.rs")).toContain("deps=false\n");
+    });
+});
+
+describe("R13 — Browser watch and eval run in the real browser when the runtime or their code changes", () => {
+    const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+    it("runs for the CEF runtime's pin, the crate's version, the code of the two and the check itself", () => {
+        for (const p of [
+            "scripts/cef-build/cef-runtime-pins.sh",
+            "scripts/resolve-cef-runtime.sh",
+            "scripts/browser-look-check.sh",
+            "Cargo.lock",
+            "crates/cef/Cargo.toml",
+            "crates/cef/examples/look_check.rs",
+            "crates/cef/src/look_check/cases.rs",
+            "crates/cef/src/browser_api/read_script.rs",
+            "crates/cef/src/browser_api/watch.rs",
+            "crates/cef/src/browser_api/scripts/read_guard.js",
+            "crates/cef/src/browser_api/scripts/watch_trace.js",
+            ".github/workflows/ci-pr.yml",
+        ]) {
+            expect(classifyChanges([p]).look, p).toBe(true);
+            // A renamed file can't drop out unseen.
+            expect(existsSync(join(repo, p)), p).toBe(true);
+        }
+    });
+
+    it("does not run for another change to the crate, a source change, a doc or a release that only moves the version", () => {
+        for (const p of ["crates/cef/src/ipc.rs", "crates/srv/src/lib.rs", "frontend/app/App.tsx", "docs/specs/A.md"]) {
+            expect(classifyChanges([p]).look, p).toBe(false);
+        }
+        const release = classifyPullFiles([
+            { filename: "package.json", patch: '@@ -1,3 +1,3 @@\n {\n-    "version": "0.1.0",\n+    "version": "0.1.1",\n }' },
+            { filename: "Cargo.lock", patch: '@@ -1,3 +1,3 @@\n [[package]]\n-version = "0.1.0"\n+version = "0.1.1"' },
+        ]);
+        expect(release).toMatchObject({ version_only: true, look: false });
+    });
+
+    it("runs on anything unrecognised, and prints the output the workflow reads", () => {
+        for (const files of [[], undefined, ["docs/a.md", 7]]) expect(classifyChanges(files).look).toBe(true);
+        const run = (...files) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), ...files], { encoding: "utf8" }).stdout;
+        expect(run("Cargo.lock")).toContain("look=true\n");
+        expect(run("crates/srv/src/lib.rs")).toContain("look=false\n");
     });
 });
 

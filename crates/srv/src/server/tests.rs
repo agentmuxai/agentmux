@@ -1305,7 +1305,7 @@ async fn ui_browser_navigate_surfaces_the_host_side_shared_target_rejection() {
 async fn ui_browser_eval_returns_host_result() {
     let state = test_state();
     let port = spawn_fake_browser_api(
-        r#"{"ok":true,"data":{"result":"hello","type":"string","exception":null}}"#,
+        r#"{"ok":true,"data":{"text":"hello","type":"string","cut":false,"frames":[]}}"#,
         "tok-abc",
     )
     .await;
@@ -1313,7 +1313,11 @@ async fn ui_browser_eval_returns_host_result() {
         port,
         token: "tok-abc".to_string(),
     });
-    let (_agent_id, auth) = signed_ui_auth(&state, "b1");
+    let (agent_id, auth) = signed_ui_auth(&state, "b1");
+    let mut pane = crate::backend::obj::Block { oid: agent_id.replacen("test-agent", "b1", 1), ..Default::default() };
+    pane.meta.insert("view".into(), serde_json::json!("browser"));
+    pane.meta.insert("browser:identity".into(), serde_json::json!("profile:p-looker"));
+    state.mstore.insert(&mut pane).unwrap();
     let mut body = auth;
     body["script"] = serde_json::json!("document.title");
     let app = build_router(state);
@@ -1331,7 +1335,7 @@ async fn ui_browser_eval_returns_host_result() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["data"]["result"], "hello");
+    assert_eq!(json["data"]["text"], "hello");
 }
 
 #[tokio::test]
