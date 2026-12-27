@@ -209,6 +209,7 @@ mod tests {
         }
         let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), meta, ..Default::default() };
         state.mstore.insert(&mut block).unwrap();
+        crate::sagas::park_agents_tests::bind_agent(state, uid, &block.oid);
         crate::backend::blockcontroller::register_controller(&block.oid, std::sync::Arc::new(Reporting(block.oid.clone(), status)));
         state.reactive_handler.register_agent_full("pc-detached", &block.oid, None, 0, None, Some(uid), "t").unwrap();
         block.oid
@@ -296,6 +297,32 @@ mod tests {
         for uid in [&term_uid, &stopped_uid, &off_uid] {
             assert!(!state.reactive_handler.has_uid_registration(uid), "{uid}");
         }
+    }
+
+    /// The window also unregisters when a pane goes from one agent to another. The block is no longer the first agent's,
+    /// so that goes through, also while the latest launch in the block is still the first agent's.
+    #[tokio::test]
+    async fn the_agent_a_pane_left_is_unregistered() {
+        use crate::sagas::park_agents_tests::{bind_agent, seed_agent_block, seed_workspace};
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let [a, b] = ["a", "b"].map(|n| format!("pc-{n}-{tag}"));
+        let [a_name, a_stable] = ["name", "stable"].map(|n| format!("{a}-{n}"));
+        let block = seed_agent_block(&state, &tabs[0], &a).await;
+        running_and_registered(&state, &block, &a);
+        state.reactive_handler.register_agent_full(&a_name, &block, None, 0, Some(&a_stable), Some(&a), "t").unwrap();
+        bind_agent(&state, &b, "pc-another-block");
+        let mut pane = state.mstore.must_get::<crate::backend::obj::Block>(&block).unwrap();
+        pane.meta.insert("agentId".to_string(), json!(b));
+        state.mstore.update(&mut pane).unwrap();
+
+        unregister(&state, &block, false).await;
+
+        for name in [&a_name, &a_stable] {
+            assert!(state.reactive_handler.get_agent(name).is_none(), "{name} must not reach the pane that is now {b}'s");
+        }
+        assert!(!state.reactive_handler.has_uid_registration(&a));
     }
 
     fn running_and_registered(state: &AppState, block_id: &str, uid: &str) {

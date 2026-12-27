@@ -42,7 +42,8 @@ fn lost_the_conversation(block: &Block) -> bool {
 
 /// Whether the block's agent stays when its pane's view goes: the block is in no tab (`Command::ParkBlock`: detached, or
 /// kept when its pane closed) or a close would park it (`park_agents::keeps_block`), it has a controller, and its agent
-/// was not stopped. The pane's × takes the view away before srv parks the block, so "parked" alone comes too late. A
+/// was not stopped, and what is registered on it is the agent it belongs to now (a pane that went to another agent
+/// unregisters the first). The pane's × takes the view away before srv parks the block, so "parked" alone comes too late. A
 /// controller that runs one process per turn (every container agent) reads as done between turns, so the process says
 /// nothing here: a stop is what `agent:desired` records. False for an empty or unknown id.
 pub(crate) fn stays_without_its_view(state: &AppState, block_id: &str) -> bool {
@@ -50,8 +51,13 @@ pub(crate) fn stays_without_its_view(state: &AppState, block_id: &str) -> bool {
     if block_id.is_empty() || blockcontroller::get_controller(block_id).is_none() {
         return false;
     }
+    let Some(registered) = state.reactive_handler.get_agent_by_block(block_id).and_then(|r| r.uid) else {
+        return false;
+    };
     state.mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| {
-        desired_of(&b).as_deref() != Some(DESIRED_STOPPED) && (is_parked(&b) || crate::sagas::park_agents::keeps_block(state, block_id))
+        desired_of(&b).as_deref() != Some(DESIRED_STOPPED)
+            && (is_parked(&b) || crate::sagas::park_agents::keeps_block(state, block_id))
+            && crate::sagas::park_agents::agent_now(state, block_id).as_deref() == Some(registered.as_str())
     })
 }
 
