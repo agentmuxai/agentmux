@@ -66,7 +66,7 @@ pub struct MspController {
     id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
-    /// Serializes `ensure_started`, so two deliveries can't both start it.
+    /// One start at a time: two messages, or a message and the window that shows the pane, can't both start it.
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (see the ACP controller).
     auth_key: String,
@@ -388,7 +388,7 @@ impl MspController {
             tracing::info!(block_id = %self.block_id, "[msp] the pane names another sign-in folder: restarting muse serve on it");
             Controller::stop(self, true, STATUS_DONE)?;
         }
-        Controller::start(self, block_meta, None, false)
+        self.start_now(block_meta)
     }
 
     /// The env a start gives `muse serve`, on the linked account's folder when there is one. Records that folder, which
@@ -758,8 +758,9 @@ impl super::resync_steps::LeftStopped for MspController {
     }
 }
 
-impl Controller for MspController {
-    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+impl MspController {
+    /// Start `muse serve`. The caller holds `start_lock` and found it not running.
+    fn start_now(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
         use super::super::obj::meta_get_string;
         let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
         let cmd = meta_get_string(&block_meta, super::META_KEY_CMD, "");
@@ -793,6 +794,16 @@ impl Controller for MspController {
             super::msp_workspace_mcp::carry_env_by_reference(&cwd, &env_vars);
         }
         self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
+    }
+}
+
+impl Controller for MspController {
+    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+        let _one_at_a_time = self.start_lock.lock().unwrap();
+        if self.is_running() {
+            return Ok(());
+        }
+        self.start_now(block_meta)
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {

@@ -75,6 +75,8 @@ pub struct AppServerController {
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     self_ref: Mutex<Option<Weak<Self>>>,
+    /// One start at a time: a message and the window that shows the pane can't both start it.
+    start_lock: Mutex<()>,
 }
 
 impl AppServerController {
@@ -103,7 +105,19 @@ impl AppServerController {
             filestore,
             health_monitor: Arc::new(TurnActivityTracker::for_block(block_id, broker_for_turns.as_ref())),
             self_ref: Mutex::new(None),
+            start_lock: Mutex::new(()),
         }
+    }
+
+    /// Run the app server of the pane `block_meta` describes, in the block's process tracker.
+    fn spawn_tracked(&self, block_meta: &crate::backend::obj::MetaMapType) -> Result<Arc<AppServerProcess>, String> {
+        let mut command = self.command_from_meta(block_meta)?;
+        crate::backend::process_tracker::registry::place_spawn(&self.block_id, &mut command, true);
+        let process = Arc::new(AppServerProcess::spawn(command, AppServerLimits::default()).map_err(|error| error.to_string())?);
+        if let Some(pid) = process.pid() {
+            crate::backend::process_tracker::registry::track_spawned_agent(&self.block_id, pid);
+        }
+        Ok(process)
     }
 
     /// The store the Vault is opened from, for a `vault:<entry id>` held by a credential variable.
@@ -502,19 +516,12 @@ impl Controller for AppServerController {
         _rt_opts: Option<serde_json::Value>,
         _force: bool,
     ) -> Result<(), String> {
+        let _one_at_a_time = self.start_lock.lock().unwrap();
         if self.inner.lock().unwrap().process.is_some() {
             return Ok(());
         }
         let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
-        let mut command = self.command_from_meta(&block_meta)?;
-        crate::backend::process_tracker::registry::place_spawn(&self.block_id, &mut command, true);
-        let process = Arc::new(
-            AppServerProcess::spawn(command, AppServerLimits::default())
-                .map_err(|error| error.to_string())?,
-        );
-        if let Some(pid) = process.pid() {
-            crate::backend::process_tracker::registry::track_spawned_agent(&self.block_id, pid);
-        }
+        let process = self.spawn_tracked(&block_meta)?;
         let process_for_task = process.clone();
         let weak = self.self_ref.lock().unwrap().clone();
         self.inner.lock().unwrap().process = Some(process.clone());

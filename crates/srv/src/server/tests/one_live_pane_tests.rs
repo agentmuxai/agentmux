@@ -240,6 +240,36 @@ async fn two_panes_that_start_an_agent_at_the_same_moment_run_it_once() {
     }
 }
 
+/// A window shows the pane and a message comes in at the same moment, and both find the agent not running: it is started once,
+/// neither is refused, and the pane never says that its agent is open in itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_and_a_message_that_start_one_pane_at_the_same_moment_start_it_once() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        for round in 0..8 {
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            let pane = agent.pane(&state, Some(&holder));
+            assert_eq!(show(&state, &pane), "done", "{kind}: a controller and no process");
+            state.mstore.delete::<Block>(&holder).unwrap();
+            let together = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+            let window = tokio::spawn({
+                let (state, pane, together) = (state.clone(), pane.clone(), together.clone());
+                async move {
+                    together.wait().await;
+                    show(&state, &pane)
+                }
+            });
+            together.wait().await;
+            message(&state, &pane).await.unwrap_or_else(|e| panic!("{kind} round {round}: {e}"));
+            window.await.unwrap();
+            assert!(!says_open_elsewhere(&state, &pane), "{kind} round {round}");
+            assert_eq!((status(&pane).as_str(), agent.starts(1).await.len()), ("running", 1), "{kind} round {round}");
+            end(&[&pane]);
+        }
+    }
+}
+
 /// What the other pane had ends with its process, however it ended: the closed pane then starts the agent with a message, and
 /// nobody has to press Move here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

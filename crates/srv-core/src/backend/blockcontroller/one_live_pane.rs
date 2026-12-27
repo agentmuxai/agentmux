@@ -130,11 +130,15 @@ impl Drop for Claim {
 }
 
 /// Start the agent of pane `block_id` there, or the refusal when another pane runs it or is starting it. `None` for a pane
-/// whose agent is not known: nothing can be said about a second one.
+/// whose agent is not known: nothing can be said about a second one. A controller starts once at a time, so a start this pane
+/// has already is by the controller that is replacing the one that asks: refused, and not as open in another pane.
 pub fn claim(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
     let Some(store) = store else { return Ok(None) };
     let Some(agent) = agent_of(store, block_id, meta) else { return Ok(None) };
     let mut starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if starting.get(&agent).is_some_and(|pane| pane == block_id) {
+        return Err("This pane is starting its agent. Try again in a few seconds.".to_string());
+    }
     let other = starting.get(&agent).cloned().or_else(|| runs_in(store, &agent, block_id));
     if let Some(other) = other {
         tracing::warn!(block_id, agent, holder_block = %other, "the agent is not started: it is open in another pane");
