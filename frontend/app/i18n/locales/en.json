@@ -5747,6 +5747,7 @@
     "sandboxedWidget.leftPage": "{{name}} left its page and was stopped.",
     "openFailed.named": "Couldn't open {{name}}",
     "openFailed.link": "Couldn't open the link",
+    "openFailed.agentElsewhere": "{{name}} runs on {{computer}}",
     "docTabs.unpinTab": "Unpin Tab",
     "docTabs.pinTab": "Pin Tab",
     "docTabs.copyPath": "Copy Path",

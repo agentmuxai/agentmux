@@ -7,6 +7,7 @@
  * `open` calls one of these and never opens a pane itself; the registry test reads the kinds' source to prove it.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { asGesture } from "@/app/store/trail-hooks";
 import { siteOf } from "./bare-domain";
 import type { Destination, OpenOptions, OpenResult } from "./types";
@@ -57,17 +58,45 @@ export function openPlaceEntity(dest: Extract<Destination, { kind: "place" }>): 
     });
 }
 
-/** An agent of this computer: its pane is shown, or opened, as the palette and the Swarm do. An agent of another
- *  computer waits for the deep-links framework's remote pane. */
-export function openAgentEntity(dest: Extract<Destination, { kind: "agent" }>): Promise<OpenResult> {
+type AgentDestination = Extract<Destination, { kind: "agent" }>;
+
+/** The agent a link names, by its uid, its name or its id (the slug messages and tasks use), in the order srv's
+ *  `select_openable_agent` reads them. One that isn't settled here (nobody has it, or two agents share the id) stays as
+ *  written: srv refuses it and says why. */
+async function linkedAgent(dest: AgentDestination): Promise<{ agent_id: string; name: string }> {
+    const asWritten = { agent_id: dest.id, name: dest.name };
+    const { sharedAgentRuntime } = await import("@/app/store/agent-runtime-live");
+    if (sharedAgentRuntime().rowOf(dest.id)) return asWritten;
+    const { RpcApi } = await import("@/app/store/rpc-api");
+    const { TabRpcClient } = await import("@/app/store/rpc-util");
+    const all = (await RpcApi.ListAgentDefinitionsCommand(TabRpcClient).catch(() => null)) ?? [];
+    const agents = all.filter((a) => !a.is_seeded);
+    const wanted = dest.id.trim().toLowerCase();
+    const bySlug = agents.filter((a) => a.slug.toLowerCase() === wanted);
+    const found =
+        agents.find((a) => a.id === dest.id.trim()) ??
+        agents.find((a) => a.name.toLowerCase() === wanted) ??
+        (bySlug.length === 1 ? bySlug[0] : undefined);
+    return found ? { agent_id: found.id, name: found.name } : asWritten;
+}
+
+/** An agent of another computer: nothing opens it from a link yet, so the link says where it runs. Opening its pane
+ *  here, once the two computers are paired, goes in this function. (For a link that names no computer, srv's
+ *  `AGENT_ELSEWHERE` refusal says the same.) */
+function openElsewhere(dest: AgentDestination, computer: string): never {
+    throw new Error(t("openFailed.agentElsewhere", { name: dest.name, computer }));
+}
+
+/** An agent of this computer: its pane is shown, or opened, as the palette and the Swarm do. */
+export function openAgentEntity(dest: AgentDestination): Promise<OpenResult> {
     return attempt(async () => {
         const { getHostName } = await import("@/app/store/misc-utils");
         const here = getHostName().toLowerCase();
         if (dest.computer && here && dest.computer.toLowerCase() !== here) {
-            throw new Error("That agent runs on another computer");
+            openElsewhere(dest, dest.computer);
         }
         const { goToAgent } = await import("@/app/modals/palette-agents");
-        await goToAgent({ agent_id: dest.id, name: dest.name });
+        await goToAgent(await linkedAgent(dest));
     });
 }
 
