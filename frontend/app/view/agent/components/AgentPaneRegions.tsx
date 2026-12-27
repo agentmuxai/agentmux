@@ -159,6 +159,7 @@ export function AgentComposerRegion(props: {
                         host={remote().hostname}
                         agent={() => remote().target.agent}
                         live={() => remote().connection().state === "live"}
+                        ended={() => remote().connection().state === "ended"}
                     />
                 )}
             </Show>
