@@ -1086,6 +1086,39 @@ mod tests {
         blockcontroller::delete_controller(&a);
     }
 
+    /// A program that a finished command left running is no declared task, and its own starter is gone. It is background
+    /// work like any other: kept, or ended when that is asked.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_keeps_or_ends_what_a_finished_command_left_running() {
+        use std::os::windows::process::CommandExt as _;
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let a = seed_block(&state, &tab_id).await;
+        let mut command = std::process::Command::new("cmd")
+            .raw_arg("/C ping -n 2 127.0.0.1 & start /b ping -n 60 127.0.0.53")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        state.process_tracker.assign_kind(&a, command.id(), true).unwrap();
+        command.wait().unwrap();
+        let left = || state.process_tracker.list_block(&a).len();
+        assert_eq!(left(), 1);
+
+        register_slow(&a, 0);
+        let kept = crate::sagas::agent_teardown::stop(&state, &a, true, Some(false)).await.unwrap();
+        assert_eq!((kept.stopped_background, left()), (0, 1));
+
+        register_slow(&a, 0);
+        let stopped = crate::sagas::agent_teardown::stop(&state, &a, true, Some(true)).await.unwrap();
+        let still = left();
+        state.process_tracker.remove(&a);
+        assert_eq!(still, 0, "it goes on although background work was to end");
+        assert!(stopped.stopped_background >= 1);
+        blockcontroller::delete_controller(&a);
+    }
+
     /// A controller whose stop fails.
     struct FailingStop(String);
 

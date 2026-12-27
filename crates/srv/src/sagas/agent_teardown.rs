@@ -75,9 +75,10 @@ pub struct Policy {
     pub release_claims: bool,
     /// Stop the srv-spawned `Shell()` sessions it started (R3).
     pub stop_shell_sessions: bool,
-    /// Stop its declared `run_in_background` tasks (R2) explicitly. A
-    /// graceful close takes them anyway with the tracker; this is for Stop,
-    /// which keeps the tracker (spec §5, §7.4).
+    /// Stop its background work explicitly: its declared `run_in_background`
+    /// tasks (R2) and, for Stop, whatever else its tracker lists. A graceful
+    /// close takes all of it anyway with the tracker; this is for Stop, which
+    /// keeps the tracker (spec §5, §7.4).
     pub stop_background: bool,
     /// Stop a container agent's container (R6), which also drops its
     /// dev-proxy routes. Stopped, not removed: the next launch restarts it
@@ -111,10 +112,10 @@ impl Policy {
         Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false, keep_typed: true }
     }
     /// Stop (`agent.stop`, `FleetBulkStop`): the CLI, and its background
-    /// tasks only if asked; its claims go back to the pool (spec §5). The
-    /// block, its `Shell()` sessions and drawers stay.
+    /// work only if asked: all of it then, its `Shell()` sessions too. Its
+    /// claims go back to the pool (spec §5). The block and its drawers stay.
     pub const fn stop(graceful: bool, stop_background: bool) -> Self {
-        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: false, stop_background, stop_container: false, dock_floaters: true, keeps_sessions: false, keep_typed: false }
+        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: stop_background, stop_background, stop_container: false, dock_floaters: true, keeps_sessions: false, keep_typed: false }
     }
     /// The watchdog's max-runtime / idle stop: the CLI only, as it always
     /// has been. Its claims stay, since it may be restarted on the next
@@ -159,7 +160,8 @@ pub struct TeardownReport {
     pub stopped_shells: usize,
     /// Cron jobs still targeting the agent (kept).
     pub crons_targeting: Vec<String>,
-    /// Background tasks stopped explicitly (Stop with `stop_background`).
+    /// Background tasks, and other programs it left running, stopped
+    /// explicitly (Stop with `stop_background`).
     pub stopped_background: usize,
     /// Stop only: the CLI stop failed. Nothing else was touched (claims and
     /// background tasks stay), and [`stop`] returns this as its error.
@@ -453,6 +455,9 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         ..Default::default()
     };
 
+    // Before the stop: what is told apart from what a new CLI of the agent's runs.
+    let cli = if policy.stop_background { state.process_tracker.roots_running(block_id) } else { Vec::new() };
+
     // Stop: the CLI first. If it fails the agent is still running, so its
     // claims and background tasks must stay too (ReAgent P1 on #4174).
     if let CliStop::StopOnly { graceful } = policy.cli {
@@ -484,8 +489,11 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             .count();
     }
 
-    if policy.stop_background && !before.background_tasks.is_empty() {
+    if policy.stop_background {
         report.stopped_background = stop_background_tasks(&before).await;
+        if matches!(policy.cli, CliStop::StopOnly { .. }) {
+            report.stopped_background += super::end_leftovers::end_all(&state.process_tracker, block_id, cli).await;
+        }
     }
 
     match policy.cli {
@@ -625,6 +633,9 @@ async fn compose_containers_left(
 /// Stop the agent's running `run_in_background` tasks, each with its process
 /// tree, after re-checking each PID is still that task. Returns how many.
 async fn stop_background_tasks(before: &AgentResources) -> usize {
+    if before.background_tasks.is_empty() {
+        return 0;
+    }
     let tasks = before.background_tasks.clone();
     tokio::task::spawn_blocking(move || {
         let pids = agent_resources::live_background_pids(&tasks);
@@ -969,9 +980,10 @@ mod tests {
         assert_eq!(Policy::close(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false, keep_typed: true });
         assert_eq!(Policy::quit(), Policy { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false, keep_typed: true });
         assert_eq!(Policy::stop(false, false).cli, CliStop::StopOnly { graceful: false });
-        // Stop releases claims and keeps shells; background tasks as asked.
-        assert!(Policy::stop(true, false).release_claims && !Policy::stop(true, false).stop_shell_sessions);
-        assert!(Policy::stop(true, true).stop_background && !Policy::stop(true, false).stop_background);
+        // Stop releases claims; it keeps shells and background tasks, or ends both when asked.
+        assert!(Policy::stop(true, false).release_claims);
+        assert!(!Policy::stop(true, false).stop_shell_sessions && !Policy::stop(true, false).stop_background);
+        assert!(Policy::stop(true, true).stop_shell_sessions && Policy::stop(true, true).stop_background);
         // Containers stop with a closing agent, never on Stop or a restart.
         assert!(Policy::close().stop_container && Policy::quit().stop_container && Policy::app_exit().stop_container);
         assert!(!Policy::stop(true, true).stop_container && !Policy::replace().stop_container);

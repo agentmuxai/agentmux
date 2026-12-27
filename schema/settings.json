@@ -1950,7 +1950,7 @@
         "agent:stopkeepsbackground": {
           "type": "boolean",
           "default": true,
-          "description": "Stopping an agent keeps its background tasks (dev servers) running when the caller does not say.",
+          "description": "Stopping an agent keeps what it runs in the background (a server, a build) running when the caller does not say.",
           "x-section": "Agents"
         },
         "agents:idle_stop_minutes": {
