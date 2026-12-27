@@ -81,7 +81,17 @@ function takeReleaseForTearOff(): void {
     setCurrentDragPayload(null);
 }
 
-/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. */
+/** The drag turns out to have been cancelled: the monitor left the picture to this release, which opens no window. */
+function abandonTearOff(abort: () => void): void {
+    endLiveFollow(getApi());
+    abort();
+}
+
+/**
+ * Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. Held only on a
+ * position the release itself gave: a drag that ended with no `dragend` has only the last one seen over the window,
+ * so there the monitor, which asks where the cursor is, decides.
+ */
 function holdTab(): void {
     holdTabInWindow();
     setInsertionPoint(null);
@@ -246,8 +256,6 @@ export function useTabDragAndDrop(
                     return;
                 }
 
-                // Held only on a position the release itself gave: a drag that ended with no `dragend` has only the
-                // last one seen over the window, so the drag monitor, which asks where the cursor is, decides.
                 if (release === "stay" && nativeEffect !== undefined) return holdTab();
 
                 // Commit-on-release tear-off: the tab was released BELOW the
@@ -262,9 +270,7 @@ export function useTabDragAndDrop(
                     // and doesn't double-process this tear.
                     takeReleaseForTearOff();
                     if (maybeCancelled && (await endedByEscape(nativeEffect))) {
-                        // The drag monitor left the picture to this release, which now opens no window.
-                        endLiveFollow(getApi());
-                        abort();
+                        abandonTearOff(abort);
                         return;
                     }
                     tearOffTabAtRelease(draggedTabId, input);
