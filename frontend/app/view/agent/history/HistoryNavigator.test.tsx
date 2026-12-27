@@ -74,6 +74,7 @@ describe("HistoryNavigator", () => {
                 archiveZone={z}
                 hasNewer={() => true}
                 onOpenArchive={onOpenArchive}
+                onPick={() => () => true}
                 onJump={onJump}
                 onShowNewer={onShowNewer}
                 onLatest={onLatest}

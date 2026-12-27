@@ -15,7 +15,7 @@ import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAgentDefinitions } from "@/app/view/agent/components/agent-definition-hooks";
-import { makeHistoryAt } from "@/app/view/agent/history/history-start-at";
+import { makeHistoryAt, startOpening } from "@/app/view/agent/history/history-start-at";
 import { openOrFocusHistoryTab } from "@/app/view/agent/open-history-tab";
 import { countText } from "./dream-metrics-model";
 import { errorText } from "./dreams-model";
@@ -40,6 +40,7 @@ function EntryLine(props: { entry: HistoryEntry; topic: string; blockId: string;
     const open = async () => {
         // Read once: another agent's layer can arrive while the place is looked up, and the click was on this one's.
         const agent = props.agent;
+        const newest = startOpening();
         setOpening(true);
         setOpenFailed(null);
         try {
@@ -49,6 +50,7 @@ function EntryLine(props: { entry: HistoryEntry; topic: string; blockId: string;
                 first_pos: e().first_pos,
                 last_pos: e().last_pos,
             });
+            if (!newest()) return;
             await openOrFocusHistoryTab({
                 currentBlockId: props.blockId,
                 agentId: agent.id,

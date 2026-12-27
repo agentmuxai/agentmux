@@ -263,6 +263,20 @@ describe("Memory → History", () => {
         expect(openHistory.mock.calls[0][0].at.zone).toBeUndefined();
     });
 
+    it("ends on the entry clicked last when the first one's place is found after it", async () => {
+        const found: ((at_byte: number) => void)[] = [];
+        rpc.HistoryEntryLocationCommand.mockImplementation(() => new Promise((resolve) => found.push((at_byte) => resolve({ zone: "", at_byte }))));
+        render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
+        const buttons = await screen.findAllByRole("button", { name: "Open conversation" });
+        fireEvent.click(buttons[0]);
+        fireEvent.click(buttons[1]);
+        found[1](200);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        found[0](100);
+        await waitFor(() => expect(buttons[0]).toBeEnabled());
+        expect(openHistory.mock.calls.map((c) => c[0].at.at_byte)).toEqual([200]);
+    });
+
     it("opens an entry from an archived conversation in its archive, and says when it cannot", async () => {
         rpc.HistoryEntryLocationCommand.mockResolvedValue({ zone: "agent:b:archive:1700000000000", at_byte: 42 });
         const first = render(() => <HistoryLayerManager paneBlockId="memory-pane-1" />);
