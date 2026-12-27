@@ -121,12 +121,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 let own_channel = crate::backend::reactive::registry::local_channel_id();
                 let now_ms = agentmux_common::time::now_ms_u64();
                 let targets = crate::backend::swarm_remote::channel_status_targets(&entries, &own_channel, &own_url, now_ms);
-                // Which computers on the network are mine is asked while the other channels answer.
-                let seen: Vec<String> = lan_peers.iter().map(|p| p.install_id.clone()).collect();
-                let (statuses, ()) = tokio::join!(
-                    crate::backend::swarm_remote::channel_statuses(&http, &targets),
-                    crate::server::lan_computers::ask_about(&gate, seen),
-                );
+                let statuses = crate::backend::swarm_remote::channel_statuses(&http, &targets).await;
                 let mut snapshot = crate::backend::swarm_remote::snapshot(
                     &entries,
                     &statuses,
@@ -141,6 +136,8 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 crate::backend::swarm_remote::fill_defined_providers(&mut snapshot, &entries, &defined);
                 crate::backend::swarm_remote::fill_account_labels(&mut snapshot, &account_labels);
                 crate::backend::swarm_remote::mark_mine(&mut snapshot, &lan_peers, |id| crate::server::lan_computers::is_mine_now(&gate, id));
+                // Not waited for: what it learns shows at the next read.
+                crate::server::lan_computers::ask_about(&gate, lan_peers.iter().map(|p| p.install_id.clone()).collect());
                 let cloud = crate::muxbus::cloud_installs::view().await;
                 crate::backend::swarm_cloud::add_cloud(&mut snapshot, cloud.as_ref(), own_wan_id.as_deref(), &lan_peers, now_ms);
                 serde_json::to_value(&snapshot).map_err(|e| format!("swarm.other-instances: {e}"))

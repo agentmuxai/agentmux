@@ -197,20 +197,18 @@ pub(crate) async fn allowed(state: &AppState, install_id: &str) -> ComputerGrant
     allowed_now(state, install_id)
 }
 
-/// How long [`ask_about`] waits for the account's directory. A question still out then counts at the next read.
-const ASK_ABOUT_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
-
-/// Ask about those of `install_ids` that nothing definite is known of, all at once: for Fleet's rows, which say which
-/// computers are mine. Without it a computer of my account that was never paired is known as one only for a while after
-/// something else asked.
-pub(crate) async fn ask_about(state: &AppState, install_ids: Vec<String>) {
+/// Ask, in the background, about those of `install_ids` that are mine or not known either way: for Fleet's rows, which
+/// say which computers are mine. Without it a computer of my account that was never paired is known as one only for a
+/// while after something else asked. A read of the Fleet does not wait; what is learnt shows at the next one. A listing
+/// getting old is asked about again, so a row does not lose its mark between two answers.
+pub(crate) fn ask_about(state: &AppState, install_ids: Vec<String>) -> tokio::task::JoinHandle<()> {
     let ids: std::collections::BTreeSet<String> =
-        install_ids.into_iter().filter(|id| !id.is_empty() && standing(state, id) == Standing::Unknown).collect();
+        install_ids.into_iter().filter(|id| !id.is_empty() && standing(state, id) != Standing::NotMine).collect();
     let asked = ids.into_iter().map(|id| {
         let state = state.clone();
-        tokio::spawn(async move { refresh(&state, &id).await })
+        async move { classify::renew(&state, &id).await }
     });
-    let _ = tokio::time::timeout(ASK_ABOUT_WAIT, futures_util::future::join_all(asked)).await;
+    tokio::spawn(futures_util::FutureExt::map(futures_util::future::join_all(asked), |_| ()))
 }
 
 /// Bring what is known of `install_id` up to date. The gate keeps the directory's answer for ten minutes, so this
@@ -247,34 +245,42 @@ mod tests {
     use crate::server::lan_gate::classify::Dir;
 
     #[tokio::test]
-    async fn the_fleet_asks_the_account_about_computers_nothing_is_known_of() {
+    async fn the_first_read_of_the_fleet_does_not_wait_for_the_account_and_the_next_one_knows() {
         let state = crate::server::tests::test_state();
         let _ = crate::server::lan_gate::test_support::peer_id(&state);
         classify::directory_says_for_test("fleet-account-computer", Dir::Live);
         classify::directory_says_for_test("fleet-stranger", Dir::NotLive);
-        assert!(!is_mine_now(&state, "fleet-account-computer"), "nothing asked yet");
-        ask_about(&state, vec!["fleet-account-computer".into(), "fleet-stranger".into(), String::new()]).await;
+        let seen = || vec!["fleet-account-computer".to_string(), "fleet-stranger".to_string(), String::new()];
+        // As after a restart: nothing has been asked yet, and asking does not hold the read up.
+        let asking = ask_about(&state, seen());
+        assert_eq!(standing(&state, "fleet-account-computer"), Standing::Unknown);
+        asking.await.unwrap();
         assert_eq!(standing(&state, "fleet-account-computer"), Standing::Mine);
         assert_eq!(standing(&state, "fleet-stranger"), Standing::NotMine);
+        // A listing getting old is asked about again while it still counts.
+        classify::seed_listing_age_for_test("fleet-account-computer", 500);
+        ask_about(&state, seen()).await.unwrap();
+        assert!(classify::listing_age_for_test("fleet-account-computer").is_some_and(|age| age < 60));
     }
 
     #[tokio::test]
     async fn a_tick_comes_off_while_the_computer_cannot_be_shown_to_be_mine_and_none_goes_on() {
         let state = crate::server::tests::test_state();
         let _ = crate::server::lan_gate::test_support::peer_id(&state);
-        let id = "untick-account-computer";
-        identity(&state).unwrap().lan_grant_set(id, true, true, 1).unwrap();
-        classify::seed_listing_age_for_test(id, 610);
-        assert!(!is_mine_now(&state, id), "the directory has not said so lately");
-        let set = |watch: bool, drive: bool| {
-            let cmd = crate::backend::rpc_types::CommandLanComputersSetData { install_id: id.to_string(), watch, drive };
-            let state = state.clone();
-            async move { crate::server::app_api::lan_computers::set_impl(&state, &cmd).await }
-        };
-        assert!(!set(true, false).await.expect("Drive comes off").drive);
-        assert!(set(true, true).await.is_err(), "Drive does not go back on");
-        assert!(!set(false, false).await.expect("Watch comes off").watch);
-        assert!(set(true, false).await.is_err(), "Watch does not go back on");
+        // The account can't be asked, and the account does not list it.
+        for (id, said) in [("untick-unreachable-computer", Dir::Unknown), ("untick-unlisted-computer", Dir::NotLive)] {
+            classify::directory_says_for_test(id, said);
+            identity(&state).unwrap().lan_grant_set(id, true, true, 1).unwrap();
+            let set = |watch: bool, drive: bool| {
+                let cmd = crate::backend::rpc_types::CommandLanComputersSetData { install_id: id.to_string(), watch, drive };
+                let state = state.clone();
+                async move { crate::server::app_api::lan_computers::set_impl(&state, &cmd).await }
+            };
+            assert!(!set(true, false).await.expect("Drive comes off").drive, "{id}");
+            assert!(set(true, true).await.is_err(), "{id}: Drive does not go back on");
+            assert!(!set(false, false).await.expect("Watch comes off").watch, "{id}");
+            assert!(set(true, false).await.is_err(), "{id}: Watch does not go back on");
+        }
     }
 
     /// An account computer that is ticked, last listed `age` seconds ago, with a view open.
