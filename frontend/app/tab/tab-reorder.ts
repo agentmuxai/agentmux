@@ -246,7 +246,9 @@ export function useTabDragAndDrop(
                     return;
                 }
 
-                if (release === "stay") return holdTab();
+                // Held only on a position the release itself gave: a drag that ended with no `dragend` has only the
+                // last one seen over the window, so the drag monitor, which asks where the cursor is, decides.
+                if (release === "stay" && nativeEffect !== undefined) return holdTab();
 
                 // Commit-on-release tear-off: the tab was released BELOW the
                 // strip (dragged down into the window body) and let go.
