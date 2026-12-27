@@ -572,6 +572,13 @@ async fn send_via_subprocess(
     Ok(())
 }
 
+/// The controller a sent message goes to. A turn is asked of the agent from here on, whatever then refuses or fails it.
+fn controller_for_send(block_id: &str) -> Result<Arc<dyn blockcontroller::Controller>, String> {
+    let ctrl = blockcontroller::get_controller(block_id).ok_or_else(|| format!("NOT_RUNNING: no controller for block {block_id}"))?;
+    crate::backend::worker_failure_note::note_turn_asked(block_id);
+    Ok(ctrl)
+}
+
 /// `agent.send`: deliver a message to the agent running in a block, by
 /// whichever controller type the block has.
 pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> Result<AgentSendResult, String> {
@@ -581,9 +588,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         crate::backend::message_origin::MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     );
 
-    let ctrl = blockcontroller::get_controller(&cmd.block_id)
-        .ok_or_else(|| format!("NOT_RUNNING: no controller for block {}", cmd.block_id))?;
-    crate::backend::worker_failure_note::note_turn_asked(&cmd.block_id);
+    let ctrl = controller_for_send(&cmd.block_id)?;
 
     // Re-read spawn config from block metadata (same pattern as agentinput)
     let block: Block = state
