@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/app/i18n/i18n";
 import type { Bundle } from "@/app/store/rpc-api";
+import type { GlobalBundleManagerState } from "./global-bundle-manager-state";
 
 const h = vi.hoisted(() => ({
     rows: [] as unknown[],
@@ -131,6 +132,36 @@ describe("the view of a memory just added", () => {
 
         model.open({ kind: "entry", id: "g-never" });
         await waitFor(() => expect(view.container.textContent).toContain(gone));
+        model.dispose();
+    });
+
+    it("keeps a removed memory's name in the header, and shows no lone dot for one it never knew", async () => {
+        const { GlobalBundleViewModel } = await import("./global-bundle-model");
+        const { FullViewPane } = await import("./global-bundle-manager-parts");
+        h.rows.push(existing("g-b", "Beta"));
+        const model = new GlobalBundleViewModel();
+        await model.refresh();
+        model.open({ kind: "entry", id: "g-b" });
+        const state = { model, back: () => {} } as unknown as GlobalBundleManagerState;
+        const view = render(() => <FullViewPane s={state} view={() => model.viewAtom()!} />);
+        const crumbs = () => view.container.querySelector(".native-memory-manager-crumbs")?.textContent;
+        const root = t("globalMemory.grid.crumb");
+        expect(crumbs()).toBe(`${root}·Beta`);
+
+        // Renamed, then removed, both elsewhere: the last name it had stays.
+        h.rows = [existing("g-a", "Alpha"), existing("g-b", "Beta two")];
+        await model.refresh();
+        await waitFor(() => expect(crumbs()).toBe(`${root}·Beta two`));
+        h.rows = [existing("g-a", "Alpha")];
+        await model.refresh();
+        await waitFor(() => expect(view.container.textContent).toContain(t("globalMemory.full.removedElsewhere")));
+        expect(crumbs()).toBe(`${root}·Beta two`);
+
+        // Another view never shows the name of the one before it.
+        model.open({ kind: "entry", id: "g-never" });
+        await waitFor(() => expect(crumbs()).toBe(root));
+        model.open({ kind: "entry", id: "g-a" });
+        await waitFor(() => expect(crumbs()).toBe(`${root}·Alpha`));
         model.dispose();
     });
 });
