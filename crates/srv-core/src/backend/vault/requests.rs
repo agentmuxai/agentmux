@@ -309,9 +309,9 @@ struct Disk {
 pub struct Requests {
     lists: Mutex<Lists>,
     disk: OnceLock<Disk>,
-    /// Held while one that stays is looked for and filed, so the same ask twice at once files one, and while one is answered,
-    /// so the disk says how it ended before anybody hears it. The disk is written under this lock and never under `lists`,
-    /// which every window's list needs.
+    /// Held while one that stays is looked for and filed, so the same ask twice at once files one, and while one is answered
+    /// or closed, so it ends one way and the disk says how before anybody hears it. The disk is written under this lock and
+    /// never under `lists`, which every window's list needs.
     filing: Mutex<()>,
 }
 
@@ -425,7 +425,7 @@ impl Requests {
             return Ok(self.ask_as(req, true, Some(uid), false));
         }
         let _filing = self.filing.lock().unwrap_or_else(|p| p.into_inner());
-        self.close_old();
+        self.close_old_ones();
         // Nobody answered this one: the agent asks again instead of hearing that.
         let mut unanswered = None;
         {
@@ -482,6 +482,13 @@ impl Requests {
 
     /// Ends the requests on disk that nobody answered for [`KEPT_FOR_MS`]; their agents are told.
     pub fn close_old(&self) {
+        // One that is being answered is not old any more.
+        let _filing = self.filing.lock().unwrap_or_else(|p| p.into_inner());
+        self.close_old_ones();
+    }
+
+    /// [`Requests::close_old`], for a caller that holds `filing`.
+    fn close_old_ones(&self) {
         let now = now();
         let over: Vec<Untold> = {
             let mut lists = self.lists();

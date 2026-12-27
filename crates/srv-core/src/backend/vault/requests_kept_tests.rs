@@ -302,3 +302,17 @@ fn a_refused_ask_keeps_what_the_agent_was_not_told() {
     let owed = vec![("old".to_string(), Ended::Expired)];
     assert_eq!((ended(&r), ended(&started(&store))), (owed.clone(), owed));
 }
+
+#[test]
+fn an_old_request_is_not_closed_while_one_is_answered() {
+    let r = started(&store());
+    drop(asked(&r, VaultRequest { requested_ms: now() - 7 * DAY_MS, ..req("old", "Old one") }));
+    std::thread::scope(|s| {
+        let answering = r.filing.lock().unwrap();
+        let closing = s.spawn(|| r.close_old());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!closing.is_finished() && ended(&r).is_empty(), "it waits");
+        drop(answering);
+    });
+    assert_eq!(ended(&r), [("old".to_string(), Ended::Expired)]);
+}
