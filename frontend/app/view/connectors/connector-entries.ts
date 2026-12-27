@@ -29,6 +29,14 @@ export interface CloudSession {
  */
 export type ConnectorControl = "connect" | "howto" | "open" | "reconnect";
 
+/** A state in parts, for a card that draws them apart. Joined with " · " they read as the state. */
+export interface StateParts {
+    lead: string;
+    /** The one account's name. It can be long, and is what gives way when the line is short of room. */
+    who?: string;
+    services?: string;
+}
+
 export interface ConnectorEntry {
     /** The catalog tile's id; the card's key. */
     key: string;
@@ -43,6 +51,8 @@ export interface ConnectorEntry {
     tone: StatusTone;
     /** The state as words, never colour alone; `null` before anything is connected. */
     state: string | null;
+    /** The state in parts, on Google's card: its service names stay in sight however long the address is. */
+    parts?: StateParts;
     control: ConnectorControl;
     /** The account the card's Reconnect re-runs, when exactly one needs it. */
     reconnect?: Account;
@@ -111,7 +121,7 @@ export function accountState(a: Pick<Account, "id" | "kind" | "status">): { tone
 function accountsState(
     accounts: readonly Account[],
     keyOf: (a: Account) => string = (a) => a.id
-): { tone: StatusTone; state: string } {
+): { tone: StatusTone; state: string; parts: StateParts } {
     type AccountState = ReturnType<typeof accountState>;
     const worse = (a: AccountState, b: AccountState) => (WORST[b.tone] > WORST[a.tone] ? b : a);
     const byKey = new Map<string, AccountState>();
@@ -122,7 +132,8 @@ function accountsState(
     const states = [...byKey.values()];
     const { tone, word } = states.reduce(worse);
     if (states.length === 1) {
-        return { tone, state: t("connectors.state.withWho", { state: word, who: accountLabel(accounts[0], accounts) }) };
+        const who = accountLabel(accounts[0], accounts);
+        return { tone, state: t("connectors.state.withWho", { state: word, who }), parts: { lead: word, who } };
     }
     const signIn = states.filter((s) => s.tone === "warn").length;
     const failed = states.filter((s) => s.tone === "error").length;
@@ -131,7 +142,8 @@ function accountsState(
         failed > 0 ? t("connectors.state.alsoFailed", { count: failed }) : "",
     ].filter(Boolean);
     const many = t("connectors.state.accounts", { count: states.length });
-    return { tone, state: extra.length > 0 ? `${many} · ${extra.join(" · ")}` : many };
+    const state = extra.length > 0 ? `${many} · ${extra.join(" · ")}` : many;
+    return { tone, state, parts: { lead: state } };
 }
 
 /** A Google address is one account, signed in for a service, for Antigravity or both. */
@@ -149,12 +161,18 @@ function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn:
  * Google's tile says which services its accounts have on. A sign-in with none on is not called Connected: agents can use
  * nothing with it.
  */
-function googleState(accounts: readonly Account[], s: { tone: StatusTone; state: string }): { tone: StatusTone; state: string } {
+function googleState(accounts: readonly Account[], s: ReturnType<typeof accountsState>): ReturnType<typeof accountsState> {
     if (s.tone !== "ok") return s;
     const on = servicesOn(accounts);
-    if (on.length > 0) return { tone: "ok", state: `${s.state} · ${on.join(", ")}` };
-    const who = new Set(accounts.map(googleAddress)).size === 1 ? accountLabel(accounts[0], accounts) : s.state;
-    return { tone: "idle", state: t("connectors.state.withWho", { state: t("connectors.state.noService"), who }) };
+    if (on.length > 0) {
+        const services = on.join(", ");
+        return { tone: "ok", state: `${s.state} · ${services}`, parts: { ...s.parts, services } };
+    }
+    const noService = t("connectors.state.noService");
+    const one = new Set(accounts.map(googleAddress)).size === 1;
+    const who = one ? accountLabel(accounts[0], accounts) : s.state;
+    const state = t("connectors.state.withWho", { state: noService, who });
+    return { tone: "idle", state, parts: one ? { lead: noService, who } : { lead: state } };
 }
 
 /**
@@ -188,7 +206,8 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             const reconnect = needing.length === 1 && (mine.length === 1 || tile.id === "google") ? needing[0] : undefined;
             // Reconnect stands in for Connect while a sign-in has run out; otherwise Connect stays (§4.10).
             const control = reconnect ? "reconnect" : base.canAdd ? "connect" : "open";
-            return { ...base, connected: true, tone: s.tone, state: s.state, control, reconnect };
+            const parts = tile.id === "google" ? s.parts : undefined;
+            return { ...base, connected: true, tone: s.tone, state: s.state, parts, control, reconnect };
         }
         return { ...base, connected: false, tone: "idle", state: null, control: textOnly ? "howto" : "connect" };
     });

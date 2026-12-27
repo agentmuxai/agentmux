@@ -141,6 +141,45 @@
     }
 }
 
+// Google's line, in parts: the service names are what the one tile is for, so they stay in sight. The address is
+// shortened first (the whole of it is in its tooltip), and where even a short address and the names do not fit one
+// line, the names take a line of their own.
+.connector-card-line.has-parts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: stretch;
+    min-width: 0;
+
+    > * {
+        // The spaces at a part's edges are kept: they are the gaps between the parts.
+        white-space: pre-wrap;
+    }
+}
+
+.connector-card-who {
+    display: flex;
+    flex: 1 1 14ch;
+    min-width: 0;
+    max-width: max-content;
+
+    > * {
+        flex: none;
+        white-space: pre;
+    }
+
+    > .connector-card-address {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.connector-card-services {
+    min-width: 0;
+}
+
 .connector-card-control {
     grid-area: control;
     display: inline-flex;

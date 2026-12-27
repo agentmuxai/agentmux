@@ -14,7 +14,7 @@ import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { Button, StatusDot } from "@/app/element/ui";
 import { ProviderLogo } from "@/element/ProviderLogo";
-import type { ConnectorEntry } from "./connector-entries";
+import type { ConnectorEntry, StateParts } from "./connector-entries";
 import "./connector-card.scss";
 
 interface ConnectorCardProps {
@@ -110,15 +110,43 @@ function Control(props: ConnectorCardProps): JSX.Element {
     );
 }
 
+/** The state in parts (connector-card.scss). The spaces and dots are in the text, so it reads as one line. */
+function Parts(props: { parts: StateParts }): JSX.Element {
+    const p = () => props.parts;
+    return (
+        <>
+            <Show when={p().who} fallback={<span>{p().lead}</span>}>
+                <span>{p().lead} · </span>
+                <span class="connector-card-who">
+                    <span class="connector-card-address" {...tip(p().who)}>
+                        {p().who}
+                    </span>
+                    <Show when={p().services}>
+                        <span> · </span>
+                    </Show>
+                </span>
+            </Show>
+            <Show when={p().services}>
+                <Show when={!p().who}>
+                    <span> · </span>
+                </Show>
+                <span class="connector-card-services">{p().services}</span>
+            </Show>
+        </>
+    );
+}
+
 export function ConnectorCard(props: ConnectorCardProps): JSX.Element {
     const e = () => props.entry;
     const text = (): JSX.Element => (
         <>
             <span class="connector-card-name">{e().name}</span>
-            <span class="connector-card-line" data-tone={e().connected ? e().tone : undefined}>
+            <span class="connector-card-line" classList={{ "has-parts": !!e().parts }} data-tone={e().connected ? e().tone : undefined}>
                 <Show when={e().connected} fallback={e().line}>
                     <StatusDot tone={e().tone} label={e().state ?? ""} />
-                    {e().state}
+                    <Show when={e().parts} fallback={e().state}>
+                        {(parts) => <Parts parts={parts()} />}
+                    </Show>
                 </Show>
             </span>
         </>

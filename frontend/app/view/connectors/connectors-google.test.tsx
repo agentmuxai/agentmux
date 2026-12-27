@@ -286,6 +286,41 @@ describe("a sign-in starts only when it is asked for", () => {
     });
 });
 
+// The services are what the one tile is for, so a long address is what gives way (the styles shorten that part).
+describe("the Google tile's line with a long address", () => {
+    const LONG = "quarterly.planning.and.reports@longer-example-company.com";
+    const line = () => tile().querySelector<HTMLElement>(".connector-card-line")!;
+    const part = (name: string) => line().querySelector<HTMLElement>(`.connector-card-${name}`);
+
+    async function closedTile(accounts: unknown[]) {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue(accounts);
+        render(() => <ConnectorsList />);
+        await refreshAccountCache();
+        await waitFor(() => expect(tile()?.querySelector(".connector-card-disclosure")).toBeTruthy());
+    }
+
+    it("keeps the address apart from the service names, with the whole address in its tooltip", async () => {
+        await closedTile([google("g1", LONG, ["calendar", "drive"])]);
+        expect(part("address")!.textContent).toBe(LONG);
+        expect(part("address")!.getAttribute("data-hover-tip")).toBe(LONG);
+        expect(part("services")!.textContent).toBe("Calendar, Drive");
+        expect(line().textContent).toContain(`Connected · ${LONG} · Calendar, Drive`);
+    });
+
+    it("with two accounts, gives the service names their own part too", async () => {
+        await closedTile([google("g1", LONG, ["calendar"]), ME]);
+        expect(part("address")).toBeNull();
+        expect(part("services")!.textContent).toBe("Gmail, Calendar, Drive");
+        expect(line().textContent).toContain("2 accounts · Gmail, Calendar, Drive");
+    });
+
+    it("shortens the address of a sign-in with no service on the same way", async () => {
+        await closedTile([google("g1", LONG, [])]);
+        expect(part("address")!.getAttribute("data-hover-tip")).toBe(LONG);
+        expect(part("services")).toBeNull();
+    });
+});
+
 describe("GitHub's tile", () => {
     it("keeps Copilot's sign-ins in their own group", async () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([

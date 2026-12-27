@@ -10,7 +10,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 
 ## 2. The Google tile
 
-**Closed.** Name "Google". Not connected: "Gmail, Calendar, Drive, Gemini and Vertex". Connected: the state, who, and the services on, for example "Connected · me@example.com · Gmail, Drive"; with several accounts, "2 accounts · Gmail, Calendar, Drive". An account that needs attention wins the tone, as today. The control is "+" (another account), or Reconnect when exactly one account needs it.
+**Closed.** Name "Google". Not connected: "Gmail, Calendar, Drive, Gemini and Vertex". Connected: the state, who, and the services on, for example "Connected · me@example.com · Gmail, Drive"; with several accounts, "2 accounts · Gmail, Calendar, Drive". An account that needs attention wins the tone, as today. The service names stay in sight however long the address is: the address is shortened first (the whole of it in its tooltip), and in a narrow card the names take a line of their own. The control is "+" (another account), or Reconnect when exactly one account needs it.
 
 **Open**, two groups, in this order:
 
