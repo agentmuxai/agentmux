@@ -1087,10 +1087,11 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         Ok(asked) => asked,
         Err((status, why)) => return error(status, why),
     };
-    let (request_id, stays, answer) = match asked {
+    let (request_id, stays, mut call) = match asked {
         // The person already answered this agent's ask for this entry.
-        requests::Asked::Answered { request_id, answer } => return answered(&request_id, Ok(answer)),
-        requests::Asked::Waiting { request_id, new, stays, answer } => {
+        requests::Asked::Answered { request_id, answer, call } => return answered(&request_id, Some(answer), call),
+        requests::Asked::OnItsWay { request_id } => return pending(&request_id, ON_ITS_WAY),
+        requests::Asked::Waiting { request_id, new, stays, call } => {
             if new {
                 let store = state.identity_store.clone();
                 let (label, agent, kind, reason) = (label.clone(), agent.clone(), body.kind.clone(), reason.clone());
@@ -1098,7 +1099,7 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
                 let _ = tokio::task::spawn_blocking(line).await;
                 publish(&state);
             }
-            (request_id, stays, answer)
+            (request_id, stays, call)
         }
     };
     let _asking = crate::backend::user_attention::Asking::start(
@@ -1109,19 +1110,14 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         &format!("{agent} asks for a Vault entry: {label}"),
     );
     let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
-    match tokio::time::timeout(wait, answer).await {
-        Ok(a) => answered(&request_id, a.map_err(|_| ())),
-        Err(_) => Json(json!({
-            "status": "pending",
-            "request_id": request_id,
-            "message": if stays { STAYS } else { STAYS_AN_HOUR },
-        }))
-        .into_response(),
+    match tokio::time::timeout(wait, call.answer()).await {
+        Ok(answer) => answered(&request_id, answer, call),
+        Err(_) => pending(&request_id, if stays { STAYS } else { STAYS_AN_HOUR }),
     }
 }
 
 /// Asks the person for `req`. A verified agent known by its permanent id has it kept on disk, written before anybody sees it.
-async fn file_request(req: requests::VaultRequest, uid: Option<String>, verified: bool) -> Result<requests::Asked, (StatusCode, String)> {
+async fn file_request(req: requests::VaultRequest, uid: Option<String>, verified: bool) -> Result<requests::Asked<'static>, (StatusCode, String)> {
     let filed = tokio::task::spawn_blocking(move || match uid {
         Some(uid) => requests::requests().ask_kept(req, &uid),
         None => Ok(requests::requests().ask(req, verified)),
@@ -1136,19 +1132,42 @@ async fn file_request(req: requests::VaultRequest, uid: Option<String>, verified
 const STAYS: &str = "the person hasn't answered yet. The request stays in the Vault until they do, for 7 days, also when AgentMux restarts, and you get a message when it is answered: go on with other work or end your turn, and don't poll. Asking again with the same kind and label waits for it again and opens no second form";
 const STAYS_AN_HOUR: &str = "the person hasn't answered yet; the request stays open in the Vault for an hour. Ask again with the same kind and label to wait again or get the answer: it opens no second form. A saved entry also shows up in list";
 
-/// The answer to a request, with its id.
-fn answered(request_id: &str, answer: Result<requests::Answer, ()>) -> Response {
-    match answer {
-        Ok(requests::Answer::Created(id)) => Json(json!({ "status": "created", "id": id, "request_id": request_id })).into_response(),
-        Ok(requests::Answer::Declined) | Err(()) => {
-            Json(json!({ "status": "declined", "request_id": request_id, "message": "the person dismissed the request" })).into_response()
-        }
-    }
+/// What it is told when the person's answer is in a message that is being handed to it.
+const ON_ITS_WAY: &str = "this request has ended, and a message that says how is on its way to you: go on with other work or end your turn, and don't ask again before you have it";
+
+/// The agent has no answer yet, and `message` says when it gets one.
+fn pending(request_id: &str, message: &str) -> Response {
+    Json(json!({ "status": "pending", "request_id": request_id, "message": message })).into_response()
+}
+
+/// The answer to a request, with its id, as the reply to `call`. None: it ended without one.
+fn answered(request_id: &str, answer: Option<requests::Answer>, call: requests::ForCall<'static>) -> Response {
+    let body = match answer {
+        Some(requests::Answer::Created(id)) => json!({ "status": "created", "id": id, "request_id": request_id }),
+        Some(requests::Answer::Declined) | None => json!({ "status": "declined", "request_id": request_id, "message": "the person dismissed the request" }),
+    };
+    reply_then(&body, move || call.told())
+}
+
+/// `body` as a reply that knows whether it went out: `sent` runs (it may write to the disk) once the connection took all of it
+/// and is still there. When the caller is gone before that, `sent` is dropped and never runs.
+fn reply_then(body: &Value, sent: impl FnOnce() + Send + 'static) -> Response {
+    let text = axum::body::Bytes::from(body.to_string());
+    let reply = async_stream::stream! {
+        yield Ok::<_, std::convert::Infallible>(text);
+        // The server writes what it has out when there is no more yet, and looks whether the caller is still there.
+        tokio::task::yield_now().await;
+        // Not waited for: the caller has its answer.
+        drop(tokio::task::spawn_blocking(sent));
+    };
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], axum::body::Body::from_stream(reply)).into_response()
 }
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod reply_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

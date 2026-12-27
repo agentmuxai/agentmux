@@ -243,6 +243,7 @@ wrap_task! {
                     .media_grants
                     .lock()
                     .grant(&block_id, &origin, requested);
+                super::media_capture::allowed(&self.state, &block_id, &origin, requested);
                 tracing::info!(
                     target: "pane-media",
                     %block_id, origin = %address_for_log(&block_id, &origin), requested,

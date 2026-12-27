@@ -8,6 +8,7 @@ vi.mock("../composer-restore", () => ({ restoreToComposer }));
 vi.mock("../attachments/attachment-draft", () => ({ getAttachmentDraft: () => ({ restoreRefs: vi.fn(async () => {}) }) }));
 
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "./refused-send";
+import { refusedMessageFailure } from "./refused-message";
 import { takeDownForSrvTurn } from "./srv-turn-began";
 
 afterEach(() => {
@@ -41,6 +42,18 @@ describe("takeDownForSrvTurn", () => {
 
     it("takes the row down when nothing is kept, a send on its way or not", () => {
         const model = pane(row, [{ id: "m1" }]);
+        takeDownForSrvTurn("b1", model);
+        expect(model.dispatchPane).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the row of a message that was not sent: a turn someone else started does not send it", () => {
+        const model = pane({ data: refusedMessageFailure("no controller for block 1") });
+        takeDownForSrvTurn("b1", model);
+        expect(model.dispatchPane).not.toHaveBeenCalled();
+    });
+
+    it("takes down the row of a send that got no answer: the turn may be its message", () => {
+        const model = pane({ data: refusedMessageFailure("EC-TIME: still running") });
         takeDownForSrvTurn("b1", model);
         expect(model.dispatchPane).toHaveBeenCalledTimes(1);
     });

@@ -358,6 +358,9 @@ fn kept(may_wait: bool) -> Result<(), String> {
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
 /// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
 pub const TURN_RUNNING: &str = "a turn is running";
+/// What `submit` answers with no process running. Nothing is kept: the caller still has the message, and starts the agent
+/// with it (`agent_route`).
+pub const NOT_RUNNING: &str = "ACP process not running";
 /// Why `/compact` is refused before the session opens: it is not queued, and a retry a moment later may find it open.
 pub const SESSION_NOT_OPEN: &str = "the agent's session is not open yet";
 
@@ -724,11 +727,8 @@ impl AcpController {
             }
 
             if !self.is_running() {
-                // Process not running — stash as pending so start() picks it up.
-                kept(may_wait)?;
-                let mut inner = self.inner.lock().unwrap();
-                inner.queue(message)?;
-                return Err("ACP process not running — message queued for next start()".to_string());
+                // Not kept: a copy queued here went out beside the one the caller sends once the process is up.
+                return Err(NOT_RUNNING.to_string());
             }
 
             // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which

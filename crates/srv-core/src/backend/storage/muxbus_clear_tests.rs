@@ -4,9 +4,11 @@
 //! Signing out on a channel that belongs to another gateway: `muxbus_clear_bound` removes the recorded gateway's
 //! sign-in (keychain entries, SQL row, per-agent credentials) and leaves the gateway in use untouched, so switching
 //! back to the recorded gateway does not reconnect to the account that was just signed out of.
+//!
+//! Each test changes the channel and the gateway for the whole process, so each runs in a program of its own.
 
 use super::*;
-use crate::test_support::ISOLATED_AUTH_ENV_LOCK;
+use crate::test_support::{ran_in_own_process, ISOLATED_AUTH_ENV_LOCK};
 
 fn file_store() {
     static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
@@ -64,6 +66,9 @@ fn restore_env(saved: Vec<(&'static str, Option<std::ffi::OsString>)>) {
 
 #[test]
 fn signing_out_on_another_gateway_clears_the_recorded_gateways_sign_in() {
+    if ran_in_own_process() {
+        return;
+    }
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let dir = tempfile::tempdir().unwrap();
@@ -115,6 +120,9 @@ fn signing_out_on_another_gateway_clears_the_recorded_gateways_sign_in() {
 
 #[test]
 fn a_production_bound_clear_on_a_shared_channel_keeps_the_active_gateways_agent_credentials() {
+    if ran_in_own_process() {
+        return;
+    }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
@@ -183,6 +191,9 @@ fn kept(channel: Option<&str>, host_token: &str) -> Vec<Option<String>> {
 
 #[test]
 fn a_channel_holding_the_installed_releases_token_does_not_revoke_it() {
+    if ran_in_own_process() {
+        return;
+    }
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let channel = format!("shared-{}", std::process::id());
@@ -194,6 +205,9 @@ fn a_channel_holding_the_installed_releases_token_does_not_revoke_it() {
 
 #[test]
 fn the_installed_release_revokes_its_own_token() {
+    if ran_in_own_process() {
+        return;
+    }
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     assert_eq!(kept(None, "made-up-refresh"), [None]);
@@ -201,6 +215,9 @@ fn the_installed_release_revokes_its_own_token() {
 
 #[test]
 fn a_channel_signed_out_by_the_binding_still_has_both_gateways_sign_ins_to_end() {
+    if ran_in_own_process() {
+        return;
+    }
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let dir = tempfile::tempdir().unwrap();
@@ -239,6 +256,9 @@ fn run_disconnect_sequence(store: &Store) {
 
 #[test]
 fn the_whole_disconnect_sequence_on_another_gateway_leaves_nothing_of_either_gateway_behind() {
+    if ran_in_own_process() {
+        return;
+    }
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
     let dir = tempfile::tempdir().unwrap();
@@ -292,6 +312,9 @@ fn the_whole_disconnect_sequence_on_another_gateway_leaves_nothing_of_either_gat
 
 #[test]
 fn the_whole_disconnect_sequence_with_production_recorded_on_a_named_channel_leaves_nothing_behind() {
+    if ran_in_own_process() {
+        return;
+    }
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let _lock = ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     file_store();
@@ -355,6 +378,9 @@ fn access_token_of(store: &Store) -> Option<String> {
 
 #[test]
 fn a_refresh_of_the_sign_in_still_stored_is_saved() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|store| {
         let began_with = creds("made-up-access-1");
         store.muxbus_save(&began_with).unwrap();
@@ -365,6 +391,9 @@ fn a_refresh_of_the_sign_in_still_stored_is_saved() {
 
 #[test]
 fn a_refresh_that_ends_after_a_sign_out_stores_nothing() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|store| {
         let began_with = creds("made-up-access-1");
         store.muxbus_save(&began_with).unwrap();
@@ -376,6 +405,9 @@ fn a_refresh_that_ends_after_a_sign_out_stores_nothing() {
 
 #[test]
 fn a_refresh_leaves_a_sign_in_made_meanwhile_and_its_agents_credentials() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|store| {
         let began_with = creds("made-up-access-1");
         store.muxbus_save(&began_with).unwrap();
@@ -392,6 +424,9 @@ fn a_refresh_leaves_a_sign_in_made_meanwhile_and_its_agents_credentials() {
 
 #[test]
 fn a_sign_in_saved_after_a_sign_out_is_not_kept() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|store| {
         let mark = store.muxbus_sign_out_mark();
         store.muxbus_clear().unwrap();
@@ -404,6 +439,9 @@ fn a_sign_in_saved_after_a_sign_out_is_not_kept() {
 
 #[test]
 fn a_refresh_is_saved_although_a_stale_second_layout_lies_beside_the_live_one() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|store| {
         let ns = keychain_namespace();
         let stale = MuxBusTokens { access_token: "made-up-old-access".into(), refresh_token: "made-up-old-refresh".into(), id_token: "made-up-old-id".into() };
@@ -443,6 +481,9 @@ async fn rotating_token_service() -> (String, std::sync::Arc<std::sync::Mutex<Ve
 
 #[test]
 fn a_second_refresh_begins_with_the_token_the_first_one_got_and_is_stored() {
+    if ran_in_own_process() {
+        return;
+    }
     with_store(|_| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {

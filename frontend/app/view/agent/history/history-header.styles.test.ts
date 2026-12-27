@@ -33,10 +33,10 @@ describe("the history header", () => {
 });
 
 describe("the jump mark on a human's message", () => {
-    it("lines the warning ring with the message box's own text colour, which contrasts with its fill in every theme", () => {
+    it("lines the yellow ring with the message box's own text colour, which contrasts with its fill in every theme", () => {
         const mark = rule(read("../styles/_human-turn.scss"), ".agent-document-row.agent-jump-target:has(.agent-user-message)::after");
         expect(mark).toContain("box-shadow:");
-        expect(mark).toContain("inset 0 0 0 2px var(--warning-color)");
-        expect(mark).toContain("inset 0 0 0 4px var(--human-turn-fg)");
+        expect(mark).toContain("inset 0 0 0 calc(var(--jump-mark-outline) + 2px) var(--jump-mark-color)");
+        expect(mark).toContain("inset 0 0 0 calc(var(--jump-mark-outline) + 4px) var(--human-turn-fg)");
     });
 });

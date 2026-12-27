@@ -57,6 +57,7 @@ mod close;
 #[cfg(target_os = "windows")]
 pub(crate) use close::destroy_window_of;
 pub(crate) mod discard;
+pub(crate) mod media_capture;
 pub(crate) mod media_grants;
 pub(crate) mod media_prompt;
 pub(crate) mod overlay_holes;

@@ -18,8 +18,9 @@ export function useHistoryLoading(s: HistoryReader): void {
 
 /** (Re)load the newest page and start following from where it ends. */
 function createLoad(s: HistoryReader): () => Promise<void> {
-    return async (): Promise<void> => {
+    return async function load(): Promise<void> {
         const seq = ++s.loadSeq;
+        s.act.again = () => load().then(() => false);
         // A new cursor holds every event from now until it is settled below,
         // so nothing written during the read is lost or doubled.
         const c = s.act.newCursor();
@@ -92,8 +93,9 @@ function createLoad(s: HistoryReader): () => Promise<void> {
  * archive's own lines.
  */
 function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: boolean }) => Promise<void> {
-    return async (end?: number, opts?: { stay?: boolean }): Promise<void> => {
+    return async function loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void> {
         const seq = ++s.loadSeq;
+        s.act.again = () => loadStatic(end, opts).then(() => false);
         s.cursor?.dispose();
         s.cursor = null;
         const current = (): boolean => seq === s.loadSeq && !s.disposed;

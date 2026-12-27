@@ -185,6 +185,7 @@ export function RecoveryBanners(part: Part): JSX.Element {
                         accent={row().accent}
                         actions={row().actions}
                         expanded={row().expanded}
+                        wrap={row().wrap}
                     >
                         <div class="agent-failure-detail">
                             <div>{row().detail}</div>

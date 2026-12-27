@@ -17,9 +17,7 @@ use crate::state::AppState;
 // minimize/maximize would act on the wrong window). See P1 in
 // docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md.
 #[cfg(target_os = "windows")]
-use super::lifecycle::resolve_window_hwnd;
-#[cfg(target_os = "windows")]
-use super::lifecycle::resolve_window_hwnd_strict;
+use super::lifecycle::{resolve_own_window_hwnd, resolve_window_hwnd_strict};
 
 /// Minimize the window. Args: optional `{ "label": string }`; defaults to "main".
 pub fn minimize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -27,10 +25,8 @@ pub fn minimize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     #[cfg(target_os = "windows")]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             ShowWindow(hwnd, SW_MINIMIZE);
-            return Ok(serde_json::Value::Null);
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -73,10 +69,8 @@ pub fn maximize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("main");
     #[cfg(target_os = "windows")]
     unsafe {
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             toggle_maximize_hwnd(hwnd);
-            return Ok(serde_json::Value::Null);
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -178,10 +172,7 @@ pub fn toggle_floating_maximize(
     let current_rect = unsafe {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
-        let hwnd = super::lifecycle::resolve_window_hwnd(state, &label);
-        if hwnd.is_null() {
-            None
-        } else {
+        resolve_own_window_hwnd(state, &label).and_then(|hwnd| {
             let mut r: RECT = std::mem::zeroed();
             // Only stash a sane, non-degenerate rect. On GetWindowRect failure
             // or a zero/negative-area rect (e.g. a window mid-teardown), keep
@@ -193,7 +184,7 @@ pub fn toggle_floating_maximize(
             } else {
                 None
             }
-        }
+        })
     };
     #[cfg(not(target_os = "windows"))]
     let current_rect: Option<crate::state::PaneRect> = None;
@@ -239,8 +230,7 @@ pub fn toggle_floating_maximize(
         unsafe {
             // Floaters resolve via the `window_hwnds` cache (label → outer
             // HWND); the GA_ROOT walk would land on the owner.
-            let hwnd = super::lifecycle::resolve_window_hwnd(state, &label);
-            if !hwnd.is_null() {
+            if let Some(hwnd) = resolve_own_window_hwnd(state, &label) {
                 let target: Option<RECT> = match placement {
                     WindowPlacement::Maximized => {
                         // Work area (excludes taskbar) of the floater's monitor.
