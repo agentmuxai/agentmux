@@ -1362,23 +1362,23 @@ describe("file-tree-state", () => {
                     dispose();
                 });
             });
+        });
 
-            it("handles (prevents and stops) single character key even when there is no matching item", () => {
-                createRoot((dispose) => {
-                    const props = makeProps();
-                    props.fake.setSelected("/project");
-                    const state = createFileTreeState(props);
+        it("handles (prevents and stops) single character key even when there is no matching item", () => {
+            createRoot((dispose) => {
+                const props = makeProps();
+                props.fake.setSelected("/project");
+                const state = createFileTreeState(props);
 
-                    const e = makeKeyboardEvent("z");
-                    const stopSpy = vi.spyOn(e, "stopPropagation");
-                    state.handleKeyDown(e);
+                const e = makeKeyboardEvent("z");
+                const stopSpy = vi.spyOn(e, "stopPropagation");
+                state.handleKeyDown(e);
 
-                    expect(e.defaultPrevented).toBe(true);
-                    expect(stopSpy).toHaveBeenCalled();
-                    // Selection did not change
-                    expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalled();
-                    dispose();
-                });
+                expect(e.defaultPrevented).toBe(true);
+                expect(stopSpy).toHaveBeenCalled();
+                // Selection did not change
+                expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalled();
+                dispose();
             });
         });
     });
