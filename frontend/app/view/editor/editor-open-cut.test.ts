@@ -48,6 +48,7 @@ vi.mock("@/app/store/rpc-api", () => {
     const specific: Record<string, (c: unknown, req: Record<string, string>) => Promise<unknown>> = {
         FileProbeCommand: async (_c, { path }) => {
             await asked("probe", path, () => "");
+            if (path.endsWith(".png")) return { size: 9, mtime: 0, kind: "image", mime: "image/png" };
             return { size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" } };
         },
         ReadEditorFileCommand: async (_c, { path }) => {
@@ -85,6 +86,8 @@ import { EditorViewModel } from "./editor-model";
 import { ProtectedFolderGate } from "./editor-protected-gate";
 
 const A = "/home/u/a.txt";
+const B = "/home/u/b.txt";
+const PICTURE = "/home/u/c.png";
 const SCRATCH = "/tmp/scratch-1.md";
 
 let blocks = 0;
@@ -182,6 +185,8 @@ describe("a file being opened when the connection closes", () => {
         expect(model.loadingAtom()).toBe(false);
         void model.tryLoadAgain();
         await flush();
+        expect(model.errorAtom(), "it shows that it loads").toBeNull();
+        expect(model.loadingAtom()).toBe(true);
         await answer("probe");
         await answer("read");
         expect(tabAt(model, A)).toMatchObject({ contentLoaded: true, loadError: null });
@@ -254,6 +259,20 @@ describe("opening a file again while it loads", () => {
         expect(tabAt(model, A)).toMatchObject({ contentLoaded: true, loadError: null });
     });
 
+    it("leaves a picture alone when the first read fails after the second went through", async () => {
+        const model = modelOf();
+        void model.openFile(PICTURE);
+        await flush();
+        later();
+        void model.openFile(PICTURE);
+        await flush();
+        const first = h.asks.shift()!;
+        await answer("probe");
+        first.fail("timeout");
+        await flush();
+        expect(tabAt(model, PICTURE)).toMatchObject({ contentLoaded: true, loadError: null });
+    });
+
     it("shows whichever comes first, then the newer one", async () => {
         const model = await openedTwice();
         await answer("read", "old");
@@ -292,6 +311,81 @@ describe("opening a file again while it loads", () => {
         await answer("read");
         expect(h.reads).toBe(1);
         expect(tabAt(model, A)?.contentLoaded).toBe(true);
+    });
+});
+
+describe("a preview tab whose file is replaced while it is still being read", () => {
+    /** A is being read in the preview tab when B is opened in it. Returns A's question, still unanswered. */
+    async function swapped(at: "probe" | "read"): Promise<{ model: EditorViewModel; first: Ask }> {
+        h.files.set(B, "two");
+        const model = modelOf();
+        void model.openFilePreview(A);
+        await flush();
+        if (at === "read") await answer("probe");
+        const tabId = tabAt(model, A)!.id;
+        void model.openFilePreview(B);
+        await flush();
+        expect(tabAt(model, B)?.id, "the same tab").toBe(tabId);
+        expect(h.asks.map((a) => a.path)).toEqual([A, B]);
+        return { model, first: h.asks.shift()! };
+    }
+
+    it.each(["probe", "read"] as const)("shows no failure of the old file over the new one (at the %s)", async (at) => {
+        const { model, first } = await swapped(at);
+        await answer("probe");
+        await answer("read");
+        first.fail("timeout");
+        await flush();
+        expect(tabAt(model, B)).toMatchObject({ contentLoaded: true, loadError: null });
+        expect(model.contentAtom()).toBe("two");
+    });
+
+    it("shows none over a picture either", async () => {
+        const model = modelOf();
+        void model.openFilePreview(A);
+        await flush();
+        void model.openFilePreview(PICTURE);
+        await flush();
+        const first = h.asks.shift()!;
+        await answer("probe");
+        expect(tabAt(model, PICTURE)).toMatchObject({ contentLoaded: true, viewer: "image" });
+        first.fail("timeout");
+        await flush();
+        expect(tabAt(model, PICTURE)?.loadError).toBeNull();
+    });
+
+    it("shows none while the new file is still loading, which then loads", async () => {
+        const { model, first } = await swapped("read");
+        first.fail("timeout");
+        await flush();
+        expect(tabAt(model, B)).toMatchObject({ contentLoaded: false, loadError: null });
+        await answer("probe");
+        await answer("read");
+        expect(tabAt(model, B)).toMatchObject({ contentLoaded: true, loadError: null });
+        expect(model.contentAtom()).toBe("two");
+    });
+
+    it("shows the first file when it is clicked again at once, whose read is still under way", async () => {
+        const { model, first } = await swapped("read");
+        await answer("probe");
+        await answer("read");
+        expect(model.contentAtom()).toBe("two");
+        void model.openFilePreview(A);
+        await flush();
+        first.answer();
+        await flush();
+        expect(tabAt(model, A)).toMatchObject({ contentLoaded: true, loadError: null });
+        expect(model.contentAtom()).toBe("one");
+    });
+
+    it.each(["probe", "read"] as const)("asks only for the new file after a cut (at the %s)", async (at) => {
+        const { model } = await swapped(at);
+        await cutAndBack();
+        expect(h.asks.map((a) => a.path)).toEqual([B]);
+        await answer("probe");
+        await answer("read");
+        expect(tabAt(model, B)).toMatchObject({ contentLoaded: true, loadError: null });
+        expect(h.watched).toEqual([B]);
     });
 });
 
