@@ -67,8 +67,11 @@ fn a_holder_or_a_hand_in_records_its_id_and_a_later_report_leaves_it() {
     s.work_card_pr_link_by("a", "o/r", 1, PrSource::Holder, Some("uid-a"), false, 101).unwrap();
     assert_eq!(s.work_card_prs("a").unwrap().iter().find(|p| p.number == 1).unwrap().linked_by, "uid-a");
     s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Merged, 40), PrSource::Read, 102).unwrap();
-    let row = s.work_card_prs("a").unwrap().into_iter().next().unwrap();
+    let rows = s.work_card_prs("a").unwrap();
+    let row = rows.iter().find(|p| p.number == 1).unwrap();
     assert_eq!((row.linked_by.as_str(), row.state.as_str(), row.source.as_str()), ("uid-a", "merged", "holder"));
+    let other = rows.iter().find(|p| p.number == 9).unwrap();
+    assert_eq!((other.linked_by.as_str(), other.state.as_str(), other.source.as_str()), ("", "open", "holder"));
 
     hold(&s, "b");
     s.work_card_pr_link("b", "o/r", 2, PrSource::Person, 110).unwrap();
