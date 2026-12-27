@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { isGlobalKey } from "@/app/keybindings";
 import type { FsEntry } from "@/types/rpc/FsEntry";
 import { getPlatform, setPlatform } from "@/util/platformutil";
 import { ROW_HEIGHT, TILE_H } from "./files-rows";
@@ -402,49 +403,94 @@ describe("files-view-keys", () => {
             expect(tab.preventDefault).not.toHaveBeenCalled();
             expect(tab.stopPropagation).not.toHaveBeenCalled();
         });
+
+        it("handles selection modification with Shift and Mod keys on arrow navigation", () => {
+            const keys = setupKeys();
+
+            // 1. Shift alone extends the selection from anchor
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            const shiftDown = makeEvent({ key: "ArrowDown", shiftKey: true });
+            keys.onKeyDown(shiftDown);
+            expect(selectionState.focus).toBe("file2.txt");
+            expect(selectionState.anchor).toBe("file1.txt");
+            expect(selectionState.names).toEqual(new Set(["file1.txt", "file2.txt"]));
+
+            // 2. Modifier alone (Ctrl on Windows/Linux, Cmd on Mac): only focus moves, selection stays
+            const isMac = getPlatform() === "darwin";
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            const modDown = makeEvent({ key: "ArrowDown", metaKey: isMac, ctrlKey: !isMac });
+            keys.onKeyDown(modDown);
+            expect(selectionState.focus).toBe("file2.txt");
+            expect(selectionState.anchor).toBe("file1.txt");
+            expect(selectionState.names).toEqual(new Set(["file1.txt"]));
+
+            // 3. Both Shift and Modifier: extends the selection
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            const bothDown = makeEvent({ key: "ArrowDown", shiftKey: true, metaKey: isMac, ctrlKey: !isMac });
+            keys.onKeyDown(bothDown);
+            expect(selectionState.focus).toBe("file2.txt");
+            expect(selectionState.anchor).toBe("file1.txt");
+            expect(selectionState.names).toEqual(new Set(["file1.txt", "file2.txt"]));
+        });
+
+        it("handles pane command key in onKeyDown (F5) according to runFilesCommand decision", () => {
+            // When runFilesCommand answers true: marks handled, prevents default & stops propagation
+            runFilesCommandMock.mockReturnValue(true);
+            const keys = setupKeys();
+            const f5True = makeEvent({ key: "F5" });
+            keys.onKeyDown(f5True);
+            expect(runFilesCommandMock).toHaveBeenCalledWith("files:refresh");
+            expect(f5True.preventDefault).toHaveBeenCalled();
+            expect(f5True.stopPropagation).toHaveBeenCalled();
+
+            // When runFilesCommand answers false: not handled, does not prevent default
+            runFilesCommandMock.mockReset();
+            runFilesCommandMock.mockReturnValue(false);
+            const f5False = makeEvent({ key: "F5" });
+            keys.onKeyDown(f5False);
+            expect(runFilesCommandMock).toHaveBeenCalledWith("files:refresh");
+            expect(f5False.preventDefault).not.toHaveBeenCalled();
+            expect(f5False.stopPropagation).not.toHaveBeenCalled();
+        });
+
+        it("leaves global shortcuts with a modifier alone for Ctrl, Cmd and Alt each", () => {
+            const keys = setupKeys();
+            const origPlatform = getPlatform();
+
+            try {
+                // Ctrl: pane:focus:up (ctrl+shift+ArrowUp on both Mac and Windows/Linux)
+                // The list's own ArrowUp is skipped because the global shortcut wins (⌃⇧↑)
+                const ctrlShiftUp = makeEvent({ key: "ArrowUp", ctrlKey: true, shiftKey: true });
+                expect(isGlobalKey(ctrlShiftUp)).toBe(true);
+                keys.onKeyDown(ctrlShiftUp);
+                expect(ctrlShiftUp.preventDefault).not.toHaveBeenCalled();
+                expect(ctrlShiftUp.stopPropagation).not.toHaveBeenCalled();
+
+                // Cmd: tab:moveLeft (meta+shift+PageUp on macOS)
+                // The list's own PageUp is skipped because the global shortcut wins
+                setPlatform("darwin");
+                const metaShiftPageUp = makeEvent({ key: "PageUp", metaKey: true, shiftKey: true });
+                expect(isGlobalKey(metaShiftPageUp)).toBe(true);
+                keys.onKeyDown(metaShiftPageUp);
+                expect(metaShiftPageUp.preventDefault).not.toHaveBeenCalled();
+                expect(metaShiftPageUp.stopPropagation).not.toHaveBeenCalled();
+
+                // Alt: pane:resize:up (alt+shift+ArrowUp on other/Windows/Linux)
+                // The list's own ArrowUp is skipped because the global shortcut wins
+                setPlatform("win32");
+                const altShiftUp = makeEvent({ key: "ArrowUp", altKey: true, shiftKey: true });
+                expect(isGlobalKey(altShiftUp)).toBe(true);
+                keys.onKeyDown(altShiftUp);
+                expect(altShiftUp.preventDefault).not.toHaveBeenCalled();
+                expect(altShiftUp.stopPropagation).not.toHaveBeenCalled();
+            } finally {
+                setPlatform(origPlatform);
+            }
+        });
     });
 
     describe("onPaneKeyDown", () => {
-        it("returns early and does not call runFilesCommand if event is defaultPrevented, renaming, editing path, or in editable target", () => {
-            runFilesCommandMock.mockReturnValue(true);
-            const keys = setupKeys();
-
-            // Key F5 matches "files:refresh"
-            const prevented = makeEvent({ key: "F5", defaultPrevented: true });
-            keys.onPaneKeyDown(prevented);
-            expect(runFilesCommandMock).not.toHaveBeenCalled();
-
-            renamingActive = true;
-            const renamingEvent = makeEvent({ key: "F5" });
-            keys.onPaneKeyDown(renamingEvent);
-            expect(runFilesCommandMock).not.toHaveBeenCalled();
-            renamingActive = false;
-
-            editingPathActive = true;
-            const editingPathEvent = makeEvent({ key: "F5" });
-            keys.onPaneKeyDown(editingPathEvent);
-            expect(runFilesCommandMock).not.toHaveBeenCalled();
-            editingPathActive = false;
-
-            const input = document.createElement("input");
-            const inputEvent = makeEvent({ key: "F5", target: input });
-            keys.onPaneKeyDown(inputEvent);
-            expect(runFilesCommandMock).not.toHaveBeenCalled();
-        });
-
-        it("returns early if target is inside list container", () => {
-            runFilesCommandMock.mockReturnValue(true);
-            const child = document.createElement("span");
-            listElement = document.createElement("div");
-            listElement.appendChild(child);
-            const keys = setupKeys();
-
-            const childEvent = makeEvent({ key: "F5", target: child });
-            keys.onPaneKeyDown(childEvent);
-            expect(runFilesCommandMock).not.toHaveBeenCalled();
-        });
-
-        it("prevents default and stops propagation when runFilesCommand succeeds", () => {
+        it("runs command from a plain target when runFilesCommand succeeds", () => {
             runFilesCommandMock.mockReturnValue(true);
             const outsideTarget = document.createElement("div");
             listElement = document.createElement("div");
@@ -456,6 +502,69 @@ describe("files-view-keys", () => {
             expect(runFilesCommandMock).toHaveBeenCalledWith("files:refresh");
             expect(evt.preventDefault).toHaveBeenCalled();
             expect(evt.stopPropagation).toHaveBeenCalled();
+        });
+
+        it("does not run when defaultPrevented alone", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            const outsideTarget = document.createElement("div");
+            listElement = document.createElement("div");
+            const keys = setupKeys();
+
+            const prevented = makeEvent({ key: "F5", defaultPrevented: true, target: outsideTarget });
+            keys.onPaneKeyDown(prevented);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            expect(prevented.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("does not run when renaming alone", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            renamingActive = true;
+            const outsideTarget = document.createElement("div");
+            listElement = document.createElement("div");
+            const keys = setupKeys();
+
+            const renamingEvent = makeEvent({ key: "F5", target: outsideTarget });
+            keys.onPaneKeyDown(renamingEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            expect(renamingEvent.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("does not run when editingPath alone", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            editingPathActive = true;
+            const outsideTarget = document.createElement("div");
+            listElement = document.createElement("div");
+            const keys = setupKeys();
+
+            const editingPathEvent = makeEvent({ key: "F5", target: outsideTarget });
+            keys.onPaneKeyDown(editingPathEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            expect(editingPathEvent.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("does not run when target is an editable input alone", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            listElement = document.createElement("div");
+            const keys = setupKeys();
+
+            const input = document.createElement("input");
+            const inputEvent = makeEvent({ key: "F5", target: input });
+            keys.onPaneKeyDown(inputEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            expect(inputEvent.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("does not run when target is inside the list container alone", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            const child = document.createElement("span");
+            listElement = document.createElement("div");
+            listElement.appendChild(child);
+            const keys = setupKeys();
+
+            const childEvent = makeEvent({ key: "F5", target: child });
+            keys.onPaneKeyDown(childEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            expect(childEvent.preventDefault).not.toHaveBeenCalled();
         });
 
         it("does not prevent default or stop propagation if runFilesCommand returns false", () => {
@@ -474,20 +583,31 @@ describe("files-view-keys", () => {
     });
 
     describe("isMod helper", () => {
-        it("checks metaKey on macOS (darwin) and ctrlKey on Windows/Linux", () => {
+        it("counts metaKey and ignores ctrlKey on macOS", () => {
             const origPlatform = getPlatform();
             try {
                 setPlatform("darwin");
                 expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(true);
                 expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: false, ctrlKey: false } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: true, ctrlKey: true } as KeyboardEvent)).toBe(true);
+            } finally {
+                setPlatform(origPlatform);
+            }
+        });
 
+        it("counts ctrlKey and ignores metaKey on Windows and Linux", () => {
+            const origPlatform = getPlatform();
+            try {
                 setPlatform("win32");
-                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
                 expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(true);
+                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: false, ctrlKey: false } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: true, ctrlKey: true } as KeyboardEvent)).toBe(true);
 
                 setPlatform("linux");
-                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
                 expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(true);
+                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
             } finally {
                 setPlatform(origPlatform);
             }
