@@ -9,7 +9,8 @@
 //!    when not.
 //! 2. Google Cloud's Application Default Credentials on this machine, with a project AgentMux can read from gcloud's own
 //!    configuration: the launch gets the variables agy needs for that route (`cloud_env`) from AgentMux, never from the
-//!    person's environment list. Only that those credentials exist is checked, never what is in them.
+//!    person's environment list. Picking the route checks only that those credentials exist; the address their file names, if
+//!    it names one, is read for the account chip (`run_identity`), and nothing else of the file.
 //! 3. Neither: the sign-in panel (`agy acp --login`), and the agent starts once it succeeds.
 //!
 //! A person who chose a route by hand (a Gemini API key, `AGY_ADC_AUTH`, or `GOOGLE_CLOUD_PROJECT` in the agent's environment)
@@ -158,7 +159,7 @@ pub struct Gcloud {
 }
 
 /// gcloud's configuration folder: `CLOUDSDK_CONFIG`, else `%APPDATA%\gcloud` on Windows and `~/.config/gcloud` elsewhere.
-fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+pub(crate) fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(dir) = var("CLOUDSDK_CONFIG") {
         return Some(PathBuf::from(dir));
     }

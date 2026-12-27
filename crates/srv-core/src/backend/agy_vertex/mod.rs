@@ -93,7 +93,7 @@ pub fn at_launch(
     running.remove_on_drop(folder);
     running.set_billing_project(billing.clone());
     point_env(env, &project, &billing, &file);
-    tracing::info!(block_id, account = %service_account, "agy: Vertex tokens are served to this agent from a Vault service account key");
+    tracing::info!(block_id, "agy: Vertex tokens are served to this agent from a Vault service account key");
     Ok(Some(running))
 }
 

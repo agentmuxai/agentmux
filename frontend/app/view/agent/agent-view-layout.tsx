@@ -342,6 +342,7 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
             authStatus={turn.loginStatus()}
             authEmail={account.authEmail()}
+            runIdentity={account.runIdentity?.()}
             signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}
             canSwitchAccount={account.canSwitchAccount()}
             onSwitchAccount={account.onSwitchAccount}

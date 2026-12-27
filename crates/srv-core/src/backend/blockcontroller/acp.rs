@@ -1182,6 +1182,8 @@ impl Controller for AcpController {
         };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {
+            // The host's key and sign-in don't apply in the container: the last host run's note goes.
+            crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, None);
             return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
         }
         let mut env_vars = self.start_env(&block_meta)?;
@@ -1193,8 +1195,10 @@ impl Controller for AcpController {
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
-        let (vertex, vertex_project) =
-            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
+        let (vertex, vertex_project, signs_in_with) =
+            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())
+                .inspect_err(|_| crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, None))?; // no address from the last run
+        crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, signs_in_with.as_ref());
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
