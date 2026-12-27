@@ -324,6 +324,7 @@ fn evaluate_segmented_growth(s: &Series, window: &[&Point], pts2: &[&Point], sta
         "unit": s.unit,
         "level": level.round() as u64,
         "rise": diff.round() as u64,
+        "by": "age",
     });
     if let Some(cpct) = content_pct {
         fields["content_pct"] = json!(cpct);
@@ -368,9 +369,8 @@ fn evaluate_series(s: &Series, start: u64, end: u64) -> Option<Flag> {
 
 /// The growth rule over the two days that end at `end` (an hour's start): a series whose trend gained more than
 /// [`MARGIN`] of its level and more than its floor on each day when running in one continuous load, or whose
-/// level climbed higher at matching ages across restarts/reloads, where its content did not rise by at least
-/// [`CONTENT_EXPLAINS`] of that share.
-/// by at least [`CONTENT_EXPLAINS`] of that share on either day.
+/// later load climbed higher than earlier loads at matching ages across restarts or reloads, where its content
+/// did not rise by at least [`CONTENT_EXPLAINS`] of that share.
 pub fn growth_flags(rollups: &[Rollup], end: u64) -> Vec<Flag> {
     let start = end.saturating_sub(2 * DAY_MS);
     let window: Vec<Rollup> = rollups.iter().filter(|r| r.h >= start && r.h < end).cloned().collect();
@@ -760,6 +760,8 @@ mod tests {
         assert_eq!(flags[0].key, "page:main:dom");
         assert_eq!(flags[0].fields["unit"], "elements");
         assert_eq!(flags[0].fields["rise"], 12_000);
+        assert_eq!(flags[0].fields["rise_before"], 12_000);
+        assert!(flags[0].fields.get("by").is_none());
     }
 
     #[test]
@@ -780,6 +782,8 @@ mod tests {
         assert_eq!(flags[0].key, "page:main:dom");
         assert_eq!(flags[0].fields["unit"], "elements");
         assert_eq!(flags[0].fields["rise"], 12_000);
+        assert_eq!(flags[0].fields["by"], "age");
+        assert!(flags[0].fields.get("rise_before").is_none());
     }
 
     #[test]

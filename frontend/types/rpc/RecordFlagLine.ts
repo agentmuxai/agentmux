@@ -36,4 +36,8 @@ level: number | null,
 /**
  * `growth`: what its trend gained in the last day.
  */
-rise: number | null, };
+rise: number | null, 
+/**
+ * `growth`: what comparison was made (`age` when compared across reloads at matching ages).
+ */
+by?: string, };

@@ -96,6 +96,18 @@ describe("the words for a flag", () => {
         );
     });
 
+    it("say when a size holds more than earlier loads did at the same age", () => {
+        expect(recordFlagText(flag({ rule: "growth", key: "page:main:heap", unit: "mb", level: 306, rise: 72, by: "age" }))).toBe(
+            "Memory in one window holds about 72 MB more than earlier loads did at the same age (now 306 MB)."
+        );
+        expect(recordFlagText(flag({ rule: "growth", key: "page:main:dom", unit: "elements", level: 52_000, rise: 12_000, by: "age" }))).toBe(
+            "One window's page holds about 12,000 elements more than earlier loads did at the same age (now 52,000 elements)."
+        );
+        expect(recordFlagText(flag({ rule: "growth", key: "core:srv", unit: "bytes", level: 300 * MB, rise: 90 * MB, by: "age" }))).toBe(
+            "AgentMux's own memory holds about 90 MB more than earlier loads did at the same age (now 300 MB)."
+        );
+    });
+
     it("leave out a rule this build does not know, and always say that nothing was stopped", () => {
         const tail = "Nothing was stopped. The record in the Tower has the days behind this.";
         expect(recordFlagText(flag({ rule: "later_rule" }))).toBe("");

@@ -37,6 +37,10 @@ export function recordFlagText(flag: RecordFlagLine): string {
     }
     if (flag.rule === "growth") {
         const sizes = { rise: amount(flag.unit, flag.rise), level: amount(flag.unit, flag.level) };
+        if (flag.by === "age") {
+            if (!flag.key.startsWith("page:")) return t("healthRecord.growthAge.core", sizes);
+            return flag.key.endsWith(":dom") ? t("healthRecord.growthAge.pageElements", sizes) : t("healthRecord.growthAge.pageHeap", sizes);
+        }
         if (!flag.key.startsWith("page:")) return t("healthRecord.growth.core", sizes);
         return flag.key.endsWith(":dom") ? t("healthRecord.growth.pageElements", sizes) : t("healthRecord.growth.pageHeap", sizes);
     }

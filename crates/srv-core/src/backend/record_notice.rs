@@ -51,6 +51,10 @@ pub struct RecordFlagLine {
     /// `growth`: what its trend gained in the last day.
     #[ts(type = "number | null")]
     pub rise: Option<u64>,
+    /// `growth`: what comparison was made (`age` when compared across reloads at matching ages).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<String>,
 }
 
 /// The `record-flags` event's payload (`mps_events::RecordFlags`), shaped like the host's `health-signal`
@@ -82,6 +86,7 @@ fn line(e: &Value) -> Option<RecordFlagLine> {
         unit: e["unit"].as_str().map(str::to_string),
         level: n("level"),
         rise: n("rise"),
+        by: e["by"].as_str().map(str::to_string),
     })
 }
 
@@ -103,7 +108,13 @@ fn about(flag: &Flag) -> String {
     match flag.rule {
         "stalls" => format!("{stalled} stalled {} times for 5 s or more in one hour (the longest {} s)", n("n"), n("worst_ms") / 1000),
         "long_stall" => format!("{stalled} stalled for {} s", n("worst_ms") / 1000),
-        "growth" => format!("{} has grown two days running, by more than a fifth of its size each day", flag.key),
+        "growth" => {
+            if flag.fields["by"].as_str() == Some("age") {
+                format!("{} holds more than earlier loads did at the same age", flag.key)
+            } else {
+                format!("{} has grown two days running, by more than a fifth of its size each day", flag.key)
+            }
+        }
         other => format!("{other}: {}", flag.key),
     }
 }
@@ -193,7 +204,7 @@ mod tests {
         assert_eq!(e.flags.len(), 2);
         assert_eq!(
             e.flags[0],
-            RecordFlagLine { rule: "growth".into(), key: "page:main:heap".into(), t: END - 3_600_000, n: None, worst_ms: None, unit: Some("mb".into()), level: Some(306), rise: Some(72) }
+            RecordFlagLine { rule: "growth".into(), key: "page:main:heap".into(), t: END - 3_600_000, n: None, worst_ms: None, unit: Some("mb".into()), level: Some(306), rise: Some(72), by: None }
         );
         assert_eq!((e.flags[1].rule.as_str(), e.flags[1].n, e.flags[1].worst_ms), ("stalls", Some(4), Some(6_200)));
 
@@ -218,5 +229,16 @@ mod tests {
         assert!(two.contains("flagged 2 things: srv's runtime stalled 4 times for 5 s or more in one hour (the longest 6 s); core:srv has grown two days running"), "{two}");
         assert!(two.contains("`App record`"));
         assert!(two.contains("Nothing was stopped"));
+    }
+
+    #[test]
+    fn segmented_growth_flag_tells_steward_it_holds_more_than_earlier_loads_at_same_age() {
+        let note = note_text(&[Flag {
+            rule: "growth",
+            key: "page:main:dom".into(),
+            fields: json!({ "unit": "elements", "level": 36_000, "rise": 12_000, "by": "age" }),
+        }])
+        .unwrap();
+        assert!(note.contains("page:main:dom holds more than earlier loads did at the same age"), "{note}");
     }
 }
