@@ -9,16 +9,12 @@
 //! - what a snapshot itself reads, the accessibility tree, in the page and those frames.
 
 use std::collections::HashSet;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
 use super::{frames, hidden_secrets, visibility};
 
-/// How long one look at the whole page may take, apart from the script's own time: there is one before the script and one after it,
-/// and the server waits 30 seconds for both.
-pub(super) const LIMIT: Duration = Duration::from_secs(8);
 /// More frames of the page's site than this aren't read one by one: the page is refused.
 const MOST_FRAMES: usize = 32;
 const UNREAD: &str = "eval is refused on this page: AgentMux couldn't check all of it for secrets; use snapshot, find or watch";
@@ -52,7 +48,18 @@ fn nodes_of(tree: &Value) -> Option<Vec<Value>> {
         }
         node
     };
-    Some(children.into_iter().enumerate().map(node).collect())
+    let mut nodes: Vec<Value> = children.into_iter().enumerate().map(node).collect();
+    // As in an accessibility tree, the lines of a text are nodes under it that say the same words: so a text that names its own key
+    // ("Your key: ...") is in a row that says so.
+    for i in 0..nodes.len() {
+        if roles[i] == "StaticText" {
+            let id = format!("{i}t");
+            nodes[i]["childIds"] = json!([id]);
+            let line = json!({ "nodeId": id, "parentId": i.to_string(), "role": { "value": "InlineTextBox" }, "name": { "value": names[i] }, "childIds": [] });
+            nodes.push(line);
+        }
+    }
+    Some(nodes)
 }
 
 /// Whether a snapshot of the page, whole and with what is hidden, would withhold anything.
@@ -101,6 +108,9 @@ mod tests {
         assert_eq!(holds_secret(&row("Your order")), Ok(false));
         let named = tree(&[(-1, "document", ""), (0, "generic", "API token"), (1, "StaticText", KEY)]);
         assert_eq!(holds_secret(&named), Ok(true));
+        let one_text = |text: &str| tree(&[(-1, "document", ""), (0, "generic", ""), (1, "StaticText", text)]);
+        assert_eq!(holds_secret(&one_text(&format!("Your key: {KEY}"))), Ok(true));
+        assert_eq!(holds_secret(&one_text(&format!("Your order: {KEY}"))), Ok(false));
     }
 
     #[test]

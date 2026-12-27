@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -36,6 +37,15 @@ pub(super) const MAX_SCRIPT: usize = 8_000;
 const MAX_ANSWER: usize = 32_000;
 /// How often a read is started again because the page changed right before it.
 const TRIES: u32 = 3;
+/// How long the parts of a read may take that are AgentMux's own.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// One look at the whole page. There is one before the script, again for each of [`TRIES`], and one after it.
+    pub look: Duration,
+    /// All of a read, with every try: less than the 30 seconds that the server waits for the answer.
+    pub whole: Duration,
+}
+const LIMITS: Limits = Limits { look: Duration::from_secs(8), whole: Duration::from_secs(25) };
 /// At which read of a pane, counted from the last time, the browser is asked to clean up.
 const CLEAN_UP_EVERY: u32 = 20;
 /// What `read_guard.js` throws when the page changed since it was prepared.
@@ -67,6 +77,10 @@ pub async fn read_route(State(state): State<Arc<AppState>>, Json(req): Json<Read
 }
 
 pub(crate) async fn run(state: &Arc<AppState>, req: &ReadReq) -> Result<Value, String> {
+    run_within(state, req, LIMITS).await
+}
+
+pub(crate) async fn run_within(state: &Arc<AppState>, req: &ReadReq, limits: Limits) -> Result<Value, String> {
     if req.script.chars().count() > MAX_SCRIPT {
         return Err(format!("eval is refused: the script is longer than {MAX_SCRIPT} characters"));
     }
@@ -75,15 +89,21 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &ReadReq) -> Result<Value, S
     }
     let mut cdp = super::routes::open_dedicated_pane(state, &req.block_id, "eval").await?;
     let _turn = page_gate::take_turn(&req.block_id, "eval")?;
-    let page = page_gate::admit(state, &mut cdp, &req.block_id, "eval").await?;
+    let whole = checked_read(state, &mut cdp, req, limits.look);
+    tokio::time::timeout(limits.whole, whole).await.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
+}
+
+/// The read of a pane whose turn was taken, with the checks before it and after it.
+async fn checked_read(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ReadReq, look: Duration) -> Result<Value, String> {
+    let page = page_gate::admit(state, cdp, &req.block_id, "eval").await?;
     if clean_up_due(&req.block_id) {
         // Only makes the next reads faster: no reason to refuse this one when it fails.
         let _ = cdp.call("HeapProfiler.collectGarbage", json!({})).await;
     }
-    let answer = read(&mut cdp, &req.script).await?;
-    page_gate::still(state, &mut cdp, &req.block_id, "eval", &page).await?;
+    let answer = read(cdp, &req.script, look).await?;
+    page_gate::still(state, cdp, &req.block_id, "eval", &page).await?;
     let mut data = answer.into_data();
-    data["frames"] = json!(super::frames::sites_of_frames(&mut cdp).await);
+    data["frames"] = json!(super::frames::sites_of_frames(cdp).await);
     Ok(data)
 }
 
@@ -138,10 +158,10 @@ fn shown(text: &str) -> (String, bool) {
 }
 
 /// Prepare a new script world and run `script` in it; again when the page changed in between.
-async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
+async fn read(cdp: &mut CdpSession, script: &str, look: Duration) -> Result<Answer, String> {
     for _ in 0..TRIES {
         let name = format!("agentmux{}", uuid::Uuid::new_v4().simple());
-        let world = prepared_world(cdp, &name).await?;
+        let world = prepared_world(cdp, &name, look).await?;
         let (function, one_expression) = match function_of(cdp, world, script).await? {
             Ok(f) => f,
             Err(wrong) => return Ok(Answer::Threw(wrong)),
@@ -158,7 +178,7 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
             Some(Answer::Stopped(why)) if why == NEVER_ENDED && !checked_in_time(cdp, world, &name).await => return Err(TOO_SLOW.to_string()),
             Some(answer) => {
                 // One that the page put there meanwhile, as `page_gate::still` asks for some of those that are drawn.
-                no_secret(cdp, world, &name).await?;
+                no_secret(cdp, world, &name, look).await?;
                 return Ok(answer);
             }
             None => {}
@@ -234,7 +254,7 @@ fn has_async(script: &str) -> bool {
 }
 
 /// A script world of the page's document with the guard of `read_guard.js` in it, under `name`.
-async fn prepared_world(cdp: &mut CdpSession, name: &str) -> Result<i64, String> {
+async fn prepared_world(cdp: &mut CdpSession, name: &str, look: Duration) -> Result<i64, String> {
     let tree = cdp.call("Page.getFrameTree", json!({})).await?;
     let frame = tree.pointer("/frameTree/frame/id").and_then(Value::as_str).ok_or("the page has no main frame")?;
     let world = cdp.call("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": name })).await?;
@@ -252,7 +272,7 @@ async fn prepared_world(cdp: &mut CdpSession, name: &str) -> Result<i64, String>
             "eval is refused while a secret field on this page holds something ({why}): clear it if it is a field you can fill, or use snapshot, find or watch"
         ));
     }
-    no_secret(cdp, id, name).await?;
+    no_secret(cdp, id, name, look).await?;
     // Again, for functions of its own that never ran (see there).
     evaluate(cdp, id, &format!("({GUARD})({name:?}, true)")).await?;
     Ok(id)
@@ -279,7 +299,7 @@ fn is_expiry(field: &DomFacts) -> bool {
 
 /// Refuses a page that holds a secret a script could read: in the places a page shows one, drawn or not (`keys`), and wherever a
 /// snapshot withholds one. The quick looks come first. A page that can't be judged, or not in time, is refused too.
-async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str) -> Result<(), String> {
+async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str, look: Duration) -> Result<(), String> {
     let looks = async {
         no_key(cdp, world, name).await?;
         let tree = evaluate(cdp, world, &format!("{name}look.tree()")).await.map_err(left)?;
@@ -288,7 +308,7 @@ async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str) -> Result<(), S
         }
         Ok(())
     };
-    tokio::time::timeout(whole_page::LIMIT, looks).await.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
+    tokio::time::timeout(look, looks).await.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
 }
 
 /// `error` of a call to the page, in the words for a page that went away when it did.

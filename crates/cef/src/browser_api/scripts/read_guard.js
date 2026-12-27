@@ -124,13 +124,25 @@
         }
         return display.startsWith("inline") ? text : text + " ";
     };
+    // The words that the elements of a box hold for a script to copy or show, in their data attributes and values. JSON is taken apart
+    // at its quotes. A path is no key, and an element that never shows anything has none for a button.
+    const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
+    const heldIn = (box) =>
+        [box, ...box.querySelectorAll("*")]
+            .filter((el) => !NEVER_SHOWN.has(el.localName))
+            .flatMap((el) => [...el.attributes])
+            .filter((a) => a.name === "value" || a.name.startsWith("data-"))
+            .flatMap((a) => a.value.split(/[\s"]+/))
+            .filter((w) => !/^\/[^/]+\//.test(w))
+            .join(" ");
     // The text a page shows a key in, as page_state.rs looks for one that is drawn: code, a read-only field and what is beside a
     // Copy button. Here it counts drawn or not. Beside a Reveal or Show button only what isn't drawn does: the rest is just text.
+    // What the button or an element beside it holds counts in both.
     const keyText = (el, done) => {
         const tag = el.localName;
         if (["code", "pre", "kbd", "samp"].includes(tag)) return el.textContent;
         if (tag === "input" || tag === "textarea") return el.readOnly ? el.value : "";
-        if (tag !== "button" && tag !== "a" && el.getAttribute("role") !== "button") return "";
+        if (!["button", "a", "clipboard-copy"].includes(tag) && el.getAttribute("role") !== "button") return "";
         const name = `${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`.toLowerCase();
         const copy = name.includes("copy");
         if (!copy && !/\b(reveal|show)\b/.test(name)) return "";
@@ -139,7 +151,7 @@
         if (!beside) return "";
         const text = beside.textContent;
         // Laying the page out is slow: not for a box in which no word is long enough.
-        return copy ? text : /\S{20}/.test(text) ? undrawnText(beside, done) : "";
+        return `${heldIn(beside)} ${copy ? text : /\S{20}/.test(text) ? undrawnText(beside, done) : ""}`;
     };
     // Every word that `looks_shown_once` can take for a key, and few others: the host has the last word.
     const couldBeKey = (w) =>
@@ -192,7 +204,8 @@
             return parents.push(parent) - 1;
         };
         const within = (el) => {
-            if (isFrame(el)) return [el.contentDocument?.documentElement];
+            // With what is in the element itself, which is there to be shown when the frame can't be.
+            if (isFrame(el)) return [el.contentDocument?.documentElement, ...el.childNodes];
             return [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
         };
         const left = [[document.documentElement, -1]];
