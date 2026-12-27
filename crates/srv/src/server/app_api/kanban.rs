@@ -696,10 +696,16 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
     if let Some(r) = agent_named(regs, typed) {
         return (r.agent_id.clone(), r.uid.clone().unwrap_or_default());
     }
-    if let Ok(Some(row)) = state.mstore.agent_names_by_id(typed) {
-        return (row.slug, typed.to_string());
+    if let Some(found) = by_id(state, typed) {
+        return found;
     }
     stored_by_slug(state, typed).unwrap_or_else(|| (typed.to_string(), String::new()))
+}
+
+/// The slug and id when `typed` is already an agent's id. A local row wins. Otherwise the
+/// shared definition registry, which holds an agent this computer's table does not.
+fn by_id(state: &AppState, typed: &str) -> Option<(String, String)> {
+    slug_of(state, typed).map(|slug| (slug, typed.to_string()))
 }
 
 /// The slug and id of the one stored agent `typed` names, when it is not already an id.
@@ -712,21 +718,39 @@ fn stored_by_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
     }
 }
 
+/// The slug `id` is stored under. A local row, else the shared definition registry.
 fn slug_of(state: &AppState, id: &str) -> Option<String> {
     match state.mstore.agent_names_by_id(id) {
-        Ok(Some(row)) => Some(row.slug),
+        Ok(Some(row)) => return Some(row.slug),
+        Ok(None) => {}
+        Err(_) => return None,
+    }
+    match state.mstore.agent_def_get(id) {
+        Ok(Some(def)) if !def.slug.is_empty() => Some(def.slug),
         _ => None,
     }
 }
 
+/// The one real agent whose slug matches `typed` with case aside. A template or a hidden row
+/// does not count. None or more than one keeps the bare name.
 fn folded_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
     let Ok(ids) = state.mstore.agent_ids_for_slug_folded(typed) else {
         return None;
     };
-    let [id] = ids.as_slice() else {
+    let mut ids: Vec<String> = ids.into_iter().filter(|id| assignable(state, id)).collect();
+    if ids.len() != 1 {
         return None;
-    };
-    slug_of(state, id).map(|slug| (slug, id.clone()))
+    }
+    let id = ids.remove(0);
+    slug_of(state, &id).map(|slug| (slug, id))
+}
+
+/// A row a task may be given to. A template or a hidden row is not.
+fn assignable(state: &AppState, id: &str) -> bool {
+    match state.mstore.agent_def_get(id) {
+        Ok(Some(def)) => def.is_seeded == 0 && def.user_hidden == 0,
+        _ => false,
+    }
 }
 
 /// Whether this agent's process runs, so a message reaches it.
