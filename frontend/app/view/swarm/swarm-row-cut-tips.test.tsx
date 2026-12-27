@@ -103,7 +103,7 @@ describe("a tag cut on a Fleet row's line", () => {
     it("gives the words to the tag under the pointer when two share a wrapper", () => {
         const { container } = render(() => (
             <RowHead>
-                <SwarmSeatPill seat={{ role: "platform_tester", steward: true }} />
+                <SwarmSeatPill seat={{ role: "platform_tester", steward: true, qualifier: null, lead: null, area: null }} />
             </RowHead>
         ));
         const [seat, steward] = container.querySelectorAll<HTMLElement>(".ui-tag");
