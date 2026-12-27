@@ -219,7 +219,18 @@ function readFacts(args: {
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
-        api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+        api: {
+            offline: api === "offline",
+            degraded: api === "degraded",
+            retrying: retry !== null,
+            retryBusy:
+                retry !== null &&
+                (retry.errorStatus === 429 ||
+                    retry.errorStatus === 529 ||
+                    retry.error === "rate_limit" ||
+                    retry.error === "overloaded_error"),
+            retryInMs: retry ? Math.max(0, retry.nextRetryAt - Math.max(args.now, Date.now())) : undefined,
+        },
         accountRemoved: revoked,
         moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
@@ -247,6 +258,15 @@ function useResetTimer(facts: Accessor<UnavailableFacts>, bump: () => void): voi
         if (delay <= 0 || delay > 24 * 60 * 60_000) return;
         const timer = setTimeout(bump, delay + 1_000);
         onCleanup(() => clearTimeout(timer));
+    });
+}
+
+/** While a busy-retry panel is on screen, refresh its countdown about every 5 s; idle when not shown. */
+function useBusyRetryTimer(active: Accessor<boolean>, bump: () => void): void {
+    createEffect(() => {
+        if (!active()) return;
+        const timer = setInterval(bump, 5_000);
+        onCleanup(() => clearInterval(timer));
     });
 }
 
@@ -649,6 +669,10 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
+    const busyCountdownActive = createMemo(
+        () => armed() && descriptor()?.kind === "api_offline" && !facts().api.offline && !!facts().api.retryBusy
+    );
+    useBusyRetryTimer(busyCountdownActive, () => setResetTick((n) => n + 1));
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
