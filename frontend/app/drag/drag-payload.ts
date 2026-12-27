@@ -31,3 +31,6 @@ export function setCurrentDragPayload(payload: DragItemPayload | null): void {
 export function getCurrentDragPayload(): DragItemPayload | null {
     return currentDragPayload;
 }
+
+/** Stub. */
+export function holdTabInWindow(): void {}

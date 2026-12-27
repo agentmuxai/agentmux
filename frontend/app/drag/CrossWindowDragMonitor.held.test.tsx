@@ -1,0 +1,122 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// A window tab released off its strip but not out of its window is held: nothing tears it off, and the drag monitor
+// still looks at what is under the pointer, so a release over another window's strip still joins that window
+// (docs/specs/SPEC_PANE_TEAROFF_ACROSS_MONITORS_2026_12_26.md §6).
+
+import { render } from "solid-js/web";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { api, tearOffTabToWindow } = vi.hoisted(() => ({
+    tearOffTabToWindow: vi.fn(() => Promise.resolve()),
+    api: {
+        getWindowLabel: vi.fn(() => Promise.resolve("main")),
+        listWindows: vi.fn(() => Promise.resolve(["main", "other"])),
+        startCrossDrag: vi.fn(() => Promise.resolve("drag-1")),
+        updateCrossDrag: vi.fn(),
+        completeCrossDrag: vi.fn(() => Promise.resolve()),
+        cancelCrossDrag: vi.fn(() => Promise.resolve()),
+        releaseDragCapture: vi.fn(() => Promise.resolve()),
+        liveFollowEnd: vi.fn(() => Promise.resolve()),
+        getMouseButtonState: vi.fn(() => Promise.resolve(false)),
+        windows: { getCursorScreenPoint: vi.fn(() => Promise.resolve({ x: 2000, y: 120 })) },
+    },
+}));
+
+vi.mock("@/store/global", () => ({
+    atoms: { workspace: () => ({ oid: "ws-src", tabids: ["t1", "t2"] }), activeTabId: () => "t2" },
+    getApi: () => api,
+}));
+vi.mock("@/util/util", () => ({ sleep: () => Promise.resolve() }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: () => Promise.resolve(true), blocksOfTab: () => [] }));
+vi.mock("./tear-off-tab", () => ({ tearOffTabToWindow }));
+vi.mock("./tear-off-pane", () => ({ tearOffPane: vi.fn() }));
+vi.mock("./pane-tearoff", () => ({ paneDragPayload: vi.fn(), paneTearOffOf: vi.fn() }));
+vi.mock("./pane-tab-tearoff", () => ({ handlePaneTabDragEnd: vi.fn() }));
+vi.mock("./tear-off-pool-helper", () => ({ openTearOffWindow: vi.fn() }));
+vi.mock("./tearoff-snapshot", () => ({
+    paneDragCandidate: () => null,
+    pressIsOnTab: () => false,
+    prewarmTearOffSnapshot: vi.fn(),
+    takeTearOffSnapshot: vi.fn(),
+    takeWindowTabSnapshot: vi.fn(),
+}));
+vi.mock("./native-picture-probe", () => ({ probeNativePicture: () => false }));
+vi.mock("./native-cancel", () => ({ endedByEscape: () => Promise.resolve(false) }));
+vi.mock("./host-escape", () => ({ hostEscapeSeen: () => false }));
+vi.mock("./drag-stall", () => ({ dragWasStalled: () => false }));
+vi.mock("./window-drag-events", () => ({ onWindowDrag: () => () => {} }));
+vi.mock("@/app/tab/tab-grab-offset", () => ({ getTabGrabOffset: () => null }));
+
+import { CrossWindowDragMonitor as CoreMonitor, type CrossWindowDragPlatform } from "./CrossWindowDragMonitor.core";
+import { CrossWindowDragMonitor as Win32Monitor } from "./CrossWindowDragMonitor.win32";
+import { getCurrentDragPayload, holdTabInWindow, setCurrentDragPayload } from "./drag-payload";
+
+/** Linux: the monitor itself joins a tab to the window under the pointer. */
+const linux: CrossWindowDragPlatform = {
+    label: "linux",
+    maybeElsewhere: () => false,
+    tabsClearHitWindow: false,
+    retryWhenMaybeElsewhere: false,
+    tearOffPaneOptions: () => ({}),
+    openTabTearOffWindow: () => Promise.resolve(),
+};
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** A window-tab drag ends with its payload still set, `held` or not. */
+async function release(monitor: () => unknown, held: boolean) {
+    const host = document.body.appendChild(document.createElement("div"));
+    const dispose = render(monitor as never, host);
+    await settle();
+    setCurrentDragPayload({ kind: "tab", tabId: "t1", workspaceId: "ws-src" });
+    if (held) holdTabInWindow();
+    document.dispatchEvent(new MouseEvent("dragend", { screenX: 2000, screenY: 120 }));
+    await settle();
+    await settle();
+    dispose();
+    host.remove();
+}
+
+describe.each([
+    ["Windows", () => <Win32Monitor />],
+    ["Linux", () => <CoreMonitor platform={linux} />],
+])("a window tab released, %s", (_name, monitor) => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        setCurrentDragPayload(null);
+        api.updateCrossDrag.mockResolvedValue(null);
+    });
+
+    it("with no window under the pointer tears off", async () => {
+        await release(monitor, false);
+        expect(tearOffTabToWindow).toHaveBeenCalledOnce();
+    });
+
+    it("held inside the margin tears nothing off, and the drag is ended", async () => {
+        await release(monitor, true);
+        expect(tearOffTabToWindow).not.toHaveBeenCalled();
+        expect(api.cancelCrossDrag).toHaveBeenCalledWith("drag-1");
+        expect(getCurrentDragPayload()).toBeNull();
+    });
+});
+
+describe("a held window tab over another window", () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    // Two windows side by side, or one lying over the other: the hit test answers the other window.
+    it("still joins it where the monitor does the join", async () => {
+        api.updateCrossDrag.mockResolvedValue("other");
+        await release(() => <CoreMonitor platform={linux} />, true);
+        expect(api.completeCrossDrag).toHaveBeenCalledWith("drag-1", "other", expect.any(Number), expect.any(Number));
+        expect(tearOffTabToWindow).not.toHaveBeenCalled();
+    });
+
+    it("leaves the join to the host on Windows, and releases the mouse capture", async () => {
+        api.updateCrossDrag.mockResolvedValue("other");
+        await release(() => <Win32Monitor />, true);
+        expect(api.releaseDragCapture).toHaveBeenCalled();
+        expect(tearOffTabToWindow).not.toHaveBeenCalled();
+    });
+});
