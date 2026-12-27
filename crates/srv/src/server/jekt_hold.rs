@@ -452,11 +452,11 @@ fn deliver_by_uid(state: &AppState, req: &InjectionRequest, uid: &str, replay: &
     let resp = state.reactive_handler.inject_message(req.addressed_by_uid(uid));
     if resp.success {
         replay.delivered();
-        // As addressed, so the sender's echo names whom it wrote to (ReAgent P1 on #3632: this path skipped the echo).
+        // As addressed, so the sender's echo names whom it wrote to.
         echo_local_delivery(state, req, &resp);
     }
     match resp.error.as_deref() {
-        // It unregistered between the check and the delivery (Codex P2).
+        // It unregistered between the check and the delivery.
         Some(error) if error.starts_with("agent not found") => Ok(HoldReason::NotRunning),
         // Its pane is registered and its controller is not there yet: it is starting.
         Some(error) if crate::backend::reactive::controller_wait::is_no_controller(error) => Ok(HoldReason::Starting),
