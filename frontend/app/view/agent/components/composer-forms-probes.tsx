@@ -10,7 +10,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 
-import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, type RankedSlot } from "./composer-forms";
+import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, spareBudget, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
@@ -19,6 +19,8 @@ interface FormSlot {
     compact?: boolean;
     /** Character budgets between full and compact, widest first: while compact, `render` gets the one it may use (none: the compact form). */
     budgets?: readonly number[];
+    /** Budgets wider than the full form, widest first: `render` gets one while full, when there is room to spare. */
+    spare?: readonly number[];
     render: (compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 }
 
@@ -42,8 +44,9 @@ function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measur
         const el = root.querySelector(`[data-probe="${probe}"]`);
         return el ? el.getBoundingClientRect().width : 0;
     };
-    for (const { key, budgets } of slots) {
-        for (const budget of budgets ?? []) {
+    for (const slot of slots) {
+        const { key } = slot;
+        for (const budget of budgetsOf(slot)) {
             const width = widthOf(`${key}:b${budget}`);
             if (width > 0) (out.middle[key] ??= {})[budget] = Math.ceil(width);
         }
@@ -56,6 +59,9 @@ function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measur
     }
     return out;
 }
+
+/** Every width of a slot that is measured by a character budget. */
+const budgetsOf = (slot: FormSlot | undefined): number[] => [...(slot?.budgets ?? []), ...(slot?.spare ?? [])];
 
 const sameMeasured = (a: Measured, b: Measured): boolean =>
     (["full", "compact"] as const).every((form) => {
@@ -131,8 +137,10 @@ export function useSlotForms(
         if (!w) return { keys: new Set(), budgets: {} };
         const slot = slots().find((s) => s.compact && s.budgets && w.order.includes(s.key));
         const ranked: RankedSlot | undefined = slot && { key: slot.key, budgets: slot.budgets!, middle: measured().middle[slot.key] ?? {} };
-        const { keys, budget } = chooseForms(w.order, w.full, w.compact, rowCount, ranked);
-        return { keys, budgets: slot && budget !== undefined ? { [slot.key]: budget } : {} };
+        const chosen = chooseForms(w.order, w.full, w.compact, rowCount, ranked);
+        const roomy = ranked && slot?.spare ? spareBudget(chosen.keys, w.full, w.compact, rowCount, ranked, slot.spare) : undefined;
+        const budget = chosen.budget ?? roomy;
+        return { keys: chosen.keys, budgets: slot && budget !== undefined ? { [slot.key]: budget } : {} };
     }, { keys: new Set<string>(), budgets: {} });
     const compactKeys = (): Set<string> => forms().keys;
     const budgets = (): Record<string, number> => forms().budgets;
@@ -142,9 +150,7 @@ export function useSlotForms(
         const m = measured();
         for (const key of probeKeys()) {
             const budget = budgets()[key];
-            const probed = compactKeys().has(key)
-                ? (budget !== undefined ? m.middle[key]?.[budget] : undefined) ?? m.compact[key]
-                : m.full[key];
+            const probed = (budget !== undefined ? m.middle[key]?.[budget] : undefined) ?? (compactKeys().has(key) ? m.compact : m.full)[key];
             // A slot hidden by the strip's own rules measures 0 and stays 0 (the layout leaves it out).
             if (probed !== undefined && (widths[key] ?? 0) > 0) widths[key] = probed;
         }
@@ -171,7 +177,7 @@ export function useSlotForms(
                             <span class="agent-composer-strip-probe" data-probe={`${key}:compact`}>
                                 {untrack(() => slots().find((s) => s.key === key)?.render(() => true, undefined, true))}
                             </span>
-                            <For each={untrack(() => slots().find((s) => s.key === key)?.budgets) ?? []}>
+                            <For each={untrack(() => budgetsOf(slots().find((s) => s.key === key)))}>
                                 {(budget) => (
                                     <span class="agent-composer-strip-probe" data-probe={`${key}:b${budget}`}>
                                         {untrack(() => slots().find((s) => s.key === key)?.render(() => true, () => budget, true))}

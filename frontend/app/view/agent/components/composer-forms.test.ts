@@ -14,6 +14,7 @@ import {
     foldLabelWidth,
     middleTruncate,
     shortContextText,
+    spareBudget,
 } from "./composer-forms";
 import { bestLines, lineCost } from "./composer-lines";
 
@@ -476,5 +477,31 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
             const { keys, account } = strip(110, 50, available);
             if (account === 1) expect(keys.has("seat"), `${available} px`).toBe(true);
         }
+    });
+});
+
+describe("spareBudget: the account grows only into room nothing else needs", () => {
+    // 400 px is the address whole, 250 px cut to 40; the full form is FULL.auth.
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 254: 400, 40: 250, 18: 120 } };
+    const spare = [254, 40] as const;
+    const at = (width: number, keys: string[] = []) => spareBudget(new Set(keys), FULL, COMPACT, rowsAt(width), ranked, spare);
+
+    it("takes the widest form that costs no line", () => {
+        expect(at(1000)).toBe(254);
+        expect(at(800)).toBe(40);
+        expect(at(672)).toBeUndefined();
+    });
+
+    it("counts the room the others' compact forms leave", () => {
+        expect(at(672, ["ctx"])).toBe(40);
+    });
+
+    it("grows nothing while the account is compact", () => {
+        expect(at(1000, ["auth"])).toBeUndefined();
+    });
+
+    it("never gives a form narrower than the full one", () => {
+        const narrow = { ...ranked, middle: { 254: FULL.auth - 1 } };
+        expect(spareBudget(new Set(), FULL, COMPACT, rowsAt(1000), narrow, spare)).toBeUndefined();
     });
 });

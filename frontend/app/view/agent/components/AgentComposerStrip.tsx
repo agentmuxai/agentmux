@@ -39,7 +39,7 @@ import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./compo
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
 import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
-import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, ACCOUNT_SPARE_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
 import type { JumpPhase } from "../hooks/walk-back";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
@@ -86,9 +86,10 @@ interface AgentComposerStripProps {
      *  strip doesn't flash a wrong color for an instant on every mount. */
     authStatus?: "authenticated" | "unauthenticated" | "unknown";
     /** Login email of the account this agent is bound to, when the provider
-     *  recorded one (the account's `context.email`). Replaces "Logged in" with the
-     *  address, shortened to 22 characters (`shortenEmail`); the tooltip keeps
-     *  it whole. Ignored unless `authStatus` is "authenticated" (or see `signInCheckedLater`). */
+     *  recorded one (the account's `context.email`). The chip shows the address
+     *  whole when the strip has room to spare, else cut (to 22 characters by
+     *  `shortenEmail`, narrower still in a tight strip); the tooltip keeps it
+     *  whole. Ignored unless `authStatus` is "authenticated" (or see `signInCheckedLater`). */
     authEmail?: string;
     /** What the run signed in with when that is not the linked account (a Google Cloud key or sign-in, an API key): its
      *  address is shown in place of `authEmail`, and none of the linked account's. */
@@ -185,6 +186,8 @@ type Slot = {
     compact?: boolean;
     /** Character budgets between the full and compact forms, widest first (composer-forms.ts `ACCOUNT_BUDGETS`). */
     budgets?: readonly number[];
+    /** Budgets wider than the full form, drawn in room to spare (composer-forms.ts `ACCOUNT_SPARE_BUDGETS`). */
+    spare?: readonly number[];
     render: (compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 };
 
@@ -350,6 +353,7 @@ function authSlot(props: AgentComposerStripProps): Slot {
         key: "auth",
         compact: true,
         budgets: ACCOUNT_BUDGETS,
+        spare: ACCOUNT_SPARE_BUDGETS,
         render: (compact, budget) => {
             const authed = () => props.authStatus === "authenticated";
             const hasOthers = () => !!props.canSwitchAccount && !!props.onSwitchAccount;
@@ -370,6 +374,8 @@ function authSlot(props: AgentComposerStripProps): Slot {
                 return props.pendingAccountLabel ? t("composerStrip.switchingLabel", { base, to: cut(props.pendingAccountLabel) }) : base;
             };
             const label = () => labelWith(shortenEmail);
+            // The label with its address cut to `room`: any address whole when it fits.
+            const fitted = (room: number) => fitChipLabel(labelWith((email) => email), room, props.providerId);
             // The window srv gave the agent to reach a safe point: the time left rides on the label, the whole line
             // is the tooltip, and a click ends the window (the picker would only change a choice already made).
             const remaining = () => props.prepCountdown?.split(" · ").pop();
@@ -381,10 +387,13 @@ function authSlot(props: AgentComposerStripProps): Slot {
             // With room to spare it shows the address cut in the middle instead ("taylo…@mail.dev"), by the budget
             // the strip gives it; a switch pending ("a@x → b@y") has no middle form and keeps the letter.
             const shown = () => {
-                if (!compact()) return counting() ? <CountdownLabel label={label()} left={remaining()!} /> : label();
-                if (props.authStatus === "unauthenticated") return "!";
                 const room = props.pendingAccountLabel ? undefined : budget?.();
-                return room === undefined ? accountInitial(label()) : fitChipLabel(labelWith((email) => email), room, props.providerId);
+                if (!compact()) {
+                    if (counting()) return <CountdownLabel label={label()} left={remaining()!} />;
+                    return room === undefined ? label() : fitted(room);
+                }
+                if (props.authStatus === "unauthenticated") return "!";
+                return room === undefined ? accountInitial(label()) : fitted(room);
             };
             const title = () => {
                 if (!authed() && !accountKnown(props)) return hasOthers() ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");

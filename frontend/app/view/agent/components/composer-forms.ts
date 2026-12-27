@@ -255,6 +255,34 @@ export function accountInitial(label: string): string {
  */
 export const ACCOUNT_BUDGETS = [18, 15, 12, 9, 7] as const;
 
+/**
+ * The account's forms wider than its full one, which cuts an address to 22 characters, widest first. The first is any
+ * address whole (none is longer). They are drawn only in room no other slot needs (`spareBudget`).
+ */
+export const ACCOUNT_SPARE_BUDGETS = [254, 72, 64, 56, 48, 40, 32, 26] as const;
+
+/**
+ * How far the ranked slot's full form can grow into room the chosen forms leave over: the widest of `spare` that costs
+ * the strip nothing (no line more, nothing run over, no pair split). The other slots keep the forms they have. None
+ * when the slot is compact, or nothing wider than its full form fits.
+ */
+export function spareBudget(
+    keys: ReadonlySet<string>,
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked: RankedSlot,
+    spare: readonly number[]
+): number | undefined {
+    if (keys.has(ranked.key)) return undefined;
+    const widths = applied({ keys: new Set(keys), budget: undefined }, full, compact);
+    const cost = rowCount(widths);
+    return spare.find((budget) => {
+        const width = ranked.middle[budget];
+        return width !== undefined && width > (widths[ranked.key] ?? 0) && rowCount({ ...widths, [ranked.key]: width }) <= cost + 1e-9;
+    });
+}
+
 /** How much of the name a cut address shows before its domain is worth keeping. */
 const MIN_NAME_CHARS = 4;
 
