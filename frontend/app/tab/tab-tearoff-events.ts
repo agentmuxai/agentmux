@@ -9,19 +9,21 @@
 import { onCleanup, onMount } from "solid-js";
 import { getApi } from "@/store/global";
 import { fireAndForget } from "@/util/util";
-import { isWindows } from "@/util/platformutil";
+import { isMacOS, isWindows } from "@/util/platformutil";
 import { WorkspaceService } from "../store/services";
 import {
     computeInsertionPoint,
     insertionPointToIndex,
     markTabLanded,
     setInsertionPoint,
+    type InsertionPoint,
 } from "./tabbar-dnd";
 import { Logger } from "@/util/logger";
 import { markEscaped } from "@/app/drag/drag-session";
 import { noteHostEscape } from "@/app/drag/host-escape";
 import { acceptWindowTabsFromOtherWindows, type WindowTabDragData } from "@/app/drag/foreign-drop";
-import { answerTabDrop } from "@/app/drag/tab-handover";
+import { declineTab, takeTab } from "@/app/drag/tab-handover";
+import { letTabsLeave, type Leaving } from "@/app/drag/tab-leaving";
 
 /**
  * Phase 4 — listen for the host's tear-off events. Each AgentMux
@@ -99,11 +101,7 @@ export function useTabTearOffEvents(
             return !!stripRect && clientY >= stripRect.top && clientY <= stripRect.bottom;
         };
 
-        /**
-         * Move a window tab from another window into this one, at `clientX`
-         * on the strip. A window's last tab is restored here and its emptied
-         * window closed.
-         */
+        /** A window tab from another window was let go over this one, at `clientX`, `clientY`. */
         const mergeTabFromAnotherWindow = (
             payload: WindowTabDragData,
             clientX: number,
@@ -112,30 +110,11 @@ export function useTabTearOffEvents(
         ) => {
             setInsertionPoint(null);
             const ownWsId = takesInto(workspace()?.oid, payload, overStrip(clientY), via);
-            // The source waits for this, and tears the tab off when nobody takes it.
-            answerTabDrop(payload.tabId, ownWsId !== undefined);
-            if (!ownWsId) return;
-            fireAndForget(async () => {
-                try {
-                    const insertIdx = insertionPointToIndex(computeInsertionPoint(clientX), tabIds());
-                    if (payload.isLastTab) {
-                        await WorkspaceService.RestoreTornOffTab(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
-                        await getApi().closeWindowByLabel(payload.sourceWindowLabel);
-                    } else {
-                        await WorkspaceService.MoveTabToWorkspace(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
-                    }
-                    markTabLanded(payload.tabId);
-                    Logger.info("dnd", `${via} complete`, {
-                        tabId: payload.tabId,
-                        fromWsId: payload.fromWsId,
-                        ownWsId,
-                        insertIdx,
-                        isLastTab: payload.isLastTab,
-                    });
-                } catch (e) {
-                    Logger.error("dnd", `${via} failed`, { error: String(e), payload });
-                }
-            });
+            // The source waits for the answer, and tears the tab off when nobody takes it.
+            if (!ownWsId) return declineTab(payload.tabId);
+            const at = computeInsertionPoint(clientX);
+            const stillHere = () => mounted && workspace()?.oid === ownWsId;
+            fireAndForget(() => joinTab(payload, { ownWsId, at, tabIds, stillHere, via }));
         };
         fireAndForget(async () => {
             const listenEvent: AppApi["listen"] = (event, callback) => getApi().listen(event, callback);
@@ -271,6 +250,7 @@ export function useTabTearOffEvents(
             // from its own DOM drop on its strip (foreign-drop.ts).
             const ownLabel = await getApi().getWindowLabel();
             if (!mounted) return;
+            if (isMacOS()) trackOrDispose(letTabsLeave(ownLabel, (tabId) => leavingNow(tabId, ownLabel, tabIds())));
             trackOrDispose(
                 acceptWindowTabsFromOtherWindows(ownLabel, {
                     accepts: (e) => overStrip(e.clientY),
@@ -383,6 +363,45 @@ function takesInto(ownWsId: string | undefined, payload: WindowTabDragData, onSt
         return;
     }
     return ownWsId;
+}
+
+/** How a tab leaves this window now, or null when it is gone already, or the main window would be left empty. */
+function leavingNow(tabId: string, ownLabel: string, tabIds: string[]): Leaving | null {
+    if (!tabIds.includes(tabId)) return null;
+    const isLastTab = tabIds.length === 1;
+    return isLastTab && ownLabel === "main" ? null : { isLastTab };
+}
+
+/**
+ * Move a window tab from another window into this one, where it was let go on the strip, once that window lets it go.
+ * A window's last tab is restored here and its emptied window closed.
+ */
+async function joinTab(
+    payload: WindowTabDragData,
+    to: { ownWsId: string; at: InsertionPoint | null; tabIds: () => string[]; stillHere: () => boolean; via: string },
+): Promise<void> {
+    const { ownWsId, via } = to;
+    try {
+        const leaving = await takeTab(payload);
+        if (!leaving || !to.stillHere()) return;
+        const insertIdx = insertionPointToIndex(to.at, to.tabIds());
+        if (leaving.isLastTab) {
+            await WorkspaceService.RestoreTornOffTab(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
+            await getApi().closeWindowByLabel(payload.sourceWindowLabel);
+        } else {
+            await WorkspaceService.MoveTabToWorkspace(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
+        }
+        markTabLanded(payload.tabId);
+        Logger.info("dnd", `${via} complete`, {
+            tabId: payload.tabId,
+            fromWsId: payload.fromWsId,
+            ownWsId,
+            insertIdx,
+            isLastTab: leaving.isLastTab,
+        });
+    } catch (e) {
+        Logger.error("dnd", `${via} failed`, { error: String(e), payload });
+    }
 }
 
 /** The host's hook saw Escape during a drag: mark the session, and keep it for the drag's end. */

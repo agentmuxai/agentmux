@@ -864,11 +864,12 @@ fn tab_id_arg(args: &serde_json::Value) -> Result<String, String> {
     Ok(id.to_string())
 }
 
-/// The window a tab was let go over says whether it takes it (`tear_off_hook/handover.rs`).
+/// The window a tab was let go over says whether it takes it (`tear_off_hook/handover.rs`). Answers whether that still
+/// counts.
 pub fn answer_tab_drop(args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let taken = args.get("taken").and_then(|v| v.as_bool()).unwrap_or(false);
-    crate::commands::tear_off_hook::answer_tab_drop(&tab_id_arg(args)?, taken);
-    Ok(serde_json::Value::Null)
+    let counts = crate::commands::tear_off_hook::answer_tab_drop(&tab_id_arg(args)?, taken);
+    Ok(serde_json::json!(counts))
 }
 
 /// Whether another window takes the tab that was let go. Waits for that window's answer, so on the blocking pool.

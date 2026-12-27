@@ -59,9 +59,9 @@ use crate::state::AppState;
 /// Who takes the tab of the drag this hook follows, or followed last.
 static HANDOVER: Handover = Handover::new();
 
-/// The window under the pointer takes the released tab, or leaves it to its source.
-pub fn answer_tab_drop(tab_id: &str, taken: bool) {
-    HANDOVER.answer(tab_id, taken);
+/// The window under the pointer takes the released tab, or leaves it to its source. False when it is too late to say.
+pub fn answer_tab_drop(tab_id: &str, taken: bool) -> bool {
+    HANDOVER.answer(tab_id, taken)
 }
 
 /// Whether another window takes the released tab. Waits up to a second: for the blocking pool.

@@ -65,15 +65,19 @@ impl Handover {
         });
     }
 
-    /// What the window under the pointer does with `tab_id`.
-    pub(super) fn answer(&self, tab_id: &str, taken: bool) {
+    /// What the window under the pointer does with `tab_id`. False when that no longer counts: the source has stopped
+    /// waiting, or nothing was asked. A window whose "yes" doesn't count must leave the tab alone.
+    pub(super) fn answer(&self, tab_id: &str, taken: bool) -> bool {
+        let mut counts = false;
         self.set(|drag| {
             if let Some((id, stage @ Stage::Asked)) = drag {
                 if id == tab_id {
                     *stage = Stage::Settled { taken };
+                    counts = true;
                 }
             }
         });
+        counts
     }
 
     /// Whether another window takes `tab_id`. Waits for the release and the answer; false when one does not come. The
@@ -137,7 +141,7 @@ mod tests {
         h.begin("t1");
         assert!(asked_while(&h, || {
             h.released("t1", true);
-            h.answer("t1", true);
+            assert!(h.answer("t1", true));
         }));
     }
 
@@ -198,5 +202,35 @@ mod tests {
         h.begin("t1");
         h.released("t1", false);
         assert!(!h.taken_within("t1", LONG, LONG));
+    }
+
+    #[test]
+    fn a_window_that_answers_too_late_is_told_so() {
+        let h = Handover::new();
+        h.begin("t1");
+        h.released("t1", true);
+        assert!(
+            !h.taken_within("t1", LONG, SHORT),
+            "the source has given up and tears the tab off"
+        );
+        assert!(!h.answer("t1", true));
+        // Also when the release itself was noticed too late.
+        h.begin("t1");
+        assert!(!h.taken_within("t1", SHORT, LONG));
+        h.released("t1", true);
+        assert!(!h.answer("t1", true));
+    }
+
+    #[test]
+    fn a_window_that_answers_in_time_is_told_so_once() {
+        let h = Handover::new();
+        h.begin("t1");
+        assert!(!h.answer("t1", true), "nobody was asked yet");
+        h.released("t1", true);
+        assert!(!h.answer("t2", true));
+        assert!(h.answer("t1", true));
+        assert!(!h.answer("t1", true));
+        // However late the source asks after that, the tab is the other window's.
+        assert!(h.taken_within("t1", SHORT, SHORT));
     }
 }
