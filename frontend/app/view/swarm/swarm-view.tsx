@@ -23,7 +23,7 @@ import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX }
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
 import { InitiativesPanel } from "./swarm-initiatives";
-import { isStopped, modelFactsForRow } from "./swarm-model-facts";
+import { modelFactsForRow, restingState } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
 import { phaseToDisplayStatus, type AgentDisplayStatus } from "./swarm-display-status";
@@ -330,12 +330,12 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     };
 }
 
-/** A row's status: its turn's, but "stopped" rather than a resting word once the agent has no process. A turn that
- *  runs, as the pane or srv's live report has it, is believed over a runtime row that is late. */
+/** A row's status: its turn's, but srv's "stopped" or "crashed" rather than a resting word once it says so. A turn
+ *  that runs, as the pane or srv's live report has it, is believed over a runtime row that is late. */
 function rowDisplayStatus(node: AgentTreeNode): AgentDisplayStatus {
     const status = phaseToDisplayStatus(node.blockId, node.agentStatus);
     const busy = status === "working" || status === "tools" || status === "stopping" || node.agentStatus === "running";
-    return !busy && isStopped(node.blockId) ? "stopped" : status;
+    return busy ? status : (restingState(node.blockId) ?? status);
 }
 
 function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {

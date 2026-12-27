@@ -171,8 +171,8 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
 
 /// The block's state now: its controller's runtime status and the block's
 /// `term:awaiting_user` and `agent:last_failure`. `None` without a controller
-/// (unless its launch stopped at "needs sign-in": `signed_out`), or when the
-/// block can't be read.
+/// (unless its launch stopped at "needs sign-in": `signed_out`, which also holds
+/// for a controller that has run no process), or when the block can't be read.
 pub fn current_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
     current_state_at(mstore, block_id, agentmux_common::time::now_ms_u64())
 }
@@ -192,6 +192,10 @@ pub fn current_state_at(mstore: &Store, block_id: &str, now_ms: u64) -> Option<A
     };
     let status = controller.get_runtime_status();
     let block = mstore.get::<Block>(block_id).ok()??;
+    // The launch can stop at sign-in after `agent.open` made the controller: until a process has run, the pane's mark holds.
+    if status.shellprocstatus == blockcontroller::STATUS_INIT && !status.turn_active && launch_blocked_on_sign_in(&block) {
+        return Some(AgentState::SignedOut);
+    }
     decide(&StateInputs {
         controller_type: controller.controller_type(),
         turn_active: status.turn_active,

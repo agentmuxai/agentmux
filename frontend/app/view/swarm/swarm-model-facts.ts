@@ -24,12 +24,14 @@ export function modelFactsForRow(meta: Record<string, unknown> | undefined): Mod
     }
 }
 
-/** Whether srv says the agent of the pane `blockId` is stopped. Its `error` is not this: a per-turn agent reads so
- * after a turn that failed or was interrupted, and its next message still starts it. */
-export function isStopped(blockId: string): boolean {
+/** What srv says of the agent of the pane `blockId` once it has no turn, where that is not idle: stopped, or crashed
+ * (srv's `error`: its process was killed or crashed, or a per-turn agent's last turn failed or was interrupted). */
+export function restingState(blockId: string): "stopped" | "crashed" | null {
     try {
-        return sharedAgentRuntime().rowOfBlock(blockId)?.state === "stopped";
+        const state = sharedAgentRuntime().rowOfBlock(blockId)?.state;
+        if (state === "stopped") return "stopped";
+        return state === "error" ? "crashed" : null;
     } catch {
-        return false;
+        return null;
     }
 }
