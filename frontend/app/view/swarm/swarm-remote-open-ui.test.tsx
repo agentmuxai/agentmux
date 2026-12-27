@@ -5,7 +5,7 @@
 // pairing to watch: it says what stands in the way (not ticked there, blocked there, or no connection), and offers no
 // link to paste.
 
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteRow } from "./swarm-remote";
 import type { RemoteOpenDeps } from "./swarm-remote-open";
@@ -58,6 +58,25 @@ describe("my own computer that this one holds no pairing to watch", () => {
         expect(screen.getByRole("textbox")).toBeTruthy();
         expect(screen.getByRole("button", { name: "Pair and watch" })).toBeTruthy();
         expect(text).not.toContain("Watch my agents");
+    });
+
+    it("opens the pane once the link pasted there has paired", async () => {
+        const row = { section: { host: "study-pc", tier: "lan", stale: false, myComputer: "i-study" }, agent: { name: "Ada" } } as unknown as RemoteRow;
+        const deps: RemoteOpenDeps = {
+            pair: vi.fn(async () => ({ id: "c-study", hostname: "study-pc", address: "192.0.2.7:29705", paired_ms: 1 })),
+            open: vi.fn(async () => undefined),
+            ask: vi.fn(async () => ({ outcome: "too_old", computer: "", port: 0 })),
+        };
+        let open!: ReturnType<typeof createRemoteOpen>;
+        render(() => {
+            open = createRemoteOpen(() => row, deps);
+            return <RemotePairPanel row={row} open={open} />;
+        });
+        await open.activate();
+        fireEvent.input(screen.getByRole("textbox"), { target: { value: "agentmux://pair?x" } });
+        fireEvent.click(screen.getByRole("button", { name: "Pair and watch" }));
+        await vi.waitFor(() => expect(deps.open).toHaveBeenCalledWith("c-study", "Ada", { agentName: "Ada", provider: undefined }));
+        expect(deps.pair).toHaveBeenCalledWith("agentmux://pair?x");
     });
 
     it("is told of a block there", async () => {
