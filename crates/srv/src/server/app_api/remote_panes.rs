@@ -28,7 +28,7 @@ pub(crate) fn panes(state: &AppState) -> &'static Panes {
         broker.publish_event_for::<RemotePaneChanged>(&wire::event_id(computer, agent), &wire::change(change), vec![], 0);
     });
     let state = state.clone();
-    let install_key: crate::backend::remote_panes::pane::InstallKey = Arc::new(move || {
+    let install_key: crate::backend::remote_panes::pane::InstallKey = Arc::new(move || -> Option<[u8; 32]> {
         let identity = crate::server::lan_computers::identity(&state)?;
         identity.instance_ensure(&state.hostname).ok().map(|instance| instance.private_key)
     });
