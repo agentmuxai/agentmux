@@ -698,7 +698,7 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
     if (failure?.code === "auth") {
         const accountStatus = f.account?.status;
         if (accountStatus && ACCOUNT_SIGN_IN_NEEDED.has(accountStatus)) return describe("sign_in_expired", f);
-        if (failure.title === NO_ACCOUNT_LINKED_TITLE || (nothingRefused(failure) && !f.account?.linked)) return describe("no_account", f);
+        if (nothingRefused(failure) && !f.account?.linked) return describe("no_account", f);
         return describe("signed_out", f);
     }
     if (runtime?.state === "signed_out") {
