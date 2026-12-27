@@ -18,6 +18,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { WorkspaceService } from "@/app/store/services";
 import { setActiveTab } from "@/app/store/tab-actions";
+import { withoutErrorCode } from "@/app/util/error-code";
 import { isSharedFolderRefusal, OPEN_ASK_META } from "@/app/store/shared-folder-open";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createRoot } from "solid-js";
@@ -75,8 +76,8 @@ function noteStarting(name: string, agentId: string): () => void {
 /** Open an agent: it attaches if it runs without a pane, starts if it is stopped, and focuses the pane that
  *  shows it, in the active tab. The one path My Agents, the Swarm, the picker, the palette and the attention
  *  list's Open take. A parked agent whose workspace still exists is shown there instead, in a window with its
- *  pane focused (store/agent-parked.ts). Resolves to why srv refused, for the caller to say (the agent is open
- *  elsewhere, or its provider can't run here). */
+ *  pane focused (store/agent-parked.ts). Resolves to why srv refused, in words for the caller to say (the
+ *  agent is open elsewhere, or its provider can't run here). */
 export async function openAgentInActiveTab(
     agent: Pick<AgentRuntime, "agent_id" | "name">
 ): Promise<string | undefined> {
@@ -96,7 +97,7 @@ export async function openAgentInActiveTab(
         const message = e instanceof Error ? e.message : String(e);
         if (isSharedFolderRefusal(message)) return askInAPane(agent, message);
         console.warn(`[agent-runtime] opening ${agent.name} failed`, e);
-        return message;
+        return withoutErrorCode(message);
     } finally {
         stopStartingNotice();
     }
@@ -140,7 +141,7 @@ export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "
                 // Nothing more to do: an empty tab remains, but the open's reason still reaches the caller.
             }
         }
-        return message;
+        return withoutErrorCode(message);
     } finally {
         stopStartingNotice();
     }
@@ -154,7 +155,7 @@ async function askInAPane(agent: Pick<AgentRuntime, "agent_id" | "name">, refusa
         return undefined;
     } catch (e) {
         console.warn(`[agent-runtime] asking about ${agent.name} failed`, e);
-        return refusal;
+        return withoutErrorCode(refusal);
     }
 }
 

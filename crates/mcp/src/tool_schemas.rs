@@ -217,7 +217,7 @@ pub(crate) const TASKS_TOOL: &str = r#"{
       "kind":         { "type": "string", "description": "enqueue: a tag to filter claims by (e.g. review, repro); claim: only items with this tag" },
       "target_agent": { "type": "string", "description": "enqueue: only this agent, by name or uid (not with target_group); move, start, reassign: the agent it is for or goes to" },
       "target_group": { "type": "string", "description": "enqueue: only members of this agent group (not with target_agent)" },
-      "repo":         { "type": "string", "description": "enqueue: the repository it is about, owner/repo (default: the one you work in)" },
+      "repo":         { "type": "string", "description": "enqueue: the repository it is about, owner/repo. Omitting it stores none" },
       "hold":         { "type": "boolean", "description": "enqueue: on hold: no one takes it until it is taken off hold (Tasks unhold, by you, another agent or the operator)" },
       "review":       { "type": "boolean", "description": "enqueue: whether the operator must accept it when it is handed in (default: yes when the operator asked for it)" },
       "after":        { "type": "array", "items": { "type": "string" }, "description": "enqueue: the tasks it starts after, by number (\"12\") or id; nobody takes it until they are done" },

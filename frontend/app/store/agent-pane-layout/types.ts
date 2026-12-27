@@ -137,12 +137,17 @@ export type AgentPaneLayoutCommand =
     // slice mirrors the rendered open/closed state from one source. A user
     // toggle changes `documentState` and arrives here, not as its own command.
     | { type: "ExpansionResolved"; nodeId: string; to: Expansion }
+    // Several rows resolved at once, each as ExpansionResolved: one copy and one relayout.
+    | { type: "ExpansionsResolved"; rows: ReadonlyArray<{ nodeId: string; to: Expansion }> }
     // ── measurement ingest (normalized ÷zoom at the boundary) ───────
     | { type: "RowMeasured"; nodeId: string; state: ExpansionState; cssPx: number }
     // Several rows measured in one ResizeObserver callback, applied in order
     // as RowMeasured each: one heights copy and one relayout for all of them.
     | { type: "RowsMeasured"; rows: ReadonlyArray<{ nodeId: string; state: ExpansionState; cssPx: number }> }
     | { type: "EstimateSet"; nodeId: string; state: ExpansionState; cssPx: number }
+    // Several estimates at once, each as EstimateSet: one copy and one relayout. A page of History
+    // brings thousands of rows, and one command each makes the feed quadratic.
+    | { type: "EstimatesSet"; rows: ReadonlyArray<{ nodeId: string; state: ExpansionState; cssPx: number }> }
     | { type: "MeasurementInvalidated"; nodeId: string }
     // ── viewport / zoom ─────────────────────────────────────────────
     | { type: "Scrolled"; scrollTop: number; viewportPx: number }

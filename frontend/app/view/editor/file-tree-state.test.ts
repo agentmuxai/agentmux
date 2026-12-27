@@ -759,6 +759,79 @@ describe("file-tree-state", () => {
         });
     });
 
+    describe("a preview that Escape or F2 overtakes", () => {
+        it.each(["Escape", "F2"])("%s within the wait stops the preview", async (key) => {
+            vi.useFakeTimers();
+            await createRoot(async (dispose) => {
+                const props = makeProps();
+                const state = createFileTreeState(props);
+                props.fake.setSelected("/project/src");
+                // Onto README.md, a file: it previews after the wait.
+                state.handleKeyDown(makeKeyboardEvent("ArrowDown"));
+                expect(props.fake.calls.setSelectedPath).toHaveBeenLastCalledWith("/project/README.md");
+                state.handleKeyDown(makeKeyboardEvent(key));
+                await vi.advanceTimersByTimeAsync(200);
+                expect(props.onFileClick).not.toHaveBeenCalled();
+                dispose();
+            });
+            vi.useRealTimers();
+        });
+    });
+
+    describe("a reveal that outlives the tree", () => {
+        it("neither selects nor scrolls once the tree is gone", async () => {
+            let found: (row: string) => void = () => {};
+            const [activeFile, setActiveFile] = createSignal("");
+            const { el, scrollIntoViewMock } = makeRowElement();
+            let fake!: ReturnType<typeof makeFakeModel>;
+            const dispose = createRoot((dispose) => {
+                const props = makeProps();
+                fake = props.fake;
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                props.fake.calls.revealPath.mockReturnValue(new Promise<string>((r) => (found = r)));
+                createFileTreeState(props).registerRow("/project/README.md", el, true);
+                return dispose;
+            });
+            setActiveFile("/project/README.md");
+            expect(fake.calls.revealPath).toHaveBeenCalledWith("/project/README.md");
+            dispose();
+            found("/project/README.md");
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(fake.calls.setSelectedPath).not.toHaveBeenCalled();
+            expect(scrollIntoViewMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("an open from the tree that does not change the open file", () => {
+        it.each([
+            ["is ignored", () => {}],
+            [
+                "fails",
+                () => {
+                    throw new Error("no such file");
+                },
+            ],
+        ])("is not remembered when it %s: the file opened from elsewhere later is revealed", async (_how, open) => {
+            const [activeFile, setActiveFile] = createSignal("");
+            await createRoot(async (dispose) => {
+                const props = makeProps({ onFileClick: open });
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                const state = createFileTreeState(props);
+                try {
+                    state.preview("/project/README.md");
+                } catch {
+                    // the failing open
+                }
+                await Promise.resolve();
+                setActiveFile("/project/README.md");
+                await Promise.resolve();
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/project/README.md");
+                dispose();
+            });
+        });
+    });
+
     describe("background context menu", () => {
         it("calls onContextMenu(null, false, e) with preventDefault and stopPropagation", () => {
             createRoot((dispose) => {

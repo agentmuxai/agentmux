@@ -105,6 +105,7 @@ pub(crate) mod jekt_inbox;
 pub(crate) mod jekt_waiting_route;
 pub(crate) mod jekt_endpoint;
 pub(crate) mod jekt_start;
+mod lead_desk;
 pub(crate) mod controller_backstop;
 pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_cancelled;
