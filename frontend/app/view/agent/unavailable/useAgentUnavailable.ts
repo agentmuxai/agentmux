@@ -625,7 +625,7 @@ function buildView(
         ...(ids.includes("use_cloud_project")
             ? { cloudProject: { open: state.cloud.open(), busy: state.cloud.busy(), onSubmit: state.cloud.submit, onCancel: state.cloud.cancel } }
             : {}),
-        ...(state.turnRunning ? {} : { onSendNow: () => void opts.offline.sendNow() }),
+        ...(state.turnRunning && d.kind === "held_waiting" ? {} : { onSendNow: () => void opts.offline.sendNow() }),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
         onDismiss: () => acts.dismissedWrite(d),
     };

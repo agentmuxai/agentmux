@@ -918,6 +918,34 @@ describe("useAgentUnavailable", () => {
         expect(c.result().view()).toBeNull();
     });
 
+    it("keeps Send now on the held list while a turn is retrying (api_offline)", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const c = mount({
+            offline: {
+                held: () => [{ id: "h1", text: "interrupt retry", heldAt: NOW }],
+                apiRetry: () => ({
+                    attempt: 1,
+                    maxRetries: 16,
+                    nextRetryAt: NOW + 30_000,
+                    errorStatus: 529,
+                    error: "overloaded_error",
+                }),
+                willAutoRelease: () => false,
+                sendNow,
+                cancel: () => {},
+                notices: () => [],
+            },
+        });
+        c.setTurnPhase({ kind: "Streaming" });
+        await vi.advanceTimersByTimeAsync(0);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("api_offline");
+        expect(view.descriptor.primary).toBe("stop_retrying");
+        expect(view.onSendNow).toBeDefined();
+        view.onSendNow!();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+    });
+
     it("with the real offline input: sends a held message once when the turn ends, and says still held for unconfirmed or paused sends", async () => {
         const disposers: Array<() => void> = [];
         const makeRealOffline = (outcome: DeliveryOutcome) =>
@@ -1007,6 +1035,61 @@ describe("useAgentUnavailable", () => {
             expect(c3.result().view()?.descriptor.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
             expect(c3.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
             expect(c3.result().view()?.onSendNow).toBeUndefined();
+
+            // 4. Two held messages, first delivery held open while turn runs: the in-flight unconfirmed mark
+            // must not make the second message flash "still held", and resolving "unknown" must not resend.
+            let resolveFirst!: (outcome: DeliveryOutcome) => void;
+            const inflightDelivered: string[] = [];
+            const inflight = createRoot((dispose) => {
+                disposers.push(dispose);
+                const [retrying, setRetrying] = createSignal(true);
+                const [working, setWorking] = createSignal(false);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const offline = createOfflineInput({
+                    retrying,
+                    api: () => "online",
+                    ready: () => true,
+                    working,
+                    document: () => [],
+                    send: async (text) => {
+                        inflightDelivered.push(text);
+                    },
+                    deliver: (text) => {
+                        inflightDelivered.push(text);
+                        return new Promise<DeliveryOutcome>((resolve) => {
+                            resolveFirst = resolve;
+                        });
+                    },
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1-inflight"),
+                    now: () => NOW,
+                });
+                return { offline, setRetrying, setWorking };
+            });
+            await inflight.offline.submit("first in flight");
+            await inflight.offline.submit("second waiting");
+            inflight.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            inflight.setWorking(true);
+            const c4 = mount({
+                offline: { ...inflight.offline, apiRetry: () => null },
+            });
+            c4.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(inflightDelivered).toEqual(["first in flight"]);
+            expect(c4.result().view()?.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+
+            // If that in-flight delivery times out ("unknown"), inFlight clears and nothing is sent again.
+            resolveFirst("unknown");
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(c4.result().view()?.descriptor.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+            inflight.setWorking(false);
+            c4.setTurnPhase({ kind: "Idle" });
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(inflightDelivered).toEqual(["first in flight"]);
         } finally {
             for (const dispose of disposers) dispose();
         }

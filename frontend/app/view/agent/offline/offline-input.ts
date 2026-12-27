@@ -360,7 +360,7 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
      */
     const willAutoRelease = () => {
         const item = held()[0];
-        return !!item && !paused() && (forced() || (!holding() && !item.unconfirmed));
+        return !!item && !paused() && (forced() || (!holding() && (!item.unconfirmed || item.id === inFlight())));
     };
     const releaseOne = (): Promise<void> =>
         deps.lock.run(async () => {
