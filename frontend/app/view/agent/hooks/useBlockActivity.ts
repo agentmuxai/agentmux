@@ -42,6 +42,7 @@ import { isUsableTitle } from "@/app/store/ambient-title";
 import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
 import { META_HUMAN_TURNS, resetHumanTurns } from "@/app/store/title-schedule";
 import { META_OSC_TITLE, META_SUGGESTION, META_TITLE, META_TITLE_AT, META_TITLE_TURN } from "@/app/store/meta-keys";
+import { resetBlockActivityState } from "./useAgentActivitySummary";
 
 interface UseBlockActivityOptions {
     blockId: string;
@@ -57,6 +58,7 @@ function clearActivity(blockId: string): void {
     const ended = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta?.[META_TITLE];
     const restored = typeof ended === "string" && isUsableTitle(ended) ? ended.trim() : null;
     resetHumanTurns(blockId);
+    resetBlockActivityState(blockId);
     fireAndForget(() =>
         ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
             [META_OSC_TITLE]: null,

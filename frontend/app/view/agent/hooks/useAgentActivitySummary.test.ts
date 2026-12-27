@@ -40,6 +40,7 @@ import { resetHumanTurns } from "@/app/store/title-schedule";
 import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
 import {
     __resetBlockActivityState,
+    resetBlockActivityState,
     rollbackAgentActivitySummary,
     TITLE_REQUEST_DELAY_MS,
     useAgentActivitySummary,
@@ -438,6 +439,91 @@ describe("useAgentActivitySummary — trigger", () => {
         // Must restore the line from before both refusals
         expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
         expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("delayed write: an accepted turn completes before meta lands, then next turn refused restores accepted turn", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+
+        // Turn 1: Accepted turn completes before its metadata RPC returns
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "first accepted prompt" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 100 });
+        setPhase({ kind: "Idle" });
+        await Promise.resolve();
+
+        // Turn 1's UpdateObjectMeta is still queued in queue[0], NOT yet landed in hub.meta.
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+
+        // Turn 2: User submits a new message that gets refused
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Flush all delayed writes in order
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // Fleet / swarm row must keep the first accepted prompt, NOT be wiped out by stale baseline rollback
+        expect(hub.meta["term:last_prompt"]).toBe("first accepted prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("session end: resetBlockActivityState clears acceptedMeta so a new session starts at turn 1", async () => {
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "old session prompt";
+        hub.meta["term:human_turns"] = 4;
+
+        // Session 1: 5 turns were completed and accepted
+        setPhase({ kind: "Submitting", submittedAt: 5, pendingContent: "session 1 turn 5" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 100 });
+        setPhase({ kind: "Idle" });
+        await flush();
+        expect(hub.meta["term:human_turns"]).toBe(5);
+
+        // Session ends: clearActivity runs (calls resetHumanTurns and resetBlockActivityState)
+        resetHumanTurns(BLOCK_ID);
+        resetBlockActivityState(BLOCK_ID);
+        hub.meta["term:human_turns"] = null;
+        hub.meta["term:last_prompt"] = null;
+
+        // Session 2 starts: message 1 submitted
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "session 2 turn 1" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await flush();
+
+        // Must be counted as turn 1, not turn 6
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        expect(hub.meta["term:last_prompt"]).toBe("session 2 turn 1");
+
+        // If session 2 turn 2 is refused, rollback must restore session 2 turn 1, NOT session 1 prompt
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        expect(hub.meta["term:last_prompt"]).toBe("session 2 turn 1");
+
         dispose();
     });
 
