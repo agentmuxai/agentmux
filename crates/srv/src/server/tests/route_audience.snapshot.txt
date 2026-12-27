@@ -393,6 +393,7 @@
 /api/v1/ui/browser/terminal	everyone	open
 /api/v1/ui/browser/vault_fill	everyone	open
 /api/v1/ui/browser/wait_for	everyone	open
+/api/v1/ui/browser/watch	everyone	open
 /api/v1/ui/browser/zoom	everyone	open
 /api/v1/ui/capture_mask	everyone	open
 /api/v1/ui/click	everyone	open

@@ -256,6 +256,7 @@ pub(crate) mod browser_payment_pass;
 pub(crate) mod browser_permission;
 pub(crate) mod browser_find;
 pub(crate) mod browser_locate;
+pub(crate) mod browser_look;
 pub(crate) mod browser_attached;
 pub(crate) mod browser_handoff_reason;
 pub(crate) mod browser_handoffs;

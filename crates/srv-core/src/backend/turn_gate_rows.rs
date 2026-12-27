@@ -273,7 +273,7 @@ pub const GATED: &[(&str, &[&str])] = &[
 pub const FREE: &[(&str, &[&str])] = &[
     ("Terminal", &["read", "wait", "close", "connections"]),
     ("Presence", &["who", "claim", "release", "status"]),
-    ("Browser", &["open", "snapshot", "find", "click", "fill", "request_value", "capture", "generate_password", "select", "check", "set_files", "navigate", "back", "forward", "reload", "zoom", "scroll", "drag", "locate", "click_at", "key", "terminal", "focus", "focus_info", "wait", "handoff", "handoff_status", "request_status", "cancel_request", "retake", "take_control", "release", "stop_auto_approve", "list", "show", "hide", "log", "close"]),
+    ("Browser", &["open", "snapshot", "find", "click", "fill", "request_value", "capture", "generate_password", "select", "check", "set_files", "navigate", "back", "forward", "reload", "zoom", "scroll", "drag", "locate", "click_at", "key", "terminal", "focus", "focus_info", "wait", "watch", "handoff", "handoff_status", "request_status", "cancel_request", "retake", "take_control", "release", "stop_auto_approve", "list", "show", "hide", "log", "close"]),
     ("UI", &["screenshot", "query", "click", "shortcuts", "command", "keys", "bind", "reset", "windows", "window", "record"]),
     ("Schedule", &["list", "history", "report"]),
     ("Tasks", &["enqueue", "claim", "heartbeat", "complete", "release", "list", "get", "tokens", "update", "ask", "submit", "hold", "unhold", "boards", "board_create", "board_archive", "board_unarchive", "board_default", "board_cancel_delete"]),
