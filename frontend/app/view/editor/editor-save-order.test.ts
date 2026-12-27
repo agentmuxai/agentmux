@@ -21,6 +21,8 @@ const h = vi.hoisted(() => ({
     slow: false,
     /** When set, a read waits here for the test to fail it. */
     reads: null as null | ((why: string) => void)[],
+    /** Runs while the server moves an Untitled document's file, before the file is there. */
+    moving: async () => {},
     closed: [] as (() => void)[],
     opened: [] as (() => void)[],
 }));
@@ -53,6 +55,7 @@ vi.mock("@/app/store/rpc-api", () => {
             return {};
         },
         MoveScratchFileCommand: async (_c, req) => {
+            await h.moving();
             h.files.set(req.destination_path, h.files.get("/tmp/scratch-1.md") ?? "");
             return { file_path: req.destination_path };
         },
@@ -118,6 +121,7 @@ beforeEach(() => {
     h.pending.length = 0;
     h.slow = false;
     h.reads = null;
+    h.moving = async () => {};
     for (const open of h.opened) open();
 });
 afterEach(async () => {
@@ -304,6 +308,72 @@ describe("Save As", () => {
     });
 });
 
+describe("a Save As", () => {
+    const SCRATCH = "/tmp/scratch-1.md";
+    const KEPT = "/home/u/kept.txt";
+    async function untitled(text: string): Promise<EditorViewModel> {
+        const model = modelOf();
+        h.files.set(SCRATCH, "");
+        await model.openScratch(false);
+        model.onContentChange(text);
+        return model;
+    }
+    const showingFails = (model: EditorViewModel) =>
+        vi.spyOn(model, "_syncWatch").mockImplementation(() => {
+            throw new Error("not shown");
+        });
+    beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+    afterEach(() => void vi.restoreAllMocks());
+
+    it("went through once the file is there, also when showing it fails", async () => {
+        const model = await untitled("v1");
+        const shown = showingFails(model);
+        expect(await model.saveFileAs(KEPT)).toBeNull();
+        expect(shown).toHaveBeenCalled();
+        expect(h.files.get(KEPT)).toBe("v1");
+        expect(tabAt(model, KEPT).loadError).toBeNull();
+        expect(tabAt(model, KEPT).dirty).toBe(false);
+    });
+
+    it("keeps what was typed during the move unsaved when showing the file fails, and the next save writes it", async () => {
+        const model = await untitled("v1");
+        const shown = showingFails(model);
+        h.moving = async () => model.onContentChange("v2");
+        expect(await model.saveFileAs(KEPT)).toBeNull();
+        expect(shown).toHaveBeenCalled();
+        expect(h.files.get(KEPT)).toBe("v1");
+        expect(tabAt(model, KEPT).dirty).toBe(true);
+        expect(tabAt(model, KEPT).loadError).toBeNull();
+        await model.saveFile();
+        expect(h.files.get(KEPT)).toBe("v2");
+        expect(tabAt(model, KEPT).dirty).toBe(false);
+    });
+
+    it("keeps what was typed during the move unsaved when the step right after the move fails", async () => {
+        const model = await untitled("v1");
+        h.moving = async () => {
+            model.onContentChange("v2");
+            vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(new Error("no hash"));
+        };
+        expect(await model.saveFileAs(KEPT)).toBeNull();
+        expect(h.files.get(KEPT)).toBe("v1");
+        expect(tabAt(model, KEPT).dirty).toBe(true);
+        expect(tabAt(model, KEPT).loadError).toBeNull();
+    });
+
+    it("failed when the move is refused: the tab stays Untitled and keeps its text", async () => {
+        const model = await untitled("v1");
+        h.moving = async () => {
+            throw new Error("movescratchfile: Permission denied (os error 13)");
+        };
+        expect(await model.saveFileAs(KEPT)).toBe("Permission denied (os error 13)");
+        const tab = tabAt(model, SCRATCH);
+        expect(tab).toMatchObject({ isScratch: true, dirty: true, loadError: "Save As failed: Permission denied (os error 13)" });
+        expect(h.files.get(SCRATCH)).toBe("v1");
+        expect(await model.saveUnsaved()).not.toBeNull(); // closing still asks for a name
+    });
+});
+
 describe("a save whose answer never comes, because the connection to the server closed", () => {
     const connectionCloses = () => {
         for (const close of h.closed) close();
@@ -436,6 +506,36 @@ describe("a save whose answer never comes, because the connection to the server 
         await flush();
         expect(tabAt(model, "/home/u/kept.txt").loadError).toBeNull();
         expect(tabAt(model, "/home/u/kept.txt").dirty).toBe(false);
+    });
+
+    it("is no failed Save As when the file was already there: only showing it was still under way", async () => {
+        const model = modelOf();
+        h.files.set("/tmp/scratch-1.md", "");
+        await model.openScratch(false);
+        model.onContentChange("v1");
+        h.reads = [];
+        const saveAs = model.saveFileAs("/home/u/kept.txt");
+        await flush();
+        expect(h.reads).toHaveLength(1);
+        expect(h.files.get("/home/u/kept.txt")).toBe("v1");
+        connectionCloses();
+        expect(await saveAs).toBeNull();
+        expect(tabAt(model, "/home/u/kept.txt").loadError).toBeNull();
+        expect(tabAt(model, "/home/u/kept.txt").dirty).toBe(false);
+    });
+
+    it("is a failed Save As when the move got no answer: nobody knows whether the file is there", async () => {
+        const model = modelOf();
+        h.files.set("/tmp/scratch-1.md", "");
+        await model.openScratch(false);
+        model.onContentChange("v1");
+        h.moving = () => new Promise(() => {});
+        const saveAs = model.saveFileAs("/home/u/kept.txt");
+        await flush();
+        connectionCloses();
+        expect(await saveAs).toContain("the connection to AgentMux closed");
+        expect(tabAt(model, "/tmp/scratch-1.md")).toMatchObject({ isScratch: true, dirty: true });
+        expect(h.files.has("/home/u/kept.txt")).toBe(false);
     });
 
     it("ends quietly when its pane is gone by then: the page goes on to connect again", async () => {
