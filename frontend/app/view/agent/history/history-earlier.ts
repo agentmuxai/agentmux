@@ -57,7 +57,7 @@ export function historyEarlierMessages(s: HistoryReader): EarlierMessages {
         reach: async (_tries, stopped) => {
             // What should be shown could not be read: that comes first, not what is before it.
             if (untrack(s.loadError) && s.accLines.length === 0) {
-                const placesItself = await s.act.again();
+                const placesItself = await s.act.again(stopped);
                 if (untrack(s.loadError)) return "failed";
                 return placesItself ? "placed" : "replaced";
             }

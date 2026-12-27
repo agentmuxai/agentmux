@@ -659,7 +659,8 @@ impl MspController {
         if message.trim().is_empty() {
             return Ok(());
         }
-        if super::acp::is_compact_command(&message) {
+        // `session/compact` takes no words: with any after it, `/compact` is an ordinary message.
+        if message.trim() == "/compact" {
             return self.send_compact();
         }
         let mut inner = self.inner.lock().unwrap();

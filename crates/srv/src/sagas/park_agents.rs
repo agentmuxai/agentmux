@@ -300,6 +300,24 @@ pub(crate) fn not_parked(block_ids: &[String], parked: &[String]) -> Vec<String>
     block_ids.iter().filter(|b| !parked.contains(b)).cloned().collect()
 }
 
+/// The agent `block_id` belongs to now: the one it names, else the one bound to it (a pane launched from a template
+/// names the template). The name comes first: a pane just switched to another agent still has the old one's launch
+/// bound to it until the new one starts.
+pub(crate) fn agent_now(state: &AppState, block_id: &str) -> Option<String> {
+    let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
+    if obj::is_empty_agent_pane(&block.meta) {
+        return None;
+    }
+    let named = obj::block_meta_agent_id(&block.meta).and_then(|id| state.mstore.instance_get(id).ok().flatten());
+    named.or_else(|| agent_of_block(state, block_id, &block)).map(|agent| agent.id)
+}
+
+/// [`forget_agent_names`] for the names no live block holds: another block of the agent keeps its registry files.
+pub(crate) fn forget_unheld_names(state: &AppState, names: &[String]) {
+    let gone: Vec<String> = names.iter().filter(|name| !state.reactive_handler.has_live_name(name)).cloned().collect();
+    forget_agent_names(state, &gone);
+}
+
 /// Drop `names` from the local reactive registry, the shared host registry and the cloud relay subscription. A name
 /// another live block still holds is kept (`drop_if_orphaned`). Call after the agent's blocks are gone.
 pub(crate) fn forget_agent_names(state: &AppState, names: &[String]) {

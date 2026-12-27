@@ -42,6 +42,7 @@ const revealBlock = vi.fn();
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: (...a: unknown[]) => revealBlock(...a) }));
 const openOrFocusHistoryTab = vi.fn();
 vi.mock("@/app/view/agent/open-history-tab", () => ({ openOrFocusHistoryTab: (...a: unknown[]) => openOrFocusHistoryTab(...a) }));
+vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => ({ id: `pane of ${id}` }) }) }));
 
 import { __resetPlayedSounds, noteSound } from "@/app/notification/sound/sound-history";
 import { AuditManager } from "./audit-manager";

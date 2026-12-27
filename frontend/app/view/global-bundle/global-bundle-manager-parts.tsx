@@ -46,6 +46,17 @@ function viewTitle(model: GlobalBundleViewModel, view: GlobalMemoryView, entryNa
     }
 }
 
+/** The words AgentMux's own entries start with (srv's operator-config-seed.json). */
+const BUILT_IN_PREFIX = "AgentMux Operator Config: ";
+
+/** What a tile calls its entry. A built-in one is named without the shared start, which is all a tile cut at one line
+ *  showed: the tile's badge already sets it apart, and the full name stays in the hover, the accessible name and the open
+ *  view. A person's own entry keeps its whole name. */
+function tileNames(entry: { name: string; is_system: boolean }): { title: string; fullTitle?: string } {
+    if (!entry.is_system || !entry.name.startsWith(BUILT_IN_PREFIX)) return { title: entry.name };
+    return { title: entry.name.slice(BUILT_IN_PREFIX.length), fullTitle: entry.name };
+}
+
 /** One tile per entry (system-tier first, then ordinary in injection order). */
 function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
     const { model, memoryEntries, deliveredTokens, entryMeta, openView, dragId, dropTargetId, dragHandlers } = part.s;
@@ -55,7 +66,7 @@ function EntryTiles(part: { s: GlobalBundleManagerState }): JSX.Element {
             {(entry) => (
                 <MemoryTile
                     icon={entry.is_system ? "fa-shield-halved" : "fa-file-lines"}
-                    title={entry.name}
+                    {...tileNames(entry)}
                     monoTitle={false}
                     badges={
                         entry.is_system

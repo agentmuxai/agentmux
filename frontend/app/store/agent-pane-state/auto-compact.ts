@@ -32,7 +32,9 @@ export interface AutoCompactReport {
 export type AutoCompactPoint =
     | { kind: "at"; tokens: number; source: "reported" | "assumed" }
     /** The CLI said auto-compaction is off: there is nothing to count down to. */
-    | { kind: "off" };
+    | { kind: "off" }
+    /** An ACP agent: whether and where it compacts by itself isn't known, so nothing is said of it. */
+    | { kind: "unknown" };
 
 function positiveInt(v: unknown): number | null {
     return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
