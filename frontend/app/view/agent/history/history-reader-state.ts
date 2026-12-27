@@ -106,11 +106,22 @@ interface HistoryActions {
     loadNewer(): Promise<void>;
     backToLatest(): Promise<void>;
     openArchive(zone: string | null): void;
+    /** A place picked before its line is known. Answers whether it is still the newest one asked for. */
+    pickPlace(): () => boolean;
     jumpTo(line: number): void;
     onWheel(e: WheelEvent): void;
 }
 
 export type HistoryReader = ReturnType<typeof createHistoryReader>;
+
+/** The reader chose a place here: what was asked for before it, a landing too, moves nothing any more. */
+export function choosePlace(s: HistoryReader): number {
+    if (untrack(s.landing)) {
+        s.forgetLanding?.();
+        s.setLanding(false);
+    }
+    return ++s.placeSeq;
+}
 
 /** What the reader shows and how far it has read: the mode, the lines loaded, the loading and error flags. */
 function createReadSignals(props: AgentHistoryViewProps) {
@@ -248,6 +259,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         disposed: false,
         cursor: null as TranscriptCursor | null,
         loadSeq: 0,
+        // Counts the places asked for, from outside or in the reader: only the newest moves it.
+        placeSeq: 0,
         skippedSeen: 0,
         genChangesSeen: 0,
         // What arrived while the tab was hidden:

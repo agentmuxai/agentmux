@@ -6,7 +6,7 @@
  * line asked for, goes on into the archived conversation, and Down leads back.
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { Emitter } from "@/util/emitter";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,8 @@ import { messageJumpControlsFor } from "../message-jump-bridge";
 import { AgentHistoryView } from "./AgentHistoryView";
 import { HISTORY_PAGE } from "./history-reader-state";
 import { makeHistoryAt } from "./history-start-at";
+import type { HistoryNavigatorProps } from "./HistoryNavigator";
+import { RpcApi } from "@/app/store/rpc-api";
 
 const ARCHIVE = "agent:a1:archive:1000";
 const user = (message: string) => JSON.stringify({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
@@ -47,11 +49,19 @@ vi.mock("@/app/store/mps", () => ({ getFileSubject: () => Object.assign(new Emit
 vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => false }));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed: () => () => true }));
 vi.mock("@/app/store/agent-pane-layout-store", () => ({ registerPane: () => {}, unregisterPane: () => {} }));
-vi.mock("./HistoryNavigator", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("./HistoryNavigator")>()),
-    HistoryNavigator: () => null,
-}));
+vi.mock("./HistoryNavigator", async (importOriginal) => {
+    const real = await importOriginal<typeof import("./HistoryNavigator")>();
+    return {
+        ...real,
+        HistoryNavigator: (p: HistoryNavigatorProps) => {
+            header = p;
+            return drawHeader ? real.HistoryNavigator(p) : null;
+        },
+    };
+});
 
+let header: HistoryNavigatorProps;
+let drawHeader = false;
 let shown: DocumentNode[] = [];
 let shownList: { onLoadOlder?: () => Promise<void> } = {};
 vi.mock("../components/AgentDocumentView", () => ({
@@ -153,12 +163,92 @@ describe("opened by Up from the conversation", () => {
         expect(back).not.toHaveBeenCalled();
     });
 
+    it("stays at the latest when that is chosen before the landing is drawn", async () => {
+        open(vi.fn());
+        // Up's page is in, and its landing waits for the rows to be drawn.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(words()).toEqual(["one", "two", "three"]);
+        expect(marked()).toBe("three");
+        header.onLatest();
+        await settle();
+        expect(words()).toEqual(["one", "two", "three"]);
+        expect(marked()).toBe("three");
+    });
+
     it("has a button back to the conversation", async () => {
         const back = vi.fn();
         const view = open(back);
         await settle();
         view.getByText("Back to conversation").click();
         expect(back).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a date picked in the header while its line is being found", () => {
+    /** Lookups answered by hand, in the order they were asked. */
+    let lookups: { answer: (line: number) => void; fail: () => void }[] = [];
+    beforeEach(() => {
+        lookups = [];
+        drawHeader = true;
+        vi.mocked(RpcApi.BlockfileReadRangeCommand).mockClear();
+        vi.mocked(RpcApi.HistoryLocateCommand).mockImplementation(
+            () => new Promise((resolve, reject) => lookups.push({ answer: (line) => resolve({ line } as never), fail: () => reject(new Error("no such day")) }))
+        );
+    });
+    afterEach(() => {
+        drawHeader = false;
+        vi.mocked(RpcApi.HistoryLocateCommand).mockImplementation(async () => ({ line: 2 }) as never);
+    });
+    const pickDateThenInHistory = async () => {
+        const [startAt, setStartAt] = createSignal<unknown>(null);
+        const view = render(() => <AgentHistoryView blockId="hist" agentId="a1" outputFormat={() => "claude-stream-json"} startAt={startAt} />);
+        await settle();
+        fireEvent.change(view.getByLabelText("Jump to a date"), { target: { value: "2026-10-17" } });
+        setStartAt(makeHistoryAt({ at_byte: 5 }));
+        await settle();
+        expect(lookups.length).toBe(2);
+        return view;
+    };
+
+    it("gives way to an In history asked for after it, when the date is found first", async () => {
+        await pickDateThenInHistory();
+        lookups[0].answer(1);
+        await settle();
+        lookups[1].answer(2);
+        await settle();
+        expect(words()).toEqual(["one", "two"]);
+    });
+
+    it("gives way to an In history asked for after it, when the date is found last", async () => {
+        await pickDateThenInHistory();
+        lookups[1].answer(2);
+        await settle();
+        lookups[0].answer(1);
+        await settle();
+        expect(words()).toEqual(["one", "two"]);
+    });
+
+    it("says nothing about a date that was not found once something newer was asked for", async () => {
+        const view = await pickDateThenInHistory();
+        lookups[1].answer(2);
+        await settle();
+        lookups[0].fail();
+        await settle();
+        expect(view.container.textContent).not.toContain("no such day");
+    });
+
+    it("is not overridden by a position asked for before it", async () => {
+        const [startAt] = createSignal<unknown>(makeHistoryAt({ at_byte: 5 }));
+        const view = render(() => <AgentHistoryView blockId="hist" agentId="a1" outputFormat={() => "claude-stream-json"} startAt={startAt} />);
+        await settle();
+        fireEvent.change(view.getByLabelText("Jump to a date"), { target: { value: "2026-10-17" } });
+        await settle();
+        lookups[0].answer(2);
+        await settle();
+        lookups[1].answer(1);
+        await settle();
+        expect(words()).toEqual(["one"]);
+        expect(RpcApi.BlockfileReadRangeCommand).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ limit: 2 }), expect.anything());
     });
 });
 

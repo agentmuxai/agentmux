@@ -40,6 +40,7 @@ impl SubprocessController {
                 return Err(TURN_RUNNING);
             }
             let old = inner.session_id.take();
+            inner.owed_history = None;
             if let Some(sid) = &old {
                 inner.retired_sessions.push(sid.clone());
             }
