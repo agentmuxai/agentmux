@@ -402,8 +402,9 @@ export function createKanbanSection(props: SectionProps) {
 const holdingOn = (board: () => KanbanBoard | null) => (agent: string) =>
     (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
 
-const sameCounts = (a: KanbanStageCounts, b: KanbanStageCounts): boolean =>
-    a.board === b.board && JSON.stringify(a.stages) === JSON.stringify(b.stages);
+/** Everything an answer carries but the time it was made at. */
+export const sameCounts = (a: KanbanStageCounts, b: KanbanStageCounts): boolean =>
+    JSON.stringify({ ...a, now: 0 }) === JSON.stringify({ ...b, now: 0 });
 
 /** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board
  *  changes (its stamp moves — already gated on visibility and coalesced by the shared follower, so

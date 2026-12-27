@@ -65,6 +65,8 @@ let unwatch: (() => void) | null = null;
 let stale = false;
 /** Cancels the read that waits for a pause in the person's typing. */
 let held: (() => void) | null = null;
+/** A read failed and the followers were told: the next one that succeeds hands them the board, moved or not. */
+let failed = false;
 /** Whether older finished tasks remain to page in (from the full list or the last page). */
 const [finishedMore, setFinishedMore] = createSignal(false);
 let loadingOlder = false;
@@ -74,6 +76,15 @@ const readWaiters: (() => void)[] = [];
 
 const FINISHED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
+
+/** A read found the held board unmoved: nothing to say, unless the followers still show that the last one failed. */
+function unmoved(previous: KanbanBoard, answer: KanbanBoard): void {
+    latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
+    if (!failed) return;
+    failed = false;
+    // The small rows of an index read never reach a follower of the full board.
+    for (const f of [...followers]) if (!latestIsIndex || f.index === true) f.onBoard(latest);
+}
 
 /** The agents by `key`, keeping the first of two with the same one (one agent in two panes), as srv's holder_of does. */
 function firstBy(agents: readonly KanbanAgent[], key: (a: KanbanAgent) => string | null | undefined): Map<string, KanbanAgent> {
@@ -231,17 +242,11 @@ async function read(): Promise<void> {
         if (previous && answer.partial && answer.page == null && sameRows(previous, answer) && sameMeta(previous, answer)) {
             // Nothing moved (the server still answers the metadata and the live count): don't rebuild, publish or
             // rerender any follower for it. A count mismatch still takes the resync path below.
-            if (answer.task_total == null) {
-                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
-                return;
-            }
+            if (answer.task_total == null) return unmoved(previous, answer);
             const cutoff = answer.now - FINISHED_WINDOW_MS;
             const heldInWindow = previous.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
             const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
-            if (heldCount === answer.task_total) {
-                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
-                return;
-            }
+            if (heldCount === answer.task_total) return unmoved(previous, answer);
         }
         let heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS || ((previous?.tasks.length ?? 0) > 500 && answer.partial === true);
         if (heavy) await yieldToMain();
@@ -267,6 +272,7 @@ async function read(): Promise<void> {
         publishBoardTasks(board);
         latest = board;
         latestIsIndex = finalIndex;
+        failed = false;
         if (heavy) await yieldToMain();
         for (const f of [...followers]) {
             if (!followers.has(f)) continue;
@@ -276,6 +282,7 @@ async function read(): Promise<void> {
             if (heavy) await yieldToMain();
         }
     } catch (err) {
+        failed = true;
         for (const f of [...followers]) {
             if (readingIndex && f.index !== true) continue;
             f.onError?.(err);
@@ -390,6 +397,7 @@ export async function loadOlderFinished(limit = 50): Promise<void> {
         publishBoardTasks(board);
         for (const f of [...followers]) f.onBoard(board);
     } catch (err) {
+        failed = true;
         for (const f of [...followers]) f.onError?.(err);
     } finally {
         loadingOlder = false;
@@ -475,6 +483,7 @@ export function resetBoardFollowing(): void {
     if (poll) clearInterval(poll);
     timer = poll = null;
     dropHeld();
+    failed = false;
     pollEvery = 0;
     inflight = again = stale = false;
     lastDone = lastStart = burstStart = 0;

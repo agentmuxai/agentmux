@@ -62,6 +62,7 @@ import { TYPING_PAUSE_MS } from "@/app/view/agent/typing-pace";
 
 import { resetBoardFollowing } from "./kanban-follow";
 import { KanbanSection } from "./kanban-section";
+import { sameCounts } from "./kanban-section-state";
 
 const START = new Date("2026-06-15T12:00:00Z").getTime();
 const DAY = 86_400_000;
@@ -265,6 +266,13 @@ describe("an open Kanban on a board of 600 cards", () => {
         expect(h.reads).toBeGreaterThan(reads);
         expect([h.tips, h.pictures]).toEqual([tips, pictures]);
         expect(summary(changes())).toEqual(nothing);
+    });
+
+    it("takes new counts for anything but the time they were made at", () => {
+        const counts = { board: "main", now: 1, stages: [], gates: [], graph: undefined };
+        expect(sameCounts(counts, { ...counts, now: 2 })).toBe(true);
+        expect(sameCounts(counts, { ...counts, gates: [{ gate: "review" } as never] })).toBe(false);
+        expect(sameCounts(counts, { ...counts, graph: { nodes: [] } as never })).toBe(false);
     });
 
     it("updates only the changed card when one task changed, and keeps its picture", async () => {
