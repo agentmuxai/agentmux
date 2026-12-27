@@ -339,7 +339,7 @@ describe("DevicesSection, pinned", () => {
         return snapshot("settings");
     });
 
-    it("turns 'Allow other computers to watch agents here' on and off: off is the absent key", async () => {
+    it("turns 'Allow computers paired by link to watch agents here' on and off: off is the absent key", async () => {
         setDevices([]);
         mount();
         toggle("devices.allow_computers");
@@ -349,6 +349,19 @@ describe("DevicesSection, pinned", () => {
         expect(T).toContain('set viewer:allowcomputers true');
         expect(T).toContain("set viewer:allowcomputers null");
         expect(T).toContain("on: true");
+    });
+
+    it("'Block every computer' is off until the person turns it on, and off again is the absent key", async () => {
+        setDevices([]);
+        mount();
+        const on = () => host.querySelector("[data-id='devices.block_computers'] [data-stand='ToggleControl']")?.getAttribute("data-checked");
+        expect(on()).toBe("false");
+        toggle("devices.block_computers");
+        setSettings({ "viewer:blockcomputers": true });
+        expect(on()).toBe("true");
+        toggle("devices.block_computers");
+        expect(T).toContain("set viewer:blockcomputers true");
+        expect(T).toContain("set viewer:blockcomputers null");
     });
 
     it("a computer's Can drive asks first, in its row: nothing is granted until Allow driving, Cancel or switching back grants nothing, and off needs no confirm", async () => {

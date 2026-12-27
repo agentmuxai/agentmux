@@ -93,9 +93,9 @@ describe("a computer's ticks", () => {
 
     it("says in one line why a ticked computer cannot watch yet", () => {
         const lines = {
-            away: "study-pc is not on the network now. It connects when it is back.",
+            away: "study-pc can't be reached now. It is told when it is back.",
             too_old: "Update AgentMux on study-pc to watch this computer.",
-            unreached: "study-pc could not be told yet. It is tried again.",
+            unreached: "study-pc can't be reached now. It is told when it is back.",
             not_listening: "This computer is not listening for viewers yet, so nothing can connect to it.",
         };
         for (const [why_not, line] of Object.entries(lines)) {

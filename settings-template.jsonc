@@ -1481,10 +1481,11 @@
     // hidden from paired devices stays hidden. Turning it off closes feeds already open.
     // "viewer:shareterminals": false,
 
-    // Allow other computers to watch agents here: another computer can pair with this one and
-    // show its agents in remote panes, seeing what this computer's agent panes show. Default
-    // false (absent means off): while it is off, a computer can't pair, and a computer that
-    // paired is refused and its open views close. Phones are not affected. Only the person at
+    // Allow computers paired by link to watch agents here: another computer can pair with this
+    // one by a link and show its agents in remote panes, seeing what this computer's agent panes
+    // show. Default false (absent means off): while it is off, a computer can't pair by link, and
+    // one that did is refused and its open views close. A computer of yours that you ticked in
+    // the network panel follows its tick instead. Phones are not affected. Only the person at
     // this computer changes it. See
     // docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.
     // "viewer:allowcomputers": false,
