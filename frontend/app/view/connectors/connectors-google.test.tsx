@@ -161,7 +161,9 @@ describe("the open Google tile", () => {
         fireEvent.click(within(region).getByRole("button", { name: "Set up Vertex AI" }));
         expect(region.textContent).not.toMatch(/GEMINI_API_KEY|AGY_|vault:/);
         fireEvent.click(within(row("vertex")).getByRole("button", { name: "Copy the line for My Agents" }));
-        await waitFor(() => expect(copied).toHaveBeenCalledWith("AGY_VERTEX_CREDENTIALS_ENTRY=<entry id>"));
+        await waitFor(() => expect(copied).toHaveBeenCalledWith("AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>"));
+        fireEvent.click(within(row("gemini")).getByRole("button", { name: "Copy the line for My Agents" }));
+        await waitFor(() => expect(copied).toHaveBeenCalledWith("GEMINI_API_KEY=vault:<entry id>"));
         fireEvent.click(within(row("gemini")).getByRole("button", { name: "Open Vault" }));
         expect(openVault).toHaveBeenCalled();
     });
@@ -495,9 +497,9 @@ describe("one press of Turn on starts one sign-in", () => {
         await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
         fireEvent.click(connect);
         await inRow().findByText(/Waiting for browser/);
-        await accountsAre(google("g9", "new@example.com", ["drive"]), AGY);
+        await accountsAre(google("g7", "new@example.com", ["drive"]), AGY);
         expect(inRow().queryByText(/Waiting for browser/)).toBeTruthy();
-        rpc.AccountOAuthPollCommand.mockResolvedValue({ ...succeeded, accountId: "g9", missingScopes });
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ ...succeeded, accountId: "g7", missingScopes });
         await waitFor(() => expect(document.querySelector(".google-account-note")).toBeTruthy(), { timeout: 5000 });
         await waitFor(() => expect(inRow().queryByText(/Waiting for browser/)).toBeNull());
         expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy();
@@ -697,5 +699,59 @@ describe("a link to a Google card", () => {
             await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
         }
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+    });
+});
+
+/** A sign-in that waits, then comes back with Calendar left out. */
+const calendarMissing = (accountId: string) => ({
+    status: "success",
+    accountId,
+    missingScopes: SERVICES.find((x) => x.service === "calendar")!.readScopes,
+    email: "me@example.com",
+});
+const waitingStatus = { status: "url-available", authUrl: "" };
+const signInWaits = () => {
+    rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status: waitingStatus });
+    rpc.AccountOAuthPollCommand.mockResolvedValue(waitingStatus);
+    rpc.AccountOAuthCancelCommand.mockResolvedValue({});
+};
+
+// srv announces the account before the sign-in reads as done, so what the account's state shows changes first.
+describe("a sign-in outlives the change it makes to its account", () => {
+    it("a Reconnect with Details closed stays until it is done, and says what was left out", async () => {
+        const lost = { ...google("g6", "me@example.com", ["drive"]), status: "needs_reauth" };
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([lost]);
+        signInWaits();
+        const region = await openTile();
+        const line = () => region.querySelector<HTMLElement>(".google-accounts .google-account")!;
+        fireEvent.click(await within(line()).findByRole("button", { name: "Reconnect" }));
+        await within(line()).findByText(/Waiting for browser/);
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([google("g6", "me@example.com", ["drive"])]);
+        await refreshAccountCache();
+        expect(within(line()).queryByText(/Waiting for browser/)).toBeTruthy();
+        rpc.AccountOAuthPollCommand.mockResolvedValue(calendarMissing("g6"));
+        await waitFor(() => expect(line().textContent).toContain("Partly granted"), { timeout: 5000 });
+        expect(within(line()).getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("false");
+    }, 10000);
+
+    it("a first connect records what was left out though its card has moved on", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([]);
+        signInWaits();
+        render(() => <ConnectorsList />);
+        await refreshAccountCache();
+        fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
+        const panel = await screen.findByRole("group", { name: "Connect Google" });
+        fireEvent.click(within(panel).getByRole("button", { name: /^Calendar/ }));
+        await within(panel).findByText(/Waiting for browser/);
+        // By now srv has finished: the account is there, and a poll says so. The panel has not polled yet.
+        rpc.AccountOAuthPollCommand.mockResolvedValue(calendarMissing("g5"));
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([google("g5", "me@example.com", ["drive"])]);
+        await refreshAccountCache();
+        // The card is under Connected now, closed, and the section the sign-in ran in is gone.
+        await waitFor(() => expect(tile().classList.contains("is-connected")).toBe(true));
+        expect(screen.queryByRole("group", { name: "Connect Calendar" })).toBeNull();
+        fireEvent.click(tile().querySelector<HTMLElement>(".connector-card-disclosure")!);
+        const region = await screen.findByRole("region", { name: "Google details" });
+        await waitFor(() => expect(region.querySelector(".google-account-note")?.textContent).toContain("Partly granted"));
     });
 });

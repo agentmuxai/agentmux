@@ -80,6 +80,28 @@ function createPendingStart(onCancel: (sid: string) => void) {
     };
 }
 
+/** How often a panel that is gone asks again about a sign-in srv was past cancelling. */
+const LEFT_POLLS = 10;
+
+/**
+ * Ends the sign-in of a panel that is gone. srv announces the account before the sign-in reads as done, so the change
+ * can remove the panel first: where it is too late to cancel, what the provider left out is still recorded.
+ */
+async function leaveSession(sid: string): Promise<void> {
+    try {
+        const { cancelled } = await RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+        // Cancelled or already over: one look says which. Refused: srv is writing the account, so its end is waited for.
+        for (let looks = cancelled === false ? LEFT_POLLS : 1; looks > 0; looks--) {
+            const s = await RpcApi.AccountOAuthPollCommand(TabRpcClient, { sessionId: sid });
+            if (s.status === "success") return setOAuthNote(s.accountId, { missingScopes: s.missingScopes ?? [] });
+            if (!stillRunning(s)) return;
+            await new Promise((again) => window.setTimeout(again, POLL_INTERVAL_MS));
+        }
+    } catch {
+        // srv is gone, or no longer knows the session: there is nothing to record.
+    }
+}
+
 /** A status with more to come: srv is still waiting on the browser or the provider. */
 const stillRunning = (s: OAuthFlowStatus | null): boolean =>
     s != null && s.status !== "success" && s.status !== "failed" && s.status !== "confirm-user";
@@ -114,7 +136,7 @@ function createFlowSession(props: OAuthConnectPanelProps) {
         pending.cancel();
         const sid = sessionId();
         // Best-effort: release the backend session if we leave mid-flow.
-        if (sid && isRunning()) cancelSession(sid);
+        if (sid && isRunning()) void leaveSession(sid);
     });
 
     const finishSuccess = async (s: Extract<OAuthFlowStatus, { status: "success" }>) => {

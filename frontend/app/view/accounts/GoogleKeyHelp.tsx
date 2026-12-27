@@ -12,7 +12,7 @@ import { openVault } from "@/app/view/vault/open-vault";
 import { writeText } from "@/util/clipboard";
 
 const GEMINI_LINE = "GEMINI_API_KEY=vault:<entry id>";
-const VERTEX_LINE = "AGY_VERTEX_CREDENTIALS_ENTRY=<entry id>";
+const VERTEX_LINE = "AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>";
 /** How long the button says Copied. */
 const COPIED_MS = 2000;
 

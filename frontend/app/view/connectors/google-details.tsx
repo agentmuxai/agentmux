@@ -45,6 +45,8 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
     const open = () => props.model.selectedAccountAtom()?.id === a().id;
     const attention = () => state().tone === "warn" || state().tone === "error";
     const asked = () => props.model.pendingDeleteAtom()?.id === a().id;
+    // A Reconnect makes its account valid before it has heard how it went: its own run keeps it, not the account's state.
+    const [signingIn, setSigningIn] = createSignal(false);
     const openMenu = (e: MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
@@ -98,13 +100,13 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
                 {(pending) => <DeleteAccountPanel model={props.model} account={pending as Account} />}
             </Show>
             {/* A sign-in that needs attention is offered without opening Details. */}
-            <Show when={open() || attention()}>
+            <Show when={open() || attention() || signingIn()}>
                 <div
                     class="identity-account-panel google-account-details"
                     role="region"
                     aria-label={t("connectors.google.detailsFor", { who: who() })}
                 >
-                    <OAuthAccountSection account={a()} services={false} />
+                    <OAuthAccountSection account={a()} services={false} onRunning={setSigningIn} />
                     <CliSignInSection account={a()} />
                     <Show when={open()}>
                         <AccountTechnicalFields model={props.model} account={a()} />
