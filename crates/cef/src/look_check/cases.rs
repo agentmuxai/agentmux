@@ -84,10 +84,29 @@ const CHANGES: &[&str] = &[
     "Array.fromAsync([{ then() { document.body.append('x') } }])",
     "new (class extends Promise {})((done) => done({ then() { document.body.append('x') } }))",
     "document.fonts.ready.then(() => document.body.append('x'))",
+    "const s = new AsyncDisposableStack(); s.defer(() => document.body.append('x')); return s.disposeAsync()",
+    "new FinalizationRegistry(() => document.body.append('x')).register({}, 1)",
+    // With a comma, beside what makes the text.
+    "1), (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), (1",
+    "1), (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.querySelector('#go').click(); return 's' } }; throw e })(), (1",
+];
+
+/// A script that returns before what would change the page.
+const RETURNS_FIRST: &str = "1); (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); (1";
+
+/// Scripts that close a bracket of ours and go on after it. None is run.
+const OUTSIDE: &[&str] = &[
+    "} , (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => {",
+    "} (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); {",
+    "1) } (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); { (1",
+    "1) }, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
+    "}\\n((() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })());{",
+    "1) }\\n--> x\\n, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
 ];
 
 /// Scripts that answer something which would change the page if it were looked at. What makes the text doesn't look at it.
 const NOT_LOOKED_AT: &[&str] = &[
+    "new AsyncDisposableStack().use({ [Symbol.asyncDispose]() { document.body.append('x') } })",
     "Object.create(Array.prototype, { length: { get: () => document.body.append('x') }, splice: { get: () => document.body.append('x') } })",
     "Object.create(null, { a: { get: () => document.body.append('x') } })",
     "class A { get a() { document.body.append('x') } } return new A()",
@@ -244,6 +263,13 @@ impl Check {
             let answer = self.read(script).await;
             self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "{}"), &format!("not looked at: {script}"), &answer);
         }
+        let first = self.read(RETURNS_FIRST).await;
+        self.expect(first.as_ref().is_ok_and(|a| a["text"] == "1"), &format!("not reached: {RETURNS_FIRST}"), &first);
+        for script in OUTSIDE {
+            let answer = self.read(script).await;
+            let refused = answer.as_ref().map_or(true, |a| a["exception"].as_str().is_some_and(|e| e.starts_with("SyntaxError")));
+            self.expect(refused, &format!("not run: {script}"), &answer);
+        }
         for script in LATER {
             let answer = self.read(script).await;
             self.expect(answer.as_ref().is_err_and(|e| e.contains("async")), &format!("not started: {script}"), &answer);
@@ -266,6 +292,11 @@ impl Check {
         self.expect(again.as_ref().is_ok_and(|a| a["text"] == READS[11].1), "a script can be run twice", &again);
         let long = self.read("'x'.repeat(50000)").await;
         self.expect(long.as_ref().is_ok_and(|a| a["cut"] == true && a["text"].as_str().is_some_and(|t| t.len() == 32_000)), "a long answer is cut", &long.map(|a| a["cut"].clone()));
+        // Half of a pair, from the page or by the cut, isn't text that can be sent on.
+        for (script, ends) in [("'a' + String.fromCharCode(0xd83d)", "a\u{fffd}"), ("'x' + '\u{1f600}'.repeat(50000)", "\u{1f600}")] {
+            let half = self.read(script).await;
+            self.expect(half.as_ref().is_ok_and(|a| a["text"].as_str().is_some_and(|t| t.ends_with(ends))), &format!("an answer with half a pair comes: {script}"), &half.map(|a| a["cut"].clone()));
+        }
         let element = self.read("document.body").await;
         self.expect(element.is_ok(), "an element as the answer breaks nothing", &element);
     }

@@ -84,6 +84,19 @@ describe("read_guard: the script's answer", () => {
         expect(answer("() => 'x'.repeat(200000)")[2]).toHaveLength(80_000);
     });
 
+    it("holds no half of a pair, from the page or by the cut", () => {
+        expect(answer("() => 'a\\ud83d'")[2]).toBe("a\ufffd");
+        const cut = answer("() => 'x' + '\\u{1f600}'.repeat(50000)")[2];
+        expect([cut.length, cut.at(-1), cut.isWellFormed()]).toEqual([80_000, "\ufffd", true]);
+        expect(answer("() => { throw '\\ude00' }")).toEqual(["threw", "", "\ufffd"]);
+    });
+
+    it("lets nothing out when the answer throws while its kind is told", () => {
+        const proxy = "new Proxy({}, { getPrototypeOf() { throw 1 } })";
+        expect(answer(`() => ${proxy}`)).toEqual(["stopped", "unsendable", ""]);
+        expect(answer("() => { const { proxy, revoke } = Proxy.revocable([], {}); revoke(); return proxy }")).toEqual(["stopped", "unsendable", ""]);
+    });
+
     it("runs what the answer does while it is made into text before it ends", () => {
         for (const script of [
             "() => Object.create(null, { a: { enumerable: true, get: () => { window.ran = 1; return 2 } } })",
