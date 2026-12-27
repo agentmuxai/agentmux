@@ -89,8 +89,9 @@ impl Store {
         Ok(changed)
     }
 
-    /// Count a use of the skill called `name` by `agent`: its own learned skill, or one the whole workspace has.
-    pub fn learned_skill_note_use(&self, agent: &str, name: &str, now_ms: i64) -> Result<(), StoreError> {
+    /// Count a use of the skill called `name` by `agent`: its own learned skill, one the whole workspace has, or
+    /// another agent's that it is `given` (the ids of the skills it has, however it came by them).
+    pub fn learned_skill_note_use(&self, agent: &str, name: &str, given: &HashSet<String>, now_ms: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
         let ids = {
@@ -100,7 +101,7 @@ impl Store {
         };
         for id in ids {
             let Some(mut record) = read(&conn, &id)? else { continue };
-            if record.scope == Scope::Agent && record.agent != agent {
+            if record.scope == Scope::Agent && record.agent != agent && !given.contains(&id) {
                 continue;
             }
             record.last_used_ms = record.last_used_ms.max(Some(now_ms));
@@ -171,12 +172,22 @@ mod learned_tests {
         let (_, c) = stores();
         skill(&c, "fix-ci");
         c.learned_skill_put("fix-ci", &learned("a1", Scope::Agent)).unwrap();
-        c.learned_skill_note_use("a2", "fix-ci", 10).unwrap();
-        c.learned_skill_note_use("a1", "fix-ci", 20).unwrap();
-        c.learned_skill_note_use("a1", "fix-ci", 15).unwrap();
-        c.learned_skill_note_use("a1", "no-such-skill", 30).unwrap();
+        c.learned_skill_note_use("a2", "fix-ci", &HashSet::new(), 10).unwrap();
+        c.learned_skill_note_use("a1", "fix-ci", &HashSet::new(), 20).unwrap();
+        c.learned_skill_note_use("a1", "fix-ci", &HashSet::new(), 15).unwrap();
+        c.learned_skill_note_use("a1", "no-such-skill", &HashSet::new(), 30).unwrap();
         let record = c.learned_skill_get("fix-ci").unwrap().unwrap();
         assert_eq!((record.use_count, record.last_used_ms), (2, Some(20)));
+    }
+
+    #[test]
+    fn a_use_by_an_agent_given_another_agents_skill_counts() {
+        let (_, c) = stores();
+        skill(&c, "fix-ci");
+        c.learned_skill_put("fix-ci", &learned("a1", Scope::Agent)).unwrap();
+        c.learned_skill_note_use("a2", "fix-ci", &HashSet::from(["fix-ci".to_string()]), 10).unwrap();
+        let record = c.learned_skill_get("fix-ci").unwrap().unwrap();
+        assert_eq!((record.use_count, record.last_used_ms), (1, Some(10)));
     }
 
     #[test]

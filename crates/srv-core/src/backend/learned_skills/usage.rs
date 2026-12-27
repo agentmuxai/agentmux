@@ -15,12 +15,34 @@ use crate::backend::storage::store::Store;
 /// How many counted calls are remembered, so that a line written again is not a second use.
 const SEEN: usize = 256;
 
-static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+static STORES: OnceLock<Stores> = OnceLock::new();
 static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
-/// The catalog store the records live in. Attached once at boot.
-pub fn attach_store(store: Arc<Store>) {
-    let _ = STORE.set(store);
+/// The stores a use is counted with.
+struct Stores {
+    /// Where the agents and the skills bound to them are.
+    agents: Arc<Store>,
+    /// Where the skills and their records live.
+    catalog: Arc<Store>,
+    /// Where the bundles are.
+    bundles: Arc<Store>,
+}
+
+impl Stores {
+    /// Count `agent`'s use of each skill in `names`. What it is given is what is written to it at launch.
+    fn count(&self, agent: &str, names: &[String], now_ms: i64) {
+        let given = self.agents.effective_skills(&self.catalog, &self.bundles, agent).into_iter().map(|s| s.id).collect();
+        for name in names {
+            if let Err(error) = self.catalog.learned_skill_note_use(agent, name, &given, now_ms) {
+                tracing::warn!(%error, "learned skills: a use was not counted");
+            }
+        }
+    }
+}
+
+/// Attached once at boot.
+pub fn attach_stores(agents: &Arc<Store>, catalog: &Arc<Store>, bundles: &Arc<Store>) {
+    let _ = STORES.set(Stores { agents: agents.clone(), catalog: catalog.clone(), bundles: bundles.clone() });
 }
 
 /// Whether `line` can name a skill: a substring test, so most lines cost nothing.
@@ -97,20 +119,14 @@ fn fresh(records: &[u8], counted: &mut VecDeque<String>) -> Vec<String> {
 /// Count the skills `records`, an agent's own output in `zone`, used. The write is off the caller's thread: the caller
 /// is appending a transcript and must not wait on the catalog.
 pub fn note_records(zone: &str, records: &[u8]) {
-    let Some(store) = STORE.get() else { return };
+    let Some(stores) = STORES.get() else { return };
     let Some(agent) = crate::backend::audit_activity::agent_of_zone(zone) else { return };
     let names = fresh(records, &mut COUNTED.lock().unwrap_or_else(|e| e.into_inner()));
     if names.is_empty() {
         return;
     }
-    let (store, agent, now) = (store.clone(), agent.to_string(), agentmux_common::time::now_ms());
-    let _ = std::thread::Builder::new().name("skill-use".into()).spawn(move || {
-        for name in names {
-            if let Err(error) = store.learned_skill_note_use(&agent, &name, now) {
-                tracing::warn!(%error, "learned skills: a use was not counted");
-            }
-        }
-    });
+    let (agent, now) = (agent.to_string(), agentmux_common::time::now_ms());
+    let _ = std::thread::Builder::new().name("skill-use".into()).spawn(move || stores.count(&agent, &names, now));
 }
 
 #[cfg(test)]
@@ -154,6 +170,37 @@ mod tests {
         assert!(fresh(line.as_bytes(), &mut counted).is_empty());
     }
 
+    #[test]
+    fn a_use_of_another_agents_skill_counts_once_it_is_bound_to_the_user() {
+        use crate::backend::learned_skills::record::Record;
+        use crate::backend::storage::skills::Skill;
+
+        let (agents, catalog) = (Arc::new(Store::open_in_memory().unwrap()), Arc::new(Store::open_in_memory().unwrap()));
+        catalog.apply_identity_schema_for_tests().unwrap();
+        agents.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider, created_at) VALUES ('a2', 'a2', 'claude', 1)", []).unwrap();
+        let skill = Skill {
+            id: "shared-k".to_string(),
+            name: "shared".to_string(),
+            trigger: String::new(),
+            skill_type: "agent-skill".to_string(),
+            description: "d".to_string(),
+            content: "c".to_string(),
+            is_global: true,
+            created_at: 1,
+            updated_at: 1,
+        };
+        catalog.skill_upsert_unique_global(&skill).unwrap();
+        catalog.learned_skill_put("shared-k", &Record { agent: "a1".to_string(), ..Record::default() }).unwrap();
+        let stores = Stores { agents: agents.clone(), catalog: catalog.clone(), bundles: agents.clone() };
+        let uses = || catalog.learned_skill_get("shared-k").unwrap().unwrap().use_count;
+
+        stores.count("a2", &["shared".to_string()], 10);
+        assert_eq!(uses(), 0, "not given to it");
+        agents.skill_bind(&catalog, "a2", "shared-k").unwrap();
+        stores.count("a2", &["shared".to_string()], 20);
+        assert_eq!(uses(), 1);
+    }
+
     /// The whole path of a use: the attached store, an agent's transcript append, and the record.
     #[test]
     fn a_skill_call_an_agent_appends_is_counted_once_the_store_is_attached() {
@@ -176,7 +223,8 @@ mod tests {
         };
         catalog.skill_upsert_unique_global(&skill).unwrap();
         catalog.learned_skill_put("used-k", &Record { agent: "a1".to_string(), ..Record::default() }).unwrap();
-        attach_store(catalog.clone());
+        let agents = Arc::new(Store::open_in_memory().unwrap());
+        attach_stores(&agents, &catalog, &agents);
 
         let files = Arc::new(FileStore::open_in_memory().unwrap());
         let line = format!("{}\n", call("hook-1", "Skill", json!({ "skill": "used-by-hook" })));
