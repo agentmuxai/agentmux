@@ -126,6 +126,18 @@ describe("the panel where an address is typed", () => {
         expect(p.save).not.toHaveBeenCalled();
     });
 
+    it("keeps an address an agent added while the panel was open", async () => {
+        const p = opened();
+        const [value, setValue] = createSignal("");
+        Object.defineProperty(p.value, "value", { get: value });
+        cleanup();
+        const view = render(() => <AgentComposerStrip {...baseProps} address={p.value} />);
+        setValue("made@up.example");
+        fireEvent.submit(panel(view.container)!);
+        await waitFor(() => expect(panel(view.container)).toBeNull());
+        expect(p.save).not.toHaveBeenCalled();
+    });
+
     it("closes on Escape without saving", () => {
         const p = opened();
         fireEvent.input(field(p.container), { target: { value: "made@up.example" } });

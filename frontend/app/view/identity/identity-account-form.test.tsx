@@ -78,7 +78,7 @@ function makeAccount(over: Partial<Account> = {}): Account {
     };
 }
 
-function renderForm(opts: { editing?: Account | null; preset?: Preset } = {}) {
+function renderForm(opts: { editing?: Account | null; preset?: Preset; live?: () => Account | null } = {}) {
     const editing = opts.editing ?? null;
     const preset = opts.preset ?? null;
     const [formError, setFormErrorSignal] = createRoot(() => createSignal<string | null>(null));
@@ -89,7 +89,7 @@ function renderForm(opts: { editing?: Account | null; preset?: Preset } = {}) {
         cancelForm: vi.fn(),
     };
     const model = {
-        editingAccountAtom: () => editing,
+        editingAccountAtom: opts.live ?? (() => editing),
         addPresetAtom: () => preset,
         formErrorAtom: formError,
         ...spies,
@@ -1001,6 +1001,23 @@ describe("AccountForm: the address of an account that reports none", () => {
         fireEvent.click(button("Save"));
         await waitFor(() => expect(updateAccount).toHaveBeenCalled());
         expect(h.saveAddress).not.toHaveBeenCalled();
+    });
+
+    it("keeps an address an agent added while the form was open", async () => {
+        const [account, setAccount] = createRoot(() => createSignal(login()));
+        const { updateAccount } = renderForm({ editing: account(), live: account });
+        setAccount(login({ typed_email: { address: "made@up.example", by: "korp" } }));
+        typeInto(inputOf("Display name"), "Work sign-in");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(updateAccount).toHaveBeenCalled());
+        expect(h.saveAddress).not.toHaveBeenCalled();
+    });
+
+    it("saves a changed address over one an agent added", async () => {
+        renderForm({ editing: login({ typed_email: { address: "made@up.example", by: "korp" } }) });
+        typeInto(emailField()!, "other@up.example");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(h.saveAddress).toHaveBeenCalledWith("acc-7", "other@up.example"));
     });
 
     it("only closes on a Save that changes nothing", async () => {
