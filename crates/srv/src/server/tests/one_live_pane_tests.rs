@@ -218,6 +218,33 @@ async fn an_agent_that_runs_in_one_pane_is_not_started_in_a_second() {
     }
 }
 
+/// A pane was stopped, and the agent runs in another one since. Start and a message in the stopped pane start nothing: it says
+/// where the agent is, as any second pane does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_in_a_stopped_pane_says_that_the_agent_runs_in_another_one() {
+    use crate::server::app_api::agent_attach;
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let (runs, by_start, by_message) = (agent.pane(&state, None), agent.pane(&state, None), agent.pane(&state, None));
+        assert_eq!(show(&state, &runs), "running", "{kind}");
+        for stopped in [&by_start, &by_message] {
+            agent_attach::set_desired(&state, stopped, "stopped");
+            assert!(!says_open_elsewhere(&state, stopped), "{kind}");
+        }
+        assert_eq!(agent_attach::start_agent_from(&state, &agent.uid, Some(&by_start)).await.as_deref(), Ok(runs.as_str()), "{kind}");
+        let told = state.broker.read_event_history(<crate::backend::mps_events::AgentFailed as crate::backend::mps_events::Event>::NAME, &format!("block:{by_start}"), 1);
+        assert_eq!(told.len(), 1, "{kind}: the window hears it");
+        assert!(message(&state, &by_message).await.unwrap_err().contains("already open in another pane"), "{kind}");
+        for stopped in [&by_start, &by_message] {
+            let meta = state.mstore.must_get::<Block>(stopped).unwrap().meta;
+            assert_eq!(blockcontroller::one_live_pane::named_holder(&meta).as_deref(), Some(runs.as_str()), "{kind}");
+        }
+        assert_eq!((status(&runs), agent.starts(1).await), ("running".to_string(), 1), "{kind}: the same process");
+        end(&[&runs, &by_start, &by_message]);
+    }
+}
+
 /// Two windows, or two clicks, ask for the agent in two panes at the same moment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_panes_that_start_an_agent_at_the_same_moment_run_it_once() {

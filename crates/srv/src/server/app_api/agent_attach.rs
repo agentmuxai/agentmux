@@ -404,6 +404,12 @@ pub(crate) async fn start_agent(state: &AppState, agent_id: &str) -> Result<Stri
     start_admitted(state, agent_id).await
 }
 
+/// [`start_agent`] for Start pressed in `pane`.
+pub(crate) async fn start_agent_from(state: &AppState, agent_id: &str, pane: Option<&str>) -> Result<String, String> {
+    let _ = pane;
+    start_agent(state, agent_id).await
+}
+
 /// [`start_agent`] that never stops another agent to make room: over the cap or the commit limit it is
 /// refused (`Err("capacity: ...")`). Restart resume starts the agents that were running this way.
 pub(crate) async fn start_agent_without_eviction(state: &AppState, agent_id: &str) -> Result<String, String> {
