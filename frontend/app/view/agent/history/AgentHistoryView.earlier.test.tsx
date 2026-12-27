@@ -105,7 +105,7 @@ afterEach(() => {
 });
 
 describe("opened by Up from the conversation", () => {
-    const open = (back: () => void) => {
+    const open = (back: () => void, beside?: () => boolean) => {
         const [startAt, setStartAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
         return render(() => (
             <AgentHistoryView
@@ -116,6 +116,7 @@ describe("opened by Up from the conversation", () => {
                 startAt={startAt}
                 onStartAtApplied={() => setStartAt(null)}
                 onBackToConversation={back}
+                conversationBeside={beside}
             />
         ));
     };
@@ -213,6 +214,20 @@ describe("opened by Up from the conversation", () => {
             // Both archives read the same here: twice the way through is the point.
             expect(await passed(controls().previous, back, 3)).toEqual(["one", "long ago", "long ago"]);
             expect(await passed(controls().next, back, 9)).toEqual(["long ago", "one", "two", "live three"]);
+        });
+
+        it("goes on here, and leaves the conversation where it is, once the two are in different panes", async () => {
+            const back = vi.fn();
+            const [beside, setBeside] = createSignal(true);
+            open(back, beside);
+            await settle();
+            setBeside(false);
+            controls().next();
+            await settle();
+            expect(marked()).toBe("three");
+            controls().next();
+            await settle();
+            expect([live.at, live.ended, back.mock.calls.length]).toEqual([undefined, false, 0]);
         });
 
         it("goes to the conversation's end from the newest message, when the conversation does not have it", async () => {

@@ -58,7 +58,8 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
     const [cameFromConversation, setCameFromConversation] = createSignal(false);
     const later = historyLaterMessages({
         s,
-        conversation: () => (cameFromConversation() && props.onBackToConversation ? messageJumpControlsFor(s.readBlockId) : undefined),
+        conversation: () =>
+            cameFromConversation() && props.onBackToConversation && props.conversationBeside?.() !== false ? messageJumpControlsFor(s.readBlockId) : undefined,
         showConversation: () => props.onBackToConversation?.(),
         land: (id) => messageJump.landOn(id),
     });
