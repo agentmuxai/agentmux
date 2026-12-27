@@ -776,8 +776,8 @@ mod set_address_tests {
     use crate::backend::storage::identities::SecretRef;
     use crate::server::tests::test_state;
 
-    #[test]
-    fn a_typed_address_says_who_added_it_and_never_replaces_a_reported_one() {
+    #[tokio::test]
+    async fn a_typed_address_says_who_added_it_and_never_replaces_a_reported_one() {
         let state = test_state();
         let add = |id: &str, context: serde_json::Value| {
             let account = IdentityAccount {
