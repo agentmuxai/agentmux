@@ -221,6 +221,7 @@ pub(crate) mod fake {
 mod tests {
     #[test]
     fn a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        crate::backend::vault::seal::forget_cached();
         super::fake::set_locked(true);
         assert!(super::vault_key_fix().contains("Unlock in the Vault"), "{}", super::vault_key_fix());
         super::fake::set_locked(false);
@@ -236,12 +237,31 @@ mod tests {
         let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
         let mut meta = MetaMapType::new();
         meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({ "TOKEN": sealed }));
+        crate::backend::vault::seal::forget_cached();
         for locked in [true, false] {
             super::fake::set_locked(locked);
             for said in [refuse_sealed_env("blk-9", &meta).unwrap_err(), unreadable_env_write_refusal("agent-1")] {
                 assert_eq!(said.contains("Unlock in the Vault"), locked, "{said}");
                 assert_eq!(said.to_lowercase().contains("restore the vault key"), !locked, "{said}");
             }
+        }
+        super::fake::set_locked(false);
+    }
+
+    /// With the Vault key read, what still won't open was sealed with another key: an unlock would not help.
+    #[test]
+    fn with_the_vault_key_read_a_lock_is_told_as_a_key_to_restore() {
+        use crate::backend::blockcontroller::{refuse_sealed_env, META_KEY_CMD_ENV};
+        use crate::backend::memory::native_files::unreadable_env_write_refusal;
+        use crate::backend::obj::MetaMapType;
+        crate::backend::vault::seal::use_test_key();
+        let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
+        let mut meta = MetaMapType::new();
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({ "TOKEN": sealed }));
+        super::fake::set_locked(true);
+        for said in [super::vault_key_fix().to_string(), refuse_sealed_env("blk-9", &meta).unwrap_err(), unreadable_env_write_refusal("agent-1")] {
+            assert!(!said.contains("Unlock in the Vault"), "{said}");
+            assert!(said.to_lowercase().contains("restore the vault key"), "{said}");
         }
         super::fake::set_locked(false);
     }
