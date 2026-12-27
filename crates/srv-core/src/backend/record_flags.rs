@@ -9,7 +9,8 @@
 //!
 //! - **stalls**: more than three stalls of 5 s or more in the hour, or one over 20 s;
 //! - **growth**: a size whose trend rose over each of the last two days by more than the margin and by more
-//!   than its floor, and that more content does not explain.
+//!   than its floor (or whose level climbed higher across restarts at matching ages), and that more content
+//!   does not explain.
 //!
 //! A flag is a line in the record: it is read with the events (`App record`, kind `events`) and stops nothing.
 //! What is said of it, to the person and to the machine's steward, is `record_notice`.
@@ -323,12 +324,29 @@ fn evaluate_segmented_growth(s: &Series, window: &[&Point], pts2: &[&Point], sta
         "unit": s.unit,
         "level": level.round() as u64,
         "rise": diff.round() as u64,
-        "rise_before": diff.round() as u64,
     });
     if let Some(cpct) = content_pct {
         fields["content_pct"] = json!(cpct);
     }
     Some(Flag { rule: "growth", key: s.key.clone(), fields })
+}
+
+fn evaluate_dominant_load_growth(s: &Series, pts1: &[&Point], pts2: &[&Point], start: u64, end: u64) -> Option<Flag> {
+    let mut load_counts1 = std::collections::BTreeMap::new();
+    for p in pts1 {
+        *load_counts1.entry(p.load_id).or_insert(0) += 1;
+    }
+    for (load_id, count1) in load_counts1 {
+        if count1 < HOURS_NEEDED {
+            continue;
+        }
+        let dominant_pts1: Vec<&Point> = pts1.iter().filter(|p| p.load_id == load_id).copied().collect();
+        let dominant_pts2: Vec<&Point> = pts2.iter().filter(|p| p.load_id == load_id).copied().collect();
+        if dominant_pts2.len() >= HOURS_NEEDED {
+            return evaluate_continuous_growth(s, &dominant_pts1, &dominant_pts2, start, end);
+        }
+    }
+    None
 }
 
 fn evaluate_series(s: &Series, start: u64, end: u64) -> Option<Flag> {
@@ -340,14 +358,18 @@ fn evaluate_series(s: &Series, start: u64, end: u64) -> Option<Flag> {
     let all_window: Vec<&Point> = s.values.iter().filter(|p| p.h >= start && p.h < end).collect();
     let one_and_same_load = all_window.windows(2).all(|w| w[0].load_id == w[1].load_id);
     if one_and_same_load {
-        evaluate_continuous_growth(s, &pts1, &pts2, start, end)
-    } else {
-        evaluate_segmented_growth(s, &all_window, &pts2, start, end)
+        return evaluate_continuous_growth(s, &pts1, &pts2, start, end);
     }
+    if let Some(flag) = evaluate_segmented_growth(s, &all_window, &pts2, start, end) {
+        return Some(flag);
+    }
+    evaluate_dominant_load_growth(s, &pts1, &pts2, start, end)
 }
 
 /// The growth rule over the two days that end at `end` (an hour's start): a series whose trend gained more than
-/// [`MARGIN`] of its level and more than its floor on each day, where its content (a page's rows) did not rise
+/// [`MARGIN`] of its level and more than its floor on each day when running in one continuous load, or whose
+/// level climbed higher at matching ages across restarts/reloads, where its content did not rise by at least
+/// [`CONTENT_EXPLAINS`] of that share.
 /// by at least [`CONTENT_EXPLAINS`] of that share on either day.
 pub fn growth_flags(rollups: &[Rollup], end: u64) -> Vec<Flag> {
     let start = end.saturating_sub(2 * DAY_MS);
@@ -784,5 +806,24 @@ mod tests {
             })
             .collect();
         assert!(growth_flags(&rollups, END).is_empty());
+    }
+
+    #[test]
+    fn a_steady_leak_with_one_late_reload_is_still_flagged() {
+        // Continuous leak for 47 hours with a reload in the final hour.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let (age, restarts, dom) = if i < 47 {
+                    ((i + 1) * 60, 0, 20_000 + 500 * i)
+                } else {
+                    (60, 1, 20_000 + 500 * i)
+                };
+                roll_page(48 - i, (i + 1) * 3_600, restarts, Some((200, dom, 5_000, Some(age), false)))
+            })
+            .collect();
+        let flags = growth_flags(&rollups, END);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].key, "page:main:dom");
+        assert_eq!(flags[0].fields["unit"], "elements");
     }
 }
