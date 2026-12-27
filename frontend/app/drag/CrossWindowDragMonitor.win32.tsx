@@ -79,6 +79,8 @@ function CrossWindowDragMonitor(): JSX.Element {
             }
         };
 
+        let fallbackHasRelease = false;
+
         const checkAndFireFallback = async () => {
             fallbackTimer = null;
             const payload = getCurrentDragPayload();
@@ -134,7 +136,12 @@ function CrossWindowDragMonitor(): JSX.Element {
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
-            await handleCrossWindowDragEnd(payload, windowLabelRef);
+            fallbackHasRelease = true;
+            try {
+                await handleCrossWindowDragEnd(payload, windowLabelRef);
+            } finally {
+                fallbackHasRelease = false;
+            }
         };
 
         // Cursor left our WebView2 window — arm the fallback.
@@ -177,7 +184,8 @@ function CrossWindowDragMonitor(): JSX.Element {
             });
 
             if (!payload) {
-                endLiveFollow(getApi());
+                // The fallback's release can report its own dragend late: the picture says where its window opens.
+                if (!fallbackHasRelease) endLiveFollow(getApi());
                 return;
             }
             if ((await abandonedByEscape(dragSession, e.dataTransfer?.dropEffect)) || abandonedByStall()) return;
