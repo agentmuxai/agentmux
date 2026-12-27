@@ -64,7 +64,9 @@ function signedInText(props: AccountChipProps): string {
         : accountKindLabel(props.providerId, props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
     const withKind = (text: string) => (kind ? t("composerStrip.withKind", { text, kind }) : text);
     if (accountKnown(props)) return email ? withKind(t("composerStrip.accountEmail", { email })) : t("composerStrip.noAccount");
-    if (email) return withKind(t("composerStrip.signedInAs", { email }));
+    // A typed address names the account; it is not what the sign-in was proven to be.
+    const typed = !!addressControlOf(props)?.value;
+    if (email) return withKind(t(typed ? "composerStrip.accountEmail" : "composerStrip.signedInAs", { email }));
     return run ? t("composerStrip.runUnknownWhy", { how: runIdentityHow(run) }) : unknownAccount(props.providerId).why;
 }
 
