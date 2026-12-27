@@ -84,6 +84,14 @@ fn persist_oauth_direct_account(
         created_at: now,
         updated_at: now,
     };
+    // A new sign-in, maybe of someone else: with no address of its own it must not keep the one stored.
+    if account.context.get("email").is_none() {
+        for store in [mstore, identity_store] {
+            if let Err(e) = store.identity_forget_address(account_id) {
+                tracing::warn!(target: "identity", account_id, error = %e, "auth success (direct-account): old address not removed");
+            }
+        }
+    }
     // identity_upsert_with_mirror — reagentx P0 review on PR #2632: this
     // is THE primary OAuth account-creation path (auth.start), so without
     // the mirror write every newly-OAuth'd account had no fallback entry

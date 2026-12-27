@@ -353,6 +353,17 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Take the address off one account, and change nothing else: a new sign-in may be someone else, and a
+    /// save keeps a stored address (`identity_upsert`). Returns whether the account is there.
+    pub fn identity_forget_address(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_accounts SET context = json_remove(context, '$.email') WHERE id = ?1 AND json_valid(context)",
+            params![id],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Mark one account "never fail over to this" (`context.never_failover`) or take the mark
     /// off, and change nothing else (the same narrow write as [`Self::identity_set_context_email`]).
     /// Returns whether a row was updated.
@@ -383,11 +394,15 @@ impl Store {
         let mut context = account.context.clone();
         let stored: Option<String> = conn.query_row("SELECT context FROM db_accounts WHERE id = ?1", params![account.id], |r| r.get(0)).ok();
         if let Some(stored) = stored.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
-            // The operator's "never fail over to this" mark survives a re-sign-in that rebuilds the
-            // context; only `identity_set_never_failover` (or a context that says so) changes it.
-            let key = NEVER_FAILOVER;
-            if let (Some(mark), Some(ctx)) = (stored.get(key), context.as_object_mut()) {
-                ctx.entry(key).or_insert_with(|| mark.clone());
+            // The operator's "never fail over to this" mark and the account's address survive a save that
+            // says nothing about them (registering an existing login, a rebuilt context). A new sign-in
+            // drops the address first (`identity_forget_address`).
+            if let Some(ctx) = context.as_object_mut() {
+                for key in [NEVER_FAILOVER, "email"] {
+                    if let Some(kept) = stored.get(key) {
+                        ctx.entry(key).or_insert_with(|| kept.clone());
+                    }
+                }
             }
         }
         let context_json = serde_json::to_string(&context)?;
@@ -806,6 +821,25 @@ mod tests {
         // No row is created for an account that isn't there.
         assert!(!store.identity_set_status("acc-gone", "valid").unwrap());
         assert!(store.identity_get("acc-gone").unwrap().is_none());
+    }
+
+    #[test]
+    fn saving_an_account_without_an_address_keeps_the_stored_one() {
+        let store = Store::open_in_memory().unwrap();
+        let mut account = sample_account("acc-e", "claude");
+        account.context = serde_json::json!({ "email": "me@example.com" });
+        store.identity_upsert(&account).unwrap();
+        let email = |store: &Store| store.identity_get("acc-e").unwrap().unwrap().context.get("email").cloned();
+
+        // "Register existing login" sends no context at all.
+        account.context = serde_json::json!({});
+        store.identity_upsert(&account).unwrap();
+        assert_eq!(email(&store), Some(serde_json::json!("me@example.com")));
+
+        // A new sign-in forgets it first, and the save then has nothing to keep.
+        assert!(store.identity_forget_address("acc-e").unwrap());
+        store.identity_upsert(&account).unwrap();
+        assert_eq!(email(&store), None);
     }
 
     #[test]
