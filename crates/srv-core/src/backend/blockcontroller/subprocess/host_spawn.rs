@@ -302,6 +302,7 @@ impl SubprocessController {
             return Ok(None);
         }
         let Some(store) = &self.lease_store else { return Ok(None) };
+        crate::backend::cleanup_hold::make_way_blocking(&config.instance_id, "")?;
         match store.claim(&config.instance_id, &self.boot_id, &self.block_id, session_id_hint) {
             Ok(lease) => Ok(Some(lease)),
             Err(crate::registry::LeaseError::HeldByOther { owner_boot_id, age_ms, .. }) => Err(format!(

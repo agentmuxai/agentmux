@@ -175,7 +175,8 @@ function SectionBoard(props: Part & { tasks: KanbanTask[]; untracked: KanbanAgen
             reviewLimit={s.reviewLimit()}
             reviewTotal={s.reviewTotal()}
             stages={s.stages()}
-            colors={s.board()?.agent_colors}
+            colors={s.agentColors()}
+            openId={s.openId()}
             narrow={s.narrow()}
             sectionBar={props.sectionBar}
             collapsed={s.collapsed()}
