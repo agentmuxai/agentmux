@@ -730,7 +730,7 @@ describe("KanbanBoard: Backlog and Spec'd, grouped by the agent each task waits 
         expect(column("Backlog").querySelector(".warden-manager-dim")).toHaveTextContent("1 waiting, state:working");
         cleanup();
         const busy = task(7, "claimed", { holder: amy });
-        mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: (a) => (a === "Amy" ? busy : undefined) });
+        mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: (a) => (a === "uid-Amy" ? busy : undefined) });
         const dim = column("Backlog").querySelector(".warden-manager-dim") as HTMLElement;
         expect(dim).toHaveTextContent("1 waiting, busy on #7");
         expect(dim).not.toHaveTextContent("state:");
@@ -992,6 +992,38 @@ describe("KanbanBoard: dropping a card", () => {
         const anyone = column("Backlog").querySelector(".kanban-group__anyone")!.closest(".kanban-group") as HTMLElement;
         dropCard(anyone, "w8");
         expect(act).toHaveBeenCalledWith(expect.objectContaining({ action: "move", id: "w8", agent: "" }));
+    });
+
+    it("writes the list's id onto a card that has none when that card is reordered, and the chip uses the list's id", () => {
+        const bare = task(1, "open", { target_agent: "ada", target_agent_uid: "", target_agent_name: "ada" }, { rank: 1000 });
+        const known = task(2, "open", { target_agent: "ada", target_agent_uid: "u-ada", target_agent_name: "ada" }, { rank: 2000 });
+        const { act } = mount({ tasks: [bare, known], agents: [] });
+        const group = groupByName("ada");
+        expect(within(group).getByTestId("chip")).toHaveAttribute("data-uid", "u-ada");
+        dropCard(group, "w1");
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w1", agent: "u-ada", rank: 3000 });
+        act.mockClear();
+        dropCard(group, "w2");
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w2", rank: 3000 });
+        expect((act.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty("agent");
+    });
+
+    it("shows who is busy by the list's id, and asks a list with no id by its slug", () => {
+        const one = task(1, "open", { title: "One", target_agent: "ada", target_agent_uid: "u-one", target_agent_name: "One" });
+        const two = task(2, "open", { title: "Two", target_agent: "ada", target_agent_uid: "u-two", target_agent_name: "Two" });
+        const busy = task(9, "claimed", { claimed_by: "ada", claimed_by_uid: "u-one" });
+        const holding = vi.fn((a: string) => (a === "u-one" ? busy : undefined));
+        mount({ tasks: [one, two], agents: [], holding });
+        expect(groupByName("One").textContent).toContain("busy on #9");
+        expect(groupByName("Two").textContent).not.toContain("busy");
+        cleanup();
+        targets.length = 0;
+        const bob = task(3, "open", { target_agent: "bob", target_agent_name: "Bob" });
+        const slugBusy = task(8, "claimed", { claimed_by: "bob" });
+        const bySlug = vi.fn((a: string) => (a === "bob" ? slugBusy : undefined));
+        mount({ tasks: [bob], agents: [], holding: bySlug });
+        expect(bySlug).toHaveBeenCalledWith("bob");
+        expect(groupByName("Bob").textContent).toContain("busy on #8");
     });
 
     it("refuses a card on the strip of a column that isn't waiting", () => {

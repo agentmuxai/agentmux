@@ -686,7 +686,8 @@ pub(crate) fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<Agen
 }
 
 /// The name and uid a task is for, from what was typed: a registered agent, else an agent the
-/// identity store knows by uid (stopped now), else the bare name.
+/// identity store knows by uid or by slug (stopped now, either letter case when only one has it),
+/// else the bare name.
 fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (String, String) {
     let typed = typed.trim();
     if typed.is_empty() {
@@ -695,10 +696,37 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
     if let Some(r) = agent_named(regs, typed) {
         return (r.agent_id.clone(), r.uid.clone().unwrap_or_default());
     }
-    match state.mstore.agent_names_by_id(typed) {
-        Ok(Some(row)) => (row.slug, typed.to_string()),
-        _ => (typed.to_string(), String::new()),
+    if let Ok(Some(row)) = state.mstore.agent_names_by_id(typed) {
+        return (row.slug, typed.to_string());
     }
+    stored_by_slug(state, typed).unwrap_or_else(|| (typed.to_string(), String::new()))
+}
+
+/// The slug and id of the one stored agent `typed` names, when it is not already an id.
+/// An exact slug wins. A different letter case counts only when one stored agent has it.
+/// None or more than one keeps the bare name. A store error does the same, and does not fail the move.
+fn stored_by_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    match crate::backend::agent_resolve::resolve_agent_id(&state.mstore, typed) {
+        Ok(id) => slug_of(state, &id).map(|slug| (slug, id)),
+        Err(_) => folded_slug(state, typed),
+    }
+}
+
+fn slug_of(state: &AppState, id: &str) -> Option<String> {
+    match state.mstore.agent_names_by_id(id) {
+        Ok(Some(row)) => Some(row.slug),
+        _ => None,
+    }
+}
+
+fn folded_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    let Ok(ids) = state.mstore.agent_ids_for_slug_folded(typed) else {
+        return None;
+    };
+    let [id] = ids.as_slice() else {
+        return None;
+    };
+    slug_of(state, id).map(|slug| (slug, id.clone()))
 }
 
 /// Whether this agent's process runs, so a message reaches it.

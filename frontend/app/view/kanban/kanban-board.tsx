@@ -39,11 +39,16 @@ import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-wind
 
 import "./kanban-stage-colours.scss";
 
-/** A reorder stays with the card. A card from another list is given to this list's agent id, or its slug when it has none. */
+/** A reorder writes this list's id only when the card has none and the list has one. Every other reorder
+ *  changes rank only. A card from another list is given this list's id, or its slug when it has none. */
 function moveOnto(group: BacklogGroup, id: string): { action: "move"; id: string; rank: number; agent?: string } {
     const last = [...group.tasks].sort(backlogOrder).pop();
     const rank = rankBetween(last ? rankOf(last) : undefined, undefined);
-    if (group.tasks.some((t) => t.id === id)) return { action: "move", id, rank };
+    const card = group.tasks.find((t) => t.id === id);
+    if (card) {
+        if (!card.target_agent_uid && group.uid) return { action: "move", id, agent: group.uid, rank };
+        return { action: "move", id, rank };
+    }
     return { action: "move", id, agent: group.uid || group.key, rank };
 }
 
@@ -96,7 +101,10 @@ function BacklogGroupView(props: {
             void props.model.act(moveOnto(props.group, id));
         }
     );
-    const busyOn = () => (props.group.key ? props.holding(props.group.key) : undefined);
+    const busyOn = () => {
+        const who = props.group.uid || props.group.key;
+        return who ? props.holding(who) : undefined;
+    };
     return (
         <div ref={el} class="kanban-group" classList={{ "kanban-drop--hover": hover() }}>
             <div class="kanban-group__head">
@@ -104,7 +112,7 @@ function BacklogGroupView(props: {
                     <AgentChip
                         name={props.group.label}
                         agent={props.group.agent}
-                        uid={props.group.tasks[0]?.target_agent_uid}
+                        uid={props.group.uid || undefined}
                         colors={props.colors}
                     />
                 </Show>
