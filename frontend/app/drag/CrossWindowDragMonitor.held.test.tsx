@@ -8,8 +8,9 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { api, tearOffTabToWindow } = vi.hoisted(() => ({
+const { api, tearOffTabToWindow, endLiveFollow } = vi.hoisted(() => ({
     tearOffTabToWindow: vi.fn(() => Promise.resolve()),
+    endLiveFollow: vi.fn(),
     api: {
         getWindowLabel: vi.fn(() => Promise.resolve("main")),
         listWindows: vi.fn(() => Promise.resolve(["main", "other"])),
@@ -31,6 +32,7 @@ vi.mock("@/store/global", () => ({
 vi.mock("@/util/util", () => ({ sleep: () => Promise.resolve() }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: () => Promise.resolve(true), blocksOfTab: () => [] }));
 vi.mock("./tear-off-tab", () => ({ tearOffTabToWindow }));
+vi.mock("./live-follow", () => ({ endLiveFollow }));
 vi.mock("./tear-off-pane", () => ({ tearOffPane: vi.fn() }));
 vi.mock("./pane-tearoff", () => ({ paneDragPayload: vi.fn(), paneTearOffOf: vi.fn() }));
 vi.mock("./pane-tab-tearoff", () => ({ handlePaneTabDragEnd: vi.fn() }));
@@ -134,5 +136,34 @@ describe("a held window tab over another window", () => {
         await release(() => <Win32Monitor />, true);
         expect(api.releaseDragCapture).toHaveBeenCalled();
         expect(tearOffTabToWindow).not.toHaveBeenCalled();
+    });
+});
+
+// The window opens where the picture that followed the cursor was, so the picture lasts until the window is asked for.
+describe("a release the drag's own end reports late, Windows", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("keeps the picture for the window the fallback is opening", async () => {
+        let answer: (at: { x: number; y: number }) => void = () => {};
+        api.windows.getCursorScreenPoint.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+        const host = document.body.appendChild(document.createElement("div"));
+        const dispose = render(() => <Win32Monitor />, host);
+        await vi.advanceTimersByTimeAsync(0);
+        setCurrentDragPayload({ kind: "tab", tabId: "t1", workspaceId: "ws-src" });
+        // The pointer leaves the window, and the fallback finds the button up.
+        document.dispatchEvent(new MouseEvent("dragleave"));
+        await vi.advanceTimersByTimeAsync(800);
+        document.dispatchEvent(new MouseEvent("dragend", { screenX: 2000, screenY: 120 }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(endLiveFollow).not.toHaveBeenCalled();
+        answer({ x: 2000, y: 120 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tearOffTabToWindow).toHaveBeenCalledOnce();
+        dispose();
+        host.remove();
     });
 });
