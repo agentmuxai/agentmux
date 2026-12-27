@@ -43,6 +43,7 @@ fn test_client() -> TmuxClient {
         mstore: None,
         event_bus: None,
         tmux: None,
+        had_helper_session: false,
     }
 }
 
