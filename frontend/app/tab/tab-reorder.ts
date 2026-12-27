@@ -20,7 +20,8 @@ import { onSessionEnded, session } from "@/app/drag/drag-session";
 import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
 import { endLiveFollow } from "@/app/drag/live-follow";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
-import { maybeDroppedInAnotherWindow } from "@/app/drag/foreign-drop";
+import { maybeDroppedInAnotherWindow, releasedAsDropHere } from "@/app/drag/foreign-drop";
+import { isNativeWayland } from "@/app/host/window-system";
 import { endedByEscape } from "@/app/drag/native-cancel";
 import { endTileDrag } from "@/layout/lib/tile-drag";
 import { layoutDragEnded } from "@/layout/lib/layoutIntents";
@@ -88,10 +89,16 @@ function abandonTearOff(abort: () => void): void {
 }
 
 /**
- * Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. Held only on a
- * position the release itself gave: a drag that ended with no `dragend` has only the last one seen over the window,
- * so there the monitor, which asks where the cursor is, decides.
+ * Whether the release gave the position `onDrop` has. A release over the window comes as a `drop`, heard before any
+ * `dragend`; one elsewhere as a `dragend` alone, whose `endEffect` this is. Native Wayland gives no position outside
+ * the window, so that `dragend` carries the last one seen inside, and so does a drag that ended with neither.
  */
+function releaseSpotKnown(endEffect: string | undefined): boolean {
+    return releasedAsDropHere() || (endEffect !== undefined && !isNativeWayland());
+}
+
+/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. Held only on a
+ *  known release position ({@link releaseSpotKnown}); else the monitor, which asks the host, decides. */
 function holdTab(): void {
     holdTabInWindow();
     setInsertionPoint(null);
@@ -256,7 +263,7 @@ export function useTabDragAndDrop(
                     return;
                 }
 
-                if (release === "stay" && nativeEffect !== undefined) return holdTab();
+                if (release === "stay" && releaseSpotKnown(nativeEffect)) return holdTab();
 
                 // Commit-on-release tear-off: the tab was released BELOW the
                 // strip (dragged down into the window body) and let go.
