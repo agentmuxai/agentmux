@@ -38,11 +38,12 @@ vi.mock("@/app/store/global", () => ({
 
 import { resetHumanTurns } from "@/app/store/title-schedule";
 import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
-import { useAgentActivitySummary } from "./useAgentActivitySummary";
+import { __resetBlockActivityState, useAgentActivitySummary } from "./useAgentActivitySummary";
 
 const BLOCK_ID = "b";
 
 beforeEach(() => {
+    __resetBlockActivityState();
     hub.activitySummary.mockReset().mockResolvedValue({ summary: "t", tokens: null });
     hub.meta = {};
     resetHumanTurns(BLOCK_ID);
@@ -56,6 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     vi.clearAllMocks();
+    __resetBlockActivityState();
 });
 
 function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => DocumentNode[]) {
@@ -337,6 +339,192 @@ describe("useAgentActivitySummary — trigger", () => {
         expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
         expect(hub.meta["term:human_turns"]).toBe(1);
         dispose();
+    });
+
+    it("delayed write: refused then good at once keeps the good line (rollback cannot land last)", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        // Set up an UpdateObjectMeta stand-in that resolves later and applies patch only then
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original good prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Refused message 1
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message 1" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Good message 2 sent right at once while write 1 is still in flight
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "subsequent good prompt" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        // Flush all delayed writes in order of invocation
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // The good line must stay, not be overwritten by the rollback of message 1
+        expect(hub.meta["term:last_prompt"]).toBe("subsequent good prompt");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+        dispose();
+    });
+
+    it("delayed write: two refusals with a real await between them keeps the line from before both", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original good prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Refused message 1
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message 1" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Write 1 lands in block meta (now showing the refused words), but rollback 1 is still in flight
+        if (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:last_prompt"]).toBe("refused message 1");
+
+        // Refused message 2 arrives while rollback 1 is still on its way
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "refused message 2" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Flush all delayed writes
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // Must restore the line from before both refusals
+        expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("tab switch / remount during Submitting does not drop pending title request", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
+        const [phase, setPhase] = createSignal<TurnPhase>({ kind: "Idle" });
+
+        // First mount
+        let dispose1: () => void = () => {};
+        createRoot((d) => {
+            dispose1 = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: phase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        // User submits message
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "task across tab switch" });
+        await flush();
+
+        // User switches tabs (unmounts first instance)
+        dispose1();
+
+        // Stream starts while on other tab
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        // Second mount (tab switched back)
+        let dispose2: () => void = () => {};
+        createRoot((d) => {
+            dispose2 = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: phase,
+                getRootWidth: () => 400,
+            });
+        });
+        await flush();
+
+        // Ambient title request must be sent even though remount occurred
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("task across tab switch");
+
+        dispose2();
+    });
+
+    it("real reducer: TurnStart followed by FailureObserved then TurnStartFailed restores earlier line", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        // Good turn 1
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "good task" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Turn 2 refused via surface_refusal: TurnStart -> FailureObserved -> TurnStartFailed
+        hub.activitySummary.mockClear();
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused surface words" });
+        await flush();
+        dispatch(BLOCK_ID, {
+            type: "FailureObserved",
+            failure: { code: "spawn_failure", title: "Refused", detail: "refusal", retryable: false },
+            at: 7,
+        });
+        await flush();
+        // At this point view.turnPhase is Done.errored; ambient title must NOT have been requested for refused words
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
     });
 
     it("real reducer: TurnStart followed by TurnStartFailed restores earlier line", async () => {
