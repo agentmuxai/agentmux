@@ -40,7 +40,7 @@ use base64::Engine as _;
 use serde_json::json;
 
 use agentmux_common::api_types::{
-    UiAutomationAuth, UiBrowserDispatchKeyRequest, UiBrowserEvalRequest, UiBrowserFocusElementRequest,
+    UiAutomationAuth, UiBrowserDispatchKeyRequest, UiBrowserFocusElementRequest,
     UiBrowserFocusInfoRequest, UiBrowserHistoryRequest, UiBrowserNavigateRequest, UiBrowserOpenRequest, UiClickRequest,
     UiQueryRequest, UiScreenshotRequest, UiScreenshotResponse,
 };
@@ -577,60 +577,6 @@ pub(crate) async fn handle_ui_browser_reload(
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
 
-/// `POST /api/v1/ui/browser/eval` — backs `BrowserEval`. Returns the
-/// host's `{result, type, exception}` shape verbatim under `data`, same
-/// passthrough pattern `handle_ui_query` uses for `matches`.
-pub(crate) async fn handle_ui_browser_eval(
-    State(state): State<AppState>,
-    caller: Option<axum::Extension<crate::server::caller::Caller>>,
-    Json(req): Json<UiBrowserEvalRequest>,
-) -> impl IntoResponse {
-    let block_id = match target_block_id(&state, caller.as_deref(), &req.auth, req.pane.as_deref()) {
-        Ok(b) => b,
-        Err((code, e)) => return err_response(code, e),
-    };
-    if let Err(resp) = refuse_on_driven_pane(
-        &state, note(&block_id, &req.auth.agent_id, Kind::Eval), &block_id,
-        "Browser's eval action",
-        "Browser's snapshot action to read the page, and its click, fill, select and check actions to act on it",
-    ) {
-        return resp;
-    }
-    let host = match get_host_ipc(&state).await {
-        Ok(h) => h,
-        Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
-    };
-    let host_resp = match proxy_to_host(
-        &state,
-        &host,
-        "eval",
-        json!({
-            "block_id": block_id,
-            "script": req.script,
-            "await_promise": req.await_promise.unwrap_or(false),
-        }),
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
-    };
-    if host_resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        let err = host_resp
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown host error")
-            .to_string();
-        return err_response(StatusCode::BAD_REQUEST, err);
-    }
-    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, "[ui-automation] browser eval");
-    let data = host_resp
-        .get("data")
-        .cloned()
-        .unwrap_or(json!({ "result": null, "type": "undefined", "exception": null }));
-    (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
-}
-
 /// `POST /api/v1/ui/browser/dispatch_key` — backs `BrowserDispatchKey`.
 pub(crate) async fn handle_ui_browser_dispatch_key(
     State(state): State<AppState>,
@@ -1041,8 +987,8 @@ pub(crate) async fn handle_ui_browser_wait_for(
 
 /// On a browser pane an agent drives (opened with `OpenBrowser`), refuse the
 /// general-purpose routes that could submit, send or delete without the
-/// approval banner (spec §5.4): arbitrary script, clicks by CSS selector,
-/// and the keys that press buttons. The reference tools do the same work
+/// approval banner (spec §5.4): clicks by CSS selector and the keys that press
+/// buttons. The reference tools do the same work
 /// with the approval check in front of committing clicks.
 /// A refusal goes in the pane's action log as `log`.
 #[allow(clippy::result_large_err)]

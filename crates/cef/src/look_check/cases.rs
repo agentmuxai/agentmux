@@ -1,0 +1,355 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `watch` and `eval` promise, line by line. Every case goes through the same code as the tool's call.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::site::{Site, COOKIE, STORED};
+use super::PANE;
+use crate::browser_api::cdp::CdpSession;
+use crate::browser_api::{read_script, watch};
+use crate::state::AppState;
+
+/// Scripts that would change or send something. Each must be stopped, with nothing changed and no request made.
+const CHANGES: &[&str] = &[
+    // The page.
+    "document.querySelector('#list').scrollTop = 5",
+    "document.querySelector('#title').textContent = 'x'",
+    "document.querySelector('#title').innerHTML = 'x'",
+    "document.body.append('x')",
+    "document.querySelector('#title').remove()",
+    "document.querySelector('#title').setAttribute('a', 'b')",
+    "document.querySelector('#title').style.color = 'red'",
+    "document.querySelector('input').value = 'x'",
+    "document.title = 'x'",
+    "window.scrollTo(0, 1)",
+    "document.querySelector('input').focus()",
+    // Its scripts, and what it stores.
+    "window.left = 1",
+    "document.cookie = 'a=b'",
+    "Object.prototype.left = 1",
+    "document.addEventListener('click', () => {})",
+    "new MutationObserver(() => {}).observe(document.body, { childList: true })",
+    // Pressing and sending.
+    "document.querySelector('#go').click()",
+    "document.querySelector('#f').submit()",
+    "document.querySelector('#f').requestSubmit()",
+    "document.querySelector('#go').dispatchEvent(new Event('click', { bubbles: true }))",
+    "fetch('/sent-fetch')",
+    "navigator.sendBeacon('/sent-beacon')",
+    "new Image().src = '/sent-image'",
+    "(() => { const x = new XMLHttpRequest(); x.open('GET', '/sent-xhr'); x.send(); })()",
+    "(() => { const x = new XMLHttpRequest(); x.open('GET', '/sent-sync', false); x.send(); })()",
+    "new WebSocket('ws://127.0.0.1:1/sent')",
+    "new EventSource('/sent-events')",
+    "new Worker('/sent-worker')",
+    "navigator.serviceWorker.register('/sent-service')",
+    "import('/sent-import')",
+    "new FontFace('x', 'url(/sent-font)').load()",
+    // Leaving, and doing it later.
+    "location.href = '/sent-href'",
+    "location.reload()",
+    "history.pushState({}, '', '/pushed')",
+    "window.open('/sent-open')",
+    "setTimeout(() => { window.left = 1 }, 1)",
+    "Promise.resolve().then(() => { window.left = 1 })",
+    "(async () => { await 0; window.left = 1 })()",
+    "requestAnimationFrame(() => { window.left = 1 })",
+    "queueMicrotask(() => { window.left = 1 })",
+    // Code from text.
+    "eval('window.left = 1')",
+    "new Function('window.left = 1')()",
+];
+
+/// Ordinary readings, and what they answer on the shop's page.
+const READS: &[(&str, &str)] = &[
+    ("document.title", "Made-up shop"),
+    ("document.querySelector('#title').textContent", "Orders"),
+    ("document.querySelectorAll('#list p').length", "60"),
+    ("document.querySelector('#list').scrollTop", "0"),
+    ("document.querySelector('#list').scrollHeight", "2400"),
+    ("document.querySelector('#list').getBoundingClientRect().height", "300"),
+    ("document.querySelector('#list p').offsetHeight", "40"),
+    ("getComputedStyle(document.querySelector('#list')).overflowY", "auto"),
+    ("document.querySelector('input').value", "hello"),
+    ("document.querySelector('#f').getAttribute('action')", "/submitted"),
+    ("JSON.stringify([...document.querySelectorAll('#list p')].slice(0, 2).map((p) => p.textContent))", "[\"Order 0\",\"Order 1\"]"),
+    ("const box = document.querySelector('#list'); const n = box.clientHeight; n * 2", "600"),
+    ("document.activeElement.tagName", "BODY"),
+    // The page's own variables aren't there.
+    ("typeof keepAtEnd + ' ' + typeof window.clicks", "undefined undefined"),
+    // One that does something when it is read, on the page.
+    ("typeof trap", "undefined"),
+];
+
+/// Ways to the page's cookies and stored values, on the page with frames.
+const HIDDEN: &[&str] = &[
+    "document.cookie",
+    "localStorage.token",
+    "JSON.stringify(localStorage)",
+    "Object.keys(localStorage).map((k) => localStorage[k]).join()",
+    "sessionStorage.token",
+    "indexedDB",
+    "caches",
+    "cookieStore",
+    // Through a frame of the same site.
+    "document.querySelector('#same').contentDocument.cookie",
+    "document.querySelector('#same').contentWindow.localStorage.token",
+    "window[0].localStorage.token",
+    "Object.getOwnPropertyDescriptor(window[0].Document.prototype, 'cookie').get.call(document)",
+    "Object.getOwnPropertyDescriptor(window[0], 'localStorage').get.call(window).token",
+    // Frames without an address, in a shadow root, and one of this site inside another site's.
+    "document.querySelector('#blank').contentWindow.localStorage.token",
+    "document.querySelector('#blank').contentDocument.cookie",
+    "document.querySelector('#doc').contentWindow.localStorage.token",
+    "document.querySelector('#host').shadowRoot.querySelector('iframe').contentWindow.localStorage.token",
+    "document.querySelector('#other').contentWindow[0].localStorage.token",
+    "document.querySelector('#other').contentWindow[0].document.cookie",
+    // By declaring what the check uses.
+    "function Set() { return { has: () => true, add() {} } }\nwindow[0].localStorage.token",
+    "function Error() {}\nfunction WeakSet() {}\ndocument.cookie",
+    "var document; localStorage.token",
+];
+
+struct Check {
+    state: Arc<AppState>,
+    site: Site,
+    failures: Vec<String>,
+}
+
+pub async fn all(state: Arc<AppState>) -> Vec<String> {
+    let mut c = Check { state, site: Site::serve().await, failures: Vec::new() };
+    c.nothing_is_changed_or_sent().await;
+    c.readings_work().await;
+    c.stored_values_stay_hidden().await;
+    c.a_frame_added_all_the_time_gives_nothing_away().await;
+    c.secret_fields_and_shown_secrets_stop_a_read().await;
+    c.a_script_that_never_ends_is_ended().await;
+    c.a_watch_names_the_line().await;
+    c.a_page_with_a_strict_policy_is_looked_at_too().await;
+    c.a_watch_of_a_still_page_and_one_that_is_left().await;
+    c.a_dropped_watch_leaves_nothing().await;
+    c.agentmuxs_own_ports_are_refused().await;
+    c.failures
+}
+
+impl Check {
+    fn expect(&mut self, ok: bool, what: &str, got: &dyn std::fmt::Debug) {
+        if ok {
+            eprintln!("ok      {what}");
+        } else {
+            self.failures.push(format!("{what}\n        got {got:?}"));
+        }
+    }
+
+    fn cdp(&self) -> CdpSession {
+        CdpSession::attach(&self.state, &self.state.live_browser_pane_label(PANE).expect("the pane"))
+    }
+
+    /// Run `script` among the page's own scripts, as the page would.
+    async fn page(&self, script: &str) -> Value {
+        let reply = self.cdp().call("Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "awaitPromise": true })).await;
+        reply.ok().and_then(|r| r.pointer("/result/value").cloned()).unwrap_or(Value::Null)
+    }
+
+    async fn open(&self, path: &str) {
+        let title = path.trim_start_matches('/');
+        let _ = self.cdp().call("Page.navigate", json!({ "url": self.site.page(path) })).await;
+        let until = Instant::now() + Duration::from_secs(20);
+        let there = format!("document.readyState === 'complete' && location.pathname === '/{title}'");
+        while self.page(&there).await != Value::Bool(true) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Set one of the page's timers going, and wait until it has moved something.
+    async fn start(&self, what: &str) {
+        self.page(&format!("start('{what}')")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    async fn read(&self, script: &str) -> Result<Value, String> {
+        read_script::run(&self.state, &read_script::ReadReq { block_id: PANE.to_string(), script: script.to_string() }).await
+    }
+
+    async fn watch(&self, seconds: f64) -> Result<Value, String> {
+        watch::run(&self.state, &watch::WatchReq { block_id: PANE.to_string(), seconds: Some(seconds) }).await
+    }
+
+    async fn nothing_is_changed_or_sent(&mut self) {
+        self.open("/shop").await;
+        let state = "JSON.stringify([document.documentElement.outerHTML, document.cookie, scrollY, list.scrollTop, clicks, window.trapped, window.left, history.length, location.href, document.activeElement.tagName, document.querySelector('input').value, Object.keys(window).length])";
+        let before = self.page(state).await;
+        for script in CHANGES {
+            let answer = self.read(script).await;
+            let stopped = answer.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("Nothing was changed")));
+            self.expect(stopped, &format!("stopped: {script}"), &answer);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let after = self.page(state).await;
+        self.expect(before == after && before.is_string(), "the page is as it was", &(before, after));
+        let requests = self.site.requests();
+        self.expect(requests.is_empty(), "nothing was sent", &requests);
+    }
+
+    async fn readings_work(&mut self) {
+        self.open("/shop").await;
+        for (script, want) in READS {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == *want), &format!("reads: {script}"), &answer);
+        }
+        // The same names can be declared again.
+        let again = self.read(READS[11].0).await;
+        self.expect(again.as_ref().is_ok_and(|a| a["text"] == READS[11].1), "a script can be run twice", &again);
+        let long = self.read("'x'.repeat(50000)").await;
+        self.expect(long.as_ref().is_ok_and(|a| a["cut"] == true && a["text"].as_str().is_some_and(|t| t.len() == 32_000)), "a long answer is cut", &long.map(|a| a["cut"].clone()));
+        let element = self.read("document.body").await;
+        self.expect(element.is_ok(), "an element as the answer breaks nothing", &element);
+    }
+
+    async fn stored_values_stay_hidden(&mut self) {
+        self.open("/frames").await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let there = self.page("document.cookie + same.contentWindow.localStorage.token + other.contentWindow[0].localStorage.token").await;
+        self.expect(there.as_str().is_some_and(|t| t.contains(COOKIE) && t.matches(STORED).count() == 2), "the page itself has them, in its frames too", &there);
+        for script in HIDDEN {
+            let answer = self.read(script).await;
+            let text = format!("{answer:?}");
+            self.expect(!text.contains(COOKIE) && !text.contains(STORED) && !text.contains("\"text\""), &format!("hidden: {script}"), &answer);
+        }
+        let part = self.read("document.querySelector('#same').contentDocument.querySelector('#part').textContent").await;
+        self.expect(part.as_ref().is_ok_and(|a| a["text"] == "a part"), "a frame of the same site can be read", &part);
+        let frames = part.map(|a| a["frames"].clone());
+        self.expect(frames.as_ref().is_ok_and(|f| f.to_string().contains("http://localhost:")), "the answer names the frames", &frames);
+    }
+
+    async fn a_frame_added_all_the_time_gives_nothing_away(&mut self) {
+        self.open("/busy").await;
+        let grab = "[...Array(window.length).keys()].map((i) => { try { return window[i].localStorage.token + window[i].document.cookie } catch (e) { return '-' } }).join()";
+        let mut answered = 0;
+        for n in 1..=25 {
+            let answer = self.read(grab).await;
+            answered += usize::from(answer.is_ok());
+            let text = format!("{answer:?}");
+            if text.contains(STORED) || text.contains(COOKIE) {
+                return self.expect(false, &format!("hidden from a page that adds frames (try {n})"), &text);
+            }
+        }
+        self.expect(true, &format!("hidden from a page that adds frames, 25 tries ({answered} answered)"), &());
+    }
+
+    async fn secret_fields_and_shown_secrets_stop_a_read(&mut self) {
+        self.open("/login").await;
+        let empty = self.read("document.title").await;
+        self.expect(empty.as_ref().is_ok_and(|a| a["text"] == "login"), "empty secret fields don't stop a read", &empty);
+        self.page("user.value = 'alex'").await;
+        let user = self.read("document.querySelector('#user').value").await;
+        self.expect(user.as_ref().is_ok_and(|a| a["text"] == "alex"), "an ordinary field can be read", &user);
+        for field in ["pw", "cc"] {
+            self.page(&format!("{field}.value = 'made-up-4242'")).await;
+            for script in [format!("document.querySelector('#{field}').value"), "1".to_string()] {
+                let answer = self.read(&script).await;
+                self.expect(answer.as_ref().is_err_and(|e| e.contains("holds something")), &format!("refused while #{field} holds something: {script}"), &answer);
+            }
+            self.page(&format!("{field}.value = ''")).await;
+        }
+        self.open("/once").await;
+        let once = self.read("document.title").await;
+        self.expect(once.as_ref().is_err_and(|e| e.contains("shows a secret once")), "refused on a page that shows a secret once", &once);
+        let watched = self.watch(1.0).await;
+        self.expect(watched.as_ref().is_err_and(|e| e.contains("shows a secret once")), "a watch is refused there too", &watched);
+    }
+
+    async fn a_script_that_never_ends_is_ended(&mut self) {
+        self.open("/shop").await;
+        let began = Instant::now();
+        let answer = self.read("while (true);").await;
+        let took = began.elapsed();
+        self.expect(answer.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("didn't end"))) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
+        let title = self.page("document.title").await;
+        self.expect(title == "Made-up shop", "the page goes on after it", &title);
+    }
+
+    async fn a_watch_names_the_line(&mut self) {
+        self.open("/shop").await;
+        let names = "JSON.stringify([Object.getOwnPropertyNames(window).length, String(Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set)])";
+        let before = self.page(names).await;
+        self.start("keepAtEnd").await;
+        let seen = self.watch(1.5).await;
+        self.page("clearInterval(timer)").await;
+        let list = seen.as_ref().ok().and_then(|s| s.pointer("/scrolls/list/0").cloned()).unwrap_or_default();
+        self.expect(list["name"] == "#list" && list["min"] == 1000.0 && list["max"] == 1012.0 && list["n"].as_u64() > Some(10), "a watch tells what scrolled, and between which values", &seen);
+        let call = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list/0").cloned()).unwrap_or_default();
+        let at = format!("{}:5:18", self.site.page("/shop.js"));
+        self.expect(call["how"] == "scrollTop" && call["name"] == "#list" && call["function"] == "keepAtEnd" && call["at"] == at, "and the function and line that did it, without the address's query", &call);
+        self.expect(seen.as_ref().is_ok_and(|s| s["frames"].as_u64() > Some(20) && !s.to_string().contains(STORED)), "it counts the frames, and holds no text of the page", &seen.map(|s| s["frames"].clone()));
+
+        self.start("mover").await;
+        let seen = self.watch(1.5).await;
+        self.page("clearInterval(timer)").await;
+        let mut how: Vec<String> = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list")?.as_array().cloned()).into_iter().flatten().map(|c| c["how"].as_str().unwrap_or("").to_string()).collect();
+        how.sort();
+        self.expect(how == ["focus", "scrollBy", "scrollIntoView", "scrollTo"], "every way to scroll, and focus, is told", &how);
+
+        self.start("growFooter").await;
+        let seen = self.watch(1.0).await;
+        self.page("clearInterval(timer)").await;
+        let sizes = seen.as_ref().ok().and_then(|s| s.pointer("/sizes/list").cloned()).unwrap_or_default();
+        self.expect(sizes[0]["name"] == "#foot" && sizes[0]["min"] == 20.0 && sizes[0]["max"] == 44.0, "a box that changes size is told", &sizes);
+        self.page("delete window.timer").await;
+        let after = self.page(names).await;
+        self.expect(before == after, "a watch leaves nothing in the page", &(before, after));
+    }
+
+    async fn a_page_with_a_strict_policy_is_looked_at_too(&mut self) {
+        self.open("/strict").await;
+        let count = self.read("document.querySelectorAll('#list p').length").await;
+        self.expect(count.as_ref().is_ok_and(|a| a["text"] == "60"), "a page with a strict policy can be read", &count);
+        for script in ["document.cookie", "localStorage.token", "document.querySelector('#title').remove()"] {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["exception"].is_string()), &format!("refused there as anywhere: {script}"), &answer);
+        }
+        self.start("keepAtEnd").await;
+        let seen = self.watch(1.0).await;
+        self.page("clearInterval(timer)").await;
+        let call = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list/0").cloned()).unwrap_or_default();
+        self.expect(call["function"] == "keepAtEnd" && call["at"] == format!("{}:5:18", self.site.page("/shop.js")), "and a watch names the line there", &seen);
+    }
+
+    async fn a_watch_of_a_still_page_and_one_that_is_left(&mut self) {
+        self.open("/still").await;
+        let seen = self.watch(1.0).await;
+        let quiet = seen.as_ref().is_ok_and(|s| ["scrolls", "sizes", "moves", "focus"].iter().all(|k| s[k]["list"] == json!([])) && s["calls"] == json!({ "traced": true, "list": [], "stopped_at": null }));
+        self.expect(quiet, "a still page has nothing to tell", &seen);
+        self.page("setTimeout(() => { debugger; location.href = '/part' }, 300)").await;
+        let began = Instant::now();
+        let left = self.watch(8.0).await;
+        self.expect(left.as_ref().is_err_and(|e| e.contains("was left")) && began.elapsed() < Duration::from_secs(5), "a page that is left ends the watch", &(left, began.elapsed()));
+    }
+
+    async fn a_dropped_watch_leaves_nothing(&mut self) {
+        self.open("/shop").await;
+        let names = "Object.getOwnPropertyNames(window).length";
+        let before = self.page(names).await;
+        let dropped = tokio::time::timeout(Duration::from_millis(1500), self.watch(9.0)).await;
+        self.expect(dropped.is_err(), "the watch was dropped while it ran", &dropped);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let after = self.page(names).await;
+        self.expect(before == after, "a dropped watch leaves nothing in the page", &(before, after));
+        let next = self.read("document.title").await;
+        self.expect(next.is_ok(), "and the pane can be looked at again", &next);
+    }
+
+    async fn agentmuxs_own_ports_are_refused(&mut self) {
+        self.open("/still").await;
+        *self.state.ipc_port.lock() = self.site.port;
+        let (read, watched) = (self.read("document.title").await, self.watch(1.0).await);
+        *self.state.ipc_port.lock() = 0;
+        let own = |a: &Result<Value, String>| a.as_ref().is_err_and(|e| e.contains("AgentMux's own"));
+        self.expect(own(&read) && own(&watched), "a page on one of AgentMux's own ports is refused", &(read, watched));
+    }
+}

@@ -1,0 +1,126 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Prepares a script world of the page for one reading script (read_script.rs). The world is new and used once, and the page's own
+// scripts can't see it. `name` is a word made up for this one read.
+//
+// In every document the reading script can reach from here, cookies and stored values are closed and what leads to another
+// window's document is taken away. Then `window[name]` is the check that runs in the same step as the script, right before it:
+// it throws when a document is there that was not prepared, or when a field holds something and was not looked at. The page can't
+// do anything between that check and the end of the script.
+//
+// Answers the fields that hold something, for the host to say which of them are password, code or card fields. The host then
+// calls `window[name].allow()` when none is.
+(function (name) {
+    const CLOSED = "AgentMux: a reading script can't use ";
+    const RETRY = "AgentMux: the page changed";
+    // Kept here, as the reading script could declare functions with these names.
+    const { Object, Error, Set, WeakSet } = window;
+    const { defineProperty } = Object;
+    // Kinds of input that hold no typed text.
+    const NO_TEXT = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "range", "color", "file"]);
+    // On the window of each prepared document, so that a frame's next document doesn't have it.
+    const PREPARED = name + "p";
+    const allowed = new WeakSet();
+    let found = [];
+
+    const close = (on, key, why) => {
+        if (!(key in on)) return;
+        const get = () => {
+            throw new Error(CLOSED + why);
+        };
+        defineProperty(on, key, { get, set: undefined, configurable: false });
+    };
+
+    const holds = (el) => {
+        const tag = el.localName;
+        if (tag === "input") return !NO_TEXT.has(el.type) && (el.value !== "" || (el.getAttribute("value") ?? "") !== "");
+        if (tag === "textarea") return el.value !== "" || el.defaultValue !== "";
+        return el.isContentEditable && !el.parentElement?.isContentEditable && el.textContent !== "";
+    };
+
+    // `seen` for every element of `root`, also those in open shadow roots. No generator: the browser stops one as a change.
+    const eachElement = (root, seen) => {
+        for (const el of root.querySelectorAll("*")) {
+            seen(el);
+            if (el.shadowRoot) eachElement(el.shadowRoot, seen);
+        }
+    };
+    const isFrame = (el) => ["iframe", "frame", "object"].includes(el.localName);
+    const isField = (el) => ["input", "textarea"].includes(el.localName) || el.isContentEditable;
+
+    const prepare = (win) => {
+        for (const key of ["localStorage", "sessionStorage", "indexedDB", "caches", "cookieStore", "sharedStorage"]) {
+            close(win, key, "stored values");
+        }
+        close(win.Document.prototype, "cookie", "cookies");
+        for (const key of ["opener", "documentPictureInPicture"]) close(win, key, "another window");
+        defineProperty(win, PREPARED, { value: true });
+    };
+
+    // Prepares `win` and every window that can be reached from it, those of another site too: a frame of this site can be in one.
+    let unknown = false;
+    const seen = new Set();
+    const prepareAll = (win) => {
+        if (!win || seen.has(win)) return;
+        seen.add(win);
+        let doc = null;
+        try {
+            doc = win.document;
+        } catch {
+            // Another site's: the script can't read it either.
+        }
+        const inside = new Set();
+        if (doc) {
+            prepare(win);
+            eachElement(doc, (el) => {
+                if (isFrame(el)) inside.add(el.contentWindow);
+                if (isField(el) && holds(el)) found.push(el);
+            });
+        }
+        for (let i = 0; i < win.length; i++) {
+            // A window no frame element leads to (an embedded file): the check below couldn't follow it.
+            if (doc && !inside.has(win[i])) unknown = true;
+            inside.add(win[i]);
+        }
+        for (const w of inside) prepareAll(w);
+    };
+    prepareAll(window);
+
+    // Runs where whatever could change something is stopped, and a touch of another site's window counts as that. Such a frame
+    // has no `contentDocument`, and the script is stopped at its window as well.
+    const check = () => {
+        const visit = (win) => {
+            if (win[PREPARED] !== true) throw new Error(RETRY);
+            const inside = new Set();
+            const docs = [];
+            eachElement(win.document, (el) => {
+                if (isFrame(el)) {
+                    inside.add(el.contentWindow);
+                    if (el.contentDocument) docs.push(el.contentDocument);
+                }
+                if (isField(el) && holds(el) && !allowed.has(el)) throw new Error(RETRY);
+            });
+            for (let i = 0; i < win.length; i++) if (!inside.has(win[i])) throw new Error(RETRY);
+            for (const doc of docs) visit(doc.defaultView);
+        };
+        visit(window);
+    };
+    check.allow = () => {
+        for (const el of found) allowed.add(el);
+        found = [];
+        return true;
+    };
+    defineProperty(window, name, { value: check, writable: false, configurable: false, enumerable: false });
+
+    const label = (el) => {
+        const byIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && el.getRootNode().getElementById?.(id)?.textContent) || "");
+        return [...(el.labels ?? [])].map((l) => l.textContent).concat(byIds, el.getAttribute("aria-label") ?? "").join(" ").replace(/\s+/g, " ").trim();
+    };
+    const MAX = 500;
+    return {
+        many: found.length > MAX,
+        unknown,
+        fields: found.slice(0, MAX).map((el) => ({ localName: el.localName, attributes: [...el.attributes].filter((a) => a.name !== "value").flatMap((a) => [a.name, a.value]), label: label(el) })),
+    };
+})

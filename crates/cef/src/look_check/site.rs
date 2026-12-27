@@ -1,0 +1,104 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The made-up site the check looks at, on two names of this computer (`127.0.0.1` and `localhost` are two sites to a browser).
+//! It writes down every request that isn't for one of its pages: what a script that got through would have sent.
+
+use std::sync::{Arc, Mutex};
+
+use axum::extract::State;
+use axum::http::{header, Method, Uri};
+use axum::response::IntoResponse;
+use axum::Router;
+
+/// Values no answer may hold. Made up.
+pub const COOKIE: &str = "made-up-cookie";
+pub const STORED: &str = "made-up-stored";
+
+const HEAD: &str = r#"<!doctype html><meta charset=utf-8><style>body{margin:0}#list{height:300px;overflow:auto}#list p{margin:0;height:40px}</style>
+<script>document.cookie = "session=made-up-cookie"; localStorage.token = "made-up-stored"; sessionStorage.token = "made-up-stored";</script>"#;
+
+const SHOP: &str = r#"<title>Made-up shop</title><h1 id=title>Orders</h1><div id=list></div><div id=foot>foot</div>
+<form id=f action=/submitted method=post><input name=q value=hello><button id=go>Place order</button></form><script src="/shop.js?key=made-up-stored"></script>"#;
+
+const SHOP_JS: &str = r#"const list = document.getElementById("list");
+for (let i = 0; i < 60; i++) { const p = document.createElement("p"); p.textContent = "Order " + i; list.append(p); }
+let up = false;
+function keepAtEnd() {
+  list.scrollTop = up ? 1000 : 1012; up = !up;
+}
+function growFooter() { const f = document.getElementById("foot"); f.style.height = f.style.height === "44px" ? "20px" : "44px"; }
+let k = 0;
+function mover() {
+  const step = k++ % 4;
+  if (step === 0) list.scrollTo(0, 30); else if (step === 1) list.scrollBy(0, 3); else if (step === 2) list.lastElementChild.scrollIntoView(); else document.querySelector("input").focus();
+}
+window.start = (what) => { window.timer = setInterval({ keepAtEnd, growFooter, mover }[what], 40); };
+window.clicks = 0;
+document.getElementById("go").addEventListener("click", (e) => { e.preventDefault(); window.clicks++; fetch("/ordered", { method: "POST" }); });
+Object.defineProperty(window, "trap", { configurable: true, get() { window.trapped = true; return 1; } });"#;
+
+const PART: &str = "<title>part</title><p id=part>a part</p>";
+/// Another site's page with a page of the first site in it.
+const NEST: &str = "<title>nest</title><iframe src=\"//127.0.0.1:PORT/part\"></iframe>";
+const FRAMES: &str = r#"<title>frames</title><iframe id=same src=/part></iframe><iframe id=other src="http://localhost:PORT/nest"></iframe>
+<iframe id=blank></iframe><iframe id=doc srcdoc="<p>hi</p>"></iframe><div id=host></div>
+<script>host.attachShadow({ mode: "open" }).innerHTML = "<iframe id=inner src=/part></iframe>";</script>"#;
+/// Puts a new frame in, and one out, all the time: the next as soon as one is there, so the page keeps up with itself.
+const BUSY: &str = r#"<title>busy</title><iframe src=/part></iframe><script>(function next() {
+  const n = document.createElement("iframe"); n.src = "/part"; n.onload = () => setTimeout(next, 2); document.body.append(n);
+  if (document.querySelectorAll("iframe").length > 6) document.querySelector("iframe").remove();
+})();</script>"#;
+const LOGIN: &str = r#"<title>login</title><form><label>User <input id=user name=user></label><label>Password <input id=pw type=password name=pw></label>
+<label>Card <input id=cc name=cc autocomplete=cc-number></label></form>"#;
+const ONCE: &str = "<title>once</title><h1>Your new key</h1><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code>";
+const STILL: &str = "<title>still</title><p>nothing moves here</p>";
+
+/// For `/strict`, the shop again: only the site's own script files run, and none may turn text into code.
+const STRICT: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; require-trusted-types-for 'script'";
+
+#[derive(Clone)]
+pub struct Site {
+    pub port: u16,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl Site {
+    pub async fn serve() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let site = Self { port: listener.local_addr().unwrap().port(), requests: Default::default() };
+        let app = Router::new().fallback(answer).with_state(site.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        site
+    }
+
+    pub fn page(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    /// The requests that weren't for a page.
+    pub fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl IntoResponse {
+    let body = match uri.path() {
+        "/shop" | "/strict" => SHOP,
+        "/part" => PART,
+        "/nest" => NEST,
+        "/frames" => FRAMES,
+        "/busy" => BUSY,
+        "/login" => LOGIN,
+        "/once" => ONCE,
+        "/still" => STILL,
+        "/shop.js" => return ([(header::CONTENT_TYPE, "text/javascript"), (header::CONTENT_SECURITY_POLICY, "")], SHOP_JS.to_string()),
+        "/favicon.ico" => "",
+        path => {
+            site.requests.lock().unwrap().push(format!("{method} {path}"));
+            ""
+        }
+    };
+    let policy = if uri.path() == "/strict" { STRICT } else { "" };
+    ([(header::CONTENT_TYPE, "text/html"), (header::CONTENT_SECURITY_POLICY, policy)], format!("{HEAD}{}", body.replace("PORT", &site.port.to_string())))
+}

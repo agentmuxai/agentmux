@@ -60,6 +60,11 @@ pub(crate) fn browses_incognito(meta: &MetaMapType) -> bool {
     identity_of(meta).is_some_and(is_incognito)
 }
 
+/// Whether a pane with `meta` browses with the person's own sign-ins (the Personal profile: no identity of its own).
+pub(crate) fn browses_as_personal(meta: &MetaMapType) -> bool {
+    identity_of(meta).is_none()
+}
+
 /// Whether pane `block_id` is an Incognito one. A pane srv no longer has can't be told apart, so it counts as one.
 pub(crate) fn is_incognito_pane(state: &AppState, block_id: &str) -> bool {
     match state.mstore.get::<Block>(block_id) {
