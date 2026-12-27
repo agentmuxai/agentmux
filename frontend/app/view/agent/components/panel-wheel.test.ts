@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/global", () => ({ getSettingsKeyAtom: () => () => undefined }));
 import { attachScrollHandoff } from "./scroll-handoff";
+import { canMove, hasRoom, planPanelWheel } from "./panel-wheel";
 
 interface Geo {
     top: number;
@@ -182,5 +183,142 @@ describe("the wheel over the hover panel keeps to the panel when it can scroll",
         expect(s.wheel(s.panel.el, { deltaY: 120 })).toBe(true);
         expect(s.pane()).toBe(1120);
         detach();
+    });
+
+    describe("edge cases and boundary conditions", () => {
+        it("hasRoom requires room to strictly exceed SLACK (1px)", () => {
+            const { el: elSlack } = part("auto", { room: 1 });
+            expect(hasRoom(elSlack, "y")).toBe(false);
+
+            const { el: elMore } = part("auto", { room: 2 });
+            expect(hasRoom(elMore, "y")).toBe(true);
+        });
+
+        it("scrolls recognizes scroll and overlay overflow modes, but rejects hidden and visible", () => {
+            const root = document.createElement("div");
+
+            // overflow: scroll
+            const { el: elScroll } = part("scroll", { room: 100 });
+            root.appendChild(elScroll);
+            const planScroll = planPanelWheel(root, elScroll, { deltaX: 0, deltaY: 10, deltaMode: 0, shiftKey: false });
+            expect(planScroll).toEqual({ kind: "native" });
+
+            // overflow: overlay
+            const { el: elOverlay } = part("overlay", { room: 100 });
+            root.appendChild(elOverlay);
+            const planOverlay = planPanelWheel(root, elOverlay, { deltaX: 0, deltaY: 10, deltaMode: 0, shiftKey: false });
+            expect(planOverlay).toEqual({ kind: "native" });
+
+            // overflow: hidden
+            const { el: elHidden } = part("hidden", { room: 100 });
+            root.appendChild(elHidden);
+            const planHidden = planPanelWheel(elHidden, elHidden, { deltaX: 0, deltaY: 10, deltaMode: 0, shiftKey: false });
+            expect(planHidden).toBeNull();
+
+            // overflow: visible
+            const { el: elVisible } = part("visible", { room: 100 });
+            root.appendChild(elVisible);
+            const planVisible = planPanelWheel(elVisible, elVisible, { deltaX: 0, deltaY: 10, deltaMode: 0, shiftKey: false });
+            expect(planVisible).toBeNull();
+        });
+
+        it("scrolls checks the specific axis overflow (overflowX vs overflowY)", () => {
+            const { el } = part("visible", { room: 100, roomX: 100 });
+            el.style.setProperty("overflow-x", "scroll");
+            el.style.setProperty("overflow-y", "hidden");
+
+            // Horizontal wheel works
+            const planX = planPanelWheel(el, el, { deltaX: 50, deltaY: 0, deltaMode: 0, shiftKey: false });
+            expect(planX).toEqual({ kind: "native" });
+
+            // Vertical wheel fails because overflowY is hidden
+            const planY = planPanelWheel(el, el, { deltaX: 0, deltaY: 50, deltaMode: 0, shiftKey: false });
+            expect(planY).toBeNull();
+        });
+
+        it("canMove accurately enforces SLACK at the far boundary and zero at the near boundary", () => {
+            const { el } = part("auto", { room: 100, top: 99 });
+            // at = 99, room = 100: at + SLACK = 100, which is not strictly < room (100)
+            expect(canMove(el, "y", 1)).toBe(false);
+
+            // at = 98: at + SLACK = 99 < 100
+            el.scrollTop = 98;
+            expect(canMove(el, "y", 1)).toBe(true);
+
+            // at = 0: top boundary
+            el.scrollTop = 0;
+            expect(canMove(el, "y", -1)).toBe(false);
+
+            // at = 1: can move up
+            el.scrollTop = 1;
+            expect(canMove(el, "y", -1)).toBe(true);
+
+            // test dir <= 0 edge case where dir is 0
+            el.scrollTop = 99;
+            expect(canMove(el, "y", 0 as any)).toBe(false);
+        });
+
+        it("wheelOf chooses vertical axis when |deltaX| === |deltaY|", () => {
+            const { el } = part("auto", { room: 100, roomX: 100 });
+            // |deltaX| === |deltaY| === 60 -> should pick vertical axis "y"
+            const plan = planPanelWheel(el, el, { deltaX: 60, deltaY: 60, deltaMode: 0, shiftKey: false });
+            expect(plan).toEqual({ kind: "native" });
+
+            // Verify by making vertical boundary blocked: if it picks y, it should hold
+            el.scrollTop = 100;
+            const planHold = planPanelWheel(el, el, { deltaX: 60, deltaY: 60, deltaMode: 0, shiftKey: false });
+            expect(planHold).toEqual({ kind: "hold" });
+        });
+
+        it("planPanelWheel ignores targets that are outside root and stops before traversing ancestors outside root", () => {
+            const root = document.createElement("div");
+            const outsideTarget = document.createElement("div");
+            outsideTarget.style.setProperty("overflow-y", "scroll");
+
+            const plan = planPanelWheel(root, outsideTarget, { deltaX: 0, deltaY: 50, deltaMode: 0, shiftKey: false });
+            expect(plan).toBeNull();
+
+            // Ancestor outside root has scroll room, but target is inside root with no room
+            const { el: ancestor } = part("scroll", { room: 500 });
+            const target = document.createElement("div");
+            ancestor.appendChild(root);
+            root.appendChild(target);
+
+            const plan2 = planPanelWheel(root, target, { deltaX: 0, deltaY: 50, deltaMode: 0, shiftKey: false });
+            expect(plan2).toBeNull();
+        });
+
+        it("computes page mode (deltaMode 2) by multiplying delta by clientHeight for y and clientWidth for x", () => {
+            const root = document.createElement("div");
+            const { el } = part("auto", { room: 1000, roomX: 1000 });
+            const header = document.createElement("div");
+            root.appendChild(header);
+            root.appendChild(el);
+
+            // Over header (not el), so planPanelWheel produces { kind: "move", by: ... }
+            // Vertical: clientHeight is 200, delta = 2 pages -> by = 400
+            const planY = planPanelWheel(root, header, { deltaX: 0, deltaY: 2, deltaMode: 2, shiftKey: false });
+            expect(planY).toEqual({
+                kind: "move",
+                el,
+                axis: "y",
+                by: 400,
+            });
+
+            // Horizontal: clientWidth is 300, delta = 3 pages -> by = 900
+            const planX = planPanelWheel(root, header, { deltaX: 3, deltaY: 0, deltaMode: 2, shiftKey: false });
+            expect(planX).toEqual({
+                kind: "move",
+                el,
+                axis: "x",
+                by: 900,
+            });
+        });
+
+        it("returns null when wheel deltaX and deltaY are both 0", () => {
+            const { el } = part("auto", { room: 100 });
+            const plan = planPanelWheel(el, el, { deltaX: 0, deltaY: 0, deltaMode: 0, shiftKey: false });
+            expect(plan).toBeNull();
+        });
     });
 });
