@@ -80,14 +80,23 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
     const treeHasFocus = () => !!treeRef?.contains(document.activeElement);
 
     // A file opened from the tree: the reveal below skips it, since the user
-    // is already on its row. Only when it changes the open file, or nothing
-    // would clear it.
+    // is already on its row. Remembered only for the change the open itself
+    // makes: the open file changes as the open runs, so one that failed or was
+    // ignored leaves nothing behind to hide a later reveal of that file.
     let openedHere: string | null = null;
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
-    onCleanup(() => clearTimeout(previewTimer));
+    const cancelPreview = () => clearTimeout(previewTimer);
+    let gone = false;
+    onCleanup(() => {
+        gone = true;
+        cancelPreview();
+    });
     const openFrom = (open: (path: string) => void, path: string) => {
-        clearTimeout(previewTimer);
-        if (!isOpenFile(path, props.activeFilePath)) openedHere = path;
+        cancelPreview();
+        if (!isOpenFile(path, props.activeFilePath)) {
+            openedHere = path;
+            queueMicrotask(() => (openedHere = null));
+        }
         open(path);
     };
     const preview = (path: string) => openFrom(props.onFileClick, path);
@@ -102,7 +111,7 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
         props.model.setSelectedPath(path);
         rowEls.get(path)?.focus({ preventScroll: true });
         scrollToRow(path);
-        clearTimeout(previewTimer);
+        cancelPreview();
         if (rows().find((r) => r.path === path)?.isDir === false) {
             previewTimer = setTimeout(() => preview(path), PREVIEW_DELAY_MS);
         }
@@ -119,14 +128,14 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
                 return;
             }
             void props.model.revealPath(file).then((row) => {
-                if (row == null || !isOpenFile(row, props.activeFilePath)) return;
+                if (gone || row == null || !isOpenFile(row, props.activeFilePath)) return;
                 if (!treeHasFocus()) props.model.setSelectedPath(row);
                 scrollToRow(row);
             });
         })
     );
 
-    const handleKeyDown = createTreeKeyHandler(props, { rows, tabStop, select, keep, treeRef: () => treeRef });
+    const handleKeyDown = createTreeKeyHandler(props, { rows, tabStop, select, keep, cancelPreview, treeRef: () => treeRef });
 
     const handleBackgroundContextMenu = (e: MouseEvent) => {
         if (props.onContextMenu) {
@@ -158,10 +167,12 @@ function createTreeKeyHandler(
         tabStop: Accessor<string | null>;
         select: (path: string) => void;
         keep: (path: string) => void;
+        /** Stops the preview a file waits for: a key that leaves the row's selection for something else. */
+        cancelPreview: () => void;
         treeRef: () => HTMLDivElement | undefined;
     }
 ): (e: KeyboardEvent) => void {
-    const { rows, tabStop, select, keep } = tree;
+    const { rows, tabStop, select, keep, cancelPreview } = tree;
     const typeAhead = new TreeTypeAhead();
     const pageSize = (): number => {
         const treeRef = tree.treeRef();
@@ -210,11 +221,13 @@ function createTreeKeyHandler(
                 // Not a root: those are HOME and the drives.
                 if (!props.onStartRename || !row || row.depth === 0) return;
                 handled();
+                cancelPreview();
                 props.onStartRename(row.path);
                 return;
             case "Escape":
                 if (!props.onFocusEditor) return;
                 handled();
+                cancelPreview();
                 props.onFocusEditor();
                 return;
         }
