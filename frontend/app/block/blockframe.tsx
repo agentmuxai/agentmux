@@ -138,7 +138,7 @@ export function computeMixedPaneHeaderBg(isLightTheme: boolean): string {
 }
 
 /**
- * Build the "Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
+ * Build the "Border Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
  * expands on hover, fully clickable, consistent with every other menu. Each
  * item carries an inline color swatch in its exact hue (the context menu is a
  * DOM overlay, so `swatchColor` renders a real colored square before the label
