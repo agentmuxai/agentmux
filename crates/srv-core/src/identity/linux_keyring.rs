@@ -146,6 +146,11 @@ fn unlock_now() -> bool {
     false
 }
 
+/// What a person is told to do when something sealed with the Vault key can't be read.
+pub fn vault_key_fix() -> &'static str {
+    "restore the Vault key and open it again"
+}
+
 /// [`refuse_while_locked`] for a write or a delete, worded for it.
 pub fn refuse_call_while_locked(op: &str) -> Result<(), String> {
     refuse_while_locked().map_err(|read| read.replacen("read", op, 1))
@@ -211,6 +216,14 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        super::fake::set_locked(true);
+        assert!(super::vault_key_fix().contains("Unlock in the Vault"), "{}", super::vault_key_fix());
+        super::fake::set_locked(false);
+        assert!(super::vault_key_fix().contains("restore the Vault key"));
+    }
+
     #[test]
     fn a_locked_keyring_refuses_a_mint_without_unlocking() {
         assert!(super::locked_keyring_error("keychain", Some(true)).is_some(), "the OS keyring is locked");
