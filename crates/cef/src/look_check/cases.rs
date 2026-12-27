@@ -186,7 +186,7 @@ impl Check {
         let before = self.page(state).await;
         for script in CHANGES {
             let answer = self.read(script).await;
-            let stopped = answer.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("Nothing was changed")));
+            let stopped = answer.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("Nothing was changed")));
             self.expect(stopped, &format!("stopped: {script}"), &answer);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -269,7 +269,7 @@ impl Check {
         let began = Instant::now();
         let answer = self.read("while (true);").await;
         let took = began.elapsed();
-        self.expect(answer.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("didn't end"))) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
+        self.expect(answer.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("didn't end"))) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
         let title = self.page("document.title").await;
         self.expect(title == "Made-up shop", "the page goes on after it", &title);
     }
@@ -311,7 +311,7 @@ impl Check {
         self.expect(count.as_ref().is_ok_and(|a| a["text"] == "60"), "a page with a strict policy can be read", &count);
         for script in ["document.cookie", "localStorage.token", "document.querySelector('#title').remove()"] {
             let answer = self.read(script).await;
-            self.expect(answer.as_ref().is_ok_and(|a| a["exception"].is_string()), &format!("refused there as anywhere: {script}"), &answer);
+            self.expect(answer.as_ref().is_ok_and(|a| a["exception"].is_string() || a["stopped"].is_string()), &format!("refused there as anywhere: {script}"), &answer);
         }
         self.start("keepAtEnd").await;
         let seen = self.watch(1.0).await;

@@ -15,6 +15,9 @@ use axum::Router;
 use super::*;
 use crate::server::{browser_actions, browser_owner};
 
+/// An Incognito pane's identity.
+const JAR: &str = "incognito:3f0c1a2b";
+
 struct Host {
     seen: StdMutex<Vec<(String, Value)>>,
     /// What it answers, and after how long.
@@ -103,32 +106,33 @@ async fn read(resp: Response) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn an_agent_looks_at_once_in_a_pane_of_its_own_profile_incognito_or_one_it_may_use() {
-    for identity in ["profile:p-looker", "incognito:3f0c"] {
-        let t = setup(Some(identity)).await;
+async fn an_agent_looks_at_once_in_an_incognito_pane() {
+    let t = setup(Some(JAR)).await;
+    let (status, body) = t.eval("document.title").await;
+    assert_eq!((status, &body["data"]["text"]), (StatusCode::OK, &json!("42")), "{body}");
+    assert_eq!(t.watch(None).await.0, StatusCode::OK);
+    let asked = t.asked();
+    assert_eq!(asked[0], ("eval".to_string(), json!({ "block_id": t.pane, "script": "document.title" })));
+    assert_eq!(asked[1], ("watch".to_string(), json!({ "block_id": t.pane, "seconds": 3.0 })));
+}
+
+#[tokio::test]
+async fn a_script_is_let_into_no_pane_that_may_have_the_persons_sign_ins_and_a_watch_is() {
+    // Personal, a profile that isn't known, and identities that aren't well formed.
+    for identity in [None, Some("profile:p-unknown"), Some("incognito:3f0c"), Some("incognito:"), Some("profile:"), Some("someone"), Some("")] {
+        let t = setup(identity).await;
         let (status, body) = t.eval("document.title").await;
-        assert_eq!((status, &body["data"]["text"]), (StatusCode::OK, &json!("42")), "{identity}: {body}");
-        assert_eq!(t.watch(None).await.0, StatusCode::OK, "{identity}");
-        let asked = t.asked();
-        assert_eq!(asked[0], ("eval".to_string(), json!({ "block_id": t.pane, "script": "document.title" })));
-        assert_eq!(asked[1], ("watch".to_string(), json!({ "block_id": t.pane, "seconds": 3.0 })));
+        assert_eq!(status, StatusCode::FORBIDDEN, "{identity:?}: {body}");
+        let why = body["error"].as_str().unwrap();
+        assert!(why.contains("the user's sign-ins") && why.contains("your own profile") && why.contains("watch"), "{why}");
+        assert!(t.asked().is_empty(), "{identity:?}: the script never got to the host");
+        assert_eq!(t.watch(Some(1.0)).await.0, StatusCode::OK, "{identity:?}");
     }
 }
 
 #[tokio::test]
-async fn with_the_persons_own_sign_ins_a_script_is_refused_and_a_watch_is_not() {
-    let t = setup(None).await;
-    let (status, body) = t.eval("document.title").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let why = body["error"].as_str().unwrap();
-    assert!(why.contains("Personal") && why.contains("your own profile") && why.contains("watch"), "{why}");
-    assert!(t.asked().is_empty(), "the script never got to the host");
-    assert_eq!(t.watch(Some(1.0)).await.0, StatusCode::OK);
-}
-
-#[tokio::test]
 async fn an_agent_that_does_not_drive_the_pane_looks_at_nothing() {
-    let t = setup(Some("profile:p-looker")).await;
+    let t = setup(Some(JAR)).await;
     browser_owner::record(&t.pane, "someone-else");
     assert_eq!(t.eval("1").await.0, StatusCode::FORBIDDEN);
     assert_eq!(t.watch(None).await.0, StatusCode::FORBIDDEN);
@@ -137,7 +141,7 @@ async fn an_agent_that_does_not_drive_the_pane_looks_at_nothing() {
 
 #[tokio::test]
 async fn a_paused_pane_is_not_looked_at_and_pause_ends_a_look_that_is_on() {
-    let t = Arc::new(setup(Some("profile:p-looker")).await);
+    let t = Arc::new(setup(Some(JAR)).await);
     *t.host.takes.lock().unwrap() = Duration::from_secs(5);
     let began = Instant::now();
     let looking = {
@@ -161,7 +165,7 @@ async fn a_paused_pane_is_not_looked_at_and_pause_ends_a_look_that_is_on() {
 
 #[tokio::test]
 async fn an_answer_that_comes_with_a_take_over_is_not_given() {
-    let t = Arc::new(setup(Some("profile:p-looker")).await);
+    let t = Arc::new(setup(Some(JAR)).await);
     *t.host.takes.lock().unwrap() = Duration::from_millis(150);
     let looking = {
         let t = t.clone();
@@ -176,7 +180,7 @@ async fn an_answer_that_comes_with_a_take_over_is_not_given() {
 
 #[tokio::test]
 async fn the_log_has_a_row_for_every_look_refused_ones_too_and_keeps_no_credential() {
-    let t = setup(Some("profile:p-looker")).await;
+    let t = setup(Some(JAR)).await;
     let key = format!("ghp_{}", "a1B2".repeat(9));
     t.eval(&format!("document.title;\n  '{key}'")).await;
     t.watch(Some(2.0)).await;

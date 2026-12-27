@@ -1316,7 +1316,7 @@ async fn ui_browser_eval_returns_host_result() {
     let (agent_id, auth) = signed_ui_auth(&state, "b1");
     let mut pane = crate::backend::obj::Block { oid: agent_id.replacen("test-agent", "b1", 1), ..Default::default() };
     pane.meta.insert("view".into(), serde_json::json!("browser"));
-    pane.meta.insert("browser:identity".into(), serde_json::json!("profile:p-looker"));
+    pane.meta.insert("browser:identity".into(), serde_json::json!("incognito:3f0c1a2b"));
     state.mstore.insert(&mut pane).unwrap();
     let mut body = auth;
     body["script"] = serde_json::json!("document.title");
