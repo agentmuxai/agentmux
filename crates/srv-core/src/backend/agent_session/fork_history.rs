@@ -58,7 +58,7 @@ pub const FORK_COPY_MAX_BYTES: i64 = 64 << 20;
 /// made until the keyring is unlocked. Checked before anything is written.
 fn refuse_without_history_key() -> Result<(), String> {
     if crate::backend::transcript::origin_sig::key_out_of_reach() {
-        return Err("copyforkhistory: the keyring is locked: unlock the keyring first, then fork".to_string());
+        return Err("The keyring is locked. Unlock it first, then fork.".to_string());
     }
     Ok(())
 }

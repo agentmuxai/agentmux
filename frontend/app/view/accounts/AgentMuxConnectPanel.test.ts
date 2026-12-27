@@ -394,12 +394,13 @@ describe("useMuxBusStatus after a refusal for a locked keyring", () => {
     it("drops the refusal once the keyring is open", async () => {
         rpc.MuxBusStatusCommand.mockResolvedValue({ connected: true, valid: true });
         rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
-        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("muxbus.disconnect: the keyring is locked: unlock the keyring first, then sign out"));
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("The keyring is locked. Unlock it first, then sign out."));
         const muxbus = await controller("compiled-id");
         const { acceptMuxbusDelivery } = await import("@/store/muxbus-delivery");
         acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
         await muxbus.disconnect();
-        expect(muxbus.error()).toContain("keyring is locked");
+        // As srv said it: no "Error:" or command name in front.
+        expect(muxbus.error()).toBe("The keyring is locked. Unlock it first, then sign out.");
         acceptMuxbusDelivery({ state: "connected", keyring_locked: false, since_ms: 2 });
         expect(muxbus.error()).toBeNull();
     });

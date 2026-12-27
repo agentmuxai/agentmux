@@ -108,7 +108,7 @@ async fn an_account_whose_secret_a_locked_keyring_keeps_is_not_deleted() {
     fake::set_locked(true);
     let refused = delete_identity_account(&store, &identity_store, &broker, "acct-locked", false).await;
     fake::set_locked(false);
-    assert!(refused.is_err_and(|why| why.contains("unlock the keyring first")));
+    assert!(refused.is_err_and(|why| why.contains("Unlock it first")));
     assert!(store.identity_get("acct-locked").unwrap().is_some(), "the row stays");
     assert_eq!(crate::identity::secret_store::get("acct-locked").unwrap().as_str(), "made-up-key");
 

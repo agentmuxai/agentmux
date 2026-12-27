@@ -320,7 +320,7 @@ export function useMuxBusStatus(): MuxBusController {
             refreshOthers(refresh);
             setError(await afterSignOut(ended));
         } catch (e) {
-            setError(String(e));
+            setError((e as Error)?.message ?? String(e));
         } finally {
             setLoading(false);
         }

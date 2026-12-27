@@ -612,7 +612,7 @@ fn a_fork_waits_for_the_unlock_while_the_history_key_is_out_of_reach() {
     fake::set_locked(false);
 
     for refused in [last, older] {
-        assert!(refused.is_err_and(|why| why.contains("unlock the keyring first")));
+        assert!(refused.is_err_and(|why| why.contains("Unlock it first")));
     }
     for file in [OUTPUT_FILE, TSIDX_FILE, SNAPSHOT_FILE, FORK_MARK_FILE] {
         assert!(gfs.stat(&fork, file).unwrap().is_none(), "nothing is written: {file}");

@@ -20,8 +20,9 @@ import { loadVaultKeyring } from "@/app/view/vault/vault-store";
 const SEALED = "agentmux-sealed-block-env:";
 /** How often a waiting pane looks at the keyring. Looking opens no dialog. */
 const LOOK_AGAIN_MS = 3000;
-/** srv takes the key up a moment after the unlock, so the block is read a few times. */
-const REREADS = 10;
+/** After an unlock made by another program srv takes its key up only at its next look, up to 15 s later. So the block
+ *  is read again until its values open, for this long with the keyring open. */
+const OPEN_WAIT_MS = 20_000;
 const REREAD_MS = 500;
 
 /** Whether `cmd:env`, an object or its JSON text, holds a value srv could not open. */
@@ -84,17 +85,25 @@ export function createKeyringGate(blockId: string): KeyringGate {
 
     /** True when the keyring was found locked, so the pane was loaded without its key. */
     async function untilItOpens(): Promise<boolean> {
-        const waited = await locked(false);
-        if (waited) {
-            markWaiting(blockId, true);
-            do await pause(LOOK_AGAIN_MS);
-            while (!gone && (await locked(true)));
-        }
-        for (let i = 0; i < REREADS && !gone; i++) {
-            await MOS.reloadMuxObject(MOS.makeORef("block", blockId)).catch(() => {});
-            // Still sealed with the keyring open: the key is not the one, and the start says so.
-            if (!sealed()) break;
-            await pause(REREAD_MS);
+        const oref = MOS.makeORef("block", blockId);
+        let waited = false;
+        let openFor = 0;
+        let isLocked = await locked(false);
+        while (!gone) {
+            if (isLocked) {
+                waited = true;
+                openFor = 0;
+                markWaiting(blockId, true);
+                await pause(LOOK_AGAIN_MS);
+            } else {
+                // Opening a value changes nothing stored, so the block comes back at the version already cached.
+                await MOS.reloadMuxObject(oref, { sameVersion: true }).catch(() => {});
+                // Still sealed after all that time: the key is not the one, and the start says so.
+                if (!sealed() || openFor >= OPEN_WAIT_MS) break;
+                await pause(REREAD_MS);
+                openFor += REREAD_MS;
+            }
+            isLocked = await locked(isLocked);
         }
         return waited;
     }
@@ -113,7 +122,8 @@ export function createKeyringGate(blockId: string): KeyringGate {
                 markWaiting(blockId, false);
             }
             if (gone) return;
-            if (waited) setLoads((prev) => new Map(prev).set(blockId, paneLoad(blockId) + 1));
+            // Loading anew would only repeat the wait for values that stayed sealed.
+            if (waited && !sealed()) setLoads((prev) => new Map(prev).set(blockId, paneLoad(blockId) + 1));
             else await start();
         },
         dispose() {

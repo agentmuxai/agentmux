@@ -85,7 +85,7 @@ fn agent_credential_prefix_for_scope(scope: Option<&str>) -> String {
 }
 
 /// What a sign-out is told while the keyring that holds the sign-in is locked.
-pub const SIGN_OUT_LOCKED: &str = "the keyring is locked: unlock the keyring first, then sign out";
+pub const SIGN_OUT_LOCKED: &str = "The keyring is locked. Unlock it first, then sign out.";
 
 impl Store {
     /// Clear the sign-in stored for the gateway recorded in `cloud-gateway.json`, when it differs from the gateway in
