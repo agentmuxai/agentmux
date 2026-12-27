@@ -26,9 +26,9 @@
 267 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::clip_hwnd_panes
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
 261 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
-137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
+134 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
-568 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
+567 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 162 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
@@ -61,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-880 crates/cef/src/ipc.rs::route_command
+855 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -309,7 +309,6 @@
 105 frontend/app/view/tower/tower-agents.tsx::Detail
 121 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
 133 frontend/app/view/vault/vault-reveal.tsx::VaultRevealDialog
-107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
 101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
