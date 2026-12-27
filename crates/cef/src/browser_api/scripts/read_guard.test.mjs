@@ -379,6 +379,25 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(told()).toEqual({ beside: [KEY] });
     });
 
+    it("are as the page puts them together, also over links, apart from the Copy, Show or Reveal button itself", () => {
+        guard("<div><a>made-up</a><a>plain-word</a><a>Of1</a> <button>Copy</button></div>");
+        expect(told()).toEqual({ words: ["made-upplain-wordOf1"] });
+        guard(`<div><i>${KEY}</i><a>Show it</a></div>`);
+        expect(told()).toEqual({ beside: [KEY] });
+    });
+
+    it("are not put together from blocks, for a Show button", () => {
+        guard("<div><div hidden><p>made-up.one</p><p>made-up.two</p></div><template><p>made-up.one</p><p>made-up.two</p></template><button>Show</button></div>");
+        expect(told()).toEqual({});
+        guard("<div><div hidden><i>made-up.one</i><i>made-up.two</i></div><button>Show</button></div>");
+        expect(told()).toEqual({ beside: ["made-up.onemade-up.two"] });
+    });
+
+    it("are those in a template anywhere in the component that a Show button is in", () => {
+        guard("<made-secret></made-secret>", (doc) => (doc.querySelector("made-secret").attachShadow({ mode: "open" }).innerHTML = `<p><template><b>${KEY}</b></template></p><div><b></b><button>Show</button></div>`));
+        expect(told()).toEqual({ held: [KEY] });
+    });
+
     it("don't have the text of a button beside them at their end", () => {
         guard(`<div><i>${KEY}</i><button>Copy</button><b>0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f</b><button>Copy</button></div>`);
         expect(told()).toEqual({ words: [KEY] });

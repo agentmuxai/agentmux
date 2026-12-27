@@ -317,6 +317,8 @@ const NO_KEY: &[(&str, &str)] = &[
     ("a long word drawn in the shadow root of an element beside a Show button", "<div><made-text><template shadowrootmode=open><style>.made-up-box-collapse{float:left;text-align:left}</style><i>mAde-Up_0nce-4f8Zq2Lr7Vx</i></template></made-text><button>Show</button></div>"),
     ("a menu that isn't drawn beside a Showcase link", "<div><span hidden>DocumentationPlaygroundBlogShowcase</span><a>Showcase</a></div>"),
     ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
+    ("text for screen readers between drawn text beside a Show button", "<div><i style='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'>Baseline</i><b>made_up_plain</b><i style='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'>divided</i><button>Show</button></div>"),
+    ("undrawn blocks of short words beside a Show button", "<div><div hidden><p>made-up.one</p><p>made-up.two</p></div><button>Show</button></div>"),
     ("undrawn code without a key", "<code hidden>const a = 1</code>"),
     ("an empty password field in a template", "<template><input type=password></template>"),
     ("a word like that that an element holds far from any such button", "<div><i data-made-up=mAde-Up_0nce-4f8Zq2Lr7Vx>made-up</i></div>"),
