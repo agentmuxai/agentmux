@@ -634,7 +634,7 @@ fn nonce_on_record(block_id: &str) -> Option<u64> {
 
 /// Write the registration to the cross-instance (Tier-2) file registry and its host-global sibling (Tier
 /// 2b, #1916): the auto-register path bypasses the HTTP register handler, which does this for the others.
-fn mirror_registration_to_files(agent_id: &str, block_id: &str, my_registration_nonce: u64) {
+pub(in crate::backend::blockcontroller) fn mirror_registration_to_files(agent_id: &str, block_id: &str, my_registration_nonce: u64) {
     let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") else { return };
     let data_dir = crate::backend::base::get_mux_data_dir();
     crate::backend::reactive::registry::write_with_nonce(&data_dir, agent_id, &local_url, block_id, my_registration_nonce);

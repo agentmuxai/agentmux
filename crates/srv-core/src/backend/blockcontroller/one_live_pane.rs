@@ -209,11 +209,28 @@ pub fn may_start(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType)
     Ok(claim)
 }
 
-/// The agent's process runs in pane `block_id` now: the pane does not go on saying that the agent is open in another one.
+/// The agent's process runs in pane `block_id` now: the pane does not go on saying that the agent is open in another one, and
+/// it is the agent's address, whichever pane was before.
 pub fn runs_here(block_id: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
-    let (Some(store), Some(broker)) = (store, broker) else { return };
+    let Some(store) = store else { return };
+    address_is_here(block_id, store);
+    let Some(broker) = broker else { return };
     if store.get::<Block>(block_id).ok().flatten().is_some_and(|block| named_holder(&block.meta).is_some()) {
         crate::backend::open_here_mark::settle_after_move(block_id, store, event_bus, broker);
+    }
+}
+
+/// File pane `block_id` as the address of its agent, as Claude's controller does when it starts one (`register_with_muxbus`).
+/// Not while the registry is locked: that is a message being delivered to this pane, which is the address already.
+fn address_is_here(block_id: &str, store: &Store) {
+    let Some(block) = store.get::<Block>(block_id).ok().flatten() else { return };
+    let Some(name) = crate::backend::reactive::sanitize::route_name(&obj::meta_get_string(&block.meta, "agentName", "")) else { return };
+    let Some(agent) = agent_of(store, block_id, &block.meta) else { return };
+    let slug = store.agent_def_get(&agent).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
+    let registry = crate::backend::reactive::get_global_handler();
+    match registry.try_register_agent_full(&name, block_id, None, 0, slug.as_deref(), Some(&agent), "registration.no_uid.runs_here") {
+        Ok(()) => persistent::spawn::mirror_registration_to_files(&name, block_id, 0),
+        Err(e) => tracing::debug!(block_id, "the agent's address was not filed at its start: {e}"),
     }
 }
 
