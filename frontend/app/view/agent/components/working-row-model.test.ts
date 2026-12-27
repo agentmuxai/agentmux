@@ -66,7 +66,8 @@ describe("leadInText", () => {
     });
 
     it("returns null if turn is not open", () => {
-        const ledger = makeLedger({ active: false, startedAtMs: 10_000 });
+        const trigger: TurnTrigger = { kind: "agent", from: "AgentX", external: true };
+        const ledger = makeLedger({ active: false, startedAtMs: 10_000, trigger });
         // ended turn without settling window is not open
         expect(leadInText({ loading: true, turnLedger: ledger } as AgentWorkingRowProps, 10_500)).toBeNull();
     });

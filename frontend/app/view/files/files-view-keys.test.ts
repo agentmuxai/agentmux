@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { FsEntry } from "@/types/rpc/FsEntry";
+import { getPlatform, setPlatform } from "@/util/platformutil";
 import { ROW_HEIGHT, TILE_H } from "./files-rows";
 import { isMod, useFilesKeys } from "./files-view-keys";
 import type { Selection } from "./files-selection";
@@ -205,12 +206,14 @@ describe("files-view-keys", () => {
 
             // Grid mode with custom clientHeight:
             listElement = document.createElement("div");
-            Object.defineProperty(listElement, "clientHeight", { value: 500, configurable: true });
+            Object.defineProperty(listElement, "clientHeight", { value: 800, configurable: true });
+            const keysWithHeight = setupKeys();
             selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
-            // Math.max(1, Math.floor(500 / 132) - 1) * 3 = (3 - 1) * 3 = 6
-            const customGridPage = Math.max(1, Math.floor(500 / TILE_H) - 1) * 3;
-            keys.onKeyDown(makeEvent({ key: "PageDown" }));
+            // Math.max(1, Math.floor(800 / 132) - 1) * 3 = (6 - 1) * 3 = 15
+            const customGridPage = Math.max(1, Math.floor(800 / TILE_H) - 1) * 3;
+            keysWithHeight.onKeyDown(makeEvent({ key: "PageDown" }));
             expect(selectionState.focus).toBe(orderList[customGridPage]);
+            expect(customGridPage).not.toBe(expectedGridPage);
         });
 
         it("clamps page size to at least 1 when clientHeight is very small", () => {
@@ -402,50 +405,92 @@ describe("files-view-keys", () => {
     });
 
     describe("onPaneKeyDown", () => {
-        it("returns early if event is defaultPrevented, renaming, editing path, or in editable target", () => {
+        it("returns early and does not call runFilesCommand if event is defaultPrevented, renaming, editing path, or in editable target", () => {
+            runFilesCommandMock.mockReturnValue(true);
             const keys = setupKeys();
 
-            const prevented = makeEvent({ key: "a", defaultPrevented: true });
+            // Key F5 matches "files:refresh"
+            const prevented = makeEvent({ key: "F5", defaultPrevented: true });
             keys.onPaneKeyDown(prevented);
             expect(runFilesCommandMock).not.toHaveBeenCalled();
 
             renamingActive = true;
-            const renamingEvent = makeEvent({ key: "a" });
+            const renamingEvent = makeEvent({ key: "F5" });
             keys.onPaneKeyDown(renamingEvent);
             expect(runFilesCommandMock).not.toHaveBeenCalled();
-
             renamingActive = false;
+
+            editingPathActive = true;
+            const editingPathEvent = makeEvent({ key: "F5" });
+            keys.onPaneKeyDown(editingPathEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+            editingPathActive = false;
+
             const input = document.createElement("input");
-            const inputEvent = makeEvent({ key: "a", target: input });
+            const inputEvent = makeEvent({ key: "F5", target: input });
             keys.onPaneKeyDown(inputEvent);
             expect(runFilesCommandMock).not.toHaveBeenCalled();
         });
 
         it("returns early if target is inside list container", () => {
+            runFilesCommandMock.mockReturnValue(true);
             const child = document.createElement("span");
-            listElement!.appendChild(child);
+            listElement = document.createElement("div");
+            listElement.appendChild(child);
             const keys = setupKeys();
 
-            const childEvent = makeEvent({ key: "f", target: child });
+            const childEvent = makeEvent({ key: "F5", target: child });
             keys.onPaneKeyDown(childEvent);
             expect(runFilesCommandMock).not.toHaveBeenCalled();
         });
 
         it("prevents default and stops propagation when runFilesCommand succeeds", () => {
             runFilesCommandMock.mockReturnValue(true);
+            const outsideTarget = document.createElement("div");
+            listElement = document.createElement("div");
             const keys = setupKeys();
 
-            // Assuming a pane command matches (mocked runFilesCommand returning true)
-            const outsideTarget = document.createElement("div");
-            const evt = makeEvent({ key: "f", ctrlKey: true, target: outsideTarget });
+            const evt = makeEvent({ key: "F5", target: outsideTarget });
             keys.onPaneKeyDown(evt);
+
+            expect(runFilesCommandMock).toHaveBeenCalledWith("files:refresh");
+            expect(evt.preventDefault).toHaveBeenCalled();
+            expect(evt.stopPropagation).toHaveBeenCalled();
+        });
+
+        it("does not prevent default or stop propagation if runFilesCommand returns false", () => {
+            runFilesCommandMock.mockReturnValue(false);
+            const outsideTarget = document.createElement("div");
+            listElement = document.createElement("div");
+            const keys = setupKeys();
+
+            const evt = makeEvent({ key: "F5", target: outsideTarget });
+            keys.onPaneKeyDown(evt);
+
+            expect(runFilesCommandMock).toHaveBeenCalledWith("files:refresh");
+            expect(evt.preventDefault).not.toHaveBeenCalled();
+            expect(evt.stopPropagation).not.toHaveBeenCalled();
         });
     });
 
     describe("isMod helper", () => {
-        it("checks ctrlKey or metaKey based on platform", () => {
-            const evt = { ctrlKey: true, metaKey: false } as KeyboardEvent;
-            expect(typeof isMod(evt)).toBe("boolean");
+        it("checks metaKey on macOS (darwin) and ctrlKey on Windows/Linux", () => {
+            const origPlatform = getPlatform();
+            try {
+                setPlatform("darwin");
+                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(true);
+                expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(false);
+
+                setPlatform("win32");
+                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(true);
+
+                setPlatform("linux");
+                expect(isMod({ metaKey: true, ctrlKey: false } as KeyboardEvent)).toBe(false);
+                expect(isMod({ metaKey: false, ctrlKey: true } as KeyboardEvent)).toBe(true);
+            } finally {
+                setPlatform(origPlatform);
+            }
         });
     });
 });
