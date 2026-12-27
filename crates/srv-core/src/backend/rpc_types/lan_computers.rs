@@ -25,6 +25,11 @@ pub struct LanComputerInfo {
     pub on_network: bool,
     pub watch: bool,
     pub drive: bool,
+    /// Why a ticked computer cannot watch yet: `away`, `too_old`, `unreached` or `not_listening`. Absent when nothing
+    /// is known to stand in the way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why_not: Option<String>,
 }
 
 /// `lan.computers.list`.

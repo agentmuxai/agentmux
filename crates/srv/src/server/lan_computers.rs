@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::backend::storage::wan_identity::computers::ComputerGrant;
 use crate::backend::storage::wan_identity::pairings::Relation;
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::backend::viewer::audit;
 use crate::server::lan_gate::classify;
 use crate::server::AppState;
 
@@ -27,35 +28,150 @@ pub(crate) fn identity(state: &AppState) -> Option<Arc<WanIdentityStore>> {
     state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)
 }
 
-/// Whether `install_id` is one of my own computers now, from what is already known: not revoked, and either the
-/// account's directory listed it within the last ten minutes or it is paired here as my own.
-fn is_mine(wan: &WanIdentityStore, install_id: &str, now: i64) -> bool {
+/// Whether an install is one of my own computers, as far as is known now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// Not revoked, and either the account's directory listed it within the last ten minutes or it is paired here as
+    /// my own.
+    Mine,
+    /// A definite answer: revoked, or the directory says it does not list it and it is not paired as my own.
+    NotMine,
+    /// Nothing definite: the directory could not be asked, or has not been.
+    Unknown,
+}
+
+fn revoked(wan: &WanIdentityStore, install_id: &str) -> bool {
+    matches!(wan.known_instance_get(install_id), Ok(Some(k)) if k.revoked_at.is_some())
+}
+
+fn standing_in(wan: &WanIdentityStore, install_id: &str, now: i64) -> Standing {
     match wan.known_instance_get(install_id) {
-        Ok(Some(k)) if k.revoked_at.is_some() => return false,
-        Err(_) => return false,
+        Ok(Some(k)) if k.revoked_at.is_some() => return Standing::NotMine,
+        Err(_) => return Standing::Unknown,
         _ => {}
     }
-    classify::listed_within_answer_ttl(install_id, now)
-        || matches!(wan.lan_pairing_get(install_id), Ok(Some(p)) if p.relation == Relation::Own)
+    if classify::listed_within_answer_ttl(install_id, now) {
+        return Standing::Mine;
+    }
+    match wan.lan_pairing_get(install_id) {
+        Ok(Some(p)) if p.relation == Relation::Own => return Standing::Mine,
+        Err(_) => return Standing::Unknown,
+        _ => {}
+    }
+    if classify::answered_not_listed(install_id, now) {
+        Standing::NotMine
+    } else {
+        Standing::Unknown
+    }
+}
+
+/// What is known of `install_id` now, without asking anything.
+pub(crate) fn standing(state: &AppState, install_id: &str) -> Standing {
+    identity(state).map_or(Standing::Unknown, |wan| standing_in(&wan, install_id, agentmux_common::time::now_secs()))
 }
 
 /// Whether `install_id` is one of my own computers now, from what is already known.
 pub(crate) fn is_mine_now(state: &AppState, install_id: &str) -> bool {
-    identity(state).is_some_and(|wan| is_mine(&wan, install_id, agentmux_common::time::now_secs()))
+    standing(state, install_id) == Standing::Mine
 }
 
 /// What `install_id` may do now, from what is already known: for a check that cannot wait (a feed's next event).
 /// Nothing is ticked in the answer when the computer may do nothing.
 pub(crate) fn allowed_now(state: &AppState, install_id: &str) -> ComputerGrant {
     let nothing = ComputerGrant { install_id: install_id.to_string(), ..Default::default() };
-    if blocked(state) {
+    if blocked(state) || !is_mine_now(state, install_id) {
         return nothing;
     }
-    let Some(wan) = identity(state) else { return nothing };
-    if !is_mine(&wan, install_id, agentmux_common::time::now_secs()) {
-        return nothing;
+    identity(state).and_then(|wan| wan.lan_grant_get(install_id).ok()).unwrap_or(nothing)
+}
+
+/// The first eight characters of an install id, which is a hash of its key, in two groups.
+pub(crate) fn short_fingerprint(install_id: &str) -> String {
+    let head: Vec<char> = install_id.chars().take(8).collect();
+    head.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
+}
+
+/// What the Audit calls a computer: the name it is paired or announced under, with the start of its key's id.
+fn name(state: &AppState, install_id: &str) -> String {
+    let paired = identity(state)
+        .and_then(|wan| wan.lan_pairing_get(install_id).ok().flatten())
+        .map(|p| if p.nickname.is_empty() { p.host_hint } else { p.nickname });
+    let announced = || state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == install_id).map(|i| i.hostname);
+    match paired.or_else(announced) {
+        Some(name) => format!("{name} ({})", short_fingerprint(install_id)),
+        None => short_fingerprint(install_id),
     }
-    wan.lan_grant_get(install_id).unwrap_or(nothing)
+}
+
+fn devices_changed(state: &AppState) {
+    state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
+}
+
+/// Store a computer's list and do at once what follows from it here: its views close, or its right to send changes.
+/// The Audit gets a row when the list is not what it was. `by` is who changed it and `why` what for.
+pub(crate) fn change(state: &AppState, install_id: &str, watch: bool, drive: bool, by: &str, why: &str) -> Result<ComputerGrant, String> {
+    let error = |e: crate::backend::storage::StoreError| format!("the computer's list: {e}");
+    let wan = identity(state).ok_or("this computer has no identity store")?;
+    let was = wan.lan_grant_get(install_id).map_err(error)?;
+    let grant = wan.lan_grant_set(install_id, watch, drive, agentmux_common::time::now_ms()).map_err(error)?;
+    for device_id in wan.lan_grant_devices(install_id).map_err(error)? {
+        if grant.watch {
+            state.mstore.viewer_device_set_can_send(&device_id, grant.drive).map_err(error)?;
+        } else {
+            crate::server::app_api::viewer::revoke_impl(state, &device_id)?;
+        }
+    }
+    if !grant.watch {
+        state.viewer.offer_trouble.lock().remove(install_id);
+    }
+    if (was.watch, was.drive) != (grant.watch, grant.drive) {
+        audit::list_changed(by, &name(state, install_id), (was.watch, was.drive), (grant.watch, grant.drive), why);
+        tracing::info!(%install_id, watch = grant.watch, drive = grant.drive, why, "lan computers: a list changed");
+    }
+    devices_changed(state);
+    Ok(grant)
+}
+
+/// The computer is no longer one of mine: its list goes, its paired devices are revoked and their views close. Call it
+/// before the pairing record ends, so the Audit still has its name and what it had.
+pub(crate) fn end_list(state: &AppState, install_id: &str, by: &str, why: &str) {
+    let Some(wan) = identity(state) else { return };
+    let was = wan.lan_grant_get(install_id).unwrap_or_default();
+    for device_id in wan.lan_grant_devices(install_id).unwrap_or_default() {
+        if let Err(e) = crate::server::app_api::viewer::revoke_impl(state, &device_id) {
+            tracing::warn!(error = %e, "lan computers: could not revoke a computer's device");
+        }
+    }
+    if let Err(e) = wan.lan_grant_delete(install_id) {
+        tracing::warn!(error = %e, "lan computers: could not drop a computer's list");
+    }
+    state.viewer.offer_trouble.lock().remove(install_id);
+    if was.watch {
+        audit::list_changed(by, &name(state, install_id), (was.watch, was.drive), (false, false), why);
+    }
+    devices_changed(state);
+}
+
+/// What is done about computers with a list as time passes. One the account revoked loses its list. One with a view
+/// open is asked about again before the last answer is too old to count, and its views close on a definite "not mine".
+/// A computer that is only switched off or signed out is not listed either, so that alone ends no list.
+pub(crate) async fn keep(state: &AppState) {
+    let Some(wan) = identity(state) else { return };
+    for grant in wan.lan_grants_list().unwrap_or_default() {
+        let id = grant.install_id;
+        let devices = wan.lan_grant_devices(&id).unwrap_or_default();
+        if grant.watch && devices.iter().any(|d| state.viewer.has_feed(d)) {
+            classify::renew(state, &id).await;
+            if standing(state, &id) == Standing::NotMine {
+                for device_id in &devices {
+                    state.viewer.close_device_feeds(device_id);
+                }
+            }
+        }
+        if revoked(&wan, &id) {
+            end_list(state, &id, "srv", "the account revoked it");
+        }
+    }
 }
 
 /// [`allowed_now`], after asking the gate what the install is (the account's directory, when its answer is stale).
@@ -92,5 +208,85 @@ mod tests {
         ticked("list-persons-computer");
         wan.lan_pairing_put(&Pairing { install_id: "list-persons-computer".into(), public_key: String::new(), host_hint: "theirs".into(), person_id: "loc:them".into(), person_name: "Them".into(), nickname: "theirs".into(), relation: Relation::Other, made: Made::Hand, paired_at: 1, last_seen_at: 1, seal: String::new() }).unwrap();
         assert!(!allowed_now(&state, "list-persons-computer").watch, "whatever a stored list says");
+    }
+
+    use crate::backend::storage::viewer_devices::DeviceKind;
+    use crate::server::lan_gate::classify::Dir;
+
+    /// An account computer that is ticked, last listed `age` seconds ago, with a view open.
+    fn watching(id: &str, age: i64) -> (AppState, crate::backend::viewer::FeedLease) {
+        let state = crate::server::tests::test_state();
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        let wan = identity(&state).unwrap();
+        wan.lan_grant_set(id, true, false, 1).unwrap();
+        let device = format!("{id}-device");
+        wan.lan_grant_device_add(&device, id).unwrap();
+        state.mstore.viewer_device_insert_kind(&device, &device, "laptop", "", 1, DeviceKind::Computer).unwrap();
+        classify::seed_listing_age_for_test(id, age);
+        let lease = state.viewer.open_feed(&device, None).unwrap();
+        (state, lease)
+    }
+
+    #[tokio::test]
+    async fn an_open_view_is_asked_about_before_its_listing_runs_out_and_goes_on_while_the_answers_are_good() {
+        let id = "keep-good-answers";
+        let (state, lease) = watching(id, 590);
+        classify::directory_says_for_test(id, Dir::Live);
+        keep(&state).await;
+        assert!(classify::listing_age_for_test(id).unwrap() < 60, "good for another ten minutes");
+        assert!(!lease.token.is_cancelled());
+        assert!(allowed_now(&state, id).watch);
+    }
+
+    #[tokio::test]
+    async fn a_definite_not_listed_closes_the_view_at_once_and_keeps_the_ticks() {
+        let id = "keep-not-listed";
+        let (state, lease) = watching(id, 500);
+        classify::directory_says_for_test(id, Dir::NotLive);
+        keep(&state).await;
+        assert!(lease.token.is_cancelled());
+        assert!(!allowed_now(&state, id).watch);
+        // Switched off and signed out read the same, so this alone ends no list.
+        assert!(identity(&state).unwrap().lan_grant_get(id).unwrap().watch);
+    }
+
+    #[tokio::test]
+    async fn a_directory_that_cannot_be_reached_leaves_the_view_its_ten_minutes() {
+        let id = "keep-unreachable";
+        let (state, lease) = watching(id, 590);
+        classify::directory_says_for_test(id, Dir::Unknown);
+        keep(&state).await;
+        assert!(!lease.token.is_cancelled());
+        assert!(allowed_now(&state, id).watch, "still within the ten minutes");
+        classify::seed_listing_age_for_test(id, 610);
+        assert!(!allowed_now(&state, id).watch, "and no longer");
+    }
+
+    #[tokio::test]
+    async fn a_revoked_computer_loses_its_list_its_device_and_its_view() {
+        let id = "keep-revoked";
+        let (state, lease) = watching(id, 500);
+        classify::directory_says_for_test(id, Dir::Revoked);
+        keep(&state).await;
+        assert!(lease.token.is_cancelled());
+        assert!(!identity(&state).unwrap().lan_grant_get(id).unwrap().watch);
+        assert!(state.mstore.viewer_device_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_change_of_a_list_writes_an_audit_row_that_says_what_from_and_to() {
+        let state = crate::server::tests::test_state();
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        let id = "audit-a1b2c3d4";
+        change(&state, id, true, false, "operator", "set by the person at this computer").unwrap();
+        change(&state, id, true, false, "operator", "set by the person at this computer").unwrap();
+        let rows: Vec<String> = crate::backend::reactive::get_global_handler()
+            .get_audit_log(2000)
+            .into_iter()
+            .filter(|e| e.outcome.as_deref() == Some("viewer.list") && e.source_agent.as_deref() == Some("operator"))
+            .filter_map(|e| e.reason)
+            .filter(|r| r.starts_with("audi t-a1;"))
+            .collect();
+        assert_eq!(rows, ["audi t-a1; Watch off, Drive off -> Watch on, Drive off; set by the person at this computer"], "one row, for the change only");
     }
 }

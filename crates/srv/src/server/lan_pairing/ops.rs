@@ -71,6 +71,9 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     let wan = wan(state)?;
     let pairing = wan.lan_pairing_get(install_id).ok().flatten()?;
     let now = now();
+    // Before the record goes: the computer's devices are revoked and its views closed.
+    let (who, why) = if by == "me" { ("operator", "unpaired here") } else { ("peer", "the other computer unpaired") };
+    crate::server::lan_computers::end_list(state, install_id, who, why);
     wan.lan_pairing_end(install_id, now, by).ok()?;
     let others = wan.lan_pairings_list().unwrap_or_default();
     if !others.iter().any(|p| p.person_id == pairing.person_id) {

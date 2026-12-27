@@ -30,7 +30,8 @@ use crate::backend::remote_panes::by_list::{self, Offered};
 use crate::backend::remote_panes::host::Host;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::server::lan_gate::layer::OriginExt;
-use crate::server::{lan_computers, AppState};
+use crate::server::lan_computers::{self, Standing};
+use crate::server::AppState;
 
 pub(crate) const PATH: &str = "/agentmux/lan/viewer-offer";
 /// What the signed body says it is, so no other signed request reads as an offer.
@@ -54,13 +55,78 @@ pub(crate) struct ViewerOffer {
     pub counter: i64,
 }
 
-/// Send `install_id` what it may do here now: an offer to connect when Watch is ticked, a withdrawal when not.
-pub(crate) async fn send(state: &AppState, install_id: &str) -> Result<(), String> {
-    let wan = lan_computers::identity(state).ok_or("this computer has no identity store")?;
-    let grant = lan_computers::allowed(state, install_id).await;
-    let found = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == install_id).ok_or("that computer is not on the network now")?;
+/// Why a computer was not told what it may do here.
+#[derive(Debug)]
+pub(crate) enum NotSent {
+    /// Nothing to say for now: every computer is blocked, nothing definite is known of this one, it is away, or this
+    /// computer's viewer is not listening. Looked at again each time.
+    Waiting(&'static str),
+    /// It runs an AgentMux from before offers.
+    TooOld,
+    Failed(String),
+}
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotSent::Waiting(why) => f.write_str(why),
+            NotSent::TooOld => f.write_str("that computer's AgentMux is too old for this: update it"),
+            NotSent::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Tell `install_id` what it may do here: an offer to connect when Watch is ticked, a withdrawal when the stored list
+/// says nothing is. Answers whether it was an offer. What stood in the way is kept for its row.
+///
+/// A computer that is ticked but blocked, or not known to be mine now, is told nothing: a withdrawal would make it
+/// forget the pairing over something that may pass, and the gate sends nothing to one that is definitely not mine.
+pub(crate) async fn send(state: &AppState, install_id: &str) -> Result<bool, NotSent> {
+    let sent = deliver(state, install_id).await;
+    let trouble = match &sent {
+        Err(NotSent::TooOld) => Some("too_old"),
+        Err(NotSent::Failed(_)) => Some("unreached"),
+        _ => None,
+    };
+    let changed = {
+        let mut kept = state.viewer.offer_trouble.lock();
+        let before = kept.get(install_id).copied();
+        match trouble {
+            Some(trouble) => kept.insert(install_id.to_string(), trouble),
+            None => kept.remove(install_id),
+        };
+        before != trouble
+    };
+    if changed {
+        state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
+    }
+    sent
+}
+
+async fn deliver(state: &AppState, install_id: &str) -> Result<bool, NotSent> {
+    let failed = |e: String| NotSent::Failed(e);
+    let wan = lan_computers::identity(state).ok_or(NotSent::Waiting("this computer has no identity store"))?;
+    let grant = wan.lan_grant_get(install_id).map_err(|e| failed(e.to_string()))?;
+    if grant.watch {
+        lan_computers::refresh(state, install_id).await;
+        match lan_computers::standing(state, install_id) {
+            Standing::Mine if lan_computers::blocked(state) => return Err(NotSent::Waiting("every computer is blocked")),
+            Standing::Mine => {}
+            Standing::NotMine => return Err(NotSent::Waiting("that computer is not one of yours now")),
+            Standing::Unknown => return Err(NotSent::Waiting("nothing definite is known of that computer yet")),
+        }
+    }
+    let found = state
+        .lan_discovery
+        .get_all_instances()
+        .into_iter()
+        .find(|i| i.install_id == install_id)
+        .ok_or(NotSent::Waiting("that computer is not on the network now"))?;
     let (port, fingerprint) = match grant.watch {
-        true => (state.viewer.advertised_port().ok_or("this computer's viewer is not listening")?, state.viewer.tls()?.fingerprint.clone()),
+        true => (
+            state.viewer.advertised_port().ok_or(NotSent::Waiting("this computer's viewer is not listening"))?,
+            state.viewer.tls().map_err(failed)?.fingerprint.clone(),
+        ),
         false => (0, String::new()),
     };
     let offer = ViewerOffer {
@@ -72,23 +138,26 @@ pub(crate) async fn send(state: &AppState, install_id: &str) -> Result<(), Strin
         fingerprint,
         watch: grant.watch,
         drive: grant.drive,
-        counter: wan.lan_offer_next(install_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?,
+        counter: wan.lan_offer_next(install_id, agentmux_common::time::now_ms()).map_err(|e| failed(e.to_string()))?,
     };
     let base = crate::backend::lan::discovery::peer_base_url(&found.address, found.port);
-    crate::server::lan_gate::may_send(state, &base, Surface::Watch).await?;
+    crate::server::lan_gate::may_send(state, &base, Surface::Watch).await.map_err(failed)?;
     let request = state
         .local_http_client
         .post(format!("{base}{PATH}"))
         .header(agentmux_common::AUTH_KEY_HEADER, &found.auth_key)
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .timeout(SEND_TIMEOUT)
-        .body(serde_json::to_vec(&offer).map_err(|e| e.to_string())?);
-    let response = crate::backend::lan::envelope_send::attach(request, &base).send().await.map_err(|e| format!("couldn't reach that computer: {e}"))?;
+        .body(serde_json::to_vec(&offer).map_err(|e| failed(e.to_string()))?);
+    let response = crate::backend::lan::envelope_send::attach(request, &base)
+        .send()
+        .await
+        .map_err(|e| failed(format!("couldn't reach that computer: {e}")))?;
     match response.status() {
-        s if s.is_success() => Ok(()),
+        s if s.is_success() => Ok(grant.watch),
         // An AgentMux from before offers has no such route.
-        s if s == reqwest::StatusCode::NOT_FOUND => Err("that computer's AgentMux is too old for this: update it".to_string()),
-        s => Err(format!("that computer answered {s}")),
+        s if s == reqwest::StatusCode::NOT_FOUND => Err(NotSent::TooOld),
+        s => Err(failed(format!("that computer answered {s}"))),
     }
 }
 
@@ -180,38 +249,77 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
     }
 }
 
-/// Look for ticked computers from srv's start on, and offer to each that appears, and again when this listener moves.
+/// How long after a send that failed the next one is tried: doubling from the first wait to the longest.
+const RETRY_FIRST_SECS: i64 = 30;
+const RETRY_MAX_SECS: i64 = 300;
+/// The longest wait for a computer whose AgentMux is too old for offers.
+const TOO_OLD_MAX_SECS: i64 = 3600;
+
+/// What the watcher remembers between two looks.
+#[derive(Default)]
+pub(crate) struct Memory {
+    /// The listener each computer was last offered, as (port, certificate).
+    told: HashMap<String, (u16, String)>,
+    /// When a send that failed may next be tried: install id to (not before, the wait that led there).
+    retry: HashMap<String, (i64, i64)>,
+}
+
+/// Look for ticked computers from srv's start on: offer to each that appears, and again when this listener moves.
 pub(crate) fn start(state: &AppState) {
     let state = state.clone();
     tokio::spawn(async move {
-        let mut offered: HashMap<String, (u16, String)> = HashMap::new();
+        let mut memory = Memory::default();
         loop {
             tokio::time::sleep(EVERY).await;
-            look(&state, &mut offered).await;
+            lan_computers::keep(&state).await;
+            look(&state, &mut memory, agentmux_common::time::now_secs()).await;
         }
     });
 }
 
-async fn look(state: &AppState, offered: &mut HashMap<String, (u16, String)>) {
+/// One look at the network, at `now` (seconds).
+pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
     let Some(wan) = lan_computers::identity(state) else { return };
     let (Some(port), Ok(tls)) = (state.viewer.advertised_port(), state.viewer.tls()) else {
-        offered.clear();
+        memory.told.clear();
         return;
     };
     let here = (port, tls.fingerprint.clone());
     let on_network: Vec<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).collect();
-    // One that left is offered to again when it is back.
-    offered.retain(|id, _| on_network.contains(id));
+    // One that left is told again when it is back.
+    memory.told.retain(|id, _| on_network.contains(id));
+    memory.retry.retain(|id, _| on_network.contains(id));
     for grant in wan.lan_grants_list().unwrap_or_default() {
         let id = grant.install_id;
-        if !grant.watch || !on_network.contains(&id) || offered.get(&id) == Some(&here) {
+        if !grant.watch {
+            memory.told.remove(&id);
+            memory.retry.remove(&id);
             continue;
         }
-        match send(state, &id).await {
-            Ok(()) => {
-                offered.insert(id, here.clone());
-            }
-            Err(e) => tracing::debug!(error = %e, "viewer offer: not sent"),
+        if !on_network.contains(&id) || memory.told.get(&id) == Some(&here) {
+            continue;
         }
+        if memory.retry.get(&id).is_some_and(|(not_before, _)| now < *not_before) {
+            continue;
+        }
+        let longest = match send(state, &id).await {
+            Ok(_) => {
+                memory.retry.remove(&id);
+                memory.told.insert(id, here.clone());
+                continue;
+            }
+            Err(NotSent::Waiting(_)) => continue,
+            Err(NotSent::TooOld) => TOO_OLD_MAX_SECS,
+            Err(e @ NotSent::Failed(_)) => {
+                tracing::debug!(error = %e, "viewer offer: not sent");
+                RETRY_MAX_SECS
+            }
+        };
+        let wait = memory.retry.get(&id).map_or(RETRY_FIRST_SECS, |(_, wait)| (wait * 2).min(longest));
+        memory.retry.insert(id, (now + wait, wait));
     }
 }
+
+#[cfg(test)]
+#[path = "lan_viewer_offer_tests.rs"]
+mod tests;

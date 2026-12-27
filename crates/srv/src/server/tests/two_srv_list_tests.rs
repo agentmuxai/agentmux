@@ -163,3 +163,80 @@ async fn another_install_and_a_proof_for_another_listener_get_no_token() {
     assert_eq!(again.status(), 403);
     assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
 }
+
+/// A computer that is ticked and connected, with one paired device.
+async fn connected(peers: &'static Peers, host: &Host, own: &str, mine: &str) -> (Peer, String) {
+    tick(host, mine, true, false).await;
+    let peer = connect(peers, host, own, &SEED).await.unwrap();
+    let device = host.state.mstore.viewer_device_list().unwrap()[0].device_id.clone();
+    (peer, device)
+}
+
+fn grant_of(host: &Host, computer: &str) -> (bool, bool) {
+    let grant = crate::server::lan_computers::identity(&host.state).unwrap().lan_grant_get(computer).unwrap();
+    (grant.watch, grant.drive)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unpairing_from_either_side_leaves_no_device_and_no_list() {
+    for by in ["me", "peer"] {
+        let (host, own, mine) = host_with_my_computer();
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _tokens) = peers_in(dir.path());
+        let (peer, _device) = connected(peers, &host, &own, &mine).await;
+
+        crate::server::lan_pairing::ops::end(&host.state, &mine, by).expect("it was paired");
+
+        assert!(host.state.mstore.viewer_device_list().unwrap().is_empty(), "{by}");
+        assert_eq!(grant_of(&host, &mine), (false, false), "{by}");
+        assert_eq!(status_of(peers, &peer).await, Err(401), "{by}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_it_in_the_device_list_unticks_it_so_it_does_not_come_back() {
+    let (host, own, mine) = host_with_my_computer();
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (_peer, device) = connected(peers, &host, &own, &mine).await;
+
+    let (result, listed) = crate::server::app_api::viewer::remove_impl(&host.state, &device).unwrap();
+    assert!(result.revoked);
+    assert_eq!(listed.as_deref(), Some(mine.as_str()));
+    assert_eq!(grant_of(&host, &mine), (false, false));
+    // What the next offer would make it do.
+    let again = connect(peers, &host, &own, &SEED).await.unwrap_err();
+    assert!(again.contains("403"), "{again}");
+    assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn can_drive_in_the_device_list_and_drive_in_its_row_are_one_value() {
+    let (host, own, mine) = host_with_my_computer();
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+
+    crate::server::app_api::viewer::can_send_impl(&host.state, &device, true).unwrap();
+    assert_eq!(grant_of(&host, &mine), (true, true));
+    assert_eq!(status_of(peers, &peer).await, Ok("allowed".to_string()));
+    crate::server::app_api::viewer::can_send_impl(&host.state, &device, false).unwrap();
+    assert_eq!(grant_of(&host, &mine), (true, false));
+    assert_eq!(status_of(peers, &peer).await, Ok("off".to_string()));
+}
+
+#[test]
+fn an_agent_and_a_connection_that_is_not_the_window_are_refused_the_lists() {
+    use crate::backend::rpc_types::RpcContext;
+    use crate::server::dispatch_guard::{decide, Mode, Verdict};
+    // As a shipped srv decides: the guard is open inside tests, so its rule is asked directly.
+    let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+    for command in ["lan.computers.set", "lan.computers.list"] {
+        let data = serde_json::json!({ "install_id": "x", "watch": true, "drive": true });
+        for ctx in [agent.clone(), RpcContext::default()] {
+            let verdict = decide(command, &data, &ctx, Mode::default());
+            assert!(matches!(verdict, Verdict::Refuse(_)), "{command}: {verdict:?}");
+        }
+        assert_eq!(decide(command, &data, &RpcContext::operator_for_tests(), Mode::default()), Verdict::Allow, "{command}");
+    }
+}

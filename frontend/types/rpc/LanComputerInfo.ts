@@ -19,4 +19,9 @@ first_seen_ms?: number,
 /**
  * Another computer in this list has the same name.
  */
-same_name: boolean, on_network: boolean, watch: boolean, drive: boolean, };
+same_name: boolean, on_network: boolean, watch: boolean, drive: boolean,
+/**
+ * Why a ticked computer cannot watch yet: `away`, `too_old`, `unreached` or `not_listening`. Absent when nothing
+ * is known to stand in the way.
+ */
+why_not?: string, };

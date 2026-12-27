@@ -10,17 +10,12 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::backend::lan::gate::PeerState;
 use crate::backend::storage::wan_identity::pairings::Relation;
-use crate::server::{lan_computers, lan_viewer_offer};
+use crate::server::lan_computers::{self, short_fingerprint};
+use crate::server::lan_viewer_offer;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_list(engine, state);
     register_set(engine, state);
-}
-
-/// The first eight characters of an install id, which is a hash of its key, in two groups.
-fn short_fingerprint(install_id: &str) -> String {
-    let head: Vec<char> = install_id.chars().take(8).collect();
-    head.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
 }
 
 struct Row {
@@ -64,7 +59,15 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
     let mut computers = Vec::new();
     for (install_id, row) in rows {
         let grant = wan.lan_grant_get(&install_id).map_err(error)?;
+        // Why a ticked computer cannot watch yet, when something is known to stand in the way.
+        let why_not = match grant.watch {
+            false => None,
+            true if state.viewer.advertised_port().is_none() => Some("not_listening"),
+            true if !row.on_network => Some("away"),
+            true => state.viewer.offer_trouble.lock().get(&install_id).copied(),
+        };
         computers.push(LanComputerInfo {
+            why_not: why_not.map(str::to_string),
             fingerprint: short_fingerprint(&install_id),
             first_seen_ms: wan.lan_live_first_at(&install_id).map_err(error)?.map(|at| at * 1000),
             same_name: names.iter().filter(|n| **n == row.name.to_lowercase()).count() > 1,
@@ -82,8 +85,6 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
 
 /// Replace one computer's list, and do at once what follows from it. Telling the computer is left to the caller.
 pub(crate) async fn set_impl(state: &AppState, cmd: &CommandLanComputersSetData) -> Result<LanComputersSetResult, String> {
-    let error = |e: crate::backend::storage::StoreError| format!("lan.computers.set: {e}");
-    let wan = lan_computers::identity(state).ok_or("this computer has no identity store")?;
     // Ticking needs one of my computers; unticking is always taken.
     if cmd.watch {
         lan_computers::refresh(state, &cmd.install_id).await;
@@ -91,16 +92,7 @@ pub(crate) async fn set_impl(state: &AppState, cmd: &CommandLanComputersSetData)
             return Err("That computer is not one of yours: pair it as your own computer, or sign it in to your account.".to_string());
         }
     }
-    let grant = wan.lan_grant_set(&cmd.install_id, cmd.watch, cmd.drive, agentmux_common::time::now_ms()).map_err(error)?;
-    for device_id in wan.lan_grant_devices(&cmd.install_id).map_err(error)? {
-        if grant.watch {
-            state.mstore.viewer_device_set_can_send(&device_id, grant.drive).map_err(error)?;
-        } else {
-            crate::server::app_api::viewer::revoke_impl(state, &device_id)?;
-        }
-    }
-    state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
-    tracing::info!(install_id = %cmd.install_id, watch = grant.watch, drive = grant.drive, "lan computers: a list changed");
+    let grant = lan_computers::change(state, &cmd.install_id, cmd.watch, cmd.drive, "operator", "set by the person at this computer")?;
     Ok(LanComputersSetResult { watch: grant.watch, drive: grant.drive })
 }
 

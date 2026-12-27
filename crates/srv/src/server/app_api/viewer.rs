@@ -192,11 +192,33 @@ pub(crate) fn revoke_impl(state: &AppState, device_id: &str) -> Result<ViewerRev
     Ok(ViewerRevokeResult { revoked, feeds_closed })
 }
 
+/// The person's Remove. For a computer let in by its list its ticks go too, or the next offer would connect it again;
+/// the answer then names it, so it can be told.
+pub(crate) fn remove_impl(state: &AppState, device_id: &str) -> Result<(ViewerRevokeResult, Option<String>), String> {
+    let listed = crate::server::http_viewer_computers::listed_computer(state, device_id)
+        .map_err(|()| "viewer.revoke: the computer's list could not be read".to_string())?;
+    let result = revoke_impl(state, device_id)?;
+    if let Some(install_id) = &listed {
+        crate::server::lan_computers::change(state, install_id, false, false, "operator", "removed from the device list")?;
+    }
+    Ok((result, listed))
+}
+
 fn register_revoke(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_VIEWER_REVOKE, move |cmd: CommandViewerRevokeData, _ctx| {
         let state = state.clone();
-        async move { revoke_impl(&state, &cmd.device_id) }
+        async move {
+            let (result, listed) = remove_impl(&state, &cmd.device_id)?;
+            if let Some(install_id) = listed {
+                tokio::spawn(async move {
+                    if let Err(e) = crate::server::lan_viewer_offer::send(&state, &install_id).await {
+                        tracing::info!(error = %e, "viewer: the removed computer was not told");
+                    }
+                });
+            }
+            Ok(result)
+        }
     });
 }
 
@@ -230,6 +252,17 @@ pub(crate) fn can_send_impl(state: &AppState, device_id: &str, can_send: bool) -
         .viewer_device_get(device_id)
         .map_err(|e| format!("viewer.can-send: {e}"))?
         .ok_or_else(|| format!("viewer.can-send: no paired device {device_id}"))?;
+    // For a computer let in by its list, this and Drive in its row are one value.
+    let listed = crate::server::http_viewer_computers::listed_computer(state, device_id)
+        .map_err(|()| "viewer.can-send: the computer's list could not be read".to_string())?;
+    if let Some(install_id) = listed {
+        // Watch stays as it is: this turns Drive on or off and ticks nothing else.
+        let watch = crate::server::lan_computers::identity(state)
+            .and_then(|wan| wan.lan_grant_get(&install_id).ok())
+            .is_some_and(|grant| grant.watch);
+        crate::server::lan_computers::change(state, &install_id, watch, can_send, "operator", "set from the device list")?;
+        return Ok(ViewerCanSendResult { can_send });
+    }
     if can_send && device.device_key.is_empty() {
         return Err(format!(
             "{} paired before devices had keys. Pair it again to let it send.",

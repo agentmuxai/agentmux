@@ -58,6 +58,21 @@ describe("a computer's ticks", () => {
         expect(both.set).toHaveBeenCalledWith(expect.anything(), false, false);
     });
 
+    it("says in one line why a ticked computer cannot watch yet", () => {
+        const lines = {
+            away: "study-pc is not on the network now. It connects when it is back.",
+            too_old: "Update AgentMux on study-pc to watch this computer.",
+            unreached: "study-pc could not be told yet. It is tried again.",
+            not_listening: "This computer is not listening for viewers yet, so nothing can connect to it.",
+        };
+        for (const [why_not, line] of Object.entries(lines)) {
+            const { view } = panel(computer({ watch: true, why_not }));
+            expect(view.getByTestId("lan-computer-why-not").textContent).toBe(line);
+            cleanup();
+        }
+        expect(panel(computer({ watch: true })).view.queryByTestId("lan-computer-why-not")).toBeNull();
+    });
+
     it("says when every computer is blocked, and shows why a change was refused", async () => {
         const refused = vi.fn(async () => {
             throw new Error("That computer is not one of yours.");

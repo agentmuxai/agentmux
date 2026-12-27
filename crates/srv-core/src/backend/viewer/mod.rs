@@ -154,6 +154,8 @@ pub struct ViewerService {
     pub pairing: pairing::Pairing,
     /// The challenges my computers sign to connect with no code.
     pub challenges: parking_lot::Mutex<pairing::Challenges>,
+    /// Why a computer of mine that is ticked could not be told so, by its install id: `too_old` or `unreached`.
+    pub offer_trouble: parking_lot::Mutex<HashMap<String, &'static str>>,
     pub hub: Arc<feed::FeedHub>,
     feeds: Arc<parking_lot::Mutex<FeedRegistry>>,
     max_per_device: usize,
@@ -200,6 +202,7 @@ impl ViewerService {
             tls: parking_lot::Mutex::new(None),
             pairing: pairing::Pairing::new(),
             challenges: Default::default(),
+            offer_trouble: Default::default(),
             hub,
             feeds: Arc::new(parking_lot::Mutex::new(FeedRegistry::default())),
             max_per_device,
@@ -313,6 +316,11 @@ impl ViewerService {
             hook();
         }
         Ok(FeedLease { registry: Arc::clone(&self.feeds), device_id: device_id.to_string(), id, token, on_close: None })
+    }
+
+    /// Whether `device_id` has a feed open now.
+    pub fn has_feed(&self, device_id: &str) -> bool {
+        self.feeds.lock().by_device.get(device_id).is_some_and(|list| !list.is_empty())
     }
 
     /// Close every open feed of `device_id` (it was revoked, or the host's person stopped its viewing). Returns

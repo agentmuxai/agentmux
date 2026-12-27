@@ -61,6 +61,13 @@ impl WanIdentityStore {
         Ok(ComputerGrant { install_id: install_id.to_string(), watch, drive, updated_at: now })
     }
 
+    /// Drop the list of `install_id`: it is no longer one of my computers. Its offer numbers stay.
+    pub fn lan_grant_delete(&self, install_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM lan_computer_grants WHERE install_id = ?1", params![install_id])?;
+        Ok(())
+    }
+
     /// Remember that the paired device `device_id` is the computer `install_id`.
     pub fn lan_grant_device_add(&self, device_id: &str, install_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());

@@ -45,7 +45,7 @@ pub(crate) fn kind_admitted(state: &AppState, kind: DeviceKind) -> bool {
 }
 
 /// The computer of mine a paired device stands for, when a list let it in. `Err` when that can't be read.
-fn listed_computer(state: &AppState, device_id: &str) -> Result<Option<String>, ()> {
+pub(crate) fn listed_computer(state: &AppState, device_id: &str) -> Result<Option<String>, ()> {
     let Some(wan) = crate::server::lan_computers::identity(state) else { return Ok(None) };
     wan.lan_grant_device_install(device_id).map_err(|_| ())
 }

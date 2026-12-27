@@ -54,6 +54,14 @@ export function createComputers(peers: () => readonly { install_id?: string }[] 
     };
 }
 
+/** The line that says why a ticked computer cannot watch yet, by what srv knows stands in the way. */
+const WHY_NOT: Record<string, string> = {
+    away: "lanComputers.whyAway",
+    too_old: "lanComputers.whyTooOld",
+    unreached: "lanComputers.whyUnreached",
+    not_listening: "lanComputers.whyNotListening",
+};
+
 /** The ticks of one computer, inside its row. */
 export function GrantPanel(props: { c: LanComputerInfo; name: string; computers: Computers }): JSX.Element {
     const [busy, setBusy] = createSignal(false);
@@ -70,6 +78,7 @@ export function GrantPanel(props: { c: LanComputerInfo; name: string; computers:
         }
     };
     const ask = () => t("lanComputers.ask", { name: props.name });
+    const whyNot = () => WHY_NOT[props.c.why_not ?? ""];
     return (
         <div class="lan-pair-panel" role="group" aria-label={ask()} data-testid="lan-computer-grants">
             <div class="lan-pair-ask">{ask()}</div>
@@ -83,6 +92,13 @@ export function GrantPanel(props: { c: LanComputerInfo; name: string; computers:
                 <Switch checked={props.c.drive} disabled={busy() || !props.c.watch} ariaLabel={t("lanComputers.drive")} onChange={(on) => void set(props.c.watch, on)} />
             </div>
             <div class="lan-pair-note">{t("lanComputers.driveNote")}</div>
+            <Show when={whyNot()}>
+                {(key) => (
+                    <div class="lan-pair-note" role="status" data-testid="lan-computer-why-not">
+                        {t(key(), { name: props.name })}
+                    </div>
+                )}
+            </Show>
             <Show when={props.computers.blocked()}>
                 <Notice tone="warning">{t("lanComputers.blocked")}</Notice>
             </Show>
