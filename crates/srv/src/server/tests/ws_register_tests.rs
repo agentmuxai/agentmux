@@ -115,31 +115,89 @@ async fn showing_the_pane_of_an_agent_that_was_running_resumes_it() {
     }
 }
 
-/// AgentMux stopped the agent by itself (idle with no view) and its pane is shown again, as when a closed window is reopened:
-/// that runs it in its session, and its record kept saying stopped, so the pane said "Stopped" beside a live process.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn showing_the_pane_of_an_agent_agentmux_stopped_runs_it_and_records_it_as_running() {
-    let state = test_state();
-    let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
-    let mut window = state.event_bus.register_ws("shown-again", "t");
-    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state, &id, "idle with no view");
-    // The stop is older than the reopening, by more than the clock's own step.
+/// `id`'s agent is stopped by AgentMux itself for `why`, then its pane is shown. The process status after it, and what the
+/// open windows were told the agent should be doing, if anything.
+async fn stop_by_agentmux_then_show(state: &AppState, id: &str, why: &str) -> (String, Option<String>) {
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(state, id, why);
+    let mut window = state.event_bus.register_ws(&format!("window-{id}"), "t");
+    // The stop is older than the showing, by more than the clock's own step.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-
-    assert_eq!(show_pane(&state, &id), "running");
-    assert_eq!(desired(&state, &id).as_deref(), Some("running"));
-    let meta = state.mstore.must_get::<Block>(&id).unwrap().meta;
-    assert!(meta.get("agent:stopped_by_agentmux").is_none_or(serde_json::Value::is_null), "{meta:?}");
+    let status = show_pane(state, id);
     let mut told = None;
     while let Ok(frame) = window.priority.try_recv() {
         if frame["eventtype"] == "waveobj:update" && frame["oref"] == format!("block:{id}") {
             told = frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string);
         }
     }
+    (status, told)
+}
+
+fn change_meta(state: &AppState, id: &str, change: serde_json::Value) {
+    update_object_meta(&state.mstore, &format!("block:{id}"), &serde_json::from_value(change).unwrap()).unwrap();
+}
+
+/// What a pane closed because its agent is open in another one carries.
+fn closed_for_another_pane() -> serde_json::Value {
+    serde_json::json!({ "agent:last_failure": { "code": "open_in_other_pane", "holderBlockId": "the-other-pane" } })
+}
+
+/// AgentMux stopped the agent by itself (idle with no view) and its pane is shown again, as when a closed window is reopened:
+/// that runs it in its session, and its record kept saying stopped, so the pane said "Stopped" beside a live process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_agentmux_stopped_runs_it_and_records_it_as_running() {
+    let state = test_state();
+    let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+
+    let (status, told) = stop_by_agentmux_then_show(&state, &id, "idle with no view").await;
+    assert_eq!(status, "running");
+    assert_eq!(desired(&state, &id).as_deref(), Some("running"));
+    let meta = state.mstore.must_get::<Block>(&id).unwrap().meta;
+    assert!(meta.get("agent:stopped_by_agentmux").is_none_or(serde_json::Value::is_null), "{meta:?}");
     assert_eq!(told.as_deref(), Some("running"), "the open windows are told");
 
     blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
     blockcontroller::delete_controller(&id);
+}
+
+/// Showing the pane does not always start the agent: a resume that can't run waits for the next message and is no error.
+/// Recorded as running then, the pane would lose "Stopped" and its Start with no process behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_agentmux_stopped_that_does_not_start_leaves_it_stopped() {
+    let state = test_state();
+    for (case, change) in [
+        ("no session to resume", serde_json::json!({ "agent:sessionid": null })),
+        ("nothing says how to run it", serde_json::json!({ "cmd:args": null })),
+        ("closed for another pane", closed_for_another_pane()),
+    ] {
+        let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+        change_meta(&state, &id, change);
+        let (status, told) = stop_by_agentmux_then_show(&state, &id, "idle with no view").await;
+        assert_eq!(status, "init", "{case}: a controller and no process");
+        assert_eq!(desired(&state, &id).as_deref(), Some("stopped"), "{case}");
+        assert_eq!(told, None, "{case}: the open windows are not told");
+        blockcontroller::delete_controller(&id);
+    }
+}
+
+/// An agent that runs one process per turn (a container agent) has none between turns and is idle then, so that is what its
+/// shown pane says after AgentMux's own stop. Not a pane that was closed because the agent is open in another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_a_per_turn_agent_agentmux_stopped_records_it_as_running_unless_it_is_open_elsewhere() {
+    let state = test_state();
+    let per_turn = serde_json::json!({ "controller": "subprocess", "agentMode": "container" });
+    for (why, change, wanted) in [
+        ("idle with no view", serde_json::json!({}), "running"),
+        ("duplicate pane", closed_for_another_pane(), "stopped"),
+    ] {
+        let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+        change_meta(&state, &id, per_turn.clone());
+        change_meta(&state, &id, change);
+        let (status, told) = stop_by_agentmux_then_show(&state, &id, why).await;
+        assert_eq!(status, "init", "{why}: no process until a message");
+        assert_eq!(desired(&state, &id).as_deref(), Some(wanted), "{why}");
+        assert_eq!(told.as_deref(), (wanted == "running").then_some("running"), "{why}: what the open windows are told");
+        blockcontroller::delete_controller(&id);
+    }
 }
 
 /// A window that opens an agent's pane and a start of the agent asked for its process at the same moment, and it was run twice:
