@@ -79,7 +79,7 @@ impl PersistentSubprocessController {
         Ok(Stores { id_store, identity_store, mstore })
     }
 
-    /// `Some` (the decline) when another AgentMux instance on this host runs this agent.
+    /// `Some` (the decline) when the admission check refuses this agent here: another AgentMux instance runs it, among others.
     pub(super) fn declined_by_another_instance(&self, block_meta: &crate::backend::obj::MetaMapType) -> Option<EagerResumeOutcome> {
         // One live instance per agent (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24
         // Phase 1, I9): if another AgentMux instance on this host runs this
@@ -100,9 +100,9 @@ impl PersistentSubprocessController {
                     block_id = %self.block_id,
                     uid = %uid,
                     why = %why,
-                    "eager-resume declined: agent is live in another AgentMux instance on this host"
+                    "eager-resume declined: the agent may not start here now"
                 );
-                return Some(EagerResumeOutcome::DeclinedTo("agent is live in another AgentMux instance on this host"));
+                return Some(EagerResumeOutcome::DeclinedTo("the agent may not start here now"));
             }
         }
         None

@@ -214,6 +214,7 @@ pub fn acquire(
         tracing::info!(agent, uid, block_id, "agent_admission.denied: inside a handover hold");
         return Err(refusal);
     }
+    crate::backend::cleanup_hold::make_way_blocking(uid, agent)?;
     let info = claimant_info();
     let mut result = store.claim_as(uid, boot_id, block_id, session_id_hint, &info);
     if matches!(result, Err(LeaseError::Io(_))) {
@@ -387,6 +388,7 @@ pub async fn check_before_spawn(
     if let Some(refusal) = handover_hold_refusal(uid, agent) {
         return Err(refusal);
     }
+    crate::backend::cleanup_hold::make_way(uid, agent).await?;
     if let Some(store) = store {
         let (u, b) = (uid.to_string(), own_boot_id.to_string());
         match tokio::task::spawn_blocking(move || store.live_holder_other_than(&u, &b)).await {

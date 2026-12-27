@@ -208,6 +208,7 @@ pub mod history_registry;
 pub mod history_usage;
 pub mod session_backfill;
 pub mod claude_layout;
+pub(crate) mod cleanup_hold;
 pub mod container_task_probe;
 pub mod context_reading;
 pub mod dsh_balance;
