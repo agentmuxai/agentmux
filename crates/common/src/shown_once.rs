@@ -269,6 +269,35 @@ mod tests {
         }
     }
 
+    /// Made-up passwords with symbols, of every kind and three lengths: how many of 2,000 may be left, at most.
+    #[test]
+    fn made_up_passwords_with_symbols_are_caught() {
+        const SMALL: &str = "abcdefghijklmnopqrstuvwxyz";
+        const DIGITS: &str = "0123456789";
+        let capitals = SMALL.to_uppercase();
+        let common = "!@#$%^&*";
+        let many = "!@#$%^&*()-_=+[]{};:,.?";
+        let kinds = [
+            (SMALL.to_string(), common, [215, 125, 36]),
+            (SMALL.to_string(), many, [125, 60, 12]),
+            (capitals.clone(), common, [150, 80, 15]),
+            (capitals.clone(), many, [115, 50, 13]),
+            (SMALL.to_string() + &capitals, common, [20, 5, 2]),
+            (SMALL.to_string() + &capitals, many, [34, 5, 2]),
+            (SMALL.to_string() + DIGITS, common, [18, 3, 2]),
+            (SMALL.to_string() + DIGITS, many, [32, 10, 3]),
+            (SMALL.to_string() + &capitals + DIGITS, common, [2, 2, 2]),
+            (SMALL.to_string() + &capitals + DIGITS, many, [11, 2, 2]),
+        ];
+        let mut made = MadeUp(160);
+        for (from, symbols, most) in kinds {
+            for (n, most) in [20, 24, 32].into_iter().zip(most) {
+                let left = (0..2000).map(|_| made.of(&format!("{from}{symbols}"), n)).filter(|w| may_be_shown_once(w) && !looks_shown_once(w)).count();
+                assert!(left <= most, "{left} of 2000: {from} and {symbols}, {n} long");
+            }
+        }
+    }
+
     #[test]
     fn code_paths_and_names_are_left_alone() {
         for s in [
@@ -286,6 +315,9 @@ mod tests {
             "#a-long-name-on-the-page",
             "task-list_item.checkbox",
             "\"2026-12-27T08:00:00Z\",",
+            "made_up(&mut some_name,&other_name)",
+            "$HOME/made-up/some-name/*",
+            "#some-name>*:first-child",
         ] {
             assert!(!looks_shown_once(s), "{s}");
         }

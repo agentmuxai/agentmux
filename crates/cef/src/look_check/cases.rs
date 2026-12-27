@@ -336,8 +336,10 @@ fn made_up_words() -> Vec<String> {
         (seed >> 33) as usize % below
     };
     let mut words = vec!["made-up-plain-key-words".to_string(), "key=made-up-plain-words".to_string()];
-    for mix in 1..16 {
-        let from: Vec<char> = (0..4).filter(|kind| mix >> kind & 1 == 1).flat_map(|kind| KINDS[kind].chars()).collect();
+    // All mixes of the four, then the first three with only the symbols that passwords have most.
+    for mix in 1..23 {
+        let symbols = if mix < 16 { "" } else { "!@#$%^&*" };
+        let from: Vec<char> = (0..4).filter(|kind| (if mix < 16 { mix } else { mix - 15 }) >> kind & 1 == 1).flat_map(|kind| KINDS[kind].chars()).chain(symbols.chars()).collect();
         for (length, times) in [(20, 80), (21, 40), (24, 40), (40, 40), (100, 10), (512, 3)] {
             for start in ["", "sk-", "key="] {
                 for _ in 0..times {
