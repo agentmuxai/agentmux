@@ -503,6 +503,7 @@
             .swarm-status-chip {
                 flex-shrink: 1;
                 flex-wrap: wrap;
+                justify-content: flex-start;
             }
 
             .swarm-status-label {

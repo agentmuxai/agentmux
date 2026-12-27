@@ -170,6 +170,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     statusTop: +(R(statusBox).top - rr.top).toFixed(1),
     statusWhole: !status || (whole(status) && R(status).right <= rr.right + 0.5),
     statusSpill: +Math.max(0, ...inSight.filter((el) => statusBox.contains(el) && el !== statusBox).map((el) => R(statusBox).left - R(el).left)).toFixed(1),
+    dotLeft: q('.swarm-status-chip') ? +(R(q('.swarm-status-chip').firstElementChild).left - R(statusBox).left).toFixed(1) : 0,
     supervisor: q('.swarm-supervisor-chip') ? R(q('.swarm-supervisor-chip')).width >= 14 && R(q('.swarm-supervisor-chip')).right <= rr.right + 0.5 : null,
     cutTags: [...line.querySelectorAll('.ui-tag')].filter((el) => !whole(el)).map((el) => el.textContent),
     uneven: unevenTags(line),
@@ -196,6 +197,7 @@ interface Measured {
     statusTop: number;
     statusWhole: boolean;
     statusSpill: number;
+    dotLeft: number;
     supervisor: boolean | null;
     cutTags: string[];
     uneven: string[];
@@ -311,6 +313,12 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
         }
         for (const set of ["idle", "question"]) {
             for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].statusWhole, `${set} at ${w}px`).toBe(true);
+        }
+    });
+
+    it("keeps the state's dot at the left of its word where the status has a line of its own", () => {
+        for (const set of ["idle", "question", "paused"]) {
+            for (const w of NARROW.filter((w) => w <= 100)) expect(measured[`narrow-${set}-${w}`].dotLeft, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
         }
     });
 
