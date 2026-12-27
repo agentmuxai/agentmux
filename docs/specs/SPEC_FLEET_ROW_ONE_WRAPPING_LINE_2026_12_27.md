@@ -13,7 +13,7 @@ A Fleet row reads in this order: checkbox, Supervisor, then the icon, the name a
 | Collapse chevron | Hangs in the row's left margin. A row with nothing to collapse keeps no gap for it, and every checkbox still lines up. |
 | Checkbox | A fixed cell. A row without one keeps the cell, so icons line up. |
 | Supervisor | A fixed cell right of the checkbox: the icon button alone, its colour the state. Its words (mode, progress, initiatives) are a tag on the line, in the warning colour when a pause, a stuck turn or a slipped initiative asks for the person. |
-| Status | Floats at the top right. Only the first line or two keep clear of it; later lines use the whole width. How long a resting agent has been quiet sits beside it ("idle 11h"); nothing while working. The dot or spinner and the state's word are one piece and are never split. "Out of quota" and "Signed out" take at most 60% of the line. |
+| Status | Floats at the top right. Only the first line or two keep clear of it; later lines use the whole width. How long a resting agent has been quiet sits beside it ("idle 11h"); nothing while working. The dot or spinner and the state's word are one piece: above 100 px of list they are never split; below that, where the two cannot fit side by side, the mark goes above the word. "Out of quota" and "Signed out" take at most 60% of the line. |
 | Line | Icon, name, tags. Every item is one inline box, 22 px line height. |
 | Under lines | Start on the same left edge as the wrapped tags. |
 
@@ -23,7 +23,7 @@ A Fleet row reads in this order: checkbox, Supervisor, then the icon, the name a
 
 - the leading cells take the first line only, and every later line (tags, activity, task) starts at the row's left margin;
 - a name moves below the status as a whole before it would break inside a word;
-- where a row has a state chip, its icon moves with the name, so neither is left on a line without the other while a line can hold both;
+- every row's icon moves with its name, so neither is left on a line without the other while a line can hold both;
 - a stopped agent's Start and Open take a line of their own.
 
 It is one rule in the stylesheet, not a list of cases.

@@ -341,9 +341,10 @@
         }
     }
 
+    // (The chip is looked for at any depth: another computer's row wraps it for its tooltip.)
     // A state's box is as wide as what it says, up to a whole line, and only past its width does the age or the
     // countdown take the next one. (`:where` leaves the rules for narrower panes, further down, in charge.)
-    > .swarm-row-status:where(:has(> .swarm-status-chip)) {
+    > .swarm-row-status:where(:has(.swarm-status-chip)) {
         flex-wrap: wrap;
         row-gap: 0;
         // The content's own width, so the margin does not wrap the age when the box is alone on its line.
@@ -442,7 +443,7 @@
 
             // Where a state's box does not fit beside the controls it goes below them, on one line. It may use their
             // margin.
-            > .swarm-row-status:where(:has(> .swarm-status-chip)) {
+            > .swarm-row-status:where(:has(.swarm-status-chip)) {
                 max-width: 100%;
                 margin-left: -5px;
                 column-gap: 4px;
@@ -454,9 +455,9 @@
             }
         }
 
-        // A state's box takes less room here, enough to let the icon up beside the controls without its name. So the two
-        // travel together, and part only where a whole line cannot hold both.
-        .swarm-row-line:has(> .swarm-row-status > .swarm-status-chip) > .swarm-row-identity {
+        // The icon and the name travel together in every kind of row, and part only where a whole line cannot hold both.
+        // Apart, either could be left beside a status or the controls with the other on the next line.
+        .swarm-row-line > .swarm-row-identity {
             display: inline-flex;
             flex-wrap: wrap;
             align-items: flex-start;
@@ -498,7 +499,7 @@
 // From 160 px there is room for any state's word beside the controls, so the box stays at the row's top right and the
 // age or the countdown goes under the word. (47 px: the controls, whose margin the box may use.)
 @container swarm-tree (min-width: 160px) and (max-width: 280px) {
-    .swarm-tree .swarm-agent-row .swarm-row-line > .swarm-row-status:where(:has(> .swarm-status-chip)) {
+    .swarm-tree .swarm-agent-row .swarm-row-line > .swarm-row-status:where(:has(.swarm-status-chip)) {
         max-width: calc(100% - 47px);
     }
 }

@@ -128,6 +128,13 @@ const CHIPS: Array<[string, string]> = [
     ...["idle", "stopped", "working", "question", "error"].flatMap((word) => ["just now", "11h", "23s"].map((age): [string, string] => [`${word} ${age}`, chip(word, age)])),
     ["question, counting down", chip("question", "", "23s")],
     ["question, paused", chip("question", "", "· paused")],
+    // Another computer's row wraps its chip for the tooltip, and has no age.
+    ...["idle", "working", "question"].map((word): [string, string] => [`${word}, on another computer`, `<span class="swarm-remote-agent-status">${chip(word)}</span>`]),
+    // The states with no chip of their own, here and on another computer.
+    ...(["signed_out", "quota"] as const).flatMap((state): Array<[string, string]> => [
+        [state, status(state)],
+        [`${state}, on another computer`, `<span class="swarm-remote-agent-status">${status(state)}</span>`],
+    ]),
 ];
 // The app's skins set sans and monospace faces, whose widths differ.
 const FONTS = ["Arial, sans-serif", "Menlo, monospace"];
@@ -200,6 +207,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     pastRight: +Math.max(0, ...inSight.map((el) => R(el).right - rr.right)).toFixed(1),
     pastBottom: +Math.max(0, ...inSight.map((el) => R(el).bottom - rr.bottom)).toFixed(1),
     iconTop: +(R(icon).top - R(line).top).toFixed(1),
+    firstTop: +(Math.min(R(icon).top, R(statusBox).top) - R(line).top).toFixed(1),
     nameCut: name.scrollWidth > name.clientWidth + 0.5 && getComputedStyle(name).display !== 'inline',
     nameLines: new Set(nameRects.map((x) => Math.round(x.top))).size,
     nameOverStatus: nameRects.some((a) => overlaps(a, R(statusBox))),
@@ -231,6 +239,7 @@ interface Measured {
     pastRight: number;
     pastBottom: number;
     iconTop: number;
+    firstTop: number;
     nameCut: boolean;
     nameLines: number;
     nameOverStatus: boolean;
@@ -369,7 +378,7 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
     });
 
     it("lays no part of a state or its age over the controls, the icon, the name or a tag", () => {
-        chips((m, where) => expect([m.covers, m.past <= 0.5], `${where}: ${JSON.stringify(m)}`).toEqual([false, true]), 0);
+        chips((m, where) => expect([m.covers, m.past <= 0.5, m.statusSpill <= 0.5], `${where}: ${JSON.stringify(m)}`).toEqual([false, true, true]), 0);
     });
 
     it("moves an age or a countdown off the state's line only where there is no room for both", () => {
@@ -387,11 +396,15 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
         chips((m, where) => {
             if (Number(/at (\d+)px/.exec(where)![1]) <= 280) expect(m.iconApart, where).toBe(false);
         }, 0);
-        for (const w of WIDTHS.filter((w) => w <= 280)) expect(measured[`plain-${w}`].iconApart, `at ${w}px`).toBe(false);
+        for (const [set] of SETS) {
+            for (const w of WIDTHS.filter((w) => w <= 280)) expect(measured[`${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
+            for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
+        }
     });
 
-    it("leaves no empty line above a stopped agent's icon", () => {
-        for (const w of [101, 119, 140, 160]) expect(measured[`narrow-stopped-${w}`].iconTop, `at ${w}px`).toBeLessThanOrEqual(2);
+    it("leaves no empty line at the top of a stopped agent's row", () => {
+        // Its state, or its icon and name, start it.
+        for (const w of [101, 119, 140, 160]) expect(measured[`narrow-stopped-${w}`].firstTop, `at ${w}px`).toBeLessThanOrEqual(2);
     });
 
     it("keeps the lines under the head on the tags' edge in the narrowest panes", () => {
