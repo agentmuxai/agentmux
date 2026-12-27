@@ -573,7 +573,7 @@
           "type": "string"
         },
         "script": {
-          "description": "eval: JavaScript whose last value is the answer, at most 8000 characters, stopped after 2 seconds; return text or numbers, not elements. It can't wait for anything",
+          "description": "eval: JavaScript: one expression, whose value is the answer, or statements that return it. At most 8000 characters, stopped after 2 seconds; answer text or numbers, not elements. It can't wait for anything, and async functions are refused",
           "type": "string"
         },
         "seconds": {

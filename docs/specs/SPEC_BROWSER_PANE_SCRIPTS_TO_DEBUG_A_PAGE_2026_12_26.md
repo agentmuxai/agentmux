@@ -16,7 +16,7 @@ Today it can't. `Browser` `eval` is refused in every pane an agent drives, becau
 | | What it does | Can it change the page? |
 |---|---|---|
 | **Watch** (`Browser` `watch`) | AgentMux's own reading, for 1 to 10 seconds: what scrolls, resizes and jumps, how often, between which values, and **which script and line did it** | No |
-| **Read** (`Browser` `eval`) | The agent's script, run by the browser in a mode that stops it at the first thing that would change or send anything | No |
+| **Read** (`Browser` `eval`) | The agent's script, run by the browser in a mode that stops it at the first thing that would change or send anything. Its answer is made into text in the same mode, so an object of the script's own never leaves it, and a script with an `async` function isn't run | No |
 | **Run** (`Browser` `eval` with `run: true`) | The agent's script, as the page's own scripts run | Yes |
 
 An agent starts with Watch. An answer looks like this, for a list that jumps:

@@ -3,8 +3,9 @@
 
 //! Agent-facing UI automation (`UIScreenshot` / `UIClick` / `UIQuery`, and
 //! the browser-pane deep-control tools `BrowserNavigate` / `BrowserBack` /
-//! `BrowserForward` / `BrowserReload` / `BrowserEval` / `BrowserDispatchKey`
-//! / `BrowserFocusElement` / `BrowserFocusInfo`) — proxies to the paired CEF
+//! `BrowserForward` / `BrowserReload` / `BrowserDispatchKey` /
+//! `BrowserFocusElement` / `BrowserFocusInfo`; a script is `browser_look.rs`'s)
+//! — proxies to the paired CEF
 //! host's `/agentmux/browser/*` CDP routes (`crates/cef/src/browser_api/`).
 //! See docs/specs/SPEC_AGENT_BROWSER_PANE_DEEP_CONTROL_2026_09_20.md for the
 //! browser-pane tools' own design (they additionally require the caller's

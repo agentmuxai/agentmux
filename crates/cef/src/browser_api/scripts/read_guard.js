@@ -9,14 +9,19 @@
 // it throws when a document is there that was not prepared, or when a field holds something and was not looked at. The page can't
 // do anything between that check and the end of the script.
 //
+// `window[name].answer` runs the script, in the same step, and makes its answer into text there: the browser stops what would
+// change something only until the step ends, so nothing of the script's own may leave it. Not a value, and not what it throws.
+//
 // Answers the fields that hold something, for the host to say which of them are password, code or card fields. The host then
 // calls `window[name].allow()` when none is.
 (function (name) {
     const CLOSED = "AgentMux: a reading script can't use ";
     const RETRY = "AgentMux: the page changed";
     // Kept here, as the reading script could declare functions with these names.
-    const { Object, Error, Set, WeakSet } = window;
+    const { Object, Error, Set, WeakSet, String, Promise } = window;
     const { defineProperty } = Object;
+    const { isArray } = window.Array;
+    const { stringify } = window.JSON;
     // Kinds of input that hold no typed text.
     const NO_TEXT = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "range", "color", "file"]);
     // On the window of each prepared document, so that a frame's next document doesn't have it.
@@ -110,6 +115,33 @@
         for (const el of found) allowed.add(el);
         found = [];
         return true;
+    };
+    // More than the host gives an agent.
+    const LONGEST = 80_000;
+    const say = (how, what, text) => stringify([how, what, text.slice(0, LONGEST)]);
+    // An error's own way to its text counts as a change for the browser, so its parts are read.
+    const said = (e) => {
+        try {
+            return typeof e === "object" && e !== null && "message" in e ? `${e.name}: ${e.message}` : String(e);
+        } catch {
+            return "the script failed";
+        }
+    };
+    check.answer = (run) => {
+        let value;
+        try {
+            value = run();
+        } catch (e) {
+            return say("threw", "", said(e));
+        }
+        if (value instanceof Promise) return say("stopped", "promise", "");
+        const kind = value === null ? "null" : isArray(value) ? "array" : typeof value;
+        if (kind !== "object" && kind !== "array") return say("value", kind, String(value));
+        try {
+            return say("value", kind, stringify(value) ?? kind);
+        } catch {
+            return say("stopped", "unsendable", "");
+        }
     };
     defineProperty(window, name, { value: check, writable: false, configurable: false, enumerable: false });
 

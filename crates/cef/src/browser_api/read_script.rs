@@ -6,6 +6,9 @@
 //! (`throwOnSideEffect`), in a script world made for this one read: the script sees what is on the page and how it is laid out,
 //! and not the page's variables. In that world cookies and stored values are closed, in the page and in every frame the script
 //! can reach (`scripts/read_guard.js`), and no script runs while a secret field holds something.
+//!
+//! The browser's mode ends with the script. So nothing that could still run something comes out of it: the answer, or what the
+//! script threw, is made into text in the same step, and a script that could leave something for later (`async`) isn't run.
 
 use std::sync::Arc;
 
@@ -36,6 +39,11 @@ const PAGE_CHANGED: &str = "AgentMux: the page changed";
 /// What an agent is told when the browser stopped its script.
 const STOPPED: &str = "stopped: the script would change or send something, or the browser can't tell that it wouldn't. Nothing was changed. getElementById, closest, matches, matchMedia, timers and var are stopped too: use querySelector, const and let, and Browser watch for what moves";
 
+const HAS_ASYNC: &str = "eval is refused: a reading script can't have an async function, as the browser goes on with it after the script. The word itself can be there as a name or a text, as in 'async', [async] or .async;";
+/// How the function of a script with statements begins.
+const BLOCK: &str = "() => {";
+const NO_ANSWER: &str = "the script gave nothing back: a script of more than one statement needs return before its answer";
+
 #[derive(Debug, Deserialize)]
 pub struct ReadReq {
     pub block_id: String,
@@ -54,6 +62,9 @@ pub async fn read_route(State(state): State<Arc<AppState>>, Json(req): Json<Read
 pub(crate) async fn run(state: &Arc<AppState>, req: &ReadReq) -> Result<Value, String> {
     if req.script.chars().count() > MAX_SCRIPT {
         return Err(format!("eval is refused: the script is longer than {MAX_SCRIPT} characters"));
+    }
+    if has_async(&req.script) {
+        return Err(HAS_ASYNC.to_string());
     }
     let mut cdp = super::routes::open_dedicated_pane(state, &req.block_id, "eval").await?;
     let _turn = page_gate::take_turn(&req.block_id, "eval")?;
@@ -103,22 +114,17 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
     for _ in 0..TRIES {
         let name = format!("agentmux{}", uuid::Uuid::new_v4().simple());
         let world = prepared_world(cdp, &name).await?;
-        let reply = cdp
-            .call(
-                "Runtime.evaluate",
-                json!({
-                    "expression": in_one_step(&name, script),
-                    "contextId": world,
-                    "returnByValue": true,
-                    "throwOnSideEffect": true,
-                    "timeout": LIMIT_MS,
-                }),
-            )
-            .await;
-        match answer_of(reply)? {
+        let function = match function_of(cdp, world, script).await? {
+            Ok(f) => f,
+            Err(wrong) => return Ok(Answer::Threw(wrong)),
+        };
+        match answer_of(evaluate_reading(cdp, world, &in_one_step(&name, &function)).await)? {
             // Stopped, but was it the script? The check alone tells.
             Some(Answer::Stopped(why)) if why == STOPPED && !runs(cdp, world, &name).await => {
                 return Err("this page couldn't be checked for a reading script; use snapshot, find or watch".to_string());
+            }
+            Some(Answer::Value { kind, .. }) if kind == "undefined" && function.starts_with(BLOCK) && !script.contains("return") => {
+                return Ok(Answer::Stopped(NO_ANSWER.to_string()));
             }
             Some(answer) => return Ok(answer),
             None => {}
@@ -127,16 +133,59 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
     Err("the page kept adding frames or filling fields while the script was started, so it wasn't run; watch still works here, or try again".to_string())
 }
 
-/// Whether the check of `read_guard.js` alone gets through the browser's read-only mode.
-async fn runs(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
-    let check = json!({ "expression": in_one_step(name, "1"), "contextId": world, "returnByValue": true, "throwOnSideEffect": true, "timeout": LIMIT_MS });
-    !matches!(answer_of(cdp.call("Runtime.evaluate", check).await), Ok(Some(Answer::Stopped(why))) if why == STOPPED)
+/// `expression` in script world `world`, stopped at the first thing that would change something, and after [`LIMIT_MS`].
+async fn evaluate_reading(cdp: &mut CdpSession, world: i64, expression: &str) -> Result<Value, String> {
+    // Not by value: what an object does when it is read would run after the browser stopped looking. Only text is taken.
+    let ask = json!({ "expression": expression, "contextId": world, "returnByValue": false, "throwOnSideEffect": true, "timeout": LIMIT_MS });
+    cdp.call("Runtime.evaluate", ask).await.map_err(|e| if page_gate::page_went(&e) { PAGE_LEFT.to_string() } else { e })
 }
 
-/// The check of `read_guard.js` and the script as one step: the page can't do anything between them. The script has a block of
-/// its own, as declaring a name for the whole world counts as a change.
-fn in_one_step(name: &str, script: &str) -> String {
-    format!("\"use strict\";\n{name}();\n{{{script}\n}}")
+/// Whether the check of `read_guard.js` alone gets through the browser's read-only mode.
+async fn runs(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
+    !matches!(answer_of(evaluate_reading(cdp, world, &in_one_step(name, "() => 1")).await), Ok(Some(Answer::Stopped(why))) if why == STOPPED)
+}
+
+/// The check of `read_guard.js`, the script and the making of its answer as one step: the page can't do anything between them,
+/// and the browser looks on until the answer is text.
+fn in_one_step(name: &str, function: &str) -> String {
+    format!("\"use strict\";\n{name}();\n{name}.answer({function})")
+}
+
+/// The script as a function: its value when it is one expression, else what it returns. Each form is first read by the browser on
+/// its own and not run (`throw null` comes first), so that a script can't end the function and go on outside of it: a bracket that
+/// closes the function has nothing to close there. `Err` holds the browser's words on a script it can't read.
+async fn function_of(cdp: &mut CdpSession, world: i64, script: &str) -> Result<Result<String, String>, String> {
+    let one = script.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+    if syntax_error(&evaluate_reading(cdp, world, &format!("\"use strict\"; throw null; (\n{one}\n)")).await?).is_none() {
+        return Ok(Ok(format!("() => (\n{one}\n)")));
+    }
+    let alone = evaluate_reading(cdp, world, &format!("\"use strict\"; throw null; {{ function script() {{\n{script}\n}} }}")).await?;
+    Ok(match syntax_error(&alone) {
+        None => Ok(format!("{BLOCK}\n{script}\n}}")),
+        Some(wrong) => Err(wrong),
+    })
+}
+
+fn syntax_error(reply: &Value) -> Option<String> {
+    let said = reply.pointer("/exceptionDetails/exception/description").and_then(Value::as_str)?;
+    said.starts_with("SyntaxError").then(|| said.lines().next().unwrap_or(said).to_string())
+}
+
+/// Whether `script` can hold an async function: the browser goes on with what one answers after the script, unstopped. Its keyword
+/// can't be written another way, and code from text is stopped. The word as a name or a text is told by what is right next to it.
+fn has_async(script: &str) -> bool {
+    let part_of_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    script.match_indices("async").any(|(at, word)| {
+        let before = script[..at].chars().next_back();
+        let after = script[at + word.len()..].chars().next();
+        match (before, after) {
+            (Some(b), _) if part_of_name(b) => false,
+            (Some(b @ ('\'' | '"' | '`')), Some(a)) if a == b => false,
+            (_, Some(a)) if part_of_name(a) => false,
+            // None of these can come after the keyword.
+            _ => script[at + word.len()..].trim_start().chars().next().is_some_and(|a| !matches!(a, ']' | '=' | ')' | ';' | ',' | '.' | '}' | ':')),
+        }
+    })
 }
 
 /// A script world of the page's document with the guard of `read_guard.js` in it, under `name`.
@@ -196,85 +245,103 @@ async fn evaluate(cdp: &mut CdpSession, world: i64, expression: &str) -> Result<
     Ok(reply.pointer("/result/value").cloned().unwrap_or(Value::Null))
 }
 
-/// What the browser's reply to the script means. `None`: the page changed before the script began, so it didn't run.
+/// What the browser's reply to [`in_one_step`] means. `None`: the page changed before the script began, so it didn't run.
 fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
     let reply = match reply {
         Ok(r) => r,
-        Err(e) if page_gate::page_went(&e) => return Err(PAGE_LEFT.to_string()),
-        Err(e) if e.contains("reference chain is too long") || e.contains("couldn't be returned by value") => {
-            return Ok(Some(Answer::Stopped("the answer can't be sent: return text or numbers, not elements, functions or objects that hold each other".to_string())))
-        }
         Err(e) if e.contains("xecution was terminated") => {
             return Ok(Some(Answer::Stopped(format!("stopped after {} seconds: the script didn't end", LIMIT_MS / 1000))))
         }
         Err(e) => return Err(e),
     };
+    // Not the script's: what it throws is caught and comes as text.
     if let Some(thrown) = reply.get("exceptionDetails") {
-        let said = thrown.pointer("/exception/description").or_else(|| thrown.get("text")).and_then(Value::as_str).unwrap_or("the script failed");
-        if said.contains(PAGE_CHANGED) {
-            return Ok(None);
-        }
-        return Ok(Some(match said {
-            s if s.contains("Possible side-effect in debug-evaluate") => Answer::Stopped(STOPPED.to_string()),
-            s => Answer::Threw(s.to_string()),
-        }));
+        let said = thrown.pointer("/exception/description").or_else(|| thrown.get("text")).and_then(Value::as_str).unwrap_or("");
+        return match said {
+            s if s.contains(PAGE_CHANGED) => Ok(None),
+            s if s.contains("Possible side-effect in debug-evaluate") => Ok(Some(Answer::Stopped(STOPPED.to_string()))),
+            _ => Err("the script couldn't be run on this page; use snapshot, find or watch".to_string()),
+        };
     }
-    let result = reply.get("result").cloned().unwrap_or_default();
-    let kind = result.get("subtype").or_else(|| result.get("type")).and_then(Value::as_str).unwrap_or("undefined").to_string();
-    if kind == "promise" {
-        return Ok(Some(Answer::Stopped("a reading script can't wait for anything, and this one returned a promise: return the value itself".to_string())));
-    }
-    let text = match (result.get("value"), result.get("unserializableValue").and_then(Value::as_str)) {
-        (_, Some(n)) => n.to_string(),
-        (Some(Value::String(s)), _) => s.clone(),
-        (Some(v), _) => v.to_string(),
-        (None, None) => kind.clone(),
+    let text = reply.pointer("/result/value").and_then(Value::as_str);
+    let Some([how, what, text]) = text.and_then(|t| serde_json::from_str::<[String; 3]>(t).ok()) else {
+        return Err("the script gave no answer that can be read".to_string());
     };
-    Ok(Some(Answer::Value { text, kind }))
+    Ok(Some(match (how.as_str(), what.as_str()) {
+        ("value", kind) => Answer::Value { text, kind: kind.to_string() },
+        ("threw", _) => Answer::Threw(text),
+        ("stopped", "promise") => Answer::Stopped("a reading script can't wait for anything, and this one returned a promise: return the value itself".to_string()),
+        _ => Answer::Stopped("the answer can't be sent: return text or numbers, not elements, functions or objects that hold each other".to_string()),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn value(result: Value) -> Answer {
-        answer_of(Ok(json!({ "result": result }))).unwrap().unwrap()
+    /// The reply to a script whose answer `read_guard.js` made into this.
+    fn gave(how: &str, what: &str, text: &str) -> Answer {
+        let value = json!([how, what, text]).to_string();
+        answer_of(Ok(json!({ "result": { "type": "string", "value": value } }))).unwrap().unwrap()
     }
 
-    fn threw(description: &str) -> Option<Answer> {
-        answer_of(Ok(json!({ "result": { "type": "object" }, "exceptionDetails": { "text": "Uncaught", "exception": { "description": description } } }))).unwrap()
+    fn thrown(description: &str) -> Result<Option<Answer>, String> {
+        answer_of(Ok(json!({ "result": { "type": "object" }, "exceptionDetails": { "text": "Uncaught", "exception": { "description": description } } })))
     }
 
     #[test]
-    fn a_text_comes_back_as_it_is_and_anything_else_as_json() {
-        assert_eq!(value(json!({ "type": "string", "value": "a \"b\"" })), Answer::Value { text: "a \"b\"".into(), kind: "string".into() });
-        assert_eq!(value(json!({ "type": "object", "value": { "a": [1, 2] } })), Answer::Value { text: "{\"a\":[1,2]}".into(), kind: "object".into() });
-        assert_eq!(value(json!({ "type": "object", "subtype": "null", "value": null })), Answer::Value { text: "null".into(), kind: "null".into() });
-        assert_eq!(value(json!({ "type": "undefined" })), Answer::Value { text: "undefined".into(), kind: "undefined".into() });
-        assert_eq!(value(json!({ "type": "number", "unserializableValue": "NaN" })), Answer::Value { text: "NaN".into(), kind: "number".into() });
+    fn an_answer_is_what_the_guard_made_of_it() {
+        assert_eq!(gave("value", "string", "a \"b\""), Answer::Value { text: "a \"b\"".into(), kind: "string".into() });
+        assert_eq!(gave("value", "object", "{\"a\":1}"), Answer::Value { text: "{\"a\":1}".into(), kind: "object".into() });
+        assert_eq!(gave("threw", "", "TypeError: x is null"), Answer::Threw("TypeError: x is null".into()));
+        for (what, how, said) in [("promise", "stopped", "can't wait"), ("unsendable", "stopped", "can't be sent")] {
+            let Answer::Stopped(why) = gave(how, what, "") else { panic!("{what}") };
+            assert!(why.contains(said), "{why}");
+        }
+    }
+
+    #[test]
+    fn nothing_but_the_guards_text_is_taken_for_an_answer() {
+        for result in [
+            json!({ "type": "object", "objectId": "1.2.3", "description": "Object" }),
+            json!({ "type": "object", "value": { "a": 1 } }),
+            json!({ "type": "string", "value": "made-up" }),
+            json!({ "type": "string", "value": "[\"value\",\"string\"]" }),
+            json!({ "type": "undefined" }),
+        ] {
+            assert!(answer_of(Ok(json!({ "result": result }))).is_err(), "{result}");
+        }
+        assert!(thrown("Error: made-up").is_err(), "what a script throws comes as text");
     }
 
     #[test]
     fn a_stopped_script_is_told_why_and_what_to_use_instead() {
-        let Some(Answer::Stopped(why)) = threw("EvalError: Possible side-effect in debug-evaluate\n    at <anonymous>:1:1") else { panic!() };
+        let Ok(Some(Answer::Stopped(why))) = thrown("EvalError: Possible side-effect in debug-evaluate\n    at <anonymous>:1:1") else { panic!() };
         assert!(why.contains("Nothing was changed") && why.contains("querySelector") && !why.contains("EvalError"), "{why}");
-        let Some(Answer::Threw(why)) = threw("TypeError: x is null") else { panic!() };
-        assert_eq!(why, "TypeError: x is null");
-        let Answer::Stopped(why) = value(json!({ "type": "object", "subtype": "promise", "value": {} })) else { panic!() };
-        assert!(why.contains("can't wait"), "{why}");
     }
 
     #[test]
     fn what_a_script_throws_is_told_apart_from_agentmuxs_own_words() {
-        let words = "stopped: the page's words";
-        assert_eq!(threw(words).unwrap().into_data(), json!({ "exception": words }));
-        let own = threw("EvalError: Possible side-effect in debug-evaluate").unwrap().into_data();
+        for words in ["stopped: the page's words", "Error: AgentMux: the page changed", "EvalError: Possible side-effect in debug-evaluate"] {
+            assert_eq!(gave("threw", "", words).into_data(), json!({ "exception": words }));
+        }
+        let own = thrown("EvalError: Possible side-effect in debug-evaluate").unwrap().unwrap().into_data();
         assert_eq!(own, json!({ "stopped": STOPPED }));
     }
 
     #[test]
     fn a_page_that_changed_right_before_the_script_means_it_did_not_run() {
-        assert_eq!(threw("Error: AgentMux: the page changed\n    at stop"), None);
+        assert_eq!(thrown("Error: AgentMux: the page changed\n    at stop"), Ok(None));
+    }
+
+    #[test]
+    fn a_script_that_could_go_on_later_is_told_by_its_async() {
+        for script in ["(async () => 1)()", "async function f() {}", "async  x => x", "({ async a() {} })", "({ async'a'() {} })", "({ async[k]() {} })", "({ async*a() {} })", "async/**/() => 1", "({ async\u{a0}a() {} })", "async\\u0061", "'async'; async()=>1"] {
+            assert!(has_async(script), "{script}");
+        }
+        for script in ["document.querySelectorAll('script[async]').length", "el.hasAttribute('async')", "document.scripts[0].async", "[...document.scripts].map((s) => s.async)", "asyncLoad", "isasync ", "const { async } = el; return async", "1"] {
+            assert!(!has_async(script), "{script}");
+        }
     }
 
     #[test]
@@ -299,24 +366,23 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_was_left_has_no_answer() {
-        for e in ["CDP Runtime.evaluate error: Inspected target navigated or closed", "CDP Runtime.evaluate error: Cannot find context with specified id"] {
-            assert_eq!(answer_of(Err(e.into())), Err(PAGE_LEFT.to_string()));
-        }
+    fn what_the_browser_says_of_a_call_that_failed_is_passed_on() {
+        assert_eq!(answer_of(Err(PAGE_LEFT.into())), Err(PAGE_LEFT.to_string()));
         assert_eq!(answer_of(Err("CDP timeout".into())), Err("CDP timeout".to_string()));
     }
 
     #[test]
-    fn a_script_that_did_not_end_or_whose_answer_cannot_be_sent_is_told_so() {
-        for (e, said) in [("CDP Runtime.evaluate error: Execution was terminated", "didn't end"), ("CDP Runtime.evaluate error: Object couldn't be returned by value", "can't be sent")] {
-            let Ok(Some(Answer::Stopped(why))) = answer_of(Err(e.into())) else { panic!("{e}") };
-            assert!(why.contains(said), "{why}");
-        }
+    fn a_script_that_did_not_end_is_told_so() {
+        let Ok(Some(Answer::Stopped(why))) = answer_of(Err("CDP Runtime.evaluate error: Execution was terminated".into())) else { panic!() };
+        assert!(why.contains("didn't end"), "{why}");
     }
 
     #[test]
-    fn the_script_comes_after_the_check_in_a_block_of_its_own() {
-        assert_eq!(in_one_step("agentmux1", "const a = 1; a // last"), "\"use strict\";\nagentmux1();\n{const a = 1; a // last\n}");
+    fn the_script_and_its_answer_come_after_the_check_in_the_same_step() {
+        assert_eq!(in_one_step("agentmux1", "() => (\n1\n)"), "\"use strict\";\nagentmux1();\nagentmux1.answer(() => (\n1\n))");
+        let read = |said: &str| syntax_error(&json!({ "exceptionDetails": { "exception": { "description": said } } }));
+        assert_eq!(read("SyntaxError: Unexpected token ')'\n    at x"), Some("SyntaxError: Unexpected token ')'".to_string()));
+        assert_eq!(syntax_error(&json!({ "exceptionDetails": { "exception": { "type": "object", "subtype": "null", "value": null } } })), None);
     }
 
     #[test]
