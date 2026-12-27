@@ -215,6 +215,8 @@ pub struct StoredFailure {
     pub resets_at_ms: Option<u64>,
     /// When it was recorded (unix ms); absent on one stored before this field.
     pub at_ms: Option<u64>,
+    /// When it was last hit (unix ms): later than `at_ms` when the same failure came again.
+    pub last_at_ms: Option<u64>,
     /// The provider's name for a usage limit's window, such as `seven_day`, when it said.
     pub limit_window: Option<String>,
 }
@@ -223,11 +225,13 @@ pub struct StoredFailure {
 /// can't read).
 pub fn failure_of_block(block: &Block) -> Option<StoredFailure> {
     let f = block.meta.get(blockcontroller::core::META_LAST_FAILURE)?;
+    let at = |field: &str| f.get(field).and_then(|r| r.as_u64());
     Some(StoredFailure {
         code: serde_json::from_value(f.get("code")?.clone()).ok()?,
         title: f.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
         resets_at_ms: f.get("resetsAtMs").and_then(|r| r.as_u64()),
-        at_ms: f.get(blockcontroller::core::META_FAILURE_AT_MS).and_then(|r| r.as_u64()),
+        at_ms: at(blockcontroller::core::META_FAILURE_AT_MS),
+        last_at_ms: at(blockcontroller::core::META_FAILURE_LAST_AT_MS).or_else(|| at(blockcontroller::core::META_FAILURE_AT_MS)),
         limit_window: f.get("limitWindow").and_then(|w| w.as_str()).map(str::to_string),
     })
 }
@@ -294,6 +298,7 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
             title: "Needs sign-in".to_string(),
             resets_at_ms: None,
             at_ms: block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).and_then(|at| at.as_u64()),
+            last_at_ms: None,
             limit_window: None,
         },
         None => return None,
@@ -307,6 +312,24 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
         None => block.meta.get(RUN_ACCOUNT_META_KEY).and_then(|a| a.as_str()).map(str::to_string),
     };
     Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id })
+}
+
+/// Why the agent on `block_id` could not work after `since_ms` (unix ms): a turn of its ended later than that on its sign-in, its
+/// account or its quota, and it is in none now. An older failure says nothing of its next turn, a fault that passes (the network,
+/// a busy provider) is no reason, and nor is a limit that is over at `now_ms`. It needs no controller. BLOCKING.
+pub fn could_not_work_since(mstore: &Store, block_id: &str, since_ms: u64, now_ms: u64) -> Option<String> {
+    let failure = failure_of_block(&mstore.get::<Block>(block_id).ok()??).filter(|f| f.last_at_ms.is_some_and(|at| at > since_ms))?;
+    let state = match failure.code {
+        FailureClass::Auth => AgentState::SignedOut,
+        FailureClass::AccountRefused => AgentState::Limited,
+        FailureClass::UsageLimit if failure.resets_at_ms.is_none_or(|at| at > now_ms) => AgentState::Limited,
+        _ => return None,
+    };
+    if in_turn(mstore, block_id) {
+        return None;
+    }
+    let since_ms = failure.at_ms.unwrap_or(now_ms);
+    Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id: None }.reason())
 }
 
 /// The block's state now and, while it is `limited` or `signed_out`, why.
@@ -779,6 +802,7 @@ mod tests {
         let hit_again = insert_block(&store, &[(blockcontroller::core::META_LAST_FAILURE, earlier)]);
         persist(&hit_again, Some(&limit));
         assert_eq!(stored(&hit_again).unwrap().at_ms, Some(1_234), "the same failure hit again keeps the first time");
+        assert!(stored(&hit_again).unwrap().last_at_ms.is_some_and(|at| at > 1_234), "and says when it came again");
         let transient = crate::agents::failure::classify(Some(1), None, "HTTP 429 rate_limit", None);
         persist(&hit_again, Some(&transient));
         assert_ne!(stored(&hit_again).unwrap().at_ms, Some(1_234), "another kind of failure starts over");

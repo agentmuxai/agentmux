@@ -55,7 +55,9 @@ A message never waits for a lead that was not told of it. When it arrives:
 - **Its lead was stopped by somebody** (the record of the stop, the one that also keeps a message from starting a stopped agent): the lead is not started. The message is raised to the person at once.
 - **Its lead has no pane,** on screen or parked: the same.
 - **Its lead has no process and nobody stopped it** (it crashed, its pane was restarted, AgentMux restarted), with its pane on screen or parked: it is started with the note, under the limits every start has. Messages that come together are one start, and each gets its answer.
-- **Its lead can't work or can't be started** (signed out, out of quota, no room for another agent): the message is raised to the person at once, and the agent's note gives the reason.
+- **Its lead can't work or can't be started** (it runs and is signed out, it is out of quota until a known time, there is no room for another agent): the message is raised to the person at once, and the agent's note gives the reason.
+
+A sign-in or an account that was refused before does not keep a lead from being started: it may have been put right since, and the turn finds out. When a turn of a lead that was told of a message then fails on its sign-in, its account or its quota, the timer raises the message at its next pass, with the reason, and does not start the lead again.
 
 A lead that somebody stops after it was told is noticed by the timer, which runs every minute, and its messages are raised then. Having no process at that moment is not a stop: a restart of AgentMux raises nothing.
 

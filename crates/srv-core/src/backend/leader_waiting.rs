@@ -93,6 +93,9 @@ pub trait Env {
     /// Whether somebody stopped the agent `lead` (its uid), by the record of the stop. An agent that only has no process now is not
     /// stopped: it crashed, or AgentMux restarts.
     fn is_stopped(&self, lead: &str) -> bool;
+    /// Why the agent `lead` (its uid) could not work since `told_at_ms` (unix ms): a turn of its ended later than that on its sign-in,
+    /// its account or its quota, and it is in none now. It starts nothing.
+    fn failed_since(&self, lead: &str, told_at_ms: u64) -> Option<String>;
     /// Keep `text` for the next turn of the agent `lead` (its uid). It starts none.
     fn leave_note(&self, lead: &str, text: &str);
     /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
@@ -186,7 +189,13 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
         quote_in_system_note(new.trust)
     );
     let (by, why) = match env.tell_lead(&lead, &text) {
-        Told::Yes => return Some(lead),
+        Told::Yes => {
+            // What it failed on before this says nothing of the turn it reads the note in.
+            if let Err(e) = store.jekt_waiting_told(new.target, new.msg_id, agentmux_common::time::now_ms()) {
+                tracing::warn!(error = %e, "leader confirm: could not note when a lead was told; only the 30 minutes pass its message on");
+            }
+            return Some(lead);
+        }
         Told::Stopped => (LEAD_STOPPED, "is stopped".to_string()),
         Told::NoPane => (LEAD_NOT_REACHED, "has no pane".to_string()),
         Told::No(why) => (LEAD_NOT_REACHED, format!("could not be told ({})", quote_in_system_note(&why))),
@@ -198,9 +207,11 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
     None
 }
 
-/// Who passed a message to the person when somebody stopped its lead, and when its lead could not be told of it.
+/// Who passed a message to the person when somebody stopped its lead, when its lead could not be told of it, and when it was told and
+/// its turn failed.
 const LEAD_STOPPED: &str = "lead-stopped";
 const LEAD_NOT_REACHED: &str = "lead-not-reached";
+const LEAD_FAILED: &str = "lead-failed";
 
 /// A recorded message whose lead won't answer.
 #[derive(Clone, Copy)]
@@ -292,6 +303,25 @@ pub fn pass_on_for_stopped_leads(store: &Store, env: &dyn Env, now: i64) -> usiz
     let count = passed.len();
     for group in by_agent_and_lead(passed) {
         tell_of_lead_not_told(store, env, &group, "is stopped");
+    }
+    count
+}
+
+/// Pass the messages on whose lead was told and can't answer: its turn since then failed on its sign-in, its account or its quota.
+/// The lead is not started again for them. How many.
+pub fn pass_on_for_failed_leads(store: &Store, env: &dyn Env, now: i64) -> usize {
+    let Ok(waiting) = store.jekt_waiting_overdue(now, 0) else { return 0 };
+    let mut reasons = std::collections::HashMap::new();
+    let told = waiting.iter().filter_map(|row| Some((row, u64::try_from(row.told_at_ms).ok().filter(|at| *at > 0)?)));
+    let failed = told.filter_map(|(row, told_at)| {
+        reasons.insert(row.asked(), env.failed_since(row.asked(), told_at)?);
+        Some(Passed::of(row))
+    });
+    let passed: Vec<_> = failed.filter(|m| decide_for_person(store, m, LEAD_FAILED, now)).collect();
+    let count = passed.len();
+    for group in by_agent_and_lead(passed) {
+        let why = reasons.get(group[0].asked).map(String::as_str).unwrap_or_default();
+        tell_of_lead_not_told(store, env, &group, &format!("was told and can't answer ({})", quote_in_system_note(why)));
     }
     count
 }
@@ -557,6 +587,10 @@ impl Env for Live<'_> {
         self.pane_of(lead).is_some_and(|block| self.stopped_in(&block))
     }
 
+    fn failed_since(&self, lead: &str, told_at_ms: u64) -> Option<String> {
+        crate::backend::agent_state::could_not_work_since(self.0, &self.pane_of(lead)?, told_at_ms, agentmux_common::time::now_ms_u64())
+    }
+
     fn leave_note(&self, lead: &str, text: &str) {
         if let Some(pane) = self.pane_of(lead) {
             crate::backend::blockcontroller::system_note_into_turn_or_hold(&pane, PASSED_ON_NOTE, text);
@@ -689,7 +723,7 @@ pub fn person_released(block_id: &str) {
     super::jekt_wait_panel::announce(&store, block_id);
 }
 
-/// One pass of the timer: the messages whose lead was stopped, then those no lead answered in time. The first one also tells the
+/// One pass of the timer: the messages whose lead was stopped or failed, then those no lead answered in time. The first one also tells the
 /// windows how the panes stand, for a window that opens after a restart.
 pub fn tick(store: &Store) -> usize {
     static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -697,7 +731,7 @@ pub fn tick(store: &Store) -> usize {
         super::jekt_wait_panel::announce_open(store);
     }
     let (env, now) = (Live(store), agentmux_common::time::now_secs() as i64);
-    pass_on_for_stopped_leads(store, &env, now) + raise_overdue(store, &env, now)
+    pass_on_for_stopped_leads(store, &env, now) + pass_on_for_failed_leads(store, &env, now) + raise_overdue(store, &env, now)
 }
 
 #[cfg(test)]
