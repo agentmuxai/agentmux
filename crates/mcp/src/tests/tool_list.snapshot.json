@@ -572,7 +572,7 @@
           "type": "string"
         },
         "scope": {
-          "description": "snapshot (and snapshot: true): read only one element's part of the page: a ref from a snapshot or find (e12), or, with no ref yet, a role and quoted name like dialog \"Edit item\" (or just \"Edit item\"): the first element find would list",
+          "description": "snapshot (and snapshot: true): read only one element's part of the page: a ref from a snapshot or find (e12), or, with no ref yet, a role and quoted name like dialog \"Edit item\" (or just \"Edit item\"): the first element find would list; or a bare role like main or tabpanel: the first element with that role",
           "type": "string"
         },
         "script": {
