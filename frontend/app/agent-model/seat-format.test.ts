@@ -130,11 +130,11 @@ describe("seat-format", () => {
 
     it("names a lead on another machine as it was set", () => {
         const seats = seatsByAgent([
-            { id: "uid-w", name: "W", seat: { role: "worker", lead: "AgentY@narko", set_at_ms: 1 } },
-            { id: "uid-x", name: "X", seat: { role: "worker", lead: "AgentX@narko", set_at_ms: 1 } },
+            { id: "uid-w", name: "W", seat: { role: "worker", lead: "AgentY@niche", set_at_ms: 1 } },
+            { id: "uid-x", name: "X", seat: { role: "worker", lead: "AgentX@niche", set_at_ms: 1 } },
         ]);
-        expect(seats.get("uid-w")?.lead).toEqual({ id: "AgentY@narko", name: "AgentY@narko" });
-        expect(seats.get("uid-x")?.lead?.name).toBe("AgentX@narko");
+        expect(seats.get("uid-w")?.lead).toEqual({ id: "AgentY@niche", name: "AgentY@niche" });
+        expect(seats.get("uid-x")?.lead?.name).toBe("AgentX@niche");
     });
 });
 
@@ -167,13 +167,13 @@ describe("further leads", () => {
         ...worker,
         also_leads: [
             { id: "uid-masty", name: "Masty" },
-            { id: "AgentY@narko", name: "AgentY@narko" },
+            { id: "AgentY@niche", name: "AgentY@niche" },
             { id: "uid-gone", name: null },
         ],
     };
 
     it("adds who else it reports to to the tooltip, after the lead", () => {
-        expect(seatTooltipLine(also)).toBe("Worker — reports to Camper — also reports to Masty, AgentY@narko, an agent on another machine — panes, layout, tabs");
+        expect(seatTooltipLine(also)).toBe("Worker — reports to Camper — also reports to Masty, AgentY@niche, an agent on another machine — panes, layout, tabs");
         expect(alsoReportsLine(worker)).toBeNull();
         expect(seatTooltipLine(worker)).toBe("Worker — reports to Camper — panes, layout, tabs");
     });
@@ -183,13 +183,13 @@ describe("further leads", () => {
         expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: many } })?.also_leads).toHaveLength(MAX_ALSO_LEADS);
         expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: [{ id: "", name: "x" }, 7, null] } })).toEqual(worker);
         const seats = seatsByAgent([
-            { id: "w", name: "W", seat: { role: "worker", lead: "uid-camper", also_leads: ["uid-masty", "AgentY@narko", "uid-x"], set_at_ms: 1 } },
+            { id: "w", name: "W", seat: { role: "worker", lead: "uid-camper", also_leads: ["uid-masty", "AgentY@niche", "uid-x"], set_at_ms: 1 } },
             { id: "uid-masty", name: "Masty" },
             { id: "uid-camper", name: "Camper" },
         ]);
         expect(seats.get("w")?.also_leads).toEqual([
             { id: "uid-masty", name: "Masty" },
-            { id: "AgentY@narko", name: "AgentY@narko" },
+            { id: "AgentY@niche", name: "AgentY@niche" },
             { id: "uid-x", name: null },
         ]);
         expect(seatsByAgent([{ id: "p", name: "P", seat: { role: "worker", set_at_ms: 1 } }]).get("p")).not.toHaveProperty("also_leads");

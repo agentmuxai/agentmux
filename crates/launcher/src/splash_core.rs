@@ -218,7 +218,7 @@ impl StageTimeline {
     /// interval creates its row already-done — no "running" frame is ever
     /// painted, so it just snaps to its final value instead of visibly
     /// counting up
-    /// (`docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md` §2 first
+    /// (`ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20` §2 first
     /// diagnosed this; fixed only on macOS at the time — see this module's
     /// doc comment for why it's here, for every platform, now).
     ///
@@ -558,7 +558,7 @@ pub fn accounted_ms(stages: &[StageEntry]) -> u64 {
 /// real elapsed time genuinely uncovered by any instrumented stage (process-
 /// spawn scheduling gaps, cef_init-end -> first-paint, etc.) — not a double-
 /// count or a bug; see
-/// `docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md` §5.
+/// `ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20` §5.
 /// `saturating_sub` guards the should-be-impossible case where accounted
 /// time exceeds the wall-clock total.
 #[cfg(any(target_os = "windows", target_os = "macos", test))]

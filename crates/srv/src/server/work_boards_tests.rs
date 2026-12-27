@@ -14,7 +14,7 @@ use crate::server::work_queue::{handle_work_claim, ClaimRequest};
 use crate::server::work_remote::{tasks_enqueue, tasks_list_for};
 use crate::server::AppState;
 
-const ACTOR: &str = "naki@narko";
+const ACTOR: &str = "naki@niche";
 
 fn create(state: &AppState, name: &str, agents: &[&str]) {
     let req = BoardsRequest {
@@ -137,10 +137,10 @@ async fn a_list_hides_the_boards_an_agent_does_not_see_and_says_when_more_waits_
     create(&state, "Work", &[]);
     file(&state, "t", Some("team")).await;
     file(&state, "w", Some("work")).await;
-    let all = tasks_list_for(&state, Some("someone@narko"), json!({ "board": "all" })).unwrap();
+    let all = tasks_list_for(&state, Some("someone@niche"), json!({ "board": "all" })).unwrap();
     let titles: Vec<&str> = all["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap()).collect();
     assert_eq!(titles, vec!["w"], "the Team board's task is not shown");
-    assert!(tasks_list_for(&state, Some("someone@narko"), json!({ "board": "team" })).is_err());
+    assert!(tasks_list_for(&state, Some("someone@niche"), json!({ "board": "team" })).is_err());
     // A task for the caller on another board is mentioned on the default board's list.
     let mut def = crate::backend::storage::agents::test_agent_def("zed-uid", "Zed", "claude", "host", 1, "");
     state.mstore.agent_def_insert(&mut def).unwrap();

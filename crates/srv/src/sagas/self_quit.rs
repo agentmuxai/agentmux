@@ -268,7 +268,7 @@ async fn run_policy(
     // The agent is wanted stopped from here on, so a restart that lands mid-teardown doesn't bring it back.
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
     let desired_before = state.mstore.must_get::<crate::backend::obj::Block>(block_id).ok().and_then(|b| desired_of(&b));
-    set_desired(&state.mstore, block_id, DESIRED_STOPPED);
+    set_desired(state, block_id, DESIRED_STOPPED);
     // Before the teardown: it ends the queue, and the block the pane's held messages are stored on.
     let typed = super::return_typed::return_waiting_typed(state, block_id);
     // 2–4. One teardown with the quit policy: releases claims, stops its
@@ -276,7 +276,7 @@ async fn run_policy(
     let (result, report) = crate::sagas::delete_block::run_with_policy(state, tab_id, block_id.to_string(), policy).await;
     // A close that failed with the agent still running leaves it wanted as it was, not stopped.
     if result.is_err() && crate::backend::blockcontroller::get_controller(block_id).is_some() {
-        set_desired(&state.mstore, block_id, desired_before.as_deref().unwrap_or(DESIRED_RUNNING));
+        set_desired(state, block_id, desired_before.as_deref().unwrap_or(DESIRED_RUNNING));
     }
     // The real counts even when the close failed after the teardown ran.
     let report = report.unwrap_or_default();

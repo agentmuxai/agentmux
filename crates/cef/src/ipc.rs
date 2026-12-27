@@ -437,7 +437,7 @@ async fn route_command(
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
         "open_external" => commands::platform::open_external_blocking(args).await,
-        "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
+        "reveal_in_file_explorer" | "allow_foreground" => commands::platform::file_manager(cmd, args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
         "show_save_file_dialog" | "show_save_layout_dialog" => commands::platform::show_save_dialog(cmd, args).await,
@@ -1068,70 +1068,20 @@ async fn route_command(
         "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
         "pane_media_revoke" => {
-            // User-facing revoke. Two steps, and BOTH are required:
-            //
-            // 1. drop the grant, so the page cannot silently re-acquire; and
-            // 2. reload the pane, which is the ONLY guaranteed way to stop a
-            //    capture already in flight. CEF exposes no media-capture
-            //    termination API (verified against the headers), and asking the
-            //    page to stop its own tracks would make a security control
-            //    depend on the page's cooperation.
-            //
-            // Grant first, then reload — the reverse order lets the reloaded
-            // page re-request and be auto-allowed by the grant that is about to
-            // be removed.
-            //
-            // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.7.
-            let block_id = args
-                .get("blockId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if block_id.is_empty() {
-                return Ok(serde_json::json!(false));
-            }
-            state.media_grants.lock().clear_pane(&block_id);
-            crate::browser_panes::media_prompt::cancel_pane_any_thread(&block_id);
-            crate::client::downloads::forget_pane(&block_id);
-            tracing::info!(
-                target: "pane-media",
-                %block_id,
-                "revoking media access — grants cleared, reloading pane to stop any live capture"
-            );
-            state.browser_panes.reload(&block_id, state);
-            Ok(serde_json::json!(true))
+            let block_id = args.get("blockId").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(crate::browser_panes::media_capture::revoke(state, block_id).await)
         }
-        "pane_media_permission_respond" => {
-            // The user's answer to a prompt raised by the browser-pane media
-            // permission handler. `allow` records a grant for
-            // (pane, origin, exactly the bits requested) and continues the
-            // page's getUserMedia; anything else denies.
-            //
-            // Hops to the CEF UI thread because the parked callback lives in a
-            // UI-thread-only registry (CefMediaAccessCallback is neither Send
-            // nor Sync). Unknown/duplicate ids resolve to a no-op there — an
-            // answer racing the timeout is ordinary, not an error.
-            //
-            // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.4.
-            let request_id = args
-                .get("requestId")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let allow = args
-                .get("allow")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if request_id == 0 {
-                return Ok(serde_json::json!(false));
-            }
-            let mut task = crate::browser_panes::media_prompt::RespondTask::new(
-                request_id,
-                allow,
-                state.clone(),
-            );
-            cef::post_task(cef::ThreadId::UI, Some(&mut task));
-            Ok(serde_json::json!(true))
+        // What the calling window's panes capture now: for a window that just loaded, or that saw a pane go.
+        "pane_media_captures" => {
+            let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
+            Ok(serde_json::json!(state.media_captures.lock().in_window(window_label)))
         }
+        // What the calling window's panes still ask: for a window that just began to listen.
+        "pane_media_questions" => {
+            let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
+            Ok(serde_json::json!(crate::browser_panes::media_prompt::open_in_window(state, window_label).await?))
+        }
+        "pane_media_permission_respond" => Ok(respond_media_permission(state, args)),
         "main_window_focus" => {
             // The app's own content in the window that sent it takes the keyboard.
             // Older frontends and other callers; the frontend sends `input_select`.
@@ -1186,6 +1136,23 @@ async fn lan_pairing_op(state: &Arc<AppState>, args: &serde_json::Value) -> Resu
     tokio::task::spawn_blocking(move || crate::client::backend_lan_pairing(&web_endpoint, &auth_key, &ipc_token, &body))
         .await
         .map_err(|e| format!("lan_pairing_op: {e}"))
+}
+
+/// The user's answer to a prompt raised by the browser-pane media permission handler. `allow` records a grant for (pane,
+/// origin, exactly the bits requested) and continues the page's getUserMedia; anything else denies.
+///
+/// Hops to the CEF UI thread because the parked callback lives in a UI-thread-only registry (CefMediaAccessCallback is
+/// neither Send nor Sync). Unknown/duplicate ids resolve to a no-op there: an answer racing the timeout is ordinary, not
+/// an error. SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.4.
+fn respond_media_permission(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {
+    let request_id = args.get("requestId").and_then(|v| v.as_u64()).unwrap_or(0);
+    let allow = args.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
+    if request_id == 0 {
+        return serde_json::json!(false);
+    }
+    let mut task = crate::browser_panes::media_prompt::RespondTask::new(request_id, allow, state.clone());
+    cef::post_task(cef::ThreadId::UI, Some(&mut task));
+    serde_json::json!(true)
 }
 
 fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {

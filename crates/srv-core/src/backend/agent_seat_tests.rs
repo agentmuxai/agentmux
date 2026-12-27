@@ -184,18 +184,18 @@ fn summary_in_names_the_lead() {
     assert_eq!(lone.lead, Some(SeatLead { id: "far".into(), name: None }));
 }
 
-/// A lead on another machine is shown as it was set ("AgentY@narko"), never as "not an agent here".
+/// A lead on another machine is shown as it was set ("AgentY@niche"), never as "not an agent here".
 #[test]
 fn a_lead_on_another_machine_is_named_as_set_and_a_uid_has_no_at_sign() {
-    assert!(is_remote_lead("AgentY@narko") && !is_remote_lead("2f8c0c0e-uid") && !is_remote_lead("agenty"));
-    let seat = AgentSeat { role: "worker".into(), lead: Some("AgentY@narko".into()), ..Default::default() };
-    assert_eq!(summarize(&seat, |_| None).lead, Some(SeatLead { id: "AgentY@narko".into(), name: Some("AgentY@narko".into()) }));
+    assert!(is_remote_lead("AgentY@niche") && !is_remote_lead("2f8c0c0e-uid") && !is_remote_lead("agenty"));
+    let seat = AgentSeat { role: "worker".into(), lead: Some("AgentY@niche".into()), ..Default::default() };
+    assert_eq!(summarize(&seat, |_| None).lead, Some(SeatLead { id: "AgentY@niche".into(), name: Some("AgentY@niche".into()) }));
     // A name this machine knows wins.
     assert_eq!(summarize(&seat, |_| Some("Renamed".into())).lead.unwrap().name.as_deref(), Some("Renamed"));
     // The checked remote lead is accepted by `validate`; a cycle through it cannot form (its own lead is on its machine).
-    let input = SeatInput { lead: Some("AgentY@narko".into()), ..input("worker") };
-    let ok = validate("me", &input, 1, |id| id == "AgentY@narko", |_| None).unwrap();
-    assert_eq!(ok.lead.as_deref(), Some("AgentY@narko"));
+    let input = SeatInput { lead: Some("AgentY@niche".into()), ..input("worker") };
+    let ok = validate("me", &input, 1, |id| id == "AgentY@niche", |_| None).unwrap();
+    assert_eq!(ok.lead.as_deref(), Some("AgentY@niche"));
     assert!(validate("me", &input, 1, |_| false, |_| None).unwrap_err().contains("is not an agent on this machine"));
 }
 
@@ -339,13 +339,13 @@ fn further_leads_add_no_cycle_and_a_stored_list_is_kept_less_the_new_primary() {
 
 #[test]
 fn further_leads_are_shown_with_their_names_and_left_out_when_there_are_none() {
-    let seat = AgentSeat { role: "worker".into(), also_leads: vec!["lead-2".into(), "AgentY@narko".into(), "gone".into()], ..Default::default() };
+    let seat = AgentSeat { role: "worker".into(), also_leads: vec!["lead-2".into(), "AgentY@niche".into(), "gone".into()], ..Default::default() };
     let got = summarize(&seat, |id| (id == "lead-2").then(|| "Camper".to_string())).also_leads.unwrap();
     assert_eq!(
         got,
         [
             SeatLead { id: "lead-2".into(), name: Some("Camper".into()) },
-            SeatLead { id: "AgentY@narko".into(), name: Some("AgentY@narko".into()) },
+            SeatLead { id: "AgentY@niche".into(), name: Some("AgentY@niche".into()) },
             SeatLead { id: "gone".into(), name: None },
         ]
     );

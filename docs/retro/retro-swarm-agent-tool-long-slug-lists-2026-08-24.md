@@ -33,7 +33,7 @@ a subagent (`Agent`, formerly `Task`) is Claude Code CLI's own built-in tool
 — AgentMux's own MCP server (`agentmux-mcp/src/main.rs`) defines unrelated
 tools (`Shell`, `Loop`, cron, UI automation) and has no `Agent`/`Task`/
 `Workflow` tool definition at all. This is explicit, documented policy, not
-an oversight: [`docs/analysis/ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md:259-264`](../analysis/ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md)
+an oversight: `ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md:259-264`
 states AgentMux is *"100%-observational by design, never triggering spawns
 itself"* — it only ever discovers a spawn by watching the JSONL transcript
 files Claude Code CLI writes to disk, after the fact.
@@ -234,7 +234,7 @@ specifically), but the identical fix will eventually be wanted here too.
 - `agentmux-mcp/src/main.rs` — AgentMux's own MCP tool list; no `Agent`/
   `Task`/`Workflow` tool defined here, confirming the tool is Claude Code
   CLI's own.
-- `docs/analysis/ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md:104-107,259-264`
+- `ANALYSIS_SUBAGENT_SPAWN_TAXONOMY_2026_07_14.md:104-107,259-264`
   — "100%-observational by design, never triggering spawns itself"; the
   on-disk JSONL format is explicitly undocumented-as-stable per Anthropic.
 - `agentmux-srv/src/backend/subagent_watcher/parse.rs:81-173,186-219` —

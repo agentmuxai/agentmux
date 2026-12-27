@@ -748,7 +748,8 @@ impl PackStore {
         let approval = self.widgets.approval(&wid);
         let theirs = |key: &str| Some(key) == signer || Some(key) == widget.signer.as_deref();
         let here = self.widgets.widgets_dir.join(&wid).exists();
-        let mine = installed.is_some_and(|r| r.widgets.contains_key(&wid));
+        // A folder at the id of a widget the pack dropped is the person's own; what was saved there is still the pack's.
+        let mine = installed.and_then(|r| r.widgets.get(&wid)).is_some_and(|hash| !hash.is_empty() || !here);
         let by_hand = !mine && here;
         if by_hand {
             // A widget installed by hand moves in and keeps its data, unless someone else signed it.
@@ -947,9 +948,18 @@ impl PackStore {
         crate::backend::json_keep::write_entries_removing(&self.data_dir.join(KEPT_FILE), &kept, &removed)
     }
 
+    /// Whether the files now in `widget`'s folder are the ones the person approved.
+    fn approved_as_it_is(&self, widget: &str) -> bool {
+        let here = folder_hash(&self.widgets.widgets_dir.join(widget));
+        here.is_some() && self.widgets.approval(widget).map(|a| a.hash) == here
+    }
+
     /// Removes a pack and its widgets. What they saved is kept for a pack of the same key unless the person ticked
     /// `delete`; for a pack nobody can be told to have made it is deleted, as there is nobody to keep it for. When the
     /// record can't be read it is kept.
+    ///
+    /// Only what the pack has now is taken from the widgets folder. A folder at the id of a widget it dropped is the
+    /// person's own: it stays, and one they approved stays as it is, with what it saved.
     pub fn remove(&self, id: &str, delete: bool, host: &dyn PackHost) -> Result<(), Refusal> {
         let _lock = self.hold(host)?;
         let (mut record, damaged) = self.record(id)?;
@@ -960,9 +970,14 @@ impl PackStore {
         }
         let pack_dir = self.pack_dir(id);
         let old = swap::swap_dir(&self.root).join("old");
-        let ids: Vec<String> = record.widgets.keys().cloned().collect();
-        let mut moves: Vec<swap::Move> =
-            ids.iter().map(|w| swap::Move::new(self.widgets.widgets_dir.join(w), old.join("widgets").join(w), None)).collect();
+        // A damaged record has no hashes, and names only what the pack has now.
+        let has_now = |w: &String| damaged || !record.widgets[w].is_empty();
+        let ids: Vec<String> = record.widgets.keys().filter(|w| has_now(w) || !self.approved_as_it_is(w)).cloned().collect();
+        let mut moves: Vec<swap::Move> = ids
+            .iter()
+            .filter(|w| has_now(w))
+            .map(|w| swap::Move::new(self.widgets.widgets_dir.join(w), old.join("widgets").join(w), None))
+            .collect();
         moves.push(swap::Move::new(pack_dir.join("current"), old.join("current"), None));
         moves.push(swap::Move::new(pack_dir.join(RECORD_FILE), old.join(RECORD_FILE), None));
         let kept_path = self.data_dir.join(KEPT_FILE);

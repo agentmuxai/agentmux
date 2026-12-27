@@ -731,6 +731,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
@@ -1319,7 +1327,7 @@
         {
             "command": "listrecentsessions",
             "method": "ListRecentSessionsCommand",
-            "dataType": "{ limit?: number; identity_id?: string }"
+            "dataType": "{ limit?: number; identity_id?: string; definition_id?: string }"
         },
         {
             "command": "lspsend",
@@ -1448,6 +1456,11 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
+            "send": "{}"
+        },
+        {
             "command": "waveinfo",
             "method": "MuxInfoCommand",
             "send": "null"
@@ -1495,6 +1508,18 @@
         {
             "command": "agent:memory:dream_groups",
             "method": "DreamGroupsCommand"
+        },
+        {
+            "command": "agent:memory:dream_all",
+            "method": "DreamAllCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_plan",
+            "method": "DreamAllPlanCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_stop",
+            "method": "DreamAllStopCommand"
         },
         {
             "command": "agent:memory:dream_now",
@@ -2023,6 +2048,14 @@
         {
             "command": "skill.get",
             "method": "SkillGetCommand"
+        },
+        {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
         },
         {
             "command": "skill.list",

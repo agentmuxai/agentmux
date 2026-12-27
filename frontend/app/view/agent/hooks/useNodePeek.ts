@@ -23,7 +23,7 @@
  * does not suppress hover events), and mounting the Portal-rendered
  * `PeekOverlay` under the cursor mid-drag was intermittently breaking the
  * browser's native selection-extend hit-testing — see
- * docs/plans/PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.md.
+ * PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.
  * Leave (unmount) is deliberately NOT gated: removing an overlay from
  * under the cursor doesn't reintroduce that hit-testing problem, and
  * freezing it too — reagentx P1 on PR #3470 — left a peek stuck open

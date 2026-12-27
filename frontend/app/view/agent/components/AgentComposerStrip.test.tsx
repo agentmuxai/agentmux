@@ -13,6 +13,8 @@
 
 import { cleanup, render, screen } from "@solidjs/testing-library";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -266,14 +268,16 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
     // b must FOLLOW a in document order.
     const precedes = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-    it("renders the Compact button BEFORE the ctx text when the ctx slot sits on the left side", () => {
-        const { container } = render(() => (
-            <AgentComposerStrip {...baseProps} onCompact={() => {}} contextTokens={40_000} contextWindow={200_000} />
-        ));
-        const compact = screen.getByRole("button", { name: "Compact" });
-        const ctxText = container.querySelector(".agent-composer-strip-ctx")!;
-        expect(compact.closest(".agent-composer-strip-row-left")).not.toBeNull();
-        expect(precedes(compact, ctxText)).toBe(true);
+    // A button takes the outer end of whichever side its item is on. The item is moved between sides, not redrawn,
+    // so the stylesheet orders it.
+    it("orders the buttons to the outer end of their side", () => {
+        const styles = readFileSync(join(__dirname, "../styles/_composer-strip.scss"), "utf8").replace(/\r\n/g, "\n");
+        for (const [side, order] of [["left", "-1"], ["right", "1"]]) {
+            const rule = new RegExp(
+                `\\.agent-composer-strip-row-${side}\\s+\\.agent-composer-strip-slot-measure\\s+> :is\\([^)]*compact-btn, \\.agent-composer-strip-log-btn\\) \\{\\s+order: ${order};`,
+            );
+            expect(styles).toMatch(rule);
+        }
     });
 
     it("orders a passive slot INSIDE an interactive one on the left side (auth inward of the runtime trigger)", () => {
@@ -332,26 +336,19 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
         expect(precedes(compact, shell)).toBe(true);
     });
 
-    it("mirrors the hostShell slot's internal order when it lands on the LEFT (degenerate one-slot case): Shell outermost-left, NATIVE badge inward", () => {
-        // Minimal pool: no controls (no blockAtom), no auth, no badge, no
-        // ctx — hostShell alone falls back to the left side (the "left
-        // must never be completely empty" fallback), putting it on the
-        // line's LEFT edge, where Shell must flip to the outer (first)
-        // position.
-        const { container } = render(() => (
-            <AgentComposerStrip logOpen={false} onToggleLog={() => {}} agentMode="host" />
-        ));
+    it("keeps Shell on the right when it is all there is", () => {
+        // No controls, no auth, no context: hostShell alone.
+        render(() => <AgentComposerStrip logOpen={false} onToggleLog={() => {}} agentMode="host" />);
         const shell = screen.getByRole("button", { name: /Shell/i });
-        const hostBadge = container.querySelector(".agent-composer-strip .runtime-badge")!;
-        expect(shell.closest(".agent-composer-strip-row-left")).not.toBeNull();
-        expect(precedes(shell, hostBadge)).toBe(true);
+        expect(shell.closest(".agent-composer-strip-row-right")).not.toBeNull();
     });
+
 });
 
 /**
  * The sign-in chip names the account: its email, shortened to 22 characters
  * (identity-model's shortenEmail), full address in the tooltip. The green dot
- * stays; without a recorded email it keeps saying "Logged in".
+ * stays; without a recorded email it says the account is there and its email unknown.
  */
 describe("AgentComposerStrip — sign-in chip shows the account email", () => {
     const chip = (container: HTMLElement) => container.querySelector(".agent-composer-strip-auth")!;
@@ -374,10 +371,37 @@ describe("AgentComposerStrip — sign-in chip shows the account email", () => {
         expect(chip(container)).toHaveTextContent("alice@example.com");
     });
 
-    it("keeps 'Logged in' when no email is known", () => {
-        const { container } = render(() => <AgentComposerStrip {...baseProps} authStatus="authenticated" />);
-        expect(chip(container)).toHaveTextContent("Logged in");
+    it("says the email is unknown when none is recorded and the provider is not known", () => {
+        const { container } = render(() => <AgentComposerStrip {...{ ...baseProps, providerId: undefined }} authStatus="authenticated" />);
+        expect(chip(container)).toHaveTextContent("Account (email unknown)");
+        expect(chip(container)).not.toHaveTextContent("Logged in");
         expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in to this agent's provider");
+    });
+
+    const key = { source: "cloud_key" as const, email: "sa@proj-a.iam.example.com", project: "proj-a" };
+
+    it("shows the key's address for a run on a Google Cloud key, not the linked account's", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} providerId="agy" authStatus="authenticated" authEmail="linked@example.com" runIdentity={key} />
+        ));
+        expect(chip(container)).not.toHaveTextContent("linked@");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in as sa@proj-a.iam.example.com (Google Cloud key, project proj-a)");
+    });
+
+    it("never stands a linked account's address in for a run whose address is unknown", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                providerId="agy"
+                authStatus="authenticated"
+                authEmail="linked@example.com"
+                runIdentity={{ source: "cloud_sign_in", project: "proj-a" }}
+            />
+        ));
+        expect(chip(container)).toHaveTextContent("Antigravity account (email unknown)");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe(
+            "Runs on a Google Cloud sign-in, project proj-a. AgentMux could not read which address it is for."
+        );
     });
 
     it("says 'Muse account (email unknown)' and why, for a provider whose address AgentMux reads but did not get", () => {
@@ -458,7 +482,7 @@ describe("AgentComposerStrip — sign-in chip switches account", () => {
                 onSwitchAccount={() => {}}
             />
         ));
-        expect(link(container)).toHaveTextContent("Logged in");
+        expect(link(container)).toHaveTextContent("Claude account (email unknown)");
     });
 
     it("a container agent's chip shows its account and switches it although the sign-in is checked later", async () => {

@@ -120,6 +120,9 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "terminal-closed":
             s.setError("The Sign in pane was closed before a login was detected. Try again.");
             break;
+        case "terminal-unchanged":
+            s.setError(t("login.noNewSignIn"));
+            break;
         case "terminal-unavailable":
             s.setError(
                 "Couldn't start a browser login or open the Sign in pane. The provider's CLI may also not be installed correctly (see the host log).",

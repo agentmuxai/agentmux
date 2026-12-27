@@ -55,10 +55,13 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:pending_account": null,
     "agent:prep": null,
     "agent:account_move": null,
+    "agent:run_identity": null,
     "agent:context": null,
     // the Supervisor's run of this conversation. The mode (the person's Off included), a mute and limits are the agent's:
     // srv keeps them on the pane for the same agent and removes them when a different one is launched into it.
     "supervisor:state": null,
+    // The summary of the leaving agent's initiatives (they are the agent's, kept by srv).
+    "supervisor:aims": null,
 };
 
 /**

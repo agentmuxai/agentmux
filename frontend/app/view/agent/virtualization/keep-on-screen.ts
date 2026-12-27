@@ -130,15 +130,22 @@ export interface DomAnchor {
     offsetPx: number;
 }
 
-/** Before a change to the rows: the topmost row on screen. One layout read, so only for a view change. */
-export function captureDomAnchor(scroller: HTMLElement | undefined, zoom: number): DomAnchor | null {
+/**
+ * Before a change to the rows: the topmost row on screen, or the topmost that is `steady` when there is one. One layout
+ * read, so only for a view change or an older page.
+ */
+export function captureDomAnchor(scroller: HTMLElement | undefined, zoom: number, steady: (id: string) => boolean = () => true): DomAnchor | null {
     if (!scroller) return null;
     const top = scroller.getBoundingClientRect().top; // perf:allow-layout-read — once per view change, before the rows change
+    let first: DomAnchor | null = null;
     for (const el of scroller.querySelectorAll<HTMLElement>("[data-node-id]")) {
         const box = el.getBoundingClientRect(); // perf:allow-layout-read — once per view change, before the rows change
-        if (box.bottom > top + 1 && el.dataset.nodeId) return { nodeId: el.dataset.nodeId, offsetPx: (top - box.top) / (zoom || 1) };
+        if (box.bottom <= top + 1 || !el.dataset.nodeId) continue;
+        const row = { nodeId: el.dataset.nodeId, offsetPx: (top - box.top) / (zoom || 1) };
+        if (steady(row.nodeId)) return row;
+        first ??= row;
     }
-    return null;
+    return first;
 }
 
 /** How far to scroll to put the anchor's row (or its successor) back, or null when none of them is drawn. */
@@ -154,9 +161,19 @@ function domShift(scroller: HTMLElement, anchor: DomAnchor, nodes: readonly Docu
     return null;
 }
 
+/**
+ * The list itself has just scrolled to `scrollTop`. When that is farther than the rows drawn around the screen reach,
+ * the rows there are drawn now: the scroll event says it a frame later, and that frame would be painted without them.
+ */
+export function drawAt(blockId: string | undefined, scrollTop: number, viewportPx: number): void {
+    const snap = blockId ? snapshotLayout(blockId) : null;
+    if (!blockId || !snap || Math.abs(scrollTop - snap.scrollTop) <= snap.overscanPx) return;
+    dispatchLayoutIfRegistered(blockId, { type: "Scrolled", scrollTop, viewportPx });
+}
+
 /** Frames a restore is repeated at most while the rows it moved are measured. */
 const SETTLE_FRAMES = 12;
-const settling = new Map<string, () => void>();
+const settling = new Map<string, { stop: () => void; drawn: boolean; moved: () => void; again: () => void }>();
 
 interface RestoreOnScreen {
     blockId: string;
@@ -164,12 +181,27 @@ interface RestoreOnScreen {
     rows: readonly OnScreenRow[];
     /** The topmost row as drawn, captured before a view change; held first when it is still drawn. */
     dom?: DomAnchor | null;
+    /**
+     * The change only puts rows in above `dom`, so nothing but the reader moves the scroll position from here on, also
+     * with a scroll that runs on from a wheel or a touch made before the change.
+     */
+    above?: boolean;
     latest: () => LayoutView | null | undefined;
     scroller: HTMLElement | undefined;
     nodes?: readonly DocumentNode[];
     zoom?: () => number;
     /** The pane follows the bottom: the follow flow holds it, so the repeats stop. */
     following?: () => boolean;
+}
+
+/** A jump goes somewhere else: whatever a change to the rows is still being held in place for `blockId` is let go. */
+export function stopKeepingOnScreen(blockId: string): void {
+    settling.get(blockId)?.stop();
+}
+
+/** Rows of `blockId` were just measured, before the paint: rows being kept in place are put right in this same frame. */
+export function rowsMeasured(blockId: string): void {
+    settling.get(blockId)?.again();
 }
 
 /** One restore: put the rows back where they were. True when nothing needed moving. */
@@ -195,33 +227,76 @@ function restoreOnce(o: RestoreOnScreen): boolean {
  * After the change: keep the rows where they were, in the slice and in `scroller`. The rows the change
  * made new (a run, a fold in its other state) stand on estimates until they are measured, a frame or
  * two later, and the rows above the reader move by the difference. So when the first restore moved
- * the scroll, it is repeated each frame until two passes in a row agree, the reader scrolls or the
- * pane follows the bottom (`following`; the slice's own bottom is the end of the virtualized rows, which a
- * reader in the turn's tail is always past).
+ * the scroll, it is repeated each frame until two passes in a row agree, the pane follows the bottom
+ * (`following`; the slice's own bottom is the end of the virtualized rows, which a reader in the turn's
+ * tail is always past) or the reader takes over. A wheel or a touch doesn't end it: the row goes with
+ * their scroll, and only what the rows above it do is put right. With `above`, that holds from the start.
+ * The browser's own anchoring is off
+ * meanwhile, so that a change of the scroll position is theirs.
  */
 export function restoreOnScreen(o: RestoreOnScreen): void {
     const { blockId, scroller } = o;
-    settling.get(blockId)?.();
-    settling.delete(blockId);
+    const running = settling.get(blockId);
+    // Another change while a drawn row is being put back: it is put back all the same, from where this one leaves the rows.
+    if (running?.drawn && !o.dom) {
+        restoreOnce(o);
+        return running.moved();
+    }
+    running?.stop();
     // Now: the slice's rows, which the change has already laid out. A drawn row is read from the DOM a frame
     // later: when the rows change, the container's height still has its old value for the rest of this task.
     if ((restoreOnce({ ...o, dom: null }) && !o.dom) || !scroller) return;
+    let dom = o.dom ?? null;
     let frame = 0;
     let agreed = 0;
     let raf = 0;
+    let scrolling = !!o.above && !!dom;
+    let leaving = false;
+    let at = scrolling ? scroller.scrollTop : 0; // perf:allow-layout-read — once per older page
+    /** Notes where the reader's scroll goes on from. Read only if they may scroll: the rows have just changed. */
+    const moved = (): void => {
+        if (scrolling) at = scroller.scrollTop; // perf:allow-layout-read — the reader scrolls while rows are put back
+    };
+    const anchoring = scroller.style.overflowAnchor;
+    scroller.style.overflowAnchor = "none";
     const stop = (): void => {
         cancelAnimationFrame(raf);
-        for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller.removeEventListener(type, stop);
-        if (settling.get(blockId) === stop) settling.delete(blockId);
+        scroller.style.overflowAnchor = anchoring;
+        for (const [type, fn] of listeners) scroller.removeEventListener(type, fn);
+        if (settling.get(blockId)?.stop === stop) settling.delete(blockId);
+    };
+    // A key or a press on the scrollbar goes to a place of its own: the rows are put back once, and then left to it.
+    const leaves = (): void => {
+        leaving = true;
+        if (frame > 0) stop();
+    };
+    const scrolls = (): void => {
+        if (!dom) return leaves();
+        if (scrolling) return;
+        scrolling = true;
+        moved();
+    };
+    const listeners = [["wheel", scrolls], ["touchmove", scrolls], ["pointerdown", leaves], ["keydown", leaves]] as const;
+    /** Content that got shorter takes the position up to its new end: that is no scroll of the reader's. */
+    const cutShort = (now: number): boolean => now < at && now >= scroller.scrollHeight - scroller.clientHeight - 1; // perf:allow-layout-read — a few frames after a view change
+    const put = (now: number): boolean => {
+        if (scrolling && dom && !cutShort(now)) dom = { ...dom, offsetPx: dom.offsetPx + now - at };
+        const still = restoreOnce({ ...o, dom });
+        moved();
+        return still;
+    };
+    const again = (): void => {
+        if (frame > 0 && !o.following?.()) put(scroller.scrollTop); // perf:allow-layout-read — rows just measured, before the paint
     };
     const pass = (): void => {
         const snap = snapshotLayout(blockId);
-        if (!snap || (o.following ? o.following() : atBottomOf(o.latest(), scroller.scrollTop, snap.viewportPx))) return stop(); // perf:allow-layout-read — a few frames after a view change
-        agreed = restoreOnce(o) ? agreed + 1 : 0;
-        if (agreed >= 2 || ++frame >= SETTLE_FRAMES) return stop();
+        const now = scroller.scrollTop; // perf:allow-layout-read — a few frames after a view change
+        if (!snap || (o.following ? o.following() : atBottomOf(o.latest(), now, snap.viewportPx))) return stop();
+        agreed = put(now) ? agreed + 1 : 0;
+        if (agreed >= 2 || ++frame >= SETTLE_FRAMES || leaving) return stop();
         raf = requestAnimationFrame(pass);
     };
-    for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller.addEventListener(type, stop, { passive: true });
-    settling.set(blockId, stop);
+    for (const [type, fn] of listeners) scroller.addEventListener(type, fn, { passive: true });
+    settling.set(blockId, { stop, drawn: !!dom, moved, again });
     raf = requestAnimationFrame(pass);
 }

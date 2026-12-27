@@ -3,7 +3,8 @@
 
 //! The notes an agent's lead gets from the Supervisor. One that it could not judge the agent: a run of turns that ended
 //! with no verdict means the agent stopped as usual, and nobody was told (the count is per agent and in memory; the note
-//! goes out once per run). One that the agent waits on the person, once per question.
+//! goes out once per run). One that the agent waits on the person, once per question. And one that reminders of one of
+//! its initiatives have stopped.
 
 use std::collections::HashMap;
 
@@ -59,11 +60,28 @@ pub fn tell(mstore: &Store, block: &Block, why: &str) {
         tracing::info!(target: "supervisor", agent = %name, "supervisor: no lead is open to tell that its turns were not judged");
         return;
     }
-    let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&note_text(&name, why)));
+    deliver(panes, &name, &note_text(&name, why));
+}
+
+/// Tell the lead of `block`'s agent that reminders of one of its initiatives have stopped. Nobody when it has no lead open:
+/// its chip and the initiatives panel say it.
+pub fn tell_reminders_stopped(mstore: &Store, block: &Block, initiative: &str) {
+    let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+    let name = mstore.agent_def_get(&def_id).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| def_id.clone());
+    deliver(crate::backend::quiet_watch::watcher_panes(mstore, &def_id, &[]), &name, &stopped_text(&name, initiative));
+}
+
+fn stopped_text(agent: &str, initiative: &str) -> String {
+    let initiative = super::initiative::plain(initiative);
+    format!("Reminders of {agent}'s initiative \"{initiative}\" have stopped: the last two led to no work. Changing or resuming it starts them again.")
+}
+
+fn deliver(panes: Vec<String>, agent: &str, text: &str) {
+    let text = format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(text));
     for pane in panes {
         let Some(target) = crate::backend::worker_notes::note_target(&pane) else { continue };
         if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
-            tracing::warn!(target: "supervisor", agent = %name, error = %e, "supervisor: could not tell the lead that its turns were not judged");
+            tracing::warn!(target: "supervisor", agent = %agent, error = %e, "supervisor: could not send the lead a note");
         }
     }
 }

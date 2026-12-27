@@ -177,6 +177,7 @@ pub fn build_app_state(
         identity_store: stores.identity_store,
         work_store: stores.work_store,
         cron_store: stores.cron_store,
+        jobs_are_the_hosts: stores.jobs_are_the_hosts,
         filestore: stores.filestore,
         global_transcript_store: stores.global_transcript_store,
         event_bus: bg.event_bus,

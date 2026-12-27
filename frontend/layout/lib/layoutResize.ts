@@ -111,7 +111,7 @@ export const MinBrowserPaneWidthPx = 250;
  * began with. A side that is already under its floor (a group whose smallest member is, `minExtentPx`) may not shrink
  * further but may grow: refusing every size under the floor made a border beside such a group move not at all, in
  * either direction, until the pointer had gone far enough to clear the floor on its own
- * (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md).
+ * (RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07).
  */
 export function sideStaysUsable(size: number, floor: number, startSize: number): boolean {
     return size >= Math.min(floor, startSize);

@@ -9,7 +9,7 @@
  * reducer as `FailureObserved` — which is what makes an authoritative
  * backend failure classification unconditionally end a working turn,
  * closing the "stuck Waiting after a rate-limit interruption" bug (see
- * docs/analysis/ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06.md).
+ * ANALYSIS_AGENT_INPUT_LIFECYCLE_RATELIMIT_SENDNOW_2026_07_06).
  * The *active failure itself* (`state.failure`) now lives in
  * `AgentPaneState` — this hook reads it back via the `failure` accessor
  * passed in, instead of holding its own local copy that nothing else could
@@ -40,7 +40,7 @@
  * offline/failed-turn.ts).
  *
  * Spec: docs/specs/SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16.md §4–§6,
- * docs/analysis/REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17.md §4.2,
+ * REPORT_TIMERS_DEADLINES_AND_CLOCKS_AUDIT_2026_10_17 §4.2,
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.3.
  */
 
@@ -59,6 +59,7 @@ import { formatResetTime } from "@/app/store/agent-unavailable";
 import { agoLabel, failureVerdict, inLabel, isAccountCause, type AccountState, type FailureVerdict, type JudgedFailure } from "../failure/failure-verdict";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
+import { isRefusedMessage } from "../failure/refused-message";
 import { IN_FLIGHT_BLOCKER, registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
 import { formatErrorReport } from "@/app/errors/error-report";
@@ -69,6 +70,7 @@ import { watchNoAnswerRow } from "../failure/no-answer-row";
 import { watchUnusableRouteRow } from "../failure/unusable-route-row";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { t } from "@/app/i18n/i18n";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
 
 /** How long an armed Take over waits for its confirming click. */
 export const TAKEOVER_CONFIRM_MS = 5000;
@@ -781,7 +783,8 @@ function dismissRow(s: FailureHookState, f: PaneFailure["data"]) {
     }
     // Before the row clears: a clear the recovery didn't hear
     // about first reads as the operator's send, not a dismiss.
-    opts.reconnect?.failureDismissed();
+    // Not for a message that was not sent: its row is not the turn the recovery tracks.
+    if (!isRefusedMessage(f)) opts.reconnect?.failureDismissed();
     // Dismissed is the person's answer: the limit's resend is not made behind it.
     cancelResend(s);
     // A message this pane refused has nobody to send it once the row is gone (not signed in, a send that failed, the
@@ -805,6 +808,7 @@ function rowActions(s: FailureHookState, pf: PaneFailure): FailureActions {
         // Same single-source forwarding as loginAgain above.
         loginViaTerminal: () => opts.onLoginViaTerminal(pf.turnAttempted ?? true),
         openAccounts: opts.onOpenAccounts,
+        openSettings: () => void openSettingsAt("advanced"),
         bindAccount: opts.onBindAccount ?? (() => {}),
         newSession: opts.onNewSession,
         toggleDetails: () => s.setExpanded((v) => !v),

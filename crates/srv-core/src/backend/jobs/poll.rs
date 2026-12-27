@@ -312,13 +312,13 @@ impl PollKind {
 
 /// Asks the question of every poll job that is due and starts a run for each new item. Returns how many runs it
 /// started or queued. `now` is a parameter so a test can step the clock.
-pub async fn poll_due(scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
+pub async fn poll_due(scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
     poll_due_of(PollKind::All, scheduler, all, check, state, now).await
 }
 
 /// [`poll_due`] for the jobs of one [`PollKind`]. The due questions are asked first, the `api` ones a few at a time
 /// and the rest one after another, and the answers are then handled in the jobs' order.
-pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
+pub async fn poll_due_of(kind: PollKind, scheduler: &Arc<CronScheduler>, all: &[CronJob], check: &Check, state: &mut PollState, now: i64) -> usize {
     // The job's event ids live with the run ledger (what the scheduler admits events against), which is not always the
     // store the jobs are listed from: the baseline and the items are claimed where `fire_event` looks.
     let Some(ledger) = scheduler.runs().cloned() else { return 0 };
@@ -403,7 +403,7 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
 }
 
 /// Offer the job the items of an answer it has not looked at, a few at a time: how many started a run.
-async fn offer_new(scheduler: &CronScheduler, job: &CronJob, query: &str, items: Vec<(String, Value)>, seen: &mut HashSet<String>) -> usize {
+async fn offer_new(scheduler: &Arc<CronScheduler>, job: &CronJob, query: &str, items: Vec<(String, Value)>, seen: &mut HashSet<String>) -> usize {
     let Some(ledger) = scheduler.runs() else { return 0 };
     let (mut tried, mut offered) = (0, 0);
     for (id, item) in items {

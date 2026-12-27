@@ -272,7 +272,7 @@ describe("AgentDocumentVirtualList — stick-to-bottom across pane resize", () =
 // content grow past the viewport for the first time. Every test above this
 // point resizes the *container* (clientHeight); these resize *content*
 // (scrollHeight) while clientHeight stays fixed — the one geometry
-// transition neither this file nor anchor.test.ts previously exercised, and
+// transition this file did not exercise before, and
 // exactly the case RO #2 (content-resize observer) exists to catch.
 describe("AgentDocumentVirtualList — first-ever overflow", () => {
     // Controlled clock for the user-input window (USER_INPUT_WINDOW_MS): only
@@ -327,30 +327,20 @@ describe("AgentDocumentVirtualList — first-ever overflow", () => {
         expect(viewState.stickToBottom()).toBe(true);
     });
 
-    it("does NOT force-pin over a legitimately captured head anchor (reagent P1 on PR #2834)", () => {
-        // Simulates the older-history pagination interaction directly: its
-        // anchor capture flips stickToBottom false — via captureHeadAnchor,
-        // not a real scroll-away — *before* this pane has ever overflowed,
-        // since a non-overflowing pane's scrollTop is always 0, which is always
-        // near the top. If content then overflows for the first time
-        // while that capture is in effect (e.g. the pagination restore's own
-        // direct scrollTo(), which never pins),
-        // the fix must not force stickToBottom back to true and blow away
-        // the just-restored reading position.
+    it("does NOT force-pin a reader who had left the bottom before the first overflow", () => {
+        // A page of older rows comes in above a reader who is not at the bottom, and the pane overflows for the first time.
         const { viewState, scrollRef } = setup();
         setGeometry(scrollRef, { scrollHeight: 200, clientHeight: 200, scrollTop: 0 });
 
-        viewState.captureHeadAnchor({ nodeId: "some-older-node", offsetPx: 40 });
+        viewState.disengageStickToBottom();
         expect(viewState.stickToBottom()).toBe(false);
 
-        // Pagination's restore lands the reader partway up a now-overflowing
-        // document — far from bottom by construction.
+        // Their place is partway up: far from the bottom.
         setGeometry(scrollRef, { scrollHeight: 900, scrollTop: 150 });
         scrollRef.dispatchEvent(new Event("scroll"));
         flushRaf();
 
         expect(viewState.stickToBottom()).toBe(false);
         expect(scrollRef.scrollTop).toBe(150); // untouched — not forced to bottom
-        expect(viewState.headAnchor()).toEqual({ nodeId: "some-older-node", offsetPx: 40 });
     });
 });

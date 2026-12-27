@@ -34,6 +34,7 @@
 import { Show } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { AgentDocumentView } from "../components/AgentDocumentView";
+import { EarlierMessagesStatus } from "../components/EarlierMessagesStatus";
 import { JumpToLastMessageButton } from "../components/JumpToLastMessageButton";
 import { useScrollToNode } from "../hooks/useScrollToNode";
 import { usePersonMessageJump } from "../hooks/usePersonMessageJump";
@@ -46,11 +47,45 @@ import { useHistoryMount } from "./history-mount";
 import { useHistoryNavigation } from "./history-navigation";
 import { useHistoryPaging } from "./history-paging";
 import { useHistoryPublishing } from "./history-publishing";
-import { createHistoryReader, type AgentHistoryViewProps } from "./history-reader-state";
+import { createHistoryReader, type AgentHistoryViewProps, type HistoryReader } from "./history-reader-state";
 import { HistoryNavigator } from "./HistoryNavigator";
 import { t } from "@/app/i18n/i18n";
 
 export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./history-reader-state";
+
+/** Up and Down between the person's messages here, and the landing Up from the conversation asks for. */
+function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: ReturnType<typeof useScrollToNode>["jumpTo"]) {
+    // Opened by Up from the conversation: Down past the newest message here goes back to it.
+    let cameFromConversation = false;
+    const messageJump = usePersonMessageJump(
+        props.blockId,
+        s.docNodes,
+        s.following,
+        (id) => jumpTo(id, undefined, "top"),
+        (reason) => {
+            if (cameFromConversation && props.onBackToConversation) props.onBackToConversation();
+            else s.scrollToBottom?.(reason);
+        },
+        historyEarlierMessages(s),
+        () => s.rootEl,
+    );
+    s.forgetLanding = () => {
+        cameFromConversation = false;
+    };
+    s.landOnNewest = (beforeLine, left) => {
+        cameFromConversation = true;
+        const mine = s.placeSeq;
+        // Two frames: the rows are in the list before the jump aims at one.
+        requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+                if (s.disposed || mine !== s.placeSeq) return;
+                if (!left?.()) messageJump.newest(beforeLine);
+                s.setLanding(false);
+            })
+        );
+    };
+    return messageJump;
+}
 
 /**
  * The reader is a shared state object (history-reader-state.ts) and a run of hook groups that act on
@@ -66,34 +101,14 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryPaging(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    // Opened by Up from the conversation: Down past the newest message here goes back to it.
-    let cameFromConversation = false;
-    const messageJump = usePersonMessageJump(
-        props.blockId,
-        s.docNodes,
-        s.following,
-        (id) => scroll.jumpTo(id, undefined, "top"),
-        (reason) => {
-            if (cameFromConversation && props.onBackToConversation) props.onBackToConversation();
-            else s.scrollToBottom?.(reason);
-        },
-        historyEarlierMessages(s),
-    );
-    s.forgetLanding = () => {
-        cameFromConversation = false;
-    };
-    s.landOnNewest = (beforeLine) => {
-        cameFromConversation = true;
-        // Two frames: the rows are in the list before the jump aims at one.
-        requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && messageJump.newest(beforeLine)));
-    };
+    const messageJump = useReaderJump(props, s, scroll.jumpTo);
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
             <div class="agent-history-header">
                 <div class="agent-history-title">{t("agentHistory.title")}</div>
                 <Show when={messageJump.canJump()}>
-                    <JumpToLastMessageButton atOldest={messageJump.atOldest} onClick={() => messageJump.previous()} />
+                    <JumpToLastMessageButton atOldest={messageJump.atOldest} phase={messageJump.phase} onClick={() => messageJump.previous()} />
                 </Show>
                 <HistoryNavigator
                     agentId={props.agentId}
@@ -103,6 +118,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     hasNewer={() => s.endLine() < s.totalLines()}
                     hasOlder={() => s.historyOffset() > 0}
                     onOpenArchive={s.act.openArchive}
+                    onPick={s.act.pickPlace}
                     onJump={s.act.jumpTo}
                     onShowNewer={() => void s.act.loadNewer()}
                     onShowOlder={() => void s.act.showOlder()}
@@ -138,6 +154,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                 <AgentDocumentView
                     followingRef={(f) => s.setFollowingSource(() => f)}
                     scrollToBottomRef={(fn) => (s.scrollToBottom = fn)}
+                    pageOlderRef={(fn) => (s.pageOlder = fn)}
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
                     onLoadOlder={s.act.loadOlder}
@@ -149,6 +166,9 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     jumpTargetId={messageJump.markedId}
                     zoomFactor={props.zoomFactor}
                 />
+                <div class="agent-transcript-actions">
+                    <EarlierMessagesStatus phase={messageJump.phase} />
+                </div>
             </div>
         </div>
     );

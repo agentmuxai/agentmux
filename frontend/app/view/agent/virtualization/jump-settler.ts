@@ -10,6 +10,7 @@
 import { snapshot as snapshotLayout, type LayoutView } from "@/app/store/agent-pane-layout-store";
 import { onCleanup, type Accessor } from "solid-js";
 import { scrollTranscriptTo } from "../scroll/one-way-flow";
+import { drawAt } from "./keep-on-screen";
 import { scrollPreviewTo } from "../scroll/preview-follow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
@@ -163,7 +164,11 @@ export function createJumpSettler(
     };
     s.settleNode = createNodeSettler({
         aim: aimAt,
-        write: (top) => s.scrollRef && scrollTranscriptTo(s.scrollRef, top),
+        write: (top) => {
+            if (!s.scrollRef) return;
+            scrollTranscriptTo(s.scrollRef, top);
+            drawAt(props.blockId, s.scrollRef.scrollTop, s.scrollRef.clientHeight); // perf:allow-layout-read — a jump the person asked for
+        },
         userActive: () => s.input.windowOpen() || s.input.pointerHeld(),
         viewKey: () => `${props.zoomFactor?.() ?? 1}:${s.scrollRef?.clientHeight ?? 0}`, // perf:allow-layout-read — same
         ready: () => layoutIsReady(props, s),

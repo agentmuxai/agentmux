@@ -258,7 +258,7 @@ describe("createPaneReadiness", () => {
     });
 });
 
-// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md section 9: a cover holds its
+// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 section 9: a cover holds its
 // pane's content until it's gone, and skips the fade nobody would see in a
 // hidden tab.
 describe("createPaneReadiness content hold", () => {

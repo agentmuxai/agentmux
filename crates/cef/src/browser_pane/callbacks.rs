@@ -433,13 +433,15 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
     crate::browser_panes::bounds::forget_hidden(browser_id);
     // The close it was marked for is done.
     crate::browser_pane::leaving::forget(browser_id);
+    // A page it was still waiting for never comes.
+    crate::credential_broker::challenge_kind::load_ended(browser_id);
 
     // Step 1 (Linux/macOS): destroy the deferred OverlayController.
     // Safe now because the Browser is fully torn down and Chromium has
     // drained any queued tasks holding `WeakPtr<View>` to its BrowserView.
     {
         let stashed = state.pending_overlay_destroy.lock().remove(label);
-        if let Some(controller) = stashed {
+        if let Some((_, controller)) = stashed {
             controller.destroy();
             tracing::info!(
                 label = %label,
@@ -637,6 +639,9 @@ pub fn on_loading_state_change_browser_pane(
     can_go_back: bool,
     can_go_forward: bool,
 ) {
+    if !is_loading {
+        crate::credential_broker::challenge_kind::load_ended(browser.identifier());
+    }
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         if !is_loading {
             // Navigation settled — either it committed normally or CEF's own

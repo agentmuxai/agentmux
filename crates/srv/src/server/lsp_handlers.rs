@@ -53,15 +53,17 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     );
 
     let lsp_supervisor_send = state.lsp_supervisor.clone();
+    let send_conn = conn_id.to_string();
     engine.register_typed(
         "lspsend",
         move |cmd: LspSendReq, _ctx| {
             let supervisor = lsp_supervisor_send.clone();
+            let conn = send_conn.clone();
             async move {
                 let message_json = serde_json::to_string(&cmd.message)
                     .map_err(|e| format!("lspsend serialize: {e}"))?;
                 supervisor
-                    .send(&cmd.server_id, &message_json)
+                    .send_for(&conn, &cmd.server_id, &message_json)
                     .await
                     .map_err(|e| e.to_wire_string())?;
                 Ok(())

@@ -523,6 +523,8 @@ impl StdoutReader {
                 now_ms,
             );
         }
+        // A helper that ended leaves the pane now, not at the end of this turn.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id_read, parsed);
         // A pass the CLI starts by itself: a finished background
         // task's `task_notification`, then a fresh `system/init` with
         // no input from srv (turn-model spec §4.2). Recorded so the
@@ -639,6 +641,9 @@ impl StdoutReader {
         // replaced process's late frame, which would free its replacement's hold.
         if self.inner_read.lock().unwrap().spawn_generation == self.my_generation_read {
             crate::identity::token_warmup::release(&self.block_id_read);
+            if parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
+                self.health_read.note_turn_failed();
+            }
         }
         // A runtime-config change (model/effort/permission)
         // arrived mid-turn and was deferred rather than

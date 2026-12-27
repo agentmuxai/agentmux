@@ -236,6 +236,9 @@ import type { CommandDeleteBundleData } from "@/types/rpc/CommandDeleteBundleDat
 import type { CommandDeleteIdentityAccountData } from "@/types/rpc/CommandDeleteIdentityAccountData";
 import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBlockData";
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
+import type { CommandDreamAllData } from "@/types/rpc/CommandDreamAllData";
+import type { CommandDreamAllPlanData } from "@/types/rpc/CommandDreamAllPlanData";
+import type { CommandDreamAllStopData } from "@/types/rpc/CommandDreamAllStopData";
 import type { CommandDreamApplyData } from "@/types/rpc/CommandDreamApplyData";
 import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
 import type { CommandDreamGroupsData } from "@/types/rpc/CommandDreamGroupsData";
@@ -381,8 +384,12 @@ import type { CommandSkillCatalogSetOptOutData } from "@/types/rpc/CommandSkillC
 import type { CommandSkillCatalogSetReachData } from "@/types/rpc/CommandSkillCatalogSetReachData";
 import type { CommandSkillCatalogUpsertData } from "@/types/rpc/CommandSkillCatalogUpsertData";
 import type { CommandSkillCatalogUpsertForBundleData } from "@/types/rpc/CommandSkillCatalogUpsertForBundleData";
+import type { CommandSkillLearnedListData } from "@/types/rpc/CommandSkillLearnedListData";
+import type { CommandSkillLearnedSetArchivedData } from "@/types/rpc/CommandSkillLearnedSetArchivedData";
 import type { CommandSkillUpsertData } from "@/types/rpc/CommandSkillUpsertData";
 import type { CommandSubprocessSpawnData } from "@/types/rpc/CommandSubprocessSpawnData";
+import type { CommandSupervisorInitiativesData } from "@/types/rpc/CommandSupervisorInitiativesData";
+import type { CommandSupervisorSaveInitiativeData } from "@/types/rpc/CommandSupervisorSaveInitiativeData";
 import type { CommandSupervisorSetModeData } from "@/types/rpc/CommandSupervisorSetModeData";
 import type { CommandToolDecisionData } from "@/types/rpc/CommandToolDecisionData";
 import type { CommandTurnGateAnswerData } from "@/types/rpc/CommandTurnGateAnswerData";
@@ -421,6 +428,8 @@ import type { DeleteDroneResp } from "@/types/rpc/DeleteDroneResp";
 import type { DeleteEditorFileReq } from "@/types/rpc/DeleteEditorFileReq";
 import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAccountResult";
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
+import type { DreamAllPlan } from "@/types/rpc/DreamAllPlan";
+import type { DreamAllResult } from "@/types/rpc/DreamAllResult";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
@@ -577,6 +586,7 @@ import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
 import type { LayoutOpenResult } from "@/types/rpc/LayoutOpenResult";
 import type { LayoutPreviewResult } from "@/types/rpc/LayoutPreviewResult";
 import type { LayoutSaveResult } from "@/types/rpc/LayoutSaveResult";
+import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { ListAssistantsReq } from "@/types/rpc/ListAssistantsReq";
 import type { ListDroneApprovalsReq } from "@/types/rpc/ListDroneApprovalsReq";
 import type { ListDronesReq } from "@/types/rpc/ListDronesReq";
@@ -615,6 +625,7 @@ import type { MuxBusLoginCancelResp } from "@/types/rpc/MuxBusLoginCancelResp";
 import type { MuxBusLoginReq } from "@/types/rpc/MuxBusLoginReq";
 import type { MuxBusLoginResp } from "@/types/rpc/MuxBusLoginResp";
 import type { MuxBusStatusResp } from "@/types/rpc/MuxBusStatusResp";
+import type { MuxBusUnlockKeyringResp } from "@/types/rpc/MuxBusUnlockKeyringResp";
 import type { MuxEvent } from "@/types/rpc/MuxEvent";
 import type { NamedAgentRow } from "@/types/rpc/NamedAgentRow";
 import type { NativeMemoryAdoptReport } from "@/types/rpc/NativeMemoryAdoptReport";
@@ -742,6 +753,7 @@ import type { SkillDeleteResult } from "@/types/rpc/SkillDeleteResult";
 import type { SkillExportResult } from "@/types/rpc/SkillExportResult";
 import type { SkillImportCommitResult } from "@/types/rpc/SkillImportCommitResult";
 import type { SkillImportPreview } from "@/types/rpc/SkillImportPreview";
+import type { SkillLearnedChanged } from "@/types/rpc/SkillLearnedChanged";
 import type { SkillListItem } from "@/types/rpc/SkillListItem";
 import type { SkillUnbindResult } from "@/types/rpc/SkillUnbindResult";
 import type { StartPageSetReq } from "@/types/rpc/StartPageSetReq";
@@ -750,6 +762,7 @@ import type { StartProviderAuthReq } from "@/types/rpc/StartProviderAuthReq";
 import type { StartSessionResult } from "@/types/rpc/StartSessionResult";
 import type { SubmitAuthCallbackReq } from "@/types/rpc/SubmitAuthCallbackReq";
 import type { SubscriptionRequest } from "@/types/rpc/SubscriptionRequest";
+import type { SupervisorInitiatives } from "@/types/rpc/SupervisorInitiatives";
 import type { TemplateUpdateDiff } from "@/types/rpc/TemplateUpdateDiff";
 import type { TmuxSessionReq } from "@/types/rpc/TmuxSessionReq";
 import type { TmuxSessionResult } from "@/types/rpc/TmuxSessionResult";
@@ -1811,6 +1824,22 @@ export const GeneratedApi = {
   ): Promise<FleetActionResult> {
     return client.rpcCall("fleet.check-limits", data, opts);
   },
+  // command "supervisor.initiatives"
+  SupervisorInitiativesCommand(
+    client: RpcClient,
+    data: CommandSupervisorInitiativesData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.initiatives", data, opts);
+  },
+  // command "supervisor.save-initiative"
+  SupervisorSaveInitiativeCommand(
+    client: RpcClient,
+    data: CommandSupervisorSaveInitiativeData,
+    opts?: RpcOpts
+  ): Promise<SupervisorInitiatives> {
+    return client.rpcCall("supervisor.save-initiative", data, opts);
+  },
   // command "supervisor.set-mode"
   SupervisorSetModeCommand(
     client: RpcClient,
@@ -2673,7 +2702,7 @@ export const GeneratedApi = {
   // command "listrecentsessions"
   ListRecentSessionsCommand(
     client: RpcClient,
-    data: { limit?: number; identity_id?: string },
+    data: { limit?: number; identity_id?: string; definition_id?: string },
     opts?: RpcOpts
   ): Promise<ListRecentSessionsResult> {
     return client.rpcCall("listrecentsessions", data, opts);
@@ -2808,6 +2837,10 @@ export const GeneratedApi = {
   MuxBusStatusCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusStatusResp> {
     return client.rpcCall("muxbus.status", {}, opts);
   },
+  // command "muxbus.unlock_keyring"
+  MuxBusUnlockKeyringCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusUnlockKeyringResp> {
+    return client.rpcCall("muxbus.unlock_keyring", {}, opts);
+  },
   // command "waveinfo"
   MuxInfoCommand(client: RpcClient, opts?: RpcOpts): Promise<AppInfoResult> {
     return client.rpcCall("waveinfo", null, opts);
@@ -2875,6 +2908,18 @@ export const GeneratedApi = {
   // command "agent:memory:dream_groups"
   DreamGroupsCommand(client: RpcClient, data: CommandDreamGroupsData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
     return client.rpcCall("agent:memory:dream_groups", data, opts);
+  },
+  // command "agent:memory:dream_all"
+  DreamAllCommand(client: RpcClient, data: CommandDreamAllData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all", data, opts);
+  },
+  // command "agent:memory:dream_all_plan"
+  DreamAllPlanCommand(client: RpcClient, data: CommandDreamAllPlanData, opts?: RpcOpts): Promise<DreamAllPlan> {
+    return client.rpcCall("agent:memory:dream_all_plan", data, opts);
+  },
+  // command "agent:memory:dream_all_stop"
+  DreamAllStopCommand(client: RpcClient, data: CommandDreamAllStopData, opts?: RpcOpts): Promise<DreamAllResult> {
+    return client.rpcCall("agent:memory:dream_all_stop", data, opts);
   },
   // command "agent:memory:dream_now"
   DreamNowCommand(client: RpcClient, data: CommandDreamNowData, opts?: RpcOpts): Promise<DreamNowResult> {
@@ -3623,6 +3668,22 @@ export const GeneratedApi = {
   // command "skill.get"
   SkillGetCommand(client: RpcClient, data: SkillAgentItemData, opts?: RpcOpts): Promise<Skill | null> {
     return client.rpcCall("skill.get", data, opts);
+  },
+  // command "skill.learned.list"
+  SkillLearnedListCommand(
+    client: RpcClient,
+    data: CommandSkillLearnedListData,
+    opts?: RpcOpts
+  ): Promise<Array<LearnedSkillItem>> {
+    return client.rpcCall("skill.learned.list", data, opts);
+  },
+  // command "skill.learned.set_archived"
+  SkillLearnedSetArchivedCommand(
+    client: RpcClient,
+    data: CommandSkillLearnedSetArchivedData,
+    opts?: RpcOpts
+  ): Promise<SkillLearnedChanged> {
+    return client.rpcCall("skill.learned.set_archived", data, opts);
   },
   // command "skill.list"
   SkillListCommand(client: RpcClient, data: SkillAgentScopeData, opts?: RpcOpts): Promise<Array<SkillListItem>> {

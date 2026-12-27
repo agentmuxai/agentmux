@@ -16,6 +16,32 @@ const rpc = vi.hoisted(() => ({
     DreamsListCommand: vi.fn(async (): Promise<unknown> => ({ dreams: [], second_model: false })),
     DreamsMetricsCommand: vi.fn(async (): Promise<unknown> => ({ answer: { taken_at_ms: 1_798_200_000_000, days: 30, agents: [] } })),
     ListAgentDefinitionsCommand: vi.fn(async (): Promise<unknown> => []),
+    // Every line of the All agents row at once: what it would do, and a run that is part way.
+    DreamAllPlanCommand: vi.fn(async (): Promise<unknown> => ({
+        will_dream: 12,
+        left_out: [
+            { reason: "unchanged", count: 24 },
+            { reason: "waiting", count: 3 },
+            { reason: "never", count: 1 },
+        ],
+        likely_reach: 8,
+        assistant_takes: false,
+        assistant_passes_left: 4,
+        assistant_passes_max: 16,
+        paid_proposals: true,
+        max_cost_usd: 12.34,
+        dreams_on: false,
+        batch: {
+            total: 128,
+            open: 96,
+            queued: 64,
+            waiting_for_assistant: 32,
+            waiting_for_limit: 16,
+            ready: 8,
+            stopped: 0,
+            left_at_limit: 4,
+        },
+    })),
 }));
 vi.mock("@/app/store/global", async (orig) => ({ ...(await orig<object>()), getSettingsKeyAtom: () => () => undefined }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
@@ -47,7 +73,10 @@ describe.skipIf(!BROWSER)("the Dreams page in a narrow pane", () => {
     it("is no wider than the pane, whichever group is open", async () => {
         const { container } = render(() => <DreamsManager />);
         await screen.findByText(/No dreams yet/);
+        fireEvent.change(screen.getByRole("combobox", { name: "Agent to dream" }), { target: { value: "*all" } });
+        await screen.findByText("12 agents have something new to dream about.");
         const passes = container.innerHTML;
+        expect(passes).toContain("dreams-all-progress");
         fireEvent.click(screen.getByRole("button", { name: /^Passes/ }));
         fireEvent.click(screen.getByRole("button", { name: "Metrics" }));
         await screen.findByText(/Nothing counted yet/);

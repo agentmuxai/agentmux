@@ -8,7 +8,7 @@ above everything else. Engineering cost and time are not constraints. Nothing
 in this plan is optional for cost reasons; every "measure first" step below is
 there because a decision depends on data, not to save work.
 **Related:**
-[`docs/analysis/ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md`](../analysis/ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md) (§6 is the starting point),
+`ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md` (§6 is the starting point),
 [`docs/specs/SPEC_AGENT_PANE_VIRTUALIZATION_REDESIGN.md`](SPEC_AGENT_PANE_VIRTUALIZATION_REDESIGN.md) (introduced the 50-node streaming buffer this spec replaces),
 [`docs/specs/SPEC_REPLACECHILD_CRASH_FULL_ANALYSIS_AND_FIX_2026-06-06.md`](SPEC_REPLACECHILD_CRASH_FULL_ANALYSIS_AND_FIX_2026-06-06.md) (the crash class every tail change must respect),
 [`docs/specs/SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md`](SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md) (the input-path rules §6.5 implements for streaming),
@@ -1201,7 +1201,7 @@ prerequisites shrink to what already shipped:
   still keeping at least one.
 - **A turn** starts at a `user_message` node (parser-produced or optimistic);
   nodes before the first one form a leading turn. Same rule as
-  `turnScopedFrontier` ([`frontend/app/view/agent/virtualization/streaming-buffer.ts`](../../frontend/app/view/agent/virtualization/streaming-buffer.ts),
+  `turnScopedFrontier` (`frontend/app/view/agent/virtualization/streaming-buffer.ts`,
   Phase 3b, §6.2). A turn is **finished** when it is not the
   last turn and none of its nodes is in progress (`isNodeInProgress`, same file).
 - **Kill switch:** `agent:livefeed` (default true). Off restores today's

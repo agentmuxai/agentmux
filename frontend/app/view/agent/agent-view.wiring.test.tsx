@@ -149,7 +149,7 @@ vi.mock("./components/AgentProgressBar", h.comp("AgentProgressBar"));
 vi.mock("./components/BtwOverlay", h.comp("BtwOverlay"));
 vi.mock("./components/AgentFindBandItem", h.comp("AgentFindBandItem"));
 vi.mock("./top-band/AgentTopBand", h.comp("AgentTopBand"));
-vi.mock("./components/HistoryLoadingRow", h.comp("HistoryLoadingRow"));
+vi.mock("./components/HistoryLoadingRow", async () => ({ ...(await h.comp("HistoryLoadingRow")()), historyStillLoading: () => false }));
 vi.mock("./components/AgentDocumentView", h.comp("AgentDocumentView"));
 vi.mock("./components/NewActivityPill", h.comp("NewActivityPill"));
 vi.mock("./components/JumpToLastMessageButton", h.comp("JumpToLastMessageButton"));
@@ -302,6 +302,7 @@ function freshFns() {
     };
     h.fns.account = h.withAny({
         authEmail: () => null,
+        runIdentity: () => undefined,
         canSwitchAccount: () => false,
         pendingAccountLabel: () => null,
         refreshLinkedAccountId: vi.fn(),

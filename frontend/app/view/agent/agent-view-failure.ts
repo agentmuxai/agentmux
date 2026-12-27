@@ -26,6 +26,7 @@ import { ownSendOf } from "./offline/own-send";
 import { retryMessage, useOfflineInput } from "./offline/useOfflineInput";
 import { createSpendCards } from "./spend-stopped";
 import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
+import { turnFailure } from "./failure/refused-message";
 
 export function useFailureHandling(p: {
     found: PaneFoundation;
@@ -68,7 +69,7 @@ export function useFailureHandling(p: {
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
-        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: paneModel.state.failure?.turnAttempted ?? false }),
+        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: turnFailure(paneModel.state.failure)?.turnAttempted ?? false }),
         // "Sign in again" restarts the controller on success: disabled while the pane works. paneBusy
         // alone goes dark for a turn held only by background work, whose controller is still live.
         busy: () => p.sending.paneBusy() || workingFromPhase(paneModel.state.turnPhase),

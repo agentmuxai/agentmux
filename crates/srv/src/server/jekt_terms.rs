@@ -18,6 +18,7 @@ fn made_here(auth_via: super::auth::ReactiveAuthVia, req: &InjectionRequest) -> 
 fn apply(req: &mut InjectionRequest) -> Result<(), String> {
     let terms = Terms::of(req);
     let (_, reply) = settle(&terms)?;
+    let expires_in = terms.expires_in;
     // A quote is refused here, before anything is sent, when this machine did not hear the person say it (draft 8.3 step 1).
     if let (Some(source), Some(quote_of)) = (req.source_agent.as_deref(), terms.quote_of) {
         crate::backend::jekt_quotes::find(source, quote_of, agentmux_common::time::now_secs())?;
@@ -29,6 +30,11 @@ fn apply(req: &mut InjectionRequest) -> Result<(), String> {
     // `optional` is what a v1 message means by saying nothing: it stays unsaid.
     if reply.as_str() != "optional" || req.reply.is_some() {
         req.reply = Some(reply.as_str().to_string());
+    }
+    // `expires_in` counts from now, so it holds for a message kept here for later too. An earlier deadline stands.
+    if let Some(secs) = expires_in {
+        let at = agentmux_common::time::now_ms().saturating_add((secs as i64).saturating_mul(1000));
+        req.expires_at_ms = Some(req.expires_at_ms.map_or(at, |sent| sent.min(at)));
     }
     Ok(())
 }
@@ -282,6 +288,22 @@ mod tests {
         let mut anon = quoting("quote-agent-b", Some("release"));
         assert!(attach_attested(&store, "", via, &mut anon).is_some());
         assert!(anon.v2.is_none());
+    }
+
+    #[test]
+    fn expires_in_is_the_deadline_of_a_message_kept_here_too() {
+        let asked = |sent: Option<i64>| {
+            let mut req = request(None, None);
+            req.terms = Some(Box::new(MessageTerms { expires_in: Some(600), ..Default::default() }));
+            req.expires_at_ms = sent;
+            assert!(settle_terms(super::super::auth::ReactiveAuthVia::FullAuthKey, &mut req).is_none());
+            req
+        };
+        let before = agentmux_common::time::now_ms();
+        let row = super::super::jekt_hold::held_row(&asked(None), "r-expires".into(), before);
+        let at = row.sender_expires_at_ms.expect("the held row has the deadline");
+        assert!((before + 600_000..=agentmux_common::time::now_ms() + 600_000).contains(&at), "{at}");
+        assert_eq!(asked(Some(before + 1_000)).expires_at_ms, Some(before + 1_000), "an earlier one stands");
     }
 
     #[test]

@@ -15,7 +15,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
-import { agentDraft, rememberSent, saveAgentDraft } from "../agent-input-history";
+import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
 import type { ComposerCtx } from "./composer-context";
@@ -225,6 +225,7 @@ export function handleSend(c: ComposerCtx): boolean {
  */
 export function restoreDraftOnMount(c: ComposerCtx): void {
     if (!c.textarea()) return;
+    void restoreDraftFiles(c);
     const restore = (draft: string | undefined) => {
         const ta = c.textarea();
         if (!draft || !ta || ta.value) return;
@@ -235,4 +236,17 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
     const draft = c.draftBlockId ? getComposerDraft(c.draftBlockId) : undefined;
     if (draft) restore(draft);
     else if (c.historyAgent) void agentDraft(c.historyAgent).then(restore);
+}
+
+/** The files of messages that never went, kept with the agent's draft, back into the tray. */
+async function restoreDraftFiles(c: ComposerCtx): Promise<void> {
+    const agent = c.historyAgent;
+    const tray = c.attachmentDraft;
+    if (!agent || !tray) return;
+    const files = await takeDraftFiles(agent);
+    if (files.length === 0) return;
+    // Gone while srv answered: a tray nobody shows would lose them, so they stay with the draft.
+    if (!c.textarea()?.isConnected) return void (await keepDraftFiles(agent, files));
+    const has = tray.refs();
+    await tray.restoreRefs(files.filter((file) => !has.some((h) => h.id === file.id)));
 }

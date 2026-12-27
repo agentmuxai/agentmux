@@ -93,14 +93,14 @@ describe("BroadcastDock", () => {
         expect(note(container)!.textContent).toContain("Sent to 1 agent");
     });
 
-    it("says kept, not sent to 0 agents, when every agent's copy is only kept for later", async () => {
-        const model = modelStub(["a"], { succeeded: [], failed: [], held: [{ id: "a", note: "signed out" }] });
+    it("says a message that was only kept for later was kept, not sent to 0 agents", async () => {
+        const model = modelStub(["a"], { succeeded: [], failed: [], held: [{ id: "a", note: "it is stopped" }] });
         const { container } = render(() => <BroadcastDock model={model} agents={agents} />);
-        fireEvent.input(box(container), { target: { value: "hello" } });
+        fireEvent.input(box(container), { target: { value: "later" } });
         enter(container);
         await settle();
-        expect(note(container)!.textContent).toBe("Kept for 1 agent");
         expect(box(container).value).toBe("");
+        expect(note(container)!.textContent).toBe("Not sent yet: kept for 1 agent");
     });
 
     it("sends on Ctrl+Enter too", () => {

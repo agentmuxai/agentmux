@@ -14,6 +14,6 @@ mod tests {
     #[test]
     fn a_test_that_names_no_home_gets_a_temporary_one() {
         let home = agentmux_common::home::dir().expect("a home");
-        assert!(home.starts_with(std::env::temp_dir()), "{}", home.display());
+        assert!(home.starts_with(agentmux_common::home::temp_folder_for_tests()), "{}", home.display());
     }
 }

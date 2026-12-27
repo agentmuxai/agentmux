@@ -17,6 +17,7 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { sortByLastUsed } from "@/app/view/agent/agent-recency";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import type { MuxEventPayloads } from "@/app/store/mps-events.generated";
 import type { AgentDefinition } from "@/app/store/rpc-api";
@@ -95,7 +96,8 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         });
         void this.refresh();
         void this.loadAgents();
-        this.unsubChanged = onMuxEvent(adapter.changedEvent, () => void this.refresh());
+        const stops = [onMuxEvent(adapter.changedEvent, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     async refresh(): Promise<void> {

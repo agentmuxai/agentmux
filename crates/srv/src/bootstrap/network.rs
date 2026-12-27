@@ -102,7 +102,7 @@ pub async fn bind_listeners_and_network(
 /// Loopback, OS-chosen ports — or, headless only, the fixed ports it was given (`--web-port` /
 /// `--ws-port`, SPEC_SRV_HEADLESS_MODE_2026_09_26.md). Not headless: the next two free ports of
 /// `lan::ports::LAN_PORT_RANGE`, so one firewall rule on that range covers every build and update
-/// (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md §4.1); OS-chosen only if the range is exhausted.
+/// (SPEC_LAN_FIREWALL_SETUP_2026_10_01 §4.1); OS-chosen only if the range is exhausted.
 async fn bind_startup_listeners() -> (TcpListener, TcpListener) {
     if agentmux_common::server_kind::caps().listen_shape != agentmux_common::server_kind::ListenShape::LanPortRange {
         let web_bind = crate::headless::startup_bind_addr(crate::headless::Listener::Web);

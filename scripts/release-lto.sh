@@ -13,7 +13,7 @@
 # the hosted macOS (7 GB) and Windows (16 GB) runners have, so it pages, for a time that differs widely between runs.
 # Thin LTO took 48 minutes for the server against 76 on macOS and 25 against 39 on Windows (one run each), and the
 # server packages already ship a thin-LTO server (the fast-release profile). codegen-units, opt-level and strip stay as
-# Cargo.toml has them.
+# Cargo.toml has them, except for the macOS server (build_srv in scripts/package-macos.sh).
 #
 # The server and the host together, not the server alone: they share cargo's output folder, and a dependency built for
 # one LTO setting is built again for the other. Linux keeps full LTO, and so do the remote helpers, which are the same

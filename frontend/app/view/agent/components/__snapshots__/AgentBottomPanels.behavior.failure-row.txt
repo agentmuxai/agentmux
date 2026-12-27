@@ -24,7 +24,7 @@
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
-  <div data-stand=PaneRow data-props={"accent":"\"danger\"","actions":"[{\"label\":\"Log in\"}]","expanded":"true","meta":"\"401\"","sigil":"\"!\"","title":"\"Auth failed\""}>
+  <div data-stand=PaneRow data-props={"accent":"\"danger\"","actions":"[{\"label\":\"Log in\"}]","expanded":"true","meta":"\"401\"","sigil":"\"!\"","title":"\"Auth failed\"","wrap":"undefined"}>
     <div class=agent-failure-detail>
       <div>
         "The login expired"
@@ -66,7 +66,7 @@
   <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
-  <div data-stand=PaneRow data-props={"accent":"\"danger\"","actions":"[{\"label\":\"Log in\"}]","expanded":"true","meta":"\"401\"","sigil":"\"!\"","title":"\"Auth failed\""}>
+  <div data-stand=PaneRow data-props={"accent":"\"danger\"","actions":"[{\"label\":\"Log in\"}]","expanded":"true","meta":"\"401\"","sigil":"\"!\"","title":"\"Auth failed\"","wrap":"undefined"}>
     <div class=agent-failure-detail>
       <div>
         "The login expired"

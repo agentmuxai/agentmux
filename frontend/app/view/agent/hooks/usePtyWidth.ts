@@ -27,8 +27,8 @@
  *
  * Caveats: (a) lines already in the live-log buffer stay wrapped at the cols
  * active when they were captured — only NEW output reflows
- * (`docs/analysis/AGENT_PANE_PTY_WRAP_2026_05_23.md`); (b) the initial-resize
- * race and its fix are in `docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md`.
+ * (`AGENT_PANE_PTY_WRAP_2026_05_23`); (b) the initial-resize
+ * race and its fix are in `AGENT_PANE_PTY_RESIZE_RACE_2026_06_16`.
  */
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -84,7 +84,7 @@ function readFontSizePx(el: HTMLElement): number {
  * (`launch-flow.ts` Phase 3 → `shell.rs::pty_size_from_rt_opts`), so the agent
  * CLI is born at the right width instead of relying on a post-spawn resize that
  * races controller startup. See
- * docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+ * AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
  */
 export function computeTermSizeFromEl(
     el: HTMLElement | undefined,
@@ -147,7 +147,7 @@ export function usePtyWidth(opts: UsePtyWidthOpts): void {
         // The initial width is normally already correct: the launch flow seeds
         // the PTY at spawn via `rtopts.termsize` (launch-flow.ts), so this send
         // is a correction, not the thing that fixes wrap.
-        // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+        // See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
         let controllerReady = false;
         let pendingCols: number | null = null;
 

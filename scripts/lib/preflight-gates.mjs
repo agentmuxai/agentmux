@@ -30,6 +30,7 @@ export const GATES = [
     { id: "claude-md-references", name: "no reference to the removed CLAUDE.md", cmd: ["bash", "scripts/check-claude-md-references.sh"] },
     { id: "doc-links", name: "doc links resolve", cmd: ["node", "scripts/check-doc-links.mjs"] },
     { id: "docs-dir-map", name: "docs/ directory map", cmd: ["node", "scripts/check-docs-dir-map.mjs"] },
+    { id: "closed-docs-folders", name: "closed docs folders stay empty", cmd: ["node", "scripts/check-closed-docs-folders.mjs"] },
     { id: "new-spec-status", name: "a new spec does not say it is unbuilt", cmd: ["node", "scripts/check-new-spec-status.mjs"] },
     { id: "menu-positioning", name: "menu positioning", cmd: ["bash", "scripts/check-menu-positioning.sh"] },
     { id: "scrollbar-cursor", name: "scrollbar cursor", cmd: ["bash", "scripts/check-scrollbar-cursor.sh"] },

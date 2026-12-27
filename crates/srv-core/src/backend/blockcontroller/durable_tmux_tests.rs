@@ -83,6 +83,7 @@ fn backlogged_client() -> Client {
         writer,
         rx,
         read_task,
+        drew_screen: true,
     }
 }
 
@@ -220,7 +221,7 @@ async fn a_cancelled_password_is_not_asked_again() {
             session_over: false
         }
     );
-    let line = format!("Could not log in to {conn} (user@amx-cancelled-password.invalid: Permission denied (publickey,password).). Press to try again.");
+    let line = format!("Could not log in to {conn} (user@amx-cancelled-password.invalid: Permission denied (publickey,password).). Press Enter to try again.");
     let noted = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if term_of(&state, &block).contains(&line) {
@@ -263,6 +264,7 @@ mod controller_e2e {
     use std::time::Duration;
 
     use agentmux_remote::frame::Frame;
+    use super::super::super::durable_ssh::tests::{marked_let_go, stored_pane};
     use agentmux_tmux_testkit::{require_tmux, tmux_bin};
     use tokio::sync::{mpsc, watch};
 
@@ -528,7 +530,8 @@ os.execvp(argv[0], argv)
         let socket_dir = dir.path().join("sockets");
         std::fs::create_dir_all(&socket_dir).unwrap();
         let state = core_parts();
-        let block = "tmux-e2e-quit";
+        let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0004";
+        stored_pane(&state, block, true);
         let conn = "amx-e2e-quit-host";
         let session = "amx-e2e-quit";
         let env = fake_env(dir.path(), &socket_dir, None);
@@ -550,6 +553,184 @@ os.execvp(argv[0], argv)
             .expect("the task joins");
         assert!(ended.is_none(), "a detach leaves without ending the session");
         assert!(sessions(&socket_dir, &bin).contains(session), "the session is still there for the next start");
+        assert!(!marked_let_go(&state, block), "a pane that attached holds its session again");
         run_tmux(&socket_dir, &bin, &["kill-server"]);
+    }
+
+    /// An `ssh` that logs its remote command, then runs `script` when it is asked to attach.
+    fn scripted_ssh(dir: &Path, script: &str) -> PathBuf {
+        let sh = dir.join("scripted_ssh");
+        std::fs::write(&sh, format!("#!/bin/sh\nfor last; do :; done\necho \"$last\" >> '{}'\ncase \"$last\" in *new-session*) ;; *) exit 0;; esac\n{script}\n", dir.join("log").display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh
+    }
+
+    fn logged(dir: &Path, needle: &str) -> usize {
+        std::fs::read_to_string(dir.join("log")).unwrap_or_default().lines().filter(|l| l.contains(needle)).count()
+    }
+
+    fn any_version() -> (String, Version) {
+        ("tmux".to_string(), Version::parse("tmux 3.4").unwrap())
+    }
+
+    /// The session opened from another pane or computer detaches this client, which exits 0 like one whose shell ended. The
+    /// pane must keep the session, say so, and neither take it back nor end it when it closes.
+    #[tokio::test]
+    async fn a_client_detached_from_elsewhere_keeps_the_session_and_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf '\033[?1049hwork\033[?1049l\r\n[detached (from session amx-away)]\r\nConnection to host closed.\r\n'; exit 0");
+        let state = core_parts();
+        let block = "5b1c0a52-6d0e-4b0b-9a53-0f1c5f7f0003";
+        stored_pane(&state, block, false);
+        let client = e2e_client(&state, block, "amx-detached-host", "amx-away", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn(async move {
+            client.run(input_rx, leave_rx, Box::new(move |done| {
+                let _ = stopped_tx.send(done);
+            })).await
+        });
+        let stopped = tokio::time::timeout(Duration::from_secs(15), stopped_rx).await.expect("the pane is shown stopped").expect("it waits for the person");
+        assert!(!stopped.session_over, "the session id is kept");
+        until_term(&state, block, "still runs on amx-detached-host").await;
+        assert!(marked_let_go(&state, block), "so deleting it after its window was closed and kept leaves the session too");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(logged(dir.path(), "new-session"), 1, "it does not take the session back");
+        leave_tx.send(Leave::End).unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(10), run).await.expect("closing leaves").unwrap(), None);
+        assert_eq!(logged(dir.path(), "kill-session"), 0, "someone else has the session now");
+    }
+
+    /// The pane lost its link, and the session may be open on another computer by now: closing the pane asks tmux to end it
+    /// only when nobody is attached.
+    #[tokio::test]
+    async fn closing_a_pane_that_is_reconnecting_ends_its_session_only_when_nobody_is_attached() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf 'ssh: connect to host h port 22: Connection refused\r\n'; exit 255");
+        let state = core_parts();
+        let block = "tmux-closed-while-reconnecting";
+        let client = e2e_client(&state, block, "amx-closing-host", "amx-closing", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+        until_term(&state, block, "Disconnected from amx-closing-host").await;
+        leave_tx.send(Leave::End).unwrap();
+        tokio::time::timeout(Duration::from_secs(20), run).await.expect("closing leaves").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        let ends: Vec<&str> = log.lines().filter(|l| l.contains("kill-session")).collect();
+        assert!(matches!(ends[..], [one] if one.contains("if-shell") && one.contains("session_attached")), "{ends:?}");
+    }
+
+    /// The pane is closed while its `ssh` is still on the way (silent, or asking for a password under the host's greeting): it
+    /// never had the session, which may be open on another computer. The host is asked again, as the client it still sees may
+    /// be this pane's own.
+    #[tokio::test]
+    async fn closing_a_pane_whose_ssh_is_still_connecting_ends_its_session_only_when_nobody_is_attached() {
+        for (name, says, wait) in [("silent", "", 1), ("greeting", "Welcome to host. Password:", 4)] {
+            let dir = tempfile::tempdir().unwrap();
+            let ssh = dir.path().join("connecting_ssh");
+            let script = format!(
+                "#!/bin/sh\nfor last; do :; done\necho \"$last\" >> '{}'\ncase \"$last\" in *new-session*) printf '{says}'; exec sleep 60;; *) echo {};; esac\n",
+                dir.path().join("log").display(),
+                tmux::STILL_ATTACHED,
+            );
+            std::fs::write(&ssh, script).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let state = core_parts();
+            let block = format!("tmux-closed-while-connecting-{name}");
+            let client = e2e_client(&state, &block, "amx-connecting-host", "amx-connecting", ssh, Vec::new(), any_version());
+            let (_input_tx, input_rx) = mpsc::unbounded_channel();
+            let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+            let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while logged(dir.path(), "new-session") == 0 {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("it connects");
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            leave_tx.send(Leave::End).unwrap();
+            tokio::time::timeout(Duration::from_secs(20), run).await.expect("closing leaves").unwrap();
+            let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+            let ends: Vec<&str> = log.lines().filter(|l| l.contains("kill-session")).collect();
+            assert_eq!(ends.len(), 2, "{name}: {ends:?}");
+            assert!(ends.iter().all(|end| end.contains("if-shell") && end.contains("session_attached")), "{name}: {ends:?}");
+        }
+    }
+
+    /// The same words against a real tmux: a session with a client stays, and one without ends.
+    #[test]
+    fn tmux_ends_a_session_only_when_nobody_is_attached() {
+        let _ = require_tmux!();
+        let dir = tempfile::tempdir().unwrap();
+        let bin = tmux_bin();
+        let run = |name: &str| {
+            let argv = tmux::end_detached_argv(&tmux::SessionName::from_id(name).unwrap());
+            let out = run_tmux(dir.path(), &bin, &argv.iter().map(String::as_str).collect::<Vec<_>>());
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        for name in ["amx-used", "amx-left"] {
+            assert!(run_tmux(dir.path(), &bin, &["new-session", "-d", "-s", name]).status.success());
+        }
+        // A client in control mode is a client like any other, and needs no terminal.
+        let mut client = std::process::Command::new(&bin)
+            .args(["-L", "agentmux", "-C", "attach", "-t", "amx-used"])
+            .env("TMUX_TMPDIR", dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let attached = || run_tmux(dir.path(), &bin, &["display-message", "-p", "-t", "amx-used:", "#{session_attached}"]).stdout.starts_with(b"1");
+        for _ in 0..100 {
+            if attached() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(run("amx-used"), (true, tmux::STILL_ATTACHED.to_string()));
+        assert_eq!(run("amx-left"), (true, String::new()));
+        assert!(!run("amx-gone").0, "one that isn't there is not called in use");
+        assert_eq!(sessions(dir.path(), &bin).trim(), "amx-used");
+        client.kill().unwrap();
+        client.wait().unwrap();
+        run_tmux(dir.path(), &bin, &["kill-server"]);
+    }
+
+    #[tokio::test]
+    async fn a_client_whose_shell_ended_is_still_the_end_of_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf '\033[?1049h[detached (from session x)]\r\n$ exit\r\nlogout\033[?1049l\r\n[exited]\r\n'; exit 0");
+        let state = core_parts();
+        let client = e2e_client(&state, "tmux-exited", "amx-exited-host", "amx-exited", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (_leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let ended = tokio::time::timeout(Duration::from_secs(15), client.run(input_rx, leave_rx, Box::new(|_| {}))).await.expect("the run ends");
+        assert_eq!(ended, Some(Done { code: 0, session_over: true }));
+    }
+
+    /// `ssh` runs in the pane's terminal, so its own error is output too. It counted as an attach: the wait never grew, and
+    /// each try said "Reconnected" and "Disconnected" again.
+    #[tokio::test]
+    async fn an_ssh_error_is_not_an_attach() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf 'ssh: connect to host h port 22: Connection refused\r\n'; exit 255");
+        let state = core_parts();
+        let block = "tmux-refused-connection";
+        let client = e2e_client(&state, block, "amx-refused-host", "amx-refused", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = leave_tx.send(Leave::Detach);
+        let _ = tokio::time::timeout(Duration::from_secs(10), run).await.expect("the run ends");
+        let text = term_text(&state, block);
+        assert!(!text.contains("Reconnected"), "{text}");
+        assert_eq!(text.matches("Disconnected from amx-refused-host").count(), 1, "{text}");
+        let tries = logged(dir.path(), "new-session");
+        assert!((1..=3).contains(&tries), "{tries} tries in 5 s");
     }
 }

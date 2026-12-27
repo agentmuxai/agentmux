@@ -1,42 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// AgentComposerStrip — status row above the textarea. As of Rev 7
-// (2026-08-26, see AgentComposerStrip.tsx's own header comment and
-// docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md): a list
-// of ROWS (`.agent-composer-strip-row`), each with its own left- and
-// right-anchored half, plus the centered stats zone — rendered either as
-// the single row's own third child (when everything fits one line) or as
-// its own dedicated line (when the pool needs multiple rows). Replaces
-// the pre-Rev-7 model of two independently-wrapping `-controls`/`-right`
-// zones, preserved below for history:
-//
-// [Pre-Rev-7 history] In flow order: 1. Controls zone (left) — whichever
-// slots the JS split assigned left; 2. Stats zone (centered); 3. Right
-// zone — whichever slots landed right, semantically process badge, auth
-// tag, and the NATIVE/CONTAINER tag + Shell toggle (paired as a single unit —
-// see .agent-composer-strip-host-shell), Shell always outermost. Tiered
-// split points chose which zones shared a line: <280px (3 lines, each
-// zone its own line), 280-481px (2 lines: [controls|stats] then [right]
-// alone), >=482px (1 line, edge-pinned, not forced to equal width — see
-// Rev 4's history below). This whole tiered system is REMOVED in Rev 7 —
-// deciding how many lines are needed, and which slots share which one,
-// moved to JS (`computeComposerRows`, a real available-width measurement
-// via `ResizeObserver`), because the CSS-only version could never make
-// two independently-wrapping zones share a line with each other — see
-// docs/retro/retro-composer-strip-one-sided-lines-misdiagnosis-2026-08-26.md
-// for the full diagnosis of why that was a real, user-visible bug.
-//
-// What's UNCHANGED from the pre-Rev-7 design, still true today:
-// - No `max-height`/`overflow:hidden` on the outer strip, and each row
-//   keeps its own internal `flex-wrap: wrap` as a last-resort safety net
-//   if a row's own content still doesn't fit the line it's on — this is
-//   what actually fixed the real clipping bug this file has a documented
-//   history with (PR #2393/#2408). Growing taller is always preferable to
-//   silently clipping Shell.
-// - The shed-content queries further down (hiding auth/NATIVE at
-//   extreme narrow widths) — orthogonal to row-pairing, untouched by
-//   Rev 7 (spec §4).
+// AgentComposerStrip — the status lines above the textarea. Which item is on which line, and on which side, is
+// chosen from their measured widths (composer-lines.ts). The stylesheet draws the lines, orders an item's own
+// parts, and hides what has no room at the narrowest widths. Each line keeps `flex-wrap: wrap` as a last resort
+// for an item wider than the pane: growing taller beats clipping Shell (PR #2393/#2408).
 
 @use "../../../mixins.scss";
 
@@ -50,6 +18,8 @@
     padding: var(--space-1) var(--space-2);
     font-size: var(--text-xs);
     line-height: 1.4;
+    // A figure that changes (`1` to `8`) keeps its width, so most ticks move nothing.
+    font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
     background: color-mix(in srgb, var(--main-bg-color) 96%, var(--main-text-color));
     border-top: 1px solid var(--border-color);
@@ -61,31 +31,10 @@
         border-bottom: 1px solid transparent;
     }
 
-    // Evicted case (AgentComposerStrip.tsx's `statsInline()` is false):
-    // the stats zone is a direct child of the strip itself, NOT nested
-    // in any one row — same treatment every tier below 482px had before
-    // Rev 7, now keyed on the statsInline decision instead of a pixel
-    // breakpoint. Rendered ABOVE `.agent-composer-strip-rows` in DOM
-    // order (user-directed, 2026-08-26: the token stats float UP as the
-    // pane narrows, keeping the interactive rows anchored by the
-    // composer) — the two naturally stack (this container is
-    // `flex-direction: column`) without needing an explicit
-    // `flex-basis: 100%` the way the old wrapping model did.
-    > .agent-composer-strip-stats-zone {
-        text-align: center;
-        min-width: 0;
-    }
 }
 
-// Measurement anchor only (Rev 6, AgentComposerStrip.tsx) — `display:
-// contents` removes this wrapper from the box tree entirely, so its
-// children act as direct flex items of `-row-left`/`-row-right` exactly as
-// if the wrapper didn't exist (zero layout impact, same wrap behavior as
-// before this wrapper was introduced). Exists only so the component can
-// hold a stable per-slot ref: `wrapper.children` are that slot's actual
-// rendered elements, measured to decide the next render's row/side split
-// by real width instead of a fixed pairing — see that file's Rev 6/7
-// header comments.
+// One item's element (composer-lines-view.tsx): no box of its own, so its parts are the line's flex items. It is
+// what moves between lines, and its children are what is measured.
 .agent-composer-strip-slot-measure {
     display: contents;
 }
@@ -114,32 +63,8 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: var(--space-1-5);
+    gap: var(--space-2);
 }
-
-// Codex P2, PR #2874: since SPEC_COMPOSER_STRIP_DROP_CENTER_STATS_2026_08_31.md
-// removed the stats zone's content, `.agent-composer-strip-stats-zone`
-// (AgentComposerStrip.tsx's `statsZone()`) now ALWAYS renders empty — but an
-// empty flex item still counts for `column-gap`/`row-gap` purposes, while
-// `computeStatsInline()` assumes a `statsWidth === 0` zone contributes no
-// extra gap. That mismatch could make the layout decide "fits in one row"
-// while the real DOM still applies the phantom gap and wraps anyway. `:empty`
-// removes the zone from flex layout entirely whenever it has no content —
-// unconditionally true post-removal, and still correct if this zone ever
-// gains content again (it simply stops matching `:empty` at that point).
-.agent-composer-strip-stats-zone:empty {
-    display: none;
-}
-
-// ── Rows (Rev 7) ─────────────────────────────────────────────────────────
-// Replaces the pre-Rev-7 `-controls`/`-right` zones (see this file's own
-// header comment and docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md)
-// — those each independently decided when to claim a full dedicated line,
-// which could produce a line that was 100% one zone's content with the
-// other half completely empty. `computeComposerRows` (AgentComposerStrip.tsx)
-// now builds an explicit list of rows, each with its own left- and
-// right-anchored half — every `.agent-composer-strip-row` has content on
-// both sides except one named, mathematically unavoidable exception (spec §1).
 
 .agent-composer-strip-rows {
     display: flex;
@@ -155,27 +80,16 @@
     column-gap: var(--space-2);
     // A half that wraps under the other keeps the gap the rows have between them.
     row-gap: 2px;
-    // Last-resort safety net, same rationale the old -controls/-right
-    // zones' own internal flex-wrap had: a row's own content can still be
-    // wider than the line it's on (e.g. a long resolved model name before
-    // the ≤150px trigger cap applies) — wrap within the row rather than
-    // let the strip's own overflow clip it. muxreview P1 (PR #2393)'s
-    // original finding, still the reason this exists.
+    // Last resort, for an item wider than the line.
     flex-wrap: wrap;
     min-width: 0;
 
-    // Single-row case: the stats zone renders as THIS row's own middle
-    // child (see AgentComposerStrip.tsx's render output) — the same
-    // 3-item `space-between` approximate-centering the widest tier has
-    // used since Rev 4. Not mathematically perfect centering when left
-    // and right differ significantly in width — a deliberate,
-    // previously-documented trade-off (Rev 4's own history, preserved in
-    // this file's header comment) against forcing equal-width boxes.
-    > .agent-composer-strip-stats-zone {
-        flex: 0 0 auto;
-        text-align: center;
-        min-width: 0;
-    }
+}
+
+// While the pointer is on the strip nothing moves (composer-lines.ts): a figure that grows past its line's end
+// squeezes the line instead of sending an item to another.
+.agent-composer-strip:hover .agent-composer-strip-row {
+    flex-wrap: nowrap;
 }
 
 .agent-composer-strip-row-left,
@@ -189,14 +103,16 @@
     min-width: 0;
 }
 
+// One gap between everything on a line, within a half and between the two: the line arithmetic adds it
+// (composer-lines.ts), and a slot with several parts is measured with it in whichever half it is at the time.
 .agent-composer-strip-row-left {
-    gap: var(--space-1);
+    gap: var(--space-2);
 }
 
 .agent-composer-strip-row-right {
-    gap: var(--space-1-5);
+    gap: var(--space-2);
     justify-content: flex-end;
-    // A right half that wraps under its row's left half stays on the right, like the other lines.
+    // A right half on its own, or wrapped under its left half, stays on the right.
     margin-left: auto;
 }
 
@@ -452,12 +368,9 @@
 // strip's outer edge ACROSS slot boundaries — a passive element from
 // one slot (the NATIVE badge) must never sit closer to the edge than a
 // neighboring slot's interactive one (Compact). CSS `order` changes
-// VISUAL placement only: DOM order — and with it slot measurement,
-// pairing math, and keyboard focus order — is untouched. The JS layers
-// (`orderKeysForEdgePriority`, the composite slots' `render(rowSide)`
-// mirroring) keep DOM order aligned with the visual result within and
-// between whole slots; these rules are the cross-slot authority on
-// top. Scoped through `.agent-composer-strip-slot-measure >` so only
+// VISUAL placement only: DOM order — and with it slot measurement and
+// keyboard focus order — is untouched. These rules alone place them: an
+// item is drawn once, whichever side it is on. Scoped through `.agent-composer-strip-slot-measure >` so only
 // each slot's TOP-LEVEL elements are ordered — never anything nested
 // inside the dropup panel or another component's own flex internals.
 .agent-composer-strip-row-left
@@ -476,8 +389,8 @@
 // loud CTA; Shell stays the strip's one
 // real call-to-action). Sits immediately adjacent to the context text,
 // on its OUTER side (edge priority — left of the text when the ctx slot
-// is on a row's left half, right of it otherwise; see the ctx slot's
-// render(rowSide) in AgentComposerStrip.tsx).
+// is on a row's left half, right of it otherwise): the `order` rules
+// above put it there.
 .agent-composer-strip-compact-btn {
     font-family: var(--font-mono);
     white-space: nowrap;
@@ -585,45 +498,18 @@
     }
 }
 
-// ── Responsive tiers ─────────────────────────────────────────────────────
-// As of Rev 7, `flex-wrap: wrap` on each `.agent-composer-strip-row`
-// (internal sub-lines only — how many ROWS exist at all is now a JS
-// decision, `computeComposerRows`, not a CSS breakpoint) reflows a row's
-// own content onto an additional line automatically if it doesn't fit,
-// with no hard cap — see the file-header comment for why there's no
-// `max-height`/`overflow:hidden` here. This is what actually fixed the
-// original clipping/overlap bug
-// (`SPEC_COMPOSER_STRIP_TWO_LINE_RESPONSIVE_2026_07_30.md`).
-//
-// What DOES still need a width-keyed rule is the *last-resort* shed order
-// below — not to prevent clipping (nothing clips now) but to keep the
-// strip's real-world height reasonable by trimming the least essential,
-// informational-only content first, before a row would otherwise need an
-// internal sub-line of its own. Content and Shell stay visible at every
-// tier — ctx is the one safety signal in this bar (compaction proximity),
-// Shell is the strip's one real action.
-// Breakpoints are estimated from content width (badge 28px + ctx 50px +
-// auth 70px + Shell 40px + 3 gaps ≈ 220px), not measured DOM output —
-// confirm against real rendered widths in `task dev` and adjust.
+// ── Narrowest widths ─────────────────────────────────────────────────────
+// Which line an item is on is composer-lines.ts's; these only say what gives way at the very narrowest. The widths
+// are estimates from the items' content. Shell, the strip's one real action, and the NATIVE / CONTAINER tag beside
+// it are never hidden.
 
-// NATIVE/CONTAINER sheds ahead of auth (below), not alongside it: it renders
-// beside Shell — the strip's one real action, which never sheds — so
-// that neighborhood needs strictly more guaranteed room than auth alone
-// did on its own. (The badge is now a direct row-zone item — the
-// `.agent-composer-strip-host-shell` wrapper is gone, see the removal
-// note above — so the selector scopes to the strip, where hostShell is
-// the badge's only source.) reagentx/Codex P2, PR #2408 — estimated,
-// not measured; confirm against real rendered widths in `task dev` and
-// adjust, same caveat as every breakpoint in this section.
 @container agent-pane (max-width: 220px) {
     .agent-composer-strip-auth {
         display: none;
     }
 }
 
-// Controls trigger compacts to an ellipsized cap rather than disappearing
-// (never `display:none` the runtime controls — see
-// SPEC_COMPOSER_STRIP_RESPONSIVE_ARCHITECTURE_2026_07_02.md).
+// The model button is cut short rather than hidden (SPEC_COMPOSER_STRIP_RESPONSIVE_ARCHITECTURE_2026_07_02.md).
 @container agent-pane (max-width: 150px) {
     .agent-runtime-dropup-trigger {
         max-width: 120px;
@@ -634,18 +520,6 @@
         --ui-pad-x: 3px;
     }
 }
-
-// [Removed, Rev 7] There used to be a "widest tier" `@container` block
-// here forcing `-controls`/`-right` to equal width (Rev 4's own removed
-// mistake) and, later, a narrower reset of just `-right`'s flex-basis
-// (Rev 5's fix for that removal being incomplete) — see
-// docs/specs/SPEC_COMPOSER_STRIP_DYNAMIC_BALANCE_2026_08_24.md Rev 4/5 for
-// that full history. Both are moot now: `-controls`/`-right` don't exist
-// as separate zones anymore, and single-row vs. multi-row (what that
-// block used to key off of, approximately, via a 482px breakpoint) is a
-// JS decision (`computeComposerRows`'s own `availableWidth` check) — see
-// `.agent-composer-strip-row`'s own rule above for the single-row stats
-// placement that replaces this block's intent.
 
 // ── Resizable details drawer (ResizableDetailsDrawer.tsx) ──────────────────
 // Wraps AgentShellSubblock in a drag-to-height container — activity-log

@@ -55,6 +55,15 @@ pub fn name_a_temp_one_for_tests() -> PathBuf {
     named.get_or_insert_with(a_temp_one).clone()
 }
 
+/// The temp folder, with its links followed: on macOS it is behind one, and code that follows links would not take a folder in a home
+/// there for one of its own. As the system gives it on Windows, where the resolved path starts with `\\?\`.
+pub fn temp_folder_for_tests() -> PathBuf {
+    let temp = std::env::temp_dir();
+    #[cfg(unix)]
+    let temp = std::fs::canonicalize(&temp).unwrap_or(temp);
+    temp
+}
+
 fn a_temp_one() -> PathBuf {
     static TEMP: OnceLock<PathBuf> = OnceLock::new();
     extern "C" {
@@ -68,7 +77,7 @@ fn a_temp_one() -> PathBuf {
     TEMP.get_or_init(|| {
         // SAFETY: `remove` takes nothing, does not unwind and stays for as long as the program does.
         unsafe { atexit(remove) };
-        std::env::temp_dir().join(format!("agentmux-tests-home-{}", std::process::id()))
+        temp_folder_for_tests().join(format!("agentmux-tests-home-{}", std::process::id()))
     })
     .clone()
 }

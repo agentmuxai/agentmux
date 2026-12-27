@@ -908,7 +908,7 @@ async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 /// The fields `update` may change (`/api/v1/agent/update`); the name, provider, environment, accounts and
 /// seat have their own actions.
-const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff"];
+const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff", "message_digest"];
 /// What decides what an agent runs, where its traffic goes or which project files it reads: the operator's to set in
 /// My Agents, as `env_set` refuses the same.
 const OPERATOR_FIELDS: &[&str] = &["shell", "provider_flags", "working_directory", "model_vendor_base_url"];
@@ -1160,7 +1160,7 @@ mod tests {
             let e = call("Agents", &json!({ "action": "update", "agent": "pulse", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "{field}: {e}");
             // Over host too: it is refused here, not dropped on its way to the other machine.
-            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "narko", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "niche", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "host {field}: {e}");
         }
     }
@@ -1232,7 +1232,7 @@ mod tests {
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
         for action in ["spawn", "detach", "watch", "rotate_token"] {
-            let e = call("Agents", &json!({ "action": action, "host": "narko" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": action, "host": "niche" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains("host applies to start, open, stop, set_seat, rename, update (model and effort), env_get and env_set"), "{action}: {e}");
         }
     }

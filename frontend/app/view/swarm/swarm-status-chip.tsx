@@ -17,7 +17,7 @@ import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunnin
  * The chip collapses the finer AgentDisplayStatus to four states:
  * **working**, the agent is mid-turn, whether generating, running tools, or
  * stopping, in red (user, 2026-09-27); **question**, mid-turn and waiting on
- * the user's answer, in the theme's primary colour; **stopped**, no process,
+ * the user's answer, in the theme's primary colour; **stopped**, no process or stopped by somebody,
  * muted; and **idle**, everything else, in green. The finer-grained AgentDisplayStatus is still computed and
  * still drives other logic (e.g. which subagent rows can be retired); only
  * what the chip shows collapses.
@@ -71,6 +71,8 @@ export function AgentStatusChip(props: {
     status: AgentDisplayStatus;
     awaitingUser?: boolean;
     browserRequest?: boolean;
+    /** Somebody stopped this agent (`agent:desired`), so at rest it is "stopped", not "idle". */
+    stopped?: boolean;
     blockId?: string;
     /** The row's own long-running calls, already read for its header and buckets. Passed by a Swarm
      *  row so the chip does not classify the pane's whole transcript a second time each tick; a
@@ -78,6 +80,8 @@ export function AgentStatusChip(props: {
     rows?: Accessor<LongRunningToolRow[]>;
 }): JSX.Element {
     const chip = createMemo(() => chipStatus(props.status, props.awaitingUser, props.browserRequest));
+    // `stopped` turns only a resting chip: a turn that runs, or a question, is still what the chip says.
+    const shown = (): ChipStatus => (chip() === "idle" && props.stopped ? "stopped" : chip());
     const countdown = () => (chip() === "question" && props.blockId ? questionCountdown(props.blockId) : null);
     const tick = useTick(1000);
     const operation = createMemo(
@@ -94,16 +98,16 @@ export function AgentStatusChip(props: {
         { equals: (a, b) => a?.bucket === b?.bucket && a?.since === b?.since }
     );
     return (
-        <span class={`swarm-status-chip swarm-status-chip--${chip()}`}>
+        <span class={`swarm-status-chip swarm-status-chip--${shown()}`}>
             {/* The two animated states carry the ASCII spinner (the composer's
                 mark, one shared timer); a working agent whose current tool call has run long shows that
                 kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
-            <Show when={chip() === "working" || chip() === "question"} fallback={<span class="swarm-status-dot" />}>
+            <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
                 <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
                     {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
                 </Show>
             </Show>
-            <span class="swarm-status-label">{chipWord(chip())}</span>
+            <span class="swarm-status-label">{chipWord(shown())}</span>
             <Show when={countdown()}>
                 {(cd) => (
                     <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>

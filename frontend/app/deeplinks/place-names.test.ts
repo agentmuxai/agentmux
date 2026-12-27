@@ -25,6 +25,7 @@ const ALLOWED: Record<string, string> = {
     "lanPeer.review": "the label of a button that opens the place itself",
     "failureRow.accounts": "the label of a button that opens the place itself",
     "failureRow.openAccounts": "the tooltip of a button that opens the place itself",
+    "failureRow.openSettingsTitle": "the tooltip of a button that opens the place itself",
     "agentBundlesTab.memoryBundles": "the label of a button that opens the place itself",
     "missingWidget.openSettings": "the label of a button that opens the place itself",
     "unavailable.action.openAccounts": "the label of a button that opens the place itself",

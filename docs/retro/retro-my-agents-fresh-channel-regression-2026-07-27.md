@@ -57,7 +57,7 @@ all within the last six weeks:
 |---|---|---|---|
 | `retro-local-build-isolation-regression-2026-06-09.md` | 06-09 | New local build joins an old running instance instead of starting fresh | Pipe-hash key didn't include the build stamp |
 | `retro-per-build-launch-isolation-2026-06-13.md` | 06-13 | Same, plus nested-launch channel leak | cef-cache stayed per-branch; ambient `AGENTMUX_CHANNEL` leaked into nested launches |
-| [`docs/analysis/ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md`](../analysis/ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md) | 06-13 | Fresh channel shows **zero** custom agents (only 7 seeded templates) | The one-shot definitions-backfill migration skipped 10/12 DBs on a schema-drift error, never scanned `dev/`, and its one-shot marker made the failure permanent |
+| `ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md` | 06-13 | Fresh channel shows **zero** custom agents (only 7 seeded templates) | The one-shot definitions-backfill migration skipped 10/12 DBs on a schema-drift error, never scanned `dev/`, and its one-shot marker made the failure permanent |
 | `retro-legacy-agent-history-cross-channel-2026-06-16.md` + `retro-cross-channel-conversation-continuity-regression-2026-06-16.md` | 06-16 | Agent *appears in the list* but opens blank / loses history cross-channel | `sourceBlockId` in the global snapshot was channel-local, so the cross-channel read fallback couldn't anchor it |
 
 None of these four is a live match for *this* incident (the registry/definition
@@ -373,7 +373,7 @@ rows or invalidate JSON) — but it's now moot either way since the fix shipped.
 
 - [`docs/retro/retro-local-build-isolation-regression-2026-06-09.md`](retro-local-build-isolation-regression-2026-06-09.md)
 - [`docs/retro/retro-per-build-launch-isolation-2026-06-13.md`](retro-per-build-launch-isolation-2026-06-13.md)
-- [`docs/analysis/ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md`](../analysis/ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md)
+- `ANALYSIS_CROSS_CHANNEL_AGENT_RETENTION_2026_06_13.md`
 - [`docs/retro/retro-legacy-agent-history-cross-channel-2026-06-16.md`](retro-legacy-agent-history-cross-channel-2026-06-16.md)
 - [`docs/retro/retro-cross-channel-conversation-continuity-regression-2026-06-16.md`](retro-cross-channel-conversation-continuity-regression-2026-06-16.md)
 - [`docs/specs/SPEC_CROSS_CHANNEL_AGENT_PERSISTENCE_2026-06-13.md`](../specs/SPEC_CROSS_CHANNEL_AGENT_PERSISTENCE_2026-06-13.md)

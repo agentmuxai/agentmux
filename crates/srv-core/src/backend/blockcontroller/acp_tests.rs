@@ -650,14 +650,45 @@ async fn a_message_after_two_silent_minutes_replaces_the_unanswered_prompt_inste
     assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind it");
 }
 
-/// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
+/// A message sent while the process is gone is refused and not kept: its caller still has it, and starts the agent with it.
+/// What was already waiting for the next start stays, and a start that then fails leaves nothing of the refused one behind.
 #[tokio::test]
-async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
+async fn a_message_while_the_process_is_gone_is_refused_and_not_kept() {
     let c = controller();
     c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
     let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
-    assert!(err.contains("queued for next start"), "{err}");
-    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
+    assert!(err.contains("not running"), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+    assert!(c.ensure_started(Default::default()).is_err(), "no command to start");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
+}
+
+/// The message that starts a stopped agent reaches it once, and so do the held `[AgentMux]` notes that ride along: the
+/// delivery is refused, the caller starts the process and sends the same text while the session is still opening.
+#[tokio::test]
+async fn the_message_that_starts_a_stopped_agent_waits_for_its_session_once() {
+    use crate::backend::agent_route::{route_agent_message_from, AgentRoute};
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    let block_id = "acp-test-starting-message";
+    let c = Arc::new(AcpController::new("tab".to_string(), block_id.to_string(), None, None, None, None));
+    crate::backend::blockcontroller::register_controller(block_id, c.clone());
+    held_notes::hold(block_id, "test:note", "[AgentMux] a note");
+
+    let route = route_agent_message_from(block_id, "the message", None, MessageOrigin::system(), &[], None);
+    assert!(matches!(route, Ok(AgentRoute::StartTurn { subprocess: false })));
+
+    // What the turn then does, with the process up and no session yet (`run_agent_turn`).
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    let (text, notes) = held_notes::attach(block_id, "the message");
+    assert!(matches!(c.send_message(text, None), Ok(SendOutcome::Deferred)));
+    notes.delivered();
+
+    let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("waits for the session");
+    assert_eq!(waiting.matches("the message").count(), 1, "{waiting}");
+    assert_eq!(waiting.matches("a note").count(), 1, "{waiting}");
+    crate::backend::blockcontroller::delete_controller(block_id);
 }
 
 /// `/compact` is taken between turns only: during one it is refused (the sender waits and tries again), never queued, where
@@ -867,6 +898,82 @@ async fn a_message_after_a_fresh_start_waits_for_the_next_launch() {
     assert!(!c.health_monitor.is_active_turn(), "no turn was started on it");
     assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("hello"));
+}
+
+/// The person's command never waits unmarked where another agent's message is joined behind it, and becomes its
+/// arguments.
+#[tokio::test]
+async fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("acp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(AcpController::new("tab".to_string(), block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().announced_commands = Some(vec![AnnouncedCommand { name: "compact".to_string(), takes_input: true }]);
+    register_controller(&block, c.clone());
+    c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
+    let jekt = "[JEKT:FROM=agent1 TO=me]\nhello";
+    for typed in ["/review", "/compact\nkeep the auth decisions"] {
+        c.inner.lock().unwrap().pending_prompt = None;
+        deliver_agent_message_from(&block, typed, None, MessageOrigin::user(), &[], None).unwrap();
+        deliver_agent_message_from(&block, jekt, None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+        let waiting = c.inner.lock().unwrap().pending_prompt.clone().expect("both wait");
+        assert!(!waiting.starts_with('/'), "{waiting}");
+        assert!(waiting.starts_with("[USER:FROM=user TS=") && waiting.contains(typed) && waiting.ends_with(jekt), "{waiting}");
+    }
+    // A bare /compact is refused during the turn, and what waits is left as it was.
+    c.inner.lock().unwrap().pending_prompt = Some(jekt.to_string());
+    let err = deliver_agent_message_from(&block, "/compact", None, MessageOrigin::user(), &[], None).unwrap_err();
+    assert!(err.contains(TURN_RUNNING), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some(jekt));
+    let _ = delete_controller(&block);
+}
+
+/// What waits is joined, so a `/compact` is not kept for the next start, nor held behind a model choice.
+#[tokio::test]
+async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_choice() {
+    let c = controller();
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, NOT_RUNNING);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits for the next start");
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, SESSION_NOT_OPEN);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing waits behind the choice");
+    assert!(rx.try_recv().is_err());
+}
+
+/// A choice can open, or the process exit, after a message was last looked at: the refusal is made by what queues.
+#[test]
+fn a_compact_command_is_refused_by_the_queue_itself() {
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    let _ = inner.queue("/compact".to_string());
+    assert!(inner.pending_prompt.is_none(), "not queued for the next start");
+    inner.pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
+    let _ = inner.hold_for_model_choice("/compact keep the plan");
+    assert!(inner.pending_prompt.is_none(), "not held behind a choice");
+}
+
+/// The mark comes off only for the command the harness announced, and words after it only if it takes them.
+#[test]
+fn an_acp_command_loses_the_mark_only_when_the_harness_announced_it() {
+    use crate::backend::message_origin::{HarnessCommands, MessageOrigin};
+    let c = controller();
+    let unmarked = |announced: Option<Vec<AnnouncedCommand>>, text: &str| {
+        c.inner.lock().unwrap().announced_commands = announced;
+        MessageOrigin::user().as_harness_text(text, HarnessCommands::for_controller(&c, "copilot")) == text
+    };
+    let offers = |name: &str, takes_input| Some(vec![AnnouncedCommand { name: name.to_string(), takes_input }]);
+    for announced in [None, Some(Vec::new()), offers("review", true)] {
+        assert!(!unmarked(announced, "/compact"));
+    }
+    assert!(unmarked(offers("compact", false), "/compact"));
+    assert!(!unmarked(offers("compact", false), "/compact delete the old branch"));
+    assert!(unmarked(offers("compact", true), "/compact delete the old branch"));
 }
 
 /// A message from another person is not kept waiting where its sender is not kept with it, so removing that person leaves

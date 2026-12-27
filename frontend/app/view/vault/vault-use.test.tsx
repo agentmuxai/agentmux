@@ -761,6 +761,7 @@ describe("the Requests list's answers", () => {
             expect(card!.hasAttribute("data-operator-item")).toBe(true);
         }
         expect(document.querySelector(".vault-requests")!.hasAttribute("data-operator-only")).toBe(false);
+        expect(document.querySelector(".vault-request-text")!.textContent, "the kind as the form names it").toContain("Agent1 asks for Mail key (API key or token)");
     });
 });
 

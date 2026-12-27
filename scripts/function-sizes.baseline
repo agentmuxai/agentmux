@@ -7,7 +7,7 @@
 242 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 136 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-225 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+224 crates/bashwrap/src/bash_wrap.rs::run_via_pty
 133 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
@@ -26,9 +26,9 @@
 267 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::clip_hwnd_panes
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
 261 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
-137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
+130 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
-568 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
+567 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 162 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
@@ -46,11 +46,11 @@
 160 crates/cef/src/commands/tear_off_hook/macos.rs::start_tab_drag_tracking
 135 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
 134 crates/cef/src/commands/tear_off_hook/windows.rs::start_hook_session
-170 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
+166 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
 103 crates/cef/src/commands/window/creation.rs::open_new_window
 176 crates/cef/src/commands/window/creation.rs::reproject_from_srv
 126 crates/cef/src/commands/window/meta.rs::register_backend_window
-138 crates/cef/src/commands/window/motion.rs::resolve_window_at_cursor
+134 crates/cef/src/commands/window/motion.rs::resolve_window_at_cursor
 130 crates/cef/src/commands/window_pool.rs::arm_promote_liveness
 123 crates/cef/src/commands/window_pool.rs::demote_promoted_pool_window
 477 crates/cef/src/commands/window_pool.rs::promote_pool_window
@@ -61,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-880 crates/cef/src/ipc.rs::route_command
+830 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -113,7 +113,7 @@
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
 153 crates/launcher/src/wrr/mod.rs::apply_hwnd_position_changed
 222 crates/procstats/examples/memtree.rs::main
-144 crates/remote/src/daemon.rs::attach
+122 crates/remote/src/daemon.rs::attach
 159 crates/remote/src/serve.rs::handle
 108 crates/srv-core/src/agents/runner.rs::run_agent_with_bin
 104 crates/srv-core/src/ambient/cli.rs::invoke_haiku
@@ -130,9 +130,9 @@
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
-218 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
+217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
-138 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
+136 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
@@ -144,7 +144,6 @@
 147 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::run_pty_output_flusher
 204 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
 210 crates/srv-core/src/backend/bundle_export.rs::export_bundle
-130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
 104 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
 119 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
@@ -152,7 +151,7 @@
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
 113 crates/srv-core/src/backend/history/index.rs::search_candidates
-201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
+195 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
 181 crates/srv-core/src/backend/layout_file.rs::PlanBuilder::view_meta
@@ -191,7 +190,7 @@
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
 146 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_mcp_servers
 198 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_skills
-277 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
+260 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
 175 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
@@ -203,7 +202,6 @@
 131 crates/srv-core/src/registry/migrate.rs::migrate_from_sqlite_once
 102 crates/srv/src/bootstrap/logging.rs::init_logging
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
-104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
@@ -252,7 +250,7 @@
 104 frontend/app/view/accounts/GoogleServicesSection.tsx::GoogleServicesSection
 123 frontend/app/view/agent/buildRuntimeArgs.ts::buildRuntimeArgs
 124 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
-107 frontend/app/view/agent/commands/global/login.ts::runLogin
+106 frontend/app/view/agent/commands/global/login.ts::runLogin
 116 frontend/app/view/agent/components/AgentDocumentView.tsx::AgentDocumentView
 119 frontend/app/view/agent/components/AgentSessionNotices.tsx::AgentSessionNotices
 126 frontend/app/view/agent/components/AgentShellInfoPanel.tsx::AgentShellInfoPanel
@@ -262,14 +260,13 @@
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
 206 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
-114 frontend/app/view/agent/components/composer-stats-zone.tsx::useStatsZone
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
-182 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
+173 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
 147 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
 208 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
-171 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
-134 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
+167 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
+132 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
 134 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
 270 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
@@ -293,7 +290,6 @@
 367 frontend/app/view/browser/use-pane-rect-sync.ts::usePaneRectSync
 108 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
 266 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
-111 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
 143 frontend/app/view/memory-editor/MemoryHistory.tsx::MemoryHistory
 122 frontend/app/view/native-memory/MemoryAdoptionPanel.tsx::MemoryAdoptionPanel
 112 frontend/app/view/native-memory/NativeMemoryCreate.tsx::NativeMemoryCreate
@@ -313,7 +309,6 @@
 105 frontend/app/view/tower/tower-agents.tsx::Detail
 121 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
 133 frontend/app/view/vault/vault-reveal.tsx::VaultRevealDialog
-107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
 101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener

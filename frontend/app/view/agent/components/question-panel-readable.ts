@@ -7,7 +7,7 @@
  * never answers a question nobody saw.
  *
  * A panel that isn't on screen (a hidden pane tab, a background window tab) counts as readable: its question is
- * answered on time, so it never stalls work (docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md).
+ * answered on time, so it never stalls work (RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17).
  *
  * `fromTop` asks the same of the card before any scrolling.
  *

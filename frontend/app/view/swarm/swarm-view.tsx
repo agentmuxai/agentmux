@@ -22,6 +22,7 @@ import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
+import { InitiativesPanel } from "./swarm-initiatives";
 import { isStopped, modelFactsForRow } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
@@ -409,6 +410,7 @@ export function AgentRow({
     const s = createRowState(node, model);
     const { activation, rowColors } = s;
     const modelFacts = createMemo(() => modelFactsForRow(s.blockMeta()));
+    const [initiativesOpen, setInitiativesOpen] = createSignal(false);
 
     return (
         <div class="swarm-agent-group" data-swarm-key={rowKey}>
@@ -449,6 +451,7 @@ export function AgentRow({
                     rowNow={s.rowNow}
                     modelFacts={modelFacts}
                     selectBox={<AgentSelectCheckbox node={node} model={model} />}
+                    onInitiatives={() => setInitiativesOpen(true)}
                 />
                 <AgentCardLines
                     node={node}
@@ -465,6 +468,9 @@ export function AgentRow({
                         {why()}
                     </div>
                 )}
+            </Show>
+            <Show when={initiativesOpen() ? node().blockId : null} keyed>
+                {(blockId) => <InitiativesPanel blockId={blockId} meta={s.blockMeta()} onClose={() => setInitiativesOpen(false)} />}
             </Show>
             <RowChildren s={s} />
         </div>

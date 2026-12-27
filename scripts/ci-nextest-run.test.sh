@@ -231,6 +231,60 @@ grep -q "^agentmux-common agentmux-mcp agentmux-srv agentmux-srv-core $" <<< "$(
 grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-launcher" "$TMP/order-pr.log" && ! grep -q -- "-p agentmux-launcher" <<< "$(grep "^cargo nextest" "$TMP/order-queue.log")" \
     && ok "the queue names its four packages, a PR all of them" || bad "the queue names its four packages, a PR all of them" "$(cat "$TMP/order-queue.log")"
 
+echo "two steps: the build phase, then the test phase"
+for mode in pr queue; do
+    in_queue=""
+    [ "$mode" = queue ] && in_queue=true
+    for phase in build test; do
+        log="$TMP/phase-$mode-$phase.log"
+        env PATH="$ARGS_BIN:$PATH" IN_QUEUE=$in_queue CI_PHASE=$phase CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/phase.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+        order=$(grep -E '^(cargo |bindings-check)' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+        case "$mode-$phase" in
+            pr-build) want="cargo nextest run --no-run --profile ci|" ;;
+            pr-test) want="cargo nextest run --profile ci -E test(export_bindings)|bindings-check --check-only|cargo nextest run --profile ci|" ;;
+            queue-build) want="cargo nextest run --no-run --bin agentmux-srv|cargo check --tests|cargo nextest run --no-run --profile queue --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+            queue-test) want="cargo nextest run --profile queue --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+        esac
+        [ "$order" = "$want" ] && ok "$mode, $phase phase: its calls" || bad "$mode, $phase phase: its calls" "$order"
+    done
+    # The test phase must run exactly what the build phase built, or it compiles again.
+    built=$(grep -E '^cargo nextest run --no-run --profile' "$TMP/phase-$mode-build.log" | sed 's/ --no-run//')
+    run_call=$(grep -E '^cargo nextest run --profile' "$TMP/phase-$mode-test.log" | tail -n 1)
+    [ -n "$built" ] && [ "$built" = "$run_call" ] && ok "$mode: the tests run is the build that was made" || bad "$mode: the tests run is the build that was made" "$built / $run_call"
+done
+
+# Each leg of the queue, in its two phases: the build is that leg's, and the run is exactly what was built.
+for half in server core; do
+    for phase in build test; do
+        log="$TMP/leg-$half-$phase.log"
+        rm -f "$log"
+        env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=$half CI_PHASE=$phase CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/phase.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+        order=$(grep -E '^cargo ' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+        case "$half-$phase" in
+            server-build) want="cargo nextest run --no-run --bin agentmux-srv|cargo check --tests|cargo nextest run --no-run --profile queue --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+            server-test) want="cargo nextest run --profile queue --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory|" ;;
+            core-build) want="cargo nextest run --no-run --profile queue --lib|" ;;
+            core-test) want="cargo nextest run --profile queue --lib|" ;;
+        esac
+        [ "$order" = "$want" ] && ok "queue $half leg, $phase phase: its calls" || bad "queue $half leg, $phase phase: its calls" "$order"
+    done
+done
+
+phased() { # phased <phase> <dir> <attempt command>: the real script's main for one phase; leaves $out
+    out=$(STUB="$2" CI_PHASE="$1" CI_MONITOR=0 CI_CEILING=0 CI_TRACE_FILE="$2/trace" CI_BUILD_LOG="$2/build" CI_ATTEMPT_CMD="$3" bash "$SCRIPT" 2>&1)
+}
+mkdir -p "$TMP/two"
+echo "from an older run" > "$TMP/two/build"
+phased build "$TMP/two" 'echo compiled >> "$CI_BUILD_LOG"'
+[ "$(cat "$TMP/two/build")" = compiled ] && ok "the build phase starts the log afresh" || bad "the build phase starts the log afresh" "$(cat "$TMP/two/build")"
+echo "sample from the build" >> "$TMP/two/trace"
+phased test "$TMP/two" 'echo tested >> "$CI_BUILD_LOG"'
+[ "$(tr '\n' ' ' < "$TMP/two/build")" = "compiled tested " ] && ok "the test phase keeps the build's log" || bad "the test phase keeps the build's log" "$(cat "$TMP/two/build")"
+grep -q "sample from the build" "$TMP/two/trace" && grep -q "phase. test" "$TMP/two/trace" && ok "and its trace, marked" || bad "and its trace, marked" "$(cat "$TMP/two/trace")"
+phased tests "$TMP/two" 'true'
+status=$?
+grep -q "CI_PHASE is build, test or unset" <<< "$out" && ok "an unknown phase is refused" || bad "an unknown phase is refused" "$status: $out"
+
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
 # systemctl. SUDO_FAIL=1 makes it refuse. Like the real one, it gives TERM=unknown to a caller that has none.
@@ -313,27 +367,37 @@ wait "$mon" 2>/dev/null
     && ok "a kill by the kernel in the scope is reported and counts as a stall" || bad "a kill by the kernel in the scope is reported and counts as a stall" "$(cat "$TRACE")"
 rm -f "$TRACE.tick"
 
-echo "the workflow's limits (the script ends a stall before the step's limit does, and the step before the job's)"
-# A PR's two attempts both fit under the step's limit. The queue's step only has to hold the first one: its retry has
-# room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits).
+echo "the workflow's limits (the script ends a stall before its step's limit does, and the steps before the job's)"
+# A PR's two attempts fit under each step's limit. The queue's build step only has to hold the first one: its retry has
+# room after an early stall and is cut by the step after a long first attempt (ci-pr.yml, beside the limits). The job
+# holds both steps.
 WORKFLOW="$HERE/../.github/workflows/ci-pr.yml"
-# limits <line pattern>: the two numbers of each `queue == 'true' && A || B` line that matches, as "A B".
-limits() {
-    grep -E "$1" "$WORKFLOW" | sed -nE "s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \2/p" | head -n 1
-}
-read -r q1 p1 <<< "$(limits 'CI_ATTEMPT1_SECONDS:')"
-read -r q2 p2 <<< "$(limits 'CI_ATTEMPT2_SECONDS:')"
-read -r qstep pstep <<< "$(sed -n '/name: cargo nextest (CEF-free crates)/,/run: bash/p' "$WORKFLOW" | sed -nE "s/^ *timeout-minutes: .*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \2/p")"
-read -r qjob pjob <<< "$(limits "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'")"
-for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0} ${qjob:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0} ${pjob:-0}"; do
-    read -r name a1 a2 step job <<< "$lane"
-    need=$((a1 + a2))
-    [ "$name" = queue ] && need=$a1
-    if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ "$need" -lt $((step * 60)) ] && [ "$step" -lt "$job" ]; then
-        ok "$name lane: ${need}s is under the step's $step min, and that under the job's $job"
-    else
-        bad "$name lane: the attempts under the step's limit, the step's under the job's" "a1=$a1 a2=$a2 step=$step job=$job"
-    fi
+# pair: the two numbers of a `queue == 'true' && A || B` line read from stdin, as "A B".
+pair() { sed -nE "s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \2/p" | head -n 1; }
+step_of() { sed -n "/name: $1 (CEF-free crates)\$/,/run: bash scripts\/ci-nextest-run.sh/p" "$WORKFLOW"; }
+read -r qjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'" "$WORKFLOW" | pair)"
+qsum=0 psum=0
+for which in "cargo nextest build" "cargo nextest"; do
+    read -r q1 p1 <<< "$(step_of "$which" | grep 'CI_ATTEMPT1_SECONDS:' | pair)"
+    read -r q2 p2 <<< "$(step_of "$which" | grep 'CI_ATTEMPT2_SECONDS:' | pair)"
+    read -r qstep pstep <<< "$(step_of "$which" | grep -E '^ *timeout-minutes:' | pair)"
+    qsum=$((qsum + ${qstep:-0})) psum=$((psum + ${pstep:-0}))
+    grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' <<< "$(step_of "$which")" && ok "$which is told the queue leg it is" || bad "$which is told the queue leg it is"
+    for lane in "queue ${q1:-0} ${q2:-0} ${qstep:-0}" "pr ${p1:-0} ${p2:-0} ${pstep:-0}"; do
+        read -r name a1 a2 step <<< "$lane"
+        need=$((a1 + a2))
+        [ "$name" = queue ] && [ "$which" = "cargo nextest build" ] && need=$a1
+        if [ "$a1" -gt 0 ] && [ "$a2" -gt 0 ] && [ "$need" -lt $((step * 60)) ]; then
+            ok "$name lane, $which: ${need}s is under the step's $step min"
+        else
+            bad "$name lane, $which: the attempts under the step's limit" "a1=$a1 a2=$a2 step=$step"
+        fi
+    done
+done
+for lane in "queue $qsum ${qjob:-0}" "pr $psum ${pjob:-0}"; do
+    read -r name sum job <<< "$lane"
+    [ "$sum" -gt 0 ] && [ "$sum" -lt "$job" ] && ok "$name lane: the two steps' $sum min are under the job's $job" \
+        || bad "$name lane: the steps under the job's limit" "steps=$sum job=$job"
 done
 
 echo

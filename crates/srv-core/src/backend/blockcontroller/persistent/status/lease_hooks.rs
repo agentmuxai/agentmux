@@ -40,4 +40,10 @@ impl PersistentSubprocessController {
         self.inner.lock().unwrap().stdin_tx = Some(tx);
         rx
     }
+
+    /// For the tests of the note to a lead (`leader_waiting`): this pane's process is starting (`true`), so a message waits in the
+    /// queue, or it has started.
+    pub fn starting_for_test(&self, starting: bool) {
+        self.inner.lock().unwrap().spawning_in_progress = starting;
+    }
 }

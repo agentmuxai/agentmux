@@ -53,7 +53,7 @@ interface VirtualizationPartition {
  *    `streamingNodes` → `virtualizedNodes` on each append, which
  *    triggers a SolidJS reconciler crash when the same node-id appears
  *    in both subtrees during one reactive tick (see
- *    `docs/analysis/AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27.md`).
+ *    `AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27`).
  *  - **Sticky** (caller supplies `stickyFrontierId`): the split point
  *    is the index of the node whose id matches `stickyFrontierId`.
  *    The frontier never moves on simple appends — new nodes flow into

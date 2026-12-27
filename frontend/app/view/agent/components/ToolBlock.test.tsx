@@ -84,7 +84,7 @@ describe("ToolBlock — panel mode", () => {
     it("heldOpen + failed → panel is in-flow, same as a held-open success", () => {
         // A `failed` tool is an agent-caused error, not a user dismissal — it
         // should hold open exactly like `success` until scrolled off, per
-        // ANALYSIS_TOOL_BLOCK_SCROLL_DRIVEN_COLLAPSE_2026_06_16.md's own
+        // ANALYSIS_TOOL_BLOCK_SCROLL_DRIVEN_COLLAPSE_2026_06_16's own
         // recommendation. Previously this rendered `--hidden` immediately.
         const failed: ToolNode = { ...baseTool, status: "failed" };
         const { container } = render(() => (

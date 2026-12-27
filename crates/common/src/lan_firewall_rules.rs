@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The Windows Firewall rules that let LAN peers reach AgentMux, and what to change to get from the rules a machine
-//! has to those rules (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1). Pure: it reads and writes nothing.
+//! has to those rules (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` 4.1). Pure: it reads and writes nothing.
 //! The elevated helper in the launcher reads the machine's rules into [`Existing`], asks [`plan`] what to do and
 //! applies the answer; running it twice changes nothing the second time.
 

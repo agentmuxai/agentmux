@@ -121,7 +121,7 @@ page never points at a missing asset.
   names a `.zip` asset; it becomes the `.7z`.
 - [`docs/linux.md`](../linux.md) and `SPEC_LINUX_DISTRO_TARGETS_AND_DOWNLOADS_PAGE_2026_09_15.md`:
   "Windows portable ZIP" comparisons.
-- Historical analyses and retros ([`docs/analysis/portable-zip-ci-vs-local.md`](../analysis/portable-zip-ci-vs-local.md),
+- Historical analyses and retros (`portable-zip-ci-vs-local.md`,
   [`docs/retro/2026-04-12-portable-size-audit.md`](../retro/2026-04-12-portable-size-audit.md), …) stay as written.
 
 ### 3.7 Unchanged

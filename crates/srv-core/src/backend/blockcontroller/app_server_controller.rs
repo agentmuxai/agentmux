@@ -269,7 +269,10 @@ impl AppServerController {
                     match incoming {
                         notification @ AppServerIncoming::Notification { .. } => {
                             if let Ok(event) = session.apply_incoming(notification) {
-                                if matches!(event, CodexAppServerEvent::TurnCompleted { .. }) {
+                                if let CodexAppServerEvent::TurnCompleted { status, .. } = &event {
+                                    if status == "failed" {
+                                        controller.health_monitor.note_turn_failed();
+                                    }
                                     controller.health_monitor.end_pass(turn_usage.take());
                                     controller.set_status(STATUS_RUNNING);
                                     // Send the next queued message (if any) now that
@@ -358,6 +361,7 @@ impl AppServerController {
                     }
                 }
                 if !turn_already_active {
+                    health.note_turn_failed();
                     health.set_active_turn(false);
                 }
                 if let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) {
@@ -602,7 +606,7 @@ impl Controller for AppServerController {
     fn take_waiting_typed(&self) -> Vec<String> {
         use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
         let mut words = Vec::new();
-        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes));
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes, None));
         words
     }
 

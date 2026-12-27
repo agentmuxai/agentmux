@@ -63,7 +63,7 @@ pub struct WsReceivers {
 }
 
 /// One lane's drops, for the log: a full lane drops one event per publish, so a stalled window
-/// logged 768 lines a minute (narko, 0.60.6) while saying neither which lane nor which event.
+/// logged 768 lines a minute (niche, 0.60.6) while saying neither which lane nor which event.
 #[derive(Default)]
 struct LaneCount {
     since_warn: AtomicU64,
@@ -720,7 +720,7 @@ mod tests {
 
     /// A stalled window: the priority lane fills and every later event is dropped. The window
     /// must be able to learn it missed them (`take_unreported`), and the log must not carry one
-    /// line per dropped event (narko logged 768 a minute).
+    /// line per dropped event (niche logged 768 a minute).
     #[test]
     fn a_full_priority_lane_is_counted_so_the_window_can_be_told() {
         let bus = EventBus::new();

@@ -588,14 +588,15 @@ impl ProcessWaiter {
         }
     }
 
-    /// A stop ends the turn with no exit of the child's own to report it (`publish_done`), so say it here: else only the
-    /// status heartbeat did, and only where one was running. Nothing for a config restart, which goes straight on to its
-    /// replacement, or for a controller another has replaced on this block, whose status is the block's now.
-    fn publish_stopped(&self, respawns: bool) {
-        let replaced = super::super::get_controller(&self.block_id).is_some_and(|c| {
-            c.as_any().downcast_ref::<PersistentSubprocessController>().is_none_or(|now| !Arc::ptr_eq(&now.inner, &self.inner))
+    /// A stop ended the process and nothing replaces it: say that no turn runs any more. The status heartbeat only covers a
+    /// stop inside a turn; output of a background subagent can have put a pane back to working after its turn ended.
+    /// Not once another controller has the block: the status is that one's by then.
+    fn publish_stopped(&self) {
+        let replaced = super::super::get_controller(&self.block_id).is_some_and(|current| {
+            let current = current.as_any().downcast_ref::<PersistentSubprocessController>();
+            !current.is_some_and(|c| Arc::ptr_eq(&c.inner, &self.inner))
         });
-        if !respawns && !replaced {
+        if !replaced {
             self.publish_done(-1);
         }
     }
@@ -713,7 +714,9 @@ impl ProcessWaiter {
             // `on_exited`.
             self.health.set_exited(-1);
             self.end_background_subagents();
-            self.publish_stopped(record.respawn_after_restart);
+            if !record.respawn_after_restart {
+                self.publish_stopped();
+            }
             self.deregister_from_muxbus();
 
             // Clear active pid — user-initiated stop, no recovery needed.

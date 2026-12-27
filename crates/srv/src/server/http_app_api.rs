@@ -414,6 +414,39 @@ pub(super) async fn handle_agent_memory_history_search(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct AgentMemoryDreamAllRequest {
+    pub(super) agent_id: String,
+}
+
+/// `POST /api/v1/agent/memory/dream-all` — an agent starts "All agents" (`Memory` `dream_all`): a Dreams pass for every
+/// agent with something new, recorded as asked by this agent. The same limits hold as when the person starts it.
+pub(super) async fn handle_agent_memory_dream_all(
+    State(state): State<AppState>,
+    caller: Option<Extension<caller::Caller>>,
+    Json(req): Json<AgentMemoryDreamAllRequest>,
+) -> impl IntoResponse {
+    // The name on the record is the one the token proves, never the body's word.
+    let asked_by = match actor::require_token_actor(&state, caller.as_deref(), actor::ActorSite::MemoryDreamAll, &req.agent_id).await {
+        Ok((slug, _)) => slug,
+        Err(e) => return app_api_response::<()>(Err(e)).into_response(),
+    };
+    let state = state.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let now = agentmux_common::time::now_ms();
+        let plan = app_api::dream_all::plan(&state, now)?;
+        let queued = app_api::dream_all::queue_all(&state, &asked_by, now)?;
+        // With Dreams off the passes wait: the agent must not report them as under way.
+        Ok::<_, String>(json!({ "queued": queued, "left_out": plan.left_out, "dreams_on": plan.dreams_on }))
+    })
+    .await;
+    match done {
+        Ok(Ok(answer)) => (StatusCode::OK, Json(answer)).into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct AgentMemoryDiffQuery {
     pub(super) agent_id: String,
     pub(super) from_version_id: String,

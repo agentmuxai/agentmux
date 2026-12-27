@@ -262,6 +262,17 @@ pub(super) struct SubagentState {
     /// The newest events of a subagent that is running. A finished one keeps none: its history is
     /// read back from its transcript when someone opens it (`get_history`).
     pub(super) events: Vec<SubagentEvent>,
+    /// What the parent's stream has said about it that its files don't (live_end.rs).
+    pub(super) heard: HeardLive,
+}
+
+/// What was heard live about a helper and outranks what is read from disk.
+#[derive(Debug, Default)]
+pub(super) struct HeardLive {
+    /// When it was last heard starting again (Unix ms). An end recorded before that is the earlier run's.
+    pub(super) restarted_at: Option<u64>,
+    /// Told stopped or killed: a last line read late does not make it run again.
+    pub(super) stopped: bool,
 }
 
 impl SubagentState {

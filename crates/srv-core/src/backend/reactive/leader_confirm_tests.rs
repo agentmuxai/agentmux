@@ -81,8 +81,8 @@ fn every_refusal_has_a_sentence_for_the_lead() {
 #[test]
 fn the_same_agent_is_the_same_name_in_lower_case_whatever_its_host() {
     assert!(same_agent("AgentY", "agenty"));
-    assert!(same_agent("agenty@narko", "AgentY"));
-    assert!(same_agent("agenty@narko", "agenty@bookee"));
+    assert!(same_agent("agenty@niche", "AgentY"));
+    assert!(same_agent("agenty@niche", "agenty@bureau"));
     assert!(!same_agent("agenty", "agentx"));
     assert!(!same_agent("agent", "agenty"));
 }
@@ -90,6 +90,6 @@ fn the_same_agent_is_the_same_name_in_lower_case_whatever_its_host() {
 #[test]
 fn an_empty_name_is_no_agent() {
     assert!(!same_agent("", ""));
-    assert!(!same_agent("@narko", "@narko"));
+    assert!(!same_agent("@niche", "@niche"));
     assert!(!same_agent("  ", "agenty"));
 }

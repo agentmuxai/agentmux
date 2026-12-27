@@ -15,7 +15,7 @@ const ROSTER: AgentEntry[] = [
     { id: "will-7", slug: "will-7", name: "Will" },
     { id: "pulse", slug: "pulse", name: "Pulp" },
     { id: "mark-1", slug: "mark", name: "Mark" },
-    { id: "clare-3", slug: "clare", name: "Clare", computer: "starpower" },
+    { id: "clare-3", slug: "clare", name: "Clare", computer: "stockroom" },
 ];
 
 const task = (board: string, number: number, title = "t"): TaskEntry => ({ board, number, title, state: "open" });
@@ -25,7 +25,7 @@ export const TASKS: TaskEntry[] = [task("main", 48247), task("main", 47448), tas
 export function testContext(over: Partial<LinkContext> = {}): LinkContext {
     return {
         author: { kind: "agent", id: "opaz-0909m", confined: false },
-        agents: buildAgentIndex(ROSTER, { localComputer: "narko", version: 1 }),
+        agents: buildAgentIndex(ROSTER, { localComputer: "niche", version: 1 }),
         tasks: buildTaskIndex(TASKS, "main", 1),
         repo: "agentmuxai/agentmux",
         final: true,
