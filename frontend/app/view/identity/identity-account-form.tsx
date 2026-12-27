@@ -742,7 +742,7 @@ function FormFooter({ ctx }: { ctx: FormCtx }): JSX.Element {
                 </Button>
             </Show>
             <Show when={takesAddress(ctx)}>
-                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => void saveAddress(ctx)}>
+                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => saveAddress(ctx)}>
                     {t("accountForm.save")}
                 </Button>
             </Show>
