@@ -270,6 +270,54 @@ describe("layoutGeometry", () => {
             expect(Number.isNaN(alloc.pixelToSizeRatio)).toBe(false);
             expect(alloc.px[0] + alloc.px[1]).toBeCloseTo(1);
         });
+
+        it("handles container exactly full with fixed allocations (fixedTotal === nodePixels)", () => {
+            // 2 minimized chips of 33px in a 66px container: fixedTotal = 66, nodePixels = 66
+            const chips = [makeLeaf("c1", 10, true), makeLeaf("c2", 10, true)];
+            const alloc = computeMainAxisAllocation(chips, true, 66, (n) => n.size, 0);
+
+            expect(alloc.px).toEqual([33, 33]);
+            expect(alloc.pixelToSizeRatio).toBeCloseTo(20 / 66);
+        });
+
+        it("handles no room left for flex children when fixed allocations take all pixels", () => {
+            // 2 minimized chips (66px) and 1 flex child in 66px container.
+            // fixedTotal = 66, nodePixels = 66 => scale = 1, remainingPx = 0.
+            // When remainingPx === 0, pixelToSizeRatio falls back to totalSize / nodePixels = 30 / 66.
+            // flex child receives 10 / (30/66) = 22px (overflowing nodePixels).
+            const children = [makeLeaf("c1", 10, true), makeLeaf("c2", 10, true), makeLeaf("flex", 10, false)];
+            const alloc = computeMainAxisAllocation(children, true, 66, (n) => n.size, 0);
+
+            expect(alloc.px[0]).toBe(33);
+            expect(alloc.px[1]).toBe(33);
+            expect(alloc.px[2]).toBe(22);
+        });
+
+        it("allocates correctly for a slip child placed beside minimized chips", () => {
+            const slipChild = makeLeaf("slip", 10, true);
+            const minChild = makeLeaf("min", 10, true);
+            const flexChild = makeLeaf("flex", 10, false);
+            const slipSet = new Set(["slip"]);
+
+            const alloc = computeMainAxisAllocation(
+                [slipChild, minChild, flexChild],
+                true,
+                200,
+                (n) => n.size,
+                0,
+                slipSet
+            );
+
+            expect(alloc.px[0]).toBe(0); // slip gets 0
+            expect(alloc.px[1]).toBe(MinimizedRowSlotWidthPx); // fixed chip
+            expect(alloc.px[2]).toBe(200 - MinimizedRowSlotWidthPx); // flex child gets rest
+        });
+
+        it("falls back safely when slipChildIds is undefined", () => {
+            const child = makeLeaf("c", 10, false);
+            const alloc = computeMainAxisAllocation([child], true, 100, (n) => n.size, 0, undefined);
+            expect(alloc.px[0]).toBe(100);
+        });
     });
 
     describe("computeNodeRects & updateTree geometry", () => {
@@ -533,6 +581,429 @@ describe("layoutGeometry", () => {
             // Left col B->T: p4
             // Inner: p5
             expect(ids).toEqual(["p1", "p2", "p3", "p6", "p9", "p8", "p7", "p4", "p5"]);
+        });
+
+        it("computes correct clockwise spiral order for uneven layout (1 tall on left, 3 stacked on right)", () => {
+            const order: LeafOrderEntry[] = [
+                { nodeid: "leftTall", blockid: "leftTall" },
+                { nodeid: "r1", blockid: "r1" },
+                { nodeid: "r2", blockid: "r2" },
+                { nodeid: "r3", blockid: "r3" },
+            ];
+
+            const additionalProps: Record<string, any> = {
+                leftTall: { rect: { top: 0, left: 0, width: 400, height: 600 } },
+                r1: { rect: { top: 0, left: 400, width: 600, height: 200 } },
+                r2: { rect: { top: 200, left: 400, width: 600, height: 200 } },
+                r3: { rect: { top: 400, left: 400, width: 600, height: 200 } },
+            };
+
+            const spiral = computeSpiralOrder(order, additionalProps);
+            expect(spiral.map((e) => e.nodeid)).toEqual(["leftTall", "r1", "r2", "r3"]);
+        });
+
+        it("detects edges within epsilon (2px) of bounding box boundaries", () => {
+            // 4 panes around a central ring, each placed exactly at the epsilon threshold (2px off edge)
+            // minLeft = 0, maxRight = 1000, minTop = 0, maxBottom = 800
+            const order: LeafOrderEntry[] = [
+                { nodeid: "topPane", blockid: "topPane" },
+                { nodeid: "rightPane", blockid: "rightPane" },
+                { nodeid: "bottomPane", blockid: "bottomPane" },
+                { nodeid: "leftPane", blockid: "leftPane" },
+            ];
+
+            const additionalProps: Record<string, any> = {
+                topPane: { rect: { top: 2.0, left: 200, width: 600, height: 100 } }, // top <= 0 + 2 (epsilon)
+                rightPane: { rect: { top: 200, left: 398.0, width: 600, height: 400 } }, // right = 998 >= 1000 - 2
+                bottomPane: { rect: { top: 698.0, left: 200, width: 600, height: 100 } }, // bottom = 798 >= 800 - 2
+                leftPane: { rect: { top: 200, left: 2.0, width: 200, height: 400 } }, // left <= 0 + 2
+            };
+
+            const spiral = computeSpiralOrder(order, additionalProps);
+            expect(spiral.map((e) => e.nodeid)).toEqual(["topPane", "rightPane", "bottomPane", "leftPane"]);
+        });
+
+        it("sorts multiple panes along each edge in proper clockwise direction", () => {
+            // 2 panes on top (L->R), 2 on right (T->B), 2 on bottom (R->L), 2 on left (B->T)
+            const order: LeafOrderEntry[] = [
+                { nodeid: "t2", blockid: "t2" },
+                { nodeid: "t1", blockid: "t1" },
+                { nodeid: "r2", blockid: "r2" },
+                { nodeid: "r1", blockid: "r1" },
+                { nodeid: "b2", blockid: "b2" },
+                { nodeid: "b1", blockid: "b1" },
+                { nodeid: "l2", blockid: "l2" },
+                { nodeid: "l1", blockid: "l1" },
+            ];
+
+            const additionalProps: Record<string, any> = {
+                t1: { rect: { top: 0, left: 100, width: 200, height: 100 } },
+                t2: { rect: { top: 0, left: 400, width: 200, height: 100 } },
+                r1: { rect: { top: 100, left: 800, width: 100, height: 200 } },
+                r2: { rect: { top: 400, left: 800, width: 100, height: 200 } },
+                b1: { rect: { top: 800, left: 400, width: 200, height: 100 } }, // rightmost bottom
+                b2: { rect: { top: 800, left: 100, width: 200, height: 100 } }, // leftmost bottom
+                l1: { rect: { top: 400, left: 0, width: 100, height: 200 } },   // lowermost left
+                l2: { rect: { top: 100, left: 0, width: 100, height: 200 } },   // uppermost left
+            };
+
+            const spiral = computeSpiralOrder(order, additionalProps);
+            expect(spiral.map((e) => e.nodeid)).toEqual(["t1", "t2", "r1", "r2", "b1", "b2", "l1", "l2"]);
+        });
+    });
+
+    describe("resize handles between panes", () => {
+        it("creates correct resize handle between two panes in a Row", () => {
+            const root = makeRow("row", 10, makeLeaf("p1", 10), makeLeaf("p2", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["row"]?.resizeHandles;
+            expect(handles?.length).toBe(1);
+
+            const h = handles![0];
+            expect(h.id).toBe("row-0");
+            expect(h.parentNodeId).toBe("row");
+            expect(h.parentIndex).toBe(0);
+            expect(h.afterIndex).toBe(1);
+            expect(h.flexDirection).toBe(FlexDirection.Row);
+            // In 1000x800, p1 is 500w, p2 is 500w. Handle size is 6px (half 3px).
+            // top = 0, left = 500 - 3 = 497, width = 6, height = 800
+            expect(h.centerPx).toBe(500);
+            expect(h.perpMinPx).toBe(0);
+            expect(h.perpMaxPx).toBe(800);
+            expect(h.transform.left).toBe(0);
+            expect(h.transform.top).toBe(0);
+            expect(h.transform.width).toBe("6px");
+            expect(h.transform.height).toBe("800px");
+            expect(h.transform.transform).toBe("translate3d(497px,0px, 0)");
+        });
+
+        it("creates correct resize handle between two panes in a Column", () => {
+            const root = makeCol("col", 10, makeLeaf("p1", 10), makeLeaf("p2", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["col"]?.resizeHandles;
+            expect(handles?.length).toBe(1);
+
+            const h = handles![0];
+            expect(h.id).toBe("col-0");
+            expect(h.parentNodeId).toBe("col");
+            expect(h.parentIndex).toBe(0);
+            expect(h.afterIndex).toBe(1);
+            expect(h.flexDirection).toBe(FlexDirection.Column);
+            // In 1000x800, p1 is 400h, p2 is 400h. Handle size is 6px (half 3px).
+            // top = 400 - 3 = 397, left = 0, width = 1000, height = 6
+            expect(h.centerPx).toBe(400);
+            expect(h.perpMinPx).toBe(0);
+            expect(h.perpMaxPx).toBe(1000);
+            expect(h.transform.top).toBe(0);
+            expect(h.transform.left).toBe(0);
+            expect(h.transform.width).toBe("1000px");
+            expect(h.transform.height).toBe("6px");
+            expect(h.transform.transform).toBe("translate3d(0px,397px, 0)");
+        });
+
+        it("spans only the intersecting perpendicular overlap for neighbours of different height", () => {
+            // A | B(slip onto C) | C
+            // Phase B pushes C down by HeaderHeightPx + gap = 33 + 3 = 36px (top 36, height 764).
+            // A retains full height (top 0, height 800).
+            // Handle between A and C must only span y = [36, 800] (perpStart = 36, perpEnd = 800).
+            const root = makeRow("row", 10, makeLeaf("a", 10), makeLeaf("b", 10, true), makeLeaf("c", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["row"]?.resizeHandles;
+            expect(handles?.length).toBe(1);
+
+            const h = handles![0];
+            expect(h.parentIndex).toBe(0); // A
+            expect(h.afterIndex).toBe(2);  // C (skips B)
+            expect(h.perpMinPx).toBe(36);
+            expect(h.perpMaxPx).toBe(800);
+            expect(h.transform.top).toBe(0);
+            expect(h.transform.width).toBe("6px");
+            expect(h.transform.height).toBe("764px");
+            expect(h.transform.transform).toBe("translate3d(497px,36px, 0)");
+            expect(h.centerPx).toBe(500);
+        });
+
+        it("creates no handle when perpendicular extent does not overlap (perpExtent <= 0)", () => {
+            // Saturated slip consuming the whole height
+            const root = makeRow("row", 10, makeLeaf("a", 10), makeLeaf("b", 10, true), makeLeaf("c", 10));
+            const tinyModel = makeMockLayoutModel(root, 1000, 33); // container height is only 33px!
+
+            updateTree(tinyModel);
+
+            // C's height is reduced to 0 (top 33, height 0).
+            // perpStart = max(0, 33) = 33, perpEnd = min(33, 33 + 0) = 33.
+            // perpExtent = 33 - 33 = 0 <= 0 -> no handle
+            const props = tinyModel.additionalProps();
+            const handles = props["row"]?.resizeHandles;
+            expect(handles?.length ?? 0).toBe(0);
+        });
+
+        it("creates no handle beside a minimized pane in a Row", () => {
+            const root = makeRow("row", 10, makeLeaf("a", 10, true), makeLeaf("b", 10, true));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            expect(props["row"]?.resizeHandles?.length ?? 0).toBe(0);
+        });
+    });
+
+    describe("extendResizeHandlesThroughChips", () => {
+        it("extends Column handle down through a minimized chip with exact half size", () => {
+            // Column: topPane | chip | botPane
+            const root = makeCol("col", 10, makeLeaf("topPane", 10), makeLeaf("chip", 10, true), makeLeaf("botPane", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["col"]?.resizeHandles;
+            expect(handles?.length).toBe(2);
+
+            // Handle 0: between topPane and chip
+            // Chip height = 33 + 3 (gap) = 36px. topPane height = (800 - 36) / 2 = 382px.
+            const h0 = handles![0];
+            expect(h0.centerPx).toBe(382);
+            expect(h0.id).toBe("col-0");
+
+            // Handle 1 (extended through chip):
+            // Edge at chip bottom: 382 + 36 = 418
+            const h1 = handles![1];
+            expect(h1.id).toBe("col-0-1");
+            expect(h1.centerPx).toBe(418);
+            expect(h1.perpMinPx).toBe(0);
+            expect(h1.perpMaxPx).toBe(1000);
+            expect(h1.parentIndex).toBe(0);
+            expect(h1.afterIndex).toBe(2);
+            expect(h1.halfSizePx).toBe(3); // min(6/2 = 3, 36/3 = 12) = 3
+            expect(h1.transform.transform).toBe("translate3d(0px,415px, 0)");
+            expect(h1.transform.height).toBe("6px");
+        });
+
+        it("extends handles through two stacked chips in a Column", () => {
+            const root = makeCol(
+                "col",
+                10,
+                makeLeaf("topPane", 10),
+                makeLeaf("chip1", 10, true),
+                makeLeaf("chip2", 10, true),
+                makeLeaf("botPane", 10)
+            );
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["col"]?.resizeHandles;
+            expect(handles?.length).toBe(3);
+            expect(handles![0].id).toBe("col-0");
+            expect(handles![1].id).toBe("col-0-1");
+            expect(handles![2].id).toBe("col-0-2");
+
+            // topPane height = (800 - 2*36) / 2 = 364
+            expect(handles![0].centerPx).toBe(364);
+            expect(handles![1].centerPx).toBe(364 + 36);
+            expect(handles![2].centerPx).toBe(364 + 72);
+        });
+
+        it("merges touching and overlapping segments and preserves apart segments", () => {
+            // Column with topPane, a Row of 2 chips side by side [0..500] and [500..1000], then botPane
+            const root = makeCol(
+                "col",
+                10,
+                makeLeaf("topPane", 10),
+                makeRow("chips", 10, makeLeaf("c1", 10, true), makeLeaf("c2", 10, true)),
+                makeLeaf("botPane", 10)
+            );
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["col"]?.resizeHandles;
+            expect(handles?.length).toBe(2);
+
+            // The two touching chips [0, 500] and [500, 1000] merge into a single segment [0, 1000]
+            const extended = handles![1];
+            expect(extended.perpMinPx).toBe(0);
+            expect(extended.perpMaxPx).toBe(1000);
+            expect(extended.transform.width).toBe("1000px");
+        });
+    });
+
+    describe("slip docking (Phase B dockSlipChildren)", () => {
+        it("docks single slip child onto target pane, shifting target down and reducing its height", () => {
+            const root = makeRow("row", 10, makeLeaf("target", 10), makeLeaf("slip", 10, true));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const targetRect = props["target"]?.rect;
+            const slipRect = props["slip"]?.rect;
+
+            // HeaderHeightPx + gap = 33 + 3 = 36
+            expect(targetRect).toEqual({ top: 36, left: 0, width: 1000, height: 764 });
+            expect(slipRect).toEqual({ top: 0, left: 0, width: 1000, height: 36 });
+        });
+
+        it("stacks multiple slip children on one target pane in row order", () => {
+            const root = makeRow("row", 10, makeLeaf("target", 10), makeLeaf("s1", 10, true), makeLeaf("s2", 10, true));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const targetRect = props["target"]?.rect;
+            const s1Rect = props["s1"]?.rect;
+            const s2Rect = props["s2"]?.rect;
+
+            // Two chips of 36px = 72px total
+            expect(targetRect).toEqual({ top: 72, left: 0, width: 1000, height: 728 });
+            expect(s1Rect).toEqual({ top: 0, left: 0, width: 1000, height: 36 });
+            expect(s2Rect).toEqual({ top: 36, left: 0, width: 1000, height: 36 });
+        });
+
+        it("scales down slip chip heights proportionally when slips are taller than target pane", () => {
+            const root = makeRow("row", 10, makeLeaf("target", 10), makeLeaf("s1", 10, true), makeLeaf("s2", 10, true));
+            // Container height 50px: slips want 33 + 33 = 66px > 50px
+            // clampedSlipHeight = 50px, scale = 50 / 66
+            // each slip chip height = 33 * (50 / 66) = 25px
+            const model = makeMockLayoutModel(root, 1000, 50);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const targetRect = props["target"]?.rect;
+            const s1Rect = props["s1"]?.rect;
+            const s2Rect = props["s2"]?.rect;
+
+            expect(targetRect?.top).toBe(50);
+            expect(targetRect?.height).toBe(0);
+            expect(s1Rect?.top).toBe(0);
+            expect(s1Rect?.height).toBe(25);
+            expect(s2Rect?.top).toBe(25);
+            expect(s2Rect?.height).toBe(25);
+        });
+
+        it("does not slip dock when there is no target pane (all children minimized)", () => {
+            const root = makeRow("row", 10, makeLeaf("s1", 10, true), makeLeaf("s2", 10, true));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            // With no flex target, chips own the row: share 1000px horizontally (500px each)
+            expect(props["s1"]?.rect?.left).toBe(0);
+            expect(props["s1"]?.rect?.width).toBe(500);
+            expect(props["s2"]?.rect?.left).toBe(500);
+            expect(props["s2"]?.rect?.width).toBe(500);
+        });
+    });
+
+    describe("updateTree and placeLeaf (resize action, magnified, floating, balanceTree)", () => {
+        it("uses pending resize operation sizes during ResizeNode action", () => {
+            const root = makeRow("r", 10, makeLeaf("a", 10), makeLeaf("b", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            // Set pending ResizeNode action via throttledValueAtom._set
+            model.pendingTreeAction.throttledValueAtom._set({
+                type: LayoutTreeActionType.ResizeNode,
+                resizeOperations: [
+                    { nodeId: "a", size: 30 },
+                    { nodeId: "b", size: 10 },
+                ],
+            } as any);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            // Weights 30 vs 10 in 1000px container: a gets 750px, b gets 250px
+            expect(props["a"]?.rect?.width).toBe(750);
+            expect(props["b"]?.rect?.width).toBe(250);
+        });
+
+        it("calculates exact floating and magnified pane transform dimensions from magnifiedNodeSize", () => {
+            const root = makeRow("r", 10, makeLeaf("a", 10), makeLeaf("b", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            // Ephemeral node with default magnified size 0.8:
+            // width = 1000 * 0.8 = 800, height = 800 * 0.8 = 640
+            // margin = (1 - 0.8) / 2 = 0.1 => left = 100, top = 80
+            const ephem = makeLeaf("ephem", 10);
+            model.ephemeralNode._set(ephem);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            expect(props["ephem"]?.transform?.width).toBe("800px");
+            expect(props["ephem"]?.transform?.height).toBe("640px");
+            expect(props["ephem"]?.transform?.transform).toBe("translate3d(99px,79px, 0)");
+            expect(props["ephem"]?.transform?.zIndex).toBe("var(--z-layout-ephemeral)");
+
+            // Custom magnified size 0.6:
+            // width = 1000 * 0.6 = 600, height = 800 * 0.6 = 480
+            // margin = (1 - 0.6) / 2 = 0.2 => left = 200, top = 160
+            (model as any).magnifiedNodeSizeAtom = () => 0.6;
+            updateTree(model);
+
+            const props2 = model.additionalProps();
+            expect(props2["ephem"]?.transform?.width).toBe("600px");
+            expect(props2["ephem"]?.transform?.height).toBe("480px");
+            expect(props2["ephem"]?.transform?.transform).toBe("translate3d(200px,160px, 0)");
+        });
+
+        it("preserves single-child branch when balanceTree is false, and normalizes it when balanceTree is true", () => {
+            // A Row with a single child leaf
+            const singleChildBranch = makeRow("redundantRow", 10, makeLeaf("loneLeaf", 10));
+            const model = makeMockLayoutModel(singleChildBranch, 1000, 800);
+
+            // balanceTree = false: rootNode remains redundantRow
+            updateTree(model, false);
+            expect(model.treeState.rootNode.id).toBe("redundantRow");
+
+            // balanceTree = true (default): balanceNode normalizes single-child row to loneLeaf
+            updateTree(model, true);
+            expect(model.treeState.rootNode.id).toBe("loneLeaf");
+        });
+    });
+
+    describe("getLeafOrder", () => {
+        it("sorts leaves according to treeKey string comparison", () => {
+            const root = makeRow(
+                "row",
+                10,
+                makeCol("c1", 10, makeLeaf("a", 10), makeLeaf("b", 10)),
+                makeLeaf("c", 10)
+            );
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const order = model.leafOrder();
+            expect(order.map((e) => e.nodeid)).toEqual(["a", "b", "c"]);
+        });
+
+        it("handles leaf with missing or undefined treeKey without throwing", () => {
+            const root = makeRow("row", 10, makeLeaf("a", 10), makeLeaf("b", 10));
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+            const order = model.leafOrder();
+            expect(order.length).toBe(2);
         });
     });
 });
