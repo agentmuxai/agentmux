@@ -200,8 +200,27 @@ describe("read_guard: the fields it answers", () => {
         expect(fields).toEqual([]);
         for (const [options, before] of [["<option>01<option>07", choose(1)], ["<option selected>01<option>07"]]) {
             guard(month(options), before);
-            expect(fields).toEqual([{ localName: "select", attributes: ["name", "cc-exp-month"], label: "Expiry" }]);
+            expect(fields).toEqual([{ localName: "select", attributes: ["name", "cc-exp-month"], label: "Expiry", listed: false }]);
         }
+    });
+
+    it("are a radio button, a checkbox and a dropdown on which the page wrote six digits or more, chosen or not", () => {
+        for (const html of [
+            "<input type=radio name=n value=4111111111111111>",
+            "<input type=checkbox name=n value='12-34-56' checked>",
+            "<input type=radio name=n value=C01X00T47>",
+        ]) {
+            guard(html);
+            expect(fields, html).toHaveLength(1);
+        }
+        for (const html of ["<input type=checkbox name=password checked>", "<input type=radio name=n value=12345 checked>", "<input type=range name=n max=999999 value=123456>", "<input type=submit name=n value=123456>", "<select name=n><option>12345<option>2027</select>"]) {
+            guard(html);
+            expect(fields, html).toEqual([]);
+        }
+        guard("<select name=n><option>none<option value=123456>one</select>");
+        expect(fields).toEqual([{ localName: "select", attributes: ["name", "n"], label: "", listed: true }]);
+        guard("<select name=n><option>none<option value=123456 selected>one</select>");
+        expect(fields).toEqual([{ localName: "select", attributes: ["name", "n"], label: "", listed: false }]);
     });
 
     it("are found in a frame and in a shadow root", () => {

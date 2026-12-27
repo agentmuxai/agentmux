@@ -232,6 +232,25 @@ const TURNS: &[(&str, &str, &str, &str)] = &[
 ];
 const TOP: &str = "document.querySelector('#f')";
 
+/// Values that the page wrote on a control, put into the form of the page `/lists`; and whether the page is read then.
+const WRITTEN: &[(&str, &str, bool)] = &[
+    ("a radio button with a card number", "<input type=radio name=card_number value=4111111111111111>", false),
+    ("one that is chosen", "<input type=radio name=card_number value=4111111111111111 checked>", false),
+    ("a checkbox with a card number", "<input type=checkbox name=card_number value='4111 1111 1111 1111'>", false),
+    ("one that is ticked", "<input type=checkbox name=card_number value='4111 1111 1111 1111' checked>", false),
+    ("a radio button with a passport number", "<input type=radio name=passport_number value=C01X00T47>", false),
+    ("a list of saved card numbers nobody chose in", "<select name=card_number><option>4111 1111 1111 1111</option><option>5500 0000 0000 0004</option></select>", false),
+    ("one with the numbers only as values", "<select name=card_number><option value=4111111111111111>Ending in 1111</option></select>", false),
+    ("a box that shows the password", "<input type=checkbox name=showPassword value=showPassword checked>", true),
+    ("a choice of how to get a code", "<input type=radio name=otp_method value=sms checked><input type=radio name=otp_method value=email>", true),
+    ("a slider for a password's length", "<input type=range name=password_length max=999999 value=123456>", true),
+    ("a radio button with a card's last four digits", "<input type=radio name=card_number value=1111 checked>", true),
+    ("an expiry list as 2027-01", "<select name=card_expiry><option>2027-01</option><option>2027-02</option></select>", true),
+    ("an expiry list as 01/2027", "<label>MM/YYYY <select autocomplete=cc-exp><option>01/2027</option><option>02/2027</option></select></label>", true),
+    ("an expiry list with 202701 as its values", "<label>Expiry date <select name=cc-exp><option value=202701>January 2027</option><option value=202702>February 2027</option></select></label>", true),
+    ("an expiry list with whole dates", "<select name=card_expiration><option value=2027-01-31>Jan 2027</option></select>", true),
+];
+
 struct Check {
     state: Arc<AppState>,
     site: Site,
@@ -246,6 +265,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_frame_added_all_the_time_gives_nothing_away().await;
     c.secret_fields_and_shown_secrets_stop_a_read().await;
     c.a_chosen_secret_in_a_dropdown_stops_a_read().await;
+    c.what_a_page_wrote_on_a_control_is_judged_too().await;
     c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
     c.a_field_that_only_looks_different_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
@@ -427,6 +447,16 @@ impl Check {
             let answer = self.read("document.title").await;
             let ok = if reads { answer.as_ref().is_ok_and(|a| a["text"] == "lists") } else { answer.as_ref().is_err_and(|e| e.contains("holds something") && e.contains("card")) };
             self.expect(ok, &format!("{}: {what}", if reads { "read" } else { "not read" }), &answer);
+        }
+    }
+
+    async fn what_a_page_wrote_on_a_control_is_judged_too(&mut self) {
+        for (what, html, reads) in WRITTEN {
+            self.open("/lists").await;
+            self.page(&format!("document.querySelector('form').insertAdjacentHTML('beforeend', {html:?})")).await;
+            let answer = self.read("document.title").await;
+            let ok = if *reads { answer.as_ref().is_ok_and(|a| a["text"] == "lists") } else { answer.as_ref().is_err_and(|e| e.contains("holds something")) };
+            self.expect(ok, &format!("{}: {what}", if *reads { "read" } else { "not read" }), &answer);
         }
     }
 
