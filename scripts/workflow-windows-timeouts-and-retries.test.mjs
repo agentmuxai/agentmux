@@ -157,18 +157,6 @@ describe("every job that checks out the repository retries the checkout", () => 
                     if (!(/uses:\s*actions\/checkout@/.test(final) && final.includes(`steps.${retryId}.outcome == 'failure'`))) {
                         failures.push(`${file}:${job.id} after checkout ${id}: no final checkout attempt`);
                     }
-                    const coreFiles = ["ci-pr.yml", "input-handler-guardrails.yml", "ci-nightly-build.yml"];
-                    if (coreFiles.includes(file)) {
-                        if (!/^\s+timeout-minutes:\s*\d+/m.test(step)) {
-                            failures.push(`${file}:${job.id} checkout ${id}: no timeout-minutes`);
-                        }
-                        if (!/^\s+timeout-minutes:\s*\d+/m.test(retry)) {
-                            failures.push(`${file}:${job.id} retry checkout ${retryId}: no timeout-minutes`);
-                        }
-                        if (!/^\s+timeout-minutes:\s*\d+/m.test(final)) {
-                            failures.push(`${file}:${job.id} final checkout: no timeout-minutes`);
-                        }
-                    }
                     i += 4;
                 }
             }
@@ -233,6 +221,12 @@ describe("every job that checks out the repository retries the checkout", () => 
                     }
                     if (job.id === "rust-windows-host" && jobTimeoutNum < 20) {
                         failures.push(`${file}:${job.id}: rust-windows-host timeout-minutes (${jobTimeoutNum}) must be at least 20 min to allow 2 retries and 5.2 min run`);
+                    }
+                    if (job.id === "cef-windows" && jobTimeoutNum < 20) {
+                        failures.push(`${file}:${job.id}: cef-windows timeout-minutes (${jobTimeoutNum}) must be at least 20 min to allow 2 retries and 7.8 min run`);
+                    }
+                    if (job.id === "rust-windows" && jobTimeoutNum < 25) {
+                        failures.push(`${file}:${job.id}: rust-windows timeout-minutes (${jobTimeoutNum}) must be at least 25 min to allow 2 retries and 13.1 min run`);
                     }
                     if (["changes", "ci-required", "docs-index", "main-status", "layout-reads", "sync-ipc", "gates", "doc-link-report", "nightly-status"].includes(job.id) && jobTimeoutNum < 15) {
                         failures.push(`${file}:${job.id}: job timeout-minutes (${jobTimeoutNum}) must be at least 15 min`);

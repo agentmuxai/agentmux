@@ -959,8 +959,9 @@ jobs:
     if: ${{ !cancelled() && needs.rust-windows-build.outputs.archived == 'true' }}
     runs-on: windows-latest
     continue-on-error: true
-    # Recent successful shards took 7.0-11.8 min (median 8.5), so 20 is about twice the normal shard.
-    timeout-minutes: 20
+    # Longest shard took up to 13.1 min. With 8.5 min for two hung checkouts, waits and a final retry plus longest
+    # run (21.6 min), 25 leaves headroom to survive retries.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -1233,9 +1234,9 @@ jobs:
     # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.cef != 'false' }}
     runs-on: windows-latest
-    # Recent successful runs took 5.0-7.2 min (median 7.0 on PRs, 5.0 in the merge queue), so 15 is about twice
-    # the normal run; the retry loop can add two waits on a network failure.
-    timeout-minutes: 15
+    # Recent successful runs took up to 7.8 min (median 7.8 on PRs, 6.2 in the merge queue). With 8.5 min for two hung checkouts,
+    # waits and a final retry plus longest run (16.3 min), 20 leaves headroom to survive retries.
+    timeout-minutes: 20
     env:
       # Match the `rust-windows-build` cache's profile flags so the restored artifacts are reused.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
