@@ -136,16 +136,18 @@ pub fn install(
     config: Arc<crate::backend::wconfig::ConfigState>,
 ) {
     let _ = WORK.set(work.clone());
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WorkerEvent>();
+    // With each event, the held message whose try published it, if a failure of one.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(WorkerEvent, Option<String>)>();
     let observer_tx = tx.clone();
     // Observers run inside `Broker::publish`, under its locks: parse and hand off only.
     broker.add_observer(Arc::new(move |ev: &MuxEvent| {
         if let Some(e) = parse_event(&ev.event, &ev.scopes, ev.data.as_ref()) {
-            // Asked here, on the publishing thread: a later try of a held message is not news.
-            if matches!(e, WorkerEvent::Failed { .. }) && super::worker_failure_note::retrying() {
+            // Asked here, on the publishing thread. Once the lead was told, another try of the same message is not news.
+            let held = super::worker_failure_note::held_try().filter(|_| matches!(e, WorkerEvent::Failed { .. }));
+            if held.as_deref().is_some_and(super::worker_failure_note::told_of) {
                 return;
             }
-            let _ = observer_tx.send(e);
+            let _ = observer_tx.send((e, held));
         }
     }));
     // A question in the middle of a turn ends no turn: the pane's flag is the
@@ -166,7 +168,7 @@ pub fn install(
             tokio::spawn(async move {
                 tokio::time::sleep(ASKED_GRACE).await;
                 waiting.lock().remove(&block_id);
-                let _ = tx.send(WorkerEvent::Asked { block_id });
+                let _ = tx.send((WorkerEvent::Asked { block_id }, None));
             });
         }
     });
@@ -185,7 +187,7 @@ pub fn install(
     });
     tokio::spawn(async move {
         let mut seen = Seen::default();
-        while let Some(ev) = rx.recv().await {
+        while let Some((ev, held)) = rx.recv().await {
             if !seen.first(&ev) {
                 continue;
             }
@@ -196,22 +198,25 @@ pub fn install(
             if matches!(ev, WorkerEvent::Exited { .. }) {
                 // Off the loop, so the wait delays no other worker's note.
                 tokio::spawn(note_exit(ev, mstore, work, filestore, config));
-            } else {
-                send_note(ev, mstore, work, filestore, config).await;
+            } else if send_note(ev, mstore, work, filestore, config).await {
+                // Only a note that got past the one-a-minute gap counts as told.
+                if let Some(id) = held {
+                    super::worker_failure_note::note_told(&id);
+                }
             }
         }
     });
 }
 
 /// The note for `ev`, queued for its watchers: it leaves at once when nothing else waits for that leader, else with
-/// the others in the leader's window (`note_outbox`).
-async fn send_note(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) {
+/// the others in the leader's window (`note_outbox`). `false` when there was none to send.
+async fn send_note(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) -> bool {
     let store = mstore.clone();
     let note = tokio::task::spawn_blocking(move || note_line_for(&store, Some(&work), &filestore, &ev)).await;
-    if let Ok(Some(n)) = note {
-        let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key };
-        let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
-    }
+    let Ok(Some(n)) = note else { return false };
+    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key };
+    let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
+    true
 }
 
 /// How a message held for a watched agent ended, after tries that failed.
@@ -239,8 +244,8 @@ fn held_end_body(name: &str, is_worker: bool, end: HeldEnd) -> String {
     }
 }
 
-/// Tells whoever watches the agent on `block_id` how a message held for it ended: they heard of the first failed try and
-/// of none after it. Said once for a message, so the one-a-minute gap does not apply.
+/// Tells whoever watches the agent on `block_id` how a message held for it ended: they heard of one failed try at most.
+/// Said once for a message, so the one-a-minute gap does not apply.
 pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigState, block_id: &str, end: HeldEnd) {
     let Some(watched) = watched_of_block(mstore, WORK.get().map(|w| &**w), block_id) else { return };
     if watched.watchers.is_empty() {

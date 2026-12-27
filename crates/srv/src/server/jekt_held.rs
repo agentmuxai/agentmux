@@ -423,19 +423,14 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     let mut req = request_from_held(&row);
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
-    // After a failed try the lead has heard why, so the next ones say nothing.
-    let resp = match row.attempts {
-        0 => state.reactive_handler.inject_held(req),
-        _ => crate::backend::worker_failure_note::as_retry(|| state.reactive_handler.inject_held(req)),
-    };
+    // Named, so that once the lead has been told why a try failed, the next ones say nothing.
+    let resp = crate::backend::worker_failure_note::as_held_try(&row.request_id, || state.reactive_handler.inject_held(req));
     super::jekt_files::settle(&charged, resp.success);
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
         finish_delivered(state, &row).await;
-        if row.attempts > 0 {
-            tell_how_it_ended(state, &row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
-        }
+        tell_how_it_ended(state, &row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -490,9 +485,12 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up, or that it arrived when they were told of a
+/// failed try. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
-    if row.is_digest() {
+    let told = crate::backend::worker_failure_note::take_told(&row.request_id);
+    let nothing_to_follow_up = matches!(end, HeldEnd::Delivered { failed_tries } if failed_tries == 0 || !told);
+    if row.is_digest() || nothing_to_follow_up {
         return;
     }
     let Some(block_id) = state.reactive_handler.block_for_uid(&row.target_uid) else { return };
