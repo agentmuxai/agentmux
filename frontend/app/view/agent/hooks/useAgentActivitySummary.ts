@@ -120,11 +120,21 @@ function ensureModuleListener(): void {
     addEventListener((evBlockId, event) => {
         if (event.type === "turn-start-failed") {
             performRollback(evBlockId);
+        } else if (event.type === "turn-reset") {
+            const s = getBlockState(evBlockId);
+            cancelPendingTitle(s);
+            s.pendingRollback = null;
+            s.capturedBaseline = null;
         }
     });
 }
 
 ensureModuleListener();
+
+/** Direct rollback triggered from command failure paths independent of pane model lifecycle. */
+export function rollbackAgentActivitySummary(blockId: string): void {
+    performRollback(blockId);
+}
 
 function cancelPendingTitle(s: BlockActivityState): void {
     if (s.titleTimer != null) {
@@ -300,10 +310,10 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
     const state = getBlockState(blockId);
     ensureModuleListener();
 
-    // If the pane was remounted (e.g. tab switch) after the turn already started,
+    // If the pane was remounted (e.g. tab switch) after the turn already started or settled,
     // ensure the pending title request is scheduled if not already running.
     const initialPhase = turnPhase();
-    if (isStartedTurn(initialPhase) && state.pendingTitleRequest && state.titleTimer == null) {
+    if (initialPhase.kind !== "Submitting" && state.pendingTitleRequest && state.titleTimer == null) {
         schedulePendingTitleRequest(blockId, state);
     }
 
@@ -312,11 +322,9 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
     // mid-turn) shouldn't immediately fire; the next genuine submission will.
     createEffect(on(turnPhase, (phase) => {
         if (phase.kind === "Idle") {
-            // Any transition to Idle that was NOT turn-start-failed (e.g. TurnReset)
-            // drops the kept values so the line stays cleared.
-            // Queue in microtask so performRollback can consume pendingRollback during
-            // the synchronous event dispatch, and keep capturedBaseline if a rollback is in flight.
-            cancelPendingTitle(state);
+            // Any transition to Idle that was NOT turn-start-failed (e.g. normal turn completion)
+            // drops the kept baseline so the line stays unless a rollback was in flight.
+            // Do NOT cancel pending title here: short turns can settle to Idle within the 2s delay.
             queueMicrotask(() => {
                 state.pendingRollback = null;
                 if (!state.rollbackInFlight) {

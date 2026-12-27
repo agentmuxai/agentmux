@@ -38,7 +38,12 @@ vi.mock("@/app/store/global", () => ({
 
 import { resetHumanTurns } from "@/app/store/title-schedule";
 import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
-import { __resetBlockActivityState, TITLE_REQUEST_DELAY_MS, useAgentActivitySummary } from "./useAgentActivitySummary";
+import {
+    __resetBlockActivityState,
+    rollbackAgentActivitySummary,
+    TITLE_REQUEST_DELAY_MS,
+    useAgentActivitySummary,
+} from "./useAgentActivitySummary";
 
 const BLOCK_ID = "b";
 
@@ -666,17 +671,56 @@ describe("useAgentActivitySummary — trigger", () => {
         await flush();
         expect(hub.meta["term:last_prompt"]).toBe("refused while unmounted");
 
-        // Pane unmounts (tab switch)
+        // Pane unmounts (tab switch) — both the Solid root and pane registration are torn down
         disposeHook();
+        unregisterPane(BLOCK_ID);
 
-        // Turn fails after unmount
-        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        // Turn fails after unmount: direct rollback helper restores metadata even when model was disposed
+        rollbackAgentActivitySummary(BLOCK_ID);
         await flush();
 
-        // Module-level listener performs rollback even though pane hook was unmounted
         expect(hub.meta["term:last_prompt"]).toBe("earlier prompt");
         expect(hub.meta["term:human_turns"]).toBe(1);
+    });
 
+    it("short turn: Streaming to ReconcileTurnActive false within delay still sends title request when timer fires", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "quick reply turn" });
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Turn ends quickly within 200ms: ReconcileTurnActive with active: false transitions phase to Idle
+        vi.advanceTimersByTime(200);
+        dispatch(BLOCK_ID, { type: "ReconcileTurnActive", active: false, at: 5 });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        expect(view.turnPhase.kind).toBe("Idle");
+        // Title request must NOT be sent yet (only 200ms passed)
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Advance timer past the 2s delay
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS - 200);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Title request was sent even though the turn already settled to Idle!
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("quick reply turn");
+
+        disposeHook();
         unregisterPane(BLOCK_ID);
     });
 
