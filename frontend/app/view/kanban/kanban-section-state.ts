@@ -275,6 +275,30 @@ function taskOpeners(model: KanbanModel, setOpenId: (id: string | null) => void)
     return { openById, open: (t: KanbanTask) => openById(t.id) };
 }
 
+/** The "waits on" filter (kanban-columns WAITS_FILTERS): cards by what their open pull requests wait on. */
+function useWaitsFilter(props: SectionProps) {
+    const [own, setOwn] = createSignal("");
+    const waits = () => props.waits ?? own();
+    const setWaits = (w: string) => (props.onWaits ? props.onWaits(w) : setOwn(w));
+    return { waits, setWaits };
+}
+
+/** How many tasks wait for the operator on each board; the same counts again change nothing. */
+function useNeedsByBoard(model: KanbanModel) {
+    const episodes = useAccountEpisodes();
+    return createMemo(() => needsByBoard(model.everything(), episodes()), {}, {
+        equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    });
+}
+
+/** The board's agents and the colours of those not here, each changing only when it does. */
+function boardAgents(board: () => KanbanBoard | null) {
+    return {
+        agents: createMemo(() => board()?.agents ?? NO_AGENTS),
+        agentColors: createMemo(() => board()?.agent_colors),
+    };
+}
+
 /** The Kanban section's state: everything its markup reads, and what it does. */
 export function createKanbanSection(props: SectionProps) {
     const { wanted, select } = useSelectedBoard(props);
@@ -307,10 +331,7 @@ export function createKanbanSection(props: SectionProps) {
     const now = () => (tick(), Date.now());
     const [query, setQuery] = createSignal("");
     const [repo, setRepo] = createSignal("");
-    // The "waits on" filter (kanban-columns WAITS_FILTERS): cards by what their open pull requests wait on.
-    const [ownWaits, setOwnWaits] = createSignal("");
-    const waits = () => props.waits ?? ownWaits();
-    const setWaits = (w: string) => (props.onWaits ? props.onWaits(w) : setOwnWaits(w));
+    const { waits, setWaits } = useWaitsFilter(props);
     // "Reports to …" (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4): the owner's seat names its lead.
     const [lead, setLead] = createSignal("");
     const seats = useSeatIndex();
@@ -337,14 +358,10 @@ export function createKanbanSection(props: SectionProps) {
     const selectedInfo = () => infoOf(boards(), selectedSlug());
     const { stageSorts, setSort } = useSorts(props, selectedSlug);
     const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
-    const episodes = useAccountEpisodes();
-    const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()), {}, {
-        equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-    });
+    const needsOn = useNeedsByBoard(model);
     // An archived board is read-only: no new tasks.
     const readOnly = () => selectedInfo()?.archived === true;
-    const agents = createMemo(() => board()?.agents ?? NO_AGENTS);
-    const agentColors = createMemo(() => board()?.agent_colors);
+    const { agents, agentColors } = boardAgents(board);
     const repos = listMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
     const tasks = listMemo(() =>
         (board()?.tasks ?? []).filter(
