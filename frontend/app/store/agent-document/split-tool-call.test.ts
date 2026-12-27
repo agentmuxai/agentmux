@@ -7,9 +7,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { DocumentNode, ToolNode } from "../../agent-model/types";
+import type { DocumentNode, ToolNode, UserMessageNode } from "../../agent-model/types";
 import { parseHistoryLines } from "../../view/agent/parseHistoryLines";
 import { update } from "./reducer";
+import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { AgentDocumentState, initialState } from "./types";
 
 const call = (id: string, name: string, input: Record<string, unknown>) =>
@@ -27,7 +28,21 @@ const load = (state: AgentDocumentState, lines: string[]) => update(state, { typ
 
 const read = [call("t1", "Read", { file_path: "/a/one.ts" }), result("t1", "one")];
 
-describe("a tool call split from its result", () => {
+function makeToolNode(partial: Partial<ToolNode> & { id: string }): ToolNode {
+    return {
+        type: "tool",
+        tool: "Read",
+        toolName: "Read",
+        params: { path: "/test" },
+        status: "running",
+        summary: "Read /test",
+        timestamp: 1000,
+        collapsed: false,
+        ...partial,
+    };
+}
+
+describe("a tool call split from its result (reducer integration)", () => {
     it("is named when the older page brings the call", () => {
         const newer = load(initialState(), [read[1]]).state;
         const r = load(newer, [read[0]]);
@@ -35,7 +50,6 @@ describe("a tool call split from its result", () => {
         expect(shown(r.state.nodes)).toEqual(shown(parse(read)));
         expect(r.state.nodeIdSet).toEqual(new Set(["t1"]));
         expect(r.state.nodeIndexById).toEqual(new Map([["t1", 0]]));
-        // It has its result: nothing was canceled on the way.
         expect(r.events.map((e) => e.type)).toEqual(["history-loaded"]);
     });
 
@@ -78,7 +92,6 @@ describe("a tool call split from its result", () => {
         const named = update(newest, { type: "ToolCallsFound", calls: tools(parse([lines[0]])) }).state;
 
         expect(shown(named.nodes)).toEqual(shown(parse([lines[0], lines[3]])));
-        // Nothing to name: the same document.
         expect(update(named, { type: "ToolCallsFound", calls: tools(parse([lines[1]])) }).state).toBe(named);
 
         const all = load(named, lines.slice(0, 3)).state;
@@ -91,5 +104,372 @@ describe("a tool call split from its result", () => {
         const r = update(history, { type: "StreamFlush", newNodes: [], updatedNodes: [nameless] });
 
         expect(shown(r.state.nodes)).toEqual(shown(parse(read)));
+    });
+});
+
+describe("withItsCall unit tests", () => {
+    it("joins call name and params onto a result without call with success status", () => {
+        const heldCall = makeToolNode({
+            id: "call-1",
+            tool: "Bash",
+            toolName: "Bash",
+            params: { command: "echo hello" },
+            status: "running",
+            summary: "Run echo hello",
+            timestamp: 1000,
+        });
+        const resultWithoutCall = makeToolNode({
+            id: "call-1",
+            toolName: "Unknown",
+            params: {},
+            status: "success",
+            result: { stdout: "hello\n" },
+            timestamp: 1050,
+        });
+
+        const joined = withItsCall(heldCall, resultWithoutCall);
+
+        expect(joined.id).toBe("call-1");
+        expect(joined.tool).toBe("Bash");
+        expect(joined.toolName).toBe("Bash");
+        expect(joined.params).toEqual({ command: "echo hello" });
+        expect(joined.status).toBe("success");
+        expect(joined.result).toEqual({ stdout: "hello\n" });
+        expect(joined.summary).toBe("Run echo hello");
+        expect(joined.timestamp).toBe(1000);
+    });
+
+    it("joins call name and params onto a result without call with failed status", () => {
+        const heldCall = makeToolNode({
+            id: "call-2",
+            tool: "Read",
+            toolName: "Read",
+            params: { file: "missing.txt" },
+            status: "running",
+            summary: "Read missing.txt",
+            timestamp: 2000,
+        });
+        const resultWithoutCall = makeToolNode({
+            id: "call-2",
+            toolName: "Unknown",
+            params: {},
+            status: "failed",
+            result: { error: "File not found" },
+            timestamp: 2100,
+        });
+
+        const joined = withItsCall(heldCall, resultWithoutCall);
+
+        expect(joined.toolName).toBe("Read");
+        expect(joined.params).toEqual({ file: "missing.txt" });
+        expect(joined.status).toBe("failed");
+        expect(joined.result).toEqual({ error: "File not found" });
+        expect(joined.timestamp).toBe(2000);
+    });
+
+    it("joins when toolName is known but params is empty", () => {
+        const heldCall = makeToolNode({
+            id: "call-empty-params",
+            tool: "Bash",
+            toolName: "Bash",
+            params: { command: "ls -la" },
+            status: "running",
+            summary: "Run ls -la",
+        });
+        const resultWithKnownNameEmptyParams = makeToolNode({
+            id: "call-empty-params",
+            toolName: "Bash",
+            params: {},
+            status: "success",
+            result: { stdout: "file.txt" },
+        });
+
+        const joined = withItsCall(heldCall, resultWithKnownNameEmptyParams);
+        expect(joined.params).toEqual({ command: "ls -la" });
+        expect(joined.result).toEqual({ stdout: "file.txt" });
+    });
+
+    it("joins when toolName is Unknown even if params is non-empty", () => {
+        const heldCall = makeToolNode({
+            id: "call-unknown-name",
+            tool: "Read",
+            toolName: "Read",
+            params: { file: "test.ts" },
+            status: "running",
+            summary: "Read test.ts",
+        });
+        const resultWithUnknownName = makeToolNode({
+            id: "call-unknown-name",
+            toolName: "Unknown",
+            params: { raw: "something" },
+            status: "success",
+            result: { content: "contents" },
+        });
+
+        const joined = withItsCall(heldCall, resultWithUnknownName);
+        expect(joined.toolName).toBe("Read");
+        expect(joined.params).toEqual({ file: "test.ts" });
+    });
+
+    it("falls back to result timestamp when call timestamp is undefined", () => {
+        const heldCall = makeToolNode({
+            id: "call-3",
+            toolName: "Bash",
+            params: { cmd: "ls" },
+            timestamp: undefined,
+        });
+        const resultWithoutCall = makeToolNode({
+            id: "call-3",
+            toolName: "Unknown",
+            params: {},
+            status: "success",
+            timestamp: 3500,
+        });
+
+        const joined = withItsCall(heldCall, resultWithoutCall);
+        expect(joined.timestamp).toBe(3500);
+    });
+
+    it("computes tool icon and name summary for an open question awaiting_answer", () => {
+        const heldCall = makeToolNode({
+            id: "q-1",
+            tool: "Other",
+            toolName: "AskUserQuestion",
+            params: { questions: [{ question: "Proceed?", header: "Confirmation", options: [] }] },
+            status: "awaiting_answer",
+            summary: "Waiting for user answer",
+            question: {
+                type: "ask_user_question",
+                tool_use_id: "q-1",
+                questions: [{ question: "Proceed?", header: "Confirmation", multiSelect: false, options: [] }],
+            },
+        });
+        const resultWithoutCall = makeToolNode({
+            id: "q-1",
+            toolName: "Unknown",
+            params: {},
+            status: "success",
+            result: { answer: "yes" },
+        });
+
+        const joined = withItsCall(heldCall, resultWithoutCall);
+        expect(joined.summary).not.toBe("Waiting for user answer");
+        expect(joined.summary).toContain("AskUserQuestion");
+    });
+
+    it("returns update unmodified when update is already a named call with params", () => {
+        const heldCall = makeToolNode({ id: "c1", toolName: "Read", params: { a: 1 } });
+        const namedUpdate = makeToolNode({ id: "c1", toolName: "Grep", params: { pattern: "foo" }, status: "success" });
+
+        expect(withItsCall(heldCall, namedUpdate)).toBe(namedUpdate);
+    });
+
+    it("returns update unmodified when update status is not success or failed", () => {
+        const heldCall = makeToolNode({ id: "c1", toolName: "Read", params: { a: 1 } });
+        const runningUpdate = makeToolNode({ id: "c1", toolName: "Unknown", params: {}, status: "running" });
+
+        expect(withItsCall(heldCall, runningUpdate)).toBe(runningUpdate);
+    });
+
+    it("returns update unmodified when held has toolName Unknown", () => {
+        const heldCall = makeToolNode({ id: "c1", toolName: "Unknown", params: {} });
+        const resultWithoutCall = makeToolNode({ id: "c1", toolName: "Unknown", params: {}, status: "success" });
+
+        expect(withItsCall(heldCall, resultWithoutCall)).toBe(resultWithoutCall);
+    });
+});
+
+describe("nameFoundCalls unit tests", () => {
+    it("returns identical state reference when calls is empty or has no matches", () => {
+        const state = initialState();
+        expect(nameFoundCalls(state, [])).toBe(state);
+
+        const call1 = makeToolNode({ id: "non-existent" });
+        expect(nameFoundCalls(state, [call1])).toBe(state);
+    });
+
+    it("skips non-tool nodes in state when call id matches", () => {
+        const userNode: UserMessageNode = { type: "user_message", id: "u1", message: "hello", timestamp: 100 };
+        const state: AgentDocumentState = {
+            ...initialState(),
+            nodes: [userNode],
+            nodeIdSet: new Set(["u1"]),
+            nodeIndexById: new Map([["u1", 0]]),
+        };
+
+        const callNode = makeToolNode({ id: "u1", toolName: "Bash", params: { cmd: "ls" } });
+        expect(nameFoundCalls(state, [callNode])).toBe(state);
+    });
+
+    it("names result nodes and marks callAbove: true", () => {
+        const namelessResult = makeToolNode({
+            id: "tool-x",
+            toolName: "Unknown",
+            params: {},
+            status: "success",
+            result: { stdout: "done" },
+        });
+        const state: AgentDocumentState = {
+            ...initialState(),
+            nodes: [namelessResult],
+            nodeIdSet: new Set(["tool-x"]),
+            nodeIndexById: new Map([["tool-x", 0]]),
+        };
+
+        const foundCall = makeToolNode({
+            id: "tool-x",
+            tool: "Bash",
+            toolName: "Bash",
+            params: { command: "uptime" },
+            status: "running",
+            summary: "Run uptime",
+        });
+
+        const updated = nameFoundCalls(state, [foundCall]);
+
+        expect(updated).not.toBe(state);
+        expect(updated.nodes[0]).toEqual({
+            ...namelessResult,
+            tool: "Bash",
+            toolName: "Bash",
+            params: { command: "uptime" },
+            summary: "Run uptime",
+            callAbove: true,
+        });
+    });
+});
+
+describe("rejoinSplitToolCalls unit tests", () => {
+    it("returns same state and older references when nothing can be joined", () => {
+        const state = initialState();
+        const older: DocumentNode[] = [makeToolNode({ id: "finished", status: "success" })];
+
+        const r = rejoinSplitToolCalls(state, older);
+        expect(r.state).toBe(state);
+        expect(r.older).toBe(older);
+    });
+
+    it("leaves already finished calls (success/failed) in older alone", () => {
+        const heldResult = makeToolNode({ id: "call-1", toolName: "Unknown", params: {}, status: "success", callAbove: true });
+        const state: AgentDocumentState = {
+            ...initialState(),
+            nodes: [heldResult],
+            nodeIdSet: new Set(["call-1"]),
+            nodeIndexById: new Map([["call-1", 0]]),
+        };
+
+        const finishedSuccess = makeToolNode({ id: "call-1", status: "success" });
+        const r = rejoinSplitToolCalls(state, [finishedSuccess]);
+
+        expect(r.state).toBe(state);
+        expect(r.older[0]).toBe(finishedSuccess);
+    });
+
+    it("leaves non-tool nodes in older alone", () => {
+        const state = initialState();
+        const userNode: UserMessageNode = { type: "user_message", id: "u1", message: "prompt", timestamp: 100 };
+
+        const r = rejoinSplitToolCalls(state, [userNode]);
+        expect(r.state).toBe(state);
+        expect(r.older[0]).toBe(userNode);
+    });
+
+    it("rejoins for each of the three unfinished statuses: running, pending_approval, awaiting_answer", () => {
+        const statuses = ["running", "pending_approval", "awaiting_answer"] as const;
+
+        for (const st of statuses) {
+            const heldResult = makeToolNode({
+                id: `call-${st}`,
+                toolName: "Unknown",
+                params: {},
+                status: "success",
+                result: { ok: true },
+                callAbove: true,
+            });
+            const state: AgentDocumentState = {
+                ...initialState(),
+                nodes: [heldResult],
+                nodeIdSet: new Set([`call-${st}`]),
+                nodeIndexById: new Map([[`call-${st}`, 0]]),
+            };
+
+            const unfinishedCall = makeToolNode({
+                id: `call-${st}`,
+                tool: "Read",
+                toolName: "Read",
+                params: { path: "f.ts" },
+                status: st,
+                summary: `Read f.ts (${st})`,
+            });
+
+            const r = rejoinSplitToolCalls(state, [unfinishedCall]);
+
+            expect(r.state.nodes).toHaveLength(0);
+            expect(r.older).toHaveLength(1);
+            const joined = r.older[0] as ToolNode;
+            expect(joined.id).toBe(`call-${st}`);
+            expect(joined.toolName).toBe("Read");
+            expect(joined.status).toBe("success");
+            expect(joined.result).toEqual({ ok: true });
+        }
+    });
+
+    it("rejoins two split calls on one page and keeps every node index and id set in sync", () => {
+        const intermediateNode: UserMessageNode = { type: "user_message", id: "u-mid", message: "middle user text", timestamp: 150 };
+        const resultA = makeToolNode({ id: "call-a", toolName: "Unknown", params: {}, status: "success", result: { stdout: "result a" }, callAbove: true });
+        const resultB = makeToolNode({ id: "call-b", toolName: "Unknown", params: {}, status: "failed", result: { error: "error b" }, callAbove: true });
+        const tailNode: DocumentNode = makeToolNode({ id: "tail", status: "success" });
+
+        const state: AgentDocumentState = {
+            ...initialState(),
+            nodes: [resultA, intermediateNode, resultB, tailNode],
+            nodeIdSet: new Set(["call-a", "u-mid", "call-b", "tail"]),
+            nodeIndexById: new Map([
+                ["call-a", 0],
+                ["u-mid", 1],
+                ["call-b", 2],
+                ["tail", 3],
+            ]),
+        };
+
+        const olderCallA = makeToolNode({ id: "call-a", toolName: "Bash", params: { cmd: "a" }, status: "running" });
+        const olderCallB = makeToolNode({ id: "call-b", toolName: "Grep", params: { pat: "b" }, status: "pending_approval" });
+        const olderUnrelated = makeToolNode({ id: "unrelated", status: "running" });
+
+        const r = rejoinSplitToolCalls(state, [olderCallA, olderCallB, olderUnrelated]);
+
+        // State has resultA and resultB removed; intermediateNode and tailNode remain
+        expect(r.state.nodes).toHaveLength(2);
+        expect(r.state.nodes[0].id).toBe("u-mid");
+        expect(r.state.nodes[1].id).toBe("tail");
+
+        // Nodes, nodeIdSet, and nodeIndexById agree with each other for EVERY node
+        expect(r.state.nodeIdSet).toEqual(new Set(["u-mid", "tail"]));
+        expect(r.state.nodeIndexById).toEqual(
+            new Map([
+                ["u-mid", 0],
+                ["tail", 1],
+            ])
+        );
+        for (let i = 0; i < r.state.nodes.length; i++) {
+            const node = r.state.nodes[i];
+            expect(r.state.nodeIdSet.has(node.id)).toBe(true);
+            expect(r.state.nodeIndexById.get(node.id)).toBe(i);
+        }
+
+        // Both calls in older are rejoined
+        expect(r.older).toHaveLength(3);
+        const [joinedA, joinedB, unchanged] = r.older as ToolNode[];
+        expect(joinedA.id).toBe("call-a");
+        expect(joinedA.toolName).toBe("Bash");
+        expect(joinedA.status).toBe("success");
+        expect(joinedA.result).toEqual({ stdout: "result a" });
+
+        expect(joinedB.id).toBe("call-b");
+        expect(joinedB.toolName).toBe("Grep");
+        expect(joinedB.status).toBe("failed");
+        expect(joinedB.result).toEqual({ error: "error b" });
+
+        expect(unchanged).toBe(olderUnrelated);
     });
 });
