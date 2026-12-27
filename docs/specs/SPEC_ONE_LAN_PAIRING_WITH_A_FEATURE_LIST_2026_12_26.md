@@ -1,6 +1,6 @@
 # Spec: One LAN pairing that carries a list of what the other computer may do
 
-**Status:** active — part 1 (watching) is built; parts 2 to 6 are not started. Approved 2026-12-26 with D1 to D7 as recommended. Written against agentmux `main` at `9b2265aa30`.
+**Status:** active — part 1 (watching) is in PR #11683; parts 2 to 6 are not started. Approved 2026-12-26 with D1 to D7 as recommended. Written against agentmux `main` at `9b2265aa30`.
 **Builds on:** `SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md` (the pairing, "my own" and "another person's", the gate) and `SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md` (watching and driving).
 
 ## 0. Summary
