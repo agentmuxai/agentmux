@@ -408,6 +408,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule().await;
+    c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_box_with_many_buttons_is_read().await;
@@ -739,6 +740,20 @@ impl Check {
                     let given = snapshot.contains("_silver_river") || snapshot == "no snapshot";
                     self.expect(!given, &format!("not in a snapshot, not drawn: {what}"), &snapshot);
                 }
+            }
+        }
+    }
+
+    /// Such a frame can't tell whether the page around it shows it.
+    async fn a_word_in_a_frame_of_another_site_goes_by_the_wide_rule(&mut self) {
+        for (what, style) in [("hidden", "display:none"), ("see-through", "opacity:0"), ("beside the page", "position:absolute;left:-9999px"), ("shown", "")] {
+            self.open("/still").await;
+            let src = self.site.page("/plain").replace("127.0.0.1", "localhost");
+            self.page(&format!("new Promise((done) => {{ const f = document.createElement('iframe'); f.style = '{style}'; f.src = '{src}'; f.onload = done; document.body.append(f); }})")).await;
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("made_up") && snapshot != "no snapshot", &format!("not in a snapshot: a word in another site's frame, {what}"), &snapshot);
+            if what == "shown" {
+                self.expect(snapshot.contains("cross-origin") && snapshot.contains("[secret"), "and a snapshot has that frame", &snapshot);
             }
         }
     }
