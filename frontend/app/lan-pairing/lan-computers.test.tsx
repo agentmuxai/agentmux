@@ -8,6 +8,9 @@ import type { LanComputerInfo } from "@/types/rpc/LanComputerInfo";
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GrantPanel, type Computers } from "./lan-computers";
+import type { PairingActor } from "./lan-pairing-actor";
+import { PairedRow } from "./lan-pairing-row";
+import type { Pairing } from "./lan-pairing-state";
 
 vi.mock("@/app/store/domain-store", () => ({
     createDomainStore: () => ({ data: () => null, follow: () => {}, refresh: async () => {} }),
@@ -33,7 +36,7 @@ const computer = (over: Partial<LanComputerInfo> = {}): LanComputerInfo => ({
 function panel(c: LanComputerInfo, over: Partial<Computers> = {}) {
     const set = vi.fn(async () => {});
     const computers: Computers = { all: () => [c], blocked: () => false, byInstall: () => c, set, ...over };
-    const view = render(() => <GrantPanel c={c} name={c.name} computers={computers} />);
+    const view = render(() => <GrantPanel c={c} computers={computers} />);
     const [watch, drive] = view.getAllByRole("switch") as HTMLButtonElement[];
     return { view, set, watch, drive };
 }
@@ -46,6 +49,16 @@ describe("a computer's ticks", () => {
         expect(drive.disabled).toBe(true);
         fireEvent.click(watch);
         expect(set).toHaveBeenCalledWith(expect.objectContaining({ install_id: "i1" }), true, false);
+    });
+
+    it("names the computer, also where its row is headed with the person's name", () => {
+        const c = computer({ relation: "own" });
+        const computers: Computers = { all: () => [c], blocked: () => false, byInstall: () => c, set: vi.fn(async () => {}) };
+        const p = { install_id: "i1", nickname: "", name: "Ana", host: "study-pc", relation: "own", made: "code", shared: [], shared_with_me: [], last_seen_at: 0 } as unknown as Pairing;
+        const view = render(() => <PairedRow p={p} actor={{} as PairingActor} computers={computers} />);
+        fireEvent.click(view.getByRole("button", { name: /May do here/ }));
+        expect(view.getByText("What may study-pc do here?")).toBeTruthy();
+        expect(view.queryByText("What may Ana do here?")).toBeNull();
     });
 
     it("adds Drive to Watch, and unticking Watch takes Drive with it", () => {

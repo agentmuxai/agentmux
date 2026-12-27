@@ -62,8 +62,8 @@ const WHY_NOT: Record<string, string> = {
     not_listening: "lanComputers.whyNotListening",
 };
 
-/** The ticks of one computer, inside its row. */
-export function GrantPanel(props: { c: LanComputerInfo; name: string; computers: Computers }): JSX.Element {
+/** The ticks of one computer, inside its row. It names the computer, whatever its row is headed with: the ticks are the computer's. */
+export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }): JSX.Element {
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal("");
     const set = async (watch: boolean, drive: boolean) => {
@@ -77,7 +77,7 @@ export function GrantPanel(props: { c: LanComputerInfo; name: string; computers:
             setBusy(false);
         }
     };
-    const ask = () => t("lanComputers.ask", { name: props.name });
+    const ask = () => t("lanComputers.ask", { name: props.c.name });
     const whyNot = () => WHY_NOT[props.c.why_not ?? ""];
     return (
         <div class="lan-pair-panel" role="group" aria-label={ask()} data-testid="lan-computer-grants">
@@ -95,7 +95,7 @@ export function GrantPanel(props: { c: LanComputerInfo; name: string; computers:
             <Show when={whyNot()}>
                 {(key) => (
                     <div class="lan-pair-note" role="status" data-testid="lan-computer-why-not">
-                        {t(key(), { name: props.name })}
+                        {t(key(), { name: props.c.name })}
                     </div>
                 )}
             </Show>
@@ -143,7 +143,7 @@ export function AccountComputers(props: { computers: Computers }): JSX.Element {
                                     </Button>
                                 </div>
                                 <Show when={open() === id}>
-                                    <GrantPanel c={c()} name={c().name} computers={props.computers} />
+                                    <GrantPanel c={c()} computers={props.computers} />
                                 </Show>
                             </div>
                         )}

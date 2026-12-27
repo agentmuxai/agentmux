@@ -155,7 +155,7 @@ export function PairedRow(props: {
                 </div>
             </Show>
             <Show when={open() === "grants" && props.computers?.byInstall(props.p.install_id)}>
-                {(c) => <GrantPanel c={c()} name={pairingLabel(props.p)} computers={props.computers!} />}
+                {(c) => <GrantPanel c={c()} computers={props.computers!} />}
             </Show>
             <Show when={open() === "name"}>
                 <NamePanel p={props.p} actor={props.actor} onDone={close} />
