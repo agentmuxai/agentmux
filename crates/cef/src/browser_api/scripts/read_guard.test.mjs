@@ -317,6 +317,30 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(holding("made-secret", KEY, "open", button("More"))).toEqual([]);
     });
 
+    it("are those in any attribute of an element named for copying, and of no other element beside a button", () => {
+        guard(`<div><i></i><made-copy-button text=${KEY}></made-copy-button></div>`);
+        expect(words()).toEqual([KEY]);
+        guard(`<div><i title=${KEY}></i><button>Copy</button></div>`);
+        expect(words()).toEqual([]);
+    });
+
+    it("are no names that a page gives its elements for its own tests", () => {
+        guard("<div><i data-testid=made-up-name-of-a-button data-test-id=made-up-name-of-a-button data-cy=made-up-name-of-a-button data-qa=made-up-name-of-a-button></i><button>Copy</button></div>");
+        expect(words()).toEqual([]);
+        guard("<div><i data-clipboard-text=made-up-plain-pass-phrase></i><button>Copy</button></div>");
+        expect(words()).toEqual(["made-up-plain-pass-phrase"]);
+    });
+
+    it("are those not drawn between the tags of an element whose shadow root a Copy, Reveal or Show button is in", () => {
+        const between = (light, name) => {
+            guard(`<made-secret>${light}</made-secret>`, (doc) => (doc.querySelector("made-secret").attachShadow({ mode: "open" }).innerHTML = `<style>b{}</style><p><slot></slot><button>${name}</button></p>`));
+            return words();
+        };
+        for (const name of ["Copy", "Reveal", "Show"]) expect(between(`<i hidden>${KEY}</i>`, name), name).toEqual([KEY]);
+        expect(between(`<i>${KEY}</i>`, "Show")).toEqual([]);
+        expect(between(`<i hidden>${KEY}</i>`, "More")).toEqual([]);
+    });
+
     it("are found in an element with a shadow root, also when its own button comes after the one in the root", () => {
         guard(`<made-secret><i data-k=${KEY}></i><b></b><button>Copy</button></made-secret>`, (doc) => (doc.querySelector("made-secret").attachShadow({ mode: "open" }).innerHTML = "<b></b><button>Copy</button>"));
         expect(words()).toEqual([KEY]);
