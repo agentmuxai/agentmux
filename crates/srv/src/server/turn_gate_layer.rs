@@ -42,6 +42,7 @@ pub(crate) fn start(state: &AppState) {
     turn_gate::open(crate::backend::base::get_mux_data_dir().join("turn_gate_marks.json"));
     // The messages that wait on the person go to the receiving agent's lead first, and to the person when it does not answer.
     crate::backend::leader_waiting::install(state.mstore.clone());
+    crate::backend::leader_waiting::attach_desk(Box::new(super::lead_desk::Desk(state.clone())));
     static TIMER: std::sync::Once = std::sync::Once::new();
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => TIMER.call_once(|| {

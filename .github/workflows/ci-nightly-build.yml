@@ -163,6 +163,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -172,6 +173,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -179,6 +181,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -497,10 +500,12 @@ jobs:
   frontend:
     name: vitest
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -510,6 +515,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -517,6 +523,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -550,10 +557,12 @@ jobs:
   gates:
     name: PR-parity gates
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -563,6 +572,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -570,6 +580,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -624,7 +635,7 @@ jobs:
   doc-link-report:
     name: Doc link report (non-blocking)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -633,6 +644,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -642,6 +654,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -649,6 +662,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -689,6 +703,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -698,6 +713,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -705,6 +721,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -733,7 +750,7 @@ jobs:
     needs: [build-and-test, frontend, gates, advisories]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -747,6 +764,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -760,6 +778,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -771,6 +790,7 @@ jobs:
             scripts/ci-nightly-status.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - name: Open, update or close the nightly-red issue
         env:
           GH_TOKEN: ${{ github.token }}

@@ -64,7 +64,7 @@ impl PersistentSubprocessController {
         // A pane closed because the agent is open in another pane (a reconciled duplicate, or the pane
         // that lost a move) does not start itself on mount: it would take the session lease from the
         // pane that has the agent. Moving the agent here, or sending from it, starts it.
-        if closed_for_another_pane(block_meta) {
+        if core::closed_for_another_pane(block_meta) {
             return Err(EagerResumeOutcome::DeclinedTo("this pane is closed: the agent is open in another pane"));
         }
         let (Some(id_store), Some(identity_store)) = (self.id_store.clone(), self.identity_store.clone()) else {

@@ -10,11 +10,6 @@ use super::*;
 #[path = "eager_resume_steps.rs"]
 pub mod steps;
 
-/// Whether the pane's last failure says it was closed for an agent open in another pane (`open_in_other_pane`).
-fn closed_for_another_pane(block_meta: &super::super::super::obj::MetaMapType) -> bool {
-    block_meta.get(core::META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
-}
-
 impl PersistentSubprocessController {
     /// Atomically claims the exclusive spawn right `decide_send_action`'s
     /// `BecomeSpawner` branch also claims, or declines if one is already
