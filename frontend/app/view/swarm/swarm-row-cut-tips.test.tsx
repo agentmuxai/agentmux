@@ -67,6 +67,38 @@ describe("a tag cut on a Fleet row's line", () => {
         expect(note.getAttribute("data-hover-tip")).toBe("quiet 22 min\nQuiet since noon");
     });
 
+    it("does not count a tag's screen-reader word as cut, or say it", () => {
+        const { tag } = row();
+        tag.innerHTML = '<span class="ui-tag-sr">Seat </span>Privacy: limited';
+        size(tag.querySelector(".ui-tag-sr")!, 30, 1);
+        fireEvent.pointerOver(tag);
+        expect(tag.title).toBe("Why it is limited");
+        tag.removeAttribute("title");
+        size(tag, 120, 60);
+        fireEvent.pointerOver(tag);
+        expect(tag.title).toBe("Privacy: limited");
+    });
+
+    it("says the words once when the tooltip already starts with them", () => {
+        const { tag } = row();
+        tag.title = "Privacy: limited, set for this computer";
+        size(tag, 120, 60);
+        fireEvent.pointerOver(tag);
+        expect(tag.title).toBe("Privacy: limited, set for this computer");
+    });
+
+    it("does the same for a state that is itself a tag", () => {
+        const { container } = render(() => (
+            <RowHead status={<span class="ui-pill">stopped</span>}>
+                <span class="swarm-agent-label">Birch</span>
+            </RowHead>
+        ));
+        const pill = container.querySelector<HTMLElement>(".ui-pill")!;
+        size(pill, 60, 30);
+        fireEvent.pointerOver(pill);
+        expect(pill.title).toBe("stopped");
+    });
+
     it("leaves a whole one alone", () => {
         const { tag, plain } = row();
         fireEvent.pointerOver(tag);

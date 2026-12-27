@@ -7,12 +7,28 @@
  * tooltip reads labels from the document's capture phase, and must find the words already there.
  */
 
-/** The name wraps and is never cut; the status has its own tooltip; the two notes with a popup of their own would show two. */
-const ITEMS = ".swarm-row-line > :not(.swarm-row-status, .swarm-agent-label, .swarm-agent-icon, .swarm-held, .swarm-mcp-health)";
+/**
+ * The name wraps and is never cut; a status has its own tooltip, except where it is itself a tag (a stopped agent);
+ * the two notes with a popup of their own open it with their words themselves (swarm-row-notes.tsx).
+ */
+const ITEMS = [
+    ".swarm-row-line > :not(.swarm-row-status, .swarm-agent-label, .swarm-agent-icon, .swarm-held, .swarm-mcp-health)",
+    ".swarm-row-status > .ui-pill",
+].join(", ");
 
 const installed = new WeakSet<Window>();
 
-const isCut = (el: Element): boolean => [el, ...el.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth);
+/** A tag's screen-reader word (the seat tag's "Seat") sits in a 1 px box: it is neither cut nor part of what is shown. */
+const SPOKEN_ONLY = ".ui-tag-sr";
+
+const isCut = (el: Element): boolean =>
+    [el, ...el.querySelectorAll(`*:not(${SPOKEN_ONLY})`)].some((n) => n.scrollWidth > n.clientWidth);
+
+function shownWords(el: Element): string | null {
+    const copy = el.cloneNode(true) as Element;
+    copy.querySelectorAll(SPOKEN_ONLY).forEach((n) => n.remove());
+    return copy.textContent?.trim() || null;
+}
 
 /** Puts the words of a cut mark first in the label `el` shows, or takes them out again once it is whole. */
 function labelWithWords(el: HTMLElement, words: string | null): void {
@@ -20,7 +36,8 @@ function labelWithWords(el: HTMLElement, words: string | null): void {
     // An empty title is one the shared tooltip holds while the pointer is on it (title-tooltip.ts).
     const now = el.getAttribute(attr) || (attr === "title" ? (el.dataset.titleTip ?? "") : "");
     const own = now !== "" && now === el.dataset.cutTip ? (el.dataset.ownTip ?? "") : now;
-    const next = words === null ? own : own ? `${words}\n${own}` : words;
+    // A tooltip that already starts with the words (a seat's does) says them once.
+    const next = words === null || own.startsWith(words) ? own : own ? `${words}\n${own}` : words;
     if (next === now) return;
     el.dataset.ownTip = own;
     el.dataset.cutTip = next;
@@ -37,7 +54,7 @@ export function onCutTipPointerOver(e: Event): void {
         labelled && item.contains(labelled) ? labelled : (item.querySelector<HTMLElement>(".ui-tag") ?? item);
     // A tag with a detail has a tooltip of its own, which already has the words.
     if (mark.hasAttribute("aria-describedby")) return;
-    labelWithWords(mark, isCut(mark) ? (mark.textContent?.trim() ?? "") || null : null);
+    labelWithWords(mark, isCut(mark) ? shownWords(mark) : null);
 }
 
 export function installCutTips(win: Window | null | undefined): void {

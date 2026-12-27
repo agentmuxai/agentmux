@@ -7,7 +7,7 @@
  */
 
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const blocks = vi.hoisted(() => ({ meta: {} as Record<string, any> }));
@@ -47,6 +47,12 @@ describe("HeldNote", () => {
         unmount();
         const none = render(() => <HeldNote meta={{ agentId: "ann" }} />);
         expect(none.container.querySelector(".swarm-held")).toBeNull();
+    });
+
+    it("opens its tooltip with its words, which a narrow row may cut", async () => {
+        const { container } = render(() => <HeldNote meta={{ agentId: "ann", "agent:held_input": held("ann", 2) }} />);
+        fireEvent.mouseEnter(container.querySelector(".swarm-held")!);
+        await vi.waitFor(() => expect(document.querySelector(".tip-title")?.textContent).toBe("2 held"));
     });
 });
 

@@ -65,12 +65,11 @@
     container-name: swarm-tree;
 }
 
-// Narrower still (a 128 px pane at 200% zoom is 64 CSS px): the line under the row is one clipped line, not one letter
-// per line, and gives back the indent that lined it up with the name.
+// Narrower still (a 128 px pane leaves 119 px at 100% and 56 at 200%): the line under the row is one clipped line, not
+// one letter per line.
 @container swarm-tree (max-width: 120px) {
     // Under `.swarm-tree`, so it outranks the line's own rule further down.
     .swarm-tree .swarm-activity-summary {
-        padding-left: 10px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -376,6 +375,9 @@
     font-size: var(--text-2xs);
     height: var(--swarm-row-tag-height);
     line-height: var(--swarm-row-tag-height);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     padding: 0 6px;
     border-radius: var(--radius-full);
     background: var(--highlight-bg-color);
@@ -413,6 +415,10 @@
 
         .swarm-row-actions {
             display: flex;
+            // One under the other where the two are wider than the row, never out of its left edge.
+            flex-wrap: wrap;
+            row-gap: 4px;
+            height: auto;
             clear: both;
             justify-content: flex-end;
         }
@@ -428,6 +434,80 @@
     .swarm-tree .swarm-agent-group,
     .swarm-tree .swarm-stopped {
         --swarm-row-text-start: 14px;
+    }
+}
+
+// A stopped agent has no checkbox or Supervisor. Once its state no longer fits beside their empty cells, it would
+// leave a blank line above the icon.
+@container swarm-tree (max-width: 160px) {
+    .swarm-tree .swarm-stopped__row .swarm-row-lead {
+        display: none;
+    }
+}
+
+// Only a zoomed pane gets this narrow (a 128 px pane at 200% leaves 56 px): the row gives up most of its margin, the
+// leading controls stack, the state takes a line of its own from the left, and a stopped agent's buttons wrap.
+@container swarm-tree (max-width: 100px) {
+    .swarm-tree .swarm-agent-row {
+        padding-left: 4px;
+        padding-right: 2px;
+
+        .swarm-row-lead {
+            flex-wrap: wrap;
+            height: auto;
+            max-width: 100%;
+        }
+
+        // In line with the two controls, so it cannot sit on top of one of them.
+        .swarm-row-lead__chevron {
+            position: static;
+
+            &:not(:has(*)) {
+                display: none;
+            }
+        }
+
+        .swarm-row-line > .swarm-row-status {
+            float: none;
+            clear: both;
+            flex-wrap: wrap;
+            justify-content: flex-start;
+            max-width: 100%;
+            margin-left: 0;
+            text-align: left;
+
+            > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+
+            // The dot goes above the word before either is cut.
+            .swarm-status-chip {
+                flex-shrink: 1;
+                flex-wrap: wrap;
+            }
+
+            .swarm-status-label {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+        }
+
+        .swarm-row-actions {
+            justify-content: flex-start;
+            margin-left: 0;
+
+            > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+        }
+    }
+
+    .swarm-tree .swarm-agent-group,
+    .swarm-tree .swarm-stopped {
+        --swarm-row-text-start: 4px;
     }
 }
 

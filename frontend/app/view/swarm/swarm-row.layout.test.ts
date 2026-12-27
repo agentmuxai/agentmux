@@ -86,13 +86,15 @@ interface Row {
 /** A row as `RowHead` lays it out. */
 function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", stopped = false }: Row = {}, zoom = 1): string {
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
-    return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="swarm-agent-group"><div class="swarm-agent-row">
+    return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
 <div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span>${seat}${model}${marks}</div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
-</div><div class="swarm-activity-summary">Adding tests</div></div></div></div>`;
+</div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
 
+// What the list of a 128 px pane, and of panes a little wider, is left with: 119 px at 100% zoom and 56 at 200%.
+const NARROW = [56, 64, 80, 100, 101, 119, 140, 160];
 // Pane widths, before the pane's own 200% zoom halves them.
 const ZOOMED = [128, 280, 300, 520];
 const LONG_NAME = "Quillmaster-the-third-of-its-name";
@@ -139,10 +141,19 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const wrappedLefts = items.filter((el) => R(el).top > firstTop + 18).map((el) => R(el).left);
   const actions = q('.swarm-row-actions');
   const status = q('.swarm-status-label');
+  // Not what an ellipsis already hides.
+  const inSight = [...r.querySelectorAll('*')].filter((el) => {
+    for (let p = el.parentElement; p && p !== r; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return false;
+    return shown(el);
+  });
   result[tree.id] = {
     height: +rr.height.toFixed(1),
     past: +Math.max(0, ...[...r.querySelectorAll('*')].filter(shown).map((el) => R(el).right - rr.right)).toFixed(1),
     scroll: r.scrollWidth - r.clientWidth,
+    pastLeft: +Math.max(0, ...inSight.map((el) => rr.left - R(el).left)).toFixed(1),
+    pastRight: +Math.max(0, ...inSight.map((el) => R(el).right - rr.right)).toFixed(1),
+    pastBottom: +Math.max(0, ...inSight.map((el) => R(el).bottom - rr.bottom)).toFixed(1),
+    iconTop: +(R(icon).top - R(line).top).toFixed(1),
     nameCut: name.scrollWidth > name.clientWidth + 0.5 && getComputedStyle(name).display !== 'inline',
     nameLines: new Set(nameRects.map((x) => Math.round(x.top))).size,
     nameOverStatus: nameRects.some((a) => overlaps(a, R(statusBox))),
@@ -164,6 +175,10 @@ interface Measured {
     height: number;
     past: number;
     scroll: number;
+    pastLeft: number;
+    pastRight: number;
+    pastBottom: number;
+    iconTop: number;
     nameCut: boolean;
     nameLines: number;
     nameOverStatus: boolean;
@@ -188,6 +203,7 @@ if (BROWSER) beforeAll(async () => {
     const html = [
         ...SETS.flatMap(([set, options]) => WIDTHS.map((w) => row(`${set}-${w}`, w, options))),
         ...ZOOMED.map((w) => row(`zoomed-${w}`, w, { marks: EVERY_MARK }, 2)),
+        ...SETS.flatMap(([set, options]) => NARROW.map((w) => row(`narrow-${set}-${w}`, w, options))),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -265,5 +281,25 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
             if (w <= 280) expect(a.ownLine, `at ${w}px`).toBe(true);
         }
         expect(measured["stopped-520"].actions!.ownLine).toBe(false);
+    });
+
+    it("keeps everything inside the row in the narrowest panes, on the left and below as much as on the right", () => {
+        for (const [set] of SETS) {
+            for (const w of NARROW) {
+                const m = measured[`narrow-${set}-${w}`];
+                expect([m.pastLeft <= 0.5, m.pastRight <= 0.5, m.pastBottom <= 0.5], `${set} at ${w}px: ${JSON.stringify(m)}`).toEqual([true, true, true]);
+            }
+        }
+        for (const set of ["idle", "question"]) {
+            for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].statusWhole, `${set} at ${w}px`).toBe(true);
+        }
+    });
+
+    it("leaves no empty line above a stopped agent's icon", () => {
+        for (const w of [101, 119, 140, 160]) expect(measured[`narrow-stopped-${w}`].iconTop, `at ${w}px`).toBeLessThanOrEqual(2);
+    });
+
+    it("keeps the lines under the head on the tags' edge in the narrowest panes", () => {
+        for (const w of NARROW) expect(measured[`narrow-plain-${w}`].summaryLeft, `at ${w}px`).toBe(w > 100 ? 14 : 4);
     });
 });
