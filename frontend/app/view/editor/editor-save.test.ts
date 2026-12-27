@@ -204,7 +204,7 @@ describe("saveTab", () => {
         );
     });
 
-    it("dispatches TabContentLoadFailed when save fails or message is too large", async () => {
+    it("dispatches TabContentLoadFailed when save fails or message is too large, without ClearDirty or forget", async () => {
         const tab = createMockTab();
         const { host } = createMockHost(tab);
 
@@ -217,6 +217,8 @@ describe("saveTab", () => {
             error: expect.stringContaining("Permission denied"),
             source: "system",
         });
+        expect(dispatch).not.toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
+        expect(host.diskConflicts.forget).not.toHaveBeenCalled();
 
         // Too large failure
         vi.clearAllMocks();
@@ -228,17 +230,22 @@ describe("saveTab", () => {
             error: "This file is too large to save here. Your changes are still in this tab.",
             source: "system",
         });
+        expect(dispatch).not.toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
+        expect(host.diskConflicts.forget).not.toHaveBeenCalled();
     });
 
-    it("handles two saves close together without race conditions", async () => {
+    it("two saves close together: first writes v1, second v2; no ClearDirty after first answers, one after second", async () => {
         const tab = createMockTab();
         const { host, setText } = createMockHost(tab, "v1");
 
         let resolveFirstWrite: any;
         const firstWritePromise = new Promise((res) => { resolveFirstWrite = res; });
+        let resolveSecondWrite: any;
+        const secondWritePromise = new Promise((res) => { resolveSecondWrite = res; });
+
         vi.mocked(RpcApi.WriteEditorFileCommand)
             .mockImplementationOnce(() => firstWritePromise as any)
-            .mockResolvedValueOnce({} as any);
+            .mockImplementationOnce(() => secondWritePromise as any);
 
         const save1 = saveTab(host);
         // Wait until first write has been initiated with "v1"
@@ -249,9 +256,19 @@ describe("saveTab", () => {
         // While save1 is in flight, user types v2 and triggers save2
         setText("v2");
         const save2 = saveTab(host);
+        while (vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.length === 1) {
+            await Promise.resolve();
+        }
 
+        // First write completes; host.text is now "v2", so save1 does NOT clear dirty
         resolveFirstWrite({});
-        await Promise.all([save1, save2]);
+        await save1;
+
+        expect(dispatch).not.toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
+
+        // Second write completes; host.text is still "v2", so save2 clears dirty
+        resolveSecondWrite({});
+        await save2;
 
         expect(RpcApi.WriteEditorFileCommand).toHaveBeenCalledTimes(2);
         expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls[0][1].content).toBe("v1");
@@ -434,6 +451,26 @@ describe("saveScratchAs", () => {
             })
         );
         expect(host.showSaved).toHaveBeenCalledWith("t-scratch", "/workspace/new-file.ts");
+    });
+
+    it("when scratch flush fails, nothing is moved and nothing is promoted", async () => {
+        const scratchTab = createMockTab({
+            id: "t-scratch",
+            filePath: "/tmp/scratch.txt",
+            isScratch: true,
+            scratchId: "sc-123",
+        });
+        const { host } = createMockHost(scratchTab);
+        vi.mocked(RpcApi.WriteEditorFileCommand).mockRejectedValueOnce(new Error("Disk full"));
+
+        const res = await saveScratchAs(host, "/workspace/promoted.ts", true);
+
+        expect(res).toContain("Disk full");
+        expect(RpcApi.MoveScratchFileCommand).not.toHaveBeenCalled();
+        expect(dispatch).not.toHaveBeenCalledWith(
+            "block-edit-1",
+            expect.objectContaining({ type: "PromoteScratch" })
+        );
     });
 
     it("marks tab dirty if text was typed while saveScratchAs move was in flight", async () => {

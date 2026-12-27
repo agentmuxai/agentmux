@@ -558,7 +558,7 @@ describe("useHistoryNavigation", () => {
             dispose();
         });
 
-        it("cancels openBefore if superseded by a newer open request", async () => {
+        it("cancels openBefore if superseded by a newer open request and lands the newer one", async () => {
             const { reader, setStartAt, dispose } = createMockReader();
 
             let resolveFirst: () => void = () => {};
@@ -575,8 +575,9 @@ describe("useHistoryNavigation", () => {
             await Promise.resolve();
             await Promise.resolve();
 
-            // landOnNewest should not be called with the superseded line 100
+            // landOnNewest should not be called with the superseded line 100, but lands line 200
             expect(reader.landOnNewest).not.toHaveBeenCalledWith(100);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(200);
             dispose();
         });
 

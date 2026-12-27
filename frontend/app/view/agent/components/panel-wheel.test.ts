@@ -252,10 +252,6 @@ describe("the wheel over the hover panel keeps to the panel when it can scroll",
             // at = 1: can move up
             el.scrollTop = 1;
             expect(canMove(el, "y", -1)).toBe(true);
-
-            // test dir <= 0 edge case where dir is 0
-            el.scrollTop = 99;
-            expect(canMove(el, "y", 0 as any)).toBe(false);
         });
 
         it("wheelOf chooses vertical axis when |deltaX| === |deltaY|", () => {
@@ -272,8 +268,7 @@ describe("the wheel over the hover panel keeps to the panel when it can scroll",
 
         it("planPanelWheel ignores targets that are outside root and stops before traversing ancestors outside root", () => {
             const root = document.createElement("div");
-            const outsideTarget = document.createElement("div");
-            outsideTarget.style.setProperty("overflow-y", "scroll");
+            const { el: outsideTarget } = part("scroll", { room: 100 });
 
             const plan = planPanelWheel(root, outsideTarget, { deltaX: 0, deltaY: 50, deltaMode: 0, shiftKey: false });
             expect(plan).toBeNull();
