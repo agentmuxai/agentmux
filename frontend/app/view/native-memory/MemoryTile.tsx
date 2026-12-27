@@ -30,6 +30,8 @@ interface MemoryTileProps {
     /** Font Awesome icon name, e.g. "fa-file-lines". */
     icon: string;
     title: string;
+    /** The whole name, when `title` is a shortened one: the title's hover and the tile's accessible name say it. */
+    fullTitle?: string;
     /** File names read best in the mono face; entry names don't. */
     monoTitle?: boolean;
     badges?: MemoryTileBadge[];
@@ -76,7 +78,7 @@ export function MemoryTile(props: MemoryTileProps): JSX.Element {
             data-testid={props.testId ?? "memory-tile"}
             aria-label={
                 props.ariaLabel ??
-                [props.title, props.tokens != null ? tokensLabel(props.tokens) : "", props.meta].filter(Boolean).join(" — ")
+                [props.fullTitle ?? props.title, props.tokens != null ? tokensLabel(props.tokens) : "", props.meta].filter(Boolean).join(" — ")
             }
             draggable={props.draggable ? true : undefined}
             onDragStart={(e) => props.onDragStart?.(e)}
@@ -91,7 +93,7 @@ export function MemoryTile(props: MemoryTileProps): JSX.Element {
                 <span
                     class="memory-file-card-title"
                     classList={{ "memory-file-card-title--plain": props.monoTitle === false }}
-                    {...tip(props.title)}
+                    {...tip(props.fullTitle ?? props.title)}
                 >
                     {props.title}
                 </span>
