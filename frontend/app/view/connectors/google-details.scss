@@ -61,6 +61,7 @@
 .google-row-state {
     flex: 1 1 200px;
     min-width: 0;
+    overflow-wrap: anywhere;
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
 }
@@ -73,6 +74,24 @@
     padding: 4px 0 8px 26px;
 }
 
+// A service's Connect inside its row reads at the row's size, its paragraphs apart.
+.google-row-body .accounts-add-status,
+.google-row-body .accounts-gmail-early {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+
+    p {
+        margin: 0;
+    }
+}
+
+// Apart from what the sign-ins below it say.
+.google-row-body .accounts-add-status {
+    margin-bottom: var(--space-2);
+}
+
 .google-row-account {
     margin-top: 6px;
     font-weight: 600;
@@ -80,6 +99,14 @@
 
 .google-account-line {
     flex-wrap: wrap;
+}
+
+// The mark stays beside the address when a long one wraps.
+.google-account-who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
 
 .google-account-name {
@@ -93,7 +120,7 @@
 }
 
 .google-account-note {
-    color: var(--warning-color);
+    color: var(--warning-text-color);
 }
 
 .google-account.is-attention > .google-account-line {

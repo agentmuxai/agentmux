@@ -31,6 +31,7 @@ import {
     type PanelAgent,
     type ServiceInfo,
 } from "./google-services";
+import { GoogleServiceConnect } from "./GoogleServiceConnect";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
 
@@ -41,8 +42,8 @@ export function GoogleServicesSection(props: {
     account: Account;
     /** Only this service (a row of the Google tile): its state, the agents' access to it and its activity. */
     service?: GoogleService;
-    /** Turn the service on at once: the person pressed Turn on. */
-    start?: boolean;
+    /** The person's latest press of Turn on outside, numbered: a new number turns the service on at once. */
+    start?: number;
 }): JSX.Element {
     const a = () => props.account;
     const shown = () => (props.service ? SERVICES.filter((x) => x.service === props.service) : SERVICES);
@@ -78,7 +79,9 @@ export function GoogleServicesSection(props: {
             <Show when={!props.service}>
                 <div class="identity-detail-section">{t("googleServices.services")}</div>
             </Show>
-            <For each={shown()}>{(info) => <ServiceRow account={a()} info={info} start={props.start} />}</For>
+            <For each={shown()}>
+                {(info) => <ServiceRow account={a()} info={info} start={props.start} tile={!!props.service} />}
+            </For>
 
             <div class="identity-detail-section">{t("googleServices.agents")}</div>
             <Show
@@ -216,8 +219,36 @@ function DrivePicker(props: { account: Account }): JSX.Element {
     );
 }
 
-function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolean }): JSX.Element {
-    const [turningOn, setTurningOn] = createSignal(false);
+/**
+ * The Google tile's Gmail row, where Gmail is a connection of its own and no sign-in has it: the early-access notice and
+ * Connect, once for all the sign-ins. Showing it starts nothing.
+ */
+export function GmailOwnConnect(props: { accounts: Account[] }): JSX.Element {
+    const [early] = createResource(loadGmailEarly);
+    const gmail = SERVICES.find((x) => x.service === "gmail")!;
+    const wanted = () =>
+        !early.loading &&
+        props.accounts.every((a) => serviceState(gmail, a.context.granted_scopes ?? []) !== "on") &&
+        props.accounts.some((a) =>
+            gmailIsOwnConnection(gmail, early() ?? null, a.context.oauth_client?.mode, a.context.oauth_client?.client_id)
+        );
+    return (
+        <Show when={wanted()}>
+            <div class="identity-detail-hint">{t("googleServices.gmailOwnConnectionHere")}</div>
+            <GoogleServiceConnect info={gmail} autoStart={false} />
+        </Show>
+    );
+}
+
+function ServiceRow(props: {
+    account: Account;
+    info: ServiceInfo;
+    start?: number;
+    /** A row of the Google tile, which has no other card to connect Gmail from. */
+    tile: boolean;
+}): JSX.Element {
+    // 0 is off; a press's number opens a fresh sign-in panel, which starts by itself.
+    const [turningOn, setTurningOn] = createSignal(0);
     // What AgentMux's own client may ask for in this build: the rest are "Coming soon" (Phase B spec §8).
     const [offered] = createResource(loadOfferedServices);
     const [early] = createResource(loadGmailEarly);
@@ -230,12 +261,14 @@ function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolea
     const ownConnection = () =>
         state() !== "on" &&
         gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
-    // Pressed Turn on outside: ask Google once what this build offers is known. Never for a service with no switch.
-    let started = false;
+    // Pressed Turn on outside: ask Google once what this build offers is known. Never for a service with no switch,
+    // or one that is its own connection.
+    let handled = 0;
     createEffect(() => {
-        if (!props.start || started || offered.loading || early.loading) return;
-        started = true;
-        if (state() !== "on" && !comingSoon() && !ownConnection()) setTurningOn(true);
+        const press = props.start ?? 0;
+        if (!press || press === handled || offered.loading || early.loading) return;
+        handled = press;
+        if (!ownConnection() && state() !== "on" && !comingSoon()) setTurningOn(press);
     });
     return (
         <>
@@ -244,7 +277,8 @@ function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolea
                 <span class="identity-detail-value">{stateText()}</span>
             </div>
             <div class="identity-detail-hint">{props.info.line}</div>
-            <Show when={ownConnection()}>
+            {/* The Google tile says this once, under the row, beside its Connect (GmailOwnConnect). */}
+            <Show when={ownConnection() && !props.tile}>
                 <div class="identity-detail-hint">{t("googleServices.gmailOwnConnection")}</div>
             </Show>
             <Show when={props.info.service === "drive" && state() === "on" && canManageGrants()}>
@@ -258,10 +292,11 @@ function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolea
             </Show>
             <Show
                 when={turningOn()}
+                keyed
                 fallback={
                     <Show when={state() !== "on" && !comingSoon() && !ownConnection()}>
                         <div class="identity-key-actions">
-                            <Button density="compact" tone="accent" onClick={() => setTurningOn(true)}>
+                            <Button density="compact" tone="accent" onClick={() => setTurningOn(-1)}>
                                 {state() === "off" ? t("googleServices.turnOn", { service: props.info.label }) : t("googleServices.askAgain", { service: props.info.label })}
                             </Button>
                         </div>
@@ -274,8 +309,8 @@ function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolea
                     scopes={props.info.readScopes}
                     clientIdHint={props.account.context.oauth_client?.client_id}
                     autoStart
-                    onConnected={() => setTurningOn(false)}
-                    onCancel={() => setTurningOn(false)}
+                    onConnected={() => setTurningOn(0)}
+                    onCancel={() => setTurningOn(0)}
                 />
             </Show>
         </>

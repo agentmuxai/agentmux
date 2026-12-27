@@ -15,7 +15,13 @@ import { gmailRunsOnEarlyClient, serviceOffered, type ServiceInfo } from "./goog
 import { GmailEarlyNotice } from "./GmailEarlyNotice";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 
-export function GoogleServiceConnect(props: { info: ServiceInfo; onClose: () => void }): JSX.Element {
+export function GoogleServiceConnect(props: {
+    info: ServiceInfo;
+    /** Whether the person pressed to sign in (default). Off: the section only offers Connect. */
+    autoStart?: boolean;
+    /** Closes the section it opened in. None where it is part of a row: then only a started sign-in can be cancelled. */
+    onClose?: () => void;
+}): JSX.Element {
     // A client that can't be asked about leaves the answer to srv, which still refuses a service the build doesn't offer.
     const [client] = createResource(() => RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).catch(() => null));
     const offered = () => serviceOffered(props.info, client()?.mode, client()?.offeredServices ?? null);
@@ -39,9 +45,9 @@ export function GoogleServiceConnect(props: { info: ServiceInfo; onClose: () => 
                         <OAuthConnectPanel
                             provider="google"
                             scopes={props.info.readScopes}
-                            autoStart={!early()}
-                            onConnected={() => props.onClose()}
-                            onCancel={() => props.onClose()}
+                            autoStart={(props.autoStart ?? true) && !early()}
+                            onConnected={() => props.onClose?.()}
+                            onCancel={props.onClose && (() => props.onClose?.())}
                         />
                     </Show>
                 </div>

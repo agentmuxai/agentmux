@@ -8,6 +8,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { focusOnOpen } from "@/util/focusutil";
 import { GoogleKeyHelp } from "./GoogleKeyHelp";
 import { GoogleServiceConnect } from "./GoogleServiceConnect";
 import { SERVICES, type GoogleService } from "./google-services";
@@ -65,7 +66,12 @@ export function GoogleConnectChoice(props: {
                 </div>
             </Show>
             <Show when={service()} keyed>
-                {(info) => <GoogleServiceConnect info={info} onClose={() => props.onClose()} />}
+                {(info) => (
+                    // The picked choice is gone, so the keyboard moves on to what took its place.
+                    <div tabIndex={-1} ref={(el) => focusOnOpen(el)}>
+                        <GoogleServiceConnect info={info} onClose={() => props.onClose()} />
+                    </div>
+                )}
             </Show>
             <Show when={picked() === "antigravity"}>
                 <div class="accounts-add-status">
