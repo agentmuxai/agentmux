@@ -690,8 +690,9 @@ export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor |
 
     // 1. A message waits and srv says a start would be refused now.
     if (runtime?.blocked && f.waiting > 0) return describe("cant_start", f);
-    // 2. The person stopped it.
-    if (runtime?.desired === "stopped") return describe("stopped", f);
+    // 2. The person stopped it. Not when the agent is open in another pane, which the failure row says: this panel would hide
+    // that row, its Go there and Move here, and a message it says was not sent.
+    if (runtime?.desired === "stopped" && failure?.code !== "open_in_other_pane") return describe("stopped", f);
 
     // 3–5. The account: no account, expired, or refused. A "not signed in" record (no turn was attempted, or srv found
     // no sign-in to use) is "no account yet" only when none is linked; a real turn's 401 is a refused sign-in.

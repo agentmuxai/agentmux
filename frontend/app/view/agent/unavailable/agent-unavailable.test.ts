@@ -84,6 +84,13 @@ describe("resolveUnavailable: precedence", () => {
         expect(d?.dismissible).toBe(false);
     });
 
+    // The panel hides the failure row, and "Stopped" with Start is no answer: the agent runs in another pane.
+    it("stopped gives way to the notice that the agent is open in another pane", () => {
+        const failure = { code: "open_in_other_pane" as const, title: "Open in another pane", turnAttempted: true, at: NOW };
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, failure, verdict: "active" }))).toBeNull();
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, verdict: null }))?.kind).toBe("stopped");
+    });
+
     it("a healed failure is no state at all", () => {
         expect(resolveUnavailable(facts({ failure: quotaFailure(), verdict: "healed" }))).toBeNull();
         expect(resolveUnavailable(facts({ failure: { code: "auth", turnAttempted: true, at: NOW }, verdict: "healed" }))).toBeNull();

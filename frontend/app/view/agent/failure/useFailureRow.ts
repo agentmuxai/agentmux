@@ -7,6 +7,7 @@
  * decided by `useAgentFailure`; this supplies what they call.
  */
 
+import { onMount } from "solid-js";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
@@ -21,6 +22,7 @@ import type { useOfflineInput } from "../offline/useOfflineInput";
 import { accountStateOf } from "./failure-verdict";
 import { openInOtherPaneActions } from "./open-in-other-pane";
 import { takeOpenHere } from "./open-here";
+import { restoreRefusedAfterReload } from "./refused-send-restore";
 import { requestAgentTakeover } from "./takeover";
 import type { useAgentAccountBinding } from "./useAgentAccountBinding";
 
@@ -35,6 +37,7 @@ export function useFailureRow(opts: {
     log: LogFn;
 }) {
     const { model, paneModel, status, account, log } = opts;
+    onMount(() => void restoreRefusedAfterReload(model.blockId));
     return useAgentFailure({
         blockId: model.blockId,
         model: paneModel,
