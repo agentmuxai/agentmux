@@ -458,6 +458,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_that_has_served_no_upload_keeps_a_file_from_the_relay() {
+        use sha2::Digest;
+        let plain = b"from the relay, before anyone here used a file".to_vec();
+        let (blob, key) = seal(plain.clone()).unwrap();
+        let sha = hex::encode(sha2::Sha256::digest(&plain));
+        let blob_id = manifest().remove(0).blob_id;
+        // The relay: where the blob is, then its bytes.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("{base}/bytes");
+        let app = axum::Router::new()
+            .route(&format!("/reactive/blob/{blob_id}"), axum::routing::get(move || async move { axum::Json(serde_json::json!({ "url": url })) }))
+            .route("/bytes", axum::routing::get(move || async move { blob }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let state = crate::server::tests::test_state();
+        crate::server::attachments::start(&state);
+        let file = JektFile { sha256: sha.clone(), name: "from-relay.txt".into(), size: plain.len() as u64 };
+        let files = vec![CloudFile { file, key: B64.encode(key), blob_id }];
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut req = InjectionRequest { delivery_tier: Some("wan".into()), ..Default::default() };
+        fetch(&base, &client, "t", "agenty", &mut req, files, None).await.unwrap();
+        assert!(attachments::get().and_then(|svc| svc.store().find_blob(&sha)).is_some(), "the file is there");
+    }
+
+    #[tokio::test]
     async fn a_verified_jekt_whose_msgid_does_not_bind_its_manifest_gets_no_files() {
         let client = reqwest::Client::new();
         let mut req = InjectionRequest { wan_verified: Some(true), delivery_tier: Some("wan".into()), ..Default::default() };

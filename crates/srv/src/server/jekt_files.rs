@@ -911,6 +911,10 @@ mod wan_check_tests;
 mod start_tests;
 
 #[cfg(test)]
+#[path = "jekt_files_after_start_tests.rs"]
+mod after_start_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::reactive::types::WanInstanceStatus;
