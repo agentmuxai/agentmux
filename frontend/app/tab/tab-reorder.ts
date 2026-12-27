@@ -72,6 +72,14 @@ function executeReorder(
     });
 }
 
+/** The release changes nothing. The insertion preview goes, and the cross-window payload goes at once, so the
+ *  window's drag monitor does not act on the dragend that follows. */
+function leaveTab(draggedTabId: unknown, why: string): void {
+    setCurrentDragPayload(null);
+    setInsertionPoint(null);
+    Logger.info("dnd", why, { draggedTabId });
+}
+
 /**
  * Wires up in-strip tab reordering (pragmatic-dnd monitor + drop target),
  * the pane(tile)-drag-over-strip cleanup that shares the same monitor
@@ -208,6 +216,7 @@ export function useTabDragAndDrop(
                     tabCount: tabIds().length,
                     draggedTabId,
                     canTearOff: hostHas("tearOff"),
+                    viewportWidth: window.innerWidth,
                 });
 
                 // Escape was pressed at some point during this drag (see
@@ -216,17 +225,13 @@ export function useTabDragAndDrop(
                 // (only the insertion-point preview did), so clearing that
                 // and the cross-window payload is enough to fully restore
                 // the pre-drag state; nothing to undo.
-                const abort = () => {
-                    setCurrentDragPayload(null);
-                    setInsertionPoint(null);
-                    Logger.info("dnd", "tab drag aborted via Escape", {
-                        draggedTabId: source.data.tabId,
-                    });
-                };
+                const abort = () => leaveTab(source.data.tabId, "tab drag aborted via Escape");
                 if (release === "abort") {
                     abort();
                     return;
                 }
+
+                if (release === "stay") return leaveTab(source.data.tabId, "tab released just off the strip: nothing happens");
 
                 // Commit-on-release tear-off: the tab was released BELOW the
                 // strip (dragged down into the window body) and let go.

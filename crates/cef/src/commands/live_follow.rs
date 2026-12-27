@@ -4,7 +4,7 @@
 // The picture that follows the cursor while a window tab is dragged out of its strip
 // (docs/reports/REPORT_LIVE_TEAROFF_CHROME_STYLE_2026_11_04.md §5, "preview-follow"). The drag is the
 // untouched HTML5/OLE drag and nothing is torn off until release: a click-through, window-sized picture
-// of the source window is moved by the mouse hook while the cursor is below the strip, and on release
+// of the source window is moved by the mouse hook while a release would tear the tab off, and on release
 // the real window opens at its last place (`landing`). The picture has its own thread and message loop
 // so the hook only calls `SetWindowPos` with `SWP_ASYNCWINDOWPOS` (Windows removes a slow hook). It
 // never touches the window pool, so a cancelled drag leaves nothing to restore.
@@ -38,8 +38,9 @@ pub(crate) fn place_within(cursor: (i32, i32), offset: (i32, i32), size: (i32, i
 }
 
 /// Whether the picture is shown for a cursor at `cursor` (screen pixels). A window tab's shows below the tear
-/// line (the strip's bottom edge plus the tear threshold, the same rule `decideTabRelease` uses) and not over
-/// another AgentMux window, where a release merges the tab. A pane has no tear line: its picture is the
+/// line (the strip's bottom edge plus the tear threshold) or out of its window above or beside it (`past`:
+/// `past_edges`), where a release tears it off (the same rule `decideTabRelease` uses), and not over another
+/// AgentMux window, where a release merges the tab. A pane has no tear line: its picture is the
 /// dragged pane itself, at the pane's own size, and it shows wherever the cursor is except over `quiet`, the
 /// body of the layout the drag began in (left, top, right, bottom). There the layout already shows the pane
 /// where it would land, so the hand holds nothing and the cursor alone says a drag is on (the operator,
@@ -51,10 +52,13 @@ pub(crate) fn picture_wanted(
     tear_line_y: Option<i32>,
     over_other_window: bool,
     quiet: Option<(i32, i32, i32, i32)>,
-    _past: Option<(i32, i32, i32)>,
+    past: Option<(i32, i32, i32)>,
 ) -> bool {
     match tear_line_y {
-        Some(line) => cursor.1 > line && !over_other_window,
+        Some(line) => {
+            let out = past.is_some_and(|(left, top, right)| cursor.0 < left || cursor.1 < top || cursor.0 >= right);
+            (cursor.1 > line || out) && !over_other_window
+        }
         None => !quiet.is_some_and(|(l, t, r, b)| cursor.0 >= l && cursor.0 < r && cursor.1 >= t && cursor.1 < b),
     }
 }
@@ -150,8 +154,9 @@ pub(crate) fn fade_step(shown: u8, target: u8) -> u8 {
 /// The source window's edges a window tab has to be carried past, above and beside, to be out of it (left, top,
 /// right, screen pixels): a margin of `margin_dip` around its client area.
 #[cfg(any(target_os = "windows", test))]
-pub(crate) fn past_edges(client_origin: (i32, i32), client_width: i32, _margin_dip: f64, _scale: f64) -> (i32, i32, i32) {
-    (client_origin.0.saturating_sub(i32::MAX), i32::MIN, client_origin.0.saturating_add(client_width.max(i32::MAX)))
+pub(crate) fn past_edges(client_origin: (i32, i32), client_width: i32, margin_dip: f64, scale: f64) -> (i32, i32, i32) {
+    let margin = (margin_dip * scale).round() as i32;
+    (client_origin.0 - margin, client_origin.1 - margin, client_origin.0 + client_width + margin)
 }
 
 /// Where the cursor holds a picture of `size`, made from one of `source_size` that was pressed at `grab`: the
@@ -239,6 +244,8 @@ mod win {
         source_size: (i32, i32),
         /// Screen y below which a window tab's picture is shown; a pane has none and shows everywhere.
         tear_line_y: Option<i32>,
+        /// The source window's edges a window tab's picture also shows past, above and beside (`past_edges`).
+        past: Option<(i32, i32, i32)>,
         /// The body of the layout a pane's drag began in, screen pixels (left, top, right, bottom): the picture
         /// is not shown over it (`picture_wanted`). None for a window tab, and for a pane whose page gave none.
         quiet: Option<(i32, i32, i32, i32)>,
@@ -311,7 +318,8 @@ mod win {
     /// Put the picture of the source window under the cursor's drag. `args`: `sourceWindowLabel`, `picture`
     /// (base64 JPEG), `windowWidth` and `windowHeight` (the window's outer size, DIP), `offsetX` and `offsetY`
     /// (cursor to the window's top-left, DIP), `tearLineY` (the strip's bottom plus the tear threshold,
-    /// viewport DIP). A window tab's picture stays hidden until the cursor passes the tear line; a pane's (no
+    /// viewport DIP) and `tearMargin` (one tab's height, DIP). A window tab's picture stays hidden until the cursor
+    /// passes the tear line or leaves the window by the margin above or beside; a pane's (no
     /// `tearLineY`) shows at the cursor's next move.
     pub fn begin(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         use base64::Engine;
@@ -338,6 +346,11 @@ mod win {
         let size = sized(size_dip, scale);
         let offset = (px(num(args, "offsetX")?), px(num(args, "offsetY")?));
         let tear_line_y = args.get("tearLineY").and_then(|v| v.as_f64()).map(|line| client_top + px(line));
+        let past = args
+            .get("tearMargin")
+            .and_then(|v| v.as_f64())
+            .filter(|_| tear_line_y.is_some())
+            .map(|margin| super::past_edges((client_left, client_top), client_width, margin, scale));
         let screens = crate::app::all_screens();
         let quiet = if tear_line_y.is_none() { quiet_area(args, (client_left, client_top), client_width)? } else { None };
         let bgra = Arc::new(decode_bgra(&jpeg, size.0 as u32, size.1 as u32)?);
@@ -360,6 +373,7 @@ mod win {
             source: bgra,
             source_size: size,
             tear_line_y,
+            past,
             quiet,
             quiet_on: true,
             cursor: None,
@@ -521,7 +535,7 @@ mod win {
             unsafe { PostMessageW(hwnd, WM_FOLLOW_RESCALE, 0, 0) };
         }
         let quiet = if f.quiet_on { f.quiet } else { None };
-        if !super::picture_wanted((x, y), f.tear_line_y, over_other_window, quiet, None) {
+        if !super::picture_wanted((x, y), f.tear_line_y, over_other_window, quiet, f.past) {
             if f.shown {
                 f.shown = false;
                 PICTURE_SHOWN.store(false, Ordering::Release);

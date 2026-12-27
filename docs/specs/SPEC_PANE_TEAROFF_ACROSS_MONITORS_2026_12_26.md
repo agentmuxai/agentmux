@@ -77,6 +77,10 @@ arrives. A move started this way only moves the window; dragging it back into a 
 Pane, pane tab and window tab get the same limit while dragging (§3) and the same choice of monitor, size and place
 on release (§4). This also removes the window tab's jump.
 
+A window tab released out of its window tears off on every side, so a monitor above or beside works: below the
+strip as before, and above or to the sides past a margin of one tab's height. The picture shows in the same places.
+Closer than that, or elsewhere off the strip inside the window, the release does nothing.
+
 Unchanged: dropping onto another AgentMux window, on either monitor; drop guides and the picture fading over them;
 the picture hidden over its own layout; Escape; the place in the layout that shows a tear-off; windows opened by an
 agent or kept off screen.
@@ -97,7 +101,9 @@ With monitor layouts given as numbers:
 - the outside edges still stop it, also with a monitor to the left or above, and with different heights;
 - release picks the pointer's monitor even when the picture's corner is on the other one;
 - a pane larger than the target monitor is fitted to it;
-- the grabbed spot stays under the pointer across a change of scale.
+- the grabbed spot stays under the pointer across a change of scale;
+- a window tab: each side just inside and just past the margin, a monitor above with negative coordinates, a
+  maximized window, and two monitors of different scale.
 
 The test that holds the picture to one monitor is replaced.
 
