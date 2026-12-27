@@ -466,9 +466,9 @@ async fn stopped_agent(state: &AppState, tab: &str, uid: &str, by_agentmux: bool
     let block = seed_agent_block(state, tab, uid).await;
     dispatch_apply(state, Command::ParkBlock { tab_id: tab.to_string(), block_id: block.clone() }).await;
     if by_agentmux {
-        set_stopped_by_agentmux(&state, &block, "idle with no view");
+        set_stopped_by_agentmux(state, &block, "idle with no view");
     } else {
-        set_desired(&state.mstore, &block, DESIRED_STOPPED);
+        set_desired(state, &block, DESIRED_STOPPED);
     }
     block
 }
