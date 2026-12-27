@@ -24,6 +24,7 @@ const pillPlacementCalls = {
     followed: [] as any[],
     dropped: [] as any[],
     zone: { kind: "none" } as any,
+    zoneReads: 0,
     takes: false,
     placing: false,
     drops: true,
@@ -69,7 +70,10 @@ vi.mock("@/layout/lib/pillPlacement", () => ({
         pillPlacementCalls.begun.push(args);
         return pillPlacementCalls.takes;
     },
-    panePillZone: () => pillPlacementCalls.zone,
+    panePillZone: () => {
+        pillPlacementCalls.zoneReads++;
+        return pillPlacementCalls.zone;
+    },
     followPill: (...args: any[]) => { pillPlacementCalls.followed.push(args); },
     dropPill: (...args: any[]) => {
         pillPlacementCalls.dropped.push(args);
@@ -221,6 +225,7 @@ describe("useForeignTabDrop", () => {
         pillPlacementCalls.followed = [];
         pillPlacementCalls.dropped = [];
         pillPlacementCalls.zone = { kind: "none" };
+        pillPlacementCalls.zoneReads = 0;
         pillPlacementCalls.takes = false;
         pillPlacementCalls.placing = false;
         pillPlacementCalls.drops = true;
@@ -591,5 +596,297 @@ describe("useForeignTabDrop", () => {
         });
         expect(currentPayload.val).toEqual({ kind: "pane-tab", blockId: "t1", selfRelease: true });
         expect(tearOffCalls.hold).toBe(1);
+    });
+
+    it("1. zone 'place' and layout doesn't take drag: onDrag shows ghost once per direction, again when direction changes", () => {
+        let headerEl: HTMLElement | undefined;
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place: vi.fn(),
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={vi.fn()}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+        pillPlacementCalls.takes = false;
+        pillPlacementCalls.zone = { kind: "place", direction: "right" };
+
+        let mockTime = 1000;
+        const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
+
+        // First drag over "right" place zone shows ghost
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 180, clientY: 100 } } },
+        });
+        expect(ghostCalls).toHaveLength(1);
+        expect(ghostCalls[0][2]).toEqual({ kind: "place", direction: "right" });
+
+        // Drag again with same direction: does NOT call showPillGhost again
+        mockTime += 50;
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 185, clientY: 100 } } },
+        });
+        expect(ghostCalls).toHaveLength(1);
+
+        // Direction changes to "bottom"
+        mockTime += 50;
+        pillPlacementCalls.zone = { kind: "place", direction: "bottom" };
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 100, clientY: 180 } } },
+        });
+        expect(ghostCalls).toHaveLength(2);
+        expect(ghostCalls[1][2]).toEqual({ kind: "place", direction: "bottom" });
+
+        perfSpy.mockRestore();
+    });
+
+    it("2. onDragLeave after place ghost clears the ghost", () => {
+        let headerEl: HTMLElement | undefined;
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place: vi.fn(),
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={vi.fn()}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+        pillPlacementCalls.takes = false;
+        pillPlacementCalls.zone = { kind: "place", direction: "right" };
+
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 180, clientY: 100 } } },
+        });
+        expect(ghostCalls).toHaveLength(1);
+
+        // onDragLeave clears ghost
+        expect(clearGhostCalls).toHaveLength(0);
+        reg.onDragLeave();
+        expect(clearGhostCalls).toHaveLength(1);
+    });
+
+    it("3. zone 'join' with pointer over header: header glows; over body it doesn't", async () => {
+        let state: any;
+        let headerEl: HTMLElement | undefined;
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place: vi.fn(),
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={vi.fn()}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+                onReady={(s: any) => { state = s; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+        pillPlacementCalls.zone = { kind: "join" };
+
+        let mockTime = 1000;
+        const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
+
+        // Pointer over header (y=20 <= 40): header glows (foreignHover is true)
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
+            location: { current: { input: { clientX: 50, clientY: 20 } } },
+        });
+        await Promise.resolve();
+        expect(state.foreignHover()).toBe(true);
+
+        // Pointer moves over body (y=100 > 40): header does NOT glow (foreignHover becomes false)
+        mockTime += 50;
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2", label: "Foreign" } },
+            location: { current: { input: { clientX: 50, clientY: 100 } } },
+        });
+        await Promise.resolve();
+        expect(state.foreignHover()).toBe(false);
+
+        perfSpy.mockRestore();
+    });
+
+    it("4. a drop on a 'place' zone sets the drag payload to null, so does an ordinary join drop", () => {
+        let headerEl: HTMLElement | undefined;
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place: vi.fn().mockReturnValue("new-pane"),
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={vi.fn().mockReturnValue(true)}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+
+        // 1. Drop on place zone sets payload to null
+        currentPayload.val = { kind: "pane-tab", blockId: "t2" };
+        pillPlacementCalls.zone = { kind: "place", direction: "right" };
+        reg.onDrop({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 180, clientY: 100 } } },
+        });
+        expect(currentPayload.val).toBeNull();
+
+        // 2. Ordinary join drop over header sets payload to null
+        currentPayload.val = { kind: "pane-tab", blockId: "t3" };
+        pillPlacementCalls.zone = { kind: "join" };
+        reg.onDrop({
+            source: { data: { type: paneTabItemType, blockId: "t3", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 50, clientY: 20 } } },
+        });
+        expect(currentPayload.val).toBeNull();
+    });
+
+    it("5. a drop with zone 'none' on another pane: nothing docks and the payload becomes null", () => {
+        let headerEl: HTMLElement | undefined;
+        const onReceiveForeignTab = vi.fn();
+        const place = vi.fn();
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place,
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={onReceiveForeignTab}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+
+        // Released over another pane's body off guides (zone none, sourceNodeId pane-2 != pane-1)
+        currentPayload.val = { kind: "pane-tab", blockId: "t2" };
+        pillPlacementCalls.zone = { kind: "none" };
+        tearOffCalls.offered = false;
+
+        reg.onDrop({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 50, clientY: 100 } } },
+        });
+
+        vi.runAllTimers();
+        expect(onReceiveForeignTab).not.toHaveBeenCalled();
+        expect(place).not.toHaveBeenCalled();
+        expect(currentPayload.val).toBeNull();
+    });
+
+    it("6. onDrag twice within 30 ms reads the zone once; after 30 ms it reads again", () => {
+        let headerEl: HTMLElement | undefined;
+        const bodyDrop: PaneTabBodyDrop = {
+            model: { showOverlay: { _set: vi.fn() } } as any,
+            hasBody: () => true,
+            place: vi.fn(),
+        };
+
+        render(() => (
+            <TestHarness
+                tabs={[{ id: "t1" }, { id: "t2" }]}
+                getId={(t: any) => t.id}
+                paneKey="pane-1"
+                onReceiveForeignTab={vi.fn()}
+                bodyDrop={bodyDrop}
+                onHeaderEl={(el: any) => { headerEl = el; }}
+            />
+        ));
+
+        headerEl!.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => {},
+        });
+
+        const reg = dropTargetCalls[0];
+        pillPlacementCalls.zone = { kind: "none" };
+        pillPlacementCalls.zoneReads = 0;
+
+        let mockTime = 1000;
+        const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => mockTime);
+
+        // First drag: reads zone (zoneReads = 1)
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 50, clientY: 100 } } },
+        });
+        expect(pillPlacementCalls.zoneReads).toBe(1);
+
+        // Second drag at 1015 ms (< 30 ms later): throttled, zone NOT read again (zoneReads still 1)
+        mockTime = 1015;
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 55, clientY: 100 } } },
+        });
+        expect(pillPlacementCalls.zoneReads).toBe(1);
+
+        // Third drag at 1035 ms (> 30 ms after 1000 ms): reads zone again (zoneReads = 2)
+        mockTime = 1035;
+        reg.onDrag({
+            source: { data: { type: paneTabItemType, blockId: "t2", sourceNodeId: "pane-2" } },
+            location: { current: { input: { clientX: 60, clientY: 100 } } },
+        });
+        expect(pillPlacementCalls.zoneReads).toBe(2);
+
+        perfSpy.mockRestore();
     });
 });

@@ -473,9 +473,103 @@ describe("MemoryHistoryModel", () => {
         expect(model.contentErrorAtom()).toBe("Failed to load content: failed read");
     });
 
-    it("dispose cleanly runs without error", () => {
+    it("two versions picked, their diff still loading, then a third picked and a fourth: the first diff's late answer doesn't show", async () => {
+        let resolveDiff1!: (d: string) => void;
+        let resolveDiff2!: (d: string) => void;
+        const source = createMockSource([
+            { id: "v4", content_hash: "h4", source: "human", source_detail: "", created_at: 4000 },
+            { id: "v3", content_hash: "h3", source: "human", source_detail: "", created_at: 3000 },
+            { id: "v2", content_hash: "h2", source: "human", source_detail: "", created_at: 2000 },
+            { id: "v1", content_hash: "h1", source: "human", source_detail: "", created_at: 1000 },
+        ]);
+
+        let diffCall = 0;
+        source.diff = vi.fn().mockImplementation(() => {
+            diffCall++;
+            if (diffCall === 1) {
+                return new Promise<string>((res) => { resolveDiff1 = res; });
+            }
+            return new Promise<string>((res) => { resolveDiff2 = res; });
+        });
+
+        const model = new MemoryHistoryModel(source);
+        await Promise.resolve();
+
+        // Pick v1 and v2 (diff 1 starts)
+        model.toggleDiffSelection("v1");
+        model.toggleDiffSelection("v2");
+        expect(model.diffLoadingAtom()).toBe(true);
+
+        // While diff 1 is still loading, pick v3 (resets to [v3]) and pick v4 (starts diff 2)
+        model.toggleDiffSelection("v3");
+        model.toggleDiffSelection("v4");
+        expect(model.diffSelectionAtom()).toEqual(["v3", "v4"]);
+
+        // Resolve diff 2 (newer)
+        resolveDiff2("diff v3-v4");
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(model.diffTextAtom()).toBe("diff v3-v4");
+
+        // Late answer for diff 1 arrives
+        resolveDiff1("diff v1-v2");
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // Must still show diff 2, NOT diff 1
+        expect(model.diffTextAtom()).toBe("diff v3-v4");
+    });
+
+    it("revertTo empties a selection made before it", async () => {
         const source = createMockSource(SAMPLE_VERSIONS);
         const model = new MemoryHistoryModel(source);
-        expect(() => model.dispose()).not.toThrow();
+        await Promise.resolve();
+
+        // Make a diff selection first
+        model.toggleDiffSelection("v1");
+        model.toggleDiffSelection("v2");
+        expect(model.diffSelectionAtom()).toEqual(["v1", "v2"]);
+
+        // Call revertTo
+        await model.revertTo("v1");
+
+        // Selection must be cleared
+        expect(model.diffSelectionAtom()).toEqual([]);
+        expect(model.diffTextAtom()).toBeNull();
+    });
+
+    it("an older loadHistory that fails after a newer one succeeded shows no error", async () => {
+        let rejectOldHistory!: (e: Error) => void;
+        let resolveNewHistory!: (v: MemoryVersionMeta[]) => void;
+
+        const source = createMockSource();
+        let historyCall = 0;
+        source.listVersions = vi.fn().mockImplementation(() => {
+            historyCall++;
+            if (historyCall === 1) {
+                return new Promise<MemoryVersionMeta[]>((_, rej) => { rejectOldHistory = rej; });
+            }
+            return new Promise<MemoryVersionMeta[]>((res) => { resolveNewHistory = res; });
+        });
+
+        const model = new MemoryHistoryModel(source); // starts call 1
+
+        // Start call 2
+        const h2 = model.loadHistory();
+
+        // Resolve call 2 successfully
+        resolveNewHistory([SAMPLE_VERSIONS[0]]);
+        await h2;
+        expect(model.versionsAtom()).toEqual([SAMPLE_VERSIONS[0]]);
+        expect(model.errorAtom()).toBeNull();
+
+        // Now call 1 rejects late
+        rejectOldHistory(new Error("old network failure"));
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // Must NOT show error from stale request
+        expect(model.errorAtom()).toBeNull();
+        expect(model.versionsAtom()).toEqual([SAMPLE_VERSIONS[0]]);
     });
 });

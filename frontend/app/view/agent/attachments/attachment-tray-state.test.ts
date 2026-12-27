@@ -277,7 +277,7 @@ describe("createAttachmentTray", () => {
                 { key: "k2", name: "2.png", bytes: 100, status: "error", stage: "processing", doneBytes: 0, error: "fail" },
             ]);
             await Promise.resolve();
-            expect(tray.announcement()).toBe("2 images ready, 1 failed.");
+            expect(tray.announcement()).toBe("1 image ready, 1 failed.");
 
             // Add another processing item
             draft.updateItems((prev: any) => [
@@ -553,22 +553,67 @@ describe("createAttachmentTray", () => {
         });
     });
 
-    it("tray state after send vs after failed send: cleared only after successful send", () => {
+    it("a narrow list (300) shows fewer tiles than a wide one (2000)", () => {
         createRoot((dispose) => {
-            const draft = createMockDraft([
-                { key: "k1", name: "file.pdf", bytes: 500, status: "ready", stage: "processing", doneBytes: 0 },
-            ]);
+            const items = Array.from({ length: 25 }, (_, i) => ({
+                key: `k${i + 1}`,
+                name: `f${i + 1}.png`,
+                bytes: 100,
+                status: "ready" as const,
+                stage: "processing" as const,
+                doneBytes: 0,
+            }));
+            const draft = createMockDraft(items);
             const tray = createAttachmentTray({ draft, focusComposer: () => focusComposer() });
 
-            expect(tray.tiles()).toHaveLength(1);
+            let observerCb: any;
+            const originalRO = window.ResizeObserver;
+            window.ResizeObserver = class {
+                constructor(cb: any) {
+                    observerCb = cb;
+                }
+                observe() {}
+                disconnect() {}
+                unobserve() {}
+            } as any;
 
-            // If a send fails, clearAfterSend is NOT called: attachment stays in tray
-            expect(tray.tiles()).toHaveLength(1);
-            expect(tray.tiles()[0].key).toBe("k1");
+            const ul = document.createElement("ul");
+            tray.observeList(ul);
 
-            // Successful send calls clearAfterSend: tray becomes empty
-            draft.clearAfterSend!();
-            expect(tray.tiles()).toHaveLength(0);
+            // Width 300
+            observerCb([{ contentRect: { width: 300 } }]);
+            const narrowVisible = tray.layout().visible;
+
+            // Width 2000
+            observerCb([{ contentRect: { width: 2000 } }]);
+            const wideVisible = tray.layout().visible;
+
+            expect(narrowVisible).toBeLessThan(wideVisible);
+
+            window.ResizeObserver = originalRO;
+            dispose();
+        });
+    });
+
+    it("setExpanded(true) with overflow: every tile is in shownKeys()", () => {
+        createRoot((dispose) => {
+            const items = Array.from({ length: 15 }, (_, i) => ({
+                key: `k${i + 1}`,
+                name: `f${i + 1}.png`,
+                bytes: 100,
+                status: "ready" as const,
+                stage: "processing" as const,
+                doneBytes: 0,
+            }));
+            const draft = createMockDraft(items);
+            const tray = createAttachmentTray({ draft, focusComposer: () => focusComposer() });
+
+            expect(tray.layout().overflow).toBeGreaterThan(0);
+            expect(tray.shownKeys().length).toBe(tray.layout().visible);
+            expect(tray.shownKeys().length).toBeLessThan(items.length);
+
+            tray.setExpanded(true);
+            expect(tray.shownKeys()).toEqual(items.map((i) => i.key));
 
             dispose();
         });
