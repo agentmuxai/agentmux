@@ -743,3 +743,28 @@ async fn once_drive_is_unticked_the_computer_is_no_longer_shown_as_driving() {
     tick(&host, &mine, true, false).await;
     assert_eq!(driving(), [false], "still watching, and not driving");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_waits_for_an_agent_of_a_computer_that_has_only_just_restarted() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-restarted");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    // As after a restart: the feed is gone, and the agent is not there again until its pane is.
+    let _ = host.state.reactive_handler.unregister_block(&agent.block_id);
+    host.state.viewer.close_device_feeds(&device);
+    let waiting = until_connection(&pane, |c| {
+        matches!(c, Connection::Ended { .. }) || matches!(c, Connection::Reconnecting { why } if why.contains("yet"))
+    })
+    .await;
+    assert!(matches!(waiting, Connection::Reconnecting { .. }), "{waiting:?}");
+
+    host.state.reactive_handler.register_agent(&agent.name, &agent.block_id, None).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+}

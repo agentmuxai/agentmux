@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -312,6 +312,15 @@ fn host_name(peers: &Peers, peer_id: &str) -> String {
     peers.computers().into_iter().find(|p| p.id == peer_id).map(|p| p.hostname).unwrap_or_default()
 }
 
+/// How long a view that was live goes on asking a computer that says it has no such agent: one that has just restarted
+/// answers so until its panes are back with its window.
+const COMING_BACK: Duration = Duration::from_secs(90);
+
+/// Whether `refusal` is such an answer, still worth asking again: `missing_since` is when the first one came.
+fn coming_back(refusal: &Refusal, was_live: bool, missing_since: &mut Option<Instant>) -> bool {
+    was_live && matches!(refusal, Refusal::Refused { status: 404, .. }) && missing_since.get_or_insert_with(Instant::now).elapsed() < COMING_BACK
+}
+
 /// The first wait before trying a host again.
 const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 
@@ -325,7 +334,8 @@ fn next_wait(backoff: Duration, brought_lines: bool) -> (Duration, Duration) {
 /// How one open feed ended.
 enum Lost {
     /// Try again: why, whether it brought lines first, and whether to resume from where the ring stands.
-    Retry { why: String, brought_lines: bool, resume: bool },
+    /// `hidden`: the host said it stopped showing the agent, so its having none is not about a restart.
+    Retry { why: String, brought_lines: bool, resume: bool, hidden: bool },
     Stopped,
     Ended(Connection),
 }
@@ -396,11 +406,11 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
                     for event in &events {
                         match pane.apply(event) {
                             Step::Continue => brought_lines |= matches!(event.name.as_str(), "snapshot" | "append"),
-                            Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false },
+                            Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false, hidden: false },
                             // A computer that let this one in by its list says "hidden" too when it stops letting it in:
                             // ask again, and its answer says which it is.
                             Step::End(reason) if reason == "hidden" && pane.facts.lock().listed_host.is_some() => {
-                                return Lost::Retry { why: "the host stopped showing it".into(), brought_lines, resume: true };
+                                return Lost::Retry { why: "the host stopped showing it".into(), brought_lines, resume: true, hidden: true };
                             }
                             Step::End(reason) => {
                                 let message = "That agent is no longer shown to other computers.".to_string();
@@ -416,7 +426,7 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
             Err(e) if e.is_timeout() => "the host went quiet".to_string(),
             Err(_) => "the connection dropped".to_string(),
         };
-        return Lost::Retry { why, brought_lines, resume: true };
+        return Lost::Retry { why, brought_lines, resume: true, hidden: false };
     }
 }
 
@@ -424,6 +434,8 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
 async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<InstallKey>) {
     let mut backoff = FIRST_BACKOFF;
     let mut resume = true;
+    // A view that has been live may find its agent missing only for a moment ([`coming_back`]).
+    let (mut was_live, mut missing_since) = (false, None);
     pane.tell(Change::Connection(Connection::Connecting));
     loop {
         let opened = tokio::select! {
@@ -435,14 +447,16 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
         let (next_state, brought_lines) = match opened {
             Ok(feed) => {
                 pane.tell(Change::Connection(Connection::Live));
+                (was_live, missing_since) = (true, None);
                 match follow(&pane, feed).await {
                     Lost::Stopped => return,
                     Lost::Ended(end) => {
                         pane.tell(Change::Connection(end));
                         return;
                     }
-                    Lost::Retry { why, brought_lines, resume: from_ring } => {
+                    Lost::Retry { why, brought_lines, resume: from_ring, hidden } => {
                         resume = from_ring;
+                        was_live &= !hidden;
                         (Connection::Reconnecting { why }, brought_lines)
                     }
                 }
@@ -467,6 +481,9 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
                     }
                     let why = format!("{} is setting up the connection again.", listed_host.as_deref().unwrap_or_default());
                     (Connection::Reconnecting { why }, false)
+                } else if coming_back(&refusal, was_live, &mut missing_since) {
+                    let host = if name.is_empty() { "That computer" } else { &name };
+                    (Connection::Reconnecting { why: format!("{host} doesn't show that agent yet.") }, false)
                 } else if let Some(end) = ending(&refusal, &name) {
                     pane.tell(Change::Connection(end));
                     return;
@@ -699,6 +716,21 @@ mod tests {
         panes.close_for("b1");
         panes.close_for("b1");
         assert!(panes.is_empty());
+    }
+
+    #[test]
+    fn a_missing_agent_is_asked_for_again_only_by_a_view_that_was_live_and_only_for_a_while() {
+        let missing = Refusal::Refused { status: 404, reason: String::new(), error: String::new() };
+        let mut since = None;
+        assert!(!coming_back(&missing, false, &mut since), "a view that never showed it ends at once");
+        assert!(coming_back(&missing, true, &mut since));
+        assert!(since.is_some());
+        let unpaired = Refusal::Refused { status: 401, reason: String::new(), error: String::new() };
+        assert!(!coming_back(&unpaired, true, &mut since));
+        let long_ago = Instant::now().checked_sub(COMING_BACK);
+        if let Some(long_ago) = long_ago {
+            assert!(!coming_back(&missing, true, &mut Some(long_ago)));
+        }
     }
 
     #[test]
