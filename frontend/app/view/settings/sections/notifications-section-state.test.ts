@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { waitFor } from "@solidjs/testing-library";
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const setConfig = vi.fn();
@@ -136,6 +136,10 @@ describe("notifications-section-state", () => {
                 await waitFor(() => expect(auto.autostart.loading).toBe(false));
                 expect(getAutostartStatus).toHaveBeenCalledTimes(1);
 
+                // Switch to manual clock that only moves when advanceTimersByTimeAsync is called
+                vi.useRealTimers();
+                vi.useFakeTimers();
+
                 // Change setting to trigger second fetch
                 currentSettings = { "app:startatlogin": true };
                 bump();
@@ -146,7 +150,7 @@ describe("notifications-section-state", () => {
 
                 // At exactly 2000ms: second fetch runs
                 await vi.advanceTimersByTimeAsync(1);
-                await waitFor(() => expect(getAutostartStatus).toHaveBeenCalledTimes(2));
+                expect(getAutostartStatus).toHaveBeenCalledTimes(2);
 
                 dispose();
             });
@@ -159,6 +163,10 @@ describe("notifications-section-state", () => {
                 const auto = createAutostart();
                 await waitFor(() => expect(auto.autostart.loading).toBe(false));
                 expect(getAutostartStatus).toHaveBeenCalledTimes(1);
+
+                // Switch to manual clock that only moves when advanceTimersByTimeAsync is called
+                vi.useRealTimers();
+                vi.useFakeTimers();
 
                 // An unrelated setting changes: settings atom changes, but startAtLogin memo returns false
                 currentSettings = { "term:fontsize": 14 };
@@ -327,6 +335,10 @@ describe("notifications-section-state", () => {
                 await waitFor(() => expect(auto.autostart.loading).toBe(false));
                 expect(getAutostartStatus).toHaveBeenCalledTimes(1);
 
+                // Switch to manual clock that only moves when advanceTimersByTimeAsync is called
+                vi.useRealTimers();
+                vi.useFakeTimers();
+
                 auto.applyFix();
 
                 // Immediately writes false
@@ -343,8 +355,8 @@ describe("notifications-section-state", () => {
                 expect(setConfig).toHaveBeenNthCalledWith(2, expect.anything(), { "app:startatlogin": true });
 
                 // Settle delay (2000ms) runs before re-fetch
-                await vi.advanceTimersByTimeAsync(2500);
-                await waitFor(() => expect(getAutostartStatus).toHaveBeenCalledTimes(2));
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(getAutostartStatus).toHaveBeenCalledTimes(2);
 
                 dispose();
             });
@@ -358,14 +370,18 @@ describe("notifications-section-state", () => {
                 await waitFor(() => expect(auto.autostart.loading).toBe(false));
                 expect(getAutostartStatus).toHaveBeenCalledTimes(1);
 
+                // Switch to manual clock that only moves when advanceTimersByTimeAsync is called
+                vi.useRealTimers();
+                vi.useFakeTimers();
+
                 auto.applyFix();
                 expect(openLoginItemsMock).toHaveBeenCalledTimes(1);
                 expect(setConfig).not.toHaveBeenCalled();
 
-                // Trigger window focus event: re-reads registration once after settle delay
+                // Trigger window focus event: re-reads registration once after settle delay (2000ms)
                 window.dispatchEvent(new Event("focus"));
-                await vi.advanceTimersByTimeAsync(2500);
-                await waitFor(() => expect(getAutostartStatus).toHaveBeenCalledTimes(2));
+                await vi.advanceTimersByTimeAsync(2000);
+                expect(getAutostartStatus).toHaveBeenCalledTimes(2);
 
                 // A second window focus event must NOT trigger another re-read ({ once: true })
                 window.dispatchEvent(new Event("focus"));
