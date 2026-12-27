@@ -6,14 +6,15 @@
 //!
 //! Clearing the stored failure ([`super::clear_signed_out`]) lifts the error from the pane and wakes
 //! the messages held for it, but a pane with nothing held sat there: the turn that failed never ran
-//! again, and the person had to type "u there". Each pane that was cleared of an Auth failure now gets
-//! one `[AgentMux]` message that starts a turn: when it signed in, when the turn failed, and to carry on
+//! again, and the person had to type "u there". Each pane that was cleared of an Auth failure on an expired login
+//! now gets one `[AgentMux]` message that starts a turn: when it signed in, when the turn failed, and to carry on
 //! and say in a line or two where things stand. The input that started the failed turn is not sent again
 //! because AgentMux does not have it for every kind (a CLI's own background-command completion is never
 //! seen here), and the agent's session already holds it: the note is the same for all of them.
 //!
 //! - **Only a pane whose last turn failed on the login** (the stored failure is `Auth`), and not one
-//!   already in a turn: a pane that did not fail gets nothing.
+//!   already in a turn: a pane that did not fail gets nothing. A pane whose turn was refused for having
+//!   no linked account is not told or started (the refused input was returned to the person's message box).
 //! - **Paced**: [`BATCH`] panes at a time, [`BATCH_GAP`] apart, since many agents share one account and
 //!   each note starts a model turn.
 //! - **Once**: a sign-in is often reported twice (the OAuth handler and the window), so a pane told in
@@ -117,9 +118,39 @@ pub(super) enum Told {
     Failed,
 }
 
+#[cfg(test)]
+static TEST_STORE: std::sync::RwLock<Option<std::sync::Arc<crate::backend::storage::store::Store>>> = std::sync::RwLock::new(None);
+
+#[cfg(test)]
+pub(super) struct TestStoreGuard;
+
+#[cfg(test)]
+impl Drop for TestStoreGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = TEST_STORE.write() {
+            *g = None;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_test_store(store: std::sync::Arc<crate::backend::storage::store::Store>) -> TestStoreGuard {
+    if let Ok(mut g) = TEST_STORE.write() {
+        *g = Some(store);
+    }
+    TestStoreGuard
+}
+
 /// Tell one pane. Blocking: starting a turn can wait for a process.
 pub(super) fn tell(block_id: &str, text: &str) -> Told {
-    tell_with(super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref()), block_id, text)
+    #[cfg(test)]
+    let store_arc = TEST_STORE.read().ok().and_then(|g| g.clone());
+    #[cfg(test)]
+    let store = store_arc.as_deref().or_else(|| super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref()));
+    #[cfg(not(test))]
+    let store = super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref());
+
+    tell_with(store, block_id, text)
 }
 
 /// [`tell`], reading the pane's record from `store`: a stop from before a restart is only there.
@@ -153,7 +184,8 @@ pub(super) fn tell_with(store: Option<&crate::backend::storage::store::Store>, b
     }
 }
 
-pub(super) async fn run(failed: Vec<Failed>, signed_in_ms: i64) {
+pub(super) async fn run(failed: Vec<Failed>, signed_in_ms: i64) -> Vec<(String, Told)> {
+    let mut told = Vec::new();
     for (i, group) in batches(failed).into_iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(BATCH_GAP).await;
@@ -164,11 +196,13 @@ pub(super) async fn run(failed: Vec<Failed>, signed_in_ms: i64) {
             set.spawn_blocking(move || (tell(&f.block_id, &text), f.block_id));
         }
         while let Some(done) = set.join_next().await {
-            if let Ok((told, block_id)) = done {
-                tracing::info!(block_id = %block_id, ?told, "sign-in: an agent whose turn failed on the login was told");
+            if let Ok((t, block_id)) = done {
+                tracing::info!(block_id = %block_id, ?t, "sign-in: an agent whose turn failed on the login was told");
+                told.push((block_id, t));
             }
         }
     }
+    told
 }
 
 /// Tell each of `failed`, paced and once, in the background. Does nothing outside a runtime.
@@ -217,14 +251,32 @@ mod tests {
 
     #[tokio::test]
     async fn a_pane_failed_for_missing_account_link_is_left_out_of_start() {
+        let expired = Failed {
+            block_id: format!("resume-expired-{}", uuid::Uuid::new_v4()),
+            failed_at_ms: Some(1_000),
+            reason: FailedReason::LoginExpired,
+        };
         let unlinked = Failed {
             block_id: format!("resume-unlinked-{}", uuid::Uuid::new_v4()),
             failed_at_ms: Some(1_000),
             reason: FailedReason::NoAccountLinked,
         };
-        start(vec![unlinked.clone()], 1_700_000_100_000);
-        let (_message, held) = crate::backend::reactive::held_notes::attach(&unlinked.block_id, "hello");
-        assert!(!held, "no note was held for unlinked pane");
+        start(vec![expired.clone(), unlinked.clone()], 1_700_000_100_000);
+
+        let mut got_expired_note = false;
+        for _ in 0..50 {
+            if crate::backend::reactive::held_notes::holds(&expired.block_id, NOTE_KEY) {
+                got_expired_note = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(got_expired_note, "expired pane should have received its held note");
+        assert!(!crate::backend::reactive::held_notes::holds(&unlinked.block_id, NOTE_KEY), "unlinked pane must have no held note");
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&expired.block_id, "hello");
+        assert!(message.contains("did not run because the login had expired"), "{message}");
+        let (unlinked_message, _held) = crate::backend::reactive::held_notes::attach(&unlinked.block_id, "hello");
+        assert_eq!(unlinked_message, "hello");
     }
 
     #[test]

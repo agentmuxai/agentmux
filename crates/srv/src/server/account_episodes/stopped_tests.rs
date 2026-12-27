@@ -127,7 +127,7 @@ async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart() {
 #[tokio::test]
 async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart_through_run() {
     let state = test_state();
-    install(state.clone());
+    let _guard = resume::with_test_store(state.mstore.clone());
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
     crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
@@ -137,7 +137,8 @@ async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart_through_run(
         failed_at_ms: Some(1_700_000_000_000),
         reason: resume::FailedReason::LoginExpired,
     };
-    resume::run(vec![f], 1_700_000_100_000).await;
+    let told = resume::run(vec![f], 1_700_000_100_000).await;
+    assert_eq!(told, vec![(block.clone(), resume::Told::Held)]);
 
     let (message, _held) = held_notes::attach(&block, "hello");
     assert!(message.contains("Signed in again at "), "{message}");
