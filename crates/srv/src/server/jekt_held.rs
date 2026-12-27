@@ -11,6 +11,7 @@ use crate::backend::agent_availability::WaitReason;
 use crate::backend::agent_status::{decide, Decision, Intent};
 use crate::backend::obj::Block;
 use crate::backend::storage::jekt_held::HeldJekt;
+use crate::backend::worker_notes::HeldEnd;
 
 use super::availability_view::status_of;
 use super::AppState;
@@ -422,12 +423,14 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     let mut req = request_from_held(&row);
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
-    let resp = state.reactive_handler.inject_held(req);
+    // Named, so that once the lead has been told why a try failed, the next ones say nothing.
+    let resp = crate::backend::worker_failure_note::as_held_try(&row.request_id, || state.reactive_handler.inject_held(req));
     super::jekt_files::settle(&charged, resp.success);
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
         finish_delivered(state, &row).await;
+        tell_how_it_ended(state, &row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -456,6 +459,12 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: refused, the agent can't run as it is set up; dropped");
         return ReplayOutcome::Dropped;
     }
+    count_failed_try(state, &row, error).await
+}
+
+/// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.
+async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> ReplayOutcome {
+    let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
     let attempts = tokio::task::spawn_blocking({
         let mstore = mstore.clone();
         let id = id.clone();
@@ -469,10 +478,24 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_failed");
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: dropped after repeated failures");
+        tell_how_it_ended(state, &row, HeldEnd::GivenUp { tries: attempts, last_error: error }).await;
         return ReplayOutcome::Dropped;
     }
     release_claim(state, &row.request_id).await;
     ReplayOutcome::Failed
+}
+
+/// Tells whoever watches the row's target how it ended: that it was given up, or that it arrived when they were told of a
+/// failed try. A digest is many messages in one turn, and says nothing.
+async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
+    let told = crate::backend::worker_failure_note::take_told(&row.request_id);
+    let nothing_to_follow_up = matches!(end, HeldEnd::Delivered { failed_tries } if failed_tries == 0 || !told);
+    if row.is_digest() || nothing_to_follow_up {
+        return;
+    }
+    let Some(block_id) = state.reactive_handler.block_for_uid(&row.target_uid) else { return };
+    let (mstore, config) = (state.mstore.clone(), state.config_watcher.clone());
+    let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &block_id, end)).await;
 }
 
 /// The name the delivered digest rows are recorded under, apart from every sender's: no agent name starts with `!`.

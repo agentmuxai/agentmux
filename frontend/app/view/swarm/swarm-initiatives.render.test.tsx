@@ -24,7 +24,7 @@ vi.mock("@/app/store/global", async (original) => ({
 }));
 
 import { initiativeSetBy, initiativeStanding, InitiativesPanel, looksPausedLine } from "./swarm-initiatives";
-import { SupervisorChip } from "./swarm-supervisor";
+import { SupervisorChip, SupervisorWords } from "./swarm-supervisor";
 
 const initiative = (over: Partial<SupervisorInitiative> = {}): SupervisorInitiative => ({
     id: "i1",
@@ -255,9 +255,9 @@ describe("what is old and what is paused", () => {
         expect(looksPausedLine("no judge can be used")).toBe("Looks paused: no judge can be used");
     });
 
-    it("says on the chip that all are paused, or that looks are", () => {
+    it("says on the row that all are paused, or that looks are", () => {
         const words = (summary: unknown) =>
-            render(() => <SupervisorChip meta={{ agentProvider: "claude", "supervisor:aims": summary }} live={false} onSet={vi.fn()} />).container.querySelector(".swarm-supervisor-aims")?.textContent;
+            render(() => <SupervisorWords meta={{ agentProvider: "claude", "supervisor:aims": summary }} live={false} />).container.querySelector(".swarm-supervisor-aims")?.textContent;
         expect(words({ active: 0, slipped: false })).toBe("initiatives paused");
         cleanup();
         expect(words({ active: 2, slipped: false, paused: "24 looks today" })).toBe("looks paused");
@@ -270,20 +270,19 @@ describe("the chip", () => {
         render(() => <SupervisorChip meta={meta(summary)} live={false} onSet={vi.fn()} onInitiatives={onInitiatives} />).container.querySelector<HTMLElement>(
             ".swarm-supervisor-chip"
         )!;
+    const words = (summary: unknown) => render(() => <SupervisorWords meta={meta(summary)} live={false} />).container;
 
-    it("counts the initiatives, in words and as a number for a narrow pane, and says when one has slipped", () => {
-        const two = chip({ active: 2, slipped: false });
-        expect(two.querySelector(".swarm-supervisor-aims")?.textContent).toBe("2 initiatives");
-        expect(two.querySelector(".swarm-supervisor-aims-count")?.textContent).toBe("2");
-        expect(two.title).toContain("2 initiatives");
+    it("counts the initiatives in words on the row, and says when one has slipped", () => {
+        expect(words({ active: 2, slipped: false }).querySelector(".swarm-supervisor-aims")?.textContent).toBe("2 initiatives");
+        expect(chip({ active: 2, slipped: false }).title).toContain("2 initiatives");
         cleanup();
-        expect(chip({ active: 1, slipped: false }).querySelector(".swarm-supervisor-aims")?.textContent).toBe("1 initiative");
+        expect(words({ active: 1, slipped: false }).querySelector(".swarm-supervisor-aims")?.textContent).toBe("1 initiative");
         cleanup();
-        const slipped = chip({ active: 1, slipped: true });
-        expect(slipped.textContent).toContain("slipped");
-        expect(slipped.classList.contains("swarm-supervisor-chip--slipped")).toBe(true);
+        expect(words({ active: 1, slipped: true }).textContent).toContain("slipped");
+        expect(words({ active: 1, slipped: true }).querySelector(".ui-tag--warn")).not.toBeNull();
+        expect(chip({ active: 1, slipped: true }).classList.contains("swarm-supervisor-chip--slipped")).toBe(true);
         cleanup();
-        expect(chip({ active: 1, slipped: false, stopped: true }).textContent).toContain("reminders stopped");
+        expect(words({ active: 1, slipped: false, stopped: true }).textContent).toContain("reminders stopped");
     });
 
     it("offers the initiatives in its menu where a card can show them", () => {

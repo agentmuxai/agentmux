@@ -37,12 +37,20 @@ vi.mock("@/app/store/global", () => ({
 }));
 
 import { resetHumanTurns } from "@/app/store/title-schedule";
-import { useAgentActivitySummary } from "./useAgentActivitySummary";
+import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
+import {
+    __resetBlockActivityState,
+    rollbackAgentActivitySummary,
+    TITLE_REQUEST_DELAY_MS,
+    useAgentActivitySummary,
+} from "./useAgentActivitySummary";
 
 const BLOCK_ID = "b";
 
 beforeEach(() => {
-    hub.activitySummary.mockReset();
+    vi.useFakeTimers();
+    __resetBlockActivityState();
+    hub.activitySummary.mockReset().mockResolvedValue({ summary: "t", tokens: null });
     hub.meta = {};
     resetHumanTurns(BLOCK_ID);
     hub.updateMeta.mockReset().mockImplementation((_oref: string, patch: Record<string, unknown>) => {
@@ -55,6 +63,8 @@ beforeEach(() => {
 });
 afterEach(() => {
     vi.clearAllMocks();
+    __resetBlockActivityState();
+    vi.useRealTimers();
 });
 
 function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => DocumentNode[]) {
@@ -75,13 +85,16 @@ function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => Docu
 }
 
 describe("useAgentActivitySummary — trigger", () => {
-    it("fires on entering Submitting, sending pendingContent as user_message", async () => {
+    it("sends pendingContent as user_message when leaving Submitting for a started turn", async () => {
         hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
         const { setPhase, dispose } = setup();
 
         setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "invert user input styling" });
-        await Promise.resolve();
-        await Promise.resolve();
+        await flush();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await flush();
 
         expect(hub.activitySummary).toHaveBeenCalledTimes(1);
         const [, payload] = hub.activitySummary.mock.calls[0];
@@ -179,6 +192,7 @@ describe("useAgentActivitySummary — trigger", () => {
         expect(hub.meta["term:last_prompt"]).toBe("please fix the login redirect loop");
         const at = hub.meta["term:last_prompt_at"] as number;
         expect(at).toBeGreaterThanOrEqual(before);
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
         setPhase({ kind: "Idle" } as TurnPhase);
         setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "yes" });
         await Promise.resolve();
@@ -193,17 +207,569 @@ describe("useAgentActivitySummary — trigger", () => {
         const { setPhase, dispose } = setup();
 
         setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "ordinary message", hidden: false });
-        await Promise.resolve();
-        await Promise.resolve();
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await flush();
 
         expect(hub.activitySummary).toHaveBeenCalledTimes(1);
         dispose();
+    });
+
+    it("rolls back last_prompt and human_turns when Submitting reverts to Idle on turn start failure", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        // First message was sent successfully and streamed
+        submit(setPhase, 1, "investigate login race");
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("investigate login race");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Second message entered Submitting, but failed to start (e.g. agent not running)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "words for the agent with no project" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("words for the agent with no project");
+
+        // TurnStartFailed reverts Submitting directly to Idle
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        // Must restore the previous prompt from before the refused send
+        expect(hub.meta["term:last_prompt"]).toBe("investigate login race");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("clears last_prompt when the very first message fails to send", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "words for the agent with no project" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("words for the agent with no project");
+
+        // TurnStartFailed reverts to Idle
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+        expect(hub.meta["term:human_turns"]).toBeUndefined();
+        dispose();
+    });
+
+    it("does NOT request a title while still Submitting; sends it only when leaving Submitting for a started turn", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "invert user input styling" });
+        await flush();
+        // While still in Submitting, no ambient title call must be made yet
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Once promoted to Streaming (turn genuinely started), title call fires
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await flush();
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("invert user input styling");
+        dispose();
+    });
+
+    it("never requests a title for a message that didn't start (reverted to Idle)", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "refused message" });
+        await flush();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Refused send reverts to Idle
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+        dispose();
+    });
+
+    it("Submitting, then TurnReset: line stays cleared and does not roll back an old line", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        submit(setPhase, 1, "old conversation goal");
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("old conversation goal");
+
+        // Session ends: block meta is cleared (e.g. by useBlockActivity)
+        delete hub.meta["term:last_prompt"];
+        delete hub.meta["term:last_prompt_at"];
+        delete hub.meta["term:human_turns"];
+
+        // Next session enters Submitting, then TurnReset occurs (NOT turn-start-failed)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "new session prompt" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("new session prompt");
+
+        // Session reset clears block meta, and TurnReset transitions to Idle
+        delete hub.meta["term:last_prompt"];
+        delete hub.meta["term:last_prompt_at"];
+        delete hub.meta["term:human_turns"];
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        // The line must stay cleared and NOT roll back to the old line
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+        dispose();
+    });
+
+    it("two quick refusals in a row: the line is the one from before both", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        submit(setPhase, 1, "original good prompt");
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
+
+        // First refusal
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused words 1" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Second refusal lands quickly before previous writes/settling
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "refused words 2" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        await flush();
+        // Must restore the line from before both refusals
+        expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("delayed write: refused then good at once keeps the good line (rollback cannot land last)", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        // Set up an UpdateObjectMeta stand-in that resolves later and applies patch only then
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original good prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Refused message 1
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message 1" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Good message 2 sent right at once while write 1 is still in flight
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "subsequent good prompt" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        // Flush all delayed writes in order of invocation
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // The good line must stay, not be overwritten by the rollback of message 1
+        expect(hub.meta["term:last_prompt"]).toBe("subsequent good prompt");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+        dispose();
+    });
+
+    it("delayed write: two refusals with a real await between them keeps the line from before both", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original good prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Refused message 1
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message 1" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Write 1 lands in block meta (now showing the refused words), but rollback 1 is still in flight
+        if (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:last_prompt"]).toBe("refused message 1");
+
+        // Refused message 2 arrives while rollback 1 is still on its way
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "refused message 2" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Flush all delayed writes
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // Must restore the line from before both refusals
+        expect(hub.meta["term:last_prompt"]).toBe("original good prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("tab switch / remount during Submitting does not drop pending title request", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
+        const [phase, setPhase] = createSignal<TurnPhase>({ kind: "Idle" });
+
+        // First mount
+        let dispose1: () => void = () => {};
+        createRoot((d) => {
+            dispose1 = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: phase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        // User submits message
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "task across tab switch" });
+        await flush();
+
+        // User switches tabs (unmounts first instance)
+        dispose1();
+
+        // Stream starts while on other tab
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        // Second mount (tab switched back)
+        let dispose2: () => void = () => {};
+        createRoot((d) => {
+            dispose2 = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: phase,
+                getRootWidth: () => 400,
+            });
+        });
+        await flush();
+
+        // Ambient title request must be sent even though remount occurred
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("task across tab switch");
+
+        dispose2();
+    });
+
+    it("real reducer: TurnStart followed by FailureObserved then TurnStartFailed restores earlier line", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        // Good turn 1
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "good task" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Turn 2 refused via surface_refusal: TurnStart -> FailureObserved -> TurnStartFailed
+        hub.activitySummary.mockClear();
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused surface words" });
+        await flush();
+        dispatch(BLOCK_ID, {
+            type: "FailureObserved",
+            failure: { code: "spawn_failure", title: "Refused", detail: "refusal", retryable: false },
+            at: 7,
+        });
+        await flush();
+        // At this point view.turnPhase is Done.errored; ambient title must NOT have been requested for refused words
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
+
+    it("real reducer: TurnStart followed by TurnStartFailed restores earlier line", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        // Stream must be ready before TurnStart can enter Submitting
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        // Good turn
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "good task" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+
+        // Promote to Streaming then Done so it completes
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        await flush();
+
+        // Refused turn: TurnStart then TurnStartFailed
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused words" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
+
+    it("accepted message that errored (Done.errored) without TurnStartFailed discards old baseline on next Submitting", async () => {
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Turn 1: Submitting -> Done.errored (e.g. submit timeout or failure before output)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "accepted prompt that timed out" });
+        await flush();
+        setPhase({ kind: "Done", outcome: "errored", finishedAt: 3 });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("accepted prompt that timed out");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+
+        // Turn 2: New message submitted. Must NOT keep the baseline from before Turn 1.
+        setPhase({ kind: "Submitting", submittedAt: 4, pendingContent: "refused message 2" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        // Rollback of Turn 2 must restore Turn 1 ("accepted prompt that timed out"), NOT "original prompt"
+        expect(hub.meta["term:last_prompt"]).toBe("accepted prompt that timed out");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+
+        dispose();
+    });
+
+    it("real reducer: TurnStart followed by StreamFlushObserved, TurnEnd, then TurnStartFailed restores earlier line", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        // Good turn 1
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "good task" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Turn 2 refused via surface_refusal: TurnStart -> StreamFlushObserved -> TurnEnd -> real await -> TurnStartFailed
+        hub.activitySummary.mockClear();
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused surface words" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 7 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+
+        // Real await between TurnEnd and TurnStartFailed (simulating async send RPC rejection)
+        vi.advanceTimersByTime(100);
+        await Promise.resolve();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
+
+    it("rolls back metadata when TurnStartFailed arrives after pane was unmounted", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        hub.meta["term:last_prompt"] = "earlier prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "refused while unmounted" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("refused while unmounted");
+
+        // Pane unmounts (tab switch) — both the Solid root and pane registration are torn down
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+
+        // Turn fails after unmount: direct rollback helper restores metadata even when model was disposed
+        rollbackAgentActivitySummary(BLOCK_ID);
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBe("earlier prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+    });
+
+    it("short turn: Streaming to ReconcileTurnActive false within delay still sends title request when timer fires", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "quick reply turn" });
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Turn ends quickly within 200ms: ReconcileTurnActive with active: false transitions phase to Idle
+        vi.advanceTimersByTime(200);
+        dispatch(BLOCK_ID, { type: "ReconcileTurnActive", active: false, at: 5 });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        expect(view.turnPhase.kind).toBe("Idle");
+        // Title request must NOT be sent yet (only 200ms passed)
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Advance timer past the 2s delay
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS - 200);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Title request was sent even though the turn already settled to Idle!
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("quick reply turn");
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
+
+    it("an unmounted pane does not lose its title request or send it twice", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "task across remount" });
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+
+        // Unmount pane before title delay expires
+        disposeHook();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Remount pane while timer is still in flight
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        // Delay expires: request must be sent exactly once, not twice
+        await flush();
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
     });
 });
 
 const submit = (setPhase: (p: TurnPhase) => void, n: number, text = `message ${n} about the login race`) => {
     setPhase({ kind: "Submitting", submittedAt: n, pendingContent: text });
     setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+    vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
 };
 /** The title was judged just now, at human turn `turn`: not aged, so only the schedule applies. */
 const judgedNow = (turn: number) => {
@@ -211,6 +777,8 @@ const judgedNow = (turn: number) => {
     hub.meta["term:ambient_summary_turn"] = turn;
 };
 const flush = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 };
 

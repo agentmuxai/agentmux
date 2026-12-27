@@ -59,7 +59,7 @@ function seedSleepingPane() {
     dispatch(BLOCK, { type: "StreamFlush", newNodes: [node], updatedNodes: [] }, "system");
 }
 
-function treeNode(): AgentTreeNode {
+function treeNode(agentStatus: "running" | "idle" = "running"): AgentTreeNode {
     return {
         blockId: BLOCK,
         agentName: "AgentX",
@@ -67,7 +67,7 @@ function treeNode(): AgentTreeNode {
         activitySummary: null,
         line: { text: "No activity yet", source: "status" },
         contextTokens: null,
-        agentStatus: "running",
+        agentStatus,
         agentToolRows: [],
         workflowRows: [],
         shellRows: [],
@@ -89,13 +89,13 @@ function modelStub(collapsed: boolean, toggleAgentCollapsed: () => void = () => 
     } as unknown as SwarmViewModel;
 }
 
-function renderRow(collapsed: boolean, model: SwarmViewModel = modelStub(collapsed)) {
+function renderRow(collapsed: boolean, model: SwarmViewModel = modelStub(collapsed), agentStatus: "running" | "idle" = "running") {
     // Inside a focusable root, like production's `.swarm-view` (tabIndex={-1}):
     // the card's mousedown guard must not be fooled by that ancestor
     // (reagentx P0 on #3955 — a guard that matched it never ran).
     return render(() => (
         <div class="swarm-view" tabIndex={-1}>
-            <AgentRow node={() => treeNode()} focusedBlockId={() => null} model={model} />
+            <AgentRow node={() => treeNode(agentStatus)} focusedBlockId={() => null} model={model} />
         </div>
     ));
 }
@@ -104,7 +104,7 @@ describe("AgentRow — an agent whose only activity is a long-running tool call"
     it("shows the collapsed count, so the work is discoverable without expanding", () => {
         seedSleepingPane();
         const { container } = renderRow(true);
-        expect(container.querySelector(".swarm-agent-collapsed-count")?.textContent).toBe("1");
+        expect(container.querySelector(".swarm-agent-collapsed-count")?.textContent).toBe("1 hidden");
     });
 
     it("renders the bucket and the row once expanded", () => {
@@ -371,7 +371,7 @@ describe("AgentRowHost — a rebuilt tree updates the row in place", () => {
 });
 
 
-/** "3m ago" beside the agent's name: when its pane last produced output. */
+/** "3m" beside a resting agent's status: when its pane last produced output. */
 describe("AgentRow — last active", () => {
     let version = 0;
     // A newer version each time: the store ignores an update that isn't.
@@ -403,23 +403,37 @@ describe("AgentRow — last active", () => {
     it("shows how long ago the agent last produced output, with the exact time on hover", () => {
         registerPane(BLOCK);
         seedBlockMeta(BLOCK, { "session:last_activity_ms": Date.now() - 7 * 60_000 - 5_000 });
-        const { container } = renderRow(false);
-        const el = container.querySelector(".swarm-last-active");
-        expect(el?.textContent?.trim()).toBe("7m ago");
+        const { container } = renderRow(false, modelStub(false), "idle");
+        const el = container.querySelector(".swarm-row-age");
+        expect(el?.textContent?.trim()).toBe("7m");
         expect(el?.getAttribute("data-hover-tip")).toMatch(/^Last active \d{1,2}:\d{2}:\d{2} (AM|PM)$/);
     });
 
     it("says just now for output from the last minute", () => {
         registerPane(BLOCK);
         seedBlockMeta(BLOCK, { "session:last_activity_ms": Date.now() - 10_000 });
+        const { container } = renderRow(false, modelStub(false), "idle");
+        expect(container.querySelector(".swarm-row-age")?.textContent?.trim()).toBe("just now");
+    });
+
+    it("shows no age beside a working status", () => {
+        registerPane(BLOCK);
+        seedBlockMeta(BLOCK, { "session:last_activity_ms": Date.now() - 7 * 60_000 });
         const { container } = renderRow(false);
-        expect(container.querySelector(".swarm-last-active")?.textContent?.trim()).toBe("just now");
+        expect(container.querySelector(".swarm-row-age")).toBeNull();
+    });
+
+    it("is read as its name and then its state", () => {
+        registerPane(BLOCK);
+        seedBlockMeta(BLOCK, { "session:last_activity_ms": Date.now() - 7 * 60_000 - 5_000 });
+        const { getByRole } = renderRow(false, modelStub(false), "idle");
+        expect(getByRole("button", { name: /^AgentX idle ?7m$/ })).not.toBeNull();
     });
 
     it("shows nothing for an agent that has produced no output", () => {
         registerPane(BLOCK);
         seedBlockMeta(BLOCK, {});
-        const { container } = renderRow(false);
-        expect(container.querySelector(".swarm-last-active")).toBeNull();
+        const { container } = renderRow(false, modelStub(false), "idle");
+        expect(container.querySelector(".swarm-row-age")).toBeNull();
     });
 });
