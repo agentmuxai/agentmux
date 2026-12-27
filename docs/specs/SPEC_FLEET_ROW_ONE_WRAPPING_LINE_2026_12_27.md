@@ -13,7 +13,7 @@ A Fleet row reads in this order: checkbox, Supervisor, then the icon, the name a
 | Collapse chevron | Hangs in the row's left margin. A row with nothing to collapse keeps no gap for it, and every checkbox still lines up. |
 | Checkbox | A fixed cell. A row without one keeps the cell, so icons line up. |
 | Supervisor | A fixed cell right of the checkbox: the icon button alone, its colour the state. Its words (mode, progress, initiatives) are a tag on the line, in the warning colour when a pause, a stuck turn or a slipped initiative asks for the person. |
-| Status | Floats at the top right. Only the first line or two keep clear of it; later lines use the whole width. At most 60% of the line. How long a resting agent has been quiet sits beside it ("idle 11h"); nothing while working. |
+| Status | Floats at the top right. Only the first line or two keep clear of it; later lines use the whole width. How long a resting agent has been quiet sits beside it ("idle 11h"); nothing while working. The dot or spinner and the state's word are one piece: above 100 px of list they are never split; below that, where the two cannot fit side by side, the mark goes above the word. "Out of quota" and "Signed out" take at most 60% of the line. |
 | Line | Icon, name, tags. Every item is one inline box, 22 px line height. |
 | Under lines | Start on the same left edge as the wrapped tags. |
 
@@ -23,6 +23,7 @@ A Fleet row reads in this order: checkbox, Supervisor, then the icon, the name a
 
 - the leading cells take the first line only, and every later line (tags, activity, task) starts at the row's left margin;
 - a name moves below the status as a whole before it would break inside a word;
+- every row's icon moves with its name, so neither is left on a line without the other while a line can hold both;
 - a stopped agent's Start and Open take a line of their own.
 
 It is one rule in the stylesheet, not a list of cases.
@@ -89,6 +90,7 @@ The row's card is labelled with the name and then the status, and described by t
 | Wide | Most rows are one line plus the lines under it. |
 | Zoom | Zoom narrows the pane in CSS px, so the width rule applies. |
 | Long status against a long name | The status takes at most 60% and is cut; the full words are in its tooltip and the activity line. "Check now" is its icon alone below 620 px. |
+| A state with something after its word (the age, a question's countdown, "paused") in a narrow pane | It stays on one line wherever a line holds it. Below 160 px a status that does not fit beside the leading controls goes under them. From 160 px it stays at the top right, and what follows the word takes the line under it. Nothing is cut and nothing reaches the leading controls. |
 | Status changes width | It keeps at least 9ch, so "working" and "idle" do not move tags. A longer status ("question 23s", "question · paused") can move the last tag of the first line. |
 | Tags that come and go, or count each second | Numbers are tabular and changing items come last. A row still gains or loses a line when a note appears or leaves; space is not reserved for absent notes. |
 | Row with children | Chevron in the margin, hidden-row count last, children indented as today. |

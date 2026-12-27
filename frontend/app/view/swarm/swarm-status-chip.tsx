@@ -102,15 +102,18 @@ export function AgentStatusChip(props: {
     );
     return (
         <span class={`swarm-status-chip swarm-status-chip--${shown()}`}>
-            {/* The two animated states carry the ASCII spinner (the composer's
-                mark, one shared timer); a working agent whose current tool call has run long shows that
-                kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
-            <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
-                <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
-                    {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
+            {/* The mark and the word are one piece: a narrow row never puts one above the other. */}
+            <span class="swarm-status-word">
+                {/* The two animated states carry the ASCII spinner (the composer's
+                    mark, one shared timer); a working agent whose current tool call has run long shows that
+                    kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
+                <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
+                    <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
+                        {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
+                    </Show>
                 </Show>
-            </Show>
-            <span class="swarm-status-label">{chipWord(shown())}</span>
+                <span class="swarm-status-label">{chipWord(shown())}</span>
+            </span>
             <Show when={countdown()}>
                 {(cd) => (
                     <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>

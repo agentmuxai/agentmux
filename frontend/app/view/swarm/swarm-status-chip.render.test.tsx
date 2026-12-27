@@ -111,6 +111,14 @@ describe("AgentStatusChip: question", () => {
         expect(chip(container).querySelector(".swarm-status-dot")).toBeNull();
     });
 
+    it("keeps the spinner and the word in one piece, apart from the countdown", () => {
+        startQuestionTimer("b1", { durationMs: 30_000, onExpire: vi.fn() });
+        const { container } = render(() => <AgentStatusChip status="working" awaitingUser blockId="b1" />);
+        const word = chip(container).querySelector(".swarm-status-word")!;
+        expect([...word.children].map((c) => c.classList[0])).toEqual(["swarm-status-spinner", "swarm-status-label"]);
+        expect(countdown(container)!.parentElement).toBe(chip(container));
+    });
+
     it("shows the question timer's seconds and band, ticking", () => {
         startQuestionTimer("b1", { durationMs: 30_000, onExpire: vi.fn() });
         const { container } = render(() => <AgentStatusChip status="working" awaitingUser blockId="b1" />);
