@@ -144,6 +144,14 @@ pub fn claim(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> 
     Ok(Some(Claim(agent)))
 }
 
+/// What a controller with no lease asks before it starts its agent's CLI: no other pane has the agent ([`claim`]), and no
+/// container agent can write its folder (`mcp_folder_rule`).
+pub fn may_start(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
+    let claim = claim(store, block_id, meta)?;
+    crate::backend::mcp_folder_rule::not_refused(meta)?;
+    Ok(claim)
+}
+
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.
 pub fn tell(block_id: &str, refusal: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
     let failure = crate::agents::failure::classify(None, None, refusal, None);

@@ -87,6 +87,22 @@ pub(super) fn effective_controller_type(block: &Block, controller_type: String) 
 }
 
 impl ResyncCtx<'_> {
+    /// Keep, start or replace the controller the block has, or create one.
+    pub(super) fn run(self, controller_type: &str, asked: Force) -> Result<(), String> {
+        let block_id = self.block.oid.clone();
+        let (mstore, event_bus, broker) = (self.mstore.clone(), self.event_bus.clone(), self.broker.clone());
+        let existing = get_controller(&block_id).and_then(|ctrl| self.resync_existing(&ctrl, controller_type));
+        let result = existing.unwrap_or_else(|| self.create_and_start(controller_type));
+        match result {
+            // The agent runs in another pane: this one says so and offers to move it. Only whoever asked for a start gets it as an error.
+            Err(refusal) if persistent::is_held_elsewhere_error(&refusal) => {
+                one_live_pane::tell(&block_id, &refusal, &mstore, &event_bus, broker.as_deref());
+                if asked == Force::IfEnded { Err(refusal) } else { Ok(()) }
+            }
+            result => result,
+        }
+    }
+
     /// Decide what to do with the controller the block already has. `Some(result)` ends the
     /// resync with that result; `None` means the old controller was stopped and removed, so a
     /// new one is to be created.

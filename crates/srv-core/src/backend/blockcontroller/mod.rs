@@ -1117,17 +1117,7 @@ pub fn resync_controller(
         auth_key,
         config,
     };
-    let (mstore, event_bus, broker) = (ctx.mstore.clone(), ctx.event_bus.clone(), ctx.broker.clone());
-    let existing = get_controller(block_id).and_then(|ctrl| ctx.resync_existing(&ctrl, &controller_type));
-    let result = existing.unwrap_or_else(|| ctx.create_and_start(&controller_type));
-    match result {
-        // The agent runs in another pane: this one says so and offers to move it. Only whoever asked for a start gets it as an error.
-        Err(refusal) if persistent::is_held_elsewhere_error(&refusal) => {
-            one_live_pane::tell(block_id, &refusal, &mstore, &event_bus, broker.as_deref());
-            if asked == resync_steps::Force::IfEnded { Err(refusal) } else { Ok(()) }
-        }
-        result => result,
-    }
+    ctx.run(&controller_type, asked)
 }
 
 /// Publish a controller status event via MPS broker. The sole publish point
