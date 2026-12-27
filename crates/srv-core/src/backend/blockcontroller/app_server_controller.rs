@@ -527,6 +527,7 @@ impl Controller for AppServerController {
         self.inner.lock().unwrap().process = Some(process.clone());
         self.health_monitor.note_spawned();
         self.set_status(STATUS_RUNNING);
+        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
         tokio::spawn(async move {
             let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) else {
                 return;

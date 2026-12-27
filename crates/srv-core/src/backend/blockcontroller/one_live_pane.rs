@@ -156,6 +156,14 @@ pub fn may_start(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType)
     Ok(claim)
 }
 
+/// The agent's process runs in pane `block_id` now: the pane does not go on saying that the agent is open in another one.
+pub fn runs_here(block_id: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
+    let (Some(store), Some(broker)) = (store, broker) else { return };
+    if store.get::<Block>(block_id).ok().flatten().is_some_and(|block| named_holder(&block.meta).is_some()) {
+        crate::backend::open_here_mark::settle_after_move(block_id, store, event_bus, broker);
+    }
+}
+
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.
 pub fn tell(block_id: &str, refusal: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
     let failure = crate::agents::failure::classify(None, None, refusal, None);

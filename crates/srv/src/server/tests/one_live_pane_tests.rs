@@ -306,9 +306,25 @@ async fn once_the_other_panes_process_is_gone_a_message_starts_the_agent_here() 
             }
             message(&state, &closed).await.unwrap_or_else(|e| panic!("{kind}, {ended}: {e}"));
             assert_eq!(status(&closed), "running", "{kind}, {ended}");
+            assert!(!says_open_elsewhere(&state, &closed), "{kind}, {ended}: it runs here, before its turn is over");
             assert_eq!(agent.starts(2).await, 2, "{kind}, {ended}: started once more");
             end(&[&closed, &holder]);
         }
+    }
+}
+
+/// The pane is opened (a forced restart) while the agent runs nowhere: it runs here, and the pane says nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_opened_while_nothing_runs_its_agent_has_it() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let holder = agent.pane(&state, None);
+        let closed = agent.pane(&state, Some(&holder));
+        controller_resync(&state, &RpcContext::default(), serde_json::json!({ "blockid": closed, "tabid": "t", "forcerestart": true })).unwrap();
+        assert_eq!(status(&closed), "running", "{kind}");
+        assert!(!says_open_elsewhere(&state, &closed), "{kind}");
+        end(&[&closed]);
     }
 }
 

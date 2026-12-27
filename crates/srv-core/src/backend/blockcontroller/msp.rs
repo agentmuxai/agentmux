@@ -793,7 +793,9 @@ impl MspController {
         if workspace_server_is_ours(&cwd, &mcp_servers) {
             super::msp_workspace_mcp::carry_env_by_reference(&cwd, &env_vars);
         }
-        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
+        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })?;
+        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
+        Ok(())
     }
 }
 
