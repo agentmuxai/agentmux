@@ -1080,8 +1080,9 @@
 
 // ── Status chip ──────────────────────────────────────────────────────────
 
-// Two states only (user, 2026-09-27): working = red and animated (mid-turn:
+// Two states (user, 2026-09-27): working = red and animated (mid-turn:
 // generating, running tools, or stopping); idle = green (everything else).
+// Then "question" (waiting on the person) and "stopped" (no process), muted.
 // The animated states show the composer's ASCII spinner (user, 2026-10-11),
 // not a pulsing dot; idle keeps a still dot.
 // swarm-view.tsx's chipStatus() does the collapsing.
