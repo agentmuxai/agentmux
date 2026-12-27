@@ -145,6 +145,20 @@ describe("markdown-util", () => {
             expect(res.blocks.get('note["n-1"]')?.content).toBe("@@@end\n@@@end note\n@@@end note unquoted_id");
         });
 
+        it("treats a nested @@@start line inside an open block as block content", () => {
+            const input = [
+                '@@@start card "c-1"',
+                "line 1",
+                '@@@start card "c-2"',
+                "line 2",
+                '@@@end card "c-1"',
+            ].join("\n");
+
+            const { content, blocks } = transformBlocks(input);
+            expect(content).toBe('!!!card["c-1"]!!!');
+            expect(blocks.size).toBe(1);
+            expect(blocks.get('card["c-1"]')?.content).toBe('line 1\n@@@start card "c-2"\nline 2');
+        });
         it("handles multiple consecutive blocks", () => {
             const input = [
                 '@@@start block "b-1"',

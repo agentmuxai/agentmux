@@ -5,11 +5,11 @@
 // working with no task (§6.6).
 
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { type Accessor, createEffect, createMemo, For, type JSX, onCleanup, Show } from "solid-js";
+import { type Accessor, createEffect, createMemo, For, type JSX, on, onCleanup, Show } from "solid-js";
 
 import { seatTooltipLine } from "@/app/agent-model/seat-format";
 import { useFitToPane } from "@/app/backdrop/pane-fit";
-import { t as tr } from "@/app/i18n/i18n";
+import { appLocale, t as tr } from "@/app/i18n/i18n";
 import { AgentLink, Linkified } from "@/app/links/linkified";
 import { kanbanCardItemType } from "@/app/drag/drag-types";
 import { Button, Pill, StatusDot, type StatusTone } from "@/app/element/ui";
@@ -169,19 +169,27 @@ function createCardState(props: KanbanCardProps): CardState {
     const t = () => props.task;
     const column = createMemo(() => columnOf(t()));
     const reason = createMemo(() => needsReason(t()));
-    const who = createMemo(() => {
-        const task = t();
-        if (task.claimed_by)
-            return { name: task.claimed_by, display: task.claimed_by_name, agent: task.holder, uid: task.claimed_by_uid };
-        if (task.target_agent)
-            return {
-                name: task.target_agent,
-                display: task.target_agent_name,
-                agent: props.agents.find((a) => a.name === task.target_agent) ?? null,
-                uid: task.target_agent_uid,
-            };
-        return null;
-    });
+    // Equal by what it says: a new list of agents in which this card's agent is unchanged redraws nothing here.
+    const who = createMemo(
+        () => {
+            const task = t();
+            if (task.claimed_by)
+                return { name: task.claimed_by, display: task.claimed_by_name, agent: task.holder, uid: task.claimed_by_uid };
+            if (task.target_agent)
+                return {
+                    name: task.target_agent,
+                    display: task.target_agent_name,
+                    agent: props.agents.find((a) => a.name === task.target_agent) ?? null,
+                    uid: task.target_agent_uid,
+                };
+            return null;
+        },
+        null,
+        {
+            equals: (a, b) =>
+                a === b || (!!a && !!b && a.name === b.name && a.display === b.display && a.agent === b.agent && a.uid === b.uid),
+        }
+    );
     // The card's left edge is its agent's colour; a task for no one keeps the plain border.
     const fit = useFitToPane();
     const stripe = createMemo(() => {
@@ -226,9 +234,13 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
     const s = createCardState(props);
     const { t, column, stripe, open } = s;
     // Memos with string/number equality: when the shared 10 s clock ticks, an unchanged card's
-    // text and tooltip signals do not fire, so its DOM is left alone.
+    // text signal does not fire, so its DOM is left alone.
     const age = createMemo(() => formatAge(Math.max(0, props.now - t().updated_at)));
-    const ageTip = createMemo(() => cardAgeTip(t().updated_at, props.now));
+    // The tooltip formats a date for the locale, too dear to do for every card on every tick. It says the age in the
+    // same unit as the label, and when the card moved, so it is made again only when one of those changes.
+    const movedAt = createMemo(() => t().updated_at);
+    const year = createMemo(() => new Date(props.now).getFullYear());
+    const ageTip = createMemo(on([age, movedAt, year, appLocale], () => cardAgeTip(movedAt(), props.now)));
     return (
         <div
             ref={(el) => (s.el.current = el)}

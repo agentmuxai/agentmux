@@ -10,7 +10,7 @@
  * later than `MAX_HOLD_MS`, typing or not.
  */
 
-import { createMemo, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { createFrameMemo, type FrameScheduler } from "@/util/frame-memo";
 import { MAX_HOLD_MS, msSinceInput, TYPING_PAUSE_MS } from "./stream-scheduler";
 
@@ -42,6 +42,44 @@ export function pacedByTyping(gatherMs = 0): FrameScheduler {
         },
         cancel: (handle) => clearTimeout((handle as { timer?: ReturnType<typeof setTimeout> }).timer),
     };
+}
+
+/**
+ * `run` at once when things are quiet, else at the person's next pause, and after `MAX_HOLD_MS` at the latest: for
+ * work on a clock that can wait a moment. Returns a cancel while `run` is waiting, null when it has run.
+ */
+export function afterTypingPause(run: () => void): (() => void) | null {
+    const latest = performance.now() + MAX_HOLD_MS;
+    const wait = () => Math.min(TYPING_PAUSE_MS - msSinceInput(), latest - performance.now());
+    if (wait() <= 0) {
+        run();
+        return null;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const attempt = () => {
+        const ms = wait();
+        if (ms > 0) timer = setTimeout(attempt, ms);
+        else run();
+    };
+    timer = setTimeout(attempt, wait());
+    return () => clearTimeout(timer);
+}
+
+/** `source`'s changes, passed on by `afterTypingPause`: a tick that falls while the person types waits for them. */
+export function createAfterTypingPause(source: Accessor<unknown>): Accessor<number> {
+    const [steps, setSteps] = createSignal(0);
+    msSinceInput(); // listening starts now, not with the first change
+    createEffect(
+        on(
+            source,
+            () => {
+                const cancel = afterTypingPause(() => setSteps((n) => n + 1));
+                if (cancel) onCleanup(cancel);
+            },
+            { defer: true }
+        )
+    );
+    return steps;
 }
 
 /**
