@@ -138,8 +138,13 @@ pub(crate) fn listen_again(host: &Host) -> (std::net::SocketAddr, CancellationTo
 
 /// A viewer listener of `host` on `port` (0: any free one).
 pub(crate) fn listen_on(host: &Host, port: u16) -> (std::net::SocketAddr, CancellationToken) {
+    listen_at(host, "127.0.0.1", port)
+}
+
+/// A viewer listener of `host` at the loopback address `ip`.
+pub(crate) fn listen_at(host: &Host, ip: &str, port: u16) -> (std::net::SocketAddr, CancellationToken) {
     let tls = host.state.viewer.tls().unwrap();
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let listener = std::net::TcpListener::bind((ip, port)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = CancellationToken::new();

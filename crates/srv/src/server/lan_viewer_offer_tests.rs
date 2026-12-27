@@ -217,3 +217,35 @@ async fn removing_a_computer_from_the_device_list_tells_it() {
     }
     assert_eq!(other.offers(), [(false, false)]);
 }
+
+/// Looks every [`EVERY`] for ten minutes from `now`.
+async fn ten_minutes(host: &Host, memory: &mut Memory, now: &mut i64) {
+    for _ in 0..40 {
+        look(&host.state, memory, *now).await;
+        *now += EVERY.as_secs() as i64;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_that_led_to_no_connection_is_made_again_until_it_has() {
+    let host = start_host();
+    let mine = peer_id(&host.state);
+    // It answers 202 and does no more, as one that restarts before it connects.
+    let other = Other::on(&host, &mine, StatusCode::ACCEPTED).await;
+    tick(&host, &mine, true);
+    let (mut memory, mut now) = (Memory::default(), 0);
+    ten_minutes(&host, &mut memory, &mut now).await;
+    let asked = other.offers().len();
+    assert!((4..=7).contains(&asked), "less and less often: {asked}");
+
+    let device = "connected-computers-device";
+    lan_computers::identity(&host.state).unwrap().lan_grant_device_add(device, &mine).unwrap();
+    host.state.mstore.viewer_device_insert_kind(device, device, "laptop", "", agentmux_common::time::now_ms(), DeviceKind::Computer).unwrap();
+    ten_minutes(&host, &mut memory, &mut now).await;
+    assert!(other.offers().len() > asked, "a pairing it never used is no connection");
+
+    host.state.mstore.viewer_device_touch(device, agentmux_common::time::now_ms()).unwrap();
+    let asked = other.offers().len();
+    ten_minutes(&host, &mut memory, &mut now).await;
+    assert_eq!(other.offers().len(), asked);
+}

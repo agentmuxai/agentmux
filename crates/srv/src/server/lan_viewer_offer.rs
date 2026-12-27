@@ -5,7 +5,7 @@
 //! (`docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md` section 5).
 //!
 //! - **Out.** When this computer's person ticks or unticks Watch or Drive, and when a ticked computer appears on the
-//!   network or this listener moves, a `POST /agentmux/lan/viewer-offer` goes to it: this listener's port and
+//!   network or this listener moves, and again until it has connected, a `POST /agentmux/lan/viewer-offer` goes to it: this listener's port and
 //!   certificate fingerprint, what is ticked, and a number that only rises. The install envelope signs it, with this
 //!   install's id and the receiver's.
 //! - **In.** The LAN gate takes it only from a computer of mine. A newer offer with Watch connects to the offered
@@ -28,6 +28,7 @@ use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::remote_panes::by_list::{self, Offered};
 use crate::backend::remote_panes::host::Host;
+use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::server::lan_gate::layer::OriginExt;
 use crate::server::lan_computers::{self, Standing};
@@ -266,10 +267,15 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
         }
         return true;
     }
-    let address = address.to_string();
+    // Where the network has it now, then where its offer came from: it may have moved since.
+    let from = address.to_string();
+    let mut addresses = lan_computers::addresses_of(state, host);
+    if !addresses.contains(&from) {
+        addresses.push(from);
+    }
     let fingerprint = offer.fingerprint.to_ascii_lowercase();
     for old in &kept {
-        if old.host == address && old.port == offer.port && old.fingerprint == fingerprint {
+        if addresses.contains(&old.host) && old.port == offer.port && old.fingerprint == fingerprint {
             let answers = match Host::connect(peers, &old.id).await {
                 Ok(there) => there.hello().await.is_ok(),
                 Err(_) => false,
@@ -282,24 +288,33 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
     let Some(seed) = lan_computers::identity(state).and_then(|wan| wan.instance_ensure(&state.hostname).ok()).map(|i| i.private_key) else {
         return false;
     };
-    let offered = Offered { install_id: host.to_string(), address, port: offer.port, fingerprint: fingerprint.clone(), hostname: offer.hostname.clone(), channel: offer.channel.clone() };
-    match by_list::connect(peers, &offered, &seed, &state.hostname).await {
-        Ok(new) => {
-            if kept.iter().any(|old| old.fingerprint != fingerprint) {
-                crate::backend::viewer::audit::certificate_changed(&new.hostname);
+    for address in addresses {
+        let offered = Offered { install_id: host.to_string(), address, port: offer.port, fingerprint: fingerprint.clone(), hostname: offer.hostname.clone(), channel: offer.channel.clone() };
+        match by_list::connect(peers, &offered, &seed, &state.hostname).await {
+            Ok(new) => {
+                if kept.iter().any(|old| old.fingerprint != fingerprint) {
+                    crate::backend::viewer::audit::certificate_changed(&new.hostname);
+                }
+                // The entry it was connected under stays (the same id); any other one for that install goes.
+                for old in kept.iter().filter(|old| old.id != new.id) {
+                    forget(peers, old.id.clone()).await;
+                }
+                // Used once, so the host knows this computer connected: until then it offers again.
+                if let Ok(there) = Host::connect(peers, &new.id).await {
+                    let _ = there.hello().await;
+                }
+                tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");
+                return true;
             }
-            // The entry it was connected under stays (the same id); any other one for that install goes.
-            for old in kept.into_iter().filter(|old| old.id != new.id) {
-                forget(peers, old.id).await;
+            Err(e) => {
+                tracing::warn!(error = %e, "viewer offer: could not connect");
+                if e.not_ticked {
+                    return true;
+                }
             }
-            tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");
-            true
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "viewer offer: could not connect");
-            e.not_ticked
         }
     }
+    false
 }
 
 /// How long after a send that failed the next one is tried: doubling from the first wait to the longest.
@@ -308,12 +323,31 @@ const RETRY_MAX_SECS: i64 = 300;
 /// The longest wait for a computer whose AgentMux is too old for offers.
 const TOO_OLD_MAX_SECS: i64 = 3600;
 
+/// An offer a computer took, and whether it has connected since.
+struct Told {
+    /// (port, certificate, when its list was set). A tick after an untick is a newer list, so it is offered again even
+    /// to the same listener.
+    offer: (u16, String, i64),
+    /// When it was first sent, in ms: a request with a token of its own after this shows it connected.
+    since_ms: i64,
+    connected: bool,
+    /// Until it has: not before when it is offered again, and the wait that led there (seconds).
+    again: (i64, i64),
+}
+
+/// Whether `install_id` has used a pairing here since `since_ms`.
+fn used_since(state: &AppState, wan: &WanIdentityStore, install_id: &str, since_ms: i64) -> bool {
+    wan.lan_grant_devices(install_id)
+        .unwrap_or_default()
+        .iter()
+        .any(|id| matches!(state.mstore.viewer_device_get(id), Ok(Some(device)) if device.last_seen_ms >= since_ms))
+}
+
 /// What the watcher remembers between two looks.
 #[derive(Default)]
 pub(crate) struct Memory {
-    /// What each computer was last offered: (port, certificate, when its list was set). A tick after an untick is a
-    /// newer list, so it is offered again even to the same listener.
-    told: HashMap<String, (u16, String, i64)>,
+    /// The offer each computer last took.
+    told: HashMap<String, Told>,
     /// When a send that failed may next be tried: install id to (not before, the wait that led there, the AgentMux
     /// version it announced then).
     retry: HashMap<String, (i64, i64, String)>,
@@ -354,17 +388,30 @@ pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
         }
         let Some(version) = on_network.get(&id) else { continue };
         let offer = (port, fingerprint.clone(), grant.updated_at);
-        if memory.told.get(&id) == Some(&offer) || memory.retry.get(&id).is_some_and(|(not_before, ..)| now < *not_before) {
+        // Taken is not connected: the other computer may restart before it manages to. Until its pairing has been used
+        // here it is offered again, less and less often.
+        if let Some(told) = memory.told.get_mut(&id).filter(|told| told.offer == offer) {
+            told.connected = told.connected || used_since(state, &wan, &id, told.since_ms);
+            if told.connected || now < told.again.0 {
+                continue;
+            }
+        }
+        if memory.retry.get(&id).is_some_and(|(not_before, ..)| now < *not_before) {
             continue;
         }
+        let sent_ms = agentmux_common::time::now_ms();
         let longest = match send(state, &id).await {
             Ok(offered) => {
                 memory.retry.remove(&id);
-                match offered {
-                    true => memory.told.insert(id, offer),
+                if !offered {
                     // Unticked while this ran: nothing is offered, so nothing is remembered.
-                    false => memory.told.remove(&id),
-                };
+                    memory.told.remove(&id);
+                    continue;
+                }
+                let earlier = memory.told.get(&id).filter(|told| told.offer == offer);
+                let since_ms = earlier.map_or(sent_ms, |told| told.since_ms);
+                let wait = earlier.map_or(RETRY_FIRST_SECS, |told| (told.again.1 * 2).min(RETRY_MAX_SECS));
+                memory.told.insert(id, Told { offer, since_ms, connected: false, again: (now + wait, wait) });
                 continue;
             }
             Err(NotSent::Waiting(_)) => continue,

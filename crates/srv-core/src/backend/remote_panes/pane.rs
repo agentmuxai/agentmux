@@ -21,9 +21,9 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
 use super::by_list;
-use super::host::{self, outdated_text, Host, Refusal};
+use super::host::{self, outdated_text, Hello, Host, Refusal};
 use super::ring::{Ring, SseEvent, SseParser, RING_BYTES};
-use crate::backend::tower::peers::Peers;
+use crate::backend::tower::peers::{Peer, Peers};
 
 /// The most remote agents open at once on this computer (D13).
 pub const MAX_PANES: usize = 6;
@@ -79,6 +79,7 @@ pub struct RemotePane {
     changes: broadcast::Sender<Change>,
     stop: CancellationToken,
     on_change: Option<OnChange>,
+    address_of: Option<AddressOf>,
 }
 
 /// The latest of what the feed said about the agent.
@@ -117,6 +118,7 @@ impl RemotePane {
             changes: broadcast::channel(256).0,
             stop: CancellationToken::new(),
             on_change: None,
+            address_of: None,
         }
     }
 
@@ -231,6 +233,9 @@ impl RemotePane {
 /// This computer's install key, to ask a host that let it in by its list whether it still does.
 pub type InstallKey = Arc<dyn Fn() -> Option<[u8; 32]> + Send + Sync>;
 
+/// Where the network has a computer of mine now, by its install id.
+pub type AddressOf = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
 /// What a refused token ends the feed with when the host had let this computer in by its list (`listed_host`), once
 /// the host has said it no longer does ([`host_ended_it`]). `None` for any other refusal or host.
 fn access_ended(refusal: &Refusal, listed_host: Option<&str>) -> Option<Connection> {
@@ -318,21 +323,45 @@ enum Lost {
 
 /// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
 async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
-    let kept = peers.computers().into_iter().find(|p| p.id == pane.peer_id);
-    if let Some(p) = kept.as_ref().filter(|p| !p.install_id.is_empty()) {
-        pane.facts.lock().listed_host = Some(p.hostname.clone());
-    }
-    if kept.is_none() {
+    let Some(kept) = peers.computers().into_iter().find(|p| p.id == pane.peer_id) else {
         let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
         return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
+    };
+    if !kept.install_id.is_empty() {
+        pane.facts.lock().listed_host = Some(kept.hostname.clone());
     }
-    // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
-    let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
-    let hello = host.hello().await?;
+    let (host, hello) = reach(pane, peers, &kept).await?;
     pane.facts.lock().send = hello.send.clone();
     pane.tell(Change::Send(hello.send));
     let last = if resume { pane.ring.lock().event_id() } else { None };
     host.open_feed(&pane.agent, last.as_deref()).await
+}
+
+/// The host of `kept` and what it says. A computer of mine that has moved is looked for where the network has it now,
+/// and the new address is kept once it answers there with the certificate it was paired with.
+async fn reach(pane: &RemotePane, peers: &'static Peers, kept: &Peer) -> Result<(Host, Hello), Refusal> {
+    let mut moved = match &pane.address_of {
+        Some(address_of) if !kept.install_id.is_empty() => address_of(&kept.install_id),
+        _ => Vec::new(),
+    };
+    if moved.contains(&kept.host) {
+        moved.clear();
+    }
+    // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
+    for address in moved {
+        let host = Host::connect(peers, &kept.id).await.map_err(Refusal::Unreachable)?.at(&address);
+        let answer = host.hello().await;
+        match answer {
+            Err(Refusal::Unreachable(_)) => continue,
+            answer => {
+                peers.moved_to(&kept.id, &address, kept.port);
+                return answer.map(|hello| (host, hello));
+            }
+        }
+    }
+    let host = Host::connect(peers, &kept.id).await.map_err(Refusal::Unreachable)?;
+    let hello = host.hello().await?;
+    Ok((host, hello))
 }
 
 /// Reads an open feed into the pane until it is lost, stopped or ended.
@@ -451,13 +480,20 @@ pub struct Panes {
     peers: &'static Peers,
     on_change: Option<OnChange>,
     install_key: Option<InstallKey>,
+    address_of: Option<AddressOf>,
 }
 
 static GLOBAL: std::sync::OnceLock<Panes> = std::sync::OnceLock::new();
 
 impl Panes {
     pub fn new(peers: &'static Peers) -> Self {
-        Self { open: Mutex::new(HashMap::new()), blocks: Mutex::new(HashMap::new()), peers, on_change: None, install_key: None }
+        Self { open: Mutex::new(HashMap::new()), blocks: Mutex::new(HashMap::new()), peers, on_change: None, install_key: None, address_of: None }
+    }
+
+    /// The same, looking for a computer of mine that moved where `address_of` says it is now.
+    pub fn with_addresses(mut self, address_of: AddressOf) -> Self {
+        self.address_of = Some(address_of);
+        self
     }
 
     /// The same, asking a host that refuses its token with `install_key` whether the access ended.
@@ -503,7 +539,8 @@ impl Panes {
         if open.len() >= MAX_PANES {
             return Err(format!("At most {MAX_PANES} agents of other computers can be open at once: close one first."));
         }
-        let pane = Arc::new(RemotePane { on_change: self.on_change.clone(), ..RemotePane::new(peer_id, agent) });
+        let pane = RemotePane { on_change: self.on_change.clone(), address_of: self.address_of.clone(), ..RemotePane::new(peer_id, agent) };
+        let pane = Arc::new(pane);
         tokio::spawn(run(pane.clone(), self.peers, self.install_key.clone()));
         open.insert(key, (pane.clone(), 1));
         Ok(pane)

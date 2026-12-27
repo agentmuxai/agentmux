@@ -28,11 +28,14 @@ pub(crate) fn panes(state: &AppState) -> &'static Panes {
         broker.publish_event_for::<RemotePaneChanged>(&wire::event_id(computer, agent), &wire::change(change), vec![], 0);
     });
     let state = state.clone();
+    let lan = state.clone();
+    let addresses: crate::backend::remote_panes::pane::AddressOf =
+        Arc::new(move |install_id: &str| crate::server::lan_computers::addresses_of(&lan, install_id));
     let install_key: crate::backend::remote_panes::pane::InstallKey = Arc::new(move || -> Option<[u8; 32]> {
         let identity = crate::server::lan_computers::identity(&state)?;
         identity.instance_ensure(&state.hostname).ok().map(|instance| instance.private_key)
     });
-    let panes = Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish).with_install_key(install_key);
+    let panes = Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish).with_install_key(install_key).with_addresses(addresses);
     Panes::install_global(panes)
 }
 

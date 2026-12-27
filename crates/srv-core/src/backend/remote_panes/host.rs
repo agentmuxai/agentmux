@@ -265,6 +265,12 @@ impl Host {
         })
     }
 
+    /// The same pairing, reached at `address`. What it accepts there is unchanged: the pinned certificate only.
+    pub(crate) fn at(mut self, address: &str) -> Self {
+        self.peer.host = address.to_string();
+        self
+    }
+
     /// The URL of `segments` (each one escaped as a path segment) on the host, and its path and query as signed.
     fn url(&self, segments: &[&str], query: &[(&str, String)]) -> Result<(url::Url, String), Refusal> {
         let mut url = url::Url::parse(&self.peer.url(&self.peer.host, "/")).map_err(|e| Refusal::Unreachable(e.to_string()))?;

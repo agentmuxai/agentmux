@@ -28,6 +28,16 @@ pub(crate) fn identity(state: &AppState) -> Option<Arc<WanIdentityStore>> {
     state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)
 }
 
+/// Where LAN discovery has `install_id` now. An announcement proves nothing: what is connected to there is held to
+/// the pinned certificate.
+pub(crate) fn addresses_of(state: &AppState, install_id: &str) -> Vec<String> {
+    let mut found: Vec<String> =
+        state.lan_discovery.get_all_instances().into_iter().filter(|i| i.install_id == install_id).map(|i| i.address).collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// Whether an install is one of my own computers, as far as is known now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {

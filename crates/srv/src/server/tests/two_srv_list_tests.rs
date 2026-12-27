@@ -5,7 +5,7 @@
 //! (docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md sections 5, 6 and 10): refused until ticked,
 //! connected with no code, held to what is ticked now, and nothing else changed for any other device.
 
-use super::two_srv::{listen_again, listen_on, start_host, start_viewer, Host, Seeded};
+use super::two_srv::{listen_again, listen_at, listen_on, start_host, start_viewer, Host, Seeded};
 use crate::backend::lan::envelope;
 use crate::backend::remote_panes::by_list::{self, Offered, PairProof, CHALLENGE_PATH, PAIR_PATH};
 use crate::backend::remote_panes::host::{Host as There, Refusal};
@@ -496,4 +496,59 @@ async fn a_list_that_cannot_be_read_is_not_called_unticked() {
     assert!(!by_list::says_not_ticked(&peer, &SEED).await);
     let err = connect(peers, &host, &own, &SEED).await.unwrap_err();
     assert!(err.contains("503"), "{err}");
+}
+
+/// Have the network of `watcher` show the install `id` at `address`.
+fn on_the_network(watcher: &crate::server::AppState, id: &str, address: &str) {
+    let found = serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "studio", "version": "0.61.0", "address": address, "port": 1,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
+    }))
+    .unwrap();
+    watcher.lan_discovery.seed_peers_for_test(vec![found]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_connect_uses_the_address_the_network_has_now() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    on_the_network(&watcher, &own, "127.0.0.1");
+    // The offer came from an address the computer no longer has: nothing listens there.
+    let gone: std::net::IpAddr = "::1".parse().unwrap();
+    let taken = take(&watcher, peers, &own, gone, offer(host.addr.port(), 1));
+    tokio::time::timeout(std::time::Duration::from_secs(20), taken).await.expect("connected where it is now");
+    assert_eq!(peers.computers()[0].host, "127.0.0.1");
+    assert!(host.state.mstore.viewer_device_list().unwrap()[0].last_seen_ms > 0, "the host has seen the pairing used");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_view_follows_the_watched_computer_to_a_new_address() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-new-address");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+    let network = std::sync::Arc::new(std::sync::Mutex::new(vec![host.addr.ip().to_string()]));
+    let seen = network.clone();
+    let panes = Panes::new(peers)
+        .with_install_key(std::sync::Arc::new(|| Some(SEED)))
+        .with_addresses(std::sync::Arc::new(move |_: &str| seen.lock().unwrap().clone()));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    // The same port and certificate, at another address.
+    let _moved = listen_at(&host, "::1", host.addr.port());
+    host.stop.cancel();
+    *network.lock().unwrap() = vec!["::1".to_string()];
+    host.state.viewer.close_device_feeds(&device);
+    for _ in 0..900 {
+        if peers.computers()[0].host == "::1" && pane.facts().connection == Some(Connection::Live) && host.state.viewer.has_feed(&device) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the view did not follow: {:?} at {}", pane.facts().connection, peers.computers()[0].host);
 }

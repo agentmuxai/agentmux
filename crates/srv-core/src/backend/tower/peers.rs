@@ -291,7 +291,7 @@ impl Peers {
     /// Record that a peer now answers at `host:port`, if it is still kept (it
     /// may have been forgotten while the request that found it was in
     /// flight: then nothing is written).
-    fn moved_to(&self, id: &str, host: &str, port: u16) {
+    pub(crate) fn moved_to(&self, id: &str, host: &str, port: u16) {
         let _g = self.lock.lock().unwrap();
         let Ok(mut all) = self.load_checked() else { return };
         let Some(peer) = all.iter_mut().find(|p| p.id == id) else { return };
