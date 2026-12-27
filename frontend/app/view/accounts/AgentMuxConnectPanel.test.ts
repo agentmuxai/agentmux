@@ -9,6 +9,7 @@ const rpc = vi.hoisted(() => ({
     MuxBusLoginCommand: vi.fn(),
     MuxBusLoginBeginCommand: vi.fn(),
     MuxBusLoginCancelCommand: vi.fn(),
+    MuxBusDisconnectCommand: vi.fn(),
 }));
 
 const host = vi.hoisted(() => ({ openExternalChecked: vi.fn() }));
@@ -381,5 +382,25 @@ describe("signInToAgentMuxCloud clicked again", () => {
         ends[1]({ success: true, email: "person@example.test" });
         await Promise.all([first, second]);
         expect(notifications()).toEqual([]);
+    });
+});
+
+describe("useMuxBusStatus after a refusal for a locked keyring", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    it("drops the refusal once the keyring is open", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ connected: true, valid: true });
+        rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("muxbus.disconnect: the keyring is locked: unlock the keyring first, then sign out"));
+        const muxbus = await controller("compiled-id");
+        const { acceptMuxbusDelivery } = await import("@/store/muxbus-delivery");
+        acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
+        await muxbus.disconnect();
+        expect(muxbus.error()).toContain("keyring is locked");
+        acceptMuxbusDelivery({ state: "connected", keyring_locked: false, since_ms: 2 });
+        expect(muxbus.error()).toBeNull();
     });
 });
