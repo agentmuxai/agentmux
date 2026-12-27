@@ -343,6 +343,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
     c.a_field_that_only_looks_different_is_read().await;
     c.what_isnt_drawn_is_looked_at_too().await;
+    c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_box_with_many_buttons_is_read().await;
@@ -571,6 +572,23 @@ impl Check {
             }
         }
         self.expect(refused.is_empty(), "a filled text box that changes its own height and class all the time is read, 12 times of 12", &refused);
+    }
+
+    async fn a_key_in_a_frame_in_another_sites_frame_gives_nothing_away(&mut self) {
+        self.open("/frames").await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let there = self.page("other.contentWindow[0].document.body.innerHTML = '<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'; other.contentWindow[0].document.querySelector('b').textContent.length").await;
+        self.expect(there == 24, "the page itself reaches a frame of its site in another site's frame", &there);
+        for script in [
+            "document.querySelector('#other').contentWindow[0].document.querySelector('b').textContent",
+            "return [...document.querySelector('#other').contentWindow[0].document.querySelector('b').textContent].join(' ')",
+            "window[1][0].document.body.textContent",
+        ] {
+            let answer = self.read(script).await;
+            // The browser stops a script at the other site's window, on the way to that frame.
+            let stopped = answer.as_ref().is_ok_and(|a| a["stopped"].is_string() && a.get("text").is_none());
+            self.expect(stopped, &format!("stopped at the other site's window: {script}"), &answer);
+        }
     }
 
     async fn what_isnt_drawn_is_looked_at_too(&mut self) {
