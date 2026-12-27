@@ -78,6 +78,7 @@ pub(crate) fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_a
             let at = std::panic::Location::caller();
             tracing::info!(block_id, caller = %format!("{}:{}", at.file(), at.line()), "agent desired state set to stopped");
             stopped.insert(block_id.to_string(), agentmux_common::time::now_ms_u64());
+            crate::backend::worker_failure_note::note_stopped(block_id);
         } else {
             stopped.remove(block_id);
         }

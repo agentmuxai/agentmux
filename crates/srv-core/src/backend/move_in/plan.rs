@@ -35,6 +35,8 @@ pub const TEAM_JSON: &str = "team.json";
 pub const READY_JSON: &str = "ready.json";
 /// The dreaming jobs for the plan's created agents: each agent's scope, its estimate, and every pass it ran (§10).
 pub const DREAMING_JSON: &str = "dreaming.json";
+/// The approved agents the last create could not make, and why.
+pub const FAILURES_JSON: &str = "create_failures.json";
 /// The decisions the person gave the MuxAPI actions for this plan: who asked, what they allowed, and how the
 /// person answered (§15).
 pub const APPROVALS_JSON: &str = "approvals.json";
@@ -52,7 +54,8 @@ pub struct Approval {
     pub at_ms: i64,
     /// The agent that asked, as the srv recorded it (its name and slug).
     pub requested_by: String,
-    /// The person's answer (`approved` or `refused`), or how an approved step ended (`completed` or `failed`).
+    /// The person's answer (`approved` or `refused`), or how an approved step ended (`completed`, `partly_done`
+    /// when some approved agents were not made, or `failed`).
     pub outcome: String,
     /// How the answer was given: `user_turn`, `now`, `deadline`, `headless`, `setting`, `existing_consent`,
     /// `stopped` or `gone`.
@@ -375,6 +378,20 @@ pub fn read_ready(data_dir: &Path, plan_id: &str) -> Result<Option<super::create
         ));
     }
     Ok(Some(state))
+}
+
+/// Keep which approved agents the last create could not make, so a later status, also after a restart, names
+/// them. An empty list replaces an earlier one.
+pub fn write_create_failures(data_dir: &Path, plan_id: &str, failures: &[super::create::CreateFailure]) -> std::io::Result<()> {
+    let dir = plan_dir(data_dir, plan_id);
+    std::fs::create_dir_all(&dir)?;
+    write_atomic(&dir.join(FAILURES_JSON), serde_json::to_string_pretty(failures)?.as_bytes())
+}
+
+/// What the last create could not make: none when no create ran or it cannot be read.
+pub fn read_create_failures(data_dir: &Path, plan_id: &str) -> Vec<super::create::CreateFailure> {
+    let text = std::fs::read_to_string(plan_dir(data_dir, plan_id).join(FAILURES_JSON)).ok();
+    text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
 /// Write the dreaming record beside the plan.

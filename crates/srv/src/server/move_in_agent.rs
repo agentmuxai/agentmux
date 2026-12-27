@@ -260,7 +260,12 @@ fn record_answer_best_effort(
 /// How an approved step ended: recorded after the work, so a failure after partial writes is kept too. A
 /// step that already ran keeps its answer when this record cannot be written; the warning is the trace.
 fn record_result(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, ok: bool, via: &str, detail: Value) {
-    let _ = append_approval(data_dir, plan_id, asker, action, if ok { "completed" } else { "failed" }, via, detail);
+    record_outcome(data_dir, plan_id, asker, action, if ok { "completed" } else { "failed" }, via, detail);
+}
+
+/// [`record_result`] with the word for how the step ended, for one that can end partly done.
+fn record_outcome(data_dir: &Path, plan_id: &str, asker: &Asker, action: &str, outcome: &str, via: &str, detail: Value) {
+    let _ = append_approval(data_dir, plan_id, asker, action, outcome, via, detail);
 }
 
 /// The person's stop, timeout, missing window or closed pane, as the action's answer and the approval log's
@@ -527,25 +532,36 @@ async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
         }
     };
     let made = ready_value["ready"]["agents"].as_array().map(|a| a.len()).unwrap_or(0);
-    record_result(
+    // An approved agent that could not be made is named, and the step is never called completed.
+    let failed = ready_value.get("failed").cloned().unwrap_or_else(|| json!([]));
+    let all_made = failed.as_array().is_none_or(|f| f.is_empty());
+    let ended = match (all_made, made) {
+        (true, _) => "completed",
+        (false, 0) => "failed",
+        (false, _) => "partly_done",
+    };
+    record_outcome(
         data_dir,
         &plan_id,
         asker,
         "run",
-        true,
+        ended,
         via,
-        json!({ "stage": "import_and_create", "sessions": inventory.summary.sessions, "bytes": inventory.summary.bytes, "agents": made }),
+        json!({ "stage": "import_and_create", "sessions": inventory.summary.sessions, "bytes": inventory.summary.bytes, "agents": made, "failed": failed }),
     );
     let mut answer = json!({
-        "ok": true,
+        "ok": all_made,
         "action": "run",
+        "outcome": ended,
+        "failed": failed,
         "planId": plan_id,
         "ingest": ingest_value.get("report"),
         "domains": domains_value.get("domains"),
         "team": team_value.get("team"),
         "ready": ready_value.get("ready"),
     });
-    if body.dream {
+    // With nobody made there is nothing to pass over, and asking would lose the list of why.
+    if body.dream && ended != "failed" {
         match run_dreams(state, data_dir, asker, &plan_id).await {
             Ok(extra) => {
                 if let (Some(answer), Some(extra)) = (answer.as_object_mut(), extra.as_object()) {
@@ -688,6 +704,7 @@ async fn undo_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Ac
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sagas::agent_notice;
 
     #[test]
     fn the_person_s_answer_is_recorded_as_approved_or_refused_with_how_it_was_given() {
@@ -799,5 +816,195 @@ mod tests {
 
         // The outcome write is best-effort: the step ran, so its answer stands.
         record_result(dir.path(), plan_id, &asker, "run", true, "now", json!({ "stage": "import_and_create" }));
+    }
+
+    /// The asking agent in a pane, and a window where the person presses Allow now on each card for it.
+    async fn an_agent_whose_person_allows(state: &AppState) -> (String, String) {
+        use crate::server::tests::dispatch_apply;
+        use agentmux_common::ipc::{Command, Event};
+        let made = |events: Vec<Event>| {
+            events
+                .into_iter()
+                .find_map(|e| match e {
+                    Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id),
+                    Event::TabCreated { tab_id, .. } => Some(tab_id),
+                    Event::BlockCreated { block_id, .. } => Some(block_id),
+                    _ => None,
+                })
+                .expect("the command made something")
+        };
+        let define = serde_json::from_value(json!({ "name": "Asker", "provider": "claude" })).unwrap();
+        let uid = crate::server::app_api::agent_define_core(state.mstore.clone(), state.broker.clone(), define).await.unwrap().definition_id;
+        let workspace_id = made(dispatch_apply(state, Command::CreateWorkspace { name: "w".into() }).await);
+        let tab_id = made(dispatch_apply(state, Command::CreateTab { workspace_id, name: "t".into() }).await);
+        let block_id = made(dispatch_apply(state, Command::CreateBlock { tab_id, meta: json!({ "view": "agent", "agentId": uid }) }).await);
+
+        *state.host_ipc.lock().await = Some(crate::server::HostIpc { port: 1, token: "t".into() });
+        let (answering, block) = (state.clone(), block_id.clone());
+        tokio::spawn(async move {
+            loop {
+                for card in agent_notice::pending().into_iter().filter(|card| card.block_id == block) {
+                    let _ = agent_notice::decide(&answering, &card.id, "now");
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        (uid, block_id)
+    }
+
+    async fn call(state: &AppState, uid: &str, body: ActionBody) -> Value {
+        let caller = Some(Extension(Caller::Agent { uid: uid.to_string() }));
+        let response = handle_move_in_action(State(state.clone()), caller, Json(body)).await;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert!(status.is_success(), "{status}: {value}");
+        value
+    }
+
+    /// Work in two folders, so two agents are proposed: the plan's id and the two agents' ids.
+    async fn a_plan_of_two_agents(state: &AppState, plan_id: &str, names: [&str; 2]) -> [String; 2] {
+        use crate::backend::move_in::inventory::{Inventory, RowState, SessionRow};
+        let data_dir = get_mux_data_dir();
+        let session = |id: &str, cwd: &str| SessionRow {
+            tool: "claude_code".to_string(),
+            session_id: id.to_string(),
+            path: format!("/h/{id}.jsonl"),
+            cwd: Some(cwd.to_string()),
+            started_ms: Some(10),
+            ended_ms: Some(20),
+            messages: 3,
+            bytes: 10,
+            state: RowState::Parsed,
+            content_hash: Some(id.to_string()),
+            reason: None,
+        };
+        plan::write(
+            &data_dir,
+            &Inventory {
+                plan_id: plan_id.to_string(),
+                created_ms: 1,
+                os: "linux".to_string(),
+                consent: Default::default(),
+                tools: Vec::new(),
+                sessions: vec![session("s1", "/work/site"), session("s2", "/work/books")],
+                problems: Vec::new(),
+                summary: Default::default(),
+            },
+        )
+        .unwrap();
+        let answer = call_plan(state, plan_id).await;
+        let ids: Vec<String> = answer["team"]["agents"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+        let ids: [String; 2] = ids.try_into().expect("one agent for each folder");
+        for (id, name) in ids.iter().zip(names) {
+            name_agent(state, plan_id, id, name).await;
+        }
+        ids
+    }
+
+    async fn call_plan(state: &AppState, plan_id: &str) -> Value {
+        let domains = parse::<DomainsBody>(json!({ "planId": plan_id })).unwrap();
+        step_json(move_in_handlers::handle_domains(State(state.clone()), Json(domains)).await).await.unwrap();
+        let team = parse::<TeamBody>(json!({ "planId": plan_id })).unwrap();
+        step_json(move_in_handlers::handle_team(State(state.clone()), Json(team)).await).await.unwrap()
+    }
+
+    async fn name_agent(state: &AppState, plan_id: &str, id: &str, name: &str) {
+        let edit = parse::<TeamEditBody>(json!({ "planId": plan_id, "edit": { "op": "name", "id": id, "name": name } })).unwrap();
+        step_json(move_in_handlers::handle_team_edit(State(state.clone()), Json(edit)).await).await.unwrap();
+    }
+
+    fn action(action: &str, plan_id: &str, block_id: &str) -> ActionBody {
+        ActionBody { action: action.to_string(), plan_id: plan_id.to_string(), block_id: block_id.to_string(), ..Default::default() }
+    }
+
+    fn agents_called(state: &AppState, name: &str) -> usize {
+        state.mstore.agent_def_list().unwrap().iter().filter(|def| def.name == name).count()
+    }
+
+    fn last_outcome(plan_id: &str) -> String {
+        plan::read_approvals(&get_mux_data_dir(), plan_id).unwrap().last().expect("an approval log").outcome.clone()
+    }
+
+    /// Two approved agents with one name: one is made. The run and a later status say which was not and why,
+    /// the log does not call it completed, and running again makes the rest without making anyone twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_that_could_not_make_an_agent_says_so_and_can_be_run_again() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let (uid, block) = an_agent_whose_person_allows(&state).await;
+        let plan_id = "p-run-partly";
+        let [first, second] = a_plan_of_two_agents(&state, plan_id, ["Twin", "Twin"]).await;
+
+        let answer = call(&state, &uid, action("run", plan_id, &block)).await;
+        let named = |answer: &Value| -> Vec<(String, String)> {
+            answer["failed"]
+                .as_array()
+                .unwrap_or_else(|| panic!("no failed list: {answer}"))
+                .iter()
+                .map(|f| (f["proposedId"].as_str().unwrap().to_string(), f["name"].as_str().unwrap().to_string()))
+                .collect()
+        };
+        assert_eq!(named(&answer), [(second.clone(), "Twin".to_string())]);
+        assert!(!answer["failed"][0]["reason"].as_str().unwrap().is_empty());
+        assert_eq!((answer["ok"].as_bool(), answer["outcome"].as_str()), (Some(false), Some("partly_done")));
+        assert_eq!(last_outcome(plan_id), "partly_done");
+        assert_eq!(answer["ready"]["agents"][0]["proposedId"], json!(first));
+
+        // A later status says the same.
+        let status = call(&state, &uid, action("status", plan_id, &block)).await;
+        assert_eq!(named(&status), [(second.clone(), "Twin".to_string())]);
+        assert_eq!(status["failed"][0]["reason"], answer["failed"][0]["reason"]);
+
+        // And after a restart: a server that holds nothing from the run reads the same from the plan's files.
+        let body = parse::<StatusBody>(json!({ "planId": plan_id })).unwrap();
+        let restarted = State(crate::server::tests::test_state());
+        let status = step_json(move_in_handlers::handle_status(restarted, Json(body)).await).await.unwrap();
+        assert_eq!(named(&status), [(second.clone(), "Twin".to_string())]);
+
+        // Run again as it stands: the name is taken now, so it fails again and nobody is made twice.
+        let again = call(&state, &uid, action("run", plan_id, &block)).await;
+        assert_eq!(named(&again), [(second.clone(), "Twin".to_string())]);
+        assert_eq!(again["outcome"], json!("partly_done"));
+        assert_eq!(agents_called(&state, "Twin"), 1);
+
+        // With another name the one left is made, and nothing is failed any more.
+        name_agent(&state, plan_id, &second, "Other").await;
+        let done = call(&state, &uid, action("run", plan_id, &block)).await;
+        assert_eq!((done["ok"].as_bool(), done["outcome"].as_str()), (Some(true), Some("completed")));
+        assert_eq!(done["failed"], json!([]));
+        assert_eq!(last_outcome(plan_id), "completed");
+        assert_eq!((agents_called(&state, "Twin"), agents_called(&state, "Other")), (1, 1));
+        let status = call(&state, &uid, action("status", plan_id, &block)).await;
+        assert_eq!(status["failed"], json!([]));
+    }
+
+    /// Nothing made at all is recorded as failed, and an agent the person has since left out is no longer named.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_that_made_nobody_is_recorded_as_failed() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let (uid, block) = an_agent_whose_person_allows(&state).await;
+        let plan_id = "p-run-failed";
+        // Both names are taken by the asking agent.
+        let [first, _] = a_plan_of_two_agents(&state, plan_id, ["Asker", "Asker"]).await;
+
+        let answer = call(&state, &uid, action("run", plan_id, &block)).await;
+        assert_eq!(answer["failed"].as_array().map(Vec::len), Some(2), "{answer}");
+        assert_eq!((answer["ok"].as_bool(), answer["outcome"].as_str()), (Some(false), Some("failed")));
+        assert_eq!(last_outcome(plan_id), "failed");
+
+        let edit = parse::<TeamEditBody>(json!({ "planId": plan_id, "edit": { "op": "include", "id": first, "value": false } })).unwrap();
+        step_json(move_in_handlers::handle_team_edit(State(state.clone()), Json(edit)).await).await.unwrap();
+        let status = call(&state, &uid, action("status", plan_id, &block)).await;
+        assert_eq!(status["failed"].as_array().map(Vec::len), Some(1), "{status}");
+
+        // An undone plan has nobody left to make.
+        let undone = crate::backend::move_in::create::undone(&crate::backend::move_in::create::new_ready(plan_id, 1), 2);
+        plan::write_ready(&get_mux_data_dir(), &undone).unwrap();
+        let status = call(&state, &uid, action("status", plan_id, &block)).await;
+        assert_eq!(status["failed"], json!([]));
     }
 }
