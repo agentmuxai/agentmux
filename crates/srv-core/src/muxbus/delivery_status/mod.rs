@@ -457,6 +457,8 @@ mod tests {
     #[test]
     fn a_call_refused_for_a_locked_keyring_is_said_at_once() {
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        // The status shows a lock only where there is a sign-in for it to hold up.
+        saw_session(Some("me@example.com".to_string()));
         fake::set_locked(true);
         let _ = refuse_while_locked();
         keyring_refused_a_call();

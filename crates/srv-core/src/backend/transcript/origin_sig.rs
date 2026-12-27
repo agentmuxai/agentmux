@@ -724,7 +724,8 @@ mod tests {
         let while_locked = shown(&vet_line("agent-1", stored.as_bytes()));
         fake::set_locked(false);
 
-        assert!(stored.ends_with(r#","amx":{"v":1,"restricted":true}}"#), "the mark says that and nothing else: {stored}");
+        assert!(stored.starts_with(&said[..said.len() - 1]), "the agent's own bytes are kept: {stored}");
+        assert_eq!(shown(stored.as_bytes())["amx"], json!({ "v": 1, "restricted": true }), "the mark says that and nothing else");
         assert_eq!(hosted, None, "a host agent's line needs no mark");
         assert_eq!(while_locked["amx"], confined());
         // After the unlock, and for a later run (the mark hangs on no key): the same.
