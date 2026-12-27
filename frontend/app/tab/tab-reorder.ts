@@ -18,11 +18,13 @@ import { tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { dragRect } from "@/app/drag/drag-rects";
 import { onSessionEnded, session } from "@/app/drag/drag-session";
 import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
+import { endLiveFollow } from "@/app/drag/live-follow";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
 import { maybeDroppedInAnotherWindow } from "@/app/drag/foreign-drop";
 import { endedByEscape } from "@/app/drag/native-cancel";
 import { endTileDrag } from "@/layout/lib/tile-drag";
 import { layoutDragEnded } from "@/layout/lib/layoutIntents";
+import { getApi } from "@/store/global";
 import { WorkspaceService } from "../store/services";
 import {
     insertionPoint,
@@ -73,13 +75,13 @@ function executeReorder(
     });
 }
 
-/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. */
 /** The tab bar tears this release off: the payload goes, and the drag monitor keeps the picture for the window. */
 function takeReleaseForTearOff(): void {
     tearOffFromTabBar();
     setCurrentDragPayload(null);
 }
 
+/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. */
 function holdTab(): void {
     holdTabInWindow();
     setInsertionPoint(null);
@@ -258,6 +260,8 @@ export function useTabDragAndDrop(
                     // and doesn't double-process this tear.
                     takeReleaseForTearOff();
                     if (maybeCancelled && (await endedByEscape(nativeEffect))) {
+                        // The drag monitor left the picture to this release, which now opens no window.
+                        endLiveFollow(getApi());
                         abort();
                         return;
                     }
