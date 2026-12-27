@@ -7,10 +7,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::extract::State;
+use axum::Json;
 use serde_json::{json, Value};
 
 use super::site::{Site, COOKIE, STORED};
 use super::PANE;
+use crate::browser_api::act::{self, SnapshotReq};
 use crate::browser_api::cdp::CdpSession;
 use crate::browser_api::read_script::{Limits, ReadReq};
 use crate::browser_api::{read_script, watch};
@@ -326,7 +329,38 @@ const NO_KEY: &[(&str, &str)] = &[
     ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
 ];
 
-/// Words made up here, the same at each run, that the rule takes for a key: of every mix of small letters, capitals, digits and
+/// Ways a page has not to draw a word, put into the page `/form`, and the same with the word drawn. `WORD` is one that counts as a
+/// secret only where it isn't drawn.
+const DRAWN_OR_NOT: &[(&str, &str, &str)] = &[
+    ("code", "<code hidden>WORD</code>", "<code>WORD</code>"),
+    ("a template", "<template><code>WORD</code></template>", "<p><code>WORD</code></p>"),
+    ("an attribute", "<div><i>made-up</i><button data-clipboard-text=WORD>Copy</button></div>", "<div><i>WORD</i><button>Copy</button></div>"),
+    ("an attribute of a copy element", "<div><i>made-up</i><made-copy-button text=WORD></made-copy-button></div>", "<div><i>WORD</i><made-copy-button></made-copy-button></div>"),
+    ("a closed fold", "<details><summary>More</summary><code>WORD</code></details>", "<details open><summary>More</summary><code>WORD</code></details>"),
+    ("what a component leaves out", "<made-text><template shadowrootmode=open><p>made-up</p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=open><p><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("a see-through part of a component", "<made-text><template shadowrootmode=open><p style='opacity:0'><slot></slot></p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=open><p style='opacity:0.9'><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("a see-through part of a closed component", "<made-text><template shadowrootmode=closed><p style='opacity:0'><slot></slot></p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=closed><p><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("the shadow root of a component", "<made-text><template shadowrootmode=open><code style='visibility:hidden'>WORD</code></template></made-text>", "<made-text><template shadowrootmode=open><code>WORD</code></template></made-text>"),
+    ("what is beside a Reveal button", "<div><span hidden>WORD</span><button>Reveal</button></div>", "<div><span>WORD</span><button>Reveal</button></div>"),
+    ("invisible code", "<p style='visibility:hidden'><code>WORD</code></p>", "<p style='visibility:hidden'><code style='visibility:visible'>WORD</code></p>"),
+    ("a see-through box", "<div style='opacity:0'><p><code>WORD</code></p></div>", "<div style='opacity:0.9'><p><code>WORD</code></p></div>"),
+    ("a box whose contents are left out", "<div style='content-visibility:hidden'><code>WORD</code></div>", "<div style='content-visibility:visible'><code>WORD</code></div>"),
+    ("a box without a height", "<div style='height:0;overflow:hidden'><code>WORD</code></div>", "<div style='height:0'><code>WORD</code></div>"),
+    ("a box beside the page", "<div style='position:absolute;left:-9999px'><code>WORD</code></div>", "<div style='position:absolute;left:9px'><code>WORD</code></div>"),
+    ("a box of one point", "<div style='position:absolute;width:1px;height:1px;overflow:hidden'><code>WORD</code></div>", "<div style='position:absolute;width:400px;height:40px;overflow:hidden'><code>WORD</code></div>"),
+    ("a box clipped away", "<div style='clip-path:inset(100%)'><code>WORD</code></div>", "<div style='clip-path:none'><code>WORD</code></div>"),
+    ("text without a colour", "<code style='color:transparent'>WORD</code>", "<code style='color:#333'>WORD</code>"),
+    ("text in the colour of its box", "<div style='background:#123456'><code style='color:#123456'>WORD</code></div>", "<div style='background:#123456'><code style='color:#fff'>WORD</code></div>"),
+    ("blurred text", "<div style='filter:blur(6px)'><code>WORD</code></div>", "<div style='filter:none'><code>WORD</code></div>"),
+    ("text shown as dots", "<code style='-webkit-text-security:disc'>WORD</code>", "<code style='-webkit-text-security:none'>WORD</code>"),
+    ("a word drawn in part", "<code><span>made_up_plain</span><span hidden>_silver_river</span></code>", "<code><span>made_up_plain</span><span>_silver_river</span></code>"),
+    ("a frame that isn't drawn", "<iframe hidden srcdoc='<code>WORD</code>'></iframe>", "<iframe srcdoc='<code>WORD</code>'></iframe>"),
+    ("a see-through frame", "<iframe style='opacity:0' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='opacity:0.9' srcdoc='<code>WORD</code>'></iframe>"),
+    ("a second place, not drawn", "<p><code>WORD</code></p><p hidden><code>WORD</code></p>", "<p><code>WORD</code></p><p><code>WORD</code></p>"),
+    ("code beyond the edge", "<code style='display:block;white-space:pre;width:200px;overflow:hidden'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow:auto'>made-up made-up made-up made-up made-up WORD</code>"),
+];
+
+/// Words made up here, the same at each run, that could be a key by the wide rule: of every mix of small letters, capitals, digits and
 /// symbols, from the shortest to the longest it takes, some with the start of a known key or a name before them.
 fn made_up_words() -> Vec<String> {
     const KINDS: [&str; 4] = ["abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"];
@@ -349,7 +383,7 @@ fn made_up_words() -> Vec<String> {
             }
         }
     }
-    words.retain(|w| agentmux_common::shown_once::looks_shown_once(w));
+    words.retain(|w| agentmux_common::shown_once::may_be_shown_once(w));
     words
 }
 
@@ -373,6 +407,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.what_isnt_drawn_is_looked_at_too().await;
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.the_page_script_tells_every_word_the_rule_takes().await;
+    c.a_word_that_isnt_drawn_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_box_with_many_buttons_is_read().await;
@@ -671,7 +706,41 @@ impl Check {
             .await;
         let told: HashSet<&str> = told.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let missing: Vec<&String> = words.iter().filter(|w| !told.contains(w.as_str())).take(5).collect();
-        self.expect(words.len() > 2000 && missing.is_empty(), "the page's script tells every word of thousands that the rule takes for a key", &(words.len(), missing));
+        self.expect(words.len() > 2000 && missing.is_empty(), "the page's script tells every word of thousands that could be a key", &(words.len(), missing));
+    }
+
+    /// The page's text as a snapshot gives it, with what is hidden.
+    async fn snapshot(&self) -> String {
+        let req = SnapshotReq { block_id: PANE.to_string(), scope: None, scope_match: None, max_text: Some(2000), include_hidden: true };
+        let (_, answer) = act::snapshot_route(State(self.state.clone()), Json(req)).await;
+        json!(answer.0).pointer("/data/snapshot").and_then(Value::as_str).unwrap_or("no snapshot").to_string()
+    }
+
+    async fn a_word_that_isnt_drawn_goes_by_the_wide_rule(&mut self) {
+        const WORD: &str = "made_up_plain_silver_river";
+        self.open("/form").await;
+        self.page("window.were = document.body.children.length").await;
+        for (what, not_drawn, drawn) in DRAWN_OR_NOT {
+            for (html, is_drawn) in [(not_drawn, false), (drawn, true)] {
+                let html = html.replace("WORD", WORD);
+                let put = format!("while (document.body.children.length > were) document.body.lastElementChild.remove(); document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
+                self.page(&put).await;
+                if html.contains("<iframe") {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                let answer = self.read("document.title").await;
+                let snapshot = self.snapshot().await;
+                if is_drawn {
+                    self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read, drawn: {what}"), &answer);
+                    // A word over several elements has a line for each.
+                    self.expect(snapshot.contains(WORD) || snapshot.contains("_silver_river"), &format!("in a snapshot, drawn: {what}"), &snapshot);
+                } else {
+                    self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read, not drawn: {what}"), &answer);
+                    let given = snapshot.contains("_silver_river") || snapshot == "no snapshot";
+                    self.expect(!given, &format!("not in a snapshot, not drawn: {what}"), &snapshot);
+                }
+            }
+        }
     }
 
     async fn a_key_put_there_meanwhile_gives_nothing_away(&mut self) {
