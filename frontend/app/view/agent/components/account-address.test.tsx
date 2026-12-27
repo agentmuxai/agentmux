@@ -152,6 +152,8 @@ describe("a typed address never looks proven", () => {
         const { container } = shown(null);
         expect(chip(container)).toHaveTextContent("made@up.example");
         expect(hover(container)).toContain("Address you added. AgentMux did not check it.");
+        expect(hover(container)).toContain("Account made@up.example");
+        expect(hover(container)).not.toContain("Signed in as");
     });
 
     it("says which agent added it", () => {
