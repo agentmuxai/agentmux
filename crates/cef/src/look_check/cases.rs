@@ -266,6 +266,10 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("a key a Copy button holds for itself", "<div>Your order <i>••••••••</i> <button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></div>", "once"),
     ("a key in the value of a copy element", "<div><i>••••••••</i><clipboard-copy value=mAde-Up_0nce-4f8Zq2Lr7Vx aria-label=Copy></clipboard-copy></div>", "once"),
     ("a key in JSON that an element beside a Copy button holds", "<div><i data-made-up='{&quot;id&quot;:7,&quot;text&quot;:&quot;mAde-Up_0nce-4f8Zq2Lr7Vx&quot;}'>••••••••</i><button>Copy</button></div>", "once"),
+    ("a key with a / at its start and in it", "<div><i>••••••••</i><button data-made-up=/mAdeUp0nce4f/8Zq2Lr7VxmAdeUp4>Copy</button></div>", "once"),
+    ("a key a Copy button alone in a shadow root holds", "<div><template shadowrootmode=open><button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></template></div>", "once"),
+    ("a key a Copy button alone in a template holds", "<template><button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></template>", "once"),
+    ("a key beside a Copy button at the top of a shadow root", "<div><template shadowrootmode=open><i>mAde-Up_0nce-4f8Zq2Lr7Vx</i><button>Copy</button></template></div>", "once"),
     ("a key an element beside a Reveal button holds", "<div><i data-value=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Reveal</button></div>", "once"),
     ("a key a Show button holds for itself", "<div><i>••••••••</i><button value=mAde-Up_0nce-4f8Zq2Lr7Vx>Show</button></div>", "once"),
     ("a key in a template", "<template><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template>", "once"),
@@ -326,6 +330,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.what_isnt_drawn_is_looked_at_too().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
+    c.a_box_with_many_buttons_is_read().await;
     c.a_large_page_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_watch_names_the_line().await;
@@ -618,6 +623,15 @@ impl Check {
         }
         let after = self.read("document.title").await;
         self.expect(after.as_ref().is_ok_and(|a| a["text"] == "form"), "and the next read is an ordinary one", &after);
+    }
+
+    async fn a_box_with_many_buttons_is_read(&mut self) {
+        self.open("/still").await;
+        let count = self.page("document.body.insertAdjacentHTML('beforeend', '<div>' + '<i data-made-up=1>made-up</i><button>Show</button>'.repeat(4000) + '</div>'); document.querySelectorAll('button').length").await;
+        let began = Instant::now();
+        let answer = self.read("document.querySelectorAll('button').length").await;
+        self.expect(count == 4000 && answer.as_ref().is_ok_and(|a| a["text"] == "4000"), "a box with 4000 Show buttons is read", &(answer, began.elapsed()));
+        eprintln!("        in {} ms", began.elapsed().as_millis());
     }
 
     async fn a_large_page_is_read(&mut self) {

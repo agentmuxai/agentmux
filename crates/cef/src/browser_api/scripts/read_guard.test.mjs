@@ -295,6 +295,36 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
+    it("are those of a button alone in a shadow root or a template, and of what is beside it there", () => {
+        for (const inside of [`<button data-k=${KEY}>Copy</button>`, `<p><button data-k=${KEY}>Show</button></p>`, `<i>${KEY}</i> <button>Copy</button>`]) {
+            guard(`<template>${inside}</template>`);
+            expect(words(), inside).toEqual([KEY]);
+            guard("<div></div>", (doc) => (doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = inside));
+            expect(words(), inside).toEqual([KEY]);
+        }
+    });
+
+    it("are looked for once in a box, however many buttons are in it", () => {
+        guard(`<div id=box>${`<i data-k=${KEY}></i> <button>Copy</button> <button>Show</button> `.repeat(50)}</div>`);
+        const { querySelectorAll } = window.Element.prototype;
+        let looks = 0;
+        window.Element.prototype.querySelectorAll = function (what) {
+            looks += 1;
+            return querySelectorAll.call(this, what);
+        };
+        expect(words()).toEqual([KEY]);
+        expect(looks).toBe(1);
+    });
+
+    it("are no paths, unless a part of one looks random", () => {
+        const held = (path) => {
+            guard(`<div><i></i><button data-k=${path}>Copy</button></div>`);
+            return words();
+        };
+        for (const path of ["/made-up/Some/pages/22980/card", "/wiki/Some_Long-Title_2026/History", "/made/up1234567890abc/Card"]) expect(held(path), path).toEqual([]);
+        for (const path of ["/mAdeUp0nce4f/8Zq2Lr7VxmAdeUp4", "/a/b+mAdeUp0nce4f8Zq2=="]) expect(held(path), path).toEqual([path]);
+    });
+
     it("are no ids, hashes, addresses or short and plain words", () => {
         const plain = ["0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f", "c58ebaa8e2f1b0d9c7a6e5f4d3c2b1a098765432", "https://made-up.example/a/very/long/path", "internationalization", "short-Secret-1"];
         guard(`<code>${plain.join(" ")}</code>`);
