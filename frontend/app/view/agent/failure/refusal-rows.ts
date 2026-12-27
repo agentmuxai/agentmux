@@ -37,6 +37,7 @@ const [taken, setTaken] = createSignal<ReadonlyMap<string, AcceptedSend>>(new Ma
 
 export interface AcceptedSend {
     text: string;
+    attachments: AttachmentRef[] | undefined;
     sentAt: number;
 }
 
@@ -51,7 +52,8 @@ export interface RefusalRows {
     accepted: (text: string, attachments: AttachmentRef[] | undefined, sentAt: number) => void;
 }
 
-const sameSend = (text: string, attachments: AttachmentRef[] | undefined): string => JSON.stringify([text, attachments ?? []]);
+/** Two sends with one key are the same message: the same words with the same files. */
+export const sameSend = (text: string, attachments: AttachmentRef[] | undefined): string => JSON.stringify([text, attachments ?? []]);
 
 /** Panes with a refused message whose row is not up yet. A refused Retry is not counted: its turn's row returns at once. */
 const [unsaid, setUnsaid] = createSignal<ReadonlySet<string>>(new Set());
@@ -114,7 +116,7 @@ export function createRefusalRows(pane: Pane): RefusalRows {
             publish();
         },
         accepted(text, attachments, sentAt) {
-            setTaken((prev) => new Map(prev).set(pane.blockId, { text, sentAt }));
+            setTaken((prev) => new Map(prev).set(pane.blockId, { text, attachments, sentAt }));
             // The same message got through before its refusal was said: there is nothing left to say. Another one's
             // refusal still is: that message has not gone.
             unwait(sameSend(text, attachments));

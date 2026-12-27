@@ -42,6 +42,7 @@ import { isTurnNote } from "../../../agent-model/cli-wrappers";
 import type { DocumentNode, UserMessageNode } from "../../../agent-model/types";
 import { type DeliveryOutcome, newNoticeId, type OfflineInputDeps, type OfflineNotice, UNKNOWN_HOLD_MS } from "./offline-input";
 import type { OwnSend } from "./own-send";
+import { type AcceptedSend, sameSend } from "../failure/refusal-rows";
 import { turnFailure } from "../failure/refused-message";
 
 /** A message as a retry re-sends it. */
@@ -195,7 +196,7 @@ interface FailedTurnDeps {
     /** A refused message's row is about to go up: a restored one must not take its place. */
     refusalUnsaid: Accessor<boolean>;
     /** The person's last message that srv took ({@link lastAccepted}). */
-    accepted: Accessor<{ text: string; sentAt: number } | undefined>;
+    accepted: Accessor<AcceptedSend | undefined>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
@@ -610,8 +611,10 @@ function watchAccepted(r: RecoveryState): void {
         if (!a) return;
         untrack(() => {
             const t = r.turn();
-            // The same words may be the Retry's own send, which what its delivery answers settles.
-            if (t && snapshotOf(r, t).message?.text !== a.text) overtaken(r, a.sentAt);
+            if (!t) return;
+            const m = snapshotOf(r, t).message;
+            // The same message may be the Retry's own send, which what its delivery answers settles.
+            if (!m || sameSend(m.text, m.attachments) !== sameSend(a.text, a.attachments)) overtaken(r, a.sentAt);
         });
     });
 }

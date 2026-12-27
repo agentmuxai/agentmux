@@ -23,6 +23,7 @@ import type { OwnSend } from "./own-send";
 import { refusedMessageFailure } from "../failure/refused-message";
 
 type Attachment = { id?: string; name: string };
+type Sent = { text: string; attachments?: AttachmentRef[] };
 const user = (message: string, opts: { timestamp?: number; attachments?: Attachment[]; supervisor?: boolean; system?: boolean } = {}): DocumentNode =>
     ({
         type: "user_message",
@@ -176,7 +177,7 @@ function makePane(
     /** The last turn this mount started. */
     const [started, setStarted] = createSignal<TurnStarted | null>(null);
     /** The person's last message that srv took. */
-    const [accepted, setAccepted] = createSignal<{ text: string; sentAt: number } | undefined>(undefined);
+    const [accepted, setAccepted] = createSignal<{ text: string; attachments: AttachmentRef[] | undefined; sentAt: number } | undefined>(undefined);
     const sent: { text: string; attachments?: AttachmentRef[] }[] = [];
     /** What each delivery answers; a pending entry waits for `answer`. */
     const outcomes: (DeliveryOutcome | "pending")[] = [];
@@ -639,34 +640,42 @@ describe("a turn that failed on the network", () => {
         p.dispose();
     });
 
-    // The person sends again, srv takes it, and they press Stop: no turn completes.
+    // The person sends again, srv takes it, and they press Stop: no turn completes. `own` is the message the Retry sends.
+    const other: AttachmentRef[] = [{ id: "att-2", name: "other.png" }];
     it.each([
-        ["another message ends the Retry that was waiting", "and this", false],
-        ["the same words taken again, as the retry's own are, leave it", null, true],
-    ])("%s on a not-sent row, though the later turn is stopped", async (_name, later, offered) => {
-        const p = makePane({ api: "online", startsTurn: true });
-        p.outcomes.push("unknown");
-        const at = p.failLive();
-        await flush();
-        p.setApi("offline");
-        p.typeAndSend();
-        p.notSent();
-        await flush();
-        p.setWorking(false);
-        await flush();
-        const text = later ?? p.sent[0].text;
-        p.typeAndSend();
-        p.setStarted({ at: 6_000, content: text, hidden: false });
-        p.setWorking(true);
-        p.setAccepted({ text, sentAt: 6_000 });
-        await flush();
-        // Stop.
-        p.setWorking(false);
-        await flush();
-        expect(p.failure()?.at).toBe(offered ? at : undefined);
-        expect(p.ui.retry()).toBe(offered);
-        p.dispose();
-    });
+        ["another message ends the Retry that was waiting", "build it", () => ({ text: "and this" }), false],
+        ["the same message taken again, as the retry's own is, leaves it", "build it", (own: Sent) => own, true],
+        ["the same words with another file end it", "build it", (own: Sent) => ({ ...own, attachments: other }), false],
+        ["the same words without the file end it", "build it", (own: Sent) => ({ text: own.text }), false],
+        ["a file sent alone ends the Retry of another file sent alone", "", () => ({ text: "", attachments: other }), false],
+    ] as [string, string, (own: Sent) => Sent, boolean][])(
+        "%s on a not-sent row, though the later turn is stopped",
+        async (_name, first, later, offered) => {
+            const doc = [user(first, { timestamp: 1_000, attachments: [PNG] })];
+            const p = makePane({ api: "online", startsTurn: true, doc });
+            p.outcomes.push("unknown");
+            const at = p.failLive();
+            await flush();
+            p.setApi("offline");
+            p.typeAndSend();
+            p.notSent();
+            await flush();
+            p.setWorking(false);
+            await flush();
+            const { text, attachments } = later(p.sent[0]);
+            p.typeAndSend();
+            p.setStarted({ at: 6_000, content: text, hidden: false });
+            p.setWorking(true);
+            p.setAccepted({ text, attachments, sentAt: 6_000 });
+            await flush();
+            // Stop.
+            p.setWorking(false);
+            await flush();
+            expect(p.failure()?.at).toBe(offered ? at : undefined);
+            expect(p.ui.retry()).toBe(offered);
+            p.dispose();
+        },
+    );
 
     it("the retried turn completing settles an unanswered retry as sent", async () => {
         const p = makePane({ api: "online", startsTurn: true });
