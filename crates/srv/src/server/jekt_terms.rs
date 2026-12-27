@@ -50,6 +50,11 @@ pub(super) fn own_deadline_s(req: &InjectionRequest, began_ms: i64) -> Option<u6
 /// 24 hours: `held_for_s` for a client that writes its own words, and in the reason.
 pub(super) fn say_deadline(answer: &mut serde_json::Value, own_s: Option<u64>) {
     let holds = answer.get("held").and_then(serde_json::Value::as_bool) == Some(true) || answer.get("held_copy_host").is_some();
+    // A resend is not stored: the copy that stands keeps its own deadline, which the hold put on the answer.
+    let own_s = match answer.get("duplicate_of") {
+        Some(_) => answer.get("held_for_s").and_then(serde_json::Value::as_u64),
+        None => own_s,
+    };
     let Some(secs) = own_s.filter(|_| holds) else { return };
     let window = agentmux_common::jekt_windows::held_window_words(secs);
     let why = answer.get("error").and_then(serde_json::Value::as_str).map(|why| why.replace("up to 24 h", &format!("up to {window}")));
@@ -437,10 +442,10 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def("uid-away", "away-agent", "claude", "agent", 1, "");
         def.slug = "away-agent".into();
         state.mstore.agent_def_insert(&mut def).unwrap();
-        let send = |source: Option<&'static str>, expires_in: u64| {
+        let send = |source: Option<&'static str>, message: &'static str, expires_in: u64| {
             let state = state.clone();
             async move {
-                let body = serde_json::json!({ "target_agent": "away-agent", "source_agent": source, "message": "hi", "reply": "none", "terms": { "expires_in": expires_in } });
+                let body = serde_json::json!({ "target_agent": "away-agent", "source_agent": source, "message": message, "reply": "none", "terms": { "expires_in": expires_in } });
                 // The global handler's rate limiter is shared by every test (10/s): an attempt it refused is sent again.
                 for _ in 0..25 {
                     let request = axum::http::Request::builder()
@@ -461,15 +466,23 @@ mod tests {
                 panic!("still rate limited");
             }
         };
-        let short = send(Some("sender"), 60).await;
+        let short = send(Some("sender"), "hi", 60).await;
         let kept = short["held_for_s"].as_u64().unwrap_or_default();
         assert!(short["held"] == true && (60..=65).contains(&kept), "{short}");
         let why = short["error"].as_str().unwrap();
         assert!(why.contains(&format!("up to {kept} seconds")) && !why.contains("24 h"), "{why}");
         // A later deadline than the hold, and terms that are not applied (no sender): the message is kept the 24 hours, and says so.
-        for (source, expires_in) in [(Some("sender"), 172_800), (None, 60)] {
-            let answer = send(source, expires_in).await;
+        for (source, message, expires_in) in [(Some("sender"), "later", 172_800), (None, "no sender", 60)] {
+            let answer = send(source, message, expires_in).await;
             assert!(answer["held_for_s"].is_null() && answer["error"].as_str().unwrap().contains("up to 24 h"), "{answer}");
         }
+        // The same words again are not held twice: the answer says the deadline of the copy that stands, not the resend's.
+        let again = send(Some("sender"), "hi", 172_800).await;
+        let left = again["held_for_s"].as_u64().unwrap_or_default();
+        assert!(again["duplicate_of"].is_string() && (30..=65).contains(&left), "{again}");
+        assert!(again["error"].as_str().unwrap().contains(&format!("up to {left} seconds")), "{again}");
+        let sooner = send(Some("sender"), "later", 60).await;
+        assert!(sooner["duplicate_of"].is_string() && sooner["held_for_s"].is_null(), "{sooner}");
+        assert!(sooner["error"].as_str().unwrap().contains("up to 24 h"), "{sooner}");
     }
 }
