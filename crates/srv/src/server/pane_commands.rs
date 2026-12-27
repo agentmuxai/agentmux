@@ -294,8 +294,8 @@ mod tests {
         set_always_available(&state, false);
         unregister(&state, &off, false).await;
 
-        for uid in [&term_uid, &stopped_uid, &off_uid] {
-            assert!(!state.reactive_handler.has_uid_registration(uid), "{uid}");
+        for (case, uid) in [("a terminal", &term_uid), ("a stopped agent", &stopped_uid), ("the setting off", &off_uid)] {
+            assert!(!state.reactive_handler.has_uid_registration(uid), "{case}");
         }
     }
 
