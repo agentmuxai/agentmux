@@ -175,6 +175,14 @@ Requirements the prompt must meet:
   (`SPEC_PANE_OVERLAY_AUTO_CLIP_2026_05_11.md`) which browser-pane overlays
   already have to negotiate.
 
+**As built.** The question is a pane modal in the window that has the pane, a
+main window or a floating one. A page can ask before its window listens: a pane
+moved to another window is made again there, and a window can be reloaded under
+an open question. So a window that begins to listen asks the host for its panes'
+open questions (`pane_media_questions`). Each request is shown once, with the
+time the host still gives it. A request that srv decides (an agent's pane) is
+never in that list.
+
 ### 3.6 The OS layer is a second, independent gate
 
 Granting at the CEF layer is necessary but not sufficient: Windows Privacy
@@ -328,9 +336,10 @@ there and made again here under the same block id. A window that has just loaded
 or that sees a pane's block go, asks the host again (`pane_media_captures`). It
 never drops the line on its own.
 
-**Stop.** With the pane there: the question, then the reload (§3.7), and the line
-goes when CEF says the capture ended. If it hasn't within 5 seconds, the line
-stays and says so. A pane that is there but can't be brought forward is not
+**Stop.** With the pane there: the question, which names the devices in use as the
+line does, then the reload (§3.7), and the line goes when CEF says the capture
+ended. If it hasn't within 5 seconds, or the host doesn't answer Stop within 10,
+the line stays and says so, and Stop works again. A pane that is there but can't be brought forward is not
 reloaded without a yes: the line says so, and that closing the pane also stops
 it. With the pane gone there is nothing to ask about: the host
 asks CEF whether any browser of that pane is left, and the line goes only if
@@ -392,9 +401,6 @@ reload, with Chromium's fake camera (`AGENTMUX_CEF_EXTRA_FLAGS=--use-fake-device
 in a development build). So was every way a capture ends in §4.1, and a computer
 with no camera (`…=device-count=0`): the page is told there is none, and there is
 no prompt and no line. The `pane-media` log target traces every step.
-
-**Known gap:** a floating window shows the line but not the permission prompt, so
-a page there is denied when the host's timeout runs out.
 
 ## 7. Open questions
 

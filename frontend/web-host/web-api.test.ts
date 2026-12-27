@@ -28,8 +28,9 @@ describe("the browser host's AppApi", () => {
         await expect(api.restartBackend()).rejects.toThrow("Restarting the backend isn't available in the browser");
     });
 
-    it("answers that no pane captures the camera: no pane's page runs here", async () => {
+    it("answers that no pane captures the camera or asks for it: no pane's page runs here", async () => {
         await expect(buildWebApi().browserPanes.mediaCaptures()).resolves.toEqual([]);
+        await expect(buildWebApi().browserPanes.mediaQuestions()).resolves.toEqual([]);
     });
 
     it("says it can't show a file in its folder, rather than reporting it done", async () => {
