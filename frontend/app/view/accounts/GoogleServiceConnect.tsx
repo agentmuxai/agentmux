@@ -39,6 +39,7 @@ export function GoogleServiceConnect(props: { info: ServiceInfo; onClose: () => 
                         <OAuthConnectPanel
                             provider="google"
                             scopes={props.info.readScopes}
+                            autoStart={!early()}
                             onConnected={() => props.onClose()}
                             onCancel={() => props.onClose()}
                         />

@@ -10,10 +10,10 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
-import { SERVICES, serviceState, type GoogleService } from "@/app/view/accounts/google-services";
 import { canReconnect } from "@/app/view/accounts/oauth-account-state";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
 import { accountLabel, type Account } from "@/app/view/identity/identity-model";
+import { servicesOn } from "./google-tile";
 
 /** What the AgentMux Cloud session says about itself (`muxbus.status`). */
 export interface CloudSession {
@@ -50,8 +50,8 @@ export interface ConnectorEntry {
     textOnly: boolean;
     /** Another account can be connected, so its Connect stays once it is connected (§4.10). Not AgentMux Cloud: one sign-in. */
     canAdd: boolean;
-    /** A Google service's card (Gmail, Calendar, Drive): which service it is, and so what its Connect asks for. */
-    service?: GoogleService;
+    /** More words the filter finds the card by: what a vendor's tile holds. */
+    keywords?: string;
 }
 
 /** AgentMux Cloud's card is named for the service, not the catalog's short name. */
@@ -66,12 +66,8 @@ function connectorLine(id: string): string {
             return t("connectors.line.agentmux");
         case "github":
             return t("connectors.line.github");
-        case "gmail":
-            return t("connectors.line.gmail");
-        case "calendar":
-            return t("connectors.line.calendar");
-        case "drive":
-            return t("connectors.line.drive");
+        case "google":
+            return t("connectors.line.google");
         case "aws":
             return t("connectors.line.aws");
         case "openai":
@@ -108,12 +104,25 @@ export function accountState(a: Pick<Account, "id" | "kind" | "status">): { tone
     }
 }
 
-/** The state of a connector holding `accounts`: one account says who, several say how many and what is wrong. */
-function accountsState(accounts: readonly Account[]): { tone: StatusTone; state: string } {
-    const states = accounts.map((a) => accountState(a));
-    const tone = states.reduce<StatusTone>((worst, s) => (WORST[s.tone] > WORST[worst] ? s.tone : worst), "ok");
-    if (accounts.length === 1) {
-        return { tone, state: t("connectors.state.withWho", { state: states[0].word, who: accountLabel(accounts[0], accounts) }) };
+/**
+ * The state of a connector holding `accounts`: one account says who, several say how many and what is wrong. Records
+ * with the same `keyOf` are one account to the person, in the worst state any of them is in.
+ */
+function accountsState(
+    accounts: readonly Account[],
+    keyOf: (a: Account) => string = (a) => a.id
+): { tone: StatusTone; state: string } {
+    type AccountState = ReturnType<typeof accountState>;
+    const worse = (a: AccountState, b: AccountState) => (WORST[b.tone] > WORST[a.tone] ? b : a);
+    const byKey = new Map<string, AccountState>();
+    for (const a of accounts) {
+        const state = accountState(a);
+        byKey.set(keyOf(a), worse(byKey.get(keyOf(a)) ?? state, state));
+    }
+    const states = [...byKey.values()];
+    const { tone, word } = states.reduce(worse);
+    if (states.length === 1) {
+        return { tone, state: t("connectors.state.withWho", { state: word, who: accountLabel(accounts[0], accounts) }) };
     }
     const signIn = states.filter((s) => s.tone === "warn").length;
     const failed = states.filter((s) => s.tone === "error").length;
@@ -121,9 +130,12 @@ function accountsState(accounts: readonly Account[]): { tone: StatusTone; state:
         signIn > 0 ? t("connectors.state.alsoSignIn", { count: signIn }) : "",
         failed > 0 ? t("connectors.state.alsoFailed", { count: failed }) : "",
     ].filter(Boolean);
-    const many = t("connectors.state.accounts", { count: accounts.length });
+    const many = t("connectors.state.accounts", { count: states.length });
     return { tone, state: extra.length > 0 ? `${many} · ${extra.join(" · ")}` : many };
 }
+
+/** A Google address is one account, signed in for a service, for Antigravity or both. */
+const googleAddress = (a: Account) => (a.context.email || a.name).toLowerCase();
 
 function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
     if (isMuxBusSessionOk(s)) {
@@ -133,45 +145,16 @@ function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn:
     return { tone: "warn", state: t("connectors.state.needsSignIn"), signIn: muxbusNeedsSignInAgain(s) || !s.valid };
 }
 
-/** The Google cards, in this order, from Google's services (§4.10). */
-const GOOGLE_CARDS: GoogleService[] = ["gmail", "calendar", "drive"];
-
-interface Face {
-    key: string;
-    name: string;
-    line: string;
-    accounts: Account[];
-    service?: GoogleService;
-}
-
-const serviceOn = (a: Account, service: GoogleService): boolean =>
-    serviceState(SERVICES.find((x) => x.service === service)!, a.context.granted_scopes ?? []) !== "off";
-
 /**
- * A Google card listing only accounts with that service off (the Gmail card holds those with every service off, such as
- * a sign-in made for the Gemini CLI): it says so, not "Connected", which would read as if agents could use it.
+ * Google's tile says which services its accounts have on. A sign-in with none on is not called Connected: agents can use
+ * nothing with it.
  */
-function serviceOffState(face: Face): string | null {
-    const { service, accounts } = face;
-    if (!service || accounts.length !== 1 || serviceOn(accounts[0], service) || accountState(accounts[0]).tone !== "ok") return null;
-    const state = t("connectors.state.serviceOff", { service: face.name });
-    return t("connectors.state.withWho", { state, who: accountLabel(accounts[0], accounts) });
-}
-
-/**
- * The cards one catalog tile makes: one, except Google, which is one account per sign-in but three connectors (§4.10).
- * A Google service's card holds the accounts that have that service on, so one account can show under several cards. An
- * account with none on (signed in before a service was asked for) is listed under Gmail, the first, so it can still be
- * opened, turned on or deleted.
- */
-function facesOf(tile: ServiceTile, sorted: readonly Account[]): Face[] {
-    const mine = tile.id === "agentmux" ? [] : sorted.filter((a) => brandForProvider(a.provider) === tile.id);
-    if (tile.id !== "google") return [{ key: tile.id, name: connectorName(tile), line: connectorLine(tile.id), accounts: mine }];
-    return GOOGLE_CARDS.map((service, i) => {
-        const info = SERVICES.find((x) => x.service === service)!;
-        const accounts = mine.filter((a) => serviceOn(a, service) || (i === 0 && !GOOGLE_CARDS.some((s) => serviceOn(a, s))));
-        return { key: service, name: info.label, line: connectorLine(service), accounts, service };
-    });
+function googleState(accounts: readonly Account[], s: { tone: StatusTone; state: string }): { tone: StatusTone; state: string } {
+    if (s.tone !== "ok") return s;
+    const on = servicesOn(accounts);
+    if (on.length > 0) return { tone: "ok", state: `${s.state} · ${on.join(", ")}` };
+    const who = new Set(accounts.map(googleAddress)).size === 1 ? accountLabel(accounts[0], accounts) : s.state;
+    return { tone: "idle", state: t("connectors.state.withWho", { state: t("connectors.state.noService"), who }) };
 }
 
 /**
@@ -180,27 +163,35 @@ function facesOf(tile: ServiceTile, sorted: readonly Account[]): Face[] {
  */
 export function connectorEntries(accounts: readonly Account[], cloud: CloudSession | null | undefined): ConnectorEntry[] {
     const sorted = sortAccounts(accounts);
-    const entries = SERVICE_CATALOG.flatMap((tile) =>
-        facesOf(tile, sorted).map((face): ConnectorEntry => {
-            const mine = face.accounts;
-            const textOnly = tile.id !== "agentmux" && tile.authModes.length === 0;
-            const base = { ...face, tile, textOnly, canAdd: tile.id !== "agentmux" && !textOnly };
-            if (tile.id === "agentmux" && cloud?.connected) {
-                const c = cloudState(cloud);
-                return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };
-            }
-            if (mine.length > 0) {
-                const s = accountsState(mine);
-                const needing = mine.filter((a) => accountState(a).tone !== "ok" && canReconnect(a));
-                const reconnect = mine.length === 1 && needing.length === 1 ? needing[0] : undefined;
-                // Reconnect stands in for Connect while a sign-in has run out; otherwise Connect stays (§4.10).
-                const control = reconnect ? "reconnect" : base.canAdd ? "connect" : "open";
-                const off = serviceOffState(face);
-                return { ...base, connected: true, tone: off ? "idle" : s.tone, state: off ?? s.state, control, reconnect };
-            }
-            return { ...base, connected: false, tone: "idle", state: null, control: textOnly ? "howto" : "connect" };
-        })
-    );
+    const entries = SERVICE_CATALOG.map((tile): ConnectorEntry => {
+        const mine = tile.id === "agentmux" ? [] : sorted.filter((a) => brandForProvider(a.provider) === tile.id);
+        const textOnly = tile.id !== "agentmux" && tile.authModes.length === 0;
+        const base = {
+            key: tile.id,
+            name: connectorName(tile),
+            line: connectorLine(tile.id),
+            accounts: mine,
+            tile,
+            textOnly,
+            canAdd: tile.id !== "agentmux" && !textOnly,
+            keywords: tile.id === "google" ? "Gmail Calendar Drive Gemini Vertex Antigravity" : undefined,
+        };
+        if (tile.id === "agentmux" && cloud?.connected) {
+            const c = cloudState(cloud);
+            return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };
+        }
+        if (mine.length > 0) {
+            const plain = accountsState(mine, tile.id === "google" ? googleAddress : undefined);
+            const s = tile.id === "google" ? googleState(mine, plain) : plain;
+            const needing = mine.filter((a) => accountState(a).tone !== "ok" && canReconnect(a));
+            // Google's one tile holds every account: it offers it when exactly one of them needs it.
+            const reconnect = needing.length === 1 && (mine.length === 1 || tile.id === "google") ? needing[0] : undefined;
+            // Reconnect stands in for Connect while a sign-in has run out; otherwise Connect stays (§4.10).
+            const control = reconnect ? "reconnect" : base.canAdd ? "connect" : "open";
+            return { ...base, connected: true, tone: s.tone, state: s.state, control, reconnect };
+        }
+        return { ...base, connected: false, tone: "idle", state: null, control: textOnly ? "howto" : "connect" };
+    });
     const rank = (e: ConnectorEntry) => (e.connected ? 0 : e.textOnly ? 2 : 1);
     return entries
         .map((e, i) => ({ e, i }))
@@ -211,5 +202,5 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
 /** Whether a card matches every word of the filter: its name, its line, its state, its accounts. */
 export function connectorMatches(e: ConnectorEntry, query: string, cloudEmail?: string): boolean {
     const accounts = e.accounts.flatMap((a) => accountSearchText(a, e.accounts));
-    return matchesEveryWord(query, e.name, e.line, e.state ?? "", cloudEmail ?? "", ...accounts);
+    return matchesEveryWord(query, e.name, e.line, e.keywords ?? "", e.state ?? "", cloudEmail ?? "", ...accounts);
 }

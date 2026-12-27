@@ -6,7 +6,7 @@
 // account with their level on it, and what agents did with it
 // (docs/specs/SPEC_GOOGLE_CONNECTORS_GMAIL_CALENDAR_DRIVE_2026_10_14.md §7, D7).
 
-import { createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 
 import { Button, SegmentedControl } from "@/app/element/ui";
 import { onMuxEvent } from "@/app/store/mps";
@@ -37,8 +37,15 @@ import { t } from "@/app/i18n/i18n";
 /** Log lines shown before "Show all". */
 const CALLS_SHOWN = 10;
 
-export function GoogleServicesSection(props: { account: Account }): JSX.Element {
+export function GoogleServicesSection(props: {
+    account: Account;
+    /** Only this service (a row of the Google tile): its state, the agents' access to it and its activity. */
+    service?: GoogleService;
+    /** Turn the service on at once: the person pressed Turn on. */
+    start?: boolean;
+}): JSX.Element {
     const a = () => props.account;
+    const shown = () => (props.service ? SERVICES.filter((x) => x.service === props.service) : SERVICES);
     // The fetcher never rejects: a rejected resource throws on every read.
     // A failed load is data here, shown in place of the lists.
     const [loaded, { refetch }] = createResource(
@@ -53,7 +60,6 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
     const panel = () => loaded()?.panel ?? null;
     const loadError = () => loaded()?.error ?? null;
     const [error, setError] = createSignal<string | null>(null);
-    const [allCalls, setAllCalls] = createSignal(false);
 
     const setLevel = async (agent: PanelAgent, service: GoogleService, level: "read" | "write" | "off") => {
         setError(null);
@@ -64,13 +70,15 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
             setError(e instanceof Error ? e.message : String(e));
         }
     };
-    const calls = () => panel()?.calls ?? [];
+    const calls = () => (panel()?.calls ?? []).filter((c) => !props.service || c.service === props.service);
     const agents = () => panel()?.agents ?? [];
 
     return (
         <>
-            <div class="identity-detail-section">{t("googleServices.services")}</div>
-            <For each={SERVICES}>{(info) => <ServiceRow account={a()} info={info} />}</For>
+            <Show when={!props.service}>
+                <div class="identity-detail-section">{t("googleServices.services")}</div>
+            </Show>
+            <For each={shown()}>{(info) => <ServiceRow account={a()} info={info} start={props.start} />}</For>
 
             <div class="identity-detail-section">{t("googleServices.agents")}</div>
             <Show
@@ -89,7 +97,7 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
                 >
                     <For each={agents()}>
                         {(agent) => (
-                            <For each={SERVICES}>
+                            <For each={shown()}>
                                 {(info) => (
                                     <div class="identity-detail-field">
                                         <span class="identity-detail-label">
@@ -116,26 +124,39 @@ export function GoogleServicesSection(props: { account: Account }): JSX.Element 
                     )}
                 </Show>
 
-                <div class="identity-detail-section">{t("googleServices.activity")}</div>
-                <Show when={calls().length > 0} fallback={<div class="identity-detail-hint">{t("googleServices.noActivity")}</div>}>
-                    <For each={allCalls() ? calls() : calls().slice(0, CALLS_SHOWN)}>
-                        {(c) => (
-                            <div class="identity-detail-field">
-                                <span class="identity-detail-label">{new Date(c.at).toLocaleString()}</span>
-                                <span class="identity-detail-value">
-                                    {callLine(c)}
-                                    {c.outcome === "ok" ? "" : `: ${c.outcome}`}
-                                </span>
-                            </div>
-                        )}
-                    </For>
-                    <Show when={!allCalls() && calls().length > CALLS_SHOWN}>
-                        <div class="identity-key-actions">
-                            <Button density="compact" onClick={() => setAllCalls(true)}>
-                                {t("googleServices.showAll", { count: String(calls().length) })}
-                            </Button>
+                <Activity calls={calls()} />
+            </Show>
+        </>
+    );
+}
+
+/** What agents did with the account: the latest, then all of it on request. */
+function Activity(props: { calls: GooglePanel["calls"] }): JSX.Element {
+    const [allCalls, setAllCalls] = createSignal(false);
+    return (
+        <>
+            <div class="identity-detail-section">{t("googleServices.activity")}</div>
+            <Show
+                when={props.calls.length > 0}
+                fallback={<div class="identity-detail-hint">{t("googleServices.noActivity")}</div>}
+            >
+                <For each={allCalls() ? props.calls : props.calls.slice(0, CALLS_SHOWN)}>
+                    {(c) => (
+                        <div class="identity-detail-field">
+                            <span class="identity-detail-label">{new Date(c.at).toLocaleString()}</span>
+                            <span class="identity-detail-value">
+                                {callLine(c)}
+                                {c.outcome === "ok" ? "" : `: ${c.outcome}`}
+                            </span>
                         </div>
-                    </Show>
+                    )}
+                </For>
+                <Show when={!allCalls() && props.calls.length > CALLS_SHOWN}>
+                    <div class="identity-key-actions">
+                        <Button density="compact" onClick={() => setAllCalls(true)}>
+                            {t("googleServices.showAll", { count: String(props.calls.length) })}
+                        </Button>
+                    </div>
                 </Show>
             </Show>
         </>
@@ -195,7 +216,7 @@ function DrivePicker(props: { account: Account }): JSX.Element {
     );
 }
 
-function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
+function ServiceRow(props: { account: Account; info: ServiceInfo; start?: boolean }): JSX.Element {
     const [turningOn, setTurningOn] = createSignal(false);
     // What AgentMux's own client may ask for in this build: the rest are "Coming soon" (Phase B spec §8).
     const [offered] = createResource(loadOfferedServices);
@@ -209,6 +230,13 @@ function ServiceRow(props: { account: Account; info: ServiceInfo }): JSX.Element
     const ownConnection = () =>
         state() !== "on" &&
         gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
+    // Pressed Turn on outside: ask Google once what this build offers is known. Never for a service with no switch.
+    let started = false;
+    createEffect(() => {
+        if (!props.start || started || offered.loading || early.loading) return;
+        started = true;
+        if (state() !== "on" && !comingSoon() && !ownConnection()) setTurningOn(true);
+    });
     return (
         <>
             <div class="identity-detail-field">
