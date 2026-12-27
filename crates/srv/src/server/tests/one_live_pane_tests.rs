@@ -232,6 +232,7 @@ async fn start_in_a_stopped_pane_says_that_the_agent_runs_in_another_one() {
         assert_eq!(agent.starts(1).await, 1, "{kind}");
         blockcontroller::get_controller(&by_message).unwrap().stop(false, "done").unwrap();
         until_status(&by_message, "done").await;
+        blockcontroller::one_live_pane::until_ended_elsewhere(&state.mstore, &runs, &state.mstore.must_get::<Block>(&runs).unwrap().meta).await;
         assert_eq!(show(&state, &runs), "running", "{kind}");
         for stopped in [&by_start, &by_message] {
             agent_attach::set_desired(&state, stopped, "stopped");
