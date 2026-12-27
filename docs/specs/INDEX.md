@@ -287,7 +287,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
-| [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | proposed | 2026-12-27 |  |
+| [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
 | [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
 | [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |

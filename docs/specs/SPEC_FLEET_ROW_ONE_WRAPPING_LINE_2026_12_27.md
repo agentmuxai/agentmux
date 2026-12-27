@@ -1,6 +1,6 @@
 # Spec: Fleet rows, one wrapping line for the icon, name and every tag
 
-**Status:** proposed — approved, and built in the same change as this spec.
+**Status:** implemented in PR #11651 — approved, and built in the same change as this spec.
 
 ## 1. Requirement
 
