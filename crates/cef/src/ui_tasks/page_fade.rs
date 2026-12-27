@@ -55,8 +55,7 @@ wrap_task! {
             // window (the OS fade used to do this for the whole window).
             #[cfg(target_os = "windows")]
             {
-                let parent = unsafe { crate::commands::window::resolve_window_hwnd(&self.state, &self.label) };
-                if !parent.is_null() {
+                if let Some(parent) = unsafe { crate::commands::window::resolve_own_window_hwnd(&self.state, &self.label) } {
                     let faded = crate::browser_pane::wrapper::fade_wrappers_of(parent, self.alpha);
                     tracing::info!(label = %self.label, alpha = self.alpha, faded, "[opacity] faded Browser pane windows");
                 }

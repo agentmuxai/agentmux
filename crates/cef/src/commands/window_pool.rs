@@ -1573,7 +1573,7 @@ pub fn promote_pool_window(
     // not the sole source of truth it once was. It still matters: it's what
     // keeps this path correct if that entry was ever evicted between
     // creation and promote (e.g. a stale-HWND eviction from
-    // `resolve_window_hwnd`'s `IsWindow` liveness check), and it overwrites
+    // `find_own_window`'s `IsWindow` liveness check), and it overwrites
     // any leftover entry pointing at the off-screen pre-promote pool window.
     // `raw_hwnd` is the CefWindow top-level handle (already the outer HWND),
     // so store it directly.

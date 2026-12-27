@@ -28,7 +28,7 @@ pub use panel::open_panel;
 // (browser_pane / client / backend call sites are all `#[cfg(windows)]`).
 #[cfg(target_os = "windows")]
 pub(crate) use lifecycle::{
-    capture_hwnd_for_label, find_own_top_level_window, resolve_window_hwnd,
+    capture_hwnd_for_label, find_own_top_level_window, resolve_own_window_hwnd,
     resolve_window_hwnd_strict,
 };
 // Shared close-routing predicate — also consumed by the OS-close
