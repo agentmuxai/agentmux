@@ -1256,7 +1256,8 @@ describe("rechecking the login after a bind", () => {
         setMeta("agentId", "def-1");
         hub.boundAccountDir.mockResolvedValueOnce({
             accountId: "key-invalid",
-            key: false,
+            key: true,
+            keyValid: false,
         });
         hub.runLaunchFlow.mockResolvedValue("auth_failed");
         await inRoot(async () => {

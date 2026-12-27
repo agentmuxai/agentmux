@@ -775,12 +775,10 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
     if (agentDefinitionId) {
         const bound = await boundAccountDir(agentDefinitionId, prov.id);
-        if (bound.key === true) {
+        if (bound.key) {
+            if (bound.keyValid === false) return false;
             notifyControllerHealthy(c);
             return true;
-        }
-        if (bound.key === false) {
-            return false;
         }
     }
     try {

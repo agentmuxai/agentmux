@@ -134,7 +134,7 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {
@@ -143,7 +143,7 @@ export async function boundAccountDir(agentDefinitionId: string, providerId: str
         // A key account marked invalid or expired is not a working key.
         if (isKeyAccount(account)) {
             const valid = account?.status !== "invalid" && account?.status !== "expired";
-            return { accountId, key: valid };
+            return { accountId, key: true, keyValid: valid };
         }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };

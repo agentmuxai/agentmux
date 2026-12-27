@@ -311,8 +311,16 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
         return Err(format!("identity.account.upsert: link: {e}"));
     }
     crate::backend::model_gateway::pending_route::forget_for_account(&state.mstore, def_id, provider);
-    // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
-    crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+    let is_bad_key = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_key(&a) && (a.status == "invalid" || a.status == "expired"));
+    if !is_bad_key {
+        // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
+        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+    }
     crate::server::account_episodes::refresh_linked_auth_env(&state.mstore, &state.event_bus, &state.identity_store, def_id, account_id, provider);
     Ok(())
 }

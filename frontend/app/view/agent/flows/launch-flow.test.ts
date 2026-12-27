@@ -973,7 +973,7 @@ describe("runLaunchFlow — a start srv refuses", () => {
 });
 
 describe("boundAccountDir", () => {
-    it("returns key: true for a valid or unknown API key account", async () => {
+    it("returns key: true and keyValid: true for a valid or unknown API key account", async () => {
         hub.listAgentIdentities.mockResolvedValueOnce([{ provider: "anthropic", account_id: "acct-key-1" }]);
         hub.getIdentityAccount.mockResolvedValueOnce({
             id: "acct-key-1",
@@ -982,10 +982,10 @@ describe("boundAccountDir", () => {
             status: "valid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-1", key: true });
+        expect(bound).toEqual({ accountId: "acct-key-1", key: true, keyValid: true });
     });
 
-    it("returns key: false for an invalid or expired API key account", async () => {
+    it("returns key: true and keyValid: false for an invalid or expired API key account", async () => {
         hub.listAgentIdentities.mockResolvedValueOnce([{ provider: "anthropic", account_id: "acct-key-2" }]);
         hub.getIdentityAccount.mockResolvedValueOnce({
             id: "acct-key-2",
@@ -994,6 +994,6 @@ describe("boundAccountDir", () => {
             status: "invalid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-2", key: false });
+        expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false });
     });
 });

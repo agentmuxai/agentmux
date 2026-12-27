@@ -368,3 +368,42 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     assert_eq!(after_agy.meta["cmd:env"]["AGENTMUX_AGY_HOME"], "/home/u/.agy-custom");
     assert_eq!(after_agy.meta["cmd:env"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
 }
+
+#[tokio::test]
+async fn linking_an_invalid_api_key_does_not_clear_the_stored_failure() {
+    let mut h = harness();
+    let account = IdentityAccount {
+        id: "acct-key-invalid".into(),
+        name: "acct-key-invalid".into(),
+        provider: "anthropic".into(),
+        kind: "api_key".into(),
+        display_name: "Bad Key".into(),
+        secret_ref: SecretRef::PlaintextDev { plaintext_dev: "sk-ant-...".into() },
+        context: json!({}),
+        status: "invalid".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account).unwrap();
+    h.state.identity_store.identity_upsert(&account).unwrap();
+
+    h.agent("agent-bad-key", "Bad Key Agent");
+
+    let blk_id = uuid::Uuid::new_v4().to_string();
+    let mut block = Block { oid: blk_id.clone(), ..Default::default() };
+    block.meta.insert("view".to_string(), json!("agent"));
+    block.meta.insert("agentId".to_string(), json!("agent-bad-key"));
+    block.meta.insert("agentProvider".to_string(), json!("claude"));
+    block.meta.insert("agent:last_failure".to_string(), json!({ "code": "auth", "title": "Not signed in" }));
+    h.state.mstore.insert(&mut block).unwrap();
+
+    let tab = Tab { oid: "tab-bad-key".to_string(), blockids: vec![blk_id.clone()], ..Default::default() };
+    h.state.mstore.insert(&mut tab.clone()).unwrap();
+
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-bad-key", "account_id": "acct-key-invalid", "provider": "anthropic" }))
+        .await
+        .unwrap();
+
+    let after: Block = h.state.mstore.must_get(&blk_id).unwrap();
+    assert!(after.meta.get("agent:last_failure").is_some(), "an invalid key link does not clear stored auth failure");
+}
