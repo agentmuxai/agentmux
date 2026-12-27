@@ -121,12 +121,23 @@ export function needsReason(t: KanbanTask, now: number = Date.now()): string | n
     }
 }
 
-/** Whether a card's pull request link names a repository other than the task's. A card that names no repository
- *  takes any pull request as its own. */
+/** A card's repository as GitHub names one. `local:<folder>` and `host/group/project` are not. */
+const GITHUB_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** Whether a card's pull request link names a repository other than the task's. A card that names no GitHub
+ *  repository takes any pull request as its own. srv's `linked_elsewhere` does the same. */
 function linksOtherRepo(card: KanbanTask["card"]): boolean {
     const m = /github\.com\/([^/]+\/[^/?#]+)\/pulls?\/|^\s*([^/\s]+\/[^/#\s]+)#/.exec(card.pr_url);
     const linked = (m?.[1] ?? m?.[2])?.toLowerCase();
-    return !!linked && card.repo.includes("/") && linked !== card.repo.toLowerCase();
+    const own = card.repo.trim();
+    return !!linked && GITHUB_REPO.test(own) && linked !== own.toLowerCase();
+}
+
+/** The release that has the task's own work: none while a task that is not finished is linked to another
+ *  repository's pull request, whose release is not the task's. */
+export function releaseOf(t: KanbanTask): string {
+    const finished = t.state === "done" || t.state === "cancelled";
+    return !finished && linksOtherRepo(t.card) ? "" : (t.card.pr?.released_in ?? "");
 }
 
 /** Where a task's work in hand is: Merged once the pull request its link names merged, Review while it waits, else
