@@ -216,8 +216,20 @@ pub(super) fn registered_agent_waits(state: &AppState, req: &InjectionRequest, u
 /// Whether every one of `ready`, what may go now to the agent `uid` on `block_id`, waits for a start, so the replay leaves
 /// it. One message among them that may start the agent lets all of them go, in the order they were sent. One that is still
 /// held back lets nothing go. BLOCKING.
+///
+/// A stop made after a message was taken in answers it: not even a lead's urgent one starts the agent for it then, or the
+/// start would be tried again on every pass.
 pub(super) fn all_wait_for_a_start(mstore: &Store, block_id: &str, uid: &str, ready: &[HeldJekt]) -> bool {
-    !ready.is_empty() && ready.iter().all(|row| waits_for_a_start(mstore, &request_from_held(row), block_id, uid))
+    let stopped_at = mstore
+        .get::<Block>(block_id)
+        .ok()
+        .flatten()
+        .filter(stopped_on_purpose)
+        .and_then(|_| super::app_api::agent_attach::stopped_at_ms(block_id));
+    !ready.is_empty()
+        && ready.iter().all(|row| {
+            stopped_at.is_some_and(|at| row.sent_at_ms <= at as i64) || waits_for_a_start(mstore, &request_from_held(row), block_id, uid)
+        })
 }
 
 /// How long an agent that was started and waits for its first message counts as running: what was held for it goes then,
