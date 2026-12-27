@@ -177,20 +177,22 @@ impl LanDiscoveryController {
     }
 
     /// Looking again, after a request to `tried` met no connection or a 401, and only then: the entry to try once more,
-    /// if the list holds another port, address or key for that install. `tried` is chosen last until it answers again.
+    /// if the list holds another port, address or key for that install on the same computer and channel, never another
+    /// channel's. `tried` is chosen last until it answers again.
     pub fn entry_of_install_besides(&self, tried: &LanInstance) -> Option<LanInstance> {
         if let Some(discovery) = self.slot.read().as_ref() {
             discovery.probe_state.answers.silent(endpoint(tried));
             discovery.probe_state.answers.again.notify_one();
         }
-        self.choose_entry(&tried.install_id, Some(endpoint(tried)))
+        self.choose_entry(&tried.install_id, Some(tried))
     }
 
-    fn choose_entry(&self, install_id: &str, not: Option<Endpoint>) -> Option<LanInstance> {
+    fn choose_entry(&self, install_id: &str, tried: Option<&LanInstance>) -> Option<LanInstance> {
         if install_id.is_empty() {
             return None;
         }
-        let entries = self.get_all_instances().into_iter().filter(|e| e.install_id == install_id && !e.address.is_empty() && not != Some(endpoint(e)));
+        let another_start = |e: &LanInstance| tried.is_none_or(|t| same_install(e, t) && endpoint(e) != endpoint(t));
+        let entries = self.get_all_instances().into_iter().filter(|e| e.install_id == install_id && !e.address.is_empty() && another_start(e));
         match self.slot.read().as_ref() {
             Some(discovery) => discovery.probe_state.answers.best(entries),
             None => Answers::default().best(entries),
