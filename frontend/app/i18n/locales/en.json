@@ -1392,6 +1392,8 @@
     "slashDispatch.unknownValue": "/{{name}}: unknown value '{{value}}'. Try: {{choices}}",
     "slashDispatch.requiresArgument": "/{{name}} requires an argument: {{placeholder}}",
     "slashDispatch.passthrough": "/{{name}}: passthrough requested (ignored)",
+    "slashDispatch.choicesFailed": "/{{name}}: choices couldn't be loaded: {{reason}}",
+    "slashDispatch.failed": "/{{name}}: failed: {{reason}}",
     "slashCmd.clear.description": "Clear the visible document (frontend-only)",
     "slashCmd.clear.done": "chat cleared",
     "slashCmd.fork.description": "Fork this conversation into a new sibling tab",
