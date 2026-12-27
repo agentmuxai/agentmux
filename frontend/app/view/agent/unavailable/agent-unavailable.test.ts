@@ -192,26 +192,27 @@ describe("resolveUnavailable: precedence", () => {
         const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
         expect(linked.kind).toBe("signed_out");
         expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).toBe("The account this agent uses isn't signed in. Sign in again, or use another signed-in account.");
         expect(linked.detail).not.toContain("refused");
     });
 
-    it("an agent that never had an account linked is not told one was refused", () => {
+    it("no account -> noAccount: pane shows title, sentence and detail for an unlinked agent", () => {
         const failure = { code: "auth" as const, title: "No account linked", turnAttempted: true, at: NOW };
-        const unlinked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }));
-        expect(unlinked?.kind).toBe("no_account");
-        expect(unlinked?.sentence).toBe("This agent has no Claude account yet, so it can't take a turn. Sign in to give it one.");
-        expect(unlinked?.detail).not.toContain("refused");
-        const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
-        expect(linked.kind).toBe("signed_out");
-        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
-        expect(linked.detail).not.toContain("refused");
+        const d = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }))!;
+        expect(d.kind).toBe("no_account");
+        expect(d.title).toBe("No account linked");
+        expect(d.sentence).toBe("This agent has no Claude account yet, so it can't take a turn. Sign in to give it one.");
+        expect(d.detail).toBe("Sign in to this agent's provider to give it an account. A new account is added in Connectors, on Accounts; an existing one can be used from the panel.");
+        expect(d.detail).not.toContain("refused");
     });
 
-    it("an agent whose sign-in WAS refused keeps today's refused words", () => {
+    it("a refused sign-in -> today's signedOut words", () => {
         const failure = { code: "auth" as const, title: "Not authenticated", turnAttempted: true, at: NOW };
         const d = resolveUnavailable(facts({ failure, verdict: "active" }))!;
         expect(d.kind).toBe("signed_out");
+        expect(d.title).toBe("Signed out");
         expect(d.sentence).toBe("The provider refused this agent's sign-in, so it can't take a turn until you sign in again.");
+        expect(d.detail).toBe("The provider refused the sign-in this agent was using. Sign in again, or use another signed-in account.");
         expect(d.detail).toContain("refused");
     });
 
