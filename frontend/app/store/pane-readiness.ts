@@ -142,6 +142,10 @@ interface DeadlineTimers {
     clear: () => void;
 }
 
+function isOnlyTabTurnPending(gates: string[]): boolean {
+    return gates.length > 0 && gates.every((g) => g === "tab-turn");
+}
+
 /**
  * The warn and reveal deadlines of one controller. Both read the controller's
  * phase and pending gates; the reveal deadline calls `toRevealing`.
@@ -180,13 +184,33 @@ function createDeadlineTimers(
         }
     };
 
-    const armTimers = () => {
+    const updateTimers = () => {
+        if (phase() !== "assembling") {
+            clearTimers();
+            return;
+        }
+
+        const gates = pending();
+        if (gates.length === 0) {
+            clearTimers();
+            return;
+        }
+
+        // A pane that waits for its tab's turn is not stuck: the 8s must not count
+        // while tab-turn is the only gate pending. The clock starts when the tab
+        // gets its turn.
+        if (isOnlyTabTurnPending(gates)) {
+            clearTimers();
+            return;
+        }
+
         if (warnTimerId == null && !warnFired) {
             warnTimerId = setTimeout(() => {
                 warnTimerId = null;
                 warnFired = true;
                 if (phase() !== "assembling") return;
                 const stuck = pending();
+                if (isOnlyTabTurnPending(stuck)) return;
                 // Loud on purpose: a pane stuck behind a cover is a bug worth
                 // seeing, even though we do NOT hide it by revealing half-built
                 // content.
@@ -207,20 +231,10 @@ function createDeadlineTimers(
                 revealFired = true;
                 if (phase() !== "assembling") return;
                 const stuck = pending();
+                if (isOnlyTabTurnPending(stuck)) return;
                 // WARN, not error: the bound firing is the behaviour the
                 // caller asked for by setting `revealTimeoutMs`, not a pane
-                // failure. The one real caller (agent panes, `usePaneReveal`,
-                // 1.5 s) hits this on every restart: each restored pane
-                // re-runs its cold launch flow (CLI resolve + auth check)
-                // alongside all the others, and the CLI answer arrived 1.6 s
-                // after the mount (srv resolved it in tens of ms; the rest was
-                // the pane's requests queuing behind the restart's burst) —
-                // so the auth gate is routinely still
-                // pending here and reports a moment later, once the pane is
-                // already revealed and the release is a no-op. Logged at
-                // error level, that surfaced every routine restart as ~8
-                // host-log ERRORs (2026-11-08; identical after the 0.60.18
-                // and 0.60.21 upgrades).
+                // failure.
                 console.warn(
                     `[pane-readiness] ${opts.label ?? "pane"}: Forcing reveal after ` +
                         `revealTimeoutMs=${revealTimeoutMs}ms; gate(s) still pending: ` +
@@ -232,7 +246,7 @@ function createDeadlineTimers(
         }
     };
 
-    return { arm: armTimers, clear: clearTimers };
+    return { arm: updateTimers, clear: clearTimers };
 }
 
 /**
@@ -287,7 +301,11 @@ export function createPaneReadiness(opts: PaneReadinessOptions = {}): PaneReadin
                 next.splice(idx, 1);
                 return next;
             });
-            if (pending().length === 0) toRevealing();
+            if (pending().length === 0) {
+                toRevealing();
+            } else {
+                timers.arm();
+            }
         };
     };
 

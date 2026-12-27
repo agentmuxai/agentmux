@@ -304,3 +304,144 @@ describe("createPaneReadiness content hold", () => {
         untrack();
     });
 });
+
+describe("createPaneReadiness tab-turn gate (card #53041)", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("never opened for 60 s logs nothing", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ label: "block:hidden", onTimeout })
+        );
+        const releaseContent = r.gate("content");
+        r.gate("tab-turn");
+
+        // Content loads in 50ms, leaving only tab-turn pending
+        vi.advanceTimersByTime(50);
+        releaseContent();
+        expect(r.pendingGates()).toEqual(["tab-turn"]);
+
+        // Tab was never opened: 60s passes without any error logged
+        vi.advanceTimersByTime(60_000);
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+        expect(r.phase()).toBe("assembling");
+
+        errSpy.mockRestore();
+        dispose();
+    });
+
+    it("opened later and ready logs nothing", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ label: "block:hidden", onTimeout })
+        );
+        const releaseContent = r.gate("content");
+        const releaseTurn = r.gate("tab-turn");
+
+        // Content loads in 50ms
+        vi.advanceTimersByTime(50);
+        releaseContent();
+
+        // 30s pass while unopened
+        vi.advanceTimersByTime(30_000);
+        expect(errSpy).not.toHaveBeenCalled();
+
+        // User switches to tab 30s later; tab gets its turn and paints
+        releaseTurn();
+        expect(r.pendingGates()).toEqual([]);
+        expect(r.phase()).toBe("revealing");
+
+        // Further time passes; no error ever logged
+        vi.advanceTimersByTime(30_000);
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+
+        errSpy.mockRestore();
+        dispose();
+    });
+
+    it("opened later and stuck logs once after 8 s", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ label: "block:hidden", onTimeout })
+        );
+        const releaseTurn = r.gate("tab-turn");
+
+        // Unopened for 30s: logs nothing
+        vi.advanceTimersByTime(30_000);
+        expect(errSpy).not.toHaveBeenCalled();
+
+        // Tab opens at 30s, releasing tab-turn; a body dependency registers and hangs
+        r.gate("hung-body-gate");
+        releaseTurn();
+        expect(r.pendingGates()).toEqual(["hung-body-gate"]);
+
+        // Clock starts when the tab gets its turn: short of 8s, no error yet
+        vi.advanceTimersByTime(7999);
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+
+        // At 8s after tab opened, logs once naming hung-body-gate
+        vi.advanceTimersByTime(2);
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("hung-body-gate"));
+        expect(onTimeout).toHaveBeenCalledWith(["hung-body-gate"]);
+
+        // Does not log repeatedly
+        vi.advanceTimersByTime(20_000);
+        expect(errSpy).toHaveBeenCalledTimes(1);
+
+        errSpy.mockRestore();
+        dispose();
+    });
+
+    it("a pane in a visible tab works as today", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ label: "block:visible", onTimeout })
+        );
+        const releaseTurn = r.gate("tab-turn");
+        r.gate("stuck-content");
+
+        // In a visible tab, tab-turn releases quickly after 2 rAFs (~32ms)
+        vi.advanceTimersByTime(32);
+        releaseTurn();
+        expect(r.pendingGates()).toEqual(["stuck-content"]);
+
+        // 8s after mount, logs once
+        vi.advanceTimersByTime(8000 - 32);
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("stuck-content"));
+        expect(onTimeout).toHaveBeenCalledWith(["stuck-content"]);
+
+        errSpy.mockRestore();
+        dispose();
+    });
+
+    it("a pane with another gate stuck while hidden logs after 8 s naming both gates", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ label: "block:hidden", onTimeout })
+        );
+        r.gate("content");
+        r.gate("tab-turn");
+
+        // Both content and tab-turn are pending; because content is not tab-turn,
+        // it is genuinely stuck after 8s and logs naming both
+        vi.advanceTimersByTime(8001);
+        expect(errSpy).toHaveBeenCalledTimes(1);
+        expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("content"));
+        expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("tab-turn"));
+        expect(onTimeout).toHaveBeenCalledWith(expect.arrayContaining(["content", "tab-turn"]));
+
+        errSpy.mockRestore();
+        dispose();
+    });
+});
