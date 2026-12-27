@@ -112,6 +112,33 @@ async fn showing_the_pane_of_an_agent_that_was_running_resumes_it() {
     }
 }
 
+/// AgentMux stopped the agent by itself (idle with no view) and its pane is shown again, as when a closed window is reopened:
+/// that runs it in its session, and its record kept saying stopped, so the pane said "Stopped" beside a live process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_agentmux_stopped_runs_it_and_records_it_as_running() {
+    let state = test_state();
+    let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+    let mut window = state.event_bus.register_ws("shown-again", "t");
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state, &id, "idle with no view");
+    // The stop is older than the reopening, by more than the clock's own step.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(show_pane(&state, &id), "running");
+    assert_eq!(desired(&state, &id).as_deref(), Some("running"));
+    let meta = state.mstore.must_get::<Block>(&id).unwrap().meta;
+    assert!(meta.get("agent:stopped_by_agentmux").is_none_or(serde_json::Value::is_null), "{meta:?}");
+    let mut told = None;
+    while let Ok(frame) = window.priority.try_recv() {
+        if frame["eventtype"] == "waveobj:update" && frame["oref"] == format!("block:{id}") {
+            told = frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string);
+        }
+    }
+    assert_eq!(told.as_deref(), Some("running"), "the open windows are told");
+
+    blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
+    blockcontroller::delete_controller(&id);
+}
+
 /// A window that opens an agent's pane and a start of the agent asked for its process at the same moment, and it was run twice:
 /// the second ended what the first had just started.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
