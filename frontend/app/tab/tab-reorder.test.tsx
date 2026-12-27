@@ -45,7 +45,12 @@ vi.mock("@/util/platformutil", async (importOriginal) => ({
     isWindows: () => true,
 }));
 
-import { takeTabBarTearOff } from "@/app/drag/drag-payload";
+import {
+    getCurrentDragPayload,
+    isTabHeldInWindow,
+    setCurrentDragPayload,
+    takeTabBarTearOff,
+} from "@/app/drag/drag-payload";
 import { beginDrag, endDrag, markReleased, session } from "@/app/drag/drag-session";
 import { tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { dragActivatedTabIds, startWindowTabDrag } from "./tabbar-dnd";
@@ -232,5 +237,33 @@ describe("a window tab released below the strip", () => {
             location: { current: { input: { clientX: 200, clientY: 200 }, dropTargets: [] } },
         });
         expect(takeTabBarTearOff()).toBe(true);
+    });
+});
+
+describe("a window tab released just off the strip", () => {
+    /** Releases tab-1 above the strip but inside the margin, after `ending` has run, and says whether it is held. */
+    async function releaseJustAbove(ending: () => void) {
+        mount();
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        setCurrentDragPayload({ kind: "tab", tabId: "tab-1", workspaceId: "ws-1" });
+        ending();
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: { clientX: 200, clientY: -10 }, dropTargets: [] } },
+        });
+        const payload = getCurrentDragPayload();
+        setCurrentDragPayload(null);
+        return payload != null && isTabHeldInWindow(payload);
+    }
+
+    it("is held in the window", async () => {
+        expect(await releaseJustAbove(() => dragEndWithEffect("move"))).toBe(true);
+    });
+
+    // With no `dragend`, the position is the last one seen over the window, not where the button came up.
+    it("is left to the drag monitor when the drag has no dragend of its own", async () => {
+        expect(await releaseJustAbove(() => {})).toBe(false);
     });
 });
