@@ -26,10 +26,35 @@ const usageUpdate = (used: unknown, size: unknown = 200_000) => ({
 });
 
 describe("ACP usage_update", () => {
-    it("is read only for a format measured to send it", () => {
+    it("is read for every ACP format, and only for those", () => {
         expect(contextReaderFor("opencode-acp").observe(usageUpdate(15_695))?.tokens).toBe(15_695);
-        expect(contextReaderFor("acp").observe(usageUpdate(15_695))).toBeNull();
-        expect(contextReaderFor("claude-stream-json").observe(usageUpdate(15_695))).toBeNull();
+        expect(contextReaderFor("acp").observe(usageUpdate(15_695))?.tokens).toBe(15_695);
+        for (const format of ["claude-stream-json", "codex-json", "msp"]) {
+            expect(contextReaderFor(format).observe(usageUpdate(15_695))).toBeNull();
+        }
+    });
+
+    it("reads how full the conversation is, never what a turn of many calls used", () => {
+        // An Antigravity turn: each usage_update carries the conversation's size in `used` and, apart from it, the
+        // turn's running total (`turnUsage`), which passes the window after a few calls. So does the answer's `usage`.
+        const call = (used: number, total: number) => {
+            const line = usageUpdate(used, 1_000_000);
+            const turnUsage = { inputTokens: total / 10, cachedReadTokens: total - total / 10, outputTokens: 4_000 };
+            return { ...line, params: { ...line.params, update: { ...line.params.update, _meta: { antigravity: { turnUsage } } } } };
+        };
+        const lines = [
+            { jsonrpc: "2.0", id: 2, result: { sessionId: "ses_1", models: { currentModelId: "gemini-3.8-flash" } } },
+            call(190_000, 190_000),
+            call(200_000, 390_000),
+            call(210_000, 1_600_000),
+            { jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn", usage: { inputTokens: 160_000, cachedReadTokens: 1_440_000, outputTokens: 4_000 } } },
+        ];
+        const reader = contextReaderFor("acp");
+        expect(lines.flatMap((l) => reader.observe(l)?.tokens ?? [])).toEqual([190_000, 200_000, 210_000]);
+        // The same after a reload, from the stored lines.
+        const parsed = parseHistoryLines(lines.map((l) => JSON.stringify(l)), "acp", "agent");
+        expect(parsed.lastContext).toMatchObject({ tokens: 210_000, model: "gemini-3.8-flash" });
+        expect(parsed.reportedContextWindows).toEqual({ "gemini-3.8-flash": 1_000_000 });
     });
 
     it("reads usage_update on the model session/new named", () => {
@@ -72,8 +97,10 @@ describe("ACP usage_update", () => {
         const tail = parseHistoryLines(lines.slice(1), "opencode-acp", "agent");
         expect(tail.lastContext).toMatchObject({ tokens: 15_695, model: "OpenCode" });
         expect(tail.reportedContextWindows).toEqual({ OpenCode: 200_000 });
-        // A plain ACP pane reads none of it.
-        expect(parseHistoryLines(lines, "acp", "agent").lastContext).toBeNull();
+        // The other ACP harnesses' panes seed the same way; with no model named, the window is kept all the same.
+        const other = parseHistoryLines(lines.slice(1), "acp", "agent");
+        expect(other.lastContext).toMatchObject({ tokens: 15_695, model: "this agent" });
+        expect(other.reportedContextWindows).toEqual({ "this agent": 200_000 });
     });
 });
 
