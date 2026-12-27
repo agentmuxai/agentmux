@@ -8,7 +8,7 @@
 use super::two_srv::{listen_again, listen_at, listen_on, start_host, start_viewer, Host, Seeded};
 use crate::backend::lan::envelope;
 use crate::backend::remote_panes::by_list::{self, Offered, PairProof, CHALLENGE_PATH, PAIR_PATH};
-use crate::backend::remote_panes::host::{Host as There, Refusal};
+use crate::backend::remote_panes::host::{pair as pair_by_link, Host as There, Refusal};
 use crate::backend::rpc_types::CommandLanComputersSetData;
 use crate::backend::tower::peers::{test_support::peers_in, Peer, Peers};
 use crate::backend::viewer::client::pinned_client;
@@ -125,6 +125,35 @@ async fn ticking_one_computer_changes_nothing_for_a_phone_or_a_link_paired_compu
     assert_eq!(host.state.mstore.viewer_device_list().unwrap(), before);
     assert_eq!(viewer.get(&linked, "/agentmux/viewer/hello").await.unwrap().status(), 403, "still off for links");
     assert_eq!(viewer.get(&phone, "/agentmux/viewer/hello").await.unwrap().status(), 200);
+}
+
+/// A computer paired by link that is then ticked keeps one entry, the list's, under the id it had: what is open on it
+/// goes on, and no older entry answers for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_connect_takes_over_the_pairing_by_link_with_the_same_computer() {
+    let (host, own, mine) = host_with_my_computer();
+    host.allow_computers(true);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, tokens) = peers_in(dir.path());
+    let link = || {
+        let (ip, port, fp) = (host.addr.ip(), host.addr.port(), &host.fingerprint);
+        format!("agentmux://pair?v=1&host={ip}&port={port}&fp={fp}&code={}&hostname=studio", host.new_pairing_code())
+    };
+    let first = pair_by_link(peers, &link(), "laptop").await.unwrap();
+    let second = pair_by_link(peers, &link(), "laptop").await.unwrap();
+    assert_eq!(peers.computers().len(), 2);
+    host.allow_computers(false);
+    tick(&host, &mine, true, false).await;
+
+    let listed = connect(peers, &host, &own, &SEED).await.unwrap();
+
+    let kept = peers.computers();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!((kept[0].id.as_str(), kept[0].install_id.as_str()), (first.id.as_str(), own.as_str()));
+    assert_ne!(listed.id, second.id);
+    let secrets: std::collections::BTreeSet<_> = tokens.0.lock().unwrap().keys().cloned().collect();
+    assert_eq!(secrets, [listed.secret_key(), listed.signing_key_secret()].into_iter().collect());
+    assert_eq!(status_of(peers, &listed).await, Ok("off".to_string()), "let in by the list, links being off");
 }
 
 #[tokio::test(flavor = "multi_thread")]

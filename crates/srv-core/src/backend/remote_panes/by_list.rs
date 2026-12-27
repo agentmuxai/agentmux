@@ -108,16 +108,24 @@ pub async fn says_not_ticked(peer: &Peer, seed: &[u8; 32]) -> bool {
 }
 
 /// Connect to `offered` as `my_name`, signing with this install's key `seed`, and keep the pairing. A computer already
-/// paired by its list keeps its entry, so what is open on it goes on with the new address and token.
+/// paired by its list keeps its entry, so what is open on it goes on with the new address and token. So does one paired
+/// by link before: the list's pairing takes that entry over, and no second one is left to answer for the same computer.
 pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], my_name: &str) -> Result<Peer, ConnectError> {
     let client = pinned_client_connecting(&offered.fingerprint, ADDRESS_TIMEOUT, TIMEOUT)?;
-    let earlier = peers.computers().into_iter().find(|p| !p.install_id.is_empty() && p.install_id == offered.install_id);
+    let fingerprint = offered.fingerprint.to_ascii_lowercase();
+    let kept = peers.computers();
+    // A pairing by link pinned to this same certificate is one with this same computer.
+    let by_link = |p: &Peer| p.install_id.is_empty() && p.fingerprint.eq_ignore_ascii_case(&fingerprint);
+    let earlier = kept
+        .iter()
+        .find(|p| !p.install_id.is_empty() && p.install_id == offered.install_id)
+        .or_else(|| kept.iter().find(|p| by_link(p)));
     let mut peer = Peer {
-        id: earlier.map_or_else(|| uuid::Uuid::new_v4().to_string(), |p| p.id),
+        id: earlier.map_or_else(|| uuid::Uuid::new_v4().to_string(), |p| p.id.clone()),
         hostname: offered.hostname.clone(),
         host: offered.address.clone(),
         port: offered.port,
-        fingerprint: offered.fingerprint.to_ascii_lowercase(),
+        fingerprint: fingerprint.clone(),
         device_id: String::new(),
         paired_ms: agentmux_common::time::now_ms(),
         computer: true,
@@ -150,5 +158,13 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
         peer.channel = token.channel;
     }
     peer.device_id = token.device_id;
-    Ok(peers::keep(peers, peer, token.token, Some(key.pkcs8().to_string())).await?)
+    let peer = peers::keep(peers, peer, token.token, Some(key.pkcs8().to_string())).await?;
+    for old in kept.iter().filter(|old| old.id != peer.id && by_link(old)) {
+        let id = old.id.clone();
+        // The keychain deletes may wait on the OS: off the async workers.
+        if let Ok(Err(e)) = tokio::task::spawn_blocking(move || peers.forget(&id)).await {
+            tracing::warn!(error = %e, "viewer offer: could not forget the pairing by link this one replaces");
+        }
+    }
+    Ok(peer)
 }
