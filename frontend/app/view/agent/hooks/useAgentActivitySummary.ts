@@ -4,15 +4,11 @@
 /**
  * useAgentActivitySummary — drives the session-goal title in the agent pane header.
  *
- * Fires when a turn ENTERS `Submitting` — i.e. right when the user submits a
- * new message — not on turn completion. The goal a session is working toward
- * can only change at the point the user says something new; the agent's own
- * tool calls afterward never change it, so there's no reason to wait for a
- * (possibly long, multi-tool-call) turn to finish before re-evaluating the
- * title. This also means the backend no longer needs to read a FileStore
- * output tail for this call — `TurnPhase.Submitting.pendingContent` already
- * carries the literal text just submitted (threaded through via
- * `TurnStart.content`, see agent-pane-state/reducer-turn.ts).
+ * Prepares when a turn ENTERS `Submitting` — i.e. right when the user submits a
+ * new message — and sends the ambient title model call when the phase leaves
+ * `Submitting` for a started turn (e.g. `Streaming`), not on turn completion.
+ * A message that fails to start (e.g. refused by AgentMux) reverts to `Idle`
+ * via `TurnStartFailed` and never asks the title model for a summary.
  *
  * Sends that text, plus the CURRENTLY DISPLAYED title (already in block
  * meta), to the ambient model and asks it to maintain a stable,
@@ -45,7 +41,7 @@
  * (useBlockActivity.ts) when the underlying session ends.
  */
 
-import { createEffect, on, type Accessor } from "solid-js";
+import { createEffect, on, onCleanup, type Accessor } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { makeORef } from "@/app/store/mos";
@@ -61,6 +57,7 @@ import type { DocumentNode } from "../../../agent-model/types";
 import { MOS } from "@/app/store/global";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
 import { META_TITLE } from "@/app/store/meta-keys";
+import { addEventListener } from "@/app/store/agent-pane-state-store";
 
 interface UseAgentActivitySummaryOptions {
     blockId: string;
@@ -71,38 +68,93 @@ interface UseAgentActivitySummaryOptions {
     document?: Accessor<DocumentNode[]>;
 }
 
+interface PendingTitleRequest {
+    wordTarget: number;
+    userMessage: string;
+    activity: string[] | undefined;
+    turn: number;
+    refresh: boolean;
+}
+
+interface BaselineMeta {
+    lastPrompt: unknown;
+    lastPromptAt: unknown;
+    humanTurns: unknown;
+}
+
 export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): void {
     const { blockId, turnPhase, getRootWidth } = opts;
 
-    let pendingRollback: {
-        lastPrompt: unknown;
-        lastPromptAt: unknown;
-        humanTurns: unknown;
-    } | null = null;
+    let pendingTitleRequest: PendingTitleRequest | null = null;
+    let pendingRollback: BaselineMeta | null = null;
+    let capturedBaseline: BaselineMeta | null = null;
+    let writeInFlight: Promise<unknown> = Promise.resolve();
+
+    const performRollback = () => {
+        if (!pendingRollback) return;
+        const rollback = pendingRollback;
+        pendingRollback = null;
+        pendingTitleRequest = null;
+        rewindHumanTurns(blockId, rollback.humanTurns);
+        // Let the rollback wait for any in-flight write to land first so order is preserved.
+        const doRollback = () =>
+            ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
+                [META_HUMAN_TURNS]: rollback.humanTurns,
+                [META_LAST_PROMPT]: rollback.lastPrompt,
+                [META_LAST_PROMPT_AT]: rollback.lastPromptAt,
+            } as any);
+        writeInFlight = writeInFlight.then(doRollback, doRollback);
+        fireAndForget(() => writeInFlight);
+    };
+
+    // Roll back only on a failed start ("turn-start-failed" event emitted by reducer).
+    // Idle is also reached by TurnReset, useBlockActivity session end, etc., which must not
+    // bring an old conversation's line back.
+    const removeListener = addEventListener((evBlockId, event) => {
+        if (evBlockId !== blockId) return;
+        if (event.type === "turn-start-failed") {
+            performRollback();
+        }
+    });
+    onCleanup(removeListener);
 
     // `defer: true` — skip the run at mount. A freshly-opened pane whose
     // live turnPhase happens to already be Submitting (e.g. reattaching
     // mid-turn) shouldn't immediately fire; the next genuine submission will.
     createEffect(on(turnPhase, (phase) => {
         if (phase.kind === "Idle") {
-            if (pendingRollback) {
-                const rollback = pendingRollback;
+            // Any transition to Idle that was NOT turn-start-failed (e.g. TurnReset)
+            // drops the kept values so the line stays cleared.
+            pendingTitleRequest = null;
+            queueMicrotask(() => {
                 pendingRollback = null;
-                rewindHumanTurns(blockId, rollback.humanTurns);
-                fireAndForget(() =>
-                    ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
-                        [META_HUMAN_TURNS]: rollback.humanTurns,
-                        [META_LAST_PROMPT]: rollback.lastPrompt,
-                        [META_LAST_PROMPT_AT]: rollback.lastPromptAt,
-                    } as any)
-                );
-            }
+                capturedBaseline = null;
+            });
             return;
         }
 
         if (phase.kind !== "Submitting") {
-            // Once the turn moves to Streaming, Done, Interrupting, etc., it genuinely started.
+            // The phase left Submitting for a started one (Streaming, Done, Interrupting, Disconnected).
+            // Fire any pending ambient title request now that the turn genuinely started.
+            if (pendingTitleRequest) {
+                const req = pendingTitleRequest;
+                pendingTitleRequest = null;
+                RpcApi.AgentActivitySummaryCommand(
+                    TabRpcClient,
+                    {
+                        block_id: blockId,
+                        word_target: req.wordTarget,
+                        generation: Date.now(),
+                        user_message: req.userMessage,
+                        activity: req.activity,
+                        turn: req.turn,
+                        refresh: req.refresh,
+                    },
+                    { timeout: AMBIENT_TITLE_PULL_TIMEOUT_MS },
+                ).catch(() => {});
+            }
             pendingRollback = null;
+            capturedBaseline = null;
             return;
         }
 
@@ -116,20 +168,28 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         // (agent-pane-state/types.ts) for why this is defense-in-depth on
         // top of, not instead of, never putting real content in
         // `pendingContent` for a hidden turn in the first place.
-        if (phase.hidden) return;
-        // AgentMux's "# Session Context" startup message isn't the user's
-        // prompt either: kept, it became the Swarm row's line and the title
-        // model's input (SPEC_CONTEXT_DELIVERY_2026_09_30.md §9 C3).
-        if (STARTUP_HEADING_RE.test(phase.pendingContent)) return;
+        // A hidden turn or startup message returns before kept values are touched.
+        // Clear them so its failure cannot roll back an older message.
+        if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
+            pendingTitleRequest = null;
+            pendingRollback = null;
+            capturedBaseline = null;
+            return;
+        }
 
-        // Capture previous values before updating: if the turn fails to start
-        // (e.g. refused by srv, TurnStartFailed), reverting to Idle restores them.
         const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
-        pendingRollback = {
-            lastPrompt: meta?.[META_LAST_PROMPT] ?? null,
-            lastPromptAt: meta?.[META_LAST_PROMPT_AT] ?? null,
-            humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
-        };
+
+        // Capture previous values before updating. If two refused messages happen
+        // in a row, preserve the existing baseline from before the first refusal
+        // so block meta latency doesn't treat the first refused words as the baseline.
+        if (!capturedBaseline) {
+            capturedBaseline = {
+                lastPrompt: meta?.[META_LAST_PROMPT] ?? null,
+                lastPromptAt: meta?.[META_LAST_PROMPT_AT] ?? null,
+                humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
+            };
+        }
+        pendingRollback = capturedBaseline;
 
         // Remember what the user asked, for the swarm row's fallback line when no
         // generated title exists (store/swarm-line.ts). Only a message with a goal
@@ -144,35 +204,32 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         const turn = nextHumanTurn(blockId, meta?.[META_HUMAN_TURNS]);
         const currentTitle = meta?.[META_TITLE];
         const hasTitle = typeof currentTitle === "string" && isUsableTitle(currentTitle);
-        fireAndForget(() =>
-            ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
-                [META_HUMAN_TURNS]: turn,
-                ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt, [META_LAST_PROMPT_AT]: Date.now() } : {}),
-            } as any)
-        );
+
+        const writePromise = ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
+            [META_HUMAN_TURNS]: turn,
+            ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt, [META_LAST_PROMPT_AT]: Date.now() } : {}),
+        } as any);
+        writeInFlight = writeInFlight.then(() => writePromise, () => writePromise);
+        fireAndForget(() => writeInFlight);
+
         // An aged title is judged afresh: the model is not shown it, so "still the same goal" is
         // not the easy answer (title-schedule.ts `isTitleAged`).
         const request = titleRequest(hasTitle, turn, isTitleAged(meta, turn, Date.now()));
-        if (request === "none") return;
+        if (request === "none") {
+            pendingTitleRequest = null;
+            return;
+        }
         const rootWidth = getRootWidth() ?? 400;
         const textWidth = Math.max(0, rootWidth - 280);
         const wordTarget = Math.max(5, Math.min(12, Math.floor(textWidth / 48)));
 
-        // The backend stores the title and reports the spend (ambient/spend.rs).
-        RpcApi.AgentActivitySummaryCommand(
-            TabRpcClient,
-            {
-                block_id: blockId,
-                word_target: wordTarget,
-                generation: Date.now(),
-                user_message: phase.pendingContent,
-                activity: opts.document && recentActivityEntries(opts.document()),
-                turn,
-                refresh: request === "refresh",
-            },
-            { timeout: AMBIENT_TITLE_PULL_TIMEOUT_MS },
-        ).catch(() => {
-            // Silently ignore — the header just stays on its last title.
-        });
+        // Remember the request at Submitting and send it when the phase leaves Submitting for a started one.
+        pendingTitleRequest = {
+            wordTarget,
+            userMessage: phase.pendingContent,
+            activity: opts.document && recentActivityEntries(opts.document()),
+            turn,
+            refresh: request === "refresh",
+        };
     }, { defer: true }));
 }
