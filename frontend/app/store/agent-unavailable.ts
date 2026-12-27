@@ -59,6 +59,9 @@ export interface AgentUnavailable {
 /** Srv's title for a sign-in failure where there is no sign-in to use (`failure_rules.rs`): no request was refused. */
 export const NOT_SIGNED_IN_TITLE = "Not signed in";
 
+/** Srv's title for an agent with no account linked at spawn time (`failure.rs` `NO_ACCOUNT_LINKED_TITLE`). */
+export const NO_ACCOUNT_LINKED_TITLE = "No account linked";
+
 /**
  * Why the agent can't start a turn, or `null` when it can. A turn in flight wins: it is
  * evidence the agent can work. A usage limit counts until its reset passes (with no
@@ -81,7 +84,8 @@ export function unavailableOfMeta(
         limitWindow?: unknown;
     };
     if (code === "auth") {
-        const none = (failure as { title?: unknown }).title === NOT_SIGNED_IN_TITLE;
+        const title = (failure as { title?: unknown }).title;
+        const none = title === NOT_SIGNED_IN_TITLE || title === NO_ACCOUNT_LINKED_TITLE;
         return { reason: "signed_out", ...(none ? { notSignedIn: true as const } : {}) };
     }
     const providerBusy = isProviderBusy(meta);

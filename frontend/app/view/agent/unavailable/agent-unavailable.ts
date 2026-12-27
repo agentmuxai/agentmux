@@ -20,7 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -303,7 +303,7 @@ const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
 /** A "not signed in" record: from before any turn, or for want of a sign-in to use. No provider refused anything. */
 function nothingRefused(failure: { turnAttempted?: boolean; title?: string }): boolean {
-    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE;
+    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE || failure.title === NO_ACCOUNT_LINKED_TITLE;
 }
 
 function notStarted(f: UnavailableFacts): boolean {

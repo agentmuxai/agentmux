@@ -38,6 +38,7 @@ import { onSubagentNamed, withSubagentName } from "./subagent-naming";
 import { withAgentProgress, withAgentStatus } from "./swarm-updates";
 import { askOnce, dropReloads, reloadSoon } from "./swarm-reload";
 import { refetchAbsentWindowBlocks } from "./swarm-block-heal";
+import { openAgentBlockIds } from "./swarm-open-panes";
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -1575,9 +1576,10 @@ export class SwarmViewModel {
         const progressByBlock = this.progressAtom();
 
         // Include parent block IDs from subagents as fallback for agent panes
-        // that registered subagents before their own registration propagated.
+        // that registered subagents before their own registration propagated,
+        // and open agent panes that lack controllers (e.g. launch stopped at sign-in).
         const parentIds = subagents.map((s) => s.parent_block_id).filter(Boolean);
-        const allBlockIds = [...new Set([...blockIds, ...parentIds])];
+        const allBlockIds = [...new Set([...blockIds, ...parentIds, ...openAgentBlockIds()])];
 
         // Collected from the WorkflowDispatch rows actually produced below, not derived from the
         // raw dispatch list, so stabilizeGroupIdentity's cache retains keys only for dispatches
@@ -1594,11 +1596,8 @@ export class SwarmViewModel {
             // other fetch error leaves it `null`).
             const isLoading = MOS.getMuxObjectLoadingAtom(`block:${blockId}`)() !== false;
             if (!hasRenderableBlock(block, isLoading) || holdsNoAgent(block?.meta)) return [];
-            const agentName =
-                (block?.meta?.["agentName"] as string | undefined)?.trim() ||
-                "Agent";
-            const agentProvider =
-                (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
+            const agentName = (block?.meta?.["agentName"] as string | undefined)?.trim() || "Agent";
+            const agentProvider = (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
             // The same function the pane tab tooltip uses, so the two cannot disagree.
             const activitySummary = readSwarmSummary(block?.meta);
             const contextTokens = swarmContextTokens(block?.meta);

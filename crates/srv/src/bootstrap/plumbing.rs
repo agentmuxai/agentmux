@@ -195,7 +195,7 @@ pub fn build_app_state(
         lsp_supervisor: net.lsp_supervisor.clone(),
         local_web_url: net.local_web_url.clone(),
         http_client: build_bounded_http_client(),
-        local_http_client: crate::http_client::local_client_with(|b| b.timeout(CROSS_INSTANCE_TIMEOUT)),
+        local_http_client: crate::http_client::local_client_with(|b| b.timeout(CROSS_INSTANCE_TIMEOUT).connect_timeout(crate::server::lan_retry::CONNECT_LIMIT)),
         host_ipc: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: config.host_reg_secret.clone(),
         process_tracker: net.process_tracker.clone(),
