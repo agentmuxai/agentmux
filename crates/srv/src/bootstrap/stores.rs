@@ -197,6 +197,18 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
             tracing::info!(sealed, "forks: the mark of each now says which runtime its copied history came from");
         }
     }
+    // What a locked keyring made this start leave undone is done once an unlock has brought the Vault key: the sealing
+    // passes, the token index, the keys withheld from transcripts and the forks' marks.
+    {
+        let (mstore, identity_store, transcripts) = (mstore.clone(), identity_store.clone(), global_transcript_store.clone());
+        crate::muxbus::delivery_status::on_vault_key_back(move || {
+            seal_and_attach_token_index(&mstore, &identity_store);
+            mstore.withhold_stored_keys();
+            if let Some(transcripts) = &transcripts {
+                backend::agent_session::fork_history::seal_existing_forks(transcripts, &mstore);
+            }
+        });
+    }
     let (saga_log, saga_id_seed) = open_saga_log(&db_dir);
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);

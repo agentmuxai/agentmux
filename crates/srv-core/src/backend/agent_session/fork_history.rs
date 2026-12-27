@@ -161,7 +161,10 @@ fn write_sealed_mark(gfs: &FileStore, fork_zone: &str, parent: &str, runtime: Wr
     mark["from"] = serde_json::json!(parent);
     mark["runtime"] = serde_json::json!(runtime_name);
     mark["upto"] = serde_json::json!(upto);
-    mark["sig"] = serde_json::json!(sign_fork_mark(fork, parent, runtime, upto));
+    // With no key yet (a locked keyring) the mark is left unsigned: the pass that seals older marks signs it after the unlock.
+    if let Some(sig) = sign_fork_mark(fork, parent, runtime, upto) {
+        mark["sig"] = serde_json::json!(sig);
+    }
     write_zone_file(gfs, fork_zone, FORK_MARK_FILE, mark.to_string().as_bytes())
 }
 

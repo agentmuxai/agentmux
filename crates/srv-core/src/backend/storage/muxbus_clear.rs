@@ -84,6 +84,9 @@ fn agent_credential_prefix_for_scope(scope: Option<&str>) -> String {
     crate::muxbus::gateway::scoped_prefix_in(agent_credential_prefix_for(channel().as_deref(), store_is_channel_local()), scope)
 }
 
+/// What a sign-out is told while the keyring that holds the sign-in is locked.
+pub const SIGN_OUT_LOCKED: &str = "the keyring is locked: unlock the keyring first, then sign out";
+
 impl Store {
     /// Clear the sign-in stored for the gateway recorded in `cloud-gateway.json`, when it differs from the gateway in
     /// use: the keychain entries, the SQL row and the per-agent credentials under that gateway's scope. A sign-out
@@ -158,6 +161,10 @@ impl Store {
     }
 
     pub(super) fn muxbus_clear_scoped(&self, scope: Option<&str>) -> Result<(), StoreError> {
+        // Refused before anything goes: a locked keyring keeps the tokens, so removing the row would only look like a sign-out.
+        if crate::identity::linux_keyring::refuse_while_locked().is_err() {
+            return Err(StoreError::Other(SIGN_OUT_LOCKED.to_string()));
+        }
         // reagent P1 on #2260: without this lock, a concurrent muxbus_save
         // (broker refresh or muxbus.login) can commit its keychain + SQL
         // write after this function's own delete runs, silently

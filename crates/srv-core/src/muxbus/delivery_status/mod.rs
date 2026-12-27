@@ -137,8 +137,12 @@ fn set_keyring_locked(locked: bool) {
     apply(effects);
 }
 
+static ON_VAULT_KEY_BACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
 /// What was left out for want of the Vault key is read again by `again`, once an unlock has brought the key.
-pub fn on_vault_key_back(_again: impl Fn() + Send + Sync + 'static) {}
+pub fn on_vault_key_back(again: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_VAULT_KEY_BACK.set(Box::new(again));
+}
 
 /// The keyring is unlocked again: the status says so, and a subscriber that is not connected reads the sign-in now.
 pub fn keyring_unlocked() {
@@ -149,10 +153,14 @@ fn keyring_unlocked_with(reload: impl FnOnce()) {
     set_keyring_locked(false);
     // The Vault key was not read while it was locked, and some of its readers only look at the copy already read. A
     // thread of its own: this is called from the tick, and reading the store blocks.
-    std::thread::spawn(|| {
-        if let Err(e) = crate::backend::vault::seal::stored_key() {
-            tracing::warn!(error = %e, "the Vault key could not be read after the unlock");
+    std::thread::spawn(|| match crate::backend::vault::seal::stored_key() {
+        Ok(Some(_)) => {
+            if let Some(again) = ON_VAULT_KEY_BACK.get() {
+                again();
+            }
         }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "the Vault key could not be read after the unlock"),
     });
     if status().state != MuxBusDeliveryState::Connected {
         reload();

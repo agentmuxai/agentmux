@@ -8,7 +8,7 @@
 //! unlocks a locked collection before writing (which can show a dialog). A mint must never be what
 //! shows that dialog: it reads the default collection's `Locked` property first (reading it does not
 //! prompt), and when locked it refuses with a line naming what the person can do, instead of calling
-//! Unlock. Unlocking the keyring, or using the Vault once, makes the next mint succeed.
+//! Unlock. The next mint succeeds once the keyring is unlocked, with Unlock in the Vault or by another program.
 //!
 //! The probe reads no secret, so its session is a plain one: no key is negotiated with the keyring
 //! daemon for a call that may be given up half way.

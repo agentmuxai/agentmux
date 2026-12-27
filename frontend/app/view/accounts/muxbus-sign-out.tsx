@@ -11,11 +11,12 @@
 import { Button } from "@/app/element/ui";
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
-import { muxbusDelivery, muxbusSignOutWarning } from "@/store/muxbus-delivery";
+import { muxbusDelivery, muxbusOnlyLocked, muxbusSignOutWarning } from "@/store/muxbus-delivery";
 import type { MuxBusController } from "./AgentMuxConnectPanel";
 
 import "./muxbus-sign-out.scss";
 import { t } from "@/app/i18n/i18n";
+import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 
 interface MuxBusSignOutButtonProps {
     muxbus: MuxBusController;
@@ -28,6 +29,8 @@ interface MuxBusSignOutButtonProps {
 export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Element {
     const [confirming, setConfirming] = createSignal(false);
     const warning = () => muxbusSignOutWarning(muxbusDelivery());
+    // A locked keyring can't delete the sign-in: Unlock is offered, and no sign-out until then.
+    const locked = () => muxbusOnlyLocked(muxbusDelivery());
     // Back online while asking: nothing left to warn about.
     createEffect(() => {
         if (!warning()) setConfirming(false);
@@ -54,13 +57,18 @@ export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Elemen
             {(text) => (
                 <div class="muxbus-signout-confirm" role="alert">
                     <span class="muxbus-signout-warning">{text()}</span>
+                    <Show when={locked()}>
+                        <MuxBusKeyringUnlock />
+                    </Show>
                     <div class="muxbus-signout-actions">
                         <Button tone="accent" onClick={() => setConfirming(false)}>
                             {t("muxbusSignOut.keep")}
                         </Button>
-                        <Button tone="danger" busy={props.muxbus.loading()} onClick={signOut}>
-                            {t("muxbusSignOut.signOutAnyway")}
-                        </Button>
+                        <Show when={!locked()}>
+                            <Button tone="danger" busy={props.muxbus.loading()} onClick={signOut}>
+                                {t("muxbusSignOut.signOutAnyway")}
+                            </Button>
+                        </Show>
                     </div>
                 </div>
             )}

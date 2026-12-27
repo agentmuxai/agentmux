@@ -24,7 +24,8 @@
 //! lines untyped.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, Mac};
 use serde_json::{Map, Value};
@@ -36,6 +37,9 @@ type HmacSha256 = Hmac<Sha256>;
 const KEY_ACCOUNT: &str = "transcript-origin-key";
 
 static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+/// When a locked keyring last refused the read, so that it isn't looked at for every line.
+static REFUSED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// The signing key. Kept in the OS keychain, which on macOS trusts only this
 /// build's code identity, so it survives a restart and a reader can't fetch
@@ -43,28 +47,48 @@ static KEY: OnceLock<[u8; 32]> = OnceLock::new();
 /// keychain that asks for consent or fails, a `task dev` build) it is a random key for this
 /// process only: records written in an earlier run then don't verify, and are
 /// shown untyped, never as the human. A key in a plain file is not offered.
-fn key() -> &'static [u8; 32] {
+///
+/// `None` while a locked keyring keeps the stored key out of reach (Linux): nothing is signed or believed then, and no
+/// other key stands in for it, so what is written after the unlock is signed with the same key as before.
+fn key() -> Option<&'static [u8; 32]> {
     // Never the real keychain from a unit test.
     let dev = matches!(agentmux_common::RuntimeMode::from_env(), Some(agentmux_common::RuntimeMode::Dev { .. }));
     if cfg!(any(test, feature = "test-support")) || !keychain_holds_key(dev, crate::identity::secret_store::backend_name()) {
-        return KEY.get_or_init(random_key);
+        return Some(KEY.get_or_init(random_key));
     }
-    settle(&KEY, stored_key, || false, crate::identity::linux_keyring::seen_locked).expect("a key, stored or this run's")
+    let read = || {
+        stored_key().inspect_err(|_| {
+            if crate::identity::linux_keyring::seen_locked() {
+                *REFUSED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            }
+        })
+    };
+    let looked_just_now = || REFUSED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < LOOK_AGAIN);
+    settle(&KEY, read, looked_just_now, crate::identity::linux_keyring::seen_locked)
 }
 
 /// The key to sign with: the stored one once it has been read.
 fn settle<'a>(
     kept: &'a OnceLock<[u8; 32]>,
     read: impl FnOnce() -> Result<[u8; 32], String>,
-    _looked_just_now: impl Fn() -> bool,
-    _locked: impl Fn() -> bool,
+    looked_just_now: impl Fn() -> bool,
+    locked: impl Fn() -> bool,
 ) -> Option<&'a [u8; 32]> {
-    Some(kept.get_or_init(|| {
-        read().unwrap_or_else(|e| {
+    if let Some(key) = kept.get() {
+        return Some(key);
+    }
+    if locked() && looked_just_now() {
+        return None;
+    }
+    match read() {
+        Ok(key) => Some(kept.get_or_init(|| key)),
+        // Locked is not "there is none": nothing is settled, and the next look reads it.
+        Err(_) if locked() => None,
+        Err(e) => {
             tracing::warn!("transcript origin key: {e}; using one for this run only");
-            random_key()
-        })
-    }))
+            Some(kept.get_or_init(random_key))
+        }
+    }
 }
 
 /// Whether this process keeps the key in the OS keychain. The keychain item is one per computer
@@ -174,11 +198,7 @@ pub fn echoed_prompt(line: &str) -> Option<String> {
 
 /// The MAC over what a viewer will believe. `amx` is the object without its
 /// `sig` and `verified`.
-fn mac(owner: &str, record: &Value, amx: &Map<String, Value>) -> Vec<u8> {
-    mac_with(key(), owner, record, amx)
-}
-
-fn mac_with(key: &[u8; 32], owner: &str, record: &Value, amx: &Map<String, Value>) -> Vec<u8> {
+fn mac(owner: &str, record: &Value, amx: &Map<String, Value>) -> Option<Vec<u8>> {
     // A user record's words; any other record (an agent's own line) is bound whole, minus its `amx`, so a stamp can't
     // be copied onto other content.
     let own;
@@ -191,14 +211,14 @@ fn mac_with(key: &[u8; 32], owner: &str, record: &Value, amx: &Map<String, Value
         None => &Value::Null,
     };
     let content_hash = Sha256::digest(canonical(content).as_bytes());
-    let mut m = HmacSha256::new_from_slice(key).expect("hmac takes any key length");
+    let mut m = HmacSha256::new_from_slice(key()?).expect("hmac takes any key length");
     m.update(b"amx-v1\0");
     m.update(owner.as_bytes());
     m.update(b"\0");
     m.update(&content_hash);
     m.update(b"\0");
     m.update(canonical(&Value::Object(amx.clone())).as_bytes());
-    m.finalize().into_bytes().to_vec()
+    Some(m.finalize().into_bytes().to_vec())
 }
 
 fn without_amx(record: &Value) -> Value {
@@ -225,7 +245,7 @@ fn is_signed(owner: &str, record: &Value) -> bool {
     if amx.contains_key("verified") {
         return false;
     }
-    let want = mac(owner, record, &without_signature(amx));
+    let Some(want) = mac(owner, record, &without_signature(amx)) else { return false };
     constant_time_eq(hex(&want).as_bytes(), sig.as_bytes())
 }
 
@@ -246,7 +266,7 @@ fn sign_in_place(owner: &str, record: &mut Value, ts_ms: i64) -> Option<()> {
     amx.remove("verified");
     amx.insert("ts_ms".to_string(), Value::from(ts_ms));
     let body = amx.clone();
-    let sig = hex(&mac(owner, &*record, &body));
+    let sig = hex(&mac(owner, &*record, &body)?);
     record["amx"].as_object_mut()?.insert("sig".to_string(), Value::String(sig));
     Some(())
 }
@@ -343,13 +363,14 @@ pub struct ForkCover {
 }
 
 /// The signature over a fork mark's facts, for the fork `fork` (agent ids): which parent, which runtime, how many bytes.
-pub fn sign_fork_mark(fork: &str, parent: &str, runtime: WriterRuntime, upto: u64) -> String {
-    let mut m = HmacSha256::new_from_slice(key()).expect("hmac takes any key length");
+/// `None` while there is no key to sign with.
+pub fn sign_fork_mark(fork: &str, parent: &str, runtime: WriterRuntime, upto: u64) -> Option<String> {
+    let mut m = HmacSha256::new_from_slice(key()?).expect("hmac takes any key length");
     for part in [b"amx-fork-v1" as &[u8], fork.as_bytes(), parent.as_bytes(), runtime.as_str().as_bytes(), upto.to_string().as_bytes()] {
         m.update(part);
         m.update(b"\0");
     }
-    hex(&m.finalize().into_bytes())
+    Some(hex(&m.finalize().into_bytes()))
 }
 
 /// What the mark `mark` (`fork.json`) of the fork `fork` says about its copied history, when its signature holds; `None`
@@ -359,7 +380,7 @@ pub fn fork_cover(fork: &str, mark: &Value) -> Option<ForkCover> {
     let runtime = WriterRuntime::parse(mark.get("runtime")?.as_str()?)?;
     let upto = mark.get("upto")?.as_u64()?;
     let sig = mark.get("sig")?.as_str()?;
-    let want = sign_fork_mark(fork, parent, runtime, upto);
+    let want = sign_fork_mark(fork, parent, runtime, upto)?;
     constant_time_eq(want.as_bytes(), sig.as_bytes()).then(|| ForkCover { parent: parent.to_string(), runtime, upto })
 }
 
@@ -496,7 +517,7 @@ pub fn resign_line(from_owner: &str, to_owner: &str, line: &[u8]) -> Option<(usi
     }
     let amx = record.get("amx")?.as_object()?;
     let old = amx.get("sig")?.as_str()?;
-    let new = hex(&mac(to_owner, &record, &without_signature(amx)));
+    let new = hex(&mac(to_owner, &record, &without_signature(amx))?);
     // Exactly one place in the line spells the old signature, as srv wrote it.
     let needle = format!("\"sig\":\"{old}\"");
     let at = find(line, needle.as_bytes())?;
@@ -730,7 +751,7 @@ mod tests {
 
     #[test]
     fn a_fork_mark_holds_only_for_its_fork_and_the_facts_it_was_signed_with() {
-        let sig = sign_fork_mark("fork", "parent", WriterRuntime::Container, 4096);
+        let sig = sign_fork_mark("fork", "parent", WriterRuntime::Container, 4096).unwrap();
         let mark = json!({ "from": "parent", "session_id": "s", "at_ms": 1, "runtime": "container", "upto": 4096, "sig": sig });
         assert_eq!(fork_cover("fork", &mark), Some(ForkCover { parent: "parent".to_string(), runtime: WriterRuntime::Container, upto: 4096 }));
         assert!(fork_cover("another-fork", &mark).is_none(), "another fork's");
