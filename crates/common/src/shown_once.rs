@@ -261,6 +261,10 @@ mod tests {
         let missed = (0..2000).filter(|_| !looks_shown_once(&made.of(&symbols, 24))).count();
         assert!(missed <= 4, "{missed} of 2000");
         assert!(looks_shown_once("made-up-plain-key-words") && looks_shown_once("\"some-more-made-up-words\","));
+        // Also with its name before it.
+        for named in ["key=made-up-plain-words", "\"password\":\"made-up-plain-words\",", "API_KEY='made-up-plain-words';", "password:made-up-plain-words"] {
+            assert!(looks_shown_once(named), "{named}");
+        }
     }
 
     #[test]

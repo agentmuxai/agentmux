@@ -3,6 +3,7 @@
 
 //! What `watch` and `eval` promise, line by line. Every case goes through the same code as the tool's call.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -325,6 +326,31 @@ const NO_KEY: &[(&str, &str)] = &[
     ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
 ];
 
+/// Words made up here, the same at each run, that the rule takes for a key: of every mix of small letters, capitals, digits and
+/// symbols, from the shortest to the longest it takes, some with the start of a known key or a name before them.
+fn made_up_words() -> Vec<String> {
+    const KINDS: [&str; 4] = ["abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"];
+    let mut seed: u64 = 159;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let mut words = vec!["made-up-plain-key-words".to_string(), "key=made-up-plain-words".to_string()];
+    for mix in 1..16 {
+        let from: Vec<char> = (0..4).filter(|kind| mix >> kind & 1 == 1).flat_map(|kind| KINDS[kind].chars()).collect();
+        for (length, times) in [(20, 80), (21, 40), (24, 40), (40, 40), (100, 10), (512, 3)] {
+            for start in ["", "sk-", "key="] {
+                for _ in 0..times {
+                    let rest: String = (start.len()..length).map(|_| from[next(from.len())]).collect();
+                    words.push(format!("{start}{rest}"));
+                }
+            }
+        }
+    }
+    words.retain(|w| agentmux_common::shown_once::looks_shown_once(w));
+    words
+}
+
 struct Check {
     state: Arc<AppState>,
     site: Site,
@@ -344,6 +370,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_field_that_only_looks_different_is_read().await;
     c.what_isnt_drawn_is_looked_at_too().await;
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
+    c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_box_with_many_buttons_is_read().await;
@@ -629,6 +656,20 @@ impl Check {
         self.page("r.click()").await;
         let again = self.read("document.querySelector('#k').textContent").await;
         self.expect(again.as_ref().is_err_and(|e| e.contains("once")), "nor when it was hidden again", &again);
+    }
+
+    /// The rule judges only the words that `read_guard.js` tells: that script's own first look must take all the rule takes.
+    async fn the_page_script_tells_every_word_the_rule_takes(&mut self) {
+        let words = made_up_words();
+        self.open("/still").await;
+        let guard = include_str!("../browser_api/scripts/read_guard.js");
+        let put = json!(words.join("\n"));
+        let told = self
+            .page(&format!("{{ const pre = document.createElement('pre'); pre.textContent = {put}; document.body.append(pre); }} ({guard})('madeUp'); madeUplook.keys().words"))
+            .await;
+        let told: HashSet<&str> = told.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let missing: Vec<&String> = words.iter().filter(|w| !told.contains(w.as_str())).take(5).collect();
+        self.expect(words.len() > 2000 && missing.is_empty(), "the page's script tells every word of thousands that the rule takes for a key", &(words.len(), missing));
     }
 
     async fn a_key_put_there_meanwhile_gives_nothing_away(&mut self) {
