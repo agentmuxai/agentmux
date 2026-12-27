@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, createComputed } from "solid-js";
 import {
     GUIDE_GRACE_MS,
     guideSpots,
@@ -17,6 +17,8 @@ import {
     hideGuide,
     hideAllGuides,
     onGuidesShown,
+    guideSpotsFor,
+    wideSpotsFor,
     type GuideSpot,
 } from "./dropGuides";
 import { DropDirection } from "./types";
@@ -147,16 +149,211 @@ describe("dropGuides", () => {
             expect(right.x).toBeGreaterThan(center.x);
         });
 
-        it("sizes spots proportionally within minimum and maximum bounds", () => {
-            // Very large pane (2000x2000): spot width capped at SPOT_W_MAX (180)
-            const largeRect: Dimensions = { top: 0, left: 0, width: 2000, height: 2000 };
-            const largeSpots = guideSpots(largeRect, "large", standardOptions, [{ id: "large", rect: largeRect }]);
-            expect(largeSpots[0].width).toBeLessThanOrEqual(180);
+        it("marks hovered pane joined in picture() when option is join without future, and none joined otherwise", () => {
+            const multiPanes = [
+                { id: "p1", rect: { top: 0, left: 0, width: 400, height: 400 } },
+                { id: "p2", rect: { top: 0, left: 400, width: 400, height: 400 } },
+            ];
 
-            // Small pane (150x150): spot width floored at SPOT_W_MIN (28)
-            const smallRect: Dimensions = { top: 0, left: 0, width: 150, height: 150 };
-            const smallSpots = guideSpots(smallRect, "small", standardOptions, [{ id: "small", rect: smallRect }]);
-            expect(smallSpots[0].width).toBeGreaterThanOrEqual(28);
+            // Join option on p1
+            const joinOptions: DropOption[] = [{ direction: DropDirection.Center, join: true }];
+            const joinSpots = guideSpots(multiPanes[0].rect, "p1", joinOptions, multiPanes);
+            expect(joinSpots[0].panes.length).toBe(2);
+            const p1Joined = joinSpots[0].panes.find((p) => p.left === 0);
+            const p2Joined = joinSpots[0].panes.find((p) => p.left === 0.5);
+            expect(p1Joined?.joined).toBe(true);
+            expect(p1Joined?.moved).toBe(false);
+            expect(p2Joined?.joined).toBe(false);
+            expect(p2Joined?.moved).toBe(false);
+
+            // Non-join option on p1
+            const nonJoinOptions: DropOption[] = [{ direction: DropDirection.Top }];
+            const nonJoinSpots = guideSpots(multiPanes[0].rect, "p1", nonJoinOptions, multiPanes);
+            expect(nonJoinSpots[0].panes.every((p) => !p.joined)).toBe(true);
+            expect(nonJoinSpots[0].panes.every((p) => !p.moved)).toBe(true);
+        });
+
+        it("calculates exact spot width and height for wide, square, and tall layouts", () => {
+            // Wide layout (1200 x 400, ratio 0.5):
+            // size = min(1200, 400 / 0.5 = 800) = 800
+            // wanted = min(180, max(56, 0.15 * 800 = 120)) = 120
+            // fitOf(1200, 3, 1) = 1184 / 3.18 = 372.3
+            // fitOf(400, 3, 0.5) = 384 / 1.68 = 228.5
+            // fit = 228.5 > 120 => width = 120, height = round(120 * 0.5) = 60
+            const wideRect: Dimensions = { top: 0, left: 0, width: 1200, height: 400 };
+            const wideSpots = guideSpots(wideRect, "target", standardOptions, [{ id: "target", rect: wideRect }]);
+            expect(wideSpots[0].width).toBe(120);
+            expect(wideSpots[0].height).toBe(60);
+
+            // Square layout (800 x 800, ratio 1.0):
+            // size = 800, wanted = 0.15 * 800 = 120
+            // fit = 784 / 3.18 = 246.5 > 120 => width = 120, height = 120
+            const squareRect: Dimensions = { top: 0, left: 0, width: 800, height: 800 };
+            const squareSpots = guideSpots(squareRect, "target", standardOptions, [{ id: "target", rect: squareRect }]);
+            expect(squareSpots[0].width).toBe(120);
+            expect(squareSpots[0].height).toBe(120);
+
+            // Tall layout (600 x 900, ratio 1.0):
+            // rect.height (900) > rect.width (600) => size = 900
+            // wanted = min(180, max(56, 0.15 * 900 = 135)) = 135
+            // fitOf(600, 3, 1) = 584 / 3.18 = 183.6 > 135 => width = 135, height = 135
+            const tallRect: Dimensions = { top: 0, left: 0, width: 600, height: 900 };
+            const tallSpots = guideSpots(tallRect, "target", standardOptions, [{ id: "target", rect: tallRect }]);
+            expect(tallSpots[0].width).toBe(135);
+            expect(tallSpots[0].height).toBe(135);
+        });
+
+        it("hits exact limits: SPOT_W_MAX (180), SPOT_W_BASE (56), and SPOT_W_MIN (28)", () => {
+            // SPOT_W_MAX = 180: pane 1500 x 1500
+            // size = 1500, wanted = min(180, 0.16 * 1500 = 240) = 180
+            // fitOf(1500, 3, 1) = 1484 / 3.16 = 469.6 => width = 180, height = 180
+            const maxRect: Dimensions = { top: 0, left: 0, width: 1500, height: 1500 };
+            const maxSpots = guideSpots(maxRect, "max", standardOptions, [{ id: "max", rect: maxRect }]);
+            expect(maxSpots[0].width).toBe(180);
+            expect(maxSpots[0].height).toBe(180);
+
+            // SPOT_W_BASE = 56: pane 300 x 300 in 800 x 800
+            // size = 300, 0.16 * 300 = 48 => wanted = max(56, 48) = 56
+            // fitOf(300, 3, 1) = 284 / 3.16 = 89.8 > 56 => width = 56, height = 56
+            const baseRect: Dimensions = { top: 0, left: 0, width: 300, height: 300 };
+            const baseSpots = guideSpots(baseRect, "base", standardOptions, [{ id: "base", rect: { top: 0, left: 0, width: 800, height: 800 } }]);
+            expect(baseSpots[0].width).toBe(56);
+            expect(baseSpots[0].height).toBe(56);
+
+            // SPOT_W_MIN = 28: pane 100 x 100 in 800 x 800
+            // fit = (100 - 16) / 3.16 = 26.58 => width = round(max(28, 26.58)) = 28, height = 28
+            const minRect: Dimensions = { top: 0, left: 0, width: 100, height: 100 };
+            const minSpots = guideSpots(minRect, "min", standardOptions, [{ id: "min", rect: { top: 0, left: 0, width: 800, height: 800 } }]);
+            expect(minSpots[0].width).toBe(28);
+            expect(minSpots[0].height).toBe(28);
+        });
+
+        it("places outer spots at pane edge when tall enough, beside compass when shorter, and drops them when too small", () => {
+            const outerYOptions: DropOption[] = [
+                ...standardOptions,
+                { direction: DropDirection.OuterTop },
+                { direction: DropDirection.OuterBottom },
+            ];
+
+            // 1. Tall enough: pane 800 x 800 in 800 x 800
+            // width = 120, height = 120, gap = 11, inset = 25
+            // edge = 800/2 - 25 - 60 = 315 >= 2*(120+11)+11 = 273 => edge defined (315)
+            // OuterTop y = 400 - 315 = 85, OuterBottom y = 400 + 315 = 715
+            const tallEnoughRect: Dimensions = { top: 0, left: 0, width: 800, height: 800 };
+            const tallEnoughSpots = guideSpots(tallEnoughRect, "t1", outerYOptions, [{ id: "t1", rect: tallEnoughRect }]);
+            const outerTop1 = tallEnoughSpots.find((s) => s.direction === DropDirection.OuterTop)!;
+            const outerBottom1 = tallEnoughSpots.find((s) => s.direction === DropDirection.OuterBottom)!;
+            expect(outerTop1.y).toBe(85);
+            expect(outerBottom1.y).toBe(715);
+
+            // 2. Just too short for edge (edgeOf undefined), but fits 5 side by side across height
+            // pane 600 x 350 in 600 x 350. ratio = 350/600 = 0.5833...
+            // edgeOf(350, ...) is undefined, acrossY becomes 5.
+            // outer spots are placed beside compass at 2 * stepY from center
+            const shortRect: Dimensions = { top: 0, left: 0, width: 600, height: 350 };
+            const shortSpots = guideSpots(shortRect, "t2", outerYOptions, [{ id: "t2", rect: shortRect }]);
+            const outerTop2 = shortSpots.find((s) => s.direction === DropDirection.OuterTop)!;
+            const outerBottom2 = shortSpots.find((s) => s.direction === DropDirection.OuterBottom)!;
+            expect(outerTop2).toBeDefined();
+            expect(outerBottom2).toBeDefined();
+            const center2 = shortSpots.find((s) => s.direction === DropDirection.Center)!;
+            const top2 = shortSpots.find((s) => s.direction === DropDirection.Top)!;
+            // Spacing from center to top is stepY; center to outerTop is 2 * stepY
+            expect(center2.y - outerTop2.y).toBe(2 * (center2.y - top2.y));
+            expect(outerBottom2.y - center2.y).toBe(2 * (shortSpots.find((s) => s.direction === DropDirection.Bottom)!.y - center2.y));
+
+            // 3. Pane where outer spots stand outside pane (outerY + height / 2 > rect.height / 2)
+            // Small height = 120px in 800x800 layout: outer top and bottom omitted
+            const tinyHeightRect: Dimensions = { top: 0, left: 0, width: 300, height: 120 };
+            const tinyHeightSpots = guideSpots(tinyHeightRect, "t3", outerYOptions, [{ id: "t3", rect: { top: 0, left: 0, width: 800, height: 800 } }]);
+            expect(tinyHeightSpots.find((s) => s.direction === DropDirection.OuterTop)).toBeUndefined();
+            expect(tinyHeightSpots.find((s) => s.direction === DropDirection.OuterBottom)).toBeUndefined();
+
+            // And small width = 120px with OuterLeft / OuterRight: outer left and right omitted
+            const outerXOptions: DropOption[] = [
+                ...standardOptions,
+                { direction: DropDirection.OuterLeft },
+                { direction: DropDirection.OuterRight },
+            ];
+            const tinyWidthRect: Dimensions = { top: 0, left: 0, width: 120, height: 300 };
+            const tinyWidthSpots = guideSpots(tinyWidthRect, "t4", outerXOptions, [{ id: "t4", rect: { top: 0, left: 0, width: 800, height: 800 } }]);
+            expect(tinyWidthSpots.find((s) => s.direction === DropDirection.OuterLeft)).toBeUndefined();
+            expect(tinyWidthSpots.find((s) => s.direction === DropDirection.OuterRight)).toBeUndefined();
+        });
+
+        it("moves compass clear of wide/tall sets: down, up, right, left, beside when short, and staying when nothing fits", () => {
+            const layoutPanes = [
+                { id: "main", rect: { top: 0, left: 0, width: 1200, height: 800 } },
+            ];
+            // Bounds: 1200 x 800.
+            // wideSize: width=108, height=72, gap=9, inset=13.
+            // top set place: { left: 420, right: 780, top: 0, bottom: 94 }.
+            // bottom set place: { left: 420, right: 780, top: 706, bottom: 800 }.
+            // tallSize: left set place: { left: 0, right: 130, top: 314.5, bottom: 485.5 }.
+            // right set place: { left: 1070, right: 1200, top: 314.5, bottom: 485.5 }.
+
+            // 1. Shifts DOWN from top set:
+            // Pane at top center: rect { left: 450, top: 0, width: 300, height: 240 }
+            // Compass width=56, height=37, gap=5, stepY=42, dy_slop=23.5.
+            // Initial center at y = 120. Top spot y = 78. at.top = 78 - 23.5 = 54.5 < 105 (overlaps).
+            // Shift dy = 105 - 54.5 = 50.5.
+            // Exact landing center y = 120 + 50.5 = 170.5.
+            const topRect: Dimensions = { left: 450, top: 0, width: 300, height: 240 };
+            const topSpots = guideSpots(topRect, "p-top", standardOptions, layoutPanes);
+            const topCenter = topSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(topCenter.x).toBe(600);
+            expect(topCenter.y).toBe(170.5);
+
+            // 2. Shifts UP from bottom set:
+            // Pane at bottom center: rect { left: 450, top: 560, width: 300, height: 240 }
+            // Initial center at y = 680. Bottom spot y = 722. at.bottom = 722 + 23.5 = 745.5 > 695.
+            // Shift dy = 695 - 745.5 = -50.5.
+            // Exact landing center y = 680 - 50.5 = 629.5.
+            const bottomRect: Dimensions = { left: 450, top: 560, width: 300, height: 240 };
+            const bottomSpots = guideSpots(bottomRect, "p-bot", standardOptions, layoutPanes);
+            const bottomCenter = bottomSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(bottomCenter.x).toBe(600);
+            expect(bottomCenter.y).toBe(629.5);
+
+            // 3. Shifts RIGHT from left tall set:
+            // Pane at left middle: rect { left: 0, top: 280, width: 360, height: 240 }
+            // Initial center at x = 180. Left spot x = 119. at.left = 119 - 33 = 86 < 141.
+            // Shift dx = 141 - 86 = 55.
+            // Exact landing center x = 180 + 55 = 235.
+            const leftRect: Dimensions = { left: 0, top: 280, width: 360, height: 240 };
+            const leftSpots = guideSpots(leftRect, "p-left", standardOptions, layoutPanes);
+            const leftCenter = leftSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(leftCenter.x).toBe(235);
+            expect(leftCenter.y).toBe(400);
+
+            // 4. Shifts LEFT from right tall set:
+            // Pane at right middle: rect { left: 840, top: 280, width: 360, height: 240 }
+            // Initial center at x = 1020. Right spot x = 1081. at.right = 1081 + 33 = 1114 > 1059.
+            // Shift dx = 1059 - 1114 = -55.
+            // Exact landing center x = 1020 - 55 = 965.
+            const rightRect: Dimensions = { left: 840, top: 280, width: 360, height: 240 };
+            const rightSpots = guideSpots(rightRect, "p-right", standardOptions, layoutPanes);
+            const rightCenter = rightSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(rightCenter.x).toBe(965);
+            expect(rightCenter.y).toBe(400);
+
+            // 5. Beside when short: pane too short to shift down, shifts beside the set:
+            // Rect { left: 200, top: 0, width: 800, height: 160 }
+            // Moving down requires depth beyond 160, so it shifts beside top set to the left (dx = 420 - 694 = -274)
+            // Exact landing center x = 324, y = 80
+            const besideRect: Dimensions = { left: 200, top: 0, width: 800, height: 160 };
+            const besideSpots = guideSpots(besideRect, "p-beside", standardOptions, layoutPanes);
+            const besideCenter = besideSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(besideCenter.x).toBe(324);
+            expect(besideCenter.y).toBe(80);
+
+            // 6. Staying when nothing fits: small pane confined inside top set
+            // Rect { left: 500, top: 10, width: 200, height: 80 }
+            const trappedRect: Dimensions = { left: 500, top: 10, width: 200, height: 80 };
+            const trappedSpots = guideSpots(trappedRect, "p-trap", standardOptions, layoutPanes);
+            const trappedCenter = trappedSpots.find((s) => s.direction === DropDirection.Center)!;
+            expect(trappedCenter.x).toBe(500 + 100);
+            expect(trappedCenter.y).toBe(10 + 40);
         });
 
         it("includes outer spots when pane has sufficient room", () => {
@@ -294,24 +491,89 @@ describe("dropGuides", () => {
             { id: "p2", rect: { top: 0, left: 600, width: 600, height: 800 } },
         ];
 
-        it("identifies top, bottom, left, and right wide zones correctly", () => {
+        it("identifies top, bottom, left, and right wide zones with exact boundary tests", () => {
             const model = makeMockLayoutModelWithLeafs(layoutPanes);
+            // Container: 1200w x 800h.
+            // size: width = 108, height = 72, gap = 10, inset = 23.
+            // zoneHeight = 23 + 144 = 167. halfWidth = 2 * 108 + 10 = 226.
+            // Top: x in [374, 826], y in [0, 167].
+            // Bottom: x in [374, 826], y in [633, 800].
+            // tall: zoneWidth = 23 + 216 = 239. halfHeight = 1.5 * 72 + 10 = 118.
+            // Left: x in [0, 239], y in [282, 518].
+            // Right: x in [961, 1200], y in [282, 518].
 
-            // Container: 1200w x 800h. Center is x=600, y=400.
-            // Near top center: wide zone top
-            expect(wideZoneAt(model, { x: 600, y: 15 })).toBe("top");
+            // Top zone edges and 1px outside
+            expect(wideZoneAt(model, { x: 600, y: 0 })).toBe("top");
+            expect(wideZoneAt(model, { x: 600, y: -1 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 600, y: 167 })).toBe("top");
+            expect(wideZoneAt(model, { x: 600, y: 168 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 374, y: 50 })).toBe("top");
+            expect(wideZoneAt(model, { x: 373, y: 50 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 826, y: 50 })).toBe("top");
+            expect(wideZoneAt(model, { x: 827, y: 50 })).toBeUndefined();
 
-            // Near bottom center: wide zone bottom
-            expect(wideZoneAt(model, { x: 600, y: 785 })).toBe("bottom");
+            // Bottom zone edges and 1px outside
+            expect(wideZoneAt(model, { x: 600, y: 800 })).toBe("bottom");
+            expect(wideZoneAt(model, { x: 600, y: 801 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 600, y: 633 })).toBe("bottom");
+            expect(wideZoneAt(model, { x: 600, y: 632 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 374, y: 700 })).toBe("bottom");
+            expect(wideZoneAt(model, { x: 373, y: 700 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 826, y: 700 })).toBe("bottom");
+            expect(wideZoneAt(model, { x: 827, y: 700 })).toBeUndefined();
 
-            // Near left middle: tall zone left
-            expect(wideZoneAt(model, { x: 20, y: 400 })).toBe("left");
+            // Left zone edges and 1px outside
+            expect(wideZoneAt(model, { x: 0, y: 400 })).toBe("left");
+            expect(wideZoneAt(model, { x: -1, y: 400 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 239, y: 400 })).toBe("left");
+            expect(wideZoneAt(model, { x: 240, y: 400 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 50, y: 282 })).toBe("left");
+            expect(wideZoneAt(model, { x: 50, y: 281 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 50, y: 518 })).toBe("left");
+            expect(wideZoneAt(model, { x: 50, y: 519 })).toBeUndefined();
 
-            // Near right middle: tall zone right
-            expect(wideZoneAt(model, { x: 1180, y: 400 })).toBe("right");
+            // Right zone edges and 1px outside
+            expect(wideZoneAt(model, { x: 1200, y: 400 })).toBe("right");
+            expect(wideZoneAt(model, { x: 1201, y: 400 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 961, y: 400 })).toBe("right");
+            expect(wideZoneAt(model, { x: 960, y: 400 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 1150, y: 282 })).toBe("right");
+            expect(wideZoneAt(model, { x: 1150, y: 281 })).toBeUndefined();
+            expect(wideZoneAt(model, { x: 1150, y: 518 })).toBe("right");
+            expect(wideZoneAt(model, { x: 1150, y: 519 })).toBeUndefined();
 
             // In the center interior: neither wide nor tall zone
             expect(wideZoneAt(model, { x: 600, y: 400 })).toBeUndefined();
+        });
+
+        it("returns undefined for wide and tall zones when layout bounds are too small or share ground", () => {
+            // Layout too small for wide guides (100 x 100):
+            const tinyModel = makeMockLayoutModelWithLeafs([{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }]);
+            expect(wideZoneAt(tinyModel, { x: 50, y: 10 })).toBeUndefined();
+            expect(wideGuideSpots("top", "t", [{ direction: DropDirection.Center }], [{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }])).toEqual([]);
+
+            // Layout where tall zones share ground with wide zones (200 x 200):
+            const sharedModel = makeMockLayoutModelWithLeafs([{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }]);
+            expect(wideZoneAt(sharedModel, { x: 10, y: 100 })).toBeUndefined();
+            expect(wideZoneAt(sharedModel, { x: 190, y: 100 })).toBeUndefined();
+            expect(wideGuideSpots("left", "s", [{ direction: DropDirection.Center }], [{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }])).toEqual([]);
+        });
+
+        it("calculates exact width and height for wide guide spots in wide and square layouts", () => {
+            const options = [{ direction: DropDirection.Center }];
+            // Wide layout (1200 x 400, ratio 0.5):
+            // layoutSpot: min(1200, 400 / 0.5 = 800) = 800. width = round(0.09 * 800) = 72, height = 36
+            const widePanes = [{ id: "w", rect: { top: 0, left: 0, width: 1200, height: 400 } }];
+            const wideSpots = wideGuideSpots("top", "w", options, widePanes);
+            expect(wideSpots[0].width).toBe(72);
+            expect(wideSpots[0].height).toBe(36);
+
+            // Square layout (800 x 800, ratio 1.0):
+            // layoutSpot: min(800, 800) = 800. width = round(0.09 * 800) = 72, height = 72
+            const squarePanes = [{ id: "s", rect: { top: 0, left: 0, width: 800, height: 800 } }];
+            const squareSpots = wideGuideSpots("top", "s", options, squarePanes);
+            expect(squareSpots[0].width).toBe(72);
+            expect(squareSpots[0].height).toBe(72);
         });
 
         it("generates side-by-side spots for top and bottom wide zones", () => {
@@ -381,11 +643,53 @@ describe("dropGuides", () => {
             expect(spotAt([spot1, spot2], { x: 50, y: 50 })).toBeUndefined();
         });
 
+        it("detects exact spot boundaries with slop", () => {
+            const slop = 5; // for 50px spot, gapOf(50) = Math.max(5, round(50 * 0.09 = 4.5)) = 5
+            // Exact right edge: spot1.x + spot1.width/2 + slop = 200 + 25 + 5 = 230
+            expect(spotAt([spot1], { x: 230, y: 200 })).toBe(spot1);
+            expect(spotAt([spot1], { x: 231, y: 200 })).toBeUndefined();
+
+            // Exact bottom edge: spot1.y + spot1.height/2 + slop = 200 + 25 + 5 = 230
+            expect(spotAt([spot1], { x: 200, y: 230 })).toBe(spot1);
+            expect(spotAt([spot1], { x: 200, y: 231 })).toBeUndefined();
+        });
+
         it("resolves the first matching spot when testing borders and corners", () => {
             // Adjacent spots whose slop zones touch at x=228 (spot1 right slop is 230, spot2 left slop is 226)
             const adjacentSpot2 = { ...spot2, x: 256 };
             const hit = spotAt([spot1, adjacentSpot2], { x: 228, y: 200 });
             expect(hit).toBe(spot1);
+        });
+    });
+
+    describe("guideSpotsFor and wideSpotsFor", () => {
+        const options: DropOption[] = [{ direction: DropDirection.Center }];
+        const rect1 = { top: 0, left: 0, width: 400, height: 400 };
+        const rect2 = { top: 0, left: 400, width: 400, height: 400 };
+        const model = makeMockLayoutModelWithLeafs([
+            { id: "p1", rect: rect1 },
+            { id: "p2", rect: rect2 },
+        ]);
+
+        it("reuses cached array for same pane and options, but returns new array for different pane", () => {
+            const spots1a = guideSpotsFor(model, rect1, "p1", options);
+            const spots1b = guideSpotsFor(model, rect1, "p1", options);
+            expect(spots1a).toBe(spots1b);
+
+            const spots2 = guideSpotsFor(model, rect2, "p2", options);
+            expect(spots2).not.toBe(spots1a);
+        });
+
+        it("reuses cached array for same zone and options, but returns new array for different zone or target", () => {
+            const wide1a = wideSpotsFor(model, "top", "p1", options);
+            const wide1b = wideSpotsFor(model, "top", "p1", options);
+            expect(wide1a).toBe(wide1b);
+
+            const wideBottom = wideSpotsFor(model, "bottom", "p1", options);
+            expect(wideBottom).not.toBe(wide1a);
+
+            const wideOtherTarget = wideSpotsFor(model, "top", "p2", options);
+            expect(wideOtherTarget).not.toBe(wide1a);
         });
     });
 
@@ -477,6 +781,74 @@ describe("dropGuides", () => {
                 vi.advanceTimersByTime(GUIDE_GRACE_MS / 2 + 1);
                 expect(guideIn(model)).toBeUndefined();
                 expect(shownFlag).toBe(false);
+
+                dispose();
+            });
+        });
+
+        it("sameGuide prevents re-running reader when same guide is shown again, but re-runs for different target or active", () => {
+            const model = makeMockLayoutModelWithLeafs([{ id: "p1", rect: { top: 0, left: 0, width: 400, height: 400 } }]);
+
+            createRoot((dispose) => {
+                let readCount = 0;
+                const spots: GuideSpot[] = [];
+
+                createComputed(() => {
+                    guideIn(model);
+                    readCount++;
+                });
+
+                expect(readCount).toBe(1); // initial undefined
+
+                // Show guide
+                showGuide(model, { targetId: "p1", spots, active: DropDirection.Center });
+                expect(readCount).toBe(2);
+
+                // Show identical guide (same targetId, active, spots) -> sameGuide returns true -> no signal update
+                showGuide(model, { targetId: "p1", spots, active: DropDirection.Center });
+                expect(readCount).toBe(2);
+
+                // Different active -> re-runs
+                showGuide(model, { targetId: "p1", spots, active: DropDirection.Top });
+                expect(readCount).toBe(3);
+
+                // Different targetId -> re-runs
+                showGuide(model, { targetId: "p2", spots, active: DropDirection.Top });
+                expect(readCount).toBe(4);
+
+                // Different spots reference -> re-runs
+                showGuide(model, { targetId: "p2", spots: [], active: DropDirection.Top });
+                expect(readCount).toBe(5);
+
+                dispose();
+            });
+        });
+
+        it("showGuide during hideGuide grace period cancels timer and keeps guide displayed", () => {
+            let shownFlag: boolean | undefined;
+            onGuidesShown((s) => (shownFlag = s));
+
+            const model = makeMockLayoutModelWithLeafs([{ id: "p1", rect: { top: 0, left: 0, width: 400, height: 400 } }]);
+
+            createRoot((dispose) => {
+                const guide = { targetId: "p1", spots: [] };
+                showGuide(model, guide);
+                expect(guideIn(model)).toBeDefined();
+                expect(shownFlag).toBe(true);
+
+                // Initiate hide with grace
+                hideGuide(model, GUIDE_GRACE_MS);
+
+                // Halfway through grace, a new sample calls showGuide
+                vi.advanceTimersByTime(GUIDE_GRACE_MS / 2);
+                showGuide(model, guide);
+
+                // Advance past original grace period
+                vi.advanceTimersByTime(GUIDE_GRACE_MS);
+
+                // Guide should STILL be shown and onGuidesShown(false) should NOT have fired
+                expect(guideIn(model)).toBeDefined();
+                expect(shownFlag).toBe(true);
 
                 dispose();
             });
