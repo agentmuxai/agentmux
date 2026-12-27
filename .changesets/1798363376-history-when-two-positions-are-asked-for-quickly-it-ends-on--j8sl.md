@@ -2,4 +2,4 @@
 type: patch
 ---
 
-History: when two positions are asked for quickly, it ends on the second one, whichever is found first
+History ends on the place you asked for last: a second "In history" click, Latest, an archive or a line is no longer overridden by an earlier one that was still being found

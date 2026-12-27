@@ -49,9 +49,10 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed:
 vi.mock("@/app/store/agent-pane-layout-store", () => ({ registerPane: () => {}, unregisterPane: () => {} }));
 vi.mock("./HistoryNavigator", async (importOriginal) => ({
     ...(await importOriginal<typeof import("./HistoryNavigator")>()),
-    HistoryNavigator: () => null,
+    HistoryNavigator: (p: { onLatest: () => void }) => ((header = p), null),
 }));
 
+let header: { onLatest: () => void } = { onLatest: () => {} };
 let shown: DocumentNode[] = [];
 let shownList: { onLoadOlder?: () => Promise<void> } = {};
 vi.mock("../components/AgentDocumentView", () => ({
@@ -151,6 +152,18 @@ describe("opened by Up from the conversation", () => {
             await settle();
         }
         expect(back).not.toHaveBeenCalled();
+    });
+
+    it("stays at the latest when that is chosen before the landing is drawn", async () => {
+        open(vi.fn());
+        // Up's page is in, and its landing waits for the rows to be drawn.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(words()).toEqual(["one", "two", "three"]);
+        expect(marked()).toBe("three");
+        header.onLatest();
+        await settle();
+        expect(words()).toEqual(["one", "two", "three"]);
+        expect(marked()).toBe("three");
     });
 
     it("has a button back to the conversation", async () => {

@@ -74,10 +74,11 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
     };
     s.landOnNewest = (beforeLine) => {
         cameFromConversation = true;
+        const mine = s.placeSeq;
         // Two frames: the rows are in the list before the jump aims at one.
         requestAnimationFrame(() =>
             requestAnimationFrame(() => {
-                if (s.disposed) return;
+                if (s.disposed || mine !== s.placeSeq) return;
                 messageJump.newest(beforeLine);
                 s.setLanding(false);
             })

@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, createSignal } from "solid-js";
+import { useHistoryFollowing } from "./history-following";
 import { useHistoryNavigation } from "./history-navigation";
 import { HISTORY_PAGE, type HistoryReader } from "./history-reader-state";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -53,6 +54,7 @@ function createMockReader(initialMode: "live" | "jumped" | "archive" = "jumped")
             landing,
             setLanding,
             loadSeq: 1,
+            placeSeq: 0,
             readBlockId: "block-hist-1",
             disposed: false,
             src: vi.fn(() => {
@@ -80,6 +82,7 @@ function createMockReader(initialMode: "live" | "jumped" | "archive" = "jumped")
             },
         } as unknown as HistoryReader;
 
+        useHistoryFollowing(mockReader);
         useHistoryNavigation(mockReader);
         return mockReader;
     });
@@ -776,6 +779,87 @@ describe("useHistoryNavigation", () => {
 
             expect(reader.loadError()).toBeNull();
             expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[20]]);
+            dispose();
+        });
+
+        // The reader's own choices, with the place each one leaves the reader at.
+        const choices: [string, (r: HistoryReader) => unknown, { mode: string; zone: string | null }][] = [
+            ["Latest", (r) => r.act.backToLatest(), { mode: "live", zone: null }],
+            ["an archive", (r) => r.act.openArchive("arch-mine"), { mode: "archive", zone: "arch-mine" }],
+            ["a line", (r) => r.act.jumpTo(700), { mode: "jumped", zone: null }],
+            ["the new messages", (r) => r.act.jumpToLatest(), { mode: "live", zone: null }],
+        ];
+        const reads = (r: HistoryReader) => vi.mocked(r.act.load).mock.calls.length + vi.mocked(r.act.loadStatic).mock.calls.length;
+
+        it.each(choices)("a position still being located does not take the reader from %s", async (_name, choose, place) => {
+            const { reader, setStartAt, dispose } = createMockReader("live");
+            const first = slowLocate();
+            setStartAt({ at_byte: 100, zone: "arch-1", n: 50 });
+            void choose(reader);
+            await settle();
+            first.answer(10);
+            await settle();
+
+            expect(reads(reader)).toBe(1);
+            expect({ mode: reader.mode(), zone: reader.archiveZone() }).toEqual(place);
+            dispose();
+        });
+
+        it.each(choices)("Up still being located does not take the reader from %s, and stops landing", async (_name, choose, place) => {
+            const { reader, setStartAt, dispose } = createMockReader("live");
+            const up = slowLocate();
+            setStartAt({ prompt: "before", at_ms: 1700000000, n: 51 });
+            await settle();
+            expect(reader.landing()).toBe(true);
+            void choose(reader);
+            expect(reader.landing()).toBe(false);
+            expect(reader.forgetLanding).toHaveBeenCalled();
+            up.answer(10);
+            await settle();
+
+            expect(reads(reader)).toBe(1);
+            expect(reader.landOnNewest).not.toHaveBeenCalled();
+            expect({ mode: reader.mode(), zone: reader.archiveZone() }).toEqual(place);
+            dispose();
+        });
+
+        it.each(choices.slice(0, 3))("Up whose page is still loading does not land on %s", async (_name, choose) => {
+            const { reader, setStartAt, dispose } = createMockReader("live");
+            let loaded: () => void = () => {};
+            vi.mocked(reader.act.loadStatic).mockImplementationOnce(() => new Promise((r) => { loaded = r; }));
+            setStartAt({ prompt: "before", at_line: 400, n: 52 });
+            await settle();
+            void choose(reader);
+            const again = vi.fn();
+            reader.act.again = again;
+            loaded();
+            await settle();
+
+            expect(reader.landOnNewest).not.toHaveBeenCalled();
+            expect(reader.act.again).toBe(again);
+            expect(reader.landing()).toBe(false);
+            dispose();
+        });
+
+        it.each([choices[0], choices[3]])("%s does not scroll away from a position asked for while it loads", async (_name, choose) => {
+            const { reader, setStartAt, dispose } = createMockReader("live");
+            let loaded: () => void = () => {};
+            vi.mocked(reader.act.load).mockImplementationOnce(() => new Promise((r) => { loaded = r; }));
+            void choose(reader);
+            setStartAt({ prompt: "before", at_line: 400, n: 53 });
+            await settle();
+            loaded();
+            await settle();
+
+            expect(reader.landOnNewest).toHaveBeenCalledWith(400);
+            expect(reader.scrollToBottom).not.toHaveBeenCalled();
+            dispose();
+        });
+
+        it("a choice made with nothing waiting leaves Down's way back to the conversation", async () => {
+            const { reader, dispose } = createMockReader("live");
+            reader.act.jumpTo(700);
+            expect(reader.forgetLanding).not.toHaveBeenCalled();
             dispose();
         });
     });

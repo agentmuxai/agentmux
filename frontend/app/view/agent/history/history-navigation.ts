@@ -10,7 +10,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { batch, createEffect, untrack } from "solid-js";
 import { parseHistoryAt, type HistoryAt } from "./history-start-at";
-import { HISTORY_PAGE, type HistoryReader } from "./history-reader-state";
+import { choosePlace, HISTORY_PAGE, type HistoryReader } from "./history-reader-state";
 
 export function useHistoryNavigation(s: HistoryReader): void {
     /** The next page after what a jump or an archive shows. */
@@ -52,16 +52,18 @@ export function useHistoryNavigation(s: HistoryReader): void {
 
     /** Back to following the current conversation, from its newest page. */
     const backToLatest = async (): Promise<void> => {
+        const mine = choosePlace(s);
         batch(() => {
             s.setMode("live");
             s.setArchiveZone(null);
         });
         await s.act.load();
-        s.scrollToBottom?.("history-back-to-latest");
+        if (mine === s.placeSeq) s.scrollToBottom?.("history-back-to-latest");
     };
 
     const openArchive = (zone: string | null): void => {
         if (!zone) return void backToLatest();
+        choosePlace(s);
         batch(() => {
             s.setArchiveZone(zone);
             s.setMode("archive");
@@ -70,6 +72,7 @@ export function useHistoryNavigation(s: HistoryReader): void {
     };
 
     const jumpTo = (line: number): void => {
+        choosePlace(s);
         if (untrack(s.mode) !== "archive") s.setMode("jumped");
         void s.act.loadStatic(line);
     };
@@ -83,14 +86,12 @@ const LINES_PAST_LANDING = 600;
 /** A position asked for from outside: the Audit's "In history", and Up from the conversation. */
 function useStartAt(s: HistoryReader): void {
     let appliedAt = -1;
-    // Counts the positions asked for: once a newer one is asked for, an earlier one's answer moves nothing.
-    let opened = 0;
     // The Audit's "In history": scroll to the message. A byte locates exactly, a time to the nearest line.
     const openAt = async (at: HistoryAt): Promise<void> => {
         const archive = at.zone && !at.zone.endsWith(":current") ? at.zone : null;
         if (at.prompt === "before") return openBefore(at, archive);
         s.forgetLanding?.();
-        const mine = ++opened;
+        const mine = ++s.placeSeq;
         s.setLanding(false);
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
@@ -98,14 +99,14 @@ function useStartAt(s: HistoryReader): void {
                 ...(archive ? { archive_zone: archive } : {}),
                 ...(at.at_byte !== undefined ? { at_byte: at.at_byte } : { at_ms: at.at_ms }),
             });
-            if (s.disposed || mine !== opened) return;
+            if (s.disposed || mine !== s.placeSeq) return;
             batch(() => {
                 s.setArchiveZone(archive);
                 s.setMode(archive ? "archive" : "jumped");
             });
             void s.act.loadStatic(loc.line);
         } catch (err) {
-            if (!s.disposed && mine === opened) s.setLoadError((err as Error | undefined)?.message ?? String(err));
+            if (!s.disposed && mine === s.placeSeq) s.setLoadError((err as Error | undefined)?.message ?? String(err));
         } finally {
             s.props.onStartAtApplied?.();
         }
@@ -113,7 +114,7 @@ function useStartAt(s: HistoryReader): void {
     // Up from the conversation: what came before a position, landing on the person's newest message there.
     const openBefore = async (at: HistoryAt, archive: string | null): Promise<void> => {
         s.setLanding(true);
-        const mine = ++opened;
+        const mine = ++s.placeSeq;
         const again = (): Promise<boolean> => openBefore(at, archive).then(() => true);
         try {
             // The reader's own first load has started by now, so this one supersedes it.
@@ -122,18 +123,18 @@ function useStartAt(s: HistoryReader): void {
             if (line === undefined && at.at_ms !== undefined && !archive) {
                 line = (await RpcApi.HistoryLocateCommand(TabRpcClient, { block_id: s.readBlockId, at_ms: at.at_ms })).line;
             }
-            if (s.disposed || mine !== opened) return;
+            if (s.disposed || mine !== s.placeSeq) return;
             batch(() => {
                 s.setArchiveZone(archive);
                 s.setMode(archive ? "archive" : "jumped");
             });
             await s.act.loadStatic(line === undefined ? undefined : line + LINES_PAST_LANDING, { stay: true });
-            if (mine !== opened) return;
+            if (mine !== s.placeSeq) return;
             s.act.again = again;
             if (s.loadError() || !s.landOnNewest) s.setLanding(false);
             else s.landOnNewest(line);
         } catch (err) {
-            if (s.disposed || mine !== opened) return;
+            if (s.disposed || mine !== s.placeSeq) return;
             s.act.again = again;
             batch(() => {
                 s.setLoadError((err as Error | undefined)?.message ?? String(err));
