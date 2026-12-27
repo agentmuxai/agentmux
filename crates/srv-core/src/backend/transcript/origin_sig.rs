@@ -613,6 +613,35 @@ mod tests {
     }
 
     #[test]
+    fn lines_signed_at_once_on_a_first_run_make_one_key_and_keep_the_stored_one() {
+        let kept = OnceLock::new();
+        // Every key written; the last one is what a restart reads.
+        let stored = std::sync::Mutex::new(Vec::<[u8; 32]>::new());
+        let read = || {
+            if let Some(key) = stored.lock().unwrap().last() {
+                return Ok(*key);
+            }
+            // None stored yet: the other signer has time to look too.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let key = random_key();
+            stored.lock().unwrap().push(key);
+            Ok(key)
+        };
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    start.wait();
+                    settle(&kept, read, || false, || false);
+                });
+            }
+        });
+        let stored = stored.lock().unwrap();
+        assert_eq!(stored.len(), 1, "one key is made");
+        assert_eq!(kept.get(), stored.last());
+    }
+
+    #[test]
     fn an_amx_srv_did_not_sign_is_taken_out_before_a_line_is_announced() {
         let forged = json!({ "v": 1, "verified": true, "origin": { "kind": "user" } });
         for said in [
