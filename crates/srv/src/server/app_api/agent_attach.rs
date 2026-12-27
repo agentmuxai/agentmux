@@ -404,10 +404,19 @@ pub(crate) async fn start_agent(state: &AppState, agent_id: &str) -> Result<Stri
     start_admitted(state, agent_id).await
 }
 
-/// [`start_agent`] for Start pressed in `pane`.
+/// [`start_agent`] for Start pressed in `pane`. When the agent runs in another pane, or is started in one, nothing would change
+/// where the person looks: `pane` then says where the agent is. One that runs is not admitted again, which could stop another.
 pub(crate) async fn start_agent_from(state: &AppState, agent_id: &str, pane: Option<&str>) -> Result<String, String> {
-    let _ = pane;
-    start_agent(state, agent_id).await
+    use blockcontroller::{one_live_pane, persistent};
+    let has_it = match pane.and_then(|pane| one_live_pane::had_by(&state.mstore, pane)) {
+        Some(other) => other,
+        None => start_agent(state, agent_id).await?,
+    };
+    if let Some(pane) = pane.filter(|pane| *pane != has_it) {
+        let refusal = persistent::held_elsewhere_error(&has_it, false);
+        one_live_pane::tell(pane, &refusal, &Some(state.mstore.clone()), &Some(state.event_bus.clone()), Some(&*state.broker));
+    }
+    Ok(has_it)
 }
 
 /// [`start_agent`] that never stops another agent to make room: over the cap or the commit limit it is

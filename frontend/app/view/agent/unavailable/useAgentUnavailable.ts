@@ -358,7 +358,7 @@ async function startAgent(
     setBusy(true);
     setRefused(undefined);
     try {
-        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId, block_id: opts.blockId });
     } catch (e) {
         setRefused(e instanceof Error ? e.message : String(e));
     } finally {
