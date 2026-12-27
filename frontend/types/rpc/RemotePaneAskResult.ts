@@ -3,15 +3,15 @@
 /**
  * How `remotepane.ask` came out.
  */
-export type RemotePaneAskResult = {
+export type RemotePaneAskResult = { 
 /**
  * `connected`, `not_ticked`, `blocked` or `unreached`.
  */
-outcome: string,
+outcome: string, 
 /**
  * The pairing to open with, when `connected`; else empty.
  */
-computer: string,
+computer: string, 
 /**
  * The port that computer offered, when `unreached` and known; else 0.
  */
