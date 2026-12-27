@@ -37,6 +37,8 @@ const STDERR_TAIL_LINES: usize = 12;
 struct MspInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     current_pid: Option<u32>,
     stdin_tx: Option<mpsc::Sender<String>>,
@@ -299,6 +301,7 @@ impl MspController {
             inner: Arc::new(Mutex::new(MspInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 current_pid: None,
                 stdin_tx: None,
@@ -358,6 +361,11 @@ impl MspController {
     fn set_status(inner: &mut MspInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn publish_status(&self) {
@@ -802,6 +810,7 @@ impl Controller for MspController {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
+            inner.stop_asked |= inner.kill_tx.is_some();
             inner.kill_tx.take()
         };
         self.health_monitor.note_turn_cut_off();

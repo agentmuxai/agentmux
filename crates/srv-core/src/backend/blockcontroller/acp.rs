@@ -222,6 +222,8 @@ pub(crate) struct PendingModelChoice {
 struct AcpInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     session_id: Option<String>,
     current_pid: Option<u32>,
@@ -511,6 +513,7 @@ impl AcpController {
             inner: Arc::new(Mutex::new(AcpInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 session_id: None,
                 current_pid: None,
@@ -566,6 +569,11 @@ impl AcpController {
     fn set_status(inner: &mut AcpInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn get_status_snapshot(&self) -> BlockControllerRuntimeStatus {
@@ -1248,6 +1256,7 @@ impl Controller for AcpController {
             // A change still waiting for the harness's answer ends now: dropping it tells its caller the agent stopped.
             inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
+            inner.stop_asked |= inner.kill_tx.is_some();
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };
         spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);

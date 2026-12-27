@@ -14,6 +14,12 @@ impl super::super::resync_steps::LeftStopped for PersistentSubprocessController 
 }
 
 impl PersistentSubprocessController {
+    /// This generation's process ended because it was asked to (`stop_exit`, written by the kill arm).
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.stop_exit.is_some_and(|(generation, _)| generation == inner.spawn_generation)
+    }
+
     pub(super) fn set_status(inner: &mut PersistentInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
