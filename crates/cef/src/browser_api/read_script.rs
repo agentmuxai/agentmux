@@ -202,13 +202,32 @@ async fn prepared_world(cdp: &mut CdpSession, name: &str) -> Result<i64, String>
         return Err("eval is refused on this page: it holds an embedded file that can't be checked; use snapshot, find or watch".to_string());
     }
     let fields = guard.get("fields").and_then(Value::as_array).ok_or("the page's fields couldn't be checked")?;
-    if let Some(why) = fields.iter().map(DomFacts::from_described).find_map(|f| why_no_script(&f)) {
+    if let Some(why) = fields.iter().find_map(why_told_field) {
         return Err(format!(
             "eval is refused while a secret field on this page holds something ({why}): clear it if it is a field you can fill, or use snapshot, find or watch"
         ));
     }
     evaluate(cdp, id, &format!("{name}.allow()")).await?;
     Ok(id)
+}
+
+/// [`why_no_script`] for a field as `read_guard.js` tells it. A dropdown in which nothing was chosen (`listed`) holds only what the
+/// page wrote in it. One of expiry dates is in every card form, in whatever spelling, and says nothing of the person's.
+fn why_told_field(told: &Value) -> Option<&'static str> {
+    let field = DomFacts::from_described(told);
+    let untouched = told.get("listed").and_then(Value::as_bool) == Some(true);
+    if untouched && is_expiry(&field) {
+        return None;
+    }
+    why_no_script(&field)
+}
+
+/// Whether all that a field is named for is a card's expiry.
+fn is_expiry(field: &DomFacts) -> bool {
+    use super::vault_slots as slot;
+    let slots = slot::slots(field);
+    slots.iter().all(|s| matches!(*s, slot::CARD_EXPIRY | slot::CARD_EXP_MONTH | slot::CARD_EXP_YEAR))
+        && (!slots.is_empty() || snapshot::secret_reason(field).is_some_and(|why| why.ends_with("card expiry")))
 }
 
 /// Why no script runs while this field holds something: what [`snapshot::secret_reason`] says of it. A form's hidden anti-forgery
@@ -287,6 +306,19 @@ mod tests {
 
     fn thrown(description: &str) -> Result<Option<Answer>, String> {
         answer_of(Ok(json!({ "result": { "type": "object" }, "exceptionDetails": { "text": "Uncaught", "exception": { "description": description } } })))
+    }
+
+    #[test]
+    fn an_untouched_list_of_expiry_dates_is_no_secret_and_any_other_list_is_judged() {
+        let told = |attrs: &[&str], label: &str, listed: bool| json!({ "localName": "select", "attributes": attrs, "label": label, "listed": listed });
+        for (attrs, label) in [(["name", "cc-exp-month"], ""), (["name", "exp"], "MM/YY"), (["autocomplete", "cc-exp"], "Valid until"), (["name", "card_expiration"], "Expiry date")] {
+            assert_eq!(why_told_field(&told(&attrs, label, true)), None, "{attrs:?} untouched");
+            assert!(why_told_field(&told(&attrs, label, false)).is_some(), "{attrs:?} with one chosen");
+        }
+        for (attrs, label) in [(["name", "card_number"], ""), (["name", "card_number"], "MM/YY"), (["name", "exp"], "Bank account number MM/YY"), (["name", "api_key"], "Expiry date")] {
+            assert!(why_told_field(&told(&attrs, label, true)).is_some(), "{attrs:?} {label}");
+        }
+        assert_eq!(why_told_field(&told(&["name", "row"], "", true)), None);
     }
 
     /// The guard tells of a field, and compares in the script's step, only what it is judged by. So neither list may lack one the

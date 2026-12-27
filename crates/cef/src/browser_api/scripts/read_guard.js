@@ -22,8 +22,12 @@
     const { defineProperty } = Object;
     const { isArray } = window.Array;
     const { stringify } = window.JSON;
-    // Kinds of input that hold no typed text.
-    const NO_TEXT = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "range", "color", "file"]);
+    // Kinds of input whose value says nothing a page doesn't show: the text on a button, a chosen file's name, a position, a colour.
+    const SAY_NOTHING = new Set(["button", "submit", "reset", "image", "file", "range", "color"]);
+    // On these the page wrote the value, chosen or not. Six digits or more are a number that can be a card's, an account's or an
+    // ID's; words, a yes or no, last fours and years are not.
+    const WRITTEN = new Set(["checkbox", "radio"]);
+    const numbered = (text) => text.replace(/\D/g, "").length >= 6;
     // On the window of each prepared document, so that a frame's next document doesn't have it.
     const PREPARED = name + "p";
     const found = [];
@@ -39,16 +43,25 @@
         defineProperty(on, key, { get, set: undefined, configurable: false });
     };
 
+    // What a dropdown holds: an entry the page marked, or one that was chosen. An untouched list with none marked shows its first
+    // entry that can be chosen, so a person who picks just that one can't be told from it: such a choice is not covered.
+    const chosen = (el) => {
+        const entries = [...el.options];
+        const untouched = !el.multiple && !entries.some((o) => o.defaultSelected) && el.selectedIndex === entries.findIndex((o) => !o.disabled);
+        return !untouched && entries.some((o) => o.selected && o.value !== "");
+    };
+    // And what it lists, chosen or not: a list of saved cards.
+    const lists = (el) => [...el.options].some((o) => numbered(o.value) || numbered(o.text));
+
+    // Whether a field holds something. A field is an input, a text area, a dropdown or an editable box: text anywhere else on a page
+    // is the page's text, which a script may read.
     const holds = (el) => {
         const tag = el.localName;
-        if (tag === "input") return !NO_TEXT.has(el.type) && (el.value !== "" || (el.getAttribute("value") ?? "") !== "");
-        if (tag === "select") {
-            // One the page marked, or one that was chosen. An untouched list with none marked shows its first entry that can be
-            // chosen, so a person who picks just that one can't be told from it: such a choice is not covered.
-            const entries = [...el.options];
-            const untouched = !el.multiple && !entries.some((o) => o.defaultSelected) && el.selectedIndex === entries.findIndex((o) => !o.disabled);
-            return !untouched && entries.some((o) => o.selected && o.value !== "");
+        if (tag === "input") {
+            if (WRITTEN.has(el.type)) return numbered(el.value);
+            return !SAY_NOTHING.has(el.type) && (el.value !== "" || (el.getAttribute("value") ?? "") !== "");
         }
+        if (tag === "select") return chosen(el) || lists(el);
         if (tag === "textarea") return el.value !== "" || el.defaultValue !== "";
         return el.isContentEditable && !el.parentElement?.isContentEditable && el.textContent !== "";
     };
@@ -82,7 +95,8 @@
     // A field as the host is told of it, and as it is compared with that in the script's step. Never what it holds.
     const described = (el, root) => {
         const attributes = [...el.attributes].filter((a) => JUDGED.has(a.name.toLowerCase())).flatMap((a) => [a.name, a.value]);
-        return { localName: el.localName, attributes, label: label(el, root) };
+        // `listed` is for the host, which lets a list of expiry dates pass in which nothing was chosen.
+        return { localName: el.localName, attributes, label: label(el, root), listed: el.localName === "select" ? !chosen(el) : undefined };
     };
 
     const prepare = (win) => {
