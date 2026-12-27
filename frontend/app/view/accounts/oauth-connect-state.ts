@@ -43,6 +43,8 @@ export interface OAuthConnectPanelProps {
     clientIdHint?: string;
     /** Connect with AgentMux's own client, whatever client the person saved (the GitHub App choice). */
     useBuiltinClient?: boolean;
+    /** Called as a sign-in starts, by itself or by a press. */
+    onStart?: () => void;
     /** Called once the backend reports success (account already created or updated). */
     onConnected: (result: OAuthConnectResult) => void;
     /** Shows a Cancel button beside Connect. */
@@ -207,6 +209,7 @@ function createConnect(
         setBusy(true);
         setLocalError(null);
         const asked = flow.begin();
+        props.onStart?.();
         try {
             const scopes = props.scopes?.filter(Boolean) ?? [];
             const res = await RpcApi.AccountOAuthStartCommand(TabRpcClient, {

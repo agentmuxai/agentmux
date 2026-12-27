@@ -5608,6 +5608,7 @@
     "connectors.google.antigravity": "Antigravity (Gemini)",
     "connectors.google.antigravitySub": "Signs in inside an Antigravity agent",
     "connectors.google.antigravityHow": "Open an Antigravity agent and sign in there. The account then appears under Gemini here.",
+    "connectors.google.signInAgainInAgent": "To sign in again, open the agent that uses that account and sign in there.",
     "connectors.google.keyOrVertex": "Gemini API key or Vertex",
     "connectors.google.keyOrVertexSub": "For agents billed by a key or a Google Cloud project",
     "connectors.google.geminiKey": "Gemini can also run on an API key you keep in the Vault: add the line to the agent's Environment in My Agents, with the entry's id.",

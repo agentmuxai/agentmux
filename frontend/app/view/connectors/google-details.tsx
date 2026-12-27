@@ -150,6 +150,12 @@ function rowAction(row: GoogleRow, turnOn: boolean): { text: string; name: strin
     return { text: t("connectors.google.manage"), name: t("connectors.google.manageName", { service }) };
 }
 
+/** The Connect an open row already shows under the early-access notice, if it shows one. */
+function earlyConnect(row: Element): HTMLButtonElement | null | undefined {
+    const notice = row.querySelector(".google-row-body .accounts-gmail-early");
+    return notice?.closest(".accounts-add-status")?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+}
+
 /** A service inside its open row: for each Google account, its state, the agents' access and what they did. */
 function ServiceBody(props: {
     service: GoogleService;
@@ -158,11 +164,20 @@ function ServiceBody(props: {
     /** The number of the person's press of Turn on for this service, 0 for none: opening the row is not a press. */
     start: number;
     onClose: () => void;
+    /** The sign-in started here succeeded: the press that asked for it is spent. */
+    onSignedIn: () => void;
 }): JSX.Element {
     const ids = () => props.signIns().map((a) => a.id);
+    // A sign-in under way keeps its panel: srv announces the new account before the panel hears that it succeeded, and
+    // the account's row in its place would lose what Google left out and take the press as not yet answered.
+    const [signingIn, setSigningIn] = createSignal(false);
+    const signedIn = () => {
+        props.onSignedIn();
+        setSigningIn(false);
+    };
     return (
         <Show
-            when={ids().length > 0}
+            when={ids().length > 0 && !signingIn()}
             fallback={
                 // Keyed: another press opens a fresh panel, which starts again.
                 <Show when={`${props.start}`} keyed>
@@ -170,6 +185,8 @@ function ServiceBody(props: {
                         info={serviceInfo(props.service)}
                         autoStart={props.start > 0}
                         onClose={props.onClose}
+                        onStart={() => setSigningIn(true)}
+                        onConnected={signedIn}
                     />
                 </Show>
             }
@@ -208,7 +225,8 @@ function ServiceLine(props: {
     /** The button turns the service on; else it opens the row. */
     turnOn: boolean;
     onToggle: () => void;
-    onPress: () => void;
+    /** The button was pressed; `row` is the row's own element. */
+    onPress: (row: Element) => void;
     children: JSX.Element;
 }): JSX.Element {
     const action = () => rowAction(props.row, props.turnOn);
@@ -233,7 +251,7 @@ function ServiceLine(props: {
                     class="google-row-action"
                     tone={props.turnOn ? "accent" : "neutral"}
                     aria-label={action().name}
-                    onClick={() => props.onPress()}
+                    onClick={(e) => props.onPress(e.currentTarget.closest(".google-row")!)}
                 >
                     {action().text}
                 </Button>
@@ -275,18 +293,27 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     let presses = 0;
     const startOf = (row: GoogleRow) => (pressed()?.service === row ? pressed()!.press : 0);
     const on = (service: GoogleService) => signIns().filter((a) => serviceOn(a, service));
+    // A sign-in that has run out or failed is said here: its line is out of sight while the row is closed.
+    const lostGemini = () => gemini().filter((a) => ["warn", "error"].includes(accountState(a).tone));
+    const geminiState = () => {
+        if (gemini().length === 0) return t("connectors.google.notSignedIn");
+        if (lostGemini().length === 0) return t("connectors.google.signedIn", { who: who(gemini()) });
+        return lostGemini()
+            .map((a) => t("connectors.state.withWho", { state: accountState(a).word, who: who([a]) }))
+            .join(", ");
+    };
     const stateText = (row: GoogleRow) => {
         if (row === "vertex") return t("connectors.google.billed");
-        if (row === "gemini")
-            return gemini().length > 0
-                ? t("connectors.google.signedIn", { who: who(gemini()) })
-                : t("connectors.google.notSignedIn");
+        if (row === "gemini") return geminiState();
         return on(row).length > 0 ? t("connectors.google.onFor", { who: who(on(row)) }) : t("connectors.google.off");
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && on(row).length === 0;
-    const press = (row: GoogleRow) => {
+    const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);
+        // In early access the open row waits for the person to read its notice: Turn on goes to the Connect there.
+        const connect = earlyConnect(element);
+        if (connect) return connect.focus();
         // Several accounts: the open row is where the account is picked.
         if (signIns().length <= 1) setPressed({ service: row as GoogleService, press: ++presses });
         props.openRow(row);
@@ -310,10 +337,13 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
                             state={stateText(row)}
                             turnOn={turnsOn(row)}
                             onToggle={() => toggle(row)}
-                            onPress={() => press(row)}
+                            onPress={(element) => press(row, element)}
                         >
                             <Show when={row === "gemini"}>
                                 <AccountLines accounts={gemini} model={props.model} />
+                                <Show when={lostGemini().length > 0}>
+                                    <div class="identity-detail-hint">{t("connectors.google.signInAgainInAgent")}</div>
+                                </Show>
                                 <div class="identity-detail-hint">{t("connectors.google.antigravityHow")}</div>
                                 <GoogleKeyHelp service="gemini" />
                             </Show>
@@ -327,6 +357,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
                                     all={accounts()}
                                     start={startOf(row)}
                                     onClose={() => toggle(row)}
+                                    onSignedIn={() => setPressed(null)}
                                 />
                             </Show>
                         </ServiceLine>

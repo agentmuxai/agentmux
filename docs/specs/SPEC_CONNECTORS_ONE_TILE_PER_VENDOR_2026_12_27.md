@@ -22,7 +22,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 | Gmail | Off, or the accounts that have it on | Turn on / Manage | Each agent's access; drafts, labels and sending |
 | Calendar | Same | Turn on / Manage | Each agent's access |
 | Drive | Same | Turn on / Manage | Each agent's access; choosing files for agents |
-| Gemini | Who is signed in, and that a Vault API key also works | Manage | Antigravity sign-ins (and Gemini CLI accounts kept for agents already on it): state, Reconnect, delete. Using an API key you keep in the Vault |
+| Gemini | Who is signed in, and that a Vault API key also works | Manage | Antigravity sign-ins (and Gemini CLI accounts kept for agents already on it): state, delete. One that has run out or failed says so on the closed row, and is signed in again from inside its agent. Using an API key you keep in the Vault |
 | Vertex AI | "Billed to your Google Cloud project" | Set up | A service account key in the Vault or this computer's Google Cloud sign-in; Monthly cap |
 
 - **Several accounts:** a row names the accounts that have the service on ("On for me@example.com, work@example.com"). Turn on then opens the row to pick the account. With one account it goes straight to Google.

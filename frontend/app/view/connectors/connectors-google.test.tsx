@@ -210,6 +210,26 @@ describe("a sign-in starts only when it is asked for", () => {
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(3));
     });
 
+    it("does not start again when a partly granted sign-in's account appears before the panel hears of it", async () => {
+        const partial = google("g9", "partial@example.com", ["drive"]);
+        const missingScopes = SERVICES.find((x) => x.service === "calendar")!.readScopes;
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([AGY]);
+        rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status: { status: "url-available", authUrl: "" } });
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "success", accountId: "g9", missingScopes, email: "partial@example.com" });
+        rpc.AccountOAuthCancelCommand.mockResolvedValue({});
+        const region = await openTile();
+        fireEvent.click(within(region).getByRole("button", { name: "Turn on Calendar" }));
+        await within(row("calendar")).findByText(/Waiting for browser/);
+        // srv announces the new account before the panel's next poll.
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([AGY, partial]);
+        await refreshAccountCache();
+        // The panel hears its success, records what was left out, and gives way to the account's row.
+        await waitFor(() => expect(region.querySelector(".google-account-note")).toBeTruthy(), { timeout: 5000 });
+        await waitFor(() => expect(within(row("calendar")).queryByText(/Waiting for browser/)).toBeNull());
+        expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy();
+        expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1);
+    }, 10000);
+
     it("the Gmail row connects Gmail when Gmail is a connection of its own", async () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([WORK]);
         rpc.AccountOAuthClientGetCommand.mockResolvedValue({
@@ -276,6 +296,27 @@ describe("a sign-in starts only when it is asked for", () => {
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ["with a sign-in that lacks Gmail", WORK],
+        ["with no service sign-in", AGY],
+    ])("Turn on for the open Gmail row goes to its Connect in early access, %s", async (_, only) => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([only]);
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue({
+            saved: false,
+            hasSecret: false,
+            builtinAvailable: true,
+            offeredServices: ["gmail", "calendar", "drive"],
+            gmailEarly: { available: true, open: true, clientId: "early" },
+        });
+        const region = await openTile();
+        fireEvent.click(row("gmail").querySelector<HTMLElement>(".google-row-head")!);
+        const connect = await within(row("gmail")).findByRole("button", { name: "Connect Google" });
+        await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(within(region).getByRole("button", { name: "Turn on Gmail" }));
+        expect(document.activeElement).toBe(connect);
+        expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+    });
+
     it("offers no second Gmail connection in the row once a sign-in has Gmail", async () => {
         early();
         rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, WORK]);
@@ -318,6 +359,14 @@ describe("the Google tile's line with a long address", () => {
         await closedTile([google("g1", LONG, [])]);
         expect(part("address")!.getAttribute("data-hover-tip")).toBe(LONG);
         expect(part("services")).toBeNull();
+    });
+});
+
+describe("the Gemini row", () => {
+    it("says when an Antigravity sign-in has run out, instead of Signed in", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, { ...AGY, status: "needs_reauth" }]);
+        await openTile();
+        expect(rowState("gemini")).toBe("Needs sign-in again · gem@example.com");
     });
 });
 

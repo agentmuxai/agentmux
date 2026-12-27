@@ -21,6 +21,10 @@ export function GoogleServiceConnect(props: {
     autoStart?: boolean;
     /** Closes the section it opened in. None where it is part of a row: then only a started sign-in can be cancelled. */
     onClose?: () => void;
+    /** Called as its sign-in starts. */
+    onStart?: () => void;
+    /** Takes the place of `onClose` once the sign-in succeeds: for a section that stays where it is. */
+    onConnected?: () => void;
 }): JSX.Element {
     // A client that can't be asked about leaves the answer to srv, which still refuses a service the build doesn't offer.
     const [client] = createResource(() => RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).catch(() => null));
@@ -46,7 +50,8 @@ export function GoogleServiceConnect(props: {
                             provider="google"
                             scopes={props.info.readScopes}
                             autoStart={(props.autoStart ?? true) && !early()}
-                            onConnected={() => props.onClose?.()}
+                            onStart={() => props.onStart?.()}
+                            onConnected={() => (props.onConnected ?? props.onClose)?.()}
                             onCancel={props.onClose && (() => props.onClose?.())}
                         />
                     </Show>

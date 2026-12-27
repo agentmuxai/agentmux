@@ -147,24 +147,25 @@
 .connector-card-line.has-parts {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     align-self: stretch;
     min-width: 0;
-
-    > * {
-        // The spaces at a part's edges are kept: they are the gaps between the parts.
-        white-space: pre-wrap;
-    }
+    column-gap: 2ch;
 }
 
-.connector-card-who {
+.connector-card-head {
     display: flex;
-    flex: 1 1 14ch;
+    align-items: center;
     min-width: 0;
-    max-width: max-content;
+
+    // Room for an address to be known by before the names leave the line.
+    &.has-who {
+        flex: 1 1 28ch;
+        max-width: max-content;
+    }
 
     > * {
         flex: none;
+        // The spaces at a part's edges are kept: they are the gaps between the parts.
         white-space: pre;
     }
 
@@ -174,10 +175,22 @@
         overflow: hidden;
         text-overflow: ellipsis;
     }
+
+    > .connector-card-sep {
+        @include mixins.sr-only;
+    }
 }
 
 .connector-card-services {
+    position: relative;
     min-width: 0;
+
+    // The dot in the gap before the names. Where they start a line of their own it falls outside it, and is clipped.
+    &::before {
+        content: "·";
+        position: absolute;
+        right: calc(100% + 0.5ch);
+    }
 }
 
 .connector-card-control {
