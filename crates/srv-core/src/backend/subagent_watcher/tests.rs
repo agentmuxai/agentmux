@@ -3081,3 +3081,30 @@ fn reconcile_with_an_idle_parent_and_no_such_session_does_nothing() {
 
     assert!(drain_events(&mut rx).is_empty());
 }
+
+// An agent with its own model server runs in a private config dir, whatever account is bound: that is where its
+// helpers' files are.
+#[test]
+fn an_own_server_agent_is_watched_in_its_private_dir_not_the_accounts() {
+    let mstore = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let mut def = crate::backend::storage::store::AgentDefinition {
+        slug: "lolly".to_string(),
+        ..crate::backend::storage::agents::test_agent_def("def-1", "Lolly", "claude", "", 0, "")
+    };
+    mstore.agent_def_insert(&mut def).unwrap();
+    mstore
+        .instance_create(&crate::backend::storage::agents::test_agent_instance("inst-1", "def-1", "block-1", 0))
+        .unwrap();
+
+    let meta = |env: serde_json::Value| -> crate::backend::obj::MetaMapType { [("cmd:env".to_string(), env)].into_iter().collect() };
+    let bound = PathBuf::from("/h/shared/providers/claude");
+    let resolve = |env| resolve_run_config_dir(&mstore, "block-1", &meta(env), "agent-1", Some(bound.clone())).unwrap();
+
+    let dir = resolve(serde_json::json!({ "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" }));
+    assert_eq!(dir.parent().and_then(|p| p.file_name()), Some("claude-endpoint".as_ref()), "{dir:?}");
+    assert!(dir.file_name().unwrap().to_string_lossy().starts_with("lolly-"), "{dir:?}");
+
+    // Any other agent: the account's dir. Anthropic's own address is no server of its own.
+    assert_eq!(resolve(serde_json::json!({})), bound);
+    assert_eq!(resolve(serde_json::json!({ "ANTHROPIC_BASE_URL": "https://api.anthropic.com" })), bound);
+}
