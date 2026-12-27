@@ -123,9 +123,11 @@ fn has_known_start(token: &str) -> bool {
     KEY_STARTS.iter().any(|start| token.match_indices(start).any(|(at, _)| !token[..at].ends_with(|c: char| c.is_alphanumeric())))
 }
 
-/// Four plain words or more joined by `-`: a passphrase a page made up.
+/// Four plain words or more joined by `-`: a passphrase a page made up, also with its name before it (`key=`, `"key":`).
 fn is_passphrase(token: &str) -> bool {
-    let token = token.trim_matches(|c: char| "\"'`.,;:!?()[]{}<>".contains(c));
+    let mark = |c: char| "\"'`.,;:!?()[]{}<>".contains(c);
+    let token = token.trim_matches(mark);
+    let token = token.rsplit(['=', ':']).next().unwrap_or(token).trim_matches(mark);
     token.split('-').count() >= 4 && token.split('-').all(|w| w.len() >= 2 && w.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
