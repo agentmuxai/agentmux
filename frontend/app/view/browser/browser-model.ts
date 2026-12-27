@@ -618,7 +618,7 @@ export class BrowserViewModel {
         });
 
         // Subscribe to real favicon URLs fired by CEF's on_favicon_urlchange.
-        void getApi().listen<{ block_id: string; urls: string[] }>(
+        void getApi().listen<{ block_id: string; page_url?: string; urls: string[] }>(
             "browser-pane-favicon-urls",
             (payload) => {
                 // Every pane in the window hears every pane's event: only the
@@ -629,7 +629,10 @@ export class BrowserViewModel {
                     this.diag(`post-close-event-dropped name=browser-pane-favicon-urls`);
                     return;
                 }
-                this._dispatch({ type: "FaviconUrlsReceived", urls: payload.urls }, "favicon-urls");
+                this._dispatch(
+                    { type: "FaviconUrlsReceived", urls: payload.urls, pageUrl: payload.page_url },
+                    "favicon-urls",
+                );
             },
         ).then((unsub) => {
             this.diag(`sub-registered name=browser-pane-favicon-urls`);

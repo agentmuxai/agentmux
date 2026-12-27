@@ -28,6 +28,8 @@
 // deleted record cannot be recreated from saga state. A block whose
 // `DeleteBlock` dispatch fails stays in the tab with its process stopped;
 // closing it again finishes the job.
+//
+// **Cut off** by the end of srv: the next start finishes it (`cut_off_close`), from what the saga's first row says.
 
 use agentmux_common::ipc::Command;
 use serde_json::{json, Value};
@@ -126,6 +128,7 @@ pub async fn run_with(state: &AppState, block_ids: Vec<String>, opts: CloseOpts)
         json!({
             "tab_id": &tab_id,
             "block_ids": &present,
+            "park_agents": opts.park_agents,
         }),
     )
     .await?;

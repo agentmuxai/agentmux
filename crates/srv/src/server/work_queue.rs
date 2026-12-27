@@ -199,10 +199,11 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     let filing = super::work_tasks::Filing { board: board.id.clone(), repo: req.repo, review: review_for(req.review, first.is_some()) };
     let card = match &remote {
         Some(actor) => super::work_tasks::remote_card(actor, filing),
-        None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing).await,
+        None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing),
     };
     // A task for a limited agent that names a private repository, or is of a kind the person treats as private.
-    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &card.repo).await;
+    let notice_repo = super::work_tasks::repo_for_notice(&state, caller, &card.repo, remote.is_some()).await;
+    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &notice_repo).await;
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
