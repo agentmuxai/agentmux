@@ -29,7 +29,7 @@ export interface CloudSession {
  * The one control at the card's right (§4.2). `connect` is Connect: on a card that is not connected it starts the first
  * sign-in, and on one that is it stays, to add another account (§4.10).
  */
-export type ConnectorControl = "connect" | "howto" | "open" | "reconnect";
+export type ConnectorControl = "connect" | "howto" | "open" | "reconnect" | "unlock";
 
 export interface ConnectorEntry {
     /** The catalog tile's id; the card's key. */
@@ -188,10 +188,10 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             const textOnly = tile.id !== "agentmux" && tile.authModes.length === 0;
             const base = { ...face, tile, textOnly, canAdd: tile.id !== "agentmux" && !textOnly };
             if (tile.id === "agentmux" && cloud?.keyringLocked) {
-                // The card stays where it was, and opening it shows the unlock.
+                // The card stays where it was, with the unlock on it.
                 const word = t("connectors.state.keyringLocked");
                 const state = cloud.email ? t("connectors.state.withWho", { state: word, who: cloud.email }) : word;
-                return { ...base, connected: true, tone: "warn", state, control: "open" };
+                return { ...base, connected: true, tone: "warn", state, control: "unlock" };
             }
             if (tile.id === "agentmux" && cloud?.connected) {
                 const c = cloudState(cloud);
