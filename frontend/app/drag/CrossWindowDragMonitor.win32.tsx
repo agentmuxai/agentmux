@@ -79,8 +79,6 @@ function CrossWindowDragMonitor(): JSX.Element {
             }
         };
 
-        let fallbackHasRelease = false;
-
         const checkAndFireFallback = async () => {
             fallbackTimer = null;
             const payload = getCurrentDragPayload();
@@ -136,12 +134,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
-            fallbackHasRelease = true;
-            try {
-                await handleCrossWindowDragEnd(payload, windowLabelRef);
-            } finally {
-                fallbackHasRelease = false;
-            }
+            await handleFallbackRelease(payload, windowLabelRef);
         };
 
         // Cursor left our WebView2 window — arm the fallback.
@@ -184,8 +177,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             });
 
             if (!payload) {
-                // The fallback's release can report its own dragend late: the picture says where its window opens.
-                if (!fallbackHasRelease) endLiveFollow(getApi());
+                endPictureOfNoDrag();
                 return;
             }
             if ((await abandonedByEscape(dragSession, e.dataTransfer?.dropEffect)) || abandonedByStall()) return;
@@ -238,6 +230,24 @@ function abandonedByStall(): boolean {
     getApi().releaseDragCapture().catch(() => {});
     Logger.info("dnd:cross", "cross-window drag cancelled: the page was frozen during it");
     return true;
+}
+
+// The fallback's release, while it is handled: its own dragend can arrive late, with nothing left to drag, and must
+// not end the picture, which says where the window opens.
+let fallbackHasRelease = false;
+
+async function handleFallbackRelease(payload: DragItemPayload, sourceWindow: string | null) {
+    fallbackHasRelease = true;
+    try {
+        await handleCrossWindowDragEnd(payload, sourceWindow);
+    } finally {
+        fallbackHasRelease = false;
+    }
+}
+
+/** A dragend with no payload: nothing is dragged any more, so its picture goes, unless the fallback has it. */
+function endPictureOfNoDrag() {
+    if (!fallbackHasRelease) endLiveFollow(getApi());
 }
 
 async function handleCrossWindowDragEnd(
