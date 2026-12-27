@@ -592,12 +592,14 @@ impl Registry {
         Ok(relation.lower(mine))
     }
 
-    /// The pairing is made on this side.
+    /// The pairing is made on this side. What failed before with that machine is over, so its lines go.
     pub fn done(&mut self, sid: &str, now: i64) {
         if let Some(s) = self.sessions.get_mut(sid) {
             s.phase = Phase::Done;
             s.code = None;
             s.deadline = now + FAILED_KEPT_SECS;
+            let machine = s.peer_install.clone();
+            self.sessions.retain(|_, other| !(other.phase == Phase::Failed && other.peer_install == machine));
         }
     }
 
@@ -820,6 +822,20 @@ mod tests {
             let view = r.get("s1").unwrap();
             assert_eq!((view.phase, view.code, view.failed.as_deref()), (Phase::Failed, None, Some(CODE_RAN_OUT)));
         }
+    }
+
+    #[test]
+    fn a_pairing_that_is_made_takes_the_earlier_failures_with_that_machine_away() {
+        let mut r = Registry::new();
+        r.ask(0, "s1".into(), "amx-them", ip(5), *NA).unwrap();
+        r.cancel("s1", "no", 1);
+        r.ask(2, "s2".into(), "amx-other", ip(6), *NA).unwrap();
+        r.cancel("s2", "no", 3);
+        r.ask(4, "s3".into(), "amx-them", ip(5), *NA).unwrap();
+        r.done("s3", 5);
+        assert!(r.get("s1").is_none(), "that machine's old line is gone");
+        assert_eq!(r.get("s2").unwrap().phase, Phase::Failed, "another machine's stays");
+        assert_eq!(r.get("s3").unwrap().phase, Phase::Done);
     }
 
     #[test]
