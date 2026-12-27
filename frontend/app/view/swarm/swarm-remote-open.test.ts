@@ -31,6 +31,7 @@ function deps() {
     const opened: Array<[string, string, { agentName: string; provider?: string }]> = [];
     const d: RemoteOpenDeps = {
         pair: vi.fn(async () => ATRIUM),
+        ask: vi.fn(async () => ({ outcome: "not_ticked", computer: "", port: 0 })),
         open: async (computer, agent, opts) => {
             opened.push([computer, agent, opts]);
         },
@@ -74,11 +75,28 @@ describe("a remote row in the Swarm", () => {
         expect(opened).toEqual([]);
     });
 
-    it("says my own computer has not ticked Watch, and asks for no link", async () => {
+    it("asks my own computer it holds no pairing for, and opens the pane when that brings one", async () => {
         const mine = row();
-        mine.section.myComputer = true;
-        const { d } = deps();
-        expect(await openRemoteRow(mine, d)).toEqual({ kind: "not_ticked" });
+        mine.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.ask = vi.fn(async () => ({ outcome: "connected", computer: "c-new", port: 0 }));
+        expect(await openRemoteRow(mine, d)).toEqual({ kind: "opened" });
+        expect(d.ask).toHaveBeenCalledWith("i-atrium");
+        expect(opened.map((o) => o.slice(0, 2))).toEqual([["c-new", "Posa"]]);
+    });
+
+    it("says what stands in the way of my own computer, and asks for no link", async () => {
+        const mine = row();
+        mine.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        const answers = (outcome: string, port = 0) => {
+            d.ask = vi.fn(async () => ({ outcome, computer: "", port }));
+            return openRemoteRow(mine, d);
+        };
+        expect(await answers("not_ticked")).toEqual({ kind: "not_ticked" });
+        expect(await answers("blocked")).toEqual({ kind: "blocked" });
+        expect(await answers("unreached", 29706)).toEqual({ kind: "unreached", port: 29706 });
+        expect(opened).toEqual([]);
     });
 
     it("pairs with the link that was pasted, then opens the pane on the computer it paired with", async () => {

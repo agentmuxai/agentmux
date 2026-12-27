@@ -233,6 +233,7 @@ pub const ALWAYS: &[&str] = &[
     "remoteagentrevoke",
     "remoteforget",
     "remotehelperremove",
+    "remotepane.ask",
     "remotepane.forget",
     "remotepane.pair",
     "remotepane.send",

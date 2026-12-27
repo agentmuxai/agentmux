@@ -11,14 +11,14 @@ import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
-import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
+import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps, type RemoteOpenOutcome } from "./swarm-remote-open";
 
 interface RemoteOpenState {
     openable: Accessor<boolean>;
     /** The row is asking for the host's pairing link. */
     pairing: Accessor<boolean>;
-    /** The row is my own computer's, which has not ticked Watch: it says where to. */
-    notTicked: Accessor<boolean>;
+    /** The row is my own computer's and can't be watched now: what stands in the way, in words. Empty when nothing is. */
+    standing: Accessor<string>;
     busy: Accessor<boolean>;
     error: Accessor<string>;
     activate(): Promise<void>;
@@ -26,10 +26,18 @@ interface RemoteOpenState {
     cancel(): void;
 }
 
+function standingWords(outcome: RemoteOpenOutcome | undefined, host: string): string {
+    if (outcome?.kind === "not_ticked") return t("swarm.remote.tickThere", { host });
+    if (outcome?.kind === "blocked") return t("swarm.remote.blocked", { host });
+    if (outcome?.kind !== "unreached") return "";
+    const cant = t("connectivity.cantReach", { list: host });
+    return outcome.port ? `${cant} ${t("lanPairing.allowPort", { port: String(outcome.port) })}` : cant;
+}
+
 /** One row's open-or-pair state. */
 export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps = realOpenDeps): RemoteOpenState {
     const [pairing, setPairing] = createSignal(false);
-    const [notTicked, setNotTicked] = createSignal(false);
+    const [stood, setStood] = createSignal<RemoteOpenOutcome>();
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal("");
     const run = async (work: () => Promise<void>) => {
@@ -47,15 +55,15 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
     return {
         openable: () => isOpenable(row()),
         pairing,
-        // Once it is ticked there, the row can be opened and the line is gone.
-        notTicked: () => notTicked() && !row().section.pairedComputer,
+        // Once there is a pairing, the row can be opened and the line is gone.
+        standing: () => (row().section.pairedComputer ? "" : standingWords(stood(), row().section.host)),
         busy,
         error,
         activate: () =>
             run(async () => {
                 const outcome = await openRemoteRow(row(), deps);
                 setPairing(outcome.kind === "unpaired");
-                setNotTicked(outcome.kind === "not_ticked");
+                setStood(outcome);
             }),
         pair: (code) =>
             run(async () => {
@@ -67,7 +75,7 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
             }),
         cancel: () => {
             setPairing(false);
-            setNotTicked(false);
+            setStood(undefined);
             setError("");
         },
     };
@@ -99,10 +107,10 @@ export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }
         void props.open.pair(input?.value ?? "");
     };
     return (
-        <Show when={props.open.pairing() || props.open.notTicked() || props.open.error()}>
+        <Show when={props.open.pairing() || props.open.standing() || props.open.error()}>
             <form class="swarm-remote-pair" onSubmit={submit} role="group">
-                <Show when={props.open.notTicked()}>
-                    <p class="swarm-remote-pair-hint">{t("swarm.remote.tickThere", { host: props.row.section.host })}</p>
+                <Show when={props.open.standing()}>
+                    <p class="swarm-remote-pair-hint">{props.open.standing()}</p>
                     <div class="swarm-remote-pair-entry">
                         <Button type="button" onClick={() => props.open.cancel()}>
                             {t("swarm.remote.close")}

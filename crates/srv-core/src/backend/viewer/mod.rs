@@ -156,6 +156,10 @@ pub struct ViewerService {
     pub challenges: parking_lot::Mutex<pairing::Challenges>,
     /// Why a computer of mine that is ticked could not be told so, by its install id: `too_old` or `unreached`.
     pub offer_trouble: parking_lot::Mutex<HashMap<String, &'static str>>,
+    /// When a computer of mine that is ticked was last offered to again because it asked, by its install id.
+    pub asked_again: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
+    /// For a computer of mine whose offer this one could not connect to at the last try: the port it offered.
+    pub connect_trouble: parking_lot::Mutex<HashMap<String, u16>>,
     pub hub: Arc<feed::FeedHub>,
     feeds: Arc<parking_lot::Mutex<FeedRegistry>>,
     max_per_device: usize,
@@ -203,6 +207,8 @@ impl ViewerService {
             pairing: pairing::Pairing::new(),
             challenges: Default::default(),
             offer_trouble: Default::default(),
+            asked_again: Default::default(),
+            connect_trouble: Default::default(),
             hub,
             feeds: Arc::new(parking_lot::Mutex::new(FeedRegistry::default())),
             max_per_device,

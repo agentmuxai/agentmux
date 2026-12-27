@@ -473,6 +473,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "remoteagentrevoke",
     "remoteforget",
     "remotehelperremove",
+    "remotepane.ask",
     "remotepane.close",
     "remotepane.computers",
     "remotepane.forget",

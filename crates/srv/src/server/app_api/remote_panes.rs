@@ -96,6 +96,21 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         panes.end_computer(&req.id);
         Ok(computers(panes))
     });
+    let asking = state.clone();
+    engine.register_typed(COMMAND_REMOTE_PANE_ASK, move |req: RemotePaneAskReq, ctx| {
+        let state = asking.clone();
+        async move {
+            the_windows(&ctx)?;
+            use crate::server::lan_viewer_offer::{ask, Outcome};
+            let (outcome, computer, port) = match ask(&state, panes.peers(), &req.install_id).await? {
+                Outcome::Connected(id) => ("connected", id, 0),
+                Outcome::NotTicked => ("not_ticked", String::new(), 0),
+                Outcome::Blocked => ("blocked", String::new(), 0),
+                Outcome::Unreached(port) => ("unreached", String::new(), port),
+            };
+            Ok(RemotePaneAskResult { outcome: outcome.to_string(), computer, port })
+        }
+    });
     engine.register_typed(COMMAND_REMOTE_PANE_OPEN, move |req: RemotePaneOpenReq, ctx| async move {
         the_windows(&ctx)?;
         open(panes, &req)

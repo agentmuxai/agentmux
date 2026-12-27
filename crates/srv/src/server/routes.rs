@@ -278,6 +278,8 @@ declared_routes! {
     // One of my computers offers to be watched, or withdraws it (SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md section 5),
     // signed by its install key.
     POST "/agentmux/lan/viewer-offer", Handler => super::lan_viewer_offer::handle_viewer_offer;
+    // A computer of mine asks for that offer again; it is given only what this computer's list already says.
+    POST "/agentmux/lan/viewer-offer/ask", Handler => super::lan_viewer_offer::handle_viewer_ask;
 }
 
 /// The routes an LAN peer actually calls when forwarding a jekt or

@@ -70,7 +70,7 @@ fn newer_host_of(n: &NewerInstall, now_ms: u64) -> RemoteHost {
             agents: Vec::new(),
             route: None,
             paired_computer: None,
-            my_computer: false,
+            my_computer: None,
         }],
     }
 }
@@ -178,7 +178,7 @@ fn host_of(install: &CloudInstall, now_ms: u64) -> RemoteHost {
             agents,
             route: None,
             paired_computer: None,
-            my_computer: false,
+            my_computer: None,
         }],
     }
 }

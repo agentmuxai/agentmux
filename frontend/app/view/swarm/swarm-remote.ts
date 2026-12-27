@@ -62,7 +62,7 @@ export interface RemoteChannel {
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
     /** One of my own computers that has not ticked Watch for this one. */
-    my_computer?: boolean;
+    my_computer?: string;
 }
 
 export interface RemoteHost {
@@ -106,7 +106,7 @@ export interface RemoteSection {
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
     /** It is my own computer, and has not ticked Watch for this one. */
-    myComputer?: boolean;
+    myComputer?: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
     badge: string;

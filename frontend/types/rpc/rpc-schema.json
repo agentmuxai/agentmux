@@ -9024,6 +9024,25 @@
     }
   },
   {
+    "command": "remotepane.ask",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskReq",
+    "requestName": "RemotePaneAskReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneAskReq"
+      ],
+      "name": "RemotePaneAskReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskResult",
+    "responseName": "RemotePaneAskResult",
+    "responseTs": {
+      "imports": [
+        "RemotePaneAskResult"
+      ],
+      "name": "RemotePaneAskResult"
+    }
+  },
+  {
     "command": "remotepane.close",
     "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneCloseReq",
     "requestName": "RemotePaneCloseReq",

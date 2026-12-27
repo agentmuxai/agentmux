@@ -43,6 +43,7 @@
 /agentmux/lan/pair/status	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/unpair	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/viewer-offer	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer/ask	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	open
 /agentmux/notify	open
 /agentmux/old-versions	open

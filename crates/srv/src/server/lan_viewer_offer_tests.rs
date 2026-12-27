@@ -287,6 +287,62 @@ async fn post(app: &axum::Router, host: &Host, seed: Option<&[u8; 32]>, offer: &
     app.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap().status()
 }
 
+/// Post `ask` to the LAN router as [`post`] posts an offer: the status and, when it answered one, what it said.
+async fn post_ask(app: &axum::Router, host: &Host, seed: Option<&[u8; 32]>, ask: &ViewerAsk) -> (StatusCode, Option<Asked>) {
+    let body = serde_json::to_vec(ask).unwrap();
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(ASK_PATH)
+        .header(agentmux_common::AUTH_KEY_HEADER, host.state.lan_key.clone())
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_000))));
+    if let Some(seed) = seed {
+        let me = crate::server::lan_gate::origin::own_install_id(&host.state).unwrap();
+        for (name, value) in crate::backend::lan::envelope::sign(seed, "POST", ASK_PATH, &body, &me, agentmux_common::time::now_secs()) {
+            request = request.header(name, value);
+        }
+    }
+    let response = app.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+    let status = response.status();
+    let said = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    (status, serde_json::from_slice(&said).ok())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_asks_is_told_what_the_list_says_and_is_offered_to_no_more_often_than_that() {
+    let host = start_host();
+    let _ = peer_id(&host.state);
+    let app = build_routers_with(host.state.clone(), None).lan;
+    let (mine, mine_id) = poster(&host, 0xB4, Some(Relation::Own));
+    let (theirs, _) = poster(&host, 0xB5, Some(Relation::Other));
+    let other = Other::on(&host, &mine_id, StatusCode::ACCEPTED).await;
+    let ask = ViewerAsk { purpose: ASK_PURPOSE.to_string(), to: crate::server::lan_gate::origin::own_install_id(&host.state).unwrap() };
+    let told = || async {
+        let (status, said) = post_ask(&app, &host, Some(&mine), &ask).await;
+        assert_eq!(status, StatusCode::OK);
+        let said = said.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        (said.watch, said.blocked, other.offers().len())
+    };
+
+    assert_eq!(post_ask(&app, &host, None, &ask).await.0, StatusCode::FORBIDDEN, "no envelope");
+    assert_eq!(post_ask(&app, &host, Some(&theirs), &ask).await.0, StatusCode::FORBIDDEN, "another person's computer");
+    let other_purpose = ViewerAsk { purpose: PURPOSE.to_string(), to: ask.to.clone() };
+    assert_eq!(post_ask(&app, &host, Some(&mine), &other_purpose).await.0, StatusCode::BAD_REQUEST);
+    let for_another = ViewerAsk { purpose: ASK_PURPOSE.to_string(), to: mine_id.clone() };
+    assert_eq!(post_ask(&app, &host, Some(&mine), &for_another).await.0, StatusCode::BAD_REQUEST);
+
+    assert_eq!(told().await, (false, false, 0), "not ticked: told so, and sent nothing");
+    tick(&host, &mine_id, true);
+    assert_eq!(told().await, (true, false, 1));
+    assert_eq!(told().await, (true, false, 1), "asked again at once: no second offer");
+    tokio::time::sleep(ASK_EVERY).await;
+    assert_eq!(told().await, (true, false, 2));
+    tokio::time::sleep(ASK_EVERY).await;
+    block(&host, true);
+    assert_eq!(told().await, (true, true, 2), "blocked: said, and sent nothing");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_is_refused_unless_a_computer_of_mine_signed_it_for_this_one() {
     let host = start_host();

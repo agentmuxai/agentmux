@@ -13,7 +13,7 @@ use crate::backend::rpc_types::CommandLanComputersSetData;
 use crate::backend::tower::peers::{test_support::peers_in, Peer, Peers};
 use crate::backend::viewer::client::pinned_client;
 use crate::server::lan_gate::test_support::{peer_id, SEED};
-use crate::server::lan_viewer_offer::{take, ViewerOffer};
+use crate::server::lan_viewer_offer::{ask, take, Outcome, ViewerOffer, ASK_PATH};
 
 /// The host, its own install id, and the id of the computer of mine that is paired with it.
 fn host_with_my_computer() -> (Host, String, String) {
@@ -127,33 +127,57 @@ async fn ticking_one_computer_changes_nothing_for_a_phone_or_a_link_paired_compu
     assert_eq!(viewer.get(&phone, "/agentmux/viewer/hello").await.unwrap().status(), 200);
 }
 
+/// The link a host shows, naming itself "studio".
+fn link_to(host: &Host) -> String {
+    let (ip, port, fingerprint) = (host.addr.ip(), host.addr.port(), &host.fingerprint);
+    format!("agentmux://pair?v=1&host={ip}&port={port}&fp={fingerprint}&code={}&hostname=studio", host.new_pairing_code())
+}
+
 /// A computer paired by link that is then ticked keeps one entry, the list's, under the id it had: what is open on it
-/// goes on, and no older entry answers for it.
+/// goes on, and no older entry answers for it. So whether links are still let in there or not.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_connect_takes_over_the_pairing_by_link_with_the_same_computer() {
+    for links_left_on in [true, false] {
+        let (host, own, mine) = host_with_my_computer();
+        host.allow_computers(true);
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, tokens) = peers_in(dir.path());
+        let first = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+        let second = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+        assert_eq!(peers.computers().len(), 2);
+        host.allow_computers(links_left_on);
+        tick(&host, &mine, true, false).await;
+
+        let listed = connect(peers, &host, &own, &SEED).await.unwrap();
+
+        let kept = peers.computers();
+        assert_eq!(kept.len(), 1, "{links_left_on}: {kept:?}");
+        assert_eq!((kept[0].id.as_str(), kept[0].install_id.as_str()), (first.id.as_str(), own.as_str()));
+        assert_ne!(listed.id, second.id);
+        let secrets: std::collections::BTreeSet<_> = tokens.0.lock().unwrap().keys().cloned().collect();
+        assert_eq!(secrets, [listed.secret_key(), listed.signing_key_secret()].into_iter().collect());
+        assert_eq!(status_of(peers, &listed).await, Ok("off".to_string()), "let in by the list");
+    }
+}
+
+/// A name is not a computer: a pairing by link with another computer of the same name stays beside the list's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_connect_leaves_another_computer_of_the_same_name_as_it_is() {
     let (host, own, mine) = host_with_my_computer();
-    host.allow_computers(true);
+    let another = start_host();
+    another.allow_computers(true);
     let dir = tempfile::tempdir().unwrap();
-    let (peers, tokens) = peers_in(dir.path());
-    let link = || {
-        let (ip, port, fp) = (host.addr.ip(), host.addr.port(), &host.fingerprint);
-        format!("agentmux://pair?v=1&host={ip}&port={port}&fp={fp}&code={}&hostname=studio", host.new_pairing_code())
-    };
-    let first = pair_by_link(peers, &link(), "laptop").await.unwrap();
-    let second = pair_by_link(peers, &link(), "laptop").await.unwrap();
-    assert_eq!(peers.computers().len(), 2);
-    host.allow_computers(false);
+    let (peers, _tokens) = peers_in(dir.path());
+    let linked = pair_by_link(peers, &link_to(&another), "laptop").await.unwrap();
     tick(&host, &mine, true, false).await;
 
     let listed = connect(peers, &host, &own, &SEED).await.unwrap();
 
-    let kept = peers.computers();
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!((kept[0].id.as_str(), kept[0].install_id.as_str()), (first.id.as_str(), own.as_str()));
-    assert_ne!(listed.id, second.id);
-    let secrets: std::collections::BTreeSet<_> = tokens.0.lock().unwrap().keys().cloned().collect();
-    assert_eq!(secrets, [listed.secret_key(), listed.signing_key_secret()].into_iter().collect());
-    assert_eq!(status_of(peers, &listed).await, Ok("off".to_string()), "let in by the list, links being off");
+    let mut kept: Vec<(String, String)> = peers.computers().into_iter().map(|p| (p.id, p.install_id)).collect();
+    kept.sort();
+    let mut both = vec![(linked.id, String::new()), (listed.id, own)];
+    both.sort();
+    assert_eq!(kept, both);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -500,6 +524,72 @@ fn taking(watcher: &crate::server::AppState, peers: &'static Peers, own: &str, h
 
 async fn finishes(task: tokio::task::JoinHandle<()>) {
     tokio::time::timeout(std::time::Duration::from_secs(20), task).await.expect("nothing left to try").unwrap();
+}
+
+/// Stands in for the LAN side of the host: it answers an ask with `says`, and `watcher` sees it as the install `own`.
+async fn answering(watcher: &crate::server::AppState, own: &str, says: serde_json::Value) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let route = axum::routing::post(move || {
+        let says = says.clone();
+        async move { axum::Json(says) }
+    });
+    let router = axum::Router::new().route(ASK_PATH, route);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let found = serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "studio", "version": "0.61.0", "address": "127.0.0.1", "port": port,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": own
+    }))
+    .unwrap();
+    watcher.lan_discovery.seed_peers_for_test(vec![found]);
+}
+
+fn asking(watcher: &crate::server::AppState, peers: &'static Peers, own: &str) -> tokio::task::JoinHandle<Result<Outcome, String>> {
+    let (watcher, own) = (watcher.clone(), own.to_string());
+    tokio::spawn(async move { ask(&watcher, peers, &own).await })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_forget_asking_brings_the_offer_and_the_pairing_back() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    finishes(taking(&watcher, peers, &own, &host, offer(host.addr.port(), 1))).await;
+    let id = peers.computers()[0].id.clone();
+    peers.forget(&id).unwrap();
+
+    answering(&watcher, &own, serde_json::json!({ "watch": true })).await;
+    let asked = asking(&watcher, peers, &own);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // The host, asked, offers again.
+    finishes(taking(&watcher, peers, &own, &host, offer(host.addr.port(), 2))).await;
+
+    let back = peers.computers()[0].id.clone();
+    assert_eq!(asked.await.unwrap(), Ok(Outcome::Connected(back.clone())));
+    // Kept now, so asking again asks nobody.
+    assert_eq!(ask(&watcher, peers, &own).await, Ok(Outcome::Connected(back)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn asking_says_whether_it_is_the_tick_the_block_or_the_connection_that_stands_in_the_way() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+
+    answering(&watcher, &own, serde_json::json!({ "watch": false })).await;
+    assert_eq!(ask(&watcher, peers, &own).await, Ok(Outcome::NotTicked));
+    answering(&watcher, &own, serde_json::json!({ "watch": true, "blocked": true })).await;
+    assert_eq!(ask(&watcher, peers, &own).await, Ok(Outcome::Blocked));
+
+    answering(&watcher, &own, serde_json::json!({ "watch": true })).await;
+    let port = free_port();
+    let asked = asking(&watcher, peers, &own);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let task = taking(&watcher, peers, &own, &host, offer(port, 1));
+    assert_eq!(asked.await.unwrap(), Ok(Outcome::Unreached(port)), "ticked, and no connection came of it");
+    task.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

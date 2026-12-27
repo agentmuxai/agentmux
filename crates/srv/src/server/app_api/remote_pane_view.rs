@@ -47,6 +47,9 @@ fn computer_named<'a>(computers: &'a [Peer], host: &str) -> Result<&'a Peer, Str
         .filter(|p| p.computer && p.hostname.trim().eq_ignore_ascii_case(name))
         .filter(|p| channel.map_or(true, |c| c.is_empty() || p.channel.eq_ignore_ascii_case(c)))
         .collect();
+    // Pairings made by a computer's list go before older ones by link that could not be told to be the same computer.
+    let listed: Vec<&Peer> = found.iter().copied().filter(|p| !p.install_id.is_empty()).collect();
+    let found = if listed.is_empty() { found } else { listed };
     match found.as_slice() {
         [] => Err(format!(
             "Agents open view: this computer is not paired with {name}. Its person pairs it from the Fleet pane (click one of its agents and paste the host's pairing link); nothing is shown until then."
@@ -172,6 +175,17 @@ mod tests {
         assert_eq!(computer_named(&all, "Atrium/dev").unwrap().id, "d");
         assert_eq!(computer_named(&all, "Atrium/stable/install").unwrap().id, "s");
         assert!(computer_named(&all, "Atrium/nightly").unwrap_err().contains("not paired"));
+    }
+
+    #[test]
+    fn a_pairing_made_by_the_list_goes_before_an_older_one_by_link_of_the_same_name() {
+        let by_list = |id: &str, install: &str| Peer { install_id: install.into(), ..peer(id, "Atrium", "stable", true) };
+        let all = [peer("link", "Atrium", "stable", true), by_list("list", "i-1")];
+        assert_eq!(computer_named(&all, "Atrium").unwrap().id, "list");
+        assert_eq!(computer_named(&all, "Atrium/stable").unwrap().id, "list");
+        // Two listed computers of one name stay two: never guessed between.
+        let two = [by_list("one", "i-1"), by_list("two", "i-2")];
+        assert!(computer_named(&two, "Atrium").unwrap_err().contains("paired more than once"));
     }
 
     #[test]

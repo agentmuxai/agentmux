@@ -39,6 +39,25 @@ pub struct RemotePaneForgetReq {
     pub id: String,
 }
 
+/// `remotepane.ask`: ask a computer of mine, by its install id, to offer its agents to this one again.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RemotePaneAskReq {
+    pub install_id: String,
+}
+
+/// How `remotepane.ask` came out.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RemotePaneAskResult {
+    /// `connected`, `not_ticked`, `blocked` or `unreached`.
+    pub outcome: String,
+    /// The pairing to open with, when `connected`; else empty.
+    pub computer: String,
+    /// The port that computer offered, when `unreached` and known; else 0.
+    pub port: u16,
+}
+
 /// `remotepane.open`: the pane `block_id` shows `agent` of the paired computer `computer`.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

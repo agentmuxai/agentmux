@@ -742,6 +742,7 @@ pub const COMMAND_TOWER_FORGET: &str = "tower.forget";
 pub const COMMAND_REMOTE_PANE_COMPUTERS: &str = "remotepane.computers";
 pub const COMMAND_REMOTE_PANE_PAIR: &str = "remotepane.pair";
 pub const COMMAND_REMOTE_PANE_FORGET: &str = "remotepane.forget";
+pub const COMMAND_REMOTE_PANE_ASK: &str = "remotepane.ask";
 pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
 pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
 pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";

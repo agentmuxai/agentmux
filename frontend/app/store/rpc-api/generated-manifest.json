@@ -931,6 +931,10 @@
             "method": "RunsListCommand"
         },
         {
+            "command": "remotepane.ask",
+            "method": "RemotePaneAskCommand"
+        },
+        {
             "command": "remotepane.close",
             "method": "RemotePaneCloseCommand"
         },

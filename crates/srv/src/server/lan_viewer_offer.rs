@@ -10,6 +10,9 @@
 //!   install's id and the receiver's.
 //! - **In.** The LAN gate takes it only from a computer of mine. A newer offer with Watch connects to the offered
 //!   certificate (`backend::remote_panes::by_list`); one with nothing ticked forgets the pairing.
+//! - **Asked again.** A computer that keeps no pairing to watch one of mine (it forgot it, or never managed to
+//!   connect) asks for the offer when its person opens an agent there: `POST /agentmux/lan/viewer-offer/ask`, signed
+//!   the same way. The answer is what this computer's list says of the asker, and the offer follows.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -39,6 +42,12 @@ pub(crate) const PATH: &str = "/agentmux/lan/viewer-offer";
 /// What the signed body says it is, so no other signed request reads as an offer.
 const PURPOSE: &str = "viewer-offer:1";
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const ASK_PATH: &str = "/agentmux/lan/viewer-offer/ask";
+const ASK_PURPOSE: &str = "viewer-offer-ask:1";
+/// The shortest time between two offers made because the same computer asked.
+const ASK_EVERY: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(10) };
+/// How long an ask waits for the pairing its offer should lead to.
+const ASK_WAIT: Duration = if cfg!(test) { Duration::from_secs(10) } else { Duration::from_secs(15) };
 /// How often ticked computers are looked for.
 const EVERY: Duration = Duration::from_secs(15);
 
@@ -55,6 +64,35 @@ pub(crate) struct ViewerOffer {
     pub watch: bool,
     pub drive: bool,
     pub counter: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct ViewerAsk {
+    pub purpose: String,
+    /// The install that is asked.
+    pub to: String,
+}
+
+/// What a computer that asks is told: what this one's list says of it, and no more.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Asked {
+    pub watch: bool,
+    /// It is ticked, and every computer is blocked here now.
+    #[serde(default)]
+    pub blocked: bool,
+}
+
+/// How asking a computer of mine for its offer came out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// This computer keeps a pairing to watch it: that pairing's id.
+    Connected(String),
+    /// It does not tick this computer, or its AgentMux is too old to be asked.
+    NotTicked,
+    /// It ticks this computer and blocks every computer now.
+    Blocked,
+    /// No connection came of it: the port its offer named, 0 when none is known.
+    Unreached(u16),
 }
 
 /// Why a computer was not told what it may do here.
@@ -215,6 +253,108 @@ fn newest() -> std::sync::MutexGuard<'static, HashMap<String, i64>> {
     NEWEST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the computer `install_id` may be offered to again now because it asked: not more often than [`ASK_EVERY`].
+fn may_offer_again(state: &AppState, install_id: &str) -> bool {
+    let mut asked = state.viewer.asked_again.lock();
+    let now = std::time::Instant::now();
+    if asked.get(install_id).is_some_and(|then| now.duration_since(*then) < ASK_EVERY) {
+        return false;
+    }
+    asked.insert(install_id.to_string(), now);
+    true
+}
+
+/// `POST /agentmux/lan/viewer-offer/ask`. It grants nothing: what is offered is what the list here already says.
+pub(crate) async fn handle_viewer_ask(State(state): State<AppState>, origin: Option<Extension<OriginExt>>, body: Bytes) -> Response {
+    let LanOrigin::Install(asker) = origin.map(|o| o.0 .0).unwrap_or(LanOrigin::NoEnvelope) else {
+        return refuse(StatusCode::FORBIDDEN, "not_signed");
+    };
+    let Ok(ask) = serde_json::from_slice::<ViewerAsk>(&body) else {
+        return refuse(StatusCode::BAD_REQUEST, "not_an_ask");
+    };
+    if ask.purpose != ASK_PURPOSE || crate::server::lan_gate::origin::own_install_id(&state).as_deref() != Some(ask.to.as_str()) {
+        return refuse(StatusCode::BAD_REQUEST, "not_an_ask");
+    }
+    lan_computers::refresh(&state, &asker).await;
+    if !lan_computers::is_mine_now(&state, &asker) {
+        return refuse(StatusCode::FORBIDDEN, "not_mine");
+    }
+    let Some(grant) = lan_computers::identity(&state).and_then(|wan| wan.lan_grant_get(&asker).ok()) else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "no_list");
+    };
+    let blocked = grant.watch && lan_computers::blocked(&state);
+    if grant.watch && !blocked && may_offer_again(&state, &asker) {
+        tokio::spawn(async move {
+            if let Err(e) = send(&state, &asker).await {
+                tracing::debug!(error = %e, "viewer offer: asked for, not sent");
+            }
+        });
+    }
+    Json(Asked { watch: grant.watch, blocked }).into_response()
+}
+
+/// The pairing this computer keeps to watch the install `host`.
+fn kept_for(peers: &Peers, host: &str) -> Option<String> {
+    peers.computers().into_iter().find(|p| p.install_id == host).map(|p| p.id)
+}
+
+/// Ask the computer of mine `host` for its offer again, and wait a while for the pairing it should lead to. The offer
+/// comes as any other does ([`handle_viewer_offer`]), and is taken as any other is.
+pub(crate) async fn ask(state: &AppState, peers: &'static Peers, host: &str) -> Result<Outcome, String> {
+    if let Some(id) = kept_for(peers, host) {
+        return Ok(Outcome::Connected(id));
+    }
+    lan_computers::refresh(state, host).await;
+    if !lan_computers::is_mine_now(state, host) {
+        return Ok(Outcome::NotTicked);
+    }
+    // The port of an earlier try that failed, should no new one be made while this waits.
+    let earlier = state.viewer.connect_trouble.lock().remove(host);
+    let unreached = |port: Option<u16>| Outcome::Unreached(port.or(earlier).unwrap_or(0));
+    let Some(found) = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == host) else {
+        return Ok(unreached(None));
+    };
+    let base = crate::backend::lan::discovery::peer_base_url(&found.address, found.port);
+    crate::server::lan_gate::may_send(state, &base, Surface::Watch).await?;
+    let body = serde_json::to_vec(&ViewerAsk { purpose: ASK_PURPOSE.to_string(), to: host.to_string() }).map_err(|e| e.to_string())?;
+    let request = state
+        .local_http_client
+        .post(format!("{base}{ASK_PATH}"))
+        .header(agentmux_common::AUTH_KEY_HEADER, &found.auth_key)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .timeout(SEND_TIMEOUT)
+        .body(body);
+    let Ok(response) = crate::backend::lan::envelope_send::attach(request, &base).send().await else {
+        return Ok(unreached(None));
+    };
+    // An AgentMux from before asking has no such route.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Outcome::NotTicked);
+    }
+    if !response.status().is_success() {
+        return Err(format!("that computer answered {}", response.status()));
+    }
+    let asked: Asked = response.json().await.map_err(|e| format!("that computer answered oddly: {e}"))?;
+    if !asked.watch {
+        return Ok(Outcome::NotTicked);
+    }
+    if asked.blocked {
+        return Ok(Outcome::Blocked);
+    }
+    let until = tokio::time::Instant::now() + ASK_WAIT;
+    while tokio::time::Instant::now() < until {
+        if let Some(id) = kept_for(peers, host) {
+            return Ok(Outcome::Connected(id));
+        }
+        let failed = state.viewer.connect_trouble.lock().get(host).copied();
+        if failed.is_some() {
+            return Ok(unreached(failed));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(unreached(None))
+}
+
 async fn forget(peers: &'static Peers, id: String) {
     match tokio::task::spawn_blocking(move || peers.forget(&id)).await {
         Ok(Ok(())) => {}
@@ -277,6 +417,7 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
 async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpAddr, offer: &ViewerOffer) -> bool {
     let kept: Vec<Peer> = peers.computers().into_iter().filter(|p| p.install_id == host).collect();
     if !offer.watch {
+        state.viewer.connect_trouble.lock().remove(host);
         for old in kept {
             stopped_letting(&old.id, &old.hostname);
             forget(peers, old.id).await;
@@ -297,6 +438,7 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
                 Err(_) => false,
             };
             if answers {
+                state.viewer.connect_trouble.lock().remove(host);
                 return true; // the pairing it has still works
             }
         }
@@ -320,6 +462,7 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
                     let _ = there.hello().await;
                 }
                 tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");
+                state.viewer.connect_trouble.lock().remove(host);
                 return true;
             }
             Err(e) => {
@@ -330,6 +473,7 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
             }
         }
     }
+    state.viewer.connect_trouble.lock().insert(host.to_string(), offer.port);
     false
 }
 
