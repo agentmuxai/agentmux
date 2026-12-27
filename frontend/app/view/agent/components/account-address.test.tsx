@@ -153,6 +153,17 @@ describe("a typed address never looks proven", () => {
         expect(hover(shown("helper").container)).toContain("Added by helper. AgentMux did not check it.");
     });
 
+    it("does not tell the kind of Google account from a typed address", () => {
+        const shownAs = (typed: boolean) => {
+            const address = typed ? control({ missing: false, value: "made@gmail.com", by: null }).value : undefined;
+            return hover(render(() => <AgentComposerStrip {...baseProps} providerId="agy" authEmail="made@gmail.com" address={address} />).container);
+        };
+        const reported = shownAs(false);
+        cleanup();
+        expect(shownAs(true)).not.toContain("personal");
+        expect(reported).toContain("personal");
+    });
+
     it("says nothing of the kind for an address the provider reports", () => {
         const { container } = render(() => <AgentComposerStrip {...baseProps} authEmail="made@up.example" />);
         expect(hover(container)).not.toContain("did not check");

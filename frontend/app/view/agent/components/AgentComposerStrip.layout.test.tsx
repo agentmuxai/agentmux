@@ -573,9 +573,22 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots and the tag in two forms each, the account's five middle forms and its eight wider ones
-        // (composer-forms.ts ACCOUNT_BUDGETS, ACCOUNT_SPARE_BUDGETS).
-        expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5 + 8);
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts
+        // ACCOUNT_BUDGETS).
+        expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
+    });
+
+    it("measures the account's eight wider forms only while the chip cuts its address", () => {
+        withProbes();
+        const [email, setEmail] = createSignal("a@up.example");
+        const { container } = render(() => <AgentComposerStrip {...baseProps} authEmail={email()} />);
+        resizeTo(container, 400);
+        const count = () => container.querySelectorAll(".agent-composer-strip-probes [data-probe]").length;
+        expect(count()).toBe(8 + 5);
+        setEmail("sa-with-a-long-name@project-one.iam.example.com");
+        expect(count()).toBe(8 + 5 + 8);
+        setEmail("a@up.example");
+        expect(count()).toBe(8 + 5);
     });
 
     it("shows an address whole when the strip has room to spare, and never takes another slot's word for it", () => {

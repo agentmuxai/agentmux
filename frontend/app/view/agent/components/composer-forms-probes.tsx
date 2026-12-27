@@ -118,7 +118,8 @@ export function useSlotForms(
     let observer: ResizeObserver | undefined;
     createEffect(() => {
         stripWidth();
-        slots();
+        // A slot's budgets can change (an address that now needs cutting): its new probes are measured and watched.
+        slots().forEach(budgetsOf);
         remeasure();
         // A probe's own width changes with its content (the readout gaining a digit) at a constant strip width.
         if (typeof ResizeObserver === "undefined" || !root) return;
@@ -177,7 +178,7 @@ export function useSlotForms(
                             <span class="agent-composer-strip-probe" data-probe={`${key}:compact`}>
                                 {untrack(() => slots().find((s) => s.key === key)?.render(() => true, undefined, true))}
                             </span>
-                            <For each={untrack(() => budgetsOf(slots().find((s) => s.key === key)))}>
+                            <For each={budgetsOf(slots().find((s) => s.key === key))}>
                                 {(budget) => (
                                     <span class="agent-composer-strip-probe" data-probe={`${key}:b${budget}`}>
                                         {untrack(() => slots().find((s) => s.key === key)?.render(() => true, () => budget, true))}

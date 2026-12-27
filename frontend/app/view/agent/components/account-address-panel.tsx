@@ -10,6 +10,7 @@ import { createSignal, onMount, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, Field, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { focusOnOpen } from "@/util/focusutil";
 
 import { isTypedAddress } from "./typed-address";
 
@@ -28,7 +29,7 @@ export function AccountAddressPanel(props: AddressPanelProps): JSX.Element {
     const [error, setError] = createSignal<string>();
     const [saving, setSaving] = createSignal(false);
     let input: HTMLInputElement | undefined;
-    onMount(() => input?.focus());
+    onMount(() => focusOnOpen(input!));
 
     const save = async () => {
         const text = email().trim();

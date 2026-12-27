@@ -101,6 +101,8 @@ interface UseAgentUnavailableOptions {
         signInAnother: () => void;
         /** The address the agent is signed in with, when it is known. */
         authEmail: () => string | undefined;
+        /** Set when that address was typed by hand, so it says nothing about the kind of account. */
+        address?: () => { value: string } | undefined;
     };
     offline: ReturnType<typeof useOfflineInput>;
     /** The pane's daily-cap card, when it is at the cap. */
@@ -234,7 +236,7 @@ function readFacts(args: {
         workspaceAccount:
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
-            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
+            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.address?.()?.value ? undefined : opts.account.authEmail()) === "workspace"),
     };
 }
 

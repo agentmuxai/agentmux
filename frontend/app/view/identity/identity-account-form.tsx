@@ -250,25 +250,30 @@ function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at
     };
 }
 
-/** A browser sign-in whose provider reports no address has one thing to save here: the address typed for it. */
+/** A browser sign-in whose provider reports no address: it saves here, with the address typed for it. */
 function takesAddress({ editing }: FormCtx): boolean {
     const account = editing();
     return account?.kind === "oauth" && !account.context.email?.includes("@");
 }
 
-async function saveAddress({ model, editing, f }: FormCtx): Promise<void> {
-    const typed = f.email().trim();
-    if (typed && !isTypedAddress(typed)) {
-        model["setFormError"](t("composerStrip.addressInvalid"));
+/** The typed address, and the names where they changed. Nothing else: the sign-in owns the rest of the account. */
+async function saveSignIn({ model, editing, f }: FormCtx): Promise<void> {
+    const account = editing()!;
+    const [name, displayName, typed] = [f.name(), f.displayName(), f.email()].map((v) => v.trim());
+    const refusal = !name ? nameMissing(f) : typed && !isTypedAddress(typed) ? t("composerStrip.addressInvalid") : null;
+    if (refusal) {
+        model["setFormError"](refusal);
         return;
     }
     try {
-        await saveTypedAddress(editing()!.id, typed);
+        await saveTypedAddress(account.id, typed);
         await refreshAccountCache();
-        model.cancelForm();
     } catch (err) {
         model["setFormError"]((err as Error)?.message ?? String(err));
+        return;
     }
+    if (name === account.name && displayName === (account.display_name ?? "")) model.cancelForm();
+    else await model.updateAccount(account.id, { name, display_name: displayName || undefined });
 }
 
 function handleSubmit(ctx: FormCtx): void {
@@ -742,7 +747,7 @@ function FormFooter({ ctx }: { ctx: FormCtx }): JSX.Element {
                 </Button>
             </Show>
             <Show when={takesAddress(ctx)}>
-                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => saveAddress(ctx)}>
+                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => saveSignIn(ctx)}>
                     {t("accountForm.save")}
                 </Button>
             </Show>

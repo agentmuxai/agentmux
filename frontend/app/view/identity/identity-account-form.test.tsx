@@ -986,6 +986,14 @@ describe("AccountForm: the address of an account that reports none", () => {
         expect(updateAccount).not.toHaveBeenCalled();
     });
 
+    it("saves a name changed in the same form along with the address", async () => {
+        const { updateAccount } = renderForm({ editing: login() });
+        typeInto(inputOf("Display name"), "Work sign-in");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(updateAccount).toHaveBeenCalled());
+        expect(updateAccount.mock.calls[0]).toEqual(["acc-7", { name: login().name, display_name: "Work sign-in" }]);
+    });
+
     it("saves nothing that is not an address", async () => {
         renderForm({ editing: login() });
         typeInto(emailField()!, "nope");

@@ -60,13 +60,13 @@ export function chipText(props: AccountChipProps, cut: (email: string) => string
 function signedInText(props: AccountChipProps): string {
     const email = emailOf(props);
     const run = props.runIdentity;
+    // A typed address names the account; it is not what the sign-in was proven to be, nor what kind of account it is.
+    const typed = !!addressControlOf(props)?.value;
     const kind = run
         ? runIdentityHow(run)
-        : accountKindLabel(props.providerId, props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
+        : accountKindLabel(props.providerId, typed ? undefined : props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
     const withKind = (text: string) => (kind ? t("composerStrip.withKind", { text, kind }) : text);
     if (accountKnown(props)) return email ? withKind(t("composerStrip.accountEmail", { email })) : t("composerStrip.noAccount");
-    // A typed address names the account; it is not what the sign-in was proven to be.
-    const typed = !!addressControlOf(props)?.value;
     if (email) return withKind(t(typed ? "composerStrip.accountEmail" : "composerStrip.signedInAs", { email }));
     return run ? t("composerStrip.runUnknownWhy", { how: runIdentityHow(run) }) : unknownAccount(props.providerId).why;
 }

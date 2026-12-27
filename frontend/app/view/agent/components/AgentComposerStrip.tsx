@@ -355,7 +355,10 @@ function authSlot(props: AgentComposerStripProps): Slot {
         key: "auth",
         compact: true,
         budgets: ACCOUNT_BUDGETS,
-        spare: ACCOUNT_SPARE_BUDGETS,
+        // The wider forms are measured only where the full one cuts an address: elsewhere they are the same width.
+        get spare() {
+            return chipText(props, shortenEmail) === chipText(props, (email) => email) ? undefined : ACCOUNT_SPARE_BUDGETS;
+        },
         render: (compact, budget) => {
             const authed = () => props.authStatus === "authenticated";
             const label = () => chipText(props, shortenEmail);

@@ -18,7 +18,6 @@ export function isKeyAccount(a: { provider?: string; kind?: string } | null | un
     return !!a && a.kind === "api_key" && a.provider === "anthropic";
 }
 
-/** The name the person gave the key: its display name, else its account name. */
 /** What the chip and its notices call a key: "Work key · API". */
 function keyLabel(a: Account): string {
     return `${keyName(a)} · ${API_MARK}`;
