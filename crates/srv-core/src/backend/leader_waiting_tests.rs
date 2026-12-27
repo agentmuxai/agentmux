@@ -615,6 +615,32 @@ fn only_the_messages_of_a_stopped_lead_are_passed_on_by_the_timer_before_their_t
     assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().decided_by, "lead-stopped");
 }
 
+/// The texts told since `before`, after one pass over seven messages of Beeb and one of another agent.
+fn told_in_one_pass(pass: impl Fn(&Store, &Fake) -> usize) -> Vec<String> {
+    let (s, mut env) = (store(), Fake::new());
+    for i in 1..=7 {
+        arrive(&s, &env, &waiting(&format!("m-{i}"), "drone"));
+    }
+    arrive(&s, &env, &NewWaiting { target: "uid-other", block_id: "block-other", ..waiting("m-8", "drone") });
+    env.stopped = true;
+    env.told.borrow_mut().clear();
+    assert_eq!(pass(&s, &env), 8, "every message is decided");
+    assert!((1..=7).all(|i| s.jekt_waiting_get("uid-beeb", &format!("m-{i}")).unwrap().unwrap().state == WaitState::Raised));
+    env.texts()
+}
+
+#[test]
+fn one_pass_of_the_timer_tells_each_agent_once_and_names_the_first_messages() {
+    let passes: [fn(&Store, &Fake) -> usize; 2] = [|s, env| pass_on_for_stopped_leads(s, env, NOW), |s, env| raise_overdue(s, env, NOW + WAIT_SECS)];
+    for pass in passes {
+        let told = told_in_one_pass(pass);
+        assert_eq!(told.len(), 2, "one note for each agent: {told:?}");
+        assert!(told[0].starts_with("[AgentMux] 7 messages ") && told[0].contains("m-1 from drone") && told[0].contains("m-5 from drone and 2 more"), "{}", told[0]);
+        assert!(!told[0].contains("m-6"), "{}", told[0]);
+        assert!(told[1].starts_with("[AgentMux] Message m-8 from drone "), "{}", told[1]);
+    }
+}
+
 #[test]
 fn a_reason_carries_no_marker_and_no_line_of_its_own() {
     let (s, mut env) = (store(), Fake::new());

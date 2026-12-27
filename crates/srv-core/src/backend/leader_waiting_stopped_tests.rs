@@ -259,6 +259,55 @@ fn a_worker_somebody_stopped_too_is_not_started_to_be_told() {
     assert!(first.contains("m-1"), "its next turn says whom the message waits for: {first}");
 }
 
+#[test]
+fn a_stopped_worker_finds_every_answer_of_its_lead_with_its_next_turn() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    let (store, now) = (store().unwrap(), agentmux_common::time::now_secs() as i64);
+    store.jekt_drone_sent_add("m-1", "Beeb", "sweep", "run-1", "d-1", now).unwrap();
+    for msg in ["m-1", "m-2"] {
+        arrived(Arrival { msg_id: msg.into(), digest: "d-1".into(), ..a_message_for_beeb() }, None);
+        assert!(lead.reads(Duration::from_secs(5)).is_some());
+    }
+    mark(WORKER_BLOCK, META_DESIRED, DESIRED_STOPPED);
+
+    act(&store, &Live(&store), "uid-agenty", Act::Confirm, "m-1", now).unwrap();
+    act(&store, &Live(&store), "uid-agenty", Act::Dismiss, "m-2", now).unwrap();
+
+    assert!(worker.told().is_empty(), "a note does not start it");
+    let (first, _held) = held_notes::attach(WORKER_BLOCK, "good morning");
+    assert!(first.contains("m-1") && first.contains("confirmed"), "the first answer: {first}");
+    assert!(first.contains("m-2") && first.contains("dismissed it"), "the second answer: {first}");
+}
+
+#[test]
+fn a_worker_with_three_messages_waiting_for_a_lead_that_is_stopped_is_told_once() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    for msg in ["m-1", "m-2", "m-3"] {
+        arrived(Arrival { msg_id: msg.into(), ..a_message_for_beeb() }, None);
+        assert!(lead.reads(Duration::from_secs(5)).is_some());
+    }
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+
+    assert_eq!(tick(&store().unwrap()), 3, "each is decided");
+
+    let told = worker.told();
+    assert_eq!(told.len(), 1, "one note, so one turn: {told:?}");
+    assert!(["3 messages", "m-1", "m-2", "m-3", "is stopped"].iter().all(|said| told[0].contains(said)), "{}", told[0]);
+    assert_eq!(super::super::jekt_wait_panel::view(&store().unwrap(), WORKER_BLOCK).raised.len(), 3, "the person's card has all three");
+}
+
 /// AgentMux restarts with a message waiting. Its lead has no process, no controller and no registration yet, and nobody stopped it.
 #[test]
 fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
