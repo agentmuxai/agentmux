@@ -470,6 +470,84 @@ async fn move_here_waits_for_the_turn_and_then_runs_the_agent_here() {
     }
 }
 
+/// Codex app-server's stand-in: it answers everything it is asked, and refuses every turn.
+const REFUSES_TURNS: &str = r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n");
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (id === undefined) return;
+  const answer = method === "turn/start" ? { error: { code: -32000, message: "no turn now" } } : { result: { thread: { id: params.threadId || "t" } } };
+  console.log(JSON.stringify({ id, ...answer }));
+  if (method === "turn/start") fs.writeFileSync(__dirname + "/refused", "");
+}).on("close", () => process.exit(0));"#;
+
+/// A turn that Codex refuses ends the turn and not the process: the pane still runs the agent, and another one does not start it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_whose_turn_was_refused_still_runs_its_agent() {
+    let state = test_state();
+    let Some(agent) = Agent::new("app-server") else { return };
+    std::fs::write(agent.dir.path().join("cli.js"), REFUSES_TURNS).unwrap();
+    let (first, second) = (agent.pane(&state, None), agent.pane(&state, None));
+    assert_eq!(show(&state, &first), "running");
+    message(&state, &first).await.unwrap();
+    let over = || agent.dir.path().join("refused").exists() && !blockcontroller::get_block_controller_status(&first).unwrap().turn_active;
+    for _ in 0..400 {
+        if over() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(over(), "the turn was refused and is over");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    assert_eq!(show(&state, &second), "done", "it is open in the first pane");
+    assert!(message(&state, &second).await.unwrap_err().contains("already open in another pane"));
+    assert_eq!((status(&first).as_str(), agent.starts(1).await), ("running", 1));
+    message(&state, &first).await.expect("the first pane goes on with the same process");
+    assert_eq!(agent.starts(1).await, 1);
+    end(&[&first, &second]);
+}
+
+/// The agent comes to another pane, with Move here or because the pane that had it was closed. What another agent sends it
+/// right after, with nothing typed in between, goes to the pane it is in now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_go_to_the_pane_the_agent_came_to() {
+    use crate::backend::reactive::registry;
+    let state = test_state();
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        for closed in [false, true] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let name = format!("Mover-{}", &agent.uid[4..12]);
+            let holder = agent.pane(&state, None);
+            change(&state, &holder, serde_json::json!({ "agentName": name }));
+            show(&state, &holder);
+            let block = state.mstore.must_get::<Block>(&holder).unwrap();
+            crate::server::agent_handlers::turn_steps::register_turn_agent(&block, &holder, "http://127.0.0.1:1", None, Some(&agent.uid));
+            assert_eq!(state.reactive_handler.block_for_uid(&agent.uid).as_deref(), Some(holder.as_str()), "{kind}: it had a turn there");
+
+            let here = agent.pane(&state, Some(&holder));
+            change(&state, &here, serde_json::json!({ "agentName": name }));
+            show(&state, &here);
+            if closed {
+                change(&state, &holder, serde_json::json!({ "agent:parked": true }));
+                show_pane(&state, &RpcContext::default(), serde_json::json!({ "blockid": here, "tabid": "t", "forcerestart": false })).await.unwrap();
+            } else {
+                crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            }
+
+            let address = state.reactive_handler.block_for_uid(&agent.uid);
+            assert_eq!(address.as_deref(), Some(here.as_str()), "{kind}, closed: {closed}");
+            assert_eq!(state.reactive_handler.get_agent(&name).map(|a| a.block_id).as_deref(), Some(here.as_str()), "{kind}, closed: {closed}: by name");
+            assert!(state.reactive_handler.names_for_block(&holder).is_empty(), "{kind}, closed: {closed}");
+            let filed = registry::lookup(&crate::backend::base::get_mux_data_dir(), &name).map(|a| a.block_id);
+            assert_eq!(filed.as_deref(), Some(here.as_str()), "{kind}, closed: {closed}: for the other instances");
+            message(&state, &address.unwrap()).await.unwrap_or_else(|e| panic!("{kind}, closed: {closed}: {e}"));
+            assert!(!says_open_elsewhere(&state, &here) && status(&holder) != "running", "{kind}, closed: {closed}");
+            state.reactive_handler.unregister_block(&here);
+            end(&[&here, &holder]);
+        }
+    }
+}
+
 /// Move here in a pane whose agent runs nowhere: there is nothing to stop, and the agent is this pane's from now on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn move_here_of_an_agent_that_runs_nowhere_makes_it_this_panes() {

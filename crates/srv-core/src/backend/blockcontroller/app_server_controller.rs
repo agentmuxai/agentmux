@@ -1055,6 +1055,26 @@ mod tests {
         controller.stop(true, STATUS_DONE).unwrap();
     }
 
+    /// A turn the App Server refuses is over, and its process is not: the pane still runs its agent, which the check for a second
+    /// pane reads from the status, and the next message starts a turn in the same process.
+    #[tokio::test]
+    async fn a_refused_turn_leaves_the_process_and_its_status_running() {
+        let (controller, _broker) = controller_with_broker();
+        controller.start(app_server_meta("refuses-turns"), None, false).unwrap();
+        assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
+        let process = controller.inner.lock().unwrap().process.clone().unwrap();
+        for _ in 0..2 {
+            controller.send_message("hello".to_string()).unwrap();
+            assert!(controller.health_monitor.is_active_turn());
+            assert!(wait_until(|| !controller.health_monitor.is_active_turn(), Duration::from_secs(5)).await, "the turn is over");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(controller.get_runtime_status().shellprocstatus, STATUS_RUNNING);
+            assert!(controller.inner.lock().unwrap().process.as_ref().is_some_and(|p| Arc::ptr_eq(p, &process)));
+        }
+        controller.stop(true, STATUS_DONE).unwrap();
+        assert_eq!(controller.get_runtime_status().shellprocstatus, STATUS_DONE);
+    }
+
     /// The watchdog's inputs: the status carries the spawn time (max-runtime
     /// limit) and each protocol frame stamps the last output (idle limit).
     #[tokio::test]
