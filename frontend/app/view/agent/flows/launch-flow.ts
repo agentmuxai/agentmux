@@ -134,7 +134,7 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {

@@ -70,6 +70,7 @@ use resume::{Failed, FailedReason};
 pub use crate::backend::account_availability::{
     AccountAvailabilityEvent, AccountEpisodeAgent, AccountEpisodeTask,
 };
+pub use switch::refresh_linked_auth_env;
 
 /// How often the episodes are rebuilt without a prompt: a reset passing
 /// changes them with no event.
@@ -307,7 +308,7 @@ fn signature(f: &agent_state::StoredFailure) -> String {
 
 /// Every pane in a tab, and every parked agent block: one in no tab whose agent keeps running with
 /// no pane showing it. Its limit or sign-in refusal is as much an episode as a shown pane's.
-fn tab_blocks(mstore: &Store) -> Vec<Block> {
+pub(super) fn tab_blocks(mstore: &Store) -> Vec<Block> {
     let Ok(tabs) = mstore.get_all::<Tab>() else {
         return Vec::new();
     };
