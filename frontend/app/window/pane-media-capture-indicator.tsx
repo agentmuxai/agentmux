@@ -42,32 +42,39 @@ import { appLocale, t } from "@/app/i18n/i18n";
 import { displayOrigin } from "./pane-media-permission-prompt";
 import "./pane-media-capture-indicator.scss";
 
+/** How long the host gets to answer Stop: it takes up to 5 s itself (`UI_WAIT`, crates/cef media_capture.rs). */
+const STOP_ANSWER_MS = 10_000;
 /** How long a reloaded page gets to let go before the line says that it hasn't. */
 const STOP_WAIT_MS = 5_000;
 
 /** Why a pane couldn't be shown when it isn't there at all: no page to lose by stopping at once. */
 const NO_PANE: ReadonlySet<string> = new Set(["not-found", "gone"]);
 
-/** "meet.example.com is using your camera and microphone". */
-export function describeCapture(c: PaneMediaCapture): string {
+/** "camera and microphone": what is in use, and nothing that isn't. */
+function capturedDevices(c: PaneMediaCapture): string {
     const devices: string[] = [];
     if (c.camera) devices.push(t("paneMedia.indicator.camera"));
     if (c.microphone) devices.push(t("paneMedia.indicator.microphone"));
     if (c.screen) devices.push(t("paneMedia.indicator.screen"));
     if (c.systemAudio) devices.push(t("paneMedia.indicator.systemAudio"));
+    return new Intl.ListFormat(appLocale(), { type: "conjunction" }).format(devices);
+}
+
+/** "meet.example.com is using your camera and microphone". */
+export function describeCapture(c: PaneMediaCapture): string {
     return t("paneMedia.indicator.using", {
         site: c.origin ? displayOrigin(c.origin) : t("paneMedia.indicator.unknownSite"),
-        devices: new Intl.ListFormat(appLocale(), { type: "conjunction" }).format(devices),
+        devices: capturedDevices(c),
     });
 }
 
 /** "Stop and reload?", drawn over the pane whose capture would stop. */
-function StopCaptureConfirm(props: { onStop: () => void; onCancel: () => void } & PaneRequestProps): JSX.Element {
+function StopCaptureConfirm(props: { devices: () => string; onStop: () => void; onCancel: () => void } & PaneRequestProps): JSX.Element {
     return (
         <ConfirmModal
             open={true}
             scope="pane"
-            title={t("paneMedia.stopCapture.title")}
+            title={t("paneMedia.stopCapture.title", { devices: props.devices() })}
             // The reload is not an implementation detail to hide.
             // CEF cannot terminate a live capture any other way
             // (§3.7), so stopping it genuinely costs the page's
@@ -89,6 +96,8 @@ function CaptureLine(props: { capture: PaneMediaCapture; onGone: () => void }): 
     // The open "Stop?" question: a second click on Stop doesn't stack another.
     let asking: PaneRequestHandle | undefined;
     let waiting: ReturnType<typeof setTimeout> | undefined;
+    // Which Stop is the last one: an answer to an earlier one says nothing about it.
+    let attempt = 0;
     // Not loaded yet isn't gone: only a pane that was there and then went is.
     let seen = false;
     let gone = false;
@@ -105,6 +114,7 @@ function CaptureLine(props: { capture: PaneMediaCapture; onGone: () => void }): 
         asking = undefined;
     };
     onCleanup(() => {
+        attempt += 1;
         clearTimeout(waiting);
         closeQuestion();
     });
@@ -118,14 +128,26 @@ function CaptureLine(props: { capture: PaneMediaCapture; onGone: () => void }): 
         closeQuestion();
         setProblem("");
         setStopping(true);
+        const mine = ++attempt;
+        const failAfter = (ms: number, why: string) => {
+            clearTimeout(waiting);
+            waiting = setTimeout(() => failed(why), ms);
+        };
+        // The request itself has no time limit: Stop must not stay on "Stopping" when no answer comes.
+        failAfter(STOP_ANSWER_MS, t("paneMedia.indicator.stopFailed"));
         try {
             const left = await getApi().browserPanes.revokeMedia(blockId);
-            if (!left.capturing) return props.onGone();
-            if (!left.live) return failed(t("paneMedia.indicator.stillOnNoPane"));
+            // Also for an earlier Stop: it only asks the host again.
+            if (!left.capturing) props.onGone();
+            if (mine !== attempt) return;
             clearTimeout(waiting);
-            waiting = setTimeout(() => failed(t("paneMedia.indicator.stillOn")), STOP_WAIT_MS);
+            if (!left.capturing) return;
+            if (!left.live) return failed(t("paneMedia.indicator.stillOnNoPane"));
+            failAfter(STOP_WAIT_MS, t("paneMedia.indicator.stillOn"));
         } catch (e) {
             console.error("[pane-media] revoke failed", e);
+            if (mine !== attempt) return;
+            clearTimeout(waiting);
             failed(t("paneMedia.indicator.stopFailed"));
         }
     };
@@ -139,7 +161,7 @@ function CaptureLine(props: { capture: PaneMediaCapture; onGone: () => void }): 
         if (gone) return void stop();
         setProblem("");
         // The person asked by clicking Stop, so nothing else waits on them.
-        asking ??= openPaneModal(blockId, StopCaptureConfirm, { onStop: () => void stop(), onCancel: cancel }, { source: "media-stop", waits: false, operatorOnly: false, onGone: closeQuestion });
+        asking ??= openPaneModal(blockId, StopCaptureConfirm, { devices: () => capturedDevices(props.capture), onStop: () => void stop(), onCancel: cancel }, { source: "media-stop", waits: false, operatorOnly: false, onGone: closeQuestion });
         const question = asking;
         // The pane may be in another tab: show it, so the question has somewhere to appear. Also when it was asked before.
         void revealBlock(blockId, { source: "media-stop", focusCaret: false, localOnly: true, quiet: true }).then((shown) => {

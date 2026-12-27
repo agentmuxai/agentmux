@@ -7053,7 +7053,7 @@
     "settings.forkSlugs.stopTitle.one": "Stop {{count}} pane?",
     "actionWidgets.more": "more",
     "logoMenu.title": "Menu",
-    "paneMedia.stopCapture.title": "Stop camera and microphone access?",
+    "paneMedia.stopCapture.title": "Stop access to your {{devices}}?",
     "paneMedia.stopCapture.description": "The page will be reloaded to stop any capture already in progress. Anything unsaved on that page will be lost.",
     "paneMedia.indicator.stop": "Stop",
     "paneMedia.indicator.stopping": "Stopping",

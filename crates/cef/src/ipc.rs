@@ -1076,6 +1076,11 @@ async fn route_command(
             let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
             Ok(serde_json::json!(state.media_captures.lock().in_window(window_label)))
         }
+        // What the calling window's panes still ask: for a window that just began to listen.
+        "pane_media_questions" => {
+            let window_label = args.get("window_label").and_then(|v| v.as_str()).unwrap_or("main");
+            Ok(serde_json::json!(crate::browser_panes::media_prompt::open_in_window(state, window_label).await?))
+        }
         "pane_media_permission_respond" => {
             // The user's answer to a prompt raised by the browser-pane media
             // permission handler. `allow` records a grant for
