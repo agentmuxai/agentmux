@@ -137,6 +137,9 @@ fn set_keyring_locked(locked: bool) {
     apply(effects);
 }
 
+/// What was left out for want of the Vault key is read again by `again`, once an unlock has brought the key.
+pub fn on_vault_key_back(_again: impl Fn() + Send + Sync + 'static) {}
+
 /// The keyring is unlocked again: the status says so, and a subscriber that is not connected reads the sign-in now.
 pub fn keyring_unlocked() {
     keyring_unlocked_with(reload_the_subscriber);
@@ -433,6 +436,27 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         assert!(seal::cached().is_some(), "read again after the unlock");
+    }
+
+    #[test]
+    fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        seal::forget_cached();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        on_vault_key_back(move || {
+            let _ = tx.lock().unwrap().send(seal::cached().is_some());
+        });
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        look_at_keyring_with(|| {});
+
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true), "called once the key is read");
     }
 
     /// Any read of the sign-in looks at the keyring, so one between two ticks can be the first to find it unlocked.
