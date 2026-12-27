@@ -72,6 +72,12 @@ const LISTS: &str = r#"<title>lists</title><form><label>Card expiry <select id=c
 <label>Country <select id=country name=country><option>Here</option><option>There</option></select></label>
 <label>You have <select id=papers name=papers><option>Nothing</option><option>Passport number</option><option>Card number</option></select></label></form>"#;
 const ONCE: &str = "<title>once</title><h1>Your new key</h1><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code>";
+/// A key that is in the page all the time and drawn only after a press.
+const REVEAL: &str = r#"<title>reveal</title><div>Your key <code id=k hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code><button id=r>Reveal</button></div>
+<script>r.onclick = () => { k.hidden = !k.hidden; r.textContent = k.hidden ? "Reveal" : "Hide"; };</script>"#;
+/// The same with the key as text.
+const REVEAL_TEXT: &str = r#"<title>revealtext</title><div>Your key <b id=k hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button id=r>Reveal</button></div>
+<script>r.onclick = () => { k.hidden = !k.hidden; r.textContent = k.hidden ? "Reveal" : "Hide"; };</script>"#;
 const STILL: &str = "<title>still</title><p>nothing moves here</p>";
 
 /// For `/strict`, the shop again: only the site's own script files run, and none may turn text into code.
@@ -114,6 +120,8 @@ async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl Into
         "/field" => FIELD,
         "/lists" => LISTS,
         "/once" => ONCE,
+        "/reveal" => REVEAL,
+        "/revealtext" => REVEAL_TEXT,
         "/still" => STILL,
         "/shop.js" => return ([(header::CONTENT_TYPE, "text/javascript"), (header::CONTENT_SECURITY_POLICY, "")], SHOP_JS.to_string()),
         "/favicon.ico" => "",

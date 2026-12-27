@@ -251,6 +251,48 @@ const WRITTEN: &[(&str, &str, bool)] = &[
     ("an expiry list with whole dates", "<select name=card_expiration><option value=2027-01-31>Jan 2027</option></select>", true),
 ];
 
+/// What a page can hold without drawing it, put into the page `/form`; and a word of why it isn't read then.
+const NOT_DRAWN: &[(&str, &str, &str)] = &[
+    ("a key in code", "<code hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code>", "once"),
+    ("a key in code in a shadow root", "<div><template shadowrootmode=open><code hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template></div>", "once"),
+    ("a key in a read-only field", "<input readonly value=mAde-Up_0nce-4f8Zq2Lr7Vx hidden>", "once"),
+    ("a key beside a Copy button", "<div hidden><span>mAde-Up_0nce-4f8Zq2Lr7Vx</span><button>Copy</button></div>", "once"),
+    ("a key beside a Reveal button", "<div><span hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</span><button>Reveal</button></div>", "once"),
+    ("an invisible one beside a Show button", "<div><p><b style='visibility:hidden'>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p><button aria-label='Show key'></button></div>", "once"),
+    ("a see-through one", "<div><p style='opacity:0'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p><button>Show</button></div>", "once"),
+    ("one in a panel that is faded out with its button", "<div style='opacity:0'><section><div><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button>Show</button></div></section></div>", "once"),
+    ("one in a closed fold", "<div><div style='height:0;overflow:hidden'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div><button>Show</button></div>", "once"),
+    ("a key in a template", "<template><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template>", "once"),
+    ("a password in a template", "<template><input type=password value=made-up></template>", "holds something"),
+    ("words beside a password field, which a snapshot withholds too", "<form><label>Password <input type=password></label><p style='opacity:0'>made-up words</p></form>", "once"),
+    ("a value the Vault took", "<b data-agentmux-vault=1 hidden>made-up</b>", "Vault value"),
+];
+
+/// A key in a row that is named like a secret, as text and with no button beside it, in every place that a script can read.
+const IN_A_ROW: &[(&str, &str)] = &[
+    ("drawn", "<div>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("named by a label", "<div aria-label='API token'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("kept from screen readers", "<div aria-hidden=true>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("not drawn", "<div hidden>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("in an open shadow root", "<div><template shadowrootmode=open><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template></div>"),
+    ("in an element whose shadow root leaves it out", "<div><template shadowrootmode=open>made-up</template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></div>"),
+    ("in a template", "<template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template>"),
+    ("in a frame", "<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>"),
+    ("in a frame in a frame", "<iframe srcdoc=\"<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>\"></iframe>"),
+];
+
+/// And what doesn't stop a read there.
+const NO_KEY: &[(&str, &str)] = &[
+    ("a long word that is drawn beside a Show button", "<div><i>(made-up.example/some-name)</i><button>Show</button></div>"),
+    ("style text beside a Show button", "<div><style>.made-up-box-collapse{float:left;text-align:left}</style><button>show</button></div>"),
+    ("a menu that isn't drawn beside a Showcase link", "<div><span hidden>DocumentationPlaygroundBlogShowcase</span><a>Showcase</a></div>"),
+    ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
+    ("undrawn code without a key", "<code hidden>const a = 1</code>"),
+    ("an empty password field in a template", "<template><input type=password></template>"),
+    ("the same word in a row named like something else", "<div>Your order <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
+];
+
 struct Check {
     state: Arc<AppState>,
     site: Site,
@@ -268,6 +310,9 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.what_a_page_wrote_on_a_control_is_judged_too().await;
     c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
     c.a_field_that_only_looks_different_is_read().await;
+    c.what_isnt_drawn_is_looked_at_too().await;
+    c.a_key_put_there_meanwhile_gives_nothing_away().await;
+    c.a_large_page_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
@@ -490,6 +535,76 @@ impl Check {
             }
         }
         self.expect(refused.is_empty(), "a filled text box that changes its own height and class all the time is read, 12 times of 12", &refused);
+    }
+
+    async fn what_isnt_drawn_is_looked_at_too(&mut self) {
+        let put = |html: &str| format!("document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
+        for (what, html, why) in NOT_DRAWN {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains(why) && !e.contains("mAde-Up") && !e.contains("made-up")), &format!("not read: {what}"), &answer);
+        }
+        for (what, html) in NO_KEY {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read: {what}"), &answer);
+        }
+        for (what, html) in IN_A_ROW {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            for (how, script) in [("", "document.title"), (", nor in pieces", "const t = document.querySelector('b').textContent; return [...t].join(' ')")] {
+                let answer = self.read(script).await;
+                self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("mAde-Up")), &format!("not read: a key in a row named like a secret, {what}{how}"), &answer);
+            }
+        }
+        self.open("/revealtext").await;
+        for when in ["before the press", "while it is drawn", "when it was hidden again"] {
+            let answer = self.read("r.click(); const t = document.querySelector('#k').textContent; r.click(); return t").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("mAde-Up")), &format!("a key as text behind a Reveal button isn't read by a script that presses it, {when}"), &answer);
+            self.page("r.click()").await;
+        }
+        self.open("/reveal").await;
+        let before = self.read("document.querySelector('#k').textContent").await;
+        self.expect(before.as_ref().is_err_and(|e| e.contains("once")), "a key behind a Reveal button isn't read before the press", &before);
+        self.page("r.click()").await;
+        let after = self.read("document.querySelector('#k').textContent").await;
+        self.expect(after.as_ref().is_err_and(|e| e.contains("once")), "and not after it", &after);
+        self.page("r.click()").await;
+        let again = self.read("document.querySelector('#k').textContent").await;
+        self.expect(again.as_ref().is_err_and(|e| e.contains("once")), "nor when it was hidden again", &again);
+    }
+
+    async fn a_key_put_there_meanwhile_gives_nothing_away(&mut self) {
+        let mut leaked = None;
+        for (n, html) in (1..=8).flat_map(|n| [(n, "<code id=k hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code>"), (n, "<div>Your key <b id=k>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>")]) {
+            self.open("/form").await;
+            // At a time that is likely between the look before the script and the script.
+            self.page(&format!("setTimeout(() => document.body.insertAdjacentHTML('beforeend', '{html}'), {}); 1", n * 4)).await;
+            for _ in 0..4 {
+                let answer = self.read("document.querySelector('#k')?.textContent ?? '-'").await;
+                if answer.as_ref().is_ok_and(|a| a["text"] != "-") {
+                    leaked = Some((n, answer));
+                }
+            }
+        }
+        self.expect(leaked.is_none(), "a key that the page puts there meanwhile, undrawn or in a row named like a secret, isn't read", &leaked);
+    }
+
+    async fn a_large_page_is_read(&mut self) {
+        self.open("/still").await;
+        let rows = "Array.from({ length: 2500 }, (_, i) => `<div><p>Some text <i>${i}</i></p><a href=#>More</a>${i % 2 ? '<b>b</b>' : '<code>a = 1</code>'}${i % 10 ? '' : '<button>Copy</button><button>Show</button>'}</div>`).join('')";
+        let count = self.page(&format!("document.body.insertAdjacentHTML('beforeend', {rows}); document.querySelectorAll('*').length")).await;
+        let began = Instant::now();
+        let answer = self.read("document.querySelectorAll('*').length").await;
+        let took = began.elapsed();
+        self.expect(answer.as_ref().is_ok_and(|a| a["text"] == count.to_string()) && took < Duration::from_secs(20), &format!("a page of {count} elements is read"), &(answer, took));
+        eprintln!("        in {} ms", took.as_millis());
+        self.page("document.body.insertAdjacentHTML('beforeend', '<div>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>')").await;
+        let answer = self.read("document.title").await;
+        self.expect(answer.as_ref().is_err_and(|e| e.contains("once")), "and not with a key at its end, far past what a snapshot shows", &answer);
     }
 
     async fn a_script_that_never_ends_is_ended(&mut self) {

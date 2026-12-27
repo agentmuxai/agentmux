@@ -11,15 +11,31 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "read_guard.js"), "utf8");
 let window, fields;
+const KEY = "mAde-Up_0nce-4f8Zq2Lr7Vx";
 
 /** The page `html` with the guard in it, under the name `check`. */
 function guard(html, before = () => {}) {
     window = new JSDOM(html, { url: "https://shop.example/", runScripts: "outside-only" }).window;
     window.opener = {};
     before(window.document);
-    fields = window.eval(`(${src})("check")`).fields;
+    // jsdom lays nothing out: what is drawn has a size here unless it is hidden.
+    window.Element.prototype.getBoundingClientRect = function () {
+        return this.closest("[hidden]") ? { width: 0, height: 0 } : { width: 10, height: 10 };
+    };
+    window.Element.prototype.checkVisibility = function () {
+        for (let el = this; el; el = el.parentElement) if (el.hidden || el.style.opacity === "0" || el.style.visibility === "hidden") return false;
+        return true;
+    };
+    ({ fields } = window.eval(`(${src})("check")`));
 }
-const run = (script) => window.eval(`check();\n${script}`);
+/** The words of the page that could be a key. */
+const words = () => [...window.checklook.keys().words];
+/** What the host does when it says yes to the fields. */
+const allow = () => window.eval(`(${src})("check", true)`);
+const run = (script) => {
+    if (!window.check) allow();
+    return window.eval(`check();\n${script}`);
+};
 
 beforeEach(() => guard("<p id=a>text</p><iframe id=f></iframe><input name=q>"));
 
@@ -53,7 +69,7 @@ describe("read_guard: the check in the same step as the script", () => {
         window.document.querySelector("input").value = "made-up";
         expect(() => run("1")).toThrow("the page changed");
         guard("<input name=q value=made-up>");
-        window.check.allow();
+        allow();
         expect(run("1")).toBe(1);
     });
 
@@ -78,7 +94,7 @@ describe("read_guard: the check in the same step as the script", () => {
 
         it.each(TURNS)("stops the script: %s", (_, turn) => {
             guard(HTML, inner);
-            window.check.allow();
+            allow();
             expect(run("1")).toBe(1);
             turn();
             expect(() => run("1")).toThrow("the page changed");
@@ -87,14 +103,14 @@ describe("read_guard: the check in the same step as the script", () => {
         it.each(TURNS)("also when it did before the host had said yes: %s", (_, turn) => {
             guard(HTML, inner);
             turn();
-            window.check.allow();
+            allow();
             expect(() => run("1")).toThrow("the page changed");
         });
     });
 
     it("goes on when a field only looks different or holds something else", () => {
         guard("<textarea name=note style='height: 20px'>made-up</textarea>");
-        window.check.allow();
+        allow();
         const el = window.document.querySelector("textarea");
         el.style.height = "44px";
         el.className = "grown";
@@ -105,12 +121,23 @@ describe("read_guard: the check in the same step as the script", () => {
 
     it("goes on when a chosen dropdown gets more entries, and stops when it has become another one", () => {
         guard("<label id=l>Town <select name=town><option>A<option>B</select></label>", (doc) => (doc.querySelector("select").selectedIndex = 1));
-        window.check.allow();
+        allow();
         const list = window.document.querySelector("select");
         list.append(new window.Option("Card number"));
         expect(run("1")).toBe(1);
         list.name = "cc-exp-month";
         expect(() => run("1")).toThrow("the page changed");
+    });
+
+    it("is of functions that never ran before: nothing of the page is looked at when the host says yes", () => {
+        guard("<input name=q value=made-up>");
+        const { querySelectorAll } = window.Document.prototype;
+        window.Document.prototype.querySelectorAll = () => {
+            throw new Error("looked");
+        };
+        allow();
+        window.Document.prototype.querySelectorAll = querySelectorAll;
+        expect(run("1")).toBe(1);
     });
 
     it("can't be taken away by a function the script declares", () => {
@@ -121,7 +148,7 @@ describe("read_guard: the check in the same step as the script", () => {
 });
 
 describe("read_guard: the script's answer", () => {
-    const answer = (script) => JSON.parse(window.eval(`check();\ncheck.answer(${script})`));
+    const answer = (script) => JSON.parse(run(`check.answer(${script})`));
 
     it("is text, whatever the script gave", () => {
         for (const [script, kind, text] of [
@@ -161,7 +188,7 @@ describe("read_guard: the script's answer", () => {
             "() => { throw { toString() { window.ran = 1; return 'x' } } }",
         ]) {
             // In one step: the text is there, and nothing of the script's is left that could still run.
-            expect(window.eval(`delete window.ran; const text = check.answer(${script}); [typeof text, window.ran]`), script).toEqual(["string", 1]);
+            expect(run(`delete window.ran; const text = check.answer(${script}); [typeof text, window.ran]`), script).toEqual(["string", 1]);
         }
     });
 
@@ -223,11 +250,91 @@ describe("read_guard: the fields it answers", () => {
         expect(fields).toEqual([{ localName: "select", attributes: ["name", "n"], label: "", listed: false }]);
     });
 
+    it("are found in a template", () => {
+        guard("<template><input type=password name=pw value=made-up></template>");
+        expect(fields.map((f) => f.localName)).toEqual(["input"]);
+    });
+
     it("are found in a frame and in a shadow root", () => {
         guard("<iframe></iframe><div></div>", (doc) => {
             doc.querySelector("iframe").contentDocument.body.innerHTML = "<input name=in-frame value=x>";
             doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = "<input name=in-shadow value=x>";
         });
         expect(fields.map((f) => f.attributes[1]).sort()).toEqual(["in-frame", "in-shadow"]);
+    });
+});
+
+describe("read_guard: the words it answers that could be a key", () => {
+    it("are those in code, in a read-only field and beside a Copy button, drawn or not", () => {
+        for (const html of [`<code>${KEY}</code>`, `<pre hidden>id ${KEY}</pre>`, `<input readonly value=${KEY} hidden>`, `<div><i>${KEY}</i><p><button title=Copy></button></p></div>`, `<template><samp>${KEY}</samp></template>`]) {
+            guard(html);
+            expect(words(), html).toEqual([KEY]);
+        }
+    });
+
+    it("are only those not drawn beside a Reveal or Show button", () => {
+        const beside = (inner, name = "Show key") => guard(`<div>${inner}<button aria-label="${name}"></button></div>`);
+        for (const inner of [`<i hidden>${KEY}</i>`, `<i style="visibility:hidden">${KEY}</i>`, `<p style="opacity:0"><i>${KEY}</i></p>`]) {
+            beside(inner);
+            expect(words(), inner).toEqual([KEY]);
+        }
+        for (const [inner, name] of [[`<i>${KEY}</i>`], [`<style>${KEY}</style>`], [`<select hidden><option>${KEY}</select>`], [`<i hidden>${KEY}</i>`, "Showcase"]]) {
+            beside(inner, name);
+            expect(words(), inner).toEqual([]);
+        }
+    });
+
+    it("are no ids, hashes, addresses or short and plain words", () => {
+        const plain = ["0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f", "c58ebaa8e2f1b0d9c7a6e5f4d3c2b1a098765432", "https://made-up.example/a/very/long/path", "internationalization", "short-Secret-1"];
+        guard(`<code>${plain.join(" ")}</code>`);
+        expect(words()).toEqual([]);
+    });
+
+    it("are looked for in a frame and in a shadow root, and anew each time", () => {
+        guard("<iframe></iframe><div></div>");
+        expect(words()).toEqual([]);
+        const doc = window.document;
+        doc.querySelector("iframe").contentDocument.body.innerHTML = `<code>${KEY}1</code>`;
+        doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = `<code>${KEY}2</code>`;
+        expect(words().sort()).toEqual([`${KEY}1`, `${KEY}2`]);
+    });
+
+    it("come with whether anything else holds a Vault value", () => {
+        guard("<b data-agentmux-vault=1></b><input data-agentmux-vault=1 value=made-up>");
+        expect(window.checklook.keys().vault).toBe(false);
+        guard("<b data-agentmux-vault=1 hidden>made-up</b>");
+        expect(window.checklook.keys().vault).toBe(true);
+    });
+});
+
+describe("read_guard: the text it answers as a tree", () => {
+    /** Each text with the names and roles above it, the nearest first. */
+    const texts = () => {
+        const { many, parents, roles, names } = window.checklook.tree();
+        expect(many).toBe(false);
+        const above = (i) => (parents[i] < 0 ? [] : [names[parents[i]] || roles[parents[i]], ...above(parents[i])]);
+        return names.map((n, i) => [n, ...above(i)]).filter((_, i) => roles[i] === "StaticText");
+    };
+
+    it("has what a script can reach: hidden text, open shadow roots, templates and frames", () => {
+        guard("<p hidden>undrawn</p><div id=s>left out</div><template><b>in a template</b></template><iframe></iframe>", (doc) => {
+            doc.querySelector("#s").attachShadow({ mode: "open" }).innerHTML = "<b>in shadow</b>";
+            doc.querySelector("iframe").contentDocument.body.innerHTML = "in a frame";
+        });
+        expect(texts().map((t) => t[0]).sort()).toEqual(["in a frame", "in a template", "in shadow", "left out", "undrawn"]);
+    });
+
+    it("says what each text is in, and takes pieces next to each other as one", () => {
+        guard("<nav aria-label='Your keys'><b>on</b></nav>", (doc) => {
+            doc.querySelector("b").append("e", doc.createComment(""), " word");
+        });
+        expect(texts()).toEqual([["one word", "generic", "Your keys", "document", "document"]]);
+        const { roles } = window.checklook.tree();
+        expect(roles).toContain("navigation");
+    });
+
+    it("has no scripts, no styles and nothing of a field", () => {
+        guard("<script>a</script><style>b</style><textarea>c</textarea><select><option>d</select><input value=e>");
+        expect(texts()).toEqual([]);
     });
 });
