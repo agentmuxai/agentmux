@@ -397,8 +397,19 @@ jobs:
           mkdir candidate release-manifest
           if [ -n "$RELEASE_RUN" ]; then
             [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]] || { echo "::error::'$RELEASE_RUN' is not a run id"; exit 1; }
-            gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" --name release-manifest --dir release-manifest
-            gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'server-package-macos-*' --dir release-artifacts
+            # A run that was started again holds one artifact of a name per attempt that uploaded it: take the newest, as the
+            # release's later jobs do, and say which.
+            fetch() { # artifact name, folder
+              local id at
+              read -r id at <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN/artifacts?name=$1&per_page=100" \
+                --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | "\(.id // "") \(.created_at // "")"')"
+              [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::run $RELEASE_RUN has no artifact named $1"; exit 1; }
+              echo "$1: artifact $id of $at" | tee -a "$GITHUB_STEP_SUMMARY"
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$1.zip"
+              mkdir -p "$2" && unzip -q "$1.zip" -d "$2"
+            }
+            fetch release-manifest release-manifest
+            fetch server-package-macos-arm64 release-artifacts
             manifests=(release-manifest/AgentMux-*-manifest.json)
             V=$(basename "${manifests[0]}"); V="${V#AgentMux-}"; V="${V%-manifest.json}"
             TAG="v$V"
