@@ -77,6 +77,13 @@ fn settle<'a>(
     if let Some(key) = kept.get() {
         return Some(key);
     }
+    // One read at a time, and the key is looked at again after the wait: where none is stored yet the read makes one,
+    // and two reads at once would each store their own, so the one kept here could differ from the one a restart reads.
+    static READING: Mutex<()> = Mutex::new(());
+    let _reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(key) = kept.get() {
+        return Some(key);
+    }
     if locked() && looked_just_now() {
         return None;
     }
