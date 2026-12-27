@@ -28,8 +28,14 @@ fn service(state: &AppState) -> std::sync::Arc<attachments::Service> {
     attachments::init(state.broker.clone(), state.config_watcher.clone())
 }
 
-/// The attachment store's step of the server's start.
-pub(crate) fn start(_state: &AppState) {}
+/// The attachment store, made when the server starts: files that arrive from elsewhere are stored by code that has no
+/// `AppState` to make it with. The sweeper learns here which files drafts name; until it does, it removes nothing.
+pub(crate) fn start(state: &AppState) -> std::sync::Arc<attachments::Service> {
+    let svc = service(state);
+    let drafts = state.mstore.clone();
+    svc.keep_draft_files(move || drafts.input_draft_file_ids().ok());
+    svc
+}
 
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
