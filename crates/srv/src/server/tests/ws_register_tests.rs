@@ -68,10 +68,13 @@ fn agent_pane(state: &AppState, desired: serde_json::Value) -> Option<(String, t
     }
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("cli.js");
-    std::fs::write(&stub, r#"require("fs").appendFileSync(__dirname + "/starts", process.pid + "\n"); process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "sid-1" }) + "\n"); setInterval(() => {}, 1000);"#).unwrap();
+    // A session of its own: one that is open in another pane is not resumed, and tests run side by side.
+    let session = format!("sid-{}", uuid::Uuid::new_v4());
+    let script = r#"require("fs").appendFileSync(__dirname + "/starts", process.pid + "\n"); process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "SESSION" }) + "\n"); setInterval(() => {}, 1000);"#;
+    std::fs::write(&stub, script.replace("SESSION", &session)).unwrap();
     let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     let meta = serde_json::json!({
-        "view": "agent", "controller": "persistent", "agentProvider": "claude", "agent:sessionid": "sid-1",
+        "view": "agent", "controller": "persistent", "agentProvider": "claude", "agent:sessionid": session,
         "cmd": "node", "cmd:args": [stub.to_string_lossy()], "cmd:env": {}, "agent:desired": desired,
     });
     block.meta = serde_json::from_value(meta).unwrap();
