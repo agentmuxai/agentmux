@@ -10144,6 +10144,7 @@
     "lanPairing.noAnswer": "{{host}} didn't answer within two minutes, so the pairing didn't finish.",
     "lanPairing.noAnswerHint": "If Pair was pressed there, a firewall on this computer may be blocking AgentMux.",
     "lanPairing.tryAgain": "Try again",
+    "lanPairing.codeRanOut": "The code with {{host}} ran out, so the pairing didn't finish.",
     "lanPairing.onHost": "on {{host}}",
     "lanPairing.shareAria": "Share with {{name}}",
     "lanPairing.shareWith": "Share with {{name}}",

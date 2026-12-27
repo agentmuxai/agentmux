@@ -211,6 +211,9 @@ pub const UNREACHED: &str = "couldn't reach that machine:";
 /// Why a pairing this machine asked for ended when nothing came back. The panels read it.
 pub const NO_ANSWER: &str = "no answer within two minutes";
 
+/// Why a session ended when its code was not used in time. The panels read it.
+pub const CODE_RAN_OUT: &str = "the code ran out before it was entered";
+
 /// Every session and what each address has done.
 #[derive(Default)]
 pub struct Registry {
@@ -267,14 +270,19 @@ impl Registry {
 
     /// Drop what has run out: a hello nobody answered, a session past its time (it fails, with the reason), and failed sessions that were kept long enough.
     pub fn sweep(&mut self, now: i64) {
-        let late: Vec<String> = self.sessions.values().filter(|s| s.is_open() && now >= s.deadline).map(|s| s.sid.clone()).collect();
+        let out_of_code = |s: &Session| s.phase == Phase::Code && now >= s.code_until;
+        let late: Vec<String> = self.sessions.values().filter(|s| s.is_open() && (now >= s.deadline || out_of_code(s))).map(|s| s.sid.clone()).collect();
         for sid in late {
             let pending = self.sessions.get(&sid).is_some_and(|s| s.role == Role::Asked && s.phase == Phase::Hello);
             if pending {
                 self.sessions.remove(&sid);
             } else {
-                let waiting = self.sessions.get(&sid).is_some_and(|s| s.role == Role::Asking && s.phase == Phase::Hello);
-                self.fail(&sid, if waiting { NO_ANSWER } else { "the pairing took too long" }, false, now);
+                let why = match self.sessions.get(&sid) {
+                    Some(s) if s.role == Role::Asking && s.phase == Phase::Hello => NO_ANSWER,
+                    Some(s) if now < s.deadline => CODE_RAN_OUT,
+                    _ => "the pairing took too long",
+                };
+                self.fail(&sid, why, false, now);
             }
         }
         self.sessions.retain(|_, s| !(matches!(s.phase, Phase::Failed | Phase::Done) && now >= s.deadline));
@@ -398,7 +406,7 @@ impl Registry {
             return Err(Refusal::Unknown);
         }
         if s.phase != Phase::Code || now >= s.code_until {
-            return Err(if s.phase == Phase::Code { self.fail(sid, "the code ran out before it was entered", true, now) } else { Refusal::OutOfOrder });
+            return Err(if s.phase == Phase::Code { self.fail(sid, CODE_RAN_OUT, true, now) } else { Refusal::OutOfOrder });
         }
         if !code::proof_ok(s.code.as_deref().unwrap_or_default(), &s.sid, &s.my_id, &s.peer_install, proof) {
             return Err(self.fail(sid, "the other machine's answer did not come from the exchange that made the code", true, now));
@@ -510,7 +518,7 @@ impl Registry {
             return Err(Refusal::OutOfOrder);
         }
         if now >= s.code_until {
-            return Err(self.fail(sid, "the code ran out before it was entered", true, now));
+            return Err(self.fail(sid, CODE_RAN_OUT, true, now));
         }
         s.mode = CodeMode::Compare;
         Ok(s.code.clone().unwrap_or_default())
@@ -523,7 +531,7 @@ impl Registry {
             return Err(Refusal::OutOfOrder);
         }
         if now >= s.code_until {
-            return Err(self.fail(sid, "the code ran out before it was entered", true, now));
+            return Err(self.fail(sid, CODE_RAN_OUT, true, now));
         }
         if code::matches(s.code.as_deref().unwrap_or_default(), typed) {
             s.proof = code::proof(s.code.as_deref().unwrap_or_default(), &s.sid, &s.my_id, &s.peer_install);
@@ -545,7 +553,7 @@ impl Registry {
             return Err(Refusal::OutOfOrder);
         }
         if now >= s.code_until {
-            return Err(self.fail(sid, "the code ran out before it was entered", true, now));
+            return Err(self.fail(sid, CODE_RAN_OUT, true, now));
         }
         if !same {
             return Err(self.fail(sid, "the two screens did not show the same code", true, now));
@@ -796,6 +804,22 @@ mod tests {
         r.type_code("s1", &code::code(Party { id: "amx-them", key: &KEY_THEM }, me(), &NA, &NB), 1).unwrap();
         r.my_answer("s1", Relation::Own, 2).unwrap();
         assert_eq!(r.on_final_answer("s1", "amx-them", Relation::Other).unwrap(), Relation::Other);
+    }
+
+    #[test]
+    fn a_code_not_used_in_time_ends_on_its_own_on_both_sides() {
+        let mut asked = Registry::new();
+        asked_with_code(&mut asked, "s1", 0);
+        let mut asking = Registry::new();
+        asking.ask(0, "s1".into(), "amx-them", ip(5), *NA).unwrap();
+        asking.on_accept("s1", peer("amx-them"), *NB, me(), 0).unwrap();
+        for r in [&mut asked, &mut asking] {
+            r.sweep(CODE_SECS - 1);
+            assert_eq!(r.get("s1").unwrap().phase, Phase::Code);
+            r.sweep(CODE_SECS);
+            let view = r.get("s1").unwrap();
+            assert_eq!((view.phase, view.code, view.failed.as_deref()), (Phase::Failed, None, Some(CODE_RAN_OUT)));
+        }
     }
 
     #[test]

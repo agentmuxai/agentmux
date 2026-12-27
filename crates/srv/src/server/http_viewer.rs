@@ -589,6 +589,9 @@ pub(crate) struct AgentProbe {
     pub pending: Box<dyn Fn(&str) -> PendingFacts + Send + Sync>,
     /// Whether the computer watching may send now ([`send_now`]); `None` for a feed that isn't a computer's.
     pub send: Box<dyn Fn() -> Option<&'static str> + Send + Sync>,
+    /// How long the agent may run nowhere before the feed ends (`gone`), so that a restart or a move doesn't end it; `None` for a feed
+    /// that stays open whatever happens, as a phone's does.
+    pub gone_after: Option<Duration>,
 }
 
 impl AgentProbe {
@@ -612,6 +615,7 @@ impl AgentProbe {
                 crate::backend::blockcontroller::get_controller(block_id).map(|c| c.pending_for_devices()).unwrap_or_default()
             }),
             send: Box::new(|| None),
+            gone_after: None,
         }
     }
 
@@ -622,6 +626,7 @@ impl AgentProbe {
         if matches!(state.mstore.viewer_device_get(device_id), Ok(Some(d)) if d.kind == DeviceKind::Computer) {
             let (state, device_id) = (state.clone(), device_id.to_string());
             self.send = Box::new(move || Some(send_now(&state, &device_id)));
+            self.gone_after = Some(crate::backend::remote_panes::pane::GONE_GRACE);
         }
         let (state, device_id, hidden) = (state.clone(), device_id.to_string(), self.hidden);
         self.hidden = Box::new(move |block_id| {
@@ -997,8 +1002,15 @@ async fn follow_turn(
     current: &mut Cursor,
     sub: &mut feed::FeedSubscription,
     provider: &mut String,
+    gone_since: &mut Option<tokio::time::Instant>,
 ) -> Turn {
-    let moved = (probe.block)().filter(|b| *b != source.block_id);
+    let running = (probe.block)();
+    if running.is_some() {
+        *gone_since = None;
+    } else if probe.gone_after.is_some_and(|grace| gone_since.get_or_insert_with(tokio::time::Instant::now).elapsed() >= grace) {
+        return Turn::end_with("gone");
+    }
+    let moved = running.filter(|b| *b != source.block_id);
     // Checked before anything is subscribed to or read: the
     // block followed to, or the shared transcript read below,
     // may belong to an agent hidden from paired devices.
@@ -1074,7 +1086,8 @@ async fn resync_turn(
 /// quiet stream. A `status` follows each `snapshot` and every change of the
 /// agent's state, and a `pending` every change of what waits in it ([`facts_events`]). Ends with `reset` when the device falls more than 1 MB
 /// behind, or the agent is hidden or, for a computer, its host's person stops allowing computers
-/// (`hidden` both: [`AgentProbe::for_device`]), and silently when the device is revoked
+/// (`hidden` both: [`AgentProbe::for_device`]), or, for a computer, when the agent has run nowhere for
+/// [`AgentProbe::gone_after`] (`gone`), and silently when the device is revoked
 /// (its lease's token) or goes away. The lease is held until the stream is
 /// dropped.
 ///
@@ -1096,6 +1109,8 @@ pub(crate) fn feed_stream(
         let mut provider = provider;
         // The state and what waits, as last sent to the device.
         let mut shown = Shown::default();
+        // Since when the agent has run nowhere, while it does.
+        let mut gone_since = None;
         // Subscribed before anything is read, so nothing published between
         // the read and the first event is missed.
         let mut sub = source.hub.subscribe(&source.block_id);
@@ -1127,7 +1142,7 @@ pub(crate) fn feed_stream(
                     }
                 },
                 _ = status_tick.tick() => Turn::events(facts_events(&mut shown, &probe, &source.block_id, false)),
-                _ = follow_tick.tick() => follow_turn(&mut source, &probe, current, &mut sub, &mut provider).await,
+                _ = follow_tick.tick() => follow_turn(&mut source, &probe, current, &mut sub, &mut provider, &mut gone_since).await,
                 _ = tick.tick() => heartbeat_turn(&source, &probe),
             };
             for event in turn.out {

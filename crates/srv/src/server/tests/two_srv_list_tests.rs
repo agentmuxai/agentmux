@@ -804,10 +804,38 @@ async fn a_view_waits_for_an_agent_of_a_computer_that_has_only_just_restarted() 
     let _ = host.state.reactive_handler.unregister_block(&agent.block_id);
     host.state.viewer.close_device_feeds(&device);
     let waiting = until_connection(&pane, |c| {
-        matches!(c, Connection::Ended { .. }) || matches!(c, Connection::Reconnecting { why } if why.contains("yet"))
+        matches!(c, Connection::Ended { .. }) || matches!(c, Connection::OnHold { message } if message.contains("right now"))
     })
     .await;
-    assert!(matches!(waiting, Connection::Reconnecting { .. }), "{waiting:?}");
+    assert!(matches!(waiting, Connection::OnHold { .. }), "{waiting:?}");
+
+    host.state.reactive_handler.register_agent(&agent.name, &agent.block_id, None).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_refused_for_an_agent_that_is_gone_leaves_the_view_waiting_without_drive() {
+    use crate::backend::remote_panes::pane::{Connection, Panes, GONE_GRACE};
+    use crate::backend::rpc_types::RemotePaneSendReq;
+    use crate::server::http_viewer::AgentProbe;
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-gone-send");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+    crate::server::app_api::viewer::can_send_impl(&host.state, &device, true).unwrap();
+    // A computer's feed ends for an agent that stays gone.
+    assert_eq!(AgentProbe::of(&host.state, &agent.name).for_device(&host.state, &device).gone_after, Some(GONE_GRACE));
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    let _ = host.state.reactive_handler.unregister_block(&agent.block_id);
+    let req = RemotePaneSendReq { computer: peer.id.clone(), agent: agent.name.clone(), message: "hello".into(), message_id: uuid::Uuid::new_v4().to_string() };
+    let refused = crate::server::app_api::remote_panes::send(&panes, &req).await.unwrap_err();
+    assert!(refused.contains("has no such agent any more"), "{refused}");
+    let held = until_connection(&pane, |c| matches!(c, Connection::OnHold { .. } | Connection::Ended { .. })).await;
+    assert!(matches!(held, Connection::OnHold { ref message } if message.contains("right now")), "{held:?}");
 
     host.state.reactive_handler.register_agent(&agent.name, &agent.block_id, None).unwrap();
     until_connection(&pane, |c| *c == Connection::Live).await;

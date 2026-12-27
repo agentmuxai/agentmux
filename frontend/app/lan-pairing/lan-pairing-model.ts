@@ -64,8 +64,8 @@ export function unreachableHint(why: string): string | null {
 }
 
 /**
- * A pairing this computer asked for that ended with no answer: the other computer could not connect back here (srv's reason carries
- * the port it tried), or nothing came in time. `null` for any other reason.
+ * A pairing that ran out or got no answer: the other computer could not connect back here (srv's reason carries the port it tried),
+ * nothing came in time, or the code was not used in time. Each can be tried again. `null` for any other reason.
  */
 export function unanswered(why: string, host: string): { line: string; hint: string } | null {
     if (why.startsWith("couldn't connect back:")) {
@@ -73,6 +73,7 @@ export function unanswered(why: string, host: string): { line: string; hint: str
         return { line: t("lanPairing.notBack", { host }), hint: port ? t("lanPairing.allowHerePort", { port }) : t("lanPairing.allowHereApp") };
     }
     if (why === "no answer within two minutes") return { line: t("lanPairing.noAnswer", { host }), hint: t("lanPairing.noAnswerHint") };
+    if (why.includes("the code ran out")) return { line: t("lanPairing.codeRanOut", { host }), hint: "" };
     return null;
 }
 

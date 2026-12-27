@@ -95,6 +95,11 @@ pub fn newer_text(host: &str, host_version: &str) -> String {
 }
 
 impl Refusal {
+    /// Whether the host answered that it has no such agent.
+    pub fn no_such_agent(&self) -> bool {
+        matches!(self, Self::Refused { status: 404, .. })
+    }
+
     /// What to tell the person when a send to `host` was not taken. Built from the status and this computer's own
     /// words, never from the text the other computer sent.
     pub fn send_text(&self, host: &str) -> String {

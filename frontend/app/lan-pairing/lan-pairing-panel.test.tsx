@@ -192,6 +192,15 @@ describe("the pairing section", () => {
         );
     });
 
+    it.each(["asking", "asked"] as const)("takes a code that ran out off the screen and offers to try again (%s side)", async (role) => {
+        const { calls } = machine({ sessions: [session({ role, phase: "failed", failed: "the code ran out before it was entered", code: null })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }]);
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe("The code with pats-laptop ran out, so the pairing didn't finish.Try again");
+        expect(screen.queryByTestId("lan-pair-code")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-pat" }));
+    });
+
     it("says a firewall is the likely cause when the reason names no port", async () => {
         machine({ sessions: [session({ phase: "failed", failed: "couldn't reach that machine: operation was canceled" })] });
         const line = await screen.findByTestId("lan-pair-failed");

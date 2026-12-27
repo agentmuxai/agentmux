@@ -78,6 +78,8 @@ pub struct RemotePane {
     facts: Mutex<Facts>,
     changes: broadcast::Sender<Change>,
     stop: CancellationToken,
+    /// Set when a send said the agent is not there: the feed is asked for again.
+    missing: tokio::sync::Notify,
     on_change: Option<OnChange>,
     address_of: Option<AddressOf>,
 }
@@ -117,6 +119,7 @@ impl RemotePane {
             facts: Mutex::new(Facts::default()),
             changes: broadcast::channel(256).0,
             stop: CancellationToken::new(),
+            missing: tokio::sync::Notify::new(),
             on_change: None,
             address_of: None,
         }
@@ -147,6 +150,11 @@ impl RemotePane {
             self.tell(Change::Older { from_line });
         }
         Ok(added)
+    }
+
+    /// The host said it has no such agent (a send was refused): ask for the feed again, which says whether it is there.
+    pub fn agent_missing(&self) {
+        self.missing.notify_one();
     }
 
     /// What changes from now on. A subscriber that falls behind reads the ring again.
@@ -209,7 +217,7 @@ impl RemotePane {
             }
             "reset" => {
                 let reason = data["reason"].as_str().unwrap_or_default().to_string();
-                if reason == "hidden" {
+                if reason == "hidden" || reason == "gone" {
                     return Step::End(reason);
                 }
                 self.tell(Change::Reset { reason });
@@ -284,10 +292,11 @@ fn ending(refusal: &Refusal, host: &str) -> Option<Connection> {
         Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
             let code = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
             // A host that gave no words gets this computer's: never a banner with nothing in it.
-            let message = if !error.is_empty() {
+            // "No such agent" is said in this computer's words, as a sentence.
+            let message = if *status == 404 {
+                closed_there(host)
+            } else if !error.is_empty() {
                 error.clone()
-            } else if *status == 404 {
-                format!("{name} doesn't show that agent any more: it was closed or hidden there.")
             } else {
                 format!("{name} refused to show that agent.")
             };
@@ -310,6 +319,21 @@ fn why(refusal: &Refusal, host: &str) -> String {
 /// The name of the computer paired as `peer_id` (empty when it isn't paired any more).
 fn host_name(peers: &Peers, peer_id: &str) -> String {
     peers.computers().into_iter().find(|p| p.id == peer_id).map(|p| p.hostname).unwrap_or_default()
+}
+
+/// How long the watched computer goes on showing an agent that runs nowhere there, before it ends the view: long enough for a restart.
+pub const GONE_GRACE: Duration = Duration::from_secs(30);
+
+/// The words when the agent is no longer there.
+fn closed_there(host: &str) -> String {
+    let host = if host.is_empty() { "That computer" } else { host };
+    format!("{host} doesn't show that agent any more: it was closed or hidden there.")
+}
+
+/// The words while the agent is not there and may come back: the view waits, and offers no Drive.
+fn missing_for_now(host: &str) -> Connection {
+    let host = if host.is_empty() { "That computer" } else { host };
+    Connection::OnHold { message: format!("{host} doesn't show that agent right now. It connects again by itself if it comes back.") }
 }
 
 /// How long a view that was live goes on asking a computer that says it has no such agent: one that has just restarted
@@ -337,6 +361,8 @@ enum Lost {
     /// `hidden`: the host said it stopped showing the agent, so its having none is not about a restart.
     Retry { why: String, brought_lines: bool, resume: bool, hidden: bool },
     Stopped,
+    /// A send said the agent is not there: ask for the feed again.
+    Missing,
     Ended(Connection),
 }
 
@@ -390,7 +416,7 @@ async fn reach(pane: &RemotePane, peers: &'static Peers, kept: &Peer) -> Result<
 }
 
 /// Reads an open feed into the pane until it is lost, stopped or ended.
-async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
+async fn follow(pane: &RemotePane, mut feed: reqwest::Response, host: &str) -> Lost {
     let mut parser = SseParser::default();
     let mut brought_lines = false;
     loop {
@@ -398,6 +424,7 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
             // A stopped pane stops first, whatever else is ready.
             biased;
             _ = pane.stop.cancelled() => return Lost::Stopped,
+            _ = pane.missing.notified() => return Lost::Missing,
             c = feed.chunk() => c,
         };
         let why = match chunk {
@@ -413,7 +440,7 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
                                 return Lost::Retry { why: "the host stopped showing it".into(), brought_lines, resume: true, hidden: true };
                             }
                             Step::End(reason) => {
-                                let message = "That agent is no longer shown to other computers.".to_string();
+                                let message = if reason == "gone" { closed_there(host) } else { "That agent is no longer shown to other computers.".to_string() };
                                 return Lost::Ended(Connection::Ended { reason, message });
                             }
                         }
@@ -438,6 +465,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
     let (mut was_live, mut missing_since) = (false, None);
     pane.tell(Change::Connection(Connection::Connecting));
     loop {
+        // While the agent is missing: how long is left before the view ends, so that the last try is not late.
+        let mut left = None;
         let opened = tokio::select! {
             // A stopped pane stops first, whatever else is ready.
             biased;
@@ -448,8 +477,15 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
             Ok(feed) => {
                 pane.tell(Change::Connection(Connection::Live));
                 (was_live, missing_since) = (true, None);
-                match follow(&pane, feed).await {
+                match follow(&pane, feed, &host_name(peers, &pane.peer_id)).await {
                     Lost::Stopped => return,
+                    Lost::Missing => {
+                        resume = true;
+                        // When it went is not known here. It is counted as gone for as long as the other computer would have gone on
+                        // showing it, so this view ends no later than one that computer ends.
+                        missing_since = Instant::now().checked_sub(GONE_GRACE + Duration::from_secs(5));
+                        (missing_for_now(&host_name(peers, &pane.peer_id)), true)
+                    }
                     Lost::Ended(end) => {
                         pane.tell(Change::Connection(end));
                         return;
@@ -482,8 +518,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
                     let why = format!("{} is setting up the connection again.", listed_host.as_deref().unwrap_or_default());
                     (Connection::Reconnecting { why }, false)
                 } else if coming_back(&refusal, was_live, &mut missing_since) {
-                    let host = if name.is_empty() { "That computer" } else { &name };
-                    (Connection::Reconnecting { why: format!("{host} doesn't show that agent yet.") }, false)
+                    left = missing_since.map(|since| COMING_BACK.saturating_sub(since.elapsed()));
+                    (missing_for_now(&name), false)
                 } else if let Some(end) = ending(&refusal, &name) {
                     pane.tell(Change::Connection(end));
                     return;
@@ -495,6 +531,7 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<I
         pane.tell(Change::Connection(next_state));
         let (wait, next) = next_wait(backoff, brought_lines);
         backoff = next;
+        let wait = left.map_or(wait, |left| wait.min(left.max(FIRST_BACKOFF)));
         tokio::select! {
             // A stopped pane stops first, whatever else is ready.
             biased;
@@ -600,6 +637,13 @@ impl Panes {
         Ok(pane)
     }
 
+    /// A send to `agent` on `peer_id` was told there is no such agent ([`RemotePane::agent_missing`]).
+    pub fn agent_missing(&self, peer_id: &str, agent: &str) {
+        if let Some(pane) = self.get(peer_id, agent) {
+            pane.agent_missing();
+        }
+    }
+
     /// The pairing with `peer_id` was forgotten here: every pane of that computer ends now, saying so, and no
     /// window pane counts as showing it.
     pub fn end_computer(&self, peer_id: &str) {
@@ -681,6 +725,7 @@ mod tests {
         assert_eq!(pane.facts().status["state"], "working");
         assert_eq!(pane.apply(&event("reset", serde_json::json!({ "reason": "rewritten" }))), Step::Continue);
         assert_eq!(pane.apply(&event("reset", serde_json::json!({ "reason": "hidden" }))), Step::End("hidden".into()));
+        assert_eq!(pane.apply(&event("reset", serde_json::json!({ "reason": "gone" }))), Step::End("gone".into()));
     }
 
     #[test]
@@ -814,6 +859,8 @@ mod tests {
         };
         let bare_404 = words(Refusal::Refused { status: 404, reason: String::new(), error: String::new() });
         assert!(bare_404.contains("studio") && bare_404.contains("closed or hidden"), "{bare_404}");
+        let gone = words(Refusal::Refused { status: 404, reason: String::new(), error: "no such agent".into() });
+        assert_eq!(gone, "studio doesn't show that agent any more: it was closed or hidden there.", "a sentence, not the host's code words");
         let bare_403 = words(Refusal::Refused { status: 403, reason: String::new(), error: String::new() });
         assert!(bare_403.contains("studio") && bare_403.contains("refused"), "{bare_403}");
         assert_eq!(words(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "it is off".into() }), "it is off");

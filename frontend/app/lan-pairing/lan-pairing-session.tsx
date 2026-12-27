@@ -197,7 +197,7 @@ export function RequestPanel(props: { s: PairSession; actor: PairingActor }): JS
 /** A pairing that did not complete: one line, so a failed attempt is never silent. */
 export function FailedLine(props: { s: PairSession; actor: PairingActor; onNetwork: boolean }): JSX.Element {
     const host = () => props.s.host || sessionLabel(props.s);
-    const silent = () => (props.s.role === "asking" ? unanswered(props.s.failed ?? "", host()) : null);
+    const silent = () => unanswered(props.s.failed ?? "", host());
     const hint = () => unreachableHint(props.s.failed ?? "");
     const compared = () => (
         <Show when={!endedByCancel(props.s)} fallback={t("lanPairing.cancelled", { host: host() })}>
@@ -221,7 +221,9 @@ export function FailedLine(props: { s: PairSession; actor: PairingActor; onNetwo
                 {(said) => (
                     <>
                         {said().line}
-                        <span class="lan-pair-note"> {said().hint}</span>
+                        <Show when={said().hint}>
+                            <span class="lan-pair-note"> {said().hint}</span>
+                        </Show>
                         <Show when={props.onNetwork}>
                             <div class="lan-pair-actions">
                                 <Button disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "ask", install_id: props.s.install_id })}>
