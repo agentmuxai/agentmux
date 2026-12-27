@@ -99,7 +99,7 @@ impl Drop for StartSlot {
 
 /// Start the agent `uid` for `sender_key` unless it is registered or a start is in flight. A start that
 /// goes ahead counts against the sender's starts per minute (`start_rate`); a no-op does not.
-async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
+pub(super) async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(), String> {
     if state.reactive_handler.has_uid_registration(uid) {
         return Ok(());
     }
@@ -542,7 +542,7 @@ async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: 
     wait_registered(state, &uid).await;
 }
 
-async fn wait_registered(state: &AppState, uid: &str) -> bool {
+pub(super) async fn wait_registered(state: &AppState, uid: &str) -> bool {
     let deadline = tokio::time::Instant::now() + REGISTER_WAIT;
     while tokio::time::Instant::now() < deadline {
         if state.reactive_handler.has_uid_registration(uid) {

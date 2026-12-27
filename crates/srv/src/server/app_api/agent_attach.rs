@@ -125,6 +125,17 @@ pub(crate) fn set_running_unless_stopped_since(mstore: &Store, block_id: &str, s
     true
 }
 
+/// Whether the agent of `block`, whose pane was just shown, runs again. A resync that could not resume it is no error: it
+/// leaves a controller that waits for the next message, so only the controller's own status says that a process runs.
+pub(crate) fn runs_when_shown(block: &Block) -> bool {
+    let Some(controller) = blockcontroller::get_controller(&block.oid) else { return false };
+    if controller.controller_type() == blockcontroller::BLOCK_CONTROLLER_SUBPROCESS {
+        // One process per turn: with none it is idle, not stopped (`agent_state::decide`), unless the agent is open in another pane.
+        return !blockcontroller::core::closed_for_another_pane(&block.meta);
+    }
+    controller.get_runtime_status().shellprocstatus == blockcontroller::STATUS_RUNNING
+}
+
 /// The desired state a block records, if any.
 pub(crate) fn desired_of(block: &Block) -> Option<String> {
     let v = obj::meta_get_string(&block.meta, META_DESIRED, "");

@@ -717,7 +717,7 @@ fn emit_current_favicons(state: &Arc<AppState>, block_id: &str, browser: &Browse
         state,
         block_id,
         "browser-pane-favicon-urls",
-        &serde_json::json!({ "block_id": block_id, "urls": urls }),
+        &serde_json::json!({ "block_id": block_id, "page_url": current, "urls": urls }),
     );
 }
 
