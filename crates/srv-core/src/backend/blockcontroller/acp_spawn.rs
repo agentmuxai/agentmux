@@ -241,7 +241,7 @@ impl AcpController {
         }
         self.health_monitor.note_spawned();
         self.publish_status();
-        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
+        super::super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
         msg_rx
     }
 
