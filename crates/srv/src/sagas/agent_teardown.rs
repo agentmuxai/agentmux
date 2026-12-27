@@ -197,21 +197,16 @@ pub(crate) async fn detached<T: Send + 'static>(fut: impl std::future::Future<Ou
 /// ten agents take one grace period, not ten. Each runs [`detached`].
 pub async fn run_many(state: &AppState, block_ids: &[String], policy: Policy) -> Vec<TeardownReport> {
     let deadline = std::time::Instant::now() + blockcontroller::SHUTDOWN_GRACE;
-    let teardowns = block_ids.iter().map(|id| {
-        let (st, id) = (state.clone(), id.clone());
-        async move {
-            let report = detached({
-                let id = id.clone();
-                async move { run_one(&st, &id, policy, deadline).await }
-            })
-            .await;
-            report.unwrap_or_else(|| {
-                tracing::error!(block_id = %id, "agent_teardown: teardown panicked");
-                TeardownReport { agent: id.clone(), block_id: id, ..Default::default() }
-            })
-        }
-    });
-    futures_util::future::join_all(teardowns).await
+    futures_util::future::join_all(block_ids.iter().map(|id| run_detached(state, id, policy, deadline, None))).await
+}
+
+async fn run_detached(state: &AppState, block_id: &str, policy: Policy, deadline: std::time::Instant, by_agentmux: Option<&str>) -> TeardownReport {
+    let (st, id, why) = (state.clone(), block_id.to_string(), by_agentmux.map(String::from));
+    let report = detached(async move { run_one(&st, &id, policy, deadline, why.as_deref()).await }).await;
+    report.unwrap_or_else(|| {
+        tracing::error!(block_id, "agent_teardown: teardown panicked");
+        TeardownReport { agent: block_id.to_string(), block_id: block_id.to_string(), ..Default::default() }
+    })
 }
 
 /// [`run_many`] for one block.
@@ -243,11 +238,7 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
 pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
     // Said before the run ends, so the turn end it causes is never judged or continued.
     crate::backend::user_stop::note_user_stop(block_id);
-    let report = end_run(state, block_id, graceful, stop_background).await?;
-    // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
-    use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
-    set_desired(state, block_id, DESIRED_STOPPED);
-    Ok(report)
+    end_run(state, block_id, graceful, stop_background, None).await
 }
 
 /// [`stop`] as AgentMux decides it by itself (`why`): a restart does not resume the agent either,
@@ -257,26 +248,39 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
     if let Some(tracker) = &tracker {
         tracker.note_agentmux_stop(true);
     }
-    let report = end_run(state, block_id, true, None).await.inspect_err(|_| {
+    end_run(state, block_id, true, None, Some(why)).await.inspect_err(|_| {
         if let Some(tracker) = &tracker {
             tracker.note_agentmux_stop(false);
         }
-    })?;
-    crate::server::app_api::agent_attach::set_stopped_by_agentmux(state, block_id, why);
-    Ok(report)
+    })
 }
 
-/// The teardown half of a stop, before what it says about the agent is recorded.
-async fn end_run(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
+/// A stop, with the agent recorded as wanted stopped (`stop_cli`), so a restart does not resume it.
+async fn end_run(
+    state: &AppState,
+    block_id: &str,
+    graceful: bool,
+    stop_background: Option<bool>,
+    by_agentmux: Option<&str>,
+) -> Result<TeardownReport, String> {
     if blockcontroller::get_controller(block_id).is_none() {
         return Err(format!("NOT_RUNNING: no controller for block {block_id}"));
     }
     let stop_background = stop_background.unwrap_or_else(|| !stop_keeps_background(state));
-    let report = run(state, block_id, Policy::stop(graceful, stop_background)).await;
+    let deadline = std::time::Instant::now() + blockcontroller::SHUTDOWN_GRACE;
+    let report = run_detached(state, block_id, Policy::stop(graceful, stop_background), deadline, by_agentmux).await;
     match report.stop_error {
         Some(e) => Err(e),
         None => Ok(report),
     }
+}
+
+/// Record the agent as wanted stopped and stop its CLI; a stop that fails leaves it wanted as it was. In one go, and not
+/// earlier in the teardown: a turn that the old CLI still begins would count as begun after the stop.
+fn stop_cli(state: &AppState, block_id: &str, graceful: bool, by_agentmux: Option<&str>) -> Result<(), String> {
+    use crate::server::app_api::agent_attach::{begin_stop, undo_stop};
+    let before = begin_stop(state, block_id, by_agentmux);
+    stop_now(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))
 }
 
 fn stop_keeps_background(state: &AppState) -> bool {
@@ -436,7 +440,7 @@ pub(crate) fn without_sub_blocks(state: &AppState, ids: Vec<String>) -> Vec<Stri
     ids.into_iter().filter(|id| !subs.contains(id)).collect()
 }
 
-async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std::time::Instant) -> TeardownReport {
+async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std::time::Instant, by_agentmux: Option<&str>) -> TeardownReport {
     let started = std::time::Instant::now();
     // Identity and inventory while the block is still registered (step 2).
     let who = AgentIdentity::of(state, block_id);
@@ -461,7 +465,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     // Stop: the CLI first. If it fails the agent is still running, so its
     // claims and background tasks must stay too (ReAgent P1 on #4174).
     if let CliStop::StopOnly { graceful } = policy.cli {
-        if let Err(e) = stop_now(block_id, graceful) {
+        if let Err(e) = stop_cli(state, block_id, graceful, by_agentmux) {
             tracing::warn!(block_id = %block_id, error = %e, "agent_teardown: stop failed; nothing else touched");
             report.stop_error = Some(e);
             return report;
@@ -655,7 +659,7 @@ async fn close_sub_blocks(state: &AppState, sub_blocks: &[String], deadline: std
     if sub_blocks.is_empty() {
         return;
     }
-    let subs = sub_blocks.iter().map(|id| Box::pin(run_one(state, id, Policy::close(), deadline)));
+    let subs = sub_blocks.iter().map(|id| Box::pin(run_one(state, id, Policy::close(), deadline, None)));
     futures_util::future::join_all(subs).await;
     // Their processes are gone. Nothing deletes a drawer's record through a
     // close saga's `finish_close`, so lift the respawn guard here: if the
