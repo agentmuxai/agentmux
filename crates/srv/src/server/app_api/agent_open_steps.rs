@@ -609,6 +609,8 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     if let Some(p) = patch.as_object_mut() {
         // Meta is merged: a backdrop left by an agent that was here before has to be cleared by name.
         p.entry(crate::backend::agent_backdrop::META_KEY).or_insert(serde_json::Value::Null);
+        // A border pick of the pane's own stays, and the backdrop goes with the border.
+        crate::backend::agent_backdrop::follow_own_pick(mstore, &target_block.meta, p);
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
         let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));

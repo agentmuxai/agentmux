@@ -151,6 +151,27 @@ async fn an_agent_given_a_pane_does_not_keep_the_backdrop_left_in_it() {
 }
 
 #[tokio::test]
+async fn a_backdrop_that_follows_the_border_takes_the_panes_own_border_pick() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let mut def = crate::backend::storage::agents::test_agent_def("agent-pick", "Pick", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let saved = crate::backend::storage::store::AgentContent {
+        agent_id: def.id.clone(),
+        content_type: "ui:backdrop".to_string(),
+        content: "border".to_string(),
+        updated_at: 1,
+    };
+    state.mstore.agent_content_set(&saved).unwrap();
+    let meta = serde_json::json!({ "view": "agent", "frame:color": "violet" });
+    let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
+    let opening = serde_json::json!({ "agentId": def.id, "backdrop": { "kind": "builtin", "id": "teal" } });
+    steps::fill_existing_pane(&state, &block, opening).await.unwrap();
+    let meta = state.mstore.must_get::<crate::backend::obj::Block>(&block).unwrap().meta;
+    assert_eq!(meta["backdrop"]["id"], "violet", "{meta:?}");
+}
+
+#[tokio::test]
 async fn a_pane_given_an_agent_while_the_left_one_ends_keeps_that_agent() {
     let state = test_state();
     let tab = new_tab(&state).await;

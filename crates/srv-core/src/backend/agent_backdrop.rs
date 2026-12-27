@@ -10,7 +10,8 @@
 use serde_json::{json, Value};
 
 use crate::backend::agent_color::is_valid_agent_color;
-use crate::backend::palette::{slot_by_id, snap_hex};
+use crate::backend::obj::{self, MetaMapType};
+use crate::backend::palette::{slot_by_id, slot_of_hsl_hue, snap_hex};
 use crate::backend::storage::store::{AgentContent, Store};
 
 pub const CONTENT_TYPE: &str = "ui:backdrop";
@@ -59,6 +60,32 @@ pub fn readable(record: &Value) -> Option<Value> {
 /// Whether `value` is one `ui:backdrop` can hold: what an agent that arrives from another computer is checked against.
 pub fn is_valid_stored(value: &str) -> bool {
     matches!(value.trim(), FOLLOW_BORDER | NONE) || record_for(value, "").is_some()
+}
+
+/// The colour of a pane's own border pick: `frame:color`, or an older HSL `frame:hue`. The frontend ranks it above
+/// the agent's colour (`resolvePaneIdentity`).
+pub fn own_pick(pane: &MetaMapType) -> Option<String> {
+    let pick = obj::meta_get_string(pane, "frame:color", "");
+    if !pick.is_empty() {
+        // A slot id or a `#rrggbb`.
+        return Some(slot_by_id(&pick).map_or(pick, |slot| slot.hex.clone()));
+    }
+    pane.get("frame:hue").and_then(Value::as_f64).and_then(slot_of_hsl_hue).map(|slot| slot.hex.clone())
+}
+
+/// A pane keeps its own border pick when an agent is opened into it, so a backdrop that follows the border takes
+/// that hue in `patch`, the meta about to be merged in (none for a black or white pick).
+pub fn follow_own_pick(store: &Store, pane: &MetaMapType, patch: &mut serde_json::Map<String, Value>) {
+    let Some(hex) = own_pick(pane) else { return };
+    let text = |key: &str| patch.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    // A terminal takes no backdrop.
+    if text("view") == "term" {
+        return;
+    }
+    let saved = store.agent_content_get(&text("agentId"), CONTENT_TYPE).ok().flatten();
+    if saved.is_some_and(|c| c.content.trim() == FOLLOW_BORDER) {
+        patch.insert(META_KEY.to_string(), record_for(FOLLOW_BORDER, &hex).unwrap_or(Value::Null));
+    }
 }
 
 /// The record a new pane of this agent is born with: its saved choice, saved as "follows the border" the first time

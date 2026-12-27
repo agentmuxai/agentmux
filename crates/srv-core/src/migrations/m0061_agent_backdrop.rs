@@ -17,9 +17,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::backend::agent_backdrop::{readable, record_for, CONTENT_TYPE, FOLLOW_BORDER, META_KEY};
+use crate::backend::agent_backdrop::{own_pick, readable, record_for, CONTENT_TYPE, FOLLOW_BORDER, META_KEY};
 use crate::backend::obj::{self, Block};
-use crate::backend::palette::{slot_by_id, slot_of_hsl_hue};
+use crate::backend::palette::slot_by_id;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::store::{AgentContent, Store};
 use crate::backend::storage::StoreError;
@@ -132,23 +132,15 @@ fn give(
     Ok(())
 }
 
-/// The colour of the border the pane shows, in the frontend's order (`resolvePaneIdentity`): its own pick
-/// (`frame:color`, or an older HSL `frame:hue`), the colour it was opened with, then the agent's.
+/// The colour of the border the pane shows: its own pick, the colour it was opened with, then the agent's.
 fn border_color(pane: &Block, agent_color: &str) -> String {
-    // A slot id or a `#rrggbb`.
-    let as_hex = |value: String| slot_by_id(&value).map_or(value, |slot| slot.hex.clone());
-    let pick = obj::meta_get_string(&pane.meta, "frame:color", "");
-    if !pick.is_empty() {
-        return as_hex(pick);
-    }
-    if let Some(slot) = pane.meta.get("frame:hue").and_then(Value::as_f64).and_then(slot_of_hsl_hue) {
-        return slot.hex.clone();
-    }
-    let opened = obj::meta_get_string(&pane.meta, "frame:activebordercolor", "");
-    if !opened.is_empty() {
-        return as_hex(opened);
-    }
-    agent_color.to_string()
+    own_pick(&pane.meta).unwrap_or_else(|| {
+        let opened = obj::meta_get_string(&pane.meta, "frame:activebordercolor", "");
+        if opened.is_empty() {
+            return agent_color.to_string();
+        }
+        slot_by_id(&opened).map_or(opened, |slot| slot.hex.clone())
+    })
 }
 
 /// The pick most of the panes have, as `ui:backdrop` holds it; between equals, the first pane's.
