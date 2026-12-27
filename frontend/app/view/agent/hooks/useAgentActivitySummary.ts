@@ -275,8 +275,10 @@ function handleSubmit(
     // title is (re)computed: every message while there is no usable title, and
     // only turns 2, 5, 8, then every third once there is one
     // (store/title-schedule.ts). Read from block meta, not a local counter, so
-    // a remount (tab switch) does not restart the schedule.
-    const turn = nextHumanTurn(blockId, meta?.[META_HUMAN_TURNS]);
+    // a remount (tab switch) does not restart the schedule. Using the captured
+    // baseline count prevents an un-rolled-back optimistic count in block meta
+    // from inflating the turn count while a rollback is in flight.
+    const turn = nextHumanTurn(blockId, state.capturedBaseline.humanTurns);
     const currentTitle = meta?.[META_TITLE];
     const hasTitle = typeof currentTitle === "string" && isUsableTitle(currentTitle);
 

@@ -527,6 +527,60 @@ describe("useAgentActivitySummary — trigger", () => {
         dispose();
     });
 
+    it("delayed write: a submission while rollback is in flight uses the rolled-back count and triggers turn 2 reevaluation", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "New title", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+        hub.meta["term:ambient_summary"] = "Existing session title";
+        hub.meta["term:human_turns"] = 1;
+        judgedNow(1);
+
+        // Turn 2 is refused
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "refused message" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Optimistic write for refused turn 2 lands in MOS (now showing 2),
+        // but its rollback write is still queued and in flight
+        if (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:human_turns"]).toBe(2);
+
+        // A new good message is submitted while rollback is still in flight
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "good message during rollback" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        // Flush all delayed writes in order (the rollback, then the good message's write)
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // The good message should be counted as turn 2, not turn 3
+        expect(hub.meta["term:human_turns"]).toBe(2);
+        // And because it is turn 2, it must trigger title reevaluation
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        expect(hub.activitySummary.mock.calls[0][1].turn).toBe(2);
+        dispose();
+    });
+
     it("tab switch / remount during Submitting does not drop pending title request", async () => {
         hub.activitySummary.mockResolvedValue({ summary: "new title", tokens: null });
         const [phase, setPhase] = createSignal<TurnPhase>({ kind: "Idle" });
