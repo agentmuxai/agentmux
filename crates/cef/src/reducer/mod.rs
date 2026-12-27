@@ -238,9 +238,14 @@ impl HostState {
     /// The blocks of the browser panes that go with window `window_label` when it closes: the live ones whose entry
     /// records that window. A pane that moved (a tab or pane torn off, a redock) records the window it is in now, so
     /// closing the one it came from leaves it alone.
+    // Asked by the Windows close only: elsewhere a closed window is gone, and its panes with it.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn panes_closing_with(&self, window_label: &str) -> Vec<String> {
-        let _ = window_label; // no pane is closed with its window
-        Vec::new()
+        self.browser_panes
+            .iter()
+            .filter(|(_, e)| matches!(e.lifecycle, crate::state::BrowserPaneLifecycle::Live) && e.window_label == window_label)
+            .map(|(block_id, _)| block_id.clone())
+            .collect()
     }
 
     /// The window the live pane `label` was created in. A pane that becomes live is cut from the overlays its window
