@@ -39,6 +39,17 @@ fn not_let_in() -> Response {
     refuse(StatusCode::FORBIDDEN, NOT_TICKED, "this computer's person has not let that computer watch its agents")
 }
 
+/// Why a computer is not let in. The asker takes "not ticked" as final, so it is said only when the list was read and
+/// says so.
+fn turned_away(state: &AppState, install_id: &str) -> Response {
+    match lan_computers::identity(state).map(|wan| wan.lan_grant_get(install_id)) {
+        Some(Ok(grant)) if !grant.watch => not_let_in(),
+        // Ticked, but not let in just now (every computer is blocked, or it isn't known to be mine).
+        Some(Ok(_)) => refuse(StatusCode::FORBIDDEN, COMPUTERS_OFF, "this computer is not letting that computer in now"),
+        _ => refuse(StatusCode::SERVICE_UNAVAILABLE, "", "this computer's list could not be read; try again"),
+    }
+}
+
 /// The computer of mine a request is from, by its envelope, when this computer's list ticks Watch for it. The list is
 /// read before anything is asked about the install, so a stranger makes this computer ask nobody.
 async fn ticked_sender(state: &AppState, path: &str, headers: &HeaderMap, body: &[u8]) -> Result<String, Response> {
@@ -46,12 +57,8 @@ async fn ticked_sender(state: &AppState, path: &str, headers: &HeaderMap, body: 
         return Err(super::auth::unauthorized());
     };
     let ticked = lan_computers::identity(state).and_then(|wan| wan.lan_grant_get(&install_id).ok()).is_some_and(|g| g.watch);
-    if !ticked {
-        return Err(not_let_in());
-    }
-    // Ticked, but not let in just now (every computer is blocked, or it isn't known to be mine): not an untick.
-    if !lan_computers::allowed(state, &install_id).await.watch {
-        return Err(refuse(StatusCode::FORBIDDEN, COMPUTERS_OFF, "this computer is not letting that computer in now"));
+    if !ticked || !lan_computers::allowed(state, &install_id).await.watch {
+        return Err(turned_away(state, &install_id));
     }
     Ok(install_id)
 }
@@ -112,7 +119,7 @@ async fn admit_computer(state: &AppState, install_id: &str, name: &str, device_k
     if kept.is_err() || !grant.watch {
         let _ = state.mstore.viewer_device_delete(&device_id);
         let _ = wan.lan_grant_device_forget(&device_id);
-        return if grant.watch { unwritten() } else { not_let_in() };
+        return if grant.watch { unwritten() } else { turned_away(state, install_id) };
     }
     tracing::info!(%device_id, %install_id, "viewer: one of my computers connected by its list");
     let actor = ViewerActor { device_id: device_id.clone(), name: name.to_string(), kind: DeviceKind::Computer, user: None };

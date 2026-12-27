@@ -60,6 +60,34 @@ struct Token {
     channel: String,
 }
 
+/// Why [`connect`] failed.
+#[derive(Debug)]
+pub struct ConnectError {
+    /// The host said it does not tick this computer. Any other failure may pass.
+    pub not_ticked: bool,
+    pub why: String,
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl From<String> for ConnectError {
+    fn from(why: String) -> Self {
+        ConnectError { not_ticked: false, why }
+    }
+}
+
+/// What a refusal by `host` comes to.
+async fn refused(host: &str, resp: reqwest::Response) -> ConnectError {
+    let status = resp.status();
+    let not_ticked = status == reqwest::StatusCode::FORBIDDEN
+        && resp.json::<serde_json::Value>().await.is_ok_and(|body| body["reason"] == NOT_TICKED);
+    ConnectError { not_ticked, why: format!("{host} did not let this computer in ({status}).") }
+}
+
 /// A request to the host of `peer`, signed with this install's key `seed`.
 fn signed(client: &reqwest::Client, peer: &Peer, seed: &[u8; 32], path: &str, body: Vec<u8>) -> reqwest::RequestBuilder {
     let mut req = client.post(peer.url(&peer.host, path)).header("Content-Type", "application/json");
@@ -74,16 +102,14 @@ fn signed(client: &reqwest::Client, peer: &Peer, seed: &[u8; 32], path: &str, bo
 pub async fn says_not_ticked(peer: &Peer, seed: &[u8; 32]) -> bool {
     let Ok(client) = pinned_client(&peer.fingerprint, TIMEOUT) else { return false };
     match signed(&client, peer, seed, CHALLENGE_PATH, b"{}".to_vec()).send().await {
-        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
-            resp.json::<serde_json::Value>().await.is_ok_and(|body| body["reason"] == NOT_TICKED)
-        }
+        Ok(resp) if !resp.status().is_success() => refused(&peer.hostname, resp).await.not_ticked,
         _ => false,
     }
 }
 
 /// Connect to `offered` as `my_name`, signing with this install's key `seed`, and keep the pairing. A computer already
 /// paired by its list keeps its entry, so what is open on it goes on with the new address and token.
-pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], my_name: &str) -> Result<Peer, String> {
+pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], my_name: &str) -> Result<Peer, ConnectError> {
     let client = pinned_client(&offered.fingerprint, TIMEOUT)?;
     let earlier = peers.computers().into_iter().find(|p| !p.install_id.is_empty() && p.install_id == offered.install_id);
     let mut peer = Peer {
@@ -100,12 +126,12 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
     };
     let key = ComputerKey::generate()?;
     let post = |path: &'static str, body: Vec<u8>| signed(&client, &peer, seed, path, body).send();
-    let unreachable = |e: reqwest::Error| format!("Can't reach {} at {}:{}: {e}", offered.hostname, offered.address, offered.port);
-    let refused = |status: reqwest::StatusCode| format!("{} did not let this computer in ({status}).", offered.hostname);
+    let unreachable =
+        |e: reqwest::Error| ConnectError::from(format!("Can't reach {} at {}:{}: {e}", offered.hostname, offered.address, offered.port));
 
     let resp = post(CHALLENGE_PATH, b"{}".to_vec()).await.map_err(unreachable)?;
     if !resp.status().is_success() {
-        return Err(refused(resp.status()));
+        return Err(refused(&offered.hostname, resp).await);
     }
     let challenge = resp.json::<Challenge>().await.map_err(|e| format!("{} answered oddly: {e}", offered.hostname))?.challenge;
 
@@ -113,7 +139,7 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
     let body = serde_json::to_vec(&proof).map_err(|e| e.to_string())?;
     let resp = post(PAIR_PATH, body).await.map_err(unreachable)?;
     if !resp.status().is_success() {
-        return Err(refused(resp.status()));
+        return Err(refused(&offered.hostname, resp).await);
     }
     let token = resp.json::<Token>().await.map_err(|e| format!("{} answered oddly: {e}", offered.hostname))?;
 
@@ -124,5 +150,5 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
         peer.channel = token.channel;
     }
     peer.device_id = token.device_id;
-    peers::keep(peers, peer, token.token, Some(key.pkcs8().to_string())).await
+    Ok(peers::keep(peers, peer, token.token, Some(key.pkcs8().to_string())).await?)
 }

@@ -197,8 +197,21 @@ pub(crate) async fn handle_viewer_offer(
     (StatusCode::ACCEPTED, Json(json!({ "success": true }))).into_response()
 }
 
-/// One offer at a time: two connecting at once would each end the other's pairing on the host.
+/// One connect at a time: two at once would each end the other's pairing on the host. Not held between two tries, so
+/// one computer that cannot be reached does not delay another's offer.
 static TAKING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
+
+/// The counter of the newest offer or withdrawal taken from each computer: an older one is not carried out, nor tried
+/// again.
+static NEWEST: LazyLock<std::sync::Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
+
+/// How long after a connect that failed the next is tried: doubling from the first wait to the longest.
+const AGAIN_FIRST: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(8) };
+const AGAIN_MAX: Duration = Duration::from_secs(300);
+
+fn newest() -> std::sync::MutexGuard<'static, HashMap<String, i64>> {
+    NEWEST.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 async fn forget(peers: &'static Peers, id: String) {
     match tokio::task::spawn_blocking(move || peers.forget(&id)).await {
@@ -208,15 +221,50 @@ async fn forget(peers: &'static Peers, id: String) {
     }
 }
 
-/// Carry out an accepted offer from the computer `host` at `address`.
+/// Carry out an accepted offer from the computer `host` at `address`. A connect that fails is tried again until it
+/// works, the host says this computer is not ticked, or a newer offer or a withdrawal from it is taken.
 pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, address: IpAddr, offer: ViewerOffer) {
-    let _one = TAKING.lock().await;
+    {
+        let mut seen = newest();
+        let latest = seen.entry(host.to_string()).or_insert(offer.counter);
+        if offer.counter < *latest {
+            return;
+        }
+        *latest = offer.counter;
+    }
+    let mut wait = AGAIN_FIRST;
+    let mut again = false;
+    loop {
+        if again {
+            lan_computers::refresh(state, host).await;
+        }
+        // The first try follows the check the offer passed; a later one only while the host is still known as mine.
+        if !again || lan_computers::is_mine_now(state, host) {
+            let _one = TAKING.lock().await;
+            if newest().get(host) != Some(&offer.counter) {
+                return;
+            }
+            if apply(state, peers, host, address, &offer).await {
+                return;
+            }
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(AGAIN_MAX);
+        again = true;
+        if newest().get(host) != Some(&offer.counter) {
+            return;
+        }
+    }
+}
+
+/// One try at [`take`], with [`TAKING`] held. `true` when there is nothing left to try.
+async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpAddr, offer: &ViewerOffer) -> bool {
     let kept: Vec<Peer> = peers.computers().into_iter().filter(|p| p.install_id == host).collect();
     if !offer.watch {
         for old in kept {
             forget(peers, old.id).await;
         }
-        return;
+        return true;
     }
     let address = address.to_string();
     let fingerprint = offer.fingerprint.to_ascii_lowercase();
@@ -227,14 +275,14 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
                 Err(_) => false,
             };
             if answers {
-                return; // the pairing it has still works
+                return true; // the pairing it has still works
             }
         }
     }
     let Some(seed) = lan_computers::identity(state).and_then(|wan| wan.instance_ensure(&state.hostname).ok()).map(|i| i.private_key) else {
-        return;
+        return false;
     };
-    let offered = Offered { install_id: host.to_string(), address, port: offer.port, fingerprint: fingerprint.clone(), hostname: offer.hostname, channel: offer.channel };
+    let offered = Offered { install_id: host.to_string(), address, port: offer.port, fingerprint: fingerprint.clone(), hostname: offer.hostname.clone(), channel: offer.channel.clone() };
     match by_list::connect(peers, &offered, &seed, &state.hostname).await {
         Ok(new) => {
             if kept.iter().any(|old| old.fingerprint != fingerprint) {
@@ -245,8 +293,12 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
                 forget(peers, old.id).await;
             }
             tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");
+            true
         }
-        Err(e) => tracing::warn!(error = %e, "viewer offer: could not connect"),
+        Err(e) => {
+            tracing::warn!(error = %e, "viewer offer: could not connect");
+            e.not_ticked
+        }
     }
 }
 

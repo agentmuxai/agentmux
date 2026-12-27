@@ -133,8 +133,13 @@ pub(crate) fn start_host() -> Host {
 
 /// A second viewer listener of `host`, on another port: what it has after a restart that found its port taken.
 pub(crate) fn listen_again(host: &Host) -> (std::net::SocketAddr, CancellationToken) {
+    listen_on(host, 0)
+}
+
+/// A viewer listener of `host` on `port` (0: any free one).
+pub(crate) fn listen_on(host: &Host, port: u16) -> (std::net::SocketAddr, CancellationToken) {
     let tls = host.state.viewer.tls().unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = CancellationToken::new();

@@ -5,7 +5,7 @@
 //! (docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md sections 5, 6 and 10): refused until ticked,
 //! connected with no code, held to what is ticked now, and nothing else changed for any other device.
 
-use super::two_srv::{listen_again, start_host, start_viewer, Host, Seeded};
+use super::two_srv::{listen_again, listen_on, start_host, start_viewer, Host, Seeded};
 use crate::backend::lan::envelope;
 use crate::backend::remote_panes::by_list::{self, Offered, PairProof, CHALLENGE_PATH, PAIR_PATH};
 use crate::backend::remote_panes::host::{Host as There, Refusal};
@@ -13,6 +13,7 @@ use crate::backend::rpc_types::CommandLanComputersSetData;
 use crate::backend::tower::peers::{test_support::peers_in, Peer, Peers};
 use crate::backend::viewer::client::pinned_client;
 use crate::server::lan_gate::test_support::{peer_id, SEED};
+use crate::server::lan_viewer_offer::{take, ViewerOffer};
 
 /// The host, its own install id, and the id of the computer of mine that is paired with it.
 fn host_with_my_computer() -> (Host, String, String) {
@@ -39,7 +40,7 @@ async fn tick(host: &Host, computer: &str, watch: bool, drive: bool) {
 }
 
 async fn connect(peers: &'static Peers, host: &Host, own: &str, seed: &[u8; 32]) -> Result<Peer, String> {
-    by_list::connect(peers, &offered(host, own), seed, "laptop").await
+    by_list::connect(peers, &offered(host, own), seed, "laptop").await.map_err(|e| e.to_string())
 }
 
 async fn status_of(peers: &'static Peers, peer: &Peer) -> Result<String, u16> {
@@ -328,7 +329,6 @@ async fn a_view_cut_by_a_block_says_why_and_comes_back_by_itself_once_unblocked(
 async fn a_view_goes_on_by_itself_when_the_watched_computer_offers_itself_from_another_port() {
     use crate::backend::remote_panes::pane::{Connection, Panes};
     use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
-    use crate::server::lan_viewer_offer::{take, ViewerOffer};
     let (host, own, _mine) = host_with_my_computer();
     let agent = host.seed_agent("two-srv-list-moved");
 
@@ -356,7 +356,7 @@ async fn a_view_goes_on_by_itself_when_the_watched_computer_offers_itself_from_a
     };
     take(&watcher, peers, &own, host.addr.ip(), offer(host.addr.port())).await;
     let id = peers.computers()[0].id.clone();
-    let device = || host.state.mstore.viewer_device_list().unwrap()[0].id.clone();
+    let device = || host.state.mstore.viewer_device_list().unwrap()[0].device_id.clone();
     let first = device();
 
     let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(move || Some(seed)));
@@ -385,4 +385,115 @@ async fn a_view_goes_on_by_itself_when_the_watched_computer_offers_itself_from_a
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     panic!("the view did not come back: {:?}", pane.facts().connection);
+}
+
+/// A watching computer with an srv state of its own, paired both ways with `host` as the same person's and ticked for
+/// Watch there when `ticked`: the state, and the offer `host` would send it for `port` under `counter`.
+async fn watcher_of(host: &Host, own: &str, ticked: bool) -> (crate::server::AppState, impl Fn(u16, i64) -> ViewerOffer) {
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+    let watcher = crate::server::tests::test_state();
+    let _ = peer_id(&watcher);
+    let watcher_id = crate::server::lan_gate::origin::own_install_id(&watcher).unwrap();
+    let paired = |id: &str| Pairing { install_id: id.to_string(), public_key: String::new(), host_hint: "mine".into(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "mine".into(), relation: Relation::Own, made: Made::Hand, paired_at: 1, last_seen_at: 1, seal: String::new() };
+    crate::server::lan_computers::identity(&host.state).unwrap().lan_pairing_put(&paired(&watcher_id)).unwrap();
+    crate::server::lan_computers::identity(&watcher).unwrap().lan_pairing_put(&paired(own)).unwrap();
+    if ticked {
+        tick(host, &watcher_id, true, false).await;
+    }
+    let fingerprint = host.fingerprint.clone();
+    let offer = move |port: u16, counter: i64| ViewerOffer {
+        purpose: String::new(),
+        to: watcher_id.clone(),
+        hostname: "studio".to_string(),
+        channel: String::new(),
+        port,
+        fingerprint: fingerprint.clone(),
+        watch: true,
+        drive: false,
+        counter,
+    };
+    (watcher, offer)
+}
+
+/// A port nothing listens on now.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// Start taking `offer` as the watching computer does: it goes on by itself.
+fn taking(watcher: &crate::server::AppState, peers: &'static Peers, own: &str, host: &Host, offer: ViewerOffer) -> tokio::task::JoinHandle<()> {
+    let (watcher, own, address) = (watcher.clone(), own.to_string(), host.addr.ip());
+    tokio::spawn(async move { take(&watcher, peers, &own, address, offer).await })
+}
+
+async fn finishes(task: tokio::task::JoinHandle<()>) {
+    tokio::time::timeout(std::time::Duration::from_secs(20), task).await.expect("nothing left to try").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connect_that_fails_is_tried_again_until_the_listener_is_there() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let port = free_port();
+    let task = taking(&watcher, peers, &own, &host, offer(port, 1));
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert!(peers.computers().is_empty() && !task.is_finished(), "still trying");
+    let _listening = listen_on(&host, port);
+    finishes(task).await;
+    assert_eq!(peers.computers().len(), 1, "connected with no new offer");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawal_ends_the_tries_and_a_newer_offer_replaces_them() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+
+    let port = free_port();
+    let waiting = taking(&watcher, peers, &own, &host, offer(port, 1));
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let withdrawal = ViewerOffer { watch: false, port: 0, fingerprint: String::new(), ..offer(0, 2) };
+    take(&watcher, peers, &own, host.addr.ip(), withdrawal).await;
+    let _listening = listen_on(&host, port);
+    finishes(waiting).await;
+    assert!(peers.computers().is_empty(), "no further try");
+
+    let replaced = taking(&watcher, peers, &own, &host, offer(free_port(), 3));
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    finishes(taking(&watcher, peers, &own, &host, offer(host.addr.port(), 4))).await;
+    finishes(replaced).await;
+    let kept = peers.computers();
+    assert_eq!((kept.len(), kept[0].port), (1, host.addr.port()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_says_not_ticked_is_not_tried_again() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, offer) = watcher_of(&host, &own, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    finishes(taking(&watcher, peers, &own, &host, offer(host.addr.port(), 1))).await;
+    assert!(peers.computers().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_that_cannot_be_read_is_not_called_unticked() {
+    use crate::backend::storage::wan_identity::WanIdentityStore;
+    let host = start_host();
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("wan.db");
+    host.state.mstore.set_wan_identity(std::sync::Arc::new(WanIdentityStore::open(&database).unwrap()));
+    let mine = peer_id(&host.state);
+    let own = crate::server::lan_gate::origin::own_install_id(&host.state).unwrap();
+    let peers_dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(peers_dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+
+    rusqlite::Connection::open(&database).unwrap().execute("DROP TABLE lan_computer_grants", []).unwrap();
+    assert!(!by_list::says_not_ticked(&peer, &SEED).await);
+    let err = connect(peers, &host, &own, &SEED).await.unwrap_err();
+    assert!(err.contains("503"), "{err}");
 }
