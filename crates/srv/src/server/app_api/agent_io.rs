@@ -583,6 +583,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
 
     let ctrl = blockcontroller::get_controller(&cmd.block_id)
         .ok_or_else(|| format!("NOT_RUNNING: no controller for block {}", cmd.block_id))?;
+    crate::backend::worker_failure_note::note_turn_asked(&cmd.block_id);
 
     // Re-read spawn config from block metadata (same pattern as agentinput)
     let block: Block = state

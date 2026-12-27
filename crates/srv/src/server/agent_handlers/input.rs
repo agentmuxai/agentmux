@@ -205,6 +205,7 @@ pub async fn run_agent_turn_joining(
 ) -> Result<(), String> {
     let ctrl = blockcontroller::get_controller(&block_id)
         .ok_or_else(|| format!("no controller for block {}", block_id))?;
+    crate::backend::worker_failure_note::note_turn_asked(&block_id);
 
     // Re-read the spawn config from block metadata
     let block: Block = deps.mstore

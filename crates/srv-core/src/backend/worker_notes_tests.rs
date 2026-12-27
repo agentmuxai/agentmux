@@ -300,6 +300,13 @@ async fn a_stopped_workers_start_failure_notes_no_one() {
     assert_eq!(note_for(&state.mstore, None, &state.filestore, &failed), None, "somebody stopped it");
     assert!(!already_tells(&state.mstore, None, &worker_pane, &lead_id), "the leader was told nothing this time");
 
+    // Asked for a turn since the stop: that start's failure is news, and the next stop ends it again.
+    crate::backend::worker_failure_note::note_turn_asked(&worker_pane);
+    assert!(note_for(&state.mstore, None, &state.filestore, &failed).is_some(), "asked since the stop");
+    GAPS.lock().by_worker.remove(&worker_id);
+    crate::backend::worker_failure_note::note_stopped(&worker_pane);
+    assert_eq!(note_for(&state.mstore, None, &state.filestore, &failed), None, "stopped again");
+
     desire(json!({ (META_STOPPED_BY_AGENTMUX): "idle with no view" })).await;
     assert!(note_for(&state.mstore, None, &state.filestore, &failed).is_some(), "nobody chose that stop: a failed start is news");
 }
