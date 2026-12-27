@@ -305,6 +305,9 @@ pub struct PageRoll {
     pub rows: Stat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_min: Option<Stat>,
+    /// Whether the page reloaded inside the hour (holds two loads).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reloaded: bool,
 }
 
 fn stat(mut v: Vec<u64>) -> Option<Stat> {
@@ -381,6 +384,7 @@ fn page_rolls(samples: &[Sample]) -> Vec<PageRoll> {
                 dom: stat(seen.iter().map(|p| u64::from(p.dom)).collect())?,
                 rows: stat(seen.iter().map(|p| u64::from(p.rows)).collect())?,
                 up_min,
+                reloaded,
             })
         })
         .collect();
