@@ -69,7 +69,7 @@ pub(crate) fn peek_wrapper_hwnd(label: &str) -> Option<isize> {
 
 /// The pane whose wrapper `hwnd` is, if it is one that is tracked.
 pub(crate) fn label_of(hwnd: isize) -> Option<String> {
-    PANE_WRAPPER_HWNDS.lock().unwrap().iter().find(|(_, h)| **h == hwnd).map(|(label, _)| label.clone())
+    PANE_WRAPPER_HWNDS.lock().ok()?.iter().find(|(_, h)| **h == hwnd).map(|(label, _)| label.clone())
 }
 
 /// Fade a pane wrapper (and the browser inside it) to `alpha`: a layered child window takes a whole-window alpha
