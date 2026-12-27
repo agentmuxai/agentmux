@@ -36,6 +36,9 @@ wrap_app! {
                 line.append_switch(Some(&CefString::from(switch)));
             }
             line.append_switch_with_value(Some(&CefString::from("password-store")), Some(&CefString::from("basic")));
+            // No window is opened, so no display is needed: a CI runner has none.
+            #[cfg(target_os = "linux")]
+            line.append_switch_with_value(Some(&CefString::from("ozone-platform")), Some(&CefString::from("headless")));
         }
     }
 }
