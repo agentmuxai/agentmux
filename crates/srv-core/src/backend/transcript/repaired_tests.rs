@@ -209,3 +209,32 @@ fn every_rebuild_since_the_damage_was_noticed_is_told_and_a_check_only_for_what_
     let whats = told.iter().map(|i| i.what.as_str()).collect::<Vec<_>>();
     assert_eq!(whats, ["The shared history database was repaired", "The shared history database is sound again"]);
 }
+
+#[test]
+fn a_loss_is_not_laid_on_an_agent_that_is_only_owed_a_put_back() {
+    let (lost_in, owed) = ("agent:aa:current".to_string(), "agent:bb:current".to_string());
+    let last = Last { rows_lost: 2, damaged_zones: vec![lost_in, owed.clone()], put_back_only: vec![owed], ..rebuilt(1) };
+    assert_eq!(lost(&last), "At least 2 pieces of saved data on the damaged pages, from the saved history of agent aa.");
+    assert!(notice(&last).did.join(" ").contains("put back any it found"), "both were looked for");
+    let older: Last = serde_json::from_str(r#"{"at_ms":1,"damaged_zones":["agent:aa:current"]}"#).unwrap();
+    assert!(older.put_back_only.is_empty(), "a record without the field still reads");
+}
+
+#[test]
+fn a_tried_again_line_is_corrected_by_a_start_that_tried_nothing_once_the_repair_was_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let record = |error: Option<&str>| {
+        let last = Last { at_ms: 3, restore_pending: true, error: error.map(String::from), damaged_zones: vec![ELM.into()], ..Default::default() };
+        std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&last).unwrap()).unwrap();
+    };
+    let said = || open(dir.path()).into_iter().filter(|i| i.kind == WAITING_KIND).map(|i| i.did.join(" ")).collect::<Vec<_>>();
+    write_incident(dir.path(), ELM, incident_for(ELM, "read")).unwrap();
+    record(None);
+    say_if_owed(dir.path(), &db, true, 5);
+    // Another version tries the repair and gives it up; this one has nothing to try.
+    record(Some("no space"));
+    say_if_owed(dir.path(), &db, false, 6);
+    let now = said();
+    assert!(now.len() == 1 && now[0].contains("after a repair that works"), "{now:?}");
+}

@@ -162,15 +162,16 @@ fn a_sound_store_takes_over_only_the_record_of_a_repair_that_was_cut_off() {
         assert!(matches!(repair::run_at_start(&path, alone, no_restore, 3), Outcome::Done(_)));
         repair::status(&path).1.unwrap()
     };
-    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], earlier: vec![earlier.clone()], ..Default::default() });
+    assert_eq!(record_after(&earlier), repair::Last { at_ms: 3, damaged_zones: vec![ZONES[0].to_string()], put_back_only: vec![ZONES[0].to_string()], earlier: vec![earlier.clone()], ..Default::default() });
     let after_bytes = std::fs::metadata(&path).unwrap().len();
     let before_its_restore = repair::Last { restore_pending: true, ..earlier.clone() };
     let both = vec![ZONES[1].to_string(), ZONES[0].to_string()];
-    assert_eq!(record_after(&before_its_restore), repair::Last { at_ms: 3, after_bytes, damaged_zones: both, ..earlier.clone() });
+    assert_eq!(record_after(&before_its_restore), repair::Last { at_ms: 3, after_bytes, damaged_zones: both, put_back_only: vec![ZONES[0].to_string()], ..earlier.clone() });
     // Cut off right past the swap, with nothing of its own to put back.
     let past_the_swap = repair::Last { after_bytes: 0, damaged_zones: vec![], ..earlier };
     let finished = record_after(&past_the_swap);
-    assert_eq!(finished, repair::Last { at_ms: 3, after_bytes, damaged_zones: vec![ZONES[0].to_string()], ..past_the_swap.clone() });
+    let read = vec![ZONES[0].to_string()];
+    assert_eq!(finished, repair::Last { at_ms: 3, after_bytes, damaged_zones: read.clone(), put_back_only: read, ..past_the_swap.clone() });
     assert_eq!(record_after(&finished).before_bytes, 0, "it has ended now, so it is not taken over again");
     // The same with a request that names no zone.
     std::fs::write(Paths::for_db(&path).last, serde_json::to_vec(&past_the_swap).unwrap()).unwrap();
@@ -536,6 +537,7 @@ fn a_second_rebuild_still_puts_back_what_the_first_one_owes() {
     assert_eq!(restored, vec![ZONES[0].to_string(), ZONES[1].to_string()], "what this rebuild lost and what the first still owes");
     let last = repair::status(&path).1.unwrap();
     assert!(!last.restore_pending);
+    assert_eq!(last.put_back_only, vec![ZONES[1].to_string()], "this rebuild lost nothing of the one only owed");
     assert_eq!(last.earlier.iter().map(|l| l.rows_lost).collect::<Vec<_>>(), vec![5], "what the first rebuild lost is still told");
 }
 

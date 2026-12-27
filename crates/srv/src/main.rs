@@ -76,6 +76,8 @@ fn main() {
         .expect("Failed building the Runtime");
     backend::thread_roles::settle(runtime.metrics().num_workers());
     runtime.block_on(app_main());
+    // Unlike the bare macro, the end does not wait for ever (bootstrap/runtime_end.rs).
+    bootstrap::end_runtime(runtime);
 }
 
 /// Runs the document-reading or file-icon child srv was started as, and exits; returns when

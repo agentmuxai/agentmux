@@ -6,91 +6,53 @@
  * Up steps to the message before the mark and never re-selects it; Down walks forward, and from
  * the newest goes to the bottom while the mark stays. A newer person message during a jump, a
  * target that rolls out of the loaded slice, or a re-engaged follow puts the mark on the newest.
- * Past the oldest loaded message, Up asks `earlier` for more (an older page, or Agent History) until
- * it finds a message or learns there is none; only then does the button say so.
- * Registers the pane's controls for the palette and keyboard and returns them for the jump button.
+ * Past the oldest loaded message, Up looks further back (walk-back.ts): `phase` says that it is waiting, that a read
+ * failed, or that there is none; only then does the button say so. Down, typing, scrolling away and a newer message
+ * call the wait off. Registers the pane's controls for the palette and keyboard and returns them for the jump button.
  */
 
 import type { DocumentNode } from "@/app/agent-model/types";
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { initialJumpState, personMessages, stepJump, syncJumpState, transcriptLineOf, type JumpState } from "../../../agent-model/jump-to-message";
 import { registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
+import { watchForLeaving } from "./leaving";
+import { createWalkBack, type EarlierMessages, type JumpPhase } from "./walk-back";
 
-/**
- * What one attempt to reach further back did: the document grew ("loaded") or now shows another
- * conversation ("replaced"), it was opened somewhere else ("left"), there is nothing earlier ("none"),
- * or it could not be read just now ("failed").
- */
-export type Reach = "loaded" | "replaced" | "left" | "none" | "failed";
+/** With fewer loaded messages than this before the marked one, Up has the next older page read in the background. */
+const AHEAD_MESSAGES = 3;
+/** The landing comes first: the page is asked for this long after it. */
+const AHEAD_DELAY_MS = 150;
+/** "No earlier message" goes by itself after this long. */
+const END_SHOWN_MS = 4_000;
 
-/** The messages before the loaded ones. */
-export interface EarlierMessages {
-    /** There may be a message from the person before the loaded ones. */
-    may: Accessor<boolean>;
-    /** One step further back. `tries` counts the steps of this press that found no message. */
-    reach: (tries: number) => Promise<Reach>;
-}
-
-/** A press stops looking after this many steps that found nothing; the next press goes on. */
-const MAX_REACHES = 200;
-
-/**
- * The search backwards one press starts: asks `earlier` step by step until a message appears before the
- * oldest one, and lands on it. Says when there is nothing left to ask. One search runs at a time, and
- * one that outlives the pane does nothing.
- */
-function createWalkBack(
-    earlier: EarlierMessages | undefined,
-    messages: Accessor<readonly { id: string }[]>,
-    land: (id: string) => void,
-    onNone: () => void
-): () => Promise<void> {
-    let walking = false;
-    let disposed = false;
-    onCleanup(() => {
-        disposed = true;
-    });
-    return async () => {
-        if (walking || !earlier) return;
-        walking = true;
-        try {
-            for (let tries = 0; tries < MAX_REACHES && !disposed; tries++) {
-                const oldest = messages()[0]?.id ?? null;
-                const result = await earlier.reach(tries);
-                if (disposed || result === "left" || result === "failed") return;
-                if (result === "none") return onNone();
-                const list = messages();
-                const index = result === "replaced" || oldest === null ? list.length : list.findIndex((m) => m.id === oldest);
-                if (index > 0) return land(list[index - 1].id);
-            }
-        } finally {
-            walking = false;
+/** The phase of the last Up. While it is not idle the person's next move in `root` calls `leave`. */
+function createPhase(root: (() => HTMLElement | undefined) | undefined, leave: () => void) {
+    const [phase, setPhase] = createSignal<JumpPhase>("idle");
+    createEffect(() => {
+        const now = phase();
+        if (now === "idle") return;
+        const el = root?.();
+        if (el) onCleanup(watchForLeaving(el, leave));
+        if (now === "end") {
+            const timer = setTimeout(() => setPhase("idle"), END_SHOWN_MS);
+            onCleanup(() => clearTimeout(timer));
         }
-    };
+    });
+    return [phase, setPhase] as const;
 }
 
-export function usePersonMessageJump(
-    blockId: string,
-    nodes: Accessor<readonly DocumentNode[]>,
-    following: Accessor<boolean>,
-    jumpToTop: (nodeId: string) => void,
-    jumpToBottom: (reason: string) => void,
-    earlier?: EarlierMessages
-): MessageJumpControls {
-    const messages = createMemo(() => personMessages(nodes()));
+/** Whether `list` is what ended at `newest`, with something newer added. */
+const hasNewer = (list: readonly { id: string }[], newest: string | null): boolean =>
+    newest !== null && list.length > 0 && list[list.length - 1].id !== newest && list.some((m) => m.id === newest);
+
+type Messages = Accessor<readonly { id: string }[]>;
+type Mark = ReturnType<typeof createMark>;
+
+/** The mark: which of `messages` the jump stands on, kept in step with them. `onNewer`: the person wrote a newer one. */
+function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop: (nodeId: string) => void, onNewer: () => void, onBottom: () => void) {
     const [markedId, setMarkedId] = createSignal<string | null>(null);
     let state = initialJumpState();
     let moving = false;
-    const [exhausted, setExhausted] = createSignal(false);
-    const mayReach = (): boolean => !!earlier && !exhausted() && earlier.may();
-    // A new oldest message (turns rolled off, another conversation) may have something before it again.
-    createEffect(
-        on(
-            createMemo(() => messages()[0]?.id ?? null),
-            () => setExhausted(false),
-            { defer: true }
-        )
-    );
     const hold = (next: JumpState): void => {
         state = next.cursor === null ? syncJumpState(next, messages()) : next;
         setMarkedId(state.cursor);
@@ -98,6 +60,7 @@ export function usePersonMessageJump(
     createEffect(
         on(messages, (list) => {
             const before = state.cursor;
+            if (hasNewer(list, state.newest)) onNewer();
             state = syncJumpState(state, list);
             setMarkedId(state.cursor);
             // A newer person message during a jump becomes the mark, and the scroll follows it.
@@ -110,54 +73,132 @@ export function usePersonMessageJump(
             (atBottom, wasAtBottom) => {
                 if (atBottom && wasAtBottom === false) {
                     moving = false;
+                    onBottom();
                     hold({ ...state, cursor: null });
                 }
             },
             { defer: true }
         )
     );
-    const land = (id: string): void => {
-        const list = messages();
-        hold({ cursor: id, newest: list[list.length - 1]?.id ?? null });
-        moving = true;
-        jumpToTop(id);
-    };
-    const walkBack = createWalkBack(earlier, messages, land, () => setExhausted(true));
-    const step = (direction: "previous" | "next"): void => {
-        const list = messages();
-        if (direction === "previous") {
-            const marked = syncJumpState(state, list).cursor;
-            if (list.length === 0 || marked === list[0].id) {
-                if (mayReach()) void walkBack();
-                return;
-            }
-        }
-        const next = stepJump(state, list, direction);
-        hold(next.state);
-        if (next.target) {
+    return {
+        markedId,
+        /** Where the mark is among the loaded messages; -1 when there is none. */
+        index: () => messages().findIndex((m) => m.id === syncJumpState(state, messages()).cursor),
+        land: (id: string): void => {
+            const list = messages();
+            hold({ cursor: id, newest: list[list.length - 1]?.id ?? null });
             moving = true;
-            jumpToTop(next.target);
-        } else if (next.bottom) {
-            moving = false;
-            jumpToBottom("message-next");
-        }
+            jumpToTop(id);
+        },
+        /** One step among the loaded messages. True when that is past the newest: the bottom. */
+        step: (direction: "previous" | "next"): boolean => {
+            const next = stepJump(state, messages(), direction);
+            hold(next.state);
+            if (next.target) jumpToTop(next.target);
+            moving = next.target !== null || (moving && !next.bottom);
+            return next.bottom;
+        },
     };
+}
+
+/** Up past the oldest loaded message: the search, what it says, and the page read ahead of it. */
+function createLookBack(messages: Messages, mark: () => Mark, earlier: EarlierMessages | undefined, root: (() => HTMLElement | undefined) | undefined) {
+    const [exhausted, setExhausted] = createSignal(false);
+    // A new oldest message (turns rolled off, another conversation) may have something before it again.
+    createEffect(
+        on(
+            createMemo(() => messages()[0]?.id ?? null),
+            () => setExhausted(false),
+            { defer: true }
+        )
+    );
+    const may = (): boolean => !!earlier && !exhausted() && (earlier.may() || earlier.reading());
+    const leave = (): void => {
+        walk?.stop();
+        setPhase("idle");
+    };
+    const [phase, setPhase] = createPhase(root, leave);
+    let aheadTimer: ReturnType<typeof setTimeout> | undefined;
+    onCleanup(() => clearTimeout(aheadTimer));
+    /** After an Up: near the oldest loaded message, the page before it is read now, so the next presses find it there. */
+    const readAhead = (): void => {
+        clearTimeout(aheadTimer);
+        aheadTimer = setTimeout(() => {
+            const at = mark().index();
+            if (at >= 0 && at < AHEAD_MESSAGES && may() && !earlier!.reading()) earlier!.ahead?.();
+        }, AHEAD_DELAY_MS);
+    };
+    const walk = earlier
+        ? createWalkBack({
+              earlier,
+              messages,
+              land: (id) => {
+                  mark().land(id);
+                  readAhead();
+              },
+              phase: (now) => {
+                  if (now === "end") setExhausted(true);
+                  setPhase(now);
+              },
+          })
+        : undefined;
+    return {
+        may,
+        phase,
+        leave,
+        readAhead,
+        searching: (): boolean => walk?.running() ?? false,
+        standOn: (id: string | null) => walk?.standOn(id),
+        /** One message before the oldest loaded one, or one more when a search is running. */
+        further: (): void => {
+            if (walk?.running() || may()) walk!.press(messages()[0]?.id ?? null);
+            else if (messages().length > 0) setPhase("end");
+        },
+    };
+}
+
+export function usePersonMessageJump(
+    blockId: string,
+    nodes: Accessor<readonly DocumentNode[]>,
+    following: Accessor<boolean>,
+    jumpToTop: (nodeId: string) => void,
+    jumpToBottom: (reason: string) => void,
+    earlier?: EarlierMessages,
+    root?: () => HTMLElement | undefined
+): MessageJumpControls {
+    const messages = createMemo(() => personMessages(nodes()));
+    const back = createLookBack(messages, () => mark, earlier, root);
+    // A newer message of theirs, or the bottom again: the wait for an old one is over.
+    const mark = createMark(messages, following, jumpToTop, back.leave, back.leave);
     const controls: MessageJumpControls = {
-        previous: () => step("previous"),
-        next: () => step("next"),
+        previous: () => {
+            if (back.searching() || mark.index() <= 0) return back.further();
+            back.leave();
+            mark.step("previous");
+            back.readAhead();
+        },
+        next: () => {
+            back.leave();
+            if (mark.step("next")) jumpToBottom("message-next");
+        },
         newest: (beforeLine) => {
             const list = messages();
             const before = beforeLine === undefined ? list : list.filter((m) => (transcriptLineOf(m.id) ?? -1) < beforeLine);
-            if (before.length > 0) land(before[before.length - 1].id);
-            else if (mayReach()) void walkBack();
+            const target = before[before.length - 1]?.id;
+            // Presses made while this was being loaded go on from here.
+            back.standOn(target ?? list[0]?.id ?? null);
+            if (target) mark.land(target);
+            else back.further();
         },
-        canJump: () => messages().length > 0 || mayReach(),
+        canJump: () => messages().length > 0 || back.may(),
         atOldest: () => {
             const list = messages();
-            const id = markedId();
-            return !mayReach() && list.length > 0 && id !== null && list[0].id === id;
+            const id = mark.markedId();
+            return !back.may() && list.length > 0 && id !== null && list[0].id === id;
         },
-        markedId,
+        markedId: mark.markedId,
+        phase: back.phase,
+        leave: back.leave,
     };
     onCleanup(registerMessageJumpControls(blockId, controls));
     return controls;

@@ -100,7 +100,7 @@ The visitor's text is never pasted into a command or an output. A message that n
 > `npm test -- theme`: 1 failed. *The toggle forgot which way it was.*
 > Edit `src/useTheme.ts` (+3 -1)
 > `npm test -- theme`: 7 passed
-> **Agent:** Dark mode is in, in a universe that lasts until you refresh.
+> **Agent:** Dark mode is in, in a universe made entirely of props.
 
 > **You:** hello
 >
@@ -150,10 +150,25 @@ The app's own panes are not changed: the demo writes the same transcript lines a
 - A test runs 1,000 seeds: every answer is well formed, follows the mix rules and has no unfilled blank.
 - The demo makes no network request while answering, and the existing bundle checks pass.
 
-## 8. Getting it online
+## 8. What it remembers
+
+What a visitor does is kept in their browser's local storage, so it is there after a refresh, on a later visit, and
+both in the home page's frame and at `/demo/`. Nothing is sent anywhere. Open pages do not follow each other: each
+reads the save when it loads.
+
+- Kept: messages and replies, the answered question, the board, pane and window tabs, terminals and saved files.
+- A page saves only after a click or a key press in it, and never over a newer save from another page unless the
+  visitor acts in it again.
+- A reply still playing at a reload is shown whole. A message waiting behind the question is kept and still waits.
+- Unsent text is not kept.
+- "Reset demo", beside the demo-data label, appears once something is kept and starts the demo over.
+- A release whose seeded content differs (agents, transcripts, board, files, shell, settings) starts every visitor fresh.
+- The automated tour saves nothing.
+
+## 9. Getting it online
 
 The demo file is built by an AgentMux release, so this reaches agentmux.ai with the next release after it merges, then a pin update in the website.
 
-## 9. Choices made
+## 10. Choices made
 
 The payment question waits on the second tab. About one answer in eight ends with a question back. The demo joke is told once per answer. Idle agents do nothing until asked.

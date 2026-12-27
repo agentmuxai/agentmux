@@ -18,7 +18,16 @@ export type TurnIo = { emit: (event: Obj) => void; after: (ms: number, run: () =
 
 type Queued = { block: string; messageId: string; text: string; resend: boolean };
 
-export type TurnState = { run: number; active: boolean; queue: Queued[]; seen: Set<string> };
+export type TurnState = {
+    run: number;
+    active: boolean;
+    queue: Queued[];
+    seen: Set<string>;
+    /** The message being picked up, until it is in the transcript. */
+    taking?: Queued;
+    /** The running turn's steps that have not played yet. */
+    pending?: Step[];
+};
 
 /** How long a pretend agent takes to pick a message up. */
 export const ACCEPT_DELAY_MS = 150;
@@ -143,6 +152,7 @@ function fileCard(store: DemoStore, title: string): void {
 /** Plays `steps` one after another; a turn that was stopped meanwhile writes nothing more. */
 function play(store: DemoStore, agent: Agent, run: number, steps: Step[], at = 0): void {
     const state = turnOf(store, agent);
+    state.pending = steps.slice(at);
     if (at >= steps.length) {
         state.active = false;
         setWorking(store, agent, false);
@@ -161,10 +171,13 @@ function begin(store: DemoStore, agent: Agent, item: Queued): void {
     const state = turnOf(store, agent);
     const run = ++state.run;
     state.active = true;
+    state.taking = item;
+    delete state.pending;
     store.io.after(ACCEPT_DELAY_MS, () => {
         if (state.run !== run) return;
         setWorking(store, agent, true);
         accept(store, agent, item);
+        delete state.taking;
         play(store, agent, run, reply(store.dealer, item.text, whoIs(store, agent, run)).steps);
     });
 }
@@ -219,12 +232,51 @@ export function input(store: DemoStore, data: Input): { handled: boolean; notice
     return { handled: true, ...(asking ? { notice: ANSWER_FIRST } : {}) };
 }
 
+/**
+ * After a reload the timers are gone: what each agent was still saying, and the messages waiting behind it, are written
+ * at once. A message behind the open question stays queued, and in the transcript so the visitor sees it was kept.
+ */
+export function settle(store: DemoStore): void {
+    for (const agent of AGENTS) {
+        const state = store.turns[agent.slug];
+        if (!state) continue;
+        const waiting = state.queue.splice(0);
+        if (state.taking) waiting.unshift(state.taking);
+        if (state.active) {
+            for (const step of state.pending ?? []) {
+                write(store, agent, step.lines);
+                if (step.card) fileCard(store, step.card);
+            }
+        }
+        state.active = false;
+        delete state.taking;
+        delete state.pending;
+        const asking = agent.slug === ASKER && questionOpen(store.story);
+        for (const item of waiting) {
+            accept(store, agent, item);
+            if (asking) {
+                state.queue.push({ ...item, resend: true });
+                continue;
+            }
+            for (const step of reply(store.dealer, item.text, whoIs(store, agent, ++state.run)).steps) {
+                write(store, agent, step.lines);
+                if (step.card) fileCard(store, step.card);
+            }
+        }
+        if (!asking) store.story.busy = (store.story.busy ?? []).filter((slug) => slug !== agent.slug);
+    }
+}
+
 /** Ends a running turn where it is. True when there was one. */
 export function cut(store: DemoStore, agent: Agent): boolean {
     const state = turnOf(store, agent);
     if (!state.active) return false;
     state.run++;
     state.active = false;
+    // Stopped before the message was picked up: it is still part of the conversation.
+    if (state.taking) accept(store, agent, state.taking);
+    delete state.taking;
+    delete state.pending;
     write(store, agent, [{ type: "result", subtype: "success" }]);
     setWorking(store, agent, false);
     return true;

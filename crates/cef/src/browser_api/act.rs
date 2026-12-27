@@ -378,9 +378,14 @@ pub(super) async fn isolated_context(cdp: &mut CdpSession, frame_id: Option<&str
 }
 
 pub(super) async fn resolve(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str) -> Result<String, String> {
+    resolve_in_group(cdp, backend, ctx, r, "").await
+}
+
+/// [`resolve`], with the element held in `group` for the caller to release ("" is no group).
+pub(super) async fn resolve_in_group(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str, group: &str) -> Result<String, String> {
     let gone = || format!("the element for {r} is gone from the page; take a new snapshot");
     let v = cdp
-        .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx }))
+        .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx, "objectGroup": group }))
         .await
         .map_err(|_| gone())?;
     let object_id = v.pointer("/object/objectId").and_then(|o| o.as_str()).ok_or_else(&gone)?.to_string();

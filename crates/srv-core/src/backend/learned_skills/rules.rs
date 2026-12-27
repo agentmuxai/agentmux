@@ -137,10 +137,15 @@ pub(crate) fn added<'a>(text: &'a str, previous: Option<&str>) -> Vec<&'a str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !had.contains(l)).collect()
 }
 
-/// `text` with every line but the added ones left blank, so that added lines keep their paragraphs.
+/// `text` with every line but the added ones left blank, so that added lines keep their paragraphs. A kept heading or
+/// rule stays as a rule: it ends any lead-in above it, as it does in the whole text.
 fn in_place(text: &str, added: &[&str]) -> String {
     let added: std::collections::HashSet<&str> = added.iter().copied().collect();
-    text.lines().map(|l| if added.contains(l.trim()) { l } else { "" }).collect::<Vec<_>>().join("\n")
+    let kept = |line: &str| {
+        let line = line.trim_start_matches('>').trim();
+        if line.starts_with('#') || line == "---" || line == "***" { "---" } else { "" }
+    };
+    text.lines().map(|l| if added.contains(l.trim()) { l } else { kept(l) }).collect::<Vec<_>>().join("\n")
 }
 
 fn check_added(lines: &[&str], in_place: &str, against: Against) -> Result<(), Refusal> {
@@ -191,7 +196,10 @@ struct Blocks {
     /// Where a list under the open block would start.
     open_from: usize,
     leads: Vec<Lead>,
-    /// A list item has been read under the lead-ins.
+    /// A list item or a table row has been read under the lead-ins: a paragraph then ends them.
+    under: bool,
+    /// A list item has been read, and no paragraph or heading since. An item ending in a colon leads what follows it,
+    /// and is still part of its list.
     listed: bool,
 }
 
@@ -213,8 +221,7 @@ impl Blocks {
         } else if let Some(item) = item {
             self.item(indented.len() - line.len(), item);
         } else if line.starts_with('|') {
-            self.close();
-            self.out.push(line.to_string());
+            self.row(indented.len() - line.len(), line);
         } else if self.open.is_empty() {
             self.paragraph(line);
         } else {
@@ -229,7 +236,7 @@ impl Blocks {
         }
         if as_read(&self.open).ends_with(':') {
             self.leads.push(Lead { from: self.open_from, paragraphs: true, text: self.open.clone() });
-            self.listed = false;
+            self.under = false;
         }
         self.out.push(std::mem::take(&mut self.open));
     }
@@ -237,6 +244,7 @@ impl Blocks {
     fn heading(&mut self, line: &str) {
         self.close();
         self.leads.clear();
+        self.under = false;
         self.listed = false;
         let read = as_read(line);
         let colon = read.ends_with(':');
@@ -248,24 +256,44 @@ impl Blocks {
         self.out.push(line.to_string());
     }
 
-    fn item(&mut self, indent: usize, item: &str) {
-        // A line that breaks off unfinished straight into a list leads it.
+    /// A line that breaks off unfinished straight into a list or table leads it.
+    fn lead_if_unfinished(&mut self) {
         if !self.open.is_empty() && !as_read(&self.open).ends_with(['.', '!', '?', ';', ':']) {
             self.leads.push(Lead { from: self.open_from, paragraphs: false, text: self.open.clone() });
         }
+    }
+
+    fn item(&mut self, indent: usize, item: &str) {
+        self.lead_if_unfinished();
         self.close();
         self.leads.retain(|lead| lead.from <= indent);
         let lead = self.leads.last().map_or("", |lead| &lead.text);
         self.open = format!("{lead} {item}");
         self.open_from = indent + 1;
+        self.under = true;
         self.listed = true;
     }
 
+    /// A row is read with its lead-in but takes none away: a list item after the table may still be under one.
+    fn row(&mut self, indent: usize, row: &str) {
+        // A table in the margin after a list is not part of it.
+        let apart = indent == 0 && self.listed;
+        if !apart {
+            self.lead_if_unfinished();
+        }
+        self.close();
+        let lead = self.leads.iter().rev().find(|lead| !apart && lead.from <= indent).map_or("", |lead| &lead.text);
+        let row = format!("{lead} {row}");
+        self.out.push(row);
+        self.under = true;
+    }
+
     fn paragraph(&mut self, line: &str) {
-        // The list the lead-ins were for has ended.
-        if std::mem::take(&mut self.listed) {
+        // The list or table the lead-ins were for has ended.
+        if std::mem::take(&mut self.under) {
             self.leads.clear();
         }
+        self.listed = false;
         let goes_on = line.starts_with(char::is_lowercase);
         let lead = self.leads.pop().filter(|lead| lead.paragraphs || goes_on).map_or_else(String::new, |lead| lead.text);
         self.leads.clear();

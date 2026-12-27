@@ -52,8 +52,8 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // once more (the controller's startup queue, a re-hold) still drops the
     // message at its own deadline rather than delivering it stale.
     req.expires_at_ms = row.sender_expires_at_ms;
-    // The row has no `reply` column; srv remembers an hour of `reply: none` ids, which covers most holds.
-    req.reply = crate::backend::ack_policy::asked_for_no_reply(&row.request_id).then(|| "none".to_string());
+    // The row has no `reply` column: the hold notes a `reply: none` in `wan_json`, and srv remembers an hour of such ids.
+    req.reply = (noted_no_reply(row) || crate::backend::ack_policy::asked_for_no_reply(&row.request_id)).then(|| "none".to_string());
     req.files = (!row.files_json.is_empty())
         .then(|| serde_json::from_str(&row.files_json).ok())
         .flatten();
@@ -71,6 +71,11 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // Proven here, so the inbox's marker says what the replay's does.
     req.prove_drone();
     req
+}
+
+/// Whether the hold noted that the sender wanted no reply.
+fn noted_no_reply(row: &HeldJekt) -> bool {
+    serde_json::from_str::<serde_json::Value>(&row.wan_json).ok().is_some_and(|kept| kept["no_reply"] == true)
 }
 
 /// The envelope facts of a message held for a digest, from what the digest hold wrote in the row: only for a message that

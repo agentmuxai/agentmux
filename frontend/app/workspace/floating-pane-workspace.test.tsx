@@ -93,6 +93,14 @@ vi.mock("@/app/element/quickelems", () => ({
     },
 }));
 vi.mock("@/app/modals/modalsrenderer", () => ({ ModalsRenderer: () => null }));
+// Its own tests are in window/pane-media-prompts.test.tsx; here only that a floating window has it.
+vi.mock("@/app/window/pane-media-capture-indicator", () => ({
+    PaneMediaCaptureIndicator: () => {
+        const el = document.createElement("div");
+        el.className = "capture-indicator";
+        return el;
+    },
+}));
 vi.mock("@/app/tab/tabcontent", () => ({
     TabContent: (p: { tabId: string }) => {
         const el = document.createElement("div");
@@ -200,6 +208,14 @@ describe("FloatingPaneWorkspace: what it renders", () => {
         expect(container.querySelector(".centered")?.textContent).toBe("Loading pane…");
         setTab("tab1");
         expect(container.querySelector(".tab-content")?.getAttribute("data-tab")).toBe("tab1");
+    });
+
+    it("has the camera and microphone line, below the pane and not inside it", () => {
+        const { container } = mount();
+        const line = container.querySelector(".capture-indicator")!;
+        expect(line).not.toBeNull();
+        expect(line.previousElementSibling?.contains(container.querySelector(".tab-content"))).toBe(true);
+        expect(line.nextElementSibling).toBeNull();
     });
 
     it("re-applies a stored always-on-top tack, with the window label and the pane's first block", () => {

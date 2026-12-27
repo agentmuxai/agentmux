@@ -72,9 +72,12 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
     let close = || said().try_for_each(|i| incidents::append_ack(&path, &i.id, now_ms));
     let written = match last.filter(|l| owed(Some(l))) {
         None => close(),
-        Some(last) if tried && open.iter().any(|i| i.kind == INCIDENT_KIND) => {
+        Some(last) => {
             let line = if last.error.is_some() { AFTER_A_REPAIR } else { TRIED_AGAIN };
-            if said().any(|i| i.did.iter().any(|d| d == line)) {
+            // A start that tried says where things stand. One that tried nothing only corrects a line that no longer holds:
+            // another version's repair was given up.
+            let due = tried && open.iter().any(|i| i.kind == INCIDENT_KIND) || last.error.is_some() && said().next().is_some();
+            if !due || said().any(|i| i.did.iter().any(|d| d == line)) {
                 Ok(())
             } else {
                 let mut i = Incident::new(WAITING_KIND, "Some saved conversations are not put back yet", "srv");
@@ -83,7 +86,6 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
                 incidents::append(&path, &i).and_then(|()| close())
             }
         }
-        Some(_) => Ok(()),
     };
     if let Err(e) = written {
         tracing::warn!(error = %e, "history repair: couldn't update the notice of what is still to be put back");
@@ -174,7 +176,8 @@ fn notice(last: &Last) -> Incident {
 /// What could not be read, and whose it was. "At least": what the damaged index no longer lists is not counted.
 fn lost(last: &Last) -> String {
     let pieces = if last.rows_lost == 1 { "At least 1 piece of saved data".to_string() } else { format!("At least {} pieces of saved data", last.rows_lost) };
-    let whose: BTreeSet<String> = last.damaged_zones.iter().map(|z| damage::owner_of(z)).collect();
+    let lost_in = last.damaged_zones.iter().filter(|z| !last.put_back_only.contains(z));
+    let whose: BTreeSet<String> = lost_in.map(|z| damage::owner_of(z)).collect();
     let mut names: Vec<String> = whose.iter().take(NAMED).cloned().collect();
     if whose.len() > NAMED {
         names.push(format!("{} more", whose.len() - NAMED));

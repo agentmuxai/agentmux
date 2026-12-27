@@ -147,6 +147,11 @@ pub struct Last {
     /// The zones that lost rows, for putting their history back from other copies.
     #[serde(default)]
     pub damaged_zones: Vec<String>,
+    /// The zones of `damaged_zones` this repair lost no row in: owed from an earlier one, or found damaged by a read. They
+    /// are there to be put back, and what was lost is not theirs. A field of its own, so that an older build still puts back
+    /// every zone of `damaged_zones`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub put_back_only: Vec<String>,
     /// Whether the history of `damaged_zones` still has to be put back from other copies.
     #[serde(default)]
     pub restore_pending: bool,
@@ -182,7 +187,7 @@ fn rebuilds_before(previous: Option<Last>, asked_at: u64) -> Vec<Last> {
 /// The record of a repair that was given up: it rebuilt nothing, and still owes what the record before it did.
 fn given_up(previous: Option<Last>, asked_at: u64, error: String, now_ms: u64) -> Last {
     let owed = owed_zones(previous.as_ref());
-    Last { at_ms: now_ms, error: Some(error), restore_pending: !owed.is_empty(), damaged_zones: owed, earlier: rebuilds_before(previous, asked_at), ..Default::default() }
+    Last { at_ms: now_ms, error: Some(error), restore_pending: !owed.is_empty(), put_back_only: owed.clone(), damaged_zones: owed, earlier: rebuilds_before(previous, asked_at), ..Default::default() }
 }
 
 /// A rebuild writes its record before the swap, so a try that was stopped before the new store was in place leaves one that
@@ -484,7 +489,7 @@ fn record_sound(paths: &Paths, zones: &[String], now_ms: u64) {
             if zones.is_empty() && owed.is_empty() {
                 return;
             }
-            Last { at_ms: now_ms, restore_pending: !owed.is_empty(), damaged_zones: owed, earlier: rebuilds_before(ended, u64::MAX), ..Default::default() }
+            Last { at_ms: now_ms, restore_pending: !owed.is_empty(), put_back_only: owed.clone(), damaged_zones: owed, earlier: rebuilds_before(ended, u64::MAX), ..Default::default() }
         }
     };
     if last.before_bytes > 0 {
@@ -492,7 +497,9 @@ fn record_sound(paths: &Paths, zones: &[String], now_ms: u64) {
     }
     if !zones.is_empty() {
         last.at_ms = now_ms;
-        last.damaged_zones.extend(zones.iter().filter(|z| !last.damaged_zones.contains(z)).cloned().collect::<Vec<_>>());
+        let added: Vec<String> = zones.iter().filter(|z| !last.damaged_zones.contains(z)).cloned().collect();
+        last.damaged_zones.extend(added.iter().cloned());
+        last.put_back_only.extend(added);
         last.restore_pending = true;
     }
     if last != Last::default() {
@@ -539,8 +546,10 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_a
     // original is redundant only when no row was lost and every table counts the same in both stores.
     let original_verified = copied.lost_count == 0 && same_row_counts(&paths.db, &paths.new);
     let previous = read_json::<Last>(&paths.last);
+    let owed = owed_zones(previous.as_ref());
+    let put_back_only = owed.iter().filter(|z| !copied.zones.contains(*z)).cloned().collect();
     let mut zones = copied.zones.clone();
-    zones.extend(owed_zones(previous.as_ref()));
+    zones.extend(owed);
     let zones: Vec<String> = zones.into_iter().collect();
     let mut last = Last {
         at_ms: now_ms,
@@ -554,6 +563,7 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_a
         lost: copied.lost,
         restore_pending: !zones.is_empty(),
         damaged_zones: zones,
+        put_back_only,
         error: None,
         earlier: rebuilds_before(previous, asked_at),
     };
