@@ -545,6 +545,30 @@ describe("ClaudeTranslator", () => {
             expect((events[0] as any).code).toBe(401);
             expect((events[0] as any).message).toContain("401");
             expect(events[1].type).toBe("session_end");
+            expect((events[1] as any).failed).toBe(true);
+        });
+
+        it("does not emit a completed session_end on an API-error assistant frame before a failed result", () => {
+            const t = new ClaudeTranslator();
+            const first = t.translate({
+                type: "assistant",
+                isApiErrorMessage: true,
+                error: "unknown",
+                message: {
+                    stop_reason: "stop_sequence",
+                    content: [{ type: "text", text: "API Error: 500 Internal Server Error" }],
+                },
+            });
+            expect(first.some((e) => e.type === "session_end")).toBe(false);
+            const second = t.translate({
+                type: "result",
+                is_error: true,
+                api_error_status: 500,
+                result: "API Error: 500 Internal Server Error",
+            });
+            const end = second.find((e) => e.type === "session_end") as any;
+            expect(end).toBeDefined();
+            expect(end.failed).toBe(true);
         });
 
         it("uses fallback message when result field is not a string", () => {

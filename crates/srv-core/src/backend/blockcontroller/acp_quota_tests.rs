@@ -258,6 +258,19 @@ async fn a_plain_error_with_a_queued_next_prompt_does_not_fail_the_new_turn() {
     assert!(!p.transcript().contains("\"stopReason\":\"error\""));
 }
 
+/// A failed `/compact` prompt (auto or manual) publishes no `AgentFailed` event: arming auto-retry on a failed
+/// compaction would resend the already-completed last user message.
+#[tokio::test]
+async fn a_failed_compaction_prompt_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    crate::backend::context_reading::begin_acp_compaction(&p.block_id);
+    p.controller.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("a /compact prompt")).unwrap();
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "connection reset by peer" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
 /// An error answering a prompt srv itself cancelled (`srv_cancelled_prompts`) publishes no failure event.
 #[tokio::test]
 async fn a_cancelled_prompt_error_publishes_no_failure_event() {

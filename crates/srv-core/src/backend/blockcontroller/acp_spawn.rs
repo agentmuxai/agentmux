@@ -85,6 +85,9 @@ struct LineState {
     /// A queued prompt was flushed as this turn ended and is already in flight: do not publish a live failure or write
     /// `TURN_ENDED_BY_ERROR` for the old turn over the running new one.
     next_in_flight: bool,
+    /// The resolved prompt carried `/compact` (auto or manual) and failed: do not publish `AgentFailed` (which would
+    /// arm auto-retry and resend the already-completed last user message).
+    compaction_failed: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -958,18 +961,7 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
-            let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
-            if let Some(reservation) = reservation {
-                // What the answer says the turn used, else what its last `usage_update` said.
-                let usage = vertex_turn_usage(json).or(last_usage);
-                let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
-                // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
-                if release_vertex_booking(busy_refusal, usage.as_ref()) {
-                    crate::backend::agy_vertex::spend::release_prompt(reservation);
-                } else {
-                    crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
-                }
-            }
+            self.settle_resolved_vertex_booking(resolved_id, json);
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
             let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
@@ -1022,6 +1014,7 @@ impl AcpStdoutReader {
                 }
                 let clean = json.get("error").is_none() && !cancelled;
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
+                    state.compaction_failed = true;
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
                 if clean {
@@ -1030,6 +1023,22 @@ impl AcpStdoutReader {
                 }
                 self.flush_queued_prompt();
                 state.next_in_flight = !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty();
+            }
+        }
+    }
+
+    /// Settle or release the local Vertex spend reservation for a resolved prompt.
+    fn settle_resolved_vertex_booking(&self, resolved_id: u64, json: &serde_json::Value) {
+        let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
+        if let Some(reservation) = reservation {
+            // What the answer says the turn used, else what its last `usage_update` said.
+            let usage = vertex_turn_usage(json).or(last_usage);
+            let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
+            // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
+            if release_vertex_booking(busy_refusal, usage.as_ref()) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            } else {
+                crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
             }
         }
     }

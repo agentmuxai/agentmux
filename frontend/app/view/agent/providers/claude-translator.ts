@@ -237,7 +237,11 @@ export class ClaudeTranslator implements OutputTranslator {
             // via stream_event → content_block_delta before each snapshot,
             // so processing it here would produce duplicate document nodes.
             if (rawEvent.partial === true) return [];
-            return this.handleAssistantMessage(rawEvent.message, rawEvent.parent_tool_use_id == null);
+            return this.handleAssistantMessage(
+                rawEvent.message,
+                rawEvent.parent_tool_use_id == null,
+                rawEvent.isApiErrorMessage === true || rawEvent.error != null,
+            );
         }
 
         // Case 4: Top-level "user" event (tool results). Pass the full
@@ -467,7 +471,7 @@ export class ClaudeTranslator implements OutputTranslator {
      * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
      * where the tool node was already added via streaming.
      */
-    private handleAssistantMessage(message: any, mainThread = true): StreamEvent[] {
+    private handleAssistantMessage(message: any, mainThread = true, apiError = false): StreamEvent[] {
         if (!message || !Array.isArray(message.content)) return [];
 
         const events: StreamEvent[] = [];
@@ -550,7 +554,7 @@ export class ClaudeTranslator implements OutputTranslator {
         // doesn't stamp it) and every terminal reason still end the turn, so
         // this cannot reintroduce #1757's stuck-forever failure; the 180s
         // liveness watchdog remains the backstop either way.
-        if (!hasToolUse && hasText && message.stop_reason !== "tool_use") {
+        if (!hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
             events.push({ type: "session_end", stats: {} });
         }
         return events;

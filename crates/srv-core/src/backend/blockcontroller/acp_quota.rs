@@ -153,8 +153,9 @@ impl AcpStdoutReader {
             }
             // Any other error answering a prompt still surfaces to the live pane (same failure row with Retry as
             // Claude), without overwriting `agent:last_failure` in block meta (which tracks account/quota limits).
-            // Skip when a queued next prompt is already in flight so the old turn's error does not end the new turn.
-            if state.prompt_resolved && state.turn_over && !state.next_in_flight {
+            // Skip when a queued next prompt is already in flight, or when the failed prompt was `/compact`
+            // (retrying a failed compaction would resend the already-completed last user message).
+            if state.prompt_resolved && state.turn_over && !state.next_in_flight && !state.compaction_failed {
                 if let (Some(broker), Some(error)) = (self.broker_clone.as_deref(), json.get("error")) {
                     let failure = prompt_error_failure(error);
                     broker.publish_event::<crate::backend::mps_events::AgentFailed>(
