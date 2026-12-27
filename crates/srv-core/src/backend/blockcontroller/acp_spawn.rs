@@ -339,12 +339,14 @@ impl AcpController {
         let root_pid = process.root_pid();
         // The Vertex token endpoint made for the launch this process is: its exit ends that one, never a later launch's.
         let vertex_run = self.inner.lock().unwrap().agy_vertex.as_ref().map(|r| r.id());
+        let runs = super::super::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
                     process.kill().await;
                     tracing::info!(block_id = %block_id_wait, "ACP process killed");
                     reap_children_of(&block_id_wait, root_pid);
+                    drop(runs);
 
                     let mut inner = inner_wait.lock().unwrap();
                     if inner.generation != generation {
@@ -373,6 +375,7 @@ impl AcpController {
                         "ACP process exited"
                     );
                     reap_children_of(&block_id_wait, root_pid);
+                    drop(runs);
                     // The end of the process can be seen before its last lines are read, and the answer to the prompt be among them.
                     if health_wait.is_active_turn() {
                         let _ = tokio::time::timeout(LAST_LINES_WAIT, stdout_reader).await;

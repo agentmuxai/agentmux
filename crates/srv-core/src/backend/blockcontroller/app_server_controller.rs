@@ -117,6 +117,11 @@ impl AppServerController {
         if let Some(pid) = process.pid() {
             crate::backend::process_tracker::registry::track_spawned_agent(&self.block_id, pid);
         }
+        let (runs, ended) = (super::one_live_pane::Process::started_in(&self.block_id), process.ended());
+        tokio::spawn(async move {
+            ended.await;
+            drop(runs);
+        });
         Ok(process)
     }
 

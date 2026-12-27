@@ -99,15 +99,57 @@ pub fn spawn_holder_watch(mut events: tokio::sync::broadcast::Receiver<agentmux_
 const RUNS_AN_AGENT: [&str; 5] =
     [super::BLOCK_CONTROLLER_PERSISTENT, super::BLOCK_CONTROLLER_SUBPROCESS, super::BLOCK_CONTROLLER_ACP, super::BLOCK_CONTROLLER_MSP, super::BLOCK_CONTROLLER_APP_SERVER];
 
-/// The pane of this AgentMux, other than `except`, that runs `agent` now.
+/// How many agent processes have not ended, by the pane they were started in. A controller says `done` as soon as it is told
+/// to stop, and its process ends after that: Codex's app-server has two seconds for it.
+static PROCESSES: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+
+/// An agent's process in a pane, held by what waits for it until it has ended.
+pub struct Process(String);
+
+impl Process {
+    pub fn started_in(block_id: &str) -> Self {
+        *PROCESSES.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_default() += 1;
+        Self(block_id.to_string())
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let mut processes = PROCESSES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = processes.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                processes.remove(&self.0);
+            }
+        }
+    }
+}
+
+fn has_process(block_id: &str) -> bool {
+    PROCESSES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(block_id)
+}
+
+/// The pane of this AgentMux, other than `except`, that runs `agent` now: its controller says so, or was told to stop and the
+/// process has not ended yet.
 pub fn runs_in(store: &Store, agent: &str, except: &str) -> Option<String> {
     persistent::lifecycle::local_holder_of(agent, except).or_else(|| {
         super::get_all_controllers().into_iter().find_map(|(block_id, ctrl)| {
-            let runs = block_id != except && RUNS_AN_AGENT.contains(&ctrl.controller_type()) && ctrl.get_runtime_status().shellprocstatus == super::STATUS_RUNNING;
+            let runs = block_id != except && RUNS_AN_AGENT.contains(&ctrl.controller_type()) && (ctrl.get_runtime_status().shellprocstatus == super::STATUS_RUNNING || has_process(&block_id));
             let block = runs.then(|| store.get::<Block>(&block_id).ok().flatten()).flatten()?;
             (agent_of(store, &block_id, &block.meta).as_deref() == Some(agent)).then_some(block_id)
         })
     })
+}
+
+/// Wait for a process of pane `block_id`'s agent that is ending in another pane, for as long as a stop gives it: what is asked
+/// of this pane meanwhile is not refused for a pane that is about to be done.
+pub async fn until_ended_elsewhere(store: &Store, block_id: &str, meta: &MetaMapType) {
+    let Some(agent) = agent_of(store, block_id, meta) else { return };
+    let deadline = std::time::Instant::now() + super::SHUTDOWN_GRACE;
+    let ending = |pane: String| super::get_controller(&pane).is_some_and(|ctrl| ctrl.get_runtime_status().shellprocstatus != super::STATUS_RUNNING);
+    while runs_in(store, &agent, block_id).is_some_and(ending) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
 }
 
 /// Why the agent of pane `block_id` is not started there: another pane runs it.

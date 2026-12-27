@@ -141,11 +141,12 @@ async fn stop_holder(mstore: &Arc<Store>, holder: &str) -> bool {
     ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS
 }
 
-/// Before pane `block_id` is shown or runs a turn: when it says its agent is open in another pane, and that one was closed with
+/// Before pane `block_id` is shown or runs a turn: a process of its agent that is ending in another pane ends first. When it says its agent is open in another pane, and that one was closed with
 /// the agent kept (parked, in no tab), the agent comes here without being asked for, unless it is in a turn, which is not cut off.
 /// When a third pane has taken it since, it stays there, and this pane says so.
 pub(crate) async fn take_from_a_closed_pane(panes: &Panes, block_id: &str) {
     let Ok(Some(block)) = panes.block(block_id).await else { return };
+    one_live_pane::until_ended_elsewhere(&panes.mstore, block_id, &block.meta).await;
     let Some(holder) = one_live_pane::named_holder(&block.meta) else { return };
     if let Some(other) = one_live_pane::agent_of(&panes.mstore, block_id, &block.meta).and_then(|agent| one_live_pane::runs_in(&panes.mstore, &agent, block_id)).filter(|pane| *pane != holder) {
         one_live_pane::tell(block_id, &persistent::held_elsewhere_error(&other, false), &Some(panes.mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));

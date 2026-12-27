@@ -607,16 +607,10 @@ impl MspController {
         });
 
         let outlet = self.outlet();
+        let runs = super::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
-            // The exit code when the process ended by itself; `None` when
-            // `stop` killed it.
-            let exited = tokio::select! {
-                _ = kill_rx => {
-                    let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
-                    None
-                }
-                status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
-            };
+            let exited = process_end(child, kill_rx).await;
+            drop(runs);
             if exited.is_some() {
                 // Its last lines (a final `turn/completed`) go first.
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(2), reader).await;
@@ -649,6 +643,17 @@ impl MspController {
             tracing::error!(block_id = %self.block_id, "[msp] initialize dropped; the agent will not start");
         }
         Ok(())
+    }
+}
+
+/// Waits for the process to end. The exit code when it ended by itself; `None` when `stop` killed it.
+async fn process_end(mut child: tokio::process::Child, kill_rx: tokio::sync::oneshot::Receiver<bool>) -> Option<i32> {
+    tokio::select! {
+        _ = kill_rx => {
+            let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+            None
+        }
+        status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
     }
 }
 
