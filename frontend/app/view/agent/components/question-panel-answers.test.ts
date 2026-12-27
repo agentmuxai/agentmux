@@ -313,39 +313,6 @@ describe("useQuestionAnswers", () => {
 
             h.dispose();
         });
-
-        it("answers_map provides empty string fallback for single-select when empty", () => {
-            const req = makeRequest([
-                { question: "Filled single:", header: "Filled", multiSelect: false },
-                { question: "Blank single:", header: "Blank", multiSelect: false },
-            ]);
-            const h = setupAnswers(req);
-
-            h.toggleOption(0, "Option A", false);
-            // Q1 is left with selected: [] and other: ""
-            // Now Q0 is answered, Q1 not answered. We can set Q1 with setQ directly
-            // and check answers_map when submitted with allAnswered bypassed or
-            // let's test questionAnswered and answers_map directly
-            h.setQ(1, { selected: [], other: "   " });
-            // Even if spaces in other, other.trim() is ""
-            // But we need allAnswered() to be true to submit, so let's temporarily satisfy allAnswered
-            // Wait, questionAnswered checks (q.selected.length > 0 || q.other.trim().length > 0)
-            // Wait! If allAnswered is true, how can a single select be empty?
-            // What if other was typed then emptied? If question has no selection and empty other, allAnswered is false.
-            // But buildOutcome is called inside submit when allAnswered is true!
-            // Wait, can buildOutcome be called when one question is multiSelect with choices, and another has empty?
-            // If someone has a question with no options or answered by another means?
-            // Wait, what if options is empty, or what if user answered Q0, but how could Q1 be answered if selected is empty and other is empty?
-            // In questionAnswered: q.selected.length > 0 || q.other.trim().length > 0.
-            // What if a question had options: [] and recommendedState gave { selected: [], other: "..." }, but what if other was cleared?
-            // Wait! What if there's a question where st.selected is empty, but can it happen?
-            // Wait, what if a question in r.questions is single select, and it has selected: []?
-            // In mutate.py:
-            // L81: else answers_map[q.question] = st.selected[0] ?? "";
-            //    -> else answers_map[q.question] = st.selected[0];
-            // If st.selected is [], st.selected[0] is undefined!
-            // With ?? "" it evaluates to ""!
-        });
     });
 
     describe("autoFilledCount and autoTimeoutMs", () => {
