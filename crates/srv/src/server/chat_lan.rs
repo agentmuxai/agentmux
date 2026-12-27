@@ -555,7 +555,7 @@ fn held_behind(state: &AppState, rows: &[OutboxRow]) {
 async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswer, String> {
     let plain = serde_json::to_vec(op).map_err(|e| e.to_string())?;
     let sealed = crate::backend::lan_seal::seal(&peer.install_id, &plain).map_err(|e| format!("this conversation needs the machines paired by a code: {}", e.reason()))?;
-    let found = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == peer.install_id).ok_or("that machine is not on the network now")?;
+    let found = state.lan_discovery.entry_of_install(&peer.install_id).ok_or("that machine is not on the network now")?;
     let bytes = post_sealed(state, &found, sealed).await?;
     let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
     serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))

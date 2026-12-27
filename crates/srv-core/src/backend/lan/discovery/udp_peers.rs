@@ -76,6 +76,8 @@ pub(super) struct ProbeState {
     /// once; an entry leaves the set when it is heard from again.
     pub(super) stale_logged: Mutex<std::collections::HashSet<String>>,
     replies: Mutex<ProbeReplies>,
+    /// What the polls have said of each entry (`restarted`).
+    pub(super) answers: super::restarted::Answers,
 }
 
 #[derive(Default)]
@@ -670,6 +672,7 @@ impl LanDiscovery {
                     port = peer.port,
                     "LAN peer discovered (UDP broadcast)"
                 );
+                self.probe_state.answers.wake_if_twice(&self.instances.read());
                 self.broadcast_instances();
             }
             Merge::Refreshed => {}

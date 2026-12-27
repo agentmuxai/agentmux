@@ -1,0 +1,218 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The entry a computer leaves behind when its AgentMux restarts, and which entry of an install to send to.
+//!
+//! The table is keyed by the service name, which carries the web port, so a restart on another port adds an entry beside
+//! the old one, and the old one stays until its record expires. An announcement is only a claim, so none removes an
+//! entry. An entry is not listed once it gives no answer (no connection, or 401) while another entry of the same install
+//! on that computer and channel does answer, and it leaves the table after two such rounds if it had answered before.
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use super::one_per_instance::{address_rank, same_install};
+use super::{recent_peers, udp_peers, LanDiscovery, LanDiscoveryController, LanInstance};
+
+/// Rounds in a row without an answer after which a replaced entry leaves the table.
+const ROUNDS_TO_LEAVE: u32 = 2;
+/// A poll asked for by an announcement waits this long, so that the listeners behind it are up.
+const SETTLE: Duration = Duration::from_secs(1);
+/// And the least time between it and the poll before, whatever is announced.
+const BETWEEN: Duration = Duration::from_secs(5);
+
+/// What one start of a computer's AgentMux is reached by: address, port and LAN key. A count of unanswered rounds belongs
+/// to it, so a new start begins with none.
+pub(super) type Endpoint = (String, u16, String);
+
+pub(super) fn endpoint(e: &LanInstance) -> Endpoint {
+    (e.address.clone(), e.port, e.auth_key.clone())
+}
+
+/// Why a poll brought no agent list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Silent {
+    /// No connection, or no usable answer at all, or a 401: nothing that knows this key is there.
+    Gone,
+    /// It was not asked, or something else came back.
+    Other,
+}
+
+/// What the polls have said, beside the table.
+#[derive(Default)]
+pub(super) struct Answers {
+    /// Rounds in a row each endpoint gave no answer.
+    unanswered: Mutex<HashMap<Endpoint, u32>>,
+    /// Per install, the first address it answered at while it answered at no other.
+    home: Mutex<HashMap<String, String>>,
+    /// Installs already logged as answering at two addresses.
+    two_addresses: Mutex<HashSet<String>>,
+    /// Wakes the poll before its time.
+    again: Notify,
+}
+
+/// Whether `e` has answered and has not stopped.
+fn answers_now(e: &LanInstance, unanswered: &HashMap<Endpoint, u32>) -> bool {
+    e.last_polled_ok > 0 && !unanswered.contains_key(&endpoint(e))
+}
+
+/// Whether `e` gives no answer while another start of its install on that computer and channel does.
+fn replaced(e: &LanInstance, all: &[LanInstance], unanswered: &HashMap<Endpoint, u32>) -> bool {
+    unanswered.contains_key(&endpoint(e)) && all.iter().any(|o| o.port != e.port && same_install(o, e) && answers_now(o, unanswered))
+}
+
+impl Answers {
+    /// `entries` without the replaced ones.
+    pub(super) fn listed(&self, mut entries: Vec<LanInstance>) -> Vec<LanInstance> {
+        let unanswered = self.unanswered.lock();
+        if unanswered.is_empty() {
+            return entries;
+        }
+        let all = entries.clone();
+        entries.retain(|e| !replaced(e, &all, &unanswered));
+        entries
+    }
+
+    /// The entry of `entries`, all of one install, to send to: one that has not stopped answering, then one that has
+    /// answered, then the install's first address, then the better address. Of two that answer, the one known longer, so
+    /// a new claim does not take over from one that works; of two never polled, the one heard from last.
+    fn best(&self, entries: impl Iterator<Item = LanInstance>) -> Option<LanInstance> {
+        let unanswered = self.unanswered.lock();
+        let home = self.home.lock();
+        entries.min_by_key(|e| {
+            let never = e.last_polled_ok == 0;
+            let away = home.get(&e.install_id).is_some_and(|h| *h != e.address);
+            let age = if never { (u64::MAX - e.last_seen, u64::MAX - e.first_seen) } else { (e.first_seen, 0) };
+            (unanswered.contains_key(&endpoint(e)), never, away, address_rank(&e.address), age, Reverse(e.last_polled_ok))
+        })
+    }
+
+    /// `e` gave no answer once more.
+    fn silent(&self, e: Endpoint) {
+        let mut unanswered = self.unanswered.lock();
+        let rounds = unanswered.entry(e).or_default();
+        *rounds = rounds.saturating_add(1);
+    }
+
+    /// Asks for a poll soon when an install is in the table on two ports.
+    pub(super) fn wake_if_twice(&self, instances: &HashMap<String, LanInstance>) {
+        let entries: Vec<&LanInstance> = instances.values().collect();
+        if entries.iter().enumerate().any(|(n, a)| entries[n + 1..].iter().any(|b| a.port != b.port && same_install(a, b))) {
+            self.again.notify_one();
+        }
+    }
+
+    /// Returns when a poll asked for before its time is due; `last` is when the one before ran.
+    pub(super) async fn due(&self, last: Instant) {
+        self.again.notified().await;
+        tokio::time::sleep_until((last + BETWEEN).max(Instant::now() + SETTLE)).await;
+    }
+
+    /// Takes in a round of polls, `None` for an answer: drops from `instances` what has been replaced for long enough,
+    /// and notes where each install answers. Whether anything was dropped.
+    pub(super) fn round(&self, outcomes: &[(Endpoint, Option<Silent>)], instances: &mut HashMap<String, LanInstance>) -> bool {
+        for (e, silent) in outcomes {
+            match silent {
+                None => {
+                    self.unanswered.lock().remove(e);
+                }
+                Some(Silent::Gone) => self.silent(e.clone()),
+                Some(Silent::Other) => {}
+            }
+        }
+        let mut unanswered = self.unanswered.lock();
+        let all: Vec<LanInstance> = instances.values().cloned().collect();
+        let mut gone = Vec::new();
+        instances.retain(|_, e| {
+            let long = unanswered.get(&endpoint(e)).is_some_and(|rounds| *rounds >= ROUNDS_TO_LEAVE);
+            let leaves = long && e.last_polled_ok > 0 && replaced(e, &all, &unanswered);
+            if leaves {
+                tracing::info!(hostname = %e.hostname, address = %e.address, port = e.port, "LAN peer's earlier entry dropped: it no longer answers");
+                gone.push(e.clone());
+            }
+            !leaves
+        });
+        unanswered.retain(|e, _| instances.values().any(|i| endpoint(i) == *e));
+        self.note_addresses(instances, &unanswered);
+        let dropped = !gone.is_empty();
+        // Still asked for a sender's key, and probed, for a while.
+        recent_peers::remember(gone, agentmux_common::time::now_secs_u64());
+        dropped
+    }
+
+    fn note_addresses(&self, instances: &HashMap<String, LanInstance>, unanswered: &HashMap<Endpoint, u32>) {
+        let mut by_install: HashMap<&str, Vec<&LanInstance>> = HashMap::new();
+        for e in instances.values().filter(|e| !e.install_id.is_empty() && !e.address.is_empty() && answers_now(e, unanswered)) {
+            by_install.entry(e.install_id.as_str()).or_default().push(e);
+        }
+        for (install, mut entries) in by_install {
+            entries.sort_by_key(|e| (address_rank(&e.address), e.first_seen));
+            let first = entries[0];
+            // One start found at two addresses has one port and key; that is not two places.
+            let other = entries.iter().find(|e| e.address != first.address && (e.port, &e.auth_key) != (first.port, &first.auth_key));
+            match other {
+                Some(other) => {
+                    if self.two_addresses.lock().insert(install.to_string()) {
+                        tracing::info!(hostname = %first.hostname, one = %first.address, other = %other.address, "LAN: one install answers at two addresses");
+                    }
+                }
+                None => {
+                    self.home.lock().entry(install.to_string()).or_insert_with(|| first.address.clone());
+                }
+            }
+        }
+    }
+}
+
+impl LanDiscoveryController {
+    /// The entry to send to for install `install_id`, none when no listed entry with an address has it. Whatever sends to
+    /// an install chooses here, so two entries of one computer are told apart in one way.
+    pub fn entry_of_install(&self, install_id: &str) -> Option<LanInstance> {
+        self.choose_entry(install_id, None)
+    }
+
+    /// Looking again, after a request to `tried` met no connection or a 401, and only then: the entry to try once more,
+    /// if the list holds another port, address or key for that install. `tried` is chosen last until it answers again.
+    pub fn entry_of_install_besides(&self, tried: &LanInstance) -> Option<LanInstance> {
+        if let Some(discovery) = self.slot.read().as_ref() {
+            discovery.probe_state.answers.silent(endpoint(tried));
+            discovery.probe_state.answers.again.notify_one();
+        }
+        self.choose_entry(&tried.install_id, Some(endpoint(tried)))
+    }
+
+    fn choose_entry(&self, install_id: &str, not: Option<Endpoint>) -> Option<LanInstance> {
+        if install_id.is_empty() {
+            return None;
+        }
+        let entries = self.get_all_instances().into_iter().filter(|e| e.install_id == install_id && !e.address.is_empty() && not != Some(endpoint(e)));
+        match self.slot.read().as_ref() {
+            Some(discovery) => discovery.probe_state.answers.best(entries),
+            None => Answers::default().best(entries),
+        }
+    }
+}
+
+impl LanDiscovery {
+    /// Tidies the table after an announcement was taken into it.
+    pub(super) fn after_announcement(&self, instances: &mut HashMap<String, LanInstance>) {
+        // The UDP route may have found this peer first; one entry per peer, the mDNS one (udp_peers::merge_udp_peer is
+        // the converse).
+        udp_peers::drop_udp_duplicates(instances);
+        self.probe_state.answers.wake_if_twice(instances);
+    }
+
+    /// The table's entries, as `(endpoint, key in the table)`, for a round of polls.
+    pub(super) fn poll_targets(&self) -> Vec<(String, Endpoint)> {
+        self.instances.read().iter().map(|(key, e)| (key.clone(), endpoint(e))).collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "restarted_tests.rs"]
+mod tests;
