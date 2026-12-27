@@ -5,7 +5,7 @@
 //! §2, §4). The browser runs it in the mode that stops a script at the first thing that would change or send anything
 //! (`throwOnSideEffect`), in a script world made for this one read: the script sees what is on the page and how it is laid out,
 //! and not the page's variables. In that world cookies and stored values are closed, in the page and in every frame the script
-//! can reach (`scripts/read_guard.js`), and no script runs while a password, code or card field holds something.
+//! can reach (`scripts/read_guard.js`), and no script runs while a secret field holds something.
 
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
 use super::page_gate::{self, PAGE_LEFT};
+use super::secret::words_of;
 use super::snapshot::{self, DomFacts};
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -152,14 +153,38 @@ async fn prepared_world(cdp: &mut CdpSession, name: &str) -> Result<i64, String>
         return Err("eval is refused on this page: it holds an embedded file that can't be checked; use snapshot, find or watch".to_string());
     }
     let fields = guard.get("fields").and_then(Value::as_array).ok_or("the page's fields couldn't be checked")?;
-    if fields.iter().map(DomFacts::from_described).any(|f| snapshot::is_secret(&f)) {
-        return Err(
-            "eval is refused while a password, code or card field on this page holds something: clear the field first, or use snapshot, find or watch"
-                .to_string(),
-        );
+    if let Some(why) = fields.iter().map(DomFacts::from_described).find_map(|f| why_no_script(&f)) {
+        return Err(format!(
+            "eval is refused while a secret field on this page holds something ({why}): clear it if it is a field you can fill, or use snapshot, find or watch"
+        ));
     }
     evaluate(cdp, id, &format!("{name}.allow()")).await?;
     Ok(id)
+}
+
+/// Why no script runs while this field holds something: what [`snapshot::secret_reason`] says of it. A form's hidden anti-forgery
+/// token is named like a key, is in most forms, and nobody can clear it: its name and id count for nothing here.
+fn why_no_script(field: &DomFacts) -> Option<&'static str> {
+    let mut field = field.clone();
+    if field.local_name == "input" && field.attr("type").eq_ignore_ascii_case("hidden") {
+        for by in ["name", "id"] {
+            if is_anti_forgery(field.attr(by)) {
+                field.attrs.remove(by);
+            }
+        }
+    }
+    snapshot::secret_reason(&field)
+}
+
+/// Whether `name` is one that web frameworks give their anti-forgery token. Only these: any other token may be a key.
+fn is_anti_forgery(name: &str) -> bool {
+    let words = words_of(name);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    name == "_token"
+        || matches!(
+            words.as_slice(),
+            [.., "csrf" | "xsrf" | "authenticity" | "antiforgery" | "form", "token"] | [.., "request", "verification", "token"] | [.., "anti", "forgery", "token"]
+        )
 }
 
 /// The value of AgentMux's own expression in script world `world`.
@@ -250,6 +275,27 @@ mod tests {
     #[test]
     fn a_page_that_changed_right_before_the_script_means_it_did_not_run() {
         assert_eq!(threw("Error: AgentMux: the page changed\n    at stop"), None);
+    }
+
+    #[test]
+    fn a_forms_hidden_anti_forgery_token_does_not_stop_a_read_and_every_other_secret_does() {
+        let field = |attrs: &[(&str, &str)]| {
+            let flat: Vec<&str> = attrs.iter().flat_map(|(k, v)| [*k, *v]).collect();
+            DomFacts::from_described(&json!({ "localName": "input", "attributes": flat }))
+        };
+        for name in ["_token", "authenticity_token", "__RequestVerificationToken", "csrf_token", "csrf-token", "csrfToken", "YII_CSRF_TOKEN", "XSRF-TOKEN", "form_token", "anti_forgery_token"] {
+            assert_eq!(why_no_script(&field(&[("type", "hidden"), ("name", name)])), None, "{name}");
+            assert_eq!(why_no_script(&field(&[("type", "HIDDEN"), ("name", name), ("id", name)])), None, "{name} as its id too");
+            // One a person can type into is not the form's own.
+            assert!(why_no_script(&field(&[("type", "text"), ("name", name)])).is_some_and(|w| w.contains("token")), "{name} shown");
+        }
+        for name in ["access_token", "refresh_token", "api_key", "token", "client_secret", "password", "otp", "card_number", "ssn", "platform_token"] {
+            assert!(why_no_script(&field(&[("type", "hidden"), ("name", name)])).is_some(), "{name}");
+        }
+        for other in [("id", "api_key"), ("autocomplete", "one-time-code"), ("aria-label", "Password for the token"), (super::super::vault_fill::TAINT_ATTR, "1")] {
+            assert!(why_no_script(&field(&[("type", "hidden"), ("name", "_token"), other])).is_some(), "{other:?}");
+        }
+        assert_eq!(why_no_script(&field(&[("name", "city")])), None);
     }
 
     #[test]

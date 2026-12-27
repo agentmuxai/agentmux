@@ -226,7 +226,7 @@ const LOOK_INPUTS = [
     /^crates\/cef\/Cargo\.toml$/,
     /^crates\/cef\/examples\/look_check\.rs$/,
     /^crates\/cef\/src\/look_check\//,
-    /^crates\/cef\/src\/browser_api\/(cdp|frames|page_gate|page_state|read_script|snapshot|typed_value|watch)\.rs$/,
+    /^crates\/cef\/src\/browser_api\/(cdp|devtools|frames|page_gate|page_state|read_script|secret|snapshot|typed_value|vault_slots|watch)\.rs$/,
     /^crates\/cef\/src\/browser_api\/scripts\/(read_guard|watch\w*)\.js$/,
     /^\.github\/workflows\/ci-pr\.yml$/,
     /^scripts\/ci-classify-changes\./,

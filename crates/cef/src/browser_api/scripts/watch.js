@@ -53,21 +53,42 @@
             note(of, "width", box.inlineSize, frames);
         }
     });
-    let elements = 0;
+    // The elements that are followed. One that is gone gives its place back, unless there is something to tell of it.
+    const followed = new Set();
+    const away = new Set();
     let many = false;
     const watch = (root) => {
         const list = [root, ...root.querySelectorAll("*")];
         for (const el of list) {
             if (el.nodeType !== 1) continue;
-            if (elements >= MAX_ELEMENTS) return void (many = true);
-            elements++;
+            if (followed.has(el)) {
+                if (away.delete(el)) resize.observe(el);
+                continue;
+            }
+            if (followed.size >= MAX_ELEMENTS) {
+                many = true;
+                continue;
+            }
+            followed.add(el);
             resize.observe(el);
             // Where it is now, so that the first scroll is measured from there.
             if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) placed(el);
         }
     };
     watch(document.documentElement);
+    const hasChanged = (el) => [scrolls, sizes].some((all) => [...(all.get(el)?.values() ?? [])].some((a) => a.n > 0));
+    const gone = (root) => {
+        for (const el of [root, ...root.querySelectorAll("*")]) {
+            if (!followed.has(el)) continue;
+            // Or the browser would tell it as one that shrank to nothing.
+            resize.unobserve(el);
+            if (hasChanged(el)) away.add(el);
+            else for (const all of [followed, scrolls, sizes]) all.delete(el);
+        }
+    };
     const added = new MutationObserver((list) => {
+        // What was only put elsewhere is in the page again by now.
+        for (const m of list) for (const el of m.removedNodes) if (el.nodeType === 1 && !el.isConnected) gone(el);
         for (const m of list) for (const el of m.addedNodes) if (el.nodeType === 1 && el.isConnected) watch(el);
     });
     added.observe(document, { childList: true, subtree: true });
