@@ -723,7 +723,11 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     crate::muxbus::wan_presence::signed_out(said_goodbye);
     cleared
         .map_err(|e| format!("muxbus.disconnect: task: {e}"))?
-        .map_err(|e| format!("muxbus.disconnect: {e}"))?;
+        .map_err(|e| match e.to_string() {
+            // The lock's refusal is for the person to read as it is.
+            why if why.ends_with(crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED) => crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED.to_string(),
+            why => format!("muxbus.disconnect: {why}"),
+        })?;
     // Signing out here is also how a channel that belongs to another gateway starts fresh on the one in use.
     crate::muxbus::gateway::clear_binding();
     clear_wan_peer_cache();
