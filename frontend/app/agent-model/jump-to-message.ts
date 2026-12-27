@@ -49,18 +49,23 @@ export function transcriptLineOf(id: string): number | null {
     return match ? Number(match[1]) : null;
 }
 
+/** A message's own time and its transcript line's are this close: further apart, the same words were said again. */
+const SAME_MESSAGE_MS = 60_000;
+
 /**
  * The one of `messages` that `message`, from another view of the same conversation, is: on the same transcript line, or,
- * for one that has no line yet (sent since the pane opened), the same words, the nearest in time.
+ * for one that has no line yet (sent since the pane opened), the same words at the same time.
  */
 export function sameMessage(messages: readonly DocumentNode[], message: DocumentNode): DocumentNode | undefined {
     const line = transcriptLineOf(message.id);
     const onLine = line === null ? undefined : messages.find((m) => m.id === message.id) ?? messages.find((m) => transcriptLineOf(m.id) === line);
     if (onLine) return onLine;
     const words = wordsOf(message);
-    const away = (m: DocumentNode): number => Math.abs((timeOf(m) ?? 0) - (timeOf(message) ?? 0));
+    const at = timeOf(message);
+    if (!at) return undefined;
+    const away = (m: DocumentNode): number => Math.abs((timeOf(m) ?? 0) - at);
     return messages
-        .filter((m) => transcriptLineOf(m.id) === null && wordsOf(m) === words)
+        .filter((m) => transcriptLineOf(m.id) === null && wordsOf(m) === words && away(m) <= SAME_MESSAGE_MS)
         .sort((a, b) => away(a) - away(b))[0];
 }
 

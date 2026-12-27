@@ -248,10 +248,11 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 newActivityRef={(a) => setNewActivitySource(() => a)}
                 scrollCommand={input.scroll.command}
                 scrollToBottomRef={(fn) => {
-                    // Typing, sending, the New activity pill: the person is at the latest again.
+                    // Typing, sending, the New activity pill: the person is at the latest again. A queued message that is
+                    // picked up ("accepted") moves nobody who reads further up.
                     late.scrollToBottom = (reason) => {
                         fn(reason);
-                        input.messageJump.rest();
+                        if (reason !== "accepted") input.messageJump.rest();
                     };
                 }}
                 pageOlderRef={(fn) => {

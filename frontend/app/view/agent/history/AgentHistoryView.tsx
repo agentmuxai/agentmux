@@ -56,6 +56,12 @@ export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./history-reader-
 function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: ReturnType<typeof useScrollToNode>["jumpTo"]) {
     // Opened by Up from the conversation: Down past the newest message here goes back to it.
     const [cameFromConversation, setCameFromConversation] = createSignal(false);
+    const later = historyLaterMessages({
+        s,
+        conversation: () => (cameFromConversation() && props.onBackToConversation ? messageJumpControlsFor(s.readBlockId) : undefined),
+        showConversation: () => props.onBackToConversation?.(),
+        land: (id) => messageJump.landOn(id),
+    });
     const messageJump = usePersonMessageJump(
         props.blockId,
         s.docNodes,
@@ -64,13 +70,10 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
         (reason) => s.scrollToBottom?.(reason),
         historyEarlierMessages(s),
         () => s.rootEl,
-        historyLaterMessages({
-            s,
-            conversation: () => (cameFromConversation() && props.onBackToConversation ? messageJumpControlsFor(s.readBlockId) : undefined),
-            showConversation: () => props.onBackToConversation?.(),
-            land: (id) => messageJump.landOn(id),
-        }),
+        later,
     );
+    // Another tab is in front: a Next that still waits for a page would take the person away from it.
+    createEffect(on(s.hidden, (hidden) => hidden && later.stop(), { defer: true }));
     // On the message Up asked for, or not to be had: the conversation, still in front, gives way (open-history-tab.ts).
     createEffect(on(s.landing, (landing, was) => was && !landing && noteHistoryLanded(s.landingFor)));
     s.forgetLanding = () => {

@@ -204,9 +204,30 @@ describe("standing on an older message", () => {
         t.dispose();
     });
 
+    it("goes on from the message it takes over with the presses made meanwhile", () => {
+        const t = setup(["user_aa_L4_0", "user_aa_L9_0", "user_aa_L12_0"]);
+        expect(t.controls.takeOver(msg("user_L4_0"), 1)).toBe(true);
+        expect(t.controls.markedId()).toBe("user_aa_L9_0");
+        expect(t.controls.takeOver(msg("user_L4_0"), 9)).toBe(true);
+        expect([t.controls.away(), t.jumpToBottom.mock.calls.length]).toEqual([false, 1]);
+        t.dispose();
+    });
+
+    it("calls the wait for a later message off when the person goes back, writes, or leaves", () => {
+        const stop = vi.fn();
+        const t = setup(["a", "b", "c"], true, { take: () => false, stop });
+        t.controls.next();
+        expect(stop).not.toHaveBeenCalled();
+        t.controls.previous();
+        t.controls.rest();
+        t.controls.leave();
+        expect(stop.mock.calls.length).toBeGreaterThanOrEqual(3);
+        t.dispose();
+    });
+
     it("lets who knows more messages take the step, and steps itself when they do not", () => {
         const take = vi.fn(() => true);
-        const t = setup(["a", "b"], true, { take });
+        const t = setup(["a", "b"], true, { take, stop: () => {} });
         t.controls.previous();
         t.controls.next();
         expect(take).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "b" }));

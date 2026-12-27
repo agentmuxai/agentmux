@@ -10,7 +10,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { batch } from "solid-js";
 import { historyPin } from "../transcript-cursor";
-import { HISTORY_PAGE, type HistoryReader } from "./history-reader-state";
+import { HISTORY_PAGE, type HistoryReader, type LoadStaticOptions } from "./history-reader-state";
 
 export function useHistoryLoading(s: HistoryReader): void {
     Object.assign(s.act, { load: createLoad(s), loadStatic: createLoadStatic(s) });
@@ -90,10 +90,13 @@ function createLoad(s: HistoryReader): () => Promise<void> {
 /**
  * Load what a jump or an archive shows: the page ending at line `end` (the
  * end when not given), without following. Read through `src()`, so an
- * archive's own lines.
+ * archive's own lines. With `into`, another conversation is read first and takes the place of what is shown in one step,
+ * if it is still `wanted` then: until then, and when the read fails, the reader stands where it was.
  */
-function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: boolean }) => Promise<void> {
-    return async function loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void> {
+function createLoadStatic(s: HistoryReader): (end?: number, opts?: LoadStaticOptions) => Promise<void> {
+    return async function loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void> {
+        const into = opts?.into;
+        const src = into ? (into.zone ? { archive_zone: into.zone } : {}) : s.src();
         const seq = ++s.loadSeq;
         s.act.again = () => loadStatic(end, opts).then(() => false);
         s.cursor?.dispose();
@@ -102,9 +105,11 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: bool
         clearTimeout(s.publishTimer);
         s.publishTimer = undefined;
         s.dirty = false;
-        s.accLines = [];
-        s.accStamps = [];
-        s.parser = s.newParser(0);
+        if (!into) {
+            s.accLines = [];
+            s.accStamps = [];
+            s.parser = s.newParser(0);
+        }
         batch(() => {
             s.setStale(false);
             s.setLoading(true);
@@ -113,7 +118,7 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: bool
         try {
             const countResp = await RpcApi.BlockfileLineCountCommand(
                 TabRpcClient,
-                { block_id: s.readBlockId, filename: "output", ...s.src() },
+                { block_id: s.readBlockId, filename: "output", ...src },
                 { timeout: 15_000 }
             );
             if (!current()) return;
@@ -124,16 +129,21 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: { stay?: bool
                 upTo > offset
                     ? await RpcApi.BlockfileReadRangeCommand(
                           TabRpcClient,
-                          { block_id: s.readBlockId, filename: "output", offset, limit: upTo - offset, ...s.src() },
+                          { block_id: s.readBlockId, filename: "output", offset, limit: upTo - offset, ...src },
                           { timeout: 30_000 }
                       )
                     : { lines: [] as string[] };
             if (!current()) return;
+            if (into && !into.wanted()) return void s.setLoading(false);
             s.accLines = resp.lines ?? [];
             s.accStamps = s.stampsOf(resp);
             s.parser = s.newParser(offset);
             s.parser.feed(s.accLines, s.accStamps);
             batch(() => {
+                if (into) {
+                    s.setArchiveZone(into.zone);
+                    s.setMode(into.zone === null ? "jumped" : "archive");
+                }
                 s.act.publishNow();
                 s.setHistoryOffset(offset);
                 s.setEndLine(offset + s.accLines.length);

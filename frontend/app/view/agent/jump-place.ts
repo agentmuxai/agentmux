@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { focusOnOpen } from "@/util/focusutil";
 import { createSignal } from "solid-js";
 
 /**
@@ -82,6 +83,6 @@ export function focusArrow(blockId: string, arrow: Arrow | undefined): void {
     // A frame later: a tab takes no focus until it is drawn in front.
     requestAnimationFrame(() => {
         const next = up.parentElement?.querySelector<HTMLElement>(ARROWS.next);
-        (arrow === "next" && next ? next : up).focus({ preventScroll: true });
+        focusOnOpen(arrow === "next" && next ? next : up);
     });
 }

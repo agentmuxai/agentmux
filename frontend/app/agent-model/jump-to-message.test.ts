@@ -206,8 +206,11 @@ describe("sameMessage", () => {
     });
 
     it("knows one that has no line yet by its words, the nearest in time of several", () => {
-        const list = [msg("s1", { message: "go on", timestamp: 100 }), msg("s2", { message: "go on ", timestamp: 900 }), msg("s3", { message: "stop", timestamp: 910 })];
-        expect(sameMessage(list, msg("user_L5_0", { message: "go on", timestamp: 880 }))?.id).toBe("s2");
+        const list = [msg("s1", { message: "go on", timestamp: 1_000 }), msg("s2", { message: "go on ", timestamp: 9_000 }), msg("s3", { message: "stop", timestamp: 9_100 })];
+        expect(sameMessage(list, msg("user_L5_0", { message: "go on", timestamp: 8_800 }))?.id).toBe("s2");
+        // Said again long after: the messages between the two would be passed over.
+        expect(sameMessage(list, msg("user_L5_0", { message: "go on", timestamp: 9_000 - 10 * 60_000 }))).toBeUndefined();
+        expect(sameMessage(list, msg("user_L5_0", { message: "go on", timestamp: 0 }))).toBeUndefined();
         // The same words on another line are another message.
         expect(sameMessage([msg("user_ab_L4_0", { message: "go on" })], msg("user_L5_0", { message: "go on" }))).toBeUndefined();
     });

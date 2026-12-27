@@ -28,10 +28,10 @@ export interface MessageJumpControls {
     rest: () => void;
     /** Land on this loaded message. */
     landOn: (id: string) => void;
-    /** Go on here from Agent History: land on `message`, when it is one of the messages here. */
-    takeOver: (message: DocumentNode) => boolean;
+    /** Go on here from Agent History: land on `message`, when it is one of the messages here, and `further` messages on. */
+    takeOver: (message: DocumentNode, further?: number) => boolean;
     /** The same for the conversation's first message, when it is held here from its start. */
-    takeOverStart: () => boolean;
+    takeOverStart: (further?: number) => boolean;
     /** The message with the yellow border: the current jump target. */
     markedId: Accessor<string | null>;
     /** What the last Up is doing when it could not land at once: waiting for earlier messages, failed, or at the end. */

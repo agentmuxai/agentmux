@@ -175,7 +175,7 @@ export function useDraggedTab(nodeModel: NodeModel): Accessor<string | undefined
 export function useShownBlockId(nodeModel: NodeModel): Accessor<string> {
     return createMemo(() => {
         const active = nodeModel.activeBlockId?.() ?? nodeModel.blockId;
-        const before = tabKeptInFront(nodeModel.nodeId);
+        const before = tabKeptInFront(nodeModel.nodeId, active);
         if (before && before !== active && paneStackIds(nodeModel).includes(before)) return before;
         const gone = paneCaptureInFlight() ? undefined : tabGoneFrom(nodeModel.layoutModel, nodeModel.nodeId);
         return (gone === active && memberAfter(paneStackIds(nodeModel), active)) || active;
@@ -186,7 +186,7 @@ export function useShownBlockId(nodeModel: NodeModel): Accessor<string> {
 export function useTabGettingReady(nodeModel: NodeModel, shownBlockId: Accessor<string>): Accessor<string | undefined> {
     return () => {
         const active = nodeModel.activeBlockId?.() ?? nodeModel.blockId;
-        return tabKeptInFront(nodeModel.nodeId) === shownBlockId() && active !== shownBlockId() ? active : undefined;
+        return tabKeptInFront(nodeModel.nodeId, active) === shownBlockId() && active !== shownBlockId() ? active : undefined;
     };
 }
 

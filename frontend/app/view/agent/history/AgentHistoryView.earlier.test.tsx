@@ -46,7 +46,8 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/mps", () => ({ getFileSubject: () => Object.assign(new Emitter<unknown>(), { release: () => {} }) }));
-vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => false }));
+const [hiddenTab, setHiddenTab] = createSignal(false);
+vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => hiddenTab() }));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed: () => () => true }));
 vi.mock("@/app/store/agent-pane-layout-store", () => ({ registerPane: () => {}, unregisterPane: () => {} }));
 vi.mock("./HistoryNavigator", async (importOriginal) => {
@@ -99,6 +100,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    setHiddenTab(false);
     vi.useRealTimers();
 });
 
@@ -150,7 +152,7 @@ describe("opened by Up from the conversation", () => {
 
     describe("while the conversation's tab is open", () => {
         /** The conversation's own jump: it holds these messages, and stands on `at`. */
-        let live: { holds: string[]; whole: boolean; at?: string; ended: boolean };
+        let live: { holds: string[]; whole: boolean; at?: string; ended: boolean; further?: number };
         let forget = () => {};
         beforeEach(() => {
             live = { holds: ["three"], whole: false, ended: false };
@@ -160,8 +162,8 @@ describe("opened by Up from the conversation", () => {
                 return true;
             };
             forget = registerMessageJumpControls("live", {
-                takeOver: (m: DocumentNode) => takes((m as { message?: string }).message),
-                takeOverStart: () => live.whole && takes(live.holds[0]),
+                takeOver: (m: DocumentNode, further = 0) => takes((m as { message?: string }).message) && ((live.further = further), true),
+                takeOverStart: (further = 0) => live.whole && takes(live.holds[0]) && ((live.further = further), true),
                 rest: () => (live.at = live.holds.at(-1)),
                 next: () => (live.ended = true),
             } as unknown as MessageJumpControls);
@@ -244,6 +246,77 @@ describe("opened by Up from the conversation", () => {
             await release();
             expect(marked()).toBe("two");
             expect(back).not.toHaveBeenCalled();
+        });
+
+        it("hands the presses made while a page was read over with the message", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            disk.hold = true;
+            for (let i = 0; i < 5; i++) controls().next(); // one, two, three (there), and two more
+            await release();
+            expect([live.at, live.further, back.mock.calls.length]).toEqual(["three", 2, 1]);
+        });
+
+        it("hands them over with the conversation's first message too", async () => {
+            live = { holds: ["one", "two", "three"], whole: true, ended: false };
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            controls().next();
+            controls().next();
+            await settle();
+            expect([live.at, live.further, back.mock.calls.length]).toEqual(["one", 1, 1]);
+        });
+
+        it("goes to no other conversation when the archive shown is not in the list", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            archiveRows.rows = [{ archive_zoneid: "agent:a1:archive:10", archived_at_ms: 10 }];
+            vi.mocked(RpcApi.BlockfileReadRangeCommand).mockClear();
+            controls().next();
+            await settle();
+            expect(marked()).toBe("long ago");
+            expect(RpcApi.BlockfileReadRangeCommand).not.toHaveBeenCalled();
+            expect(back).not.toHaveBeenCalled();
+        });
+
+        describe("a Next that waits for a page is called off", () => {
+            it.each([
+                ["by Up", () => controls().previous(), "less long ago"],
+                ["by a scroll", () => void fireEvent.keyDown(document.querySelector(".agent-history-body")!, { key: "PageUp" }), "long since"],
+                ["by going to another tab", () => void setHiddenTab(true), "long since"],
+            ])("%s", async (_what, move, stands) => {
+                disk.archived = [user("less long ago"), user("long since")];
+                const back = vi.fn();
+                open(back);
+                await settle();
+                controls().previous();
+                controls().previous();
+                await settle();
+                expect(marked()).toBe("long since");
+                disk.hold = true;
+                controls().next();
+                await settle();
+                expect(disk.waiting).toHaveLength(1);
+                move();
+                await settle();
+                await release();
+                // What they looked at is still there, and nothing moved it.
+                expect(words()).toEqual(["less long ago", "long since"]);
+                expect(marked()).toBe(stands);
+                expect([live.at, back.mock.calls.length]).toEqual([undefined, 0]);
+            });
         });
 
         it("offers Next from the landing until the person chooses the latest", async () => {

@@ -312,20 +312,26 @@ describe("a stack of tabs", () => {
     it("keeps drawing the tab before while the active one gets ready, and lets that one work meanwhile", async () => {
         setView("a1", "agent");
         setView("a2", "agent");
-        setStack(["a1", "a2"]);
+        setView("a3", "agent");
+        setStack(["a1", "a2", "a3"]);
         const rig = await mount("a1");
         const drawn = () => [...document.querySelectorAll<HTMLElement>(".pane-leaf-keepalive-slot")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent);
         const dormant = (id: string) => h.log.filter((l) => l.startsWith(`setKeepAliveBlockDormant ${id} `)).pop();
-        const show = keepTabInFront("node-1", "a1");
+        const show = keepTabInFront("node-1", "a1", (id) => id === "a2");
         rig.setActive("a2");
         expect(drawn()).toEqual(["a1"]);
         expect(dormant("a2")).toBe("setKeepAliveBlockDormant a2 false");
+        // A third tab the person chooses meanwhile is shown at once.
+        rig.setActive("a3");
+        expect(drawn()).toEqual(["a3"]);
+        rig.setActive("a2");
+        expect(drawn()).toEqual(["a1"]);
         show();
         expect(drawn()).toEqual(["a2"]);
         expect([dormant("a1"), dormant("a2")]).toEqual(["setKeepAliveBlockDormant a1 true", "setKeepAliveBlockDormant a2 false"]);
 
         // A tab that is no longer in the pane is not drawn for it.
-        const gone = keepTabInFront("node-1", "elsewhere");
+        const gone = keepTabInFront("node-1", "elsewhere", () => true);
         expect(drawn()).toEqual(["a2"]);
         gone();
     });

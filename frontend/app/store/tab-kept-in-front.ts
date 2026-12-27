@@ -8,28 +8,34 @@
  * conversation opens Agent History at a message.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 
 /** The switch shows anyway after this long: a reader that says it is loading is better than a press that does nothing. */
 export const KEPT_AT_MOST_MS = 2_500;
 
-const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
+interface Kept {
+    blockId: string;
+    isNext: (blockId: string) => boolean;
+}
+const [kept, setKept] = createSignal<ReadonlyMap<string, Kept>>(new Map());
 
-const owners = new Map<string, object>();
+/** The tab the pane `nodeId` draws instead of its `active` one, if any. */
+export function tabKeptInFront(nodeId: string, active: string): string | undefined {
+    const now = kept().get(nodeId);
+    return now?.isNext(active) ? now.blockId : undefined;
+}
 
-/** The tab the pane `nodeId` keeps drawing, if any. */
-export const tabKeptInFront = (nodeId: string): string | undefined => kept().get(nodeId);
-
-/** Keep drawing `blockId` in the pane `nodeId`. Returns the way to stop. A later call for the same pane takes over. */
-export function keepTabInFront(nodeId: string, blockId: string): () => void {
-    // An earlier call's end leaves a later one alone.
-    const token = {};
-    owners.set(nodeId, token);
-    setKept((was) => new Map(was).set(nodeId, blockId));
+/**
+ * Keep drawing `blockId` in the pane `nodeId` while its active tab is the one that gets ready (`isNext`): any other tab
+ * the person chooses meanwhile is shown at once. Returns the way to stop. A later call for the same pane takes over.
+ */
+export function keepTabInFront(nodeId: string, blockId: string, isNext: (blockId: string) => boolean): () => void {
+    const mine: Kept = { blockId, isNext };
+    setKept((was) => new Map(was).set(nodeId, mine));
     const stop = (): void => {
         clearTimeout(timer);
-        if (owners.get(nodeId) !== token) return;
-        owners.delete(nodeId);
+        // An earlier call's end leaves a later one alone.
+        if (untrack(kept).get(nodeId) !== mine) return;
         setKept((was) => {
             const next = new Map(was);
             next.delete(nodeId);

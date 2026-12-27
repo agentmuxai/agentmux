@@ -87,6 +87,13 @@ export interface AgentHistoryViewProps {
     onBackToConversation?: () => void;
 }
 
+export interface LoadStaticOptions {
+    /** The caller places the reader itself. */
+    stay?: boolean;
+    /** Another conversation takes the place of the one shown: an archive's, or the current one's (null). */
+    into?: { zone: string | null; wanted: () => boolean };
+}
+
 /** What the reader's parts call on each other: each is made by one group and read by the others. */
 interface HistoryActions {
     publishNow(): void;
@@ -99,7 +106,7 @@ interface HistoryActions {
     /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
     again(left: () => boolean): Promise<boolean>;
     load(): Promise<void>;
-    loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
+    loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
     showOlder(): Promise<void>;

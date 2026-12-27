@@ -163,6 +163,14 @@ function createLookBack(messages: Messages, mark: () => Mark, earlier: EarlierMe
     };
 }
 
+/** What Next does past what the jump can step to. */
+export interface LaterMessages {
+    /** Whether it takes the step from `at` over; `next` is the loaded message after it, if there is one. */
+    take: (at: DocumentNode | undefined, next: DocumentNode | undefined) => boolean;
+    /** Call off a step that waits for messages to load. */
+    stop: () => void;
+}
+
 export function usePersonMessageJump(
     blockId: string,
     nodes: Accessor<readonly DocumentNode[]>,
@@ -171,31 +179,40 @@ export function usePersonMessageJump(
     jumpToBottom: (reason: string) => void,
     earlier?: EarlierMessages,
     root?: () => HTMLElement | undefined,
-    later?: { take: (at: DocumentNode | undefined, next: DocumentNode | undefined) => boolean }
+    later?: LaterMessages
 ): MessageJumpControls {
     const messages = createMemo(() => personMessages(nodes()));
     const back = createLookBack(messages, () => mark, earlier, root);
-    // A newer message of theirs, or the bottom again: the wait for an old one is over.
-    const mark = createMark(messages, following, jumpToTop, back.leave, back.leave);
-    const takeOver = (message: DocumentNode | undefined): boolean => {
-        if (!message) return false;
+    /** The person moved on: neither an Up nor a Next that waits lands any more. */
+    const leave = (): void => {
         back.leave();
+        later?.stop();
+    };
+    // A newer message of theirs, or the bottom again: the wait for an old one is over. Not that for a later one, whose
+    // page looks like that when it arrives.
+    const mark = createMark(messages, following, jumpToTop, back.leave, back.leave);
+    const next = (): void => {
+        back.leave();
+        const at = mark.index();
+        if (later?.take(messages()[at], messages()[at + 1])) return;
+        if (mark.step("next")) jumpToBottom("message-next");
+    };
+    const takeOver = (message: DocumentNode | undefined, further = 0): boolean => {
+        if (!message) return false;
+        leave();
         mark.land(message.id);
+        for (let i = 0; i < further && mark.moving(); i++) next();
         return true;
     };
     const controls: MessageJumpControls = {
         previous: () => {
+            later?.stop();
             if (back.searching() || mark.index() <= 0) return back.further();
             back.leave();
             mark.step("previous");
             back.readAhead();
         },
-        next: () => {
-            back.leave();
-            const at = mark.index();
-            if (later?.take(messages()[at], messages()[at + 1])) return;
-            if (mark.step("next")) jumpToBottom("message-next");
-        },
+        next,
         newest: (beforeLine) => {
             const list = messages();
             const before = beforeLine === undefined ? list : list.filter((m) => (transcriptLineOf(m.id) ?? -1) < beforeLine);
@@ -213,15 +230,15 @@ export function usePersonMessageJump(
         },
         away: mark.moving,
         rest: () => {
-            back.leave();
+            leave();
             mark.rest();
         },
         landOn: mark.land,
-        takeOver: (message) => takeOver(sameMessage(messages(), message)),
-        takeOverStart: () => takeOver(earlier?.whole?.() ? messages()[0] : undefined),
+        takeOver: (message, further) => takeOver(sameMessage(messages(), message), further),
+        takeOverStart: (further) => takeOver(earlier?.whole?.() ? messages()[0] : undefined, further),
         markedId: mark.markedId,
         phase: back.phase,
-        leave: back.leave,
+        leave,
     };
     onCleanup(registerMessageJumpControls(blockId, controls));
     return controls;

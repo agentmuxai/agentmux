@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Whether the person has moved on from an Up that is waiting for earlier messages: they type, scroll, or press in
+ * Whether the person has moved on from an Up or a Next that is waiting for messages to load: they type, scroll, or press in
  * the transcript. Listened for only while there is something to call off.
  */
 
@@ -26,8 +26,8 @@ export function watchForLeaving(root: HTMLElement, onLeave: () => void): () => v
         if (within(e, ".agent-document")) onLeave();
     };
     const onKey = (e: KeyboardEvent): void => {
-        // The jump's own keys (Alt), its button's, and every other shortcut are not a move away.
-        if (e.altKey || e.ctrlKey || e.metaKey || !MOVING_KEYS.has(e.key) || within(e, ".agent-jump-last-message")) return;
+        // The jump's own keys (Alt), its buttons', and every other shortcut are not a move away.
+        if (e.altKey || e.ctrlKey || e.metaKey || !MOVING_KEYS.has(e.key) || within(e, ".agent-jump-last-message, .agent-jump-next-message")) return;
         onLeave();
     };
     const listeners: [string, EventListener][] = [

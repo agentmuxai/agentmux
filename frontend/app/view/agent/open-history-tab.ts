@@ -147,13 +147,20 @@ async function openLanded(opts: HistoryTabTarget, at: HistoryAt): Promise<string
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(conversation);
     if (!node) return;
-    const showNow = keepTabInFront(node.id, conversation);
+    // Known from the start for a tab that is open; a new one is the one that was not there.
+    const before = node.data?.blockStack?.length ? [...node.data.blockStack] : [conversation];
+    let history = before.find((id) => isHistoryTabFor(id, opts.agentId));
+    const showNow = keepTabInFront(node.id, conversation, (id) => (history ? id === history : !before.includes(id)));
     const landed = historyLanded(at.n, KEPT_AT_MOST_MS);
     try {
         const tab = await showHistoryTab(opts, node.id);
         if (!tab) return;
+        history = tab;
+        // Whether the person has not chosen another tab of the pane meanwhile.
+        const active = (): boolean => layoutModel.getNodeByBlockId(tab)?.data?.activeBlockId === tab;
         await landed;
-        await settledOn(tab, () => tabKeptInFront(node.id) === conversation);
+        await settledOn(tab, () => active() && tabKeptInFront(node.id, tab) === conversation);
+        if (!active()) return tab;
         if (opts.left?.()) setActiveBlockInStack(layoutModel, node.id, conversation);
         else focusArrow(tab, focusedArrow());
         return tab;
