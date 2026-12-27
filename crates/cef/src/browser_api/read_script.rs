@@ -346,7 +346,11 @@ fn is_anti_forgery(name: &str) -> bool {
     name == "_token"
         || matches!(
             words.as_slice(),
-            [.., "csrf" | "xsrf" | "authenticity" | "antiforgery" | "form", "token"] | [.., "request", "verification", "token"] | [.., "anti", "forgery", "token"]
+            [.., "csrf" | "xsrf" | "authenticity" | "antiforgery" | "form", "token"]
+                | [.., "request", "verification", "token"]
+                | [.., "anti", "forgery", "token"]
+                | ["timestamp", "secret"]
+                | ["wp", "login" | "createaccount" | "edit", "token"]
         )
 }
 
@@ -497,13 +501,13 @@ mod tests {
             let flat: Vec<&str> = attrs.iter().flat_map(|(k, v)| [*k, *v]).collect();
             DomFacts::from_described(&json!({ "localName": "input", "attributes": flat }))
         };
-        for name in ["_token", "authenticity_token", "__RequestVerificationToken", "csrf_token", "csrf-token", "csrfToken", "YII_CSRF_TOKEN", "XSRF-TOKEN", "form_token", "anti_forgery_token"] {
+        for name in ["_token", "authenticity_token", "__RequestVerificationToken", "csrf_token", "csrf-token", "csrfToken", "YII_CSRF_TOKEN", "XSRF-TOKEN", "form_token", "anti_forgery_token", "timestamp_secret", "wpLoginToken", "wpCreateaccountToken", "wpEditToken"] {
             assert_eq!(why_no_script(&field(&[("type", "hidden"), ("name", name)])), None, "{name}");
             assert_eq!(why_no_script(&field(&[("type", "HIDDEN"), ("name", name), ("id", name)])), None, "{name} as its id too");
             // One a person can type into is not the form's own.
-            assert!(why_no_script(&field(&[("type", "text"), ("name", name)])).is_some_and(|w| w.contains("token")), "{name} shown");
+            assert!(why_no_script(&field(&[("type", "text"), ("name", name)])).is_some_and(|w| w.contains("token") || w.contains("secret")), "{name} shown");
         }
-        for name in ["access_token", "refresh_token", "api_key", "token", "client_secret", "password", "otp", "card_number", "ssn", "platform_token"] {
+        for name in ["access_token", "refresh_token", "api_key", "token", "client_secret", "password", "otp", "card_number", "ssn", "platform_token", "login_token", "secret", "app_secret", "wpToken", "wp_api_token"] {
             assert!(why_no_script(&field(&[("type", "hidden"), ("name", name)])).is_some(), "{name}");
         }
         for other in [("id", "api_key"), ("autocomplete", "one-time-code"), ("aria-label", "Password for the token"), (super::super::vault_fill::TAINT_ATTR, "1")] {
