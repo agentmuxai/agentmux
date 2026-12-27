@@ -324,6 +324,21 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(words()).toEqual([]);
     });
 
+    it("are those in the open shadow root of an element beside a button, or in a template there", () => {
+        const beside = (inside, name, tag = "made-secret") => {
+            guard(`<div><${tag}></${tag}><button>${name}</button></div>`, (doc) => {
+                const el = doc.querySelector(tag);
+                (el.content ? el : el.attachShadow({ mode: "open" })).innerHTML = inside;
+            });
+            return words();
+        };
+        for (const [inside, name] of [[KEY, "Copy"], [`<p>${KEY}</p>`, "Copy"], [`<i data-k=${KEY}></i>`, "Reveal"], [`<i hidden>${KEY}</i>`, "Reveal"], [`<p><i style="opacity:0">${KEY}</i></p>`, "Show"]]) {
+            expect(beside(inside, name), `${inside}, ${name}`).toEqual([KEY]);
+        }
+        expect(beside(`<p>${KEY}</p>`, "Copy", "template")).toEqual([KEY]);
+        for (const [inside, name] of [[`<i>${KEY}</i>`, "Show"], [`<style>${KEY}</style>`, "Copy"], [`<i>${KEY}</i>`, "More"]]) expect(beside(inside, name), `${inside}, ${name}`).toEqual([]);
+    });
+
     it("are no names that a page gives its elements for its own tests", () => {
         guard("<div><i data-testid=made-up-name-of-a-button data-test-id=made-up-name-of-a-button data-cy=made-up-name-of-a-button data-qa=made-up-name-of-a-button></i><button>Copy</button></div>");
         expect(words()).toEqual([]);
@@ -363,7 +378,8 @@ describe("read_guard: the words it answers that could be a key", () => {
             return querySelectorAll.call(this, what);
         };
         expect(words()).toEqual([KEY]);
-        expect(looks).toBe(1);
+        // One for its elements and one for the templates in it.
+        expect(looks).toBe(2);
     });
 
     it("are no paths, unless a part of one looks random", () => {
