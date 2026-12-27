@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-parts";
 
-const section = (key: string, title: string) => ({ key, title });
+const section = (key: string, title: string) => ({ key, title, badge: "LAN", platform: null as string | null });
 const SECTIONS = [section("h/other", "niche · dev"), section("lan/a", "Atrium"), section("lan/b", "chamber")];
 const remote = new Map([
     ["r1", { section: SECTIONS[1] }],
@@ -13,6 +13,13 @@ const remote = new Map([
 ]);
 
 describe("partsByOrigin", () => {
+    it("gives a computer's part the tags its heading shows: how it was found, then its system", () => {
+        const sections = [{ ...section("lan/a", "Atrium"), platform: "macOS" }, section("lan/b", "chamber")];
+        const rows = new Map([["r1", { section: sections[0] }], ["r2", { section: sections[1] }]]);
+        const parts = partsByOrigin(["r1", "r2"], rows, sections, "niche", true);
+        expect(parts.map((p) => p.tags)).toEqual([[], ["LAN", "macOS"], ["LAN"]]);
+    });
+
     it("puts this machine first, then each other place in the sections' order, keeping the list's order inside each", () => {
         const parts = partsByOrigin(["r2", "w1", "r1", "w2", "r3"], remote, SECTIONS, "niche", false);
         expect(parts.map((p) => [p.label, p.keys])).toEqual([

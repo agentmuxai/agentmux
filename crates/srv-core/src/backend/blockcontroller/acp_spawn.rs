@@ -75,6 +75,22 @@ struct LineState {
     /// The reply to a prompt a newer message replaced (`AcpController::replace_unanswered`): not shown, or the pane reads
     /// its `cancelled` as the end of the turn the replacement is still running.
     replaced_reply: bool,
+    /// The resolved prompt was cancelled by srv (user Stop or loop guard): its error answer is not a failure to report.
+    srv_cancelled: bool,
+    /// The line answered an outstanding `session/prompt` (not a handshake step or config switch).
+    prompt_resolved: bool,
+    /// srv is waiting to resend this busy prompt itself (`Busy::Retrying`): do not write `TURN_ENDED_BY_ERROR` so the
+    /// pane does not show "Failed" during the wait.
+    busy_retrying: bool,
+    /// A queued prompt was flushed as this turn ended and is already in flight: do not publish a live failure or write
+    /// `TURN_ENDED_BY_ERROR` for the old turn over the running new one.
+    next_in_flight: bool,
+    /// The resolved prompt carried `/compact` (auto or manual) and failed: do not publish `AgentFailed` (which would
+    /// arm auto-retry and resend the already-completed last user message).
+    compaction_failed: bool,
+    /// A non-prompt JSON-RPC error on an idle pane (e.g. a refused `session/set_config_option`): its error text is
+    /// shown, so follow it with `NON_TURN_ERROR_END` to close the text run and settle the pane back to Idle.
+    non_turn_error: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -483,7 +499,7 @@ impl AcpStdoutReader {
                 replaced_prompt_reply(&json, &cancelled, &outstanding)
             };
             self.on_prompt_resolved(&json, &mut state);
-            self.note_provider_limit(&json, &state);
+            self.note_provider_limit(&json, &mut state);
             self.note_missing_dsh_key(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
@@ -952,27 +968,21 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
-            let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
-            if let Some(reservation) = reservation {
-                // What the answer says the turn used, else what its last `usage_update` said.
-                let usage = vertex_turn_usage(json).or(last_usage);
-                let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
-                // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
-                if release_vertex_booking(busy_refusal, usage.as_ref()) {
-                    crate::backend::agy_vertex::spend::release_prompt(reservation);
-                } else {
-                    crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
-                }
-            }
+            self.settle_resolved_vertex_booking(resolved_id, json);
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
             let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
-            let turn_is_over = {
+            state.srv_cancelled = srv_cancelled;
+            let (was_prompt, turn_is_over) = {
                 let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
-                resolve_prompt_and_check_idle(&mut outstanding, resolved_id)
+                let was_prompt = outstanding.contains(&resolved_id);
+                (was_prompt, resolve_prompt_and_check_idle(&mut outstanding, resolved_id))
             };
-            if turn_is_over && json.get("error").is_some() {
+            state.prompt_resolved = was_prompt;
+            if was_prompt && turn_is_over && json.get("error").is_some() {
                 state.turn_ended_by_error = true;
+            } else if !was_prompt && turn_is_over && json.get("error").is_some() {
+                state.non_turn_error = true;
             }
             state.turn_over = turn_is_over;
             if turn_is_over {
@@ -1013,6 +1023,7 @@ impl AcpStdoutReader {
                 }
                 let clean = json.get("error").is_none() && !cancelled;
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
+                    state.compaction_failed = true;
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
                 if clean {
@@ -1020,6 +1031,23 @@ impl AcpStdoutReader {
                     self.auto_compact_if_due();
                 }
                 self.flush_queued_prompt();
+                state.next_in_flight = !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty();
+            }
+        }
+    }
+
+    /// Settle or release the local Vertex spend reservation for a resolved prompt.
+    fn settle_resolved_vertex_booking(&self, resolved_id: u64, json: &serde_json::Value) {
+        let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
+        if let Some(reservation) = reservation {
+            // What the answer says the turn used, else what its last `usage_update` said.
+            let usage = vertex_turn_usage(json).or(last_usage);
+            let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
+            // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
+            if release_vertex_booking(busy_refusal, usage.as_ref()) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            } else {
+                crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
             }
         }
     }
@@ -1134,8 +1162,27 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error {
-                let end = format!("{}\n", TURN_ENDED_BY_ERROR);
+            let marker = if state.turn_ended_by_error {
+                Some(if state.busy_retrying {
+                    ATTEMPT_RETRYING
+                } else if state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else if state.srv_cancelled {
+                    TURN_ENDED_BY_CANCEL
+                } else {
+                    TURN_ENDED_BY_ERROR
+                })
+            } else if state.non_turn_error {
+                Some(if state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else {
+                    NON_TURN_ERROR_END
+                })
+            } else {
+                None
+            };
+            if let Some(marker) = marker {
+                let end = format!("{}\n", marker);
                 super::super::shell::handle_append_block_file(
                     broker,
                     &self.block_id_stdout,

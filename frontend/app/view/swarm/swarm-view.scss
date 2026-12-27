@@ -65,137 +65,11 @@
     container-name: swarm-tree;
 }
 
-// Where the chip carries a count of initiatives, its mode word goes sooner: beside the two the name was cut, most on a
-// card that also shows how many items it has folded away.
-@container swarm-tree (max-width: 395px) {
-    .swarm-tree .swarm-agent-row .swarm-supervisor-chip:has(.swarm-supervisor-aims-count) .swarm-supervisor-mode {
-        display: none;
-    }
-}
-
-// The initiatives' words are the longest thing on the Supervisor chip, so they are the first to give way, to their
-// number: from 480 px down the name and the model tag were cut beside them.
-@container swarm-tree (max-width: 480px) {
-    .swarm-tree .swarm-agent-row .swarm-supervisor-aims {
-        display: none;
-    }
-
-    .swarm-tree .swarm-agent-row .swarm-supervisor-aims-count {
-        display: inline;
-    }
-}
-
-// A narrow pane: the row's name and its status word keep room by giving up what only decorates them, a step at
-// a time as the pane narrows: the age and the Supervisor chip's state word (360 px), the context size and the
-// chip's mode word (320 px). The name's own chips (its seat and model) do not give way: they wrap onto the next
-// line instead (`.swarm-row-chips` below), so the row grows to the lines they take. The Supervisor chip's colour
-// and tooltip still say the rest, except "not judged": a mode that does nothing on this agent has to be read.
-//
-// A step that changes what the row's own rules set is written under `.swarm-tree`, so it outranks them although
-// they come later in this file.
-@container swarm-tree (max-width: 360px) {
-    .swarm-tree .swarm-agent-row .swarm-last-active {
-        display: none;
-    }
-
-    .swarm-supervisor-chip:not(.swarm-supervisor-chip--not-judged) .swarm-supervisor-detail {
-        display: none;
-    }
-}
-
-// "not judged" makes this the longest chip a row carries: where the row has no line wide enough for it beside the rest,
-// the chip takes a second line, at its end, rather than run past the pane or cut the name or the status word to stay on
-// the first. No width limit: how wide that is depends on the name, its seat badge, tags and counts.
-.swarm-tree .swarm-agent-row:has(.swarm-supervisor-chip--not-judged) {
-    flex-wrap: wrap;
-    row-gap: 2px;
-
-    .swarm-supervisor-chip {
-        margin-left: auto;
-    }
-}
-
-// Below 280 px the fixed parts (a long state word, the marks) can leave the chip group narrower than one chip, so
-// the row wraps and the group takes a line of its own, full width, with the state word below it. From 300 px up
-// the row stays one line as before; the group shrinks and its chips wrap inside it, never the row's other parts
-// onto their own line (Kanban #49711, macOS look check). The Supervisor chip stays at every width: with the group on
-// its own line there is room for it, and it is where the mode is seen and changed.
-@container swarm-tree (max-width: 280px) {
-    .swarm-tree .swarm-agent-row {
-        flex-wrap: wrap;
-    }
-
-    .swarm-tree .swarm-agent-row .swarm-row-chips {
-        flex-basis: 100%;
-        min-width: 5ch;
-    }
-}
-
-// Narrower, the Supervisor chip is its icon and the number of initiatives. It stays, since it is the way to the mode menu
-// and the initiatives; the row wraps by now, so it takes room from no other part (Kanban #49711).
-@container swarm-tree (max-width: 240px) {
-    .swarm-tree .swarm-agent-row .swarm-supervisor-chip .swarm-supervisor-detail {
-        display: none;
-    }
-}
-
-// Narrower, where a status word no longer fits beside a seat badge and a Supervisor mode: the context size and
-// the Supervisor chip's mode word go (the chip's colour and tooltip still say the mode). The Supervisor button
-// stays whole.
-@container swarm-tree (max-width: 320px) {
-    .swarm-tree .swarm-agent-row .swarm-ctx-size {
-        display: none;
-    }
-
-    .swarm-supervisor-chip .swarm-supervisor-mode {
-        display: none;
-    }
-}
-
-// Narrower: the name and its chip group give way down to 5ch, about three letters and the ellipsis, before the
-// chip is cut.
-@container swarm-tree (max-width: 280px) {
-    .swarm-tree .swarm-agent-row .swarm-agent-label {
-        min-width: calc-size(max-content, min(size, 5ch));
-    }
-}
-
-// Narrower, where the name would lose its room to the "quiet 22 min" note after the status chip: the note goes (the
-// Kanban card and the leader's note still say it), so the name keeps its words. The state word stays.
-@container swarm-tree (max-width: 260px) {
-    .swarm-tree .swarm-agent-row .swarm-quiet {
-        display: none;
-    }
-}
-
-// A pane too narrow for the row's fixed parts and the name's least width: the name and its chip group go down to
-// nothing, and the row never grows past the pane. Both floors drop together so neither holds room the other gave up.
-@container swarm-tree (max-width: 200px) {
-    .swarm-agent-row {
-        overflow: hidden;
-
-        .swarm-supervisor-chip {
-            flex-shrink: 1;
-            min-width: 0;
-            overflow: hidden;
-        }
-    }
-
-    .swarm-tree .swarm-agent-row .swarm-row-chips {
-        min-width: 0;
-    }
-
-    .swarm-tree .swarm-agent-row .swarm-agent-label {
-        min-width: 0;
-    }
-}
-
-// Narrower still (a 128 px pane at 200% zoom is 64 CSS px): the line under the row is one clipped line, not one letter
-// per line, and gives back the indent that lined it up with the name.
+// Narrower still (a 128 px pane leaves 119 px at 100% and 56 at 200%): the line under the row is one clipped line, not
+// one letter per line.
 @container swarm-tree (max-width: 120px) {
     // Under `.swarm-tree`, so it outranks the line's own rule further down.
     .swarm-tree .swarm-activity-summary {
-        padding-left: 10px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -262,184 +136,392 @@
 }
 
 // ── Agent root row ───────────────────────────────────────────────────────
+// Every Fleet row (swarm-row-head.tsx): the leading controls in fixed cells, then one line that wraps like text, with
+// the status pinned at its top right. Nothing gives way as the pane narrows: the line wraps, and the row grows.
+// docs/specs/SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md
+
+.swarm-tree {
+    // Where wrapped lines and the lines under them start: the icon's left edge.
+    --swarm-row-text-start: 66px;
+}
 
 .swarm-agent-row {
+    position: relative;
     display: flex;
-    align-items: center;
-    // One line of 36 px while the name's chips fit beside it; taller when they wrap (#49688). The row's other
-    // parts (what it used, when it last spoke, its state) stay at its end, one line high, centred on the row.
-    min-height: 36px;
-    padding: 0 6px 0 10px;
+    align-items: flex-start;
     gap: 5px;
+    min-height: 36px;
+    padding: 7px 6px 3px 14px;
+}
 
-    // The name and the chips that say what the agent is (its seat and the model it runs): they flow on the row's
-    // own line, and a chip moves to the next line only when the row is too narrow for them, never cut to a stub
-    // (#49688). The group takes the room that is left, which keeps the row's other parts at its end, and it gives
-    // way before they do, so the chips wrap rather than the age, the context size or the state going first.
-    // Its floor is the name's floor (6ch; 5ch under 280 px, 0 under 200 px), not the content's width: a long name
-    // shrinks with an ellipsis (the look check found a 32-letter name running 55 px past a 300 px pane when the
-    // floor was the content's width), and a chip gives its words up with an ellipsis (down to 4ch) only when a
-    // line is too narrow for the chip itself. The state word at the row's end keeps its room: it is the last
-    // thing to give way, not the chips.
-    .swarm-row-chips {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        column-gap: 5px;
-        row-gap: 2px;
-        flex: 1 1 auto;
-        flex-shrink: 100000000000000000000000000;
-        // The group gives way down to the name's own floor, never past it: the label's floor would otherwise
-        // overflow the collapsed group and paint over the state chip (#50065). Below 280 px the group takes a
-        // full line of its own; under 200 px both floors go to zero with the row clipped.
-        min-width: 6ch;
+.swarm-row-lead {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+}
+
+.swarm-row-lead__select {
+    display: inline-flex;
+    width: 18px;
+}
+
+.swarm-row-lead__supervisor {
+    display: inline-flex;
+    justify-content: center;
+    width: 24px;
+
+    .swarm-supervisor-chip {
+        justify-content: center;
+        width: 24px;
+        min-width: 0;
+        padding-left: 0;
+        padding-right: 0;
+    }
+}
+
+// In the row's left margin, so rows with nothing to collapse keep no gap for it.
+.swarm-row-lead__chevron {
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    display: inline-flex;
+    align-items: center;
+    width: 10px;
+    height: 22px;
+}
+
+.swarm-agent-expand-icon {
+    width: 10px;
+    font-size: var(--text-2xs);
+    color: var(--secondary-text-color);
+    cursor: pointer;
+}
+
+.swarm-agent-expand-icon:hover {
+    color: var(--main-text-color);
+}
+
+// A stopped agent's Start and Open: one unit, at the row's right.
+.swarm-row-actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+}
+
+.swarm-row-line {
+    display: flow-root;
+    flex: 1 1 0;
+    min-width: 0;
+    line-height: 22px;
+
+    // One height for every tag, count and pill, so those on a line share their top and bottom.
+    --swarm-row-tag-height: calc(var(--text-xs) * var(--leading-tight) + 2px);
+
+    // The marks are grouped for the card's description only: the group has no box, and each mark is a part of the line.
+    // `:where` leaves the rules on them as weak as if they were the line's own children.
+    > .swarm-row-marks {
+        display: contents;
     }
 
-    // In the chip group the slot may use the whole line: a chip too wide for a line goes whole onto the next one.
-    .swarm-row-chips .swarm-seat-slot {
+    // Every mark is one box on the line, never wider than the row: a new one has this without a rule of its own.
+    > *,
+    > :where(.swarm-row-marks) > * {
+        display: inline-block;
+        box-sizing: border-box;
+        min-width: 0;
+        max-width: 100%;
+        margin: 0 5px 0 0;
+        vertical-align: middle;
+    }
+
+    // A wrapper around a tag (its tooltip's anchor, a button, a slot of two) is exactly its tag: with a line box of
+    // its own it would sit the tag a little lower than the ones beside it.
+    > :not(.ui-tag, .swarm-row-marks):has(.ui-tag, .ui-pill),
+    > :where(.swarm-row-marks) > :not(.ui-tag):has(.ui-tag, .ui-pill) {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        row-gap: 4px;
+    }
+
+    .ui-tag-anchor,
+    .spend-chip-button {
+        min-width: 0;
         max-width: 100%;
     }
 
-    .swarm-agent-expand-icon {
-        width: 10px;
-        font-size: var(--text-2xs);
-        color: var(--secondary-text-color);
-        flex-shrink: 0;
-        cursor: pointer;
-
-        &:hover {
-            color: var(--main-text-color);
-        }
+    .spend-chip-button {
+        min-height: 0;
+        height: auto;
+        padding: 0;
+        border: 0;
     }
 
-    // Keeps label alignment consistent between rows with and without a
-    // collapsible subtree (matches .swarm-agent-expand-icon's width).
-    .swarm-agent-expand-spacer {
-        width: 10px;
-        flex-shrink: 0;
-    }
-
-    .swarm-agent-collapsed-count {
-        flex-shrink: 0;
-        font-size: var(--text-2xs);
-        line-height: 1;
-        padding: 2px 5px;
-        border-radius: var(--radius-full);
-        background: var(--highlight-bg-color);
-        color: var(--secondary-text-color);
-    }
-
-    .swarm-agent-icon {
-        flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-    }
-
-    // When the name and its chips no longer fit, the chip group gives way first, by wrapping: a chip moves to the
-    // next line, whole, and the row grows to the lines they take (#49688). Only once a line cannot hold even one
-    // chip do the row's other parts give way in turn: the age, then the context size, then the "No pane" mark, then
-    // the name down to its least width, then the status chip from its end. So the chips never cost the state word
-    // its room. Flex shares what is left by these weights, so each part is far enough from the next that the later
-    // one loses less than a layout unit while the earlier one still shrinks.
-    //
-    // The name is as wide as its words, so it has a width to give up inside the group, and its chip group takes the
-    // room that is left, which keeps the row's other parts at its end. Its least width is 6ch, or its words when
-    // they are shorter, so a short name is not padded out to 6ch before its seat badge.
-    .swarm-agent-label {
-        flex: 0 1 auto;
+    // A tag's words stay on one line and are cut with an ellipsis; its tooltip then starts with all of them
+    // (swarm-row-cut-tips.ts).
+    .ui-tag,
+    .ui-pill {
+        display: inline-block;
+        box-sizing: border-box;
+        min-width: 0;
         max-width: 100%;
-        min-width: calc-size(max-content, min(size, 6ch));
-        font-size: var(--text-base);
-        font-weight: 500;
-        @include mixins.truncate;
-        color: var(--main-text-color);
-    }
-
-    .swarm-seat-slot {
-        flex-shrink: 10000000000;
-    }
-
-    // The "No pane" mark of an agent running with no pane: shown whole or not at all, like the seat badge. The slot
-    // is one line high and wraps, and the mark comes after an empty first item as high as the slot (the tag's
-    // line and its border), so a mark that no longer fits wraps under that item and is clipped away.
-    .swarm-nopane-slot {
-        flex: 0 1 auto;
-        flex-shrink: 1000000000000000;
-        display: inline-flex;
-        flex-wrap: wrap;
-        min-width: 0;
-        height: calc(1lh + 2px);
-        overflow: hidden;
-        font-size: var(--text-xs);
-        line-height: var(--leading-tight);
-
-        &::before {
-            content: "";
-            height: calc(1lh + 2px);
-        }
-
-        // The tag keeps its own width: the kit caps it at its container's, which would clip its words
-        // beside the empty first item instead of wrapping them under it.
-        > .ui-tag {
-            flex: none;
-            max-width: none;
-        }
-    }
-
-    .swarm-status-chip {
-        flex-shrink: 1;
-        min-width: 0;
-        overflow: hidden;
-
-        // With a "quiet 22 min" note after it the state keeps its whole word: the note, then the name, give up the width.
-        &:has(~ .swarm-quiet) {
-            flex-shrink: 0;
-        }
-    }
-
-    .swarm-status-countdown {
-        flex-shrink: 100000;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .swarm-status-label {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .swarm-ctx-size {
-        flex-shrink: 100000000000000000000;
-        font-size: var(--text-2xs);
-        color: var(--secondary-text-color);
-        opacity: 0.6;
-    }
-
-    .swarm-last-active {
-        flex-shrink: 10000000000000000000000000;
-        font-size: var(--text-2xs);
-        color: var(--secondary-text-color);
-        opacity: 0.6;
-    }
-
-    // Shown whole or not at all, never as a cut number: the part is one line high and wraps, and its text comes
-    // after an empty first item as high as the line. When the part is narrower than its text, the text wraps
-    // under that item and is clipped away.
-    .swarm-ctx-size,
-    .swarm-last-active {
-        display: inline-flex;
-        flex-wrap: wrap;
-        min-width: 0;
-        height: 1lh;
+        height: var(--swarm-row-tag-height);
+        line-height: calc(var(--swarm-row-tag-height) - 2px);
         overflow: hidden;
         white-space: nowrap;
+        text-overflow: ellipsis;
+        vertical-align: middle;
 
-        &::before {
-            content: "";
-            height: 1lh;
+        > i {
+            margin-right: 4px;
         }
+    }
+
+    // Plain-text notes have no box of their own: a wider gap keeps two of them apart.
+    > :where(.swarm-row-marks) > .swarm-ctx-size,
+    > :where(.swarm-row-marks) > .swarm-long-tool,
+    > :where(.swarm-row-marks) > .swarm-build-slot,
+    > :where(.swarm-row-marks) > .swarm-held,
+    > :where(.swarm-row-marks) > .swarm-quiet,
+    > :where(.swarm-row-marks) > .swarm-mcp-health,
+    > :where(.swarm-row-marks) > .swarm-reg-badge,
+    > :where(.swarm-row-marks) > .swarm-remote-seen {
+        max-width: calc(100% - 10px);
+        margin-right: 10px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+    }
+
+    // The warning's icon and words share one box, so the words are cut with an ellipsis and never mid-letter.
+    > :where(.swarm-row-marks) > .swarm-reg-badge {
+        display: inline-flex;
+    }
+
+    > .swarm-status-chip,
+    > .swarm-row-status {
+        margin-right: 0;
+    }
+
+    // First in the markup, so the lines wrap round it.
+    > .swarm-row-status {
+        float: right;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 5px;
+        min-width: 9ch;
+        max-width: 60%;
+        min-height: 22px;
+        margin-left: 6px;
+
+        // The state's word stays: a long "out of quota" is what gets cut.
+        .swarm-status-chip {
+            flex-shrink: 0;
+        }
+
+        // Another computer's state, wrapped for its tooltip: it shrinks with the box, so its words are cut, not spilled.
+        > .swarm-remote-agent-status {
+            display: flex;
+            min-width: 0;
+        }
+    }
+
+    // A status that is itself a tag (a stopped agent) is placed by the line's own text, not centred in the box, so it
+    // has the same top and bottom as the tags beside it.
+    > .swarm-row-status:has(> .ui-pill) {
+        display: block;
+        text-align: right;
+    }
+
+    > .swarm-agent-icon {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        width: 17px;
+        height: 22px;
+    }
+
+    // Never cut: it wraps with the line, inside a word only when the word is longer than a whole line.
+    > .swarm-agent-label {
+        display: inline;
+        overflow-wrap: break-word;
+        font-size: var(--text-base);
+        font-weight: 500;
+        color: var(--main-text-color);
+    }
+}
+
+// A row with buttons of its own (a stopped agent): where the name and the state would be squeezed, the buttons take
+// the next line, together.
+.swarm-agent-row:has(> .swarm-row-actions) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+
+    > .swarm-row-line {
+        flex-basis: 150px;
+    }
+
+    > .swarm-row-actions {
+        margin-left: auto;
+    }
+}
+
+// How long a resting agent has been quiet, beside its status.
+.swarm-row-age {
+    font-size: var(--text-2xs);
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.swarm-ctx-size {
+    font-size: var(--text-2xs);
+    color: var(--secondary-text-color);
+}
+
+.swarm-agent-collapsed-count {
+    font-size: var(--text-2xs);
+    height: var(--swarm-row-tag-height);
+    line-height: var(--swarm-row-tag-height);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 0 6px;
+    border-radius: var(--radius-full);
+    background: var(--highlight-bg-color);
+    color: var(--secondary-text-color);
+}
+
+// Thin panes, one switch. Above it, wrapped lines start under the icon. At 280 px and below that column is under
+// 210 px, too little for a role and a model side by side: the leading controls take the first line only, every later
+// line has the row's whole width, and a stopped agent's buttons get a line of their own. A container rule adds no
+// specificity, so this stays after the rules it changes.
+@container swarm-tree (max-width: 280px) {
+    .swarm-tree .swarm-agent-row {
+        display: block;
+
+        .swarm-row-lead {
+            float: left;
+            margin-right: 5px;
+        }
+
+        .swarm-row-line {
+            display: block;
+
+            // Beside the leading controls of the narrowest pane there is no room to hold open.
+            > .swarm-row-status {
+                min-width: 0;
+                // Short enough to stay beside them where it can.
+                max-width: min(60%, max(100% - 58px, 70px));
+            }
+
+            // A name moves below the status as a whole before it would ever break inside a word.
+            > .swarm-agent-label {
+                display: inline-block;
+            }
+        }
+
+        .swarm-row-actions {
+            display: flex;
+            // One under the other where the two are wider than the row, never out of its left edge.
+            flex-wrap: wrap;
+            row-gap: 4px;
+            height: auto;
+            clear: both;
+            justify-content: flex-end;
+        }
+
+        &::after {
+            content: "";
+            display: block;
+            clear: both;
+        }
+    }
+
+    // Set on what is inside the list: a container rule cannot restyle its own container.
+    .swarm-tree .swarm-agent-group,
+    .swarm-tree .swarm-stopped {
+        --swarm-row-text-start: 14px;
+    }
+}
+
+// A stopped agent has no checkbox or Supervisor. Once its state no longer fits beside their empty cells, it would
+// leave a blank line above the icon.
+@container swarm-tree (max-width: 160px) {
+    .swarm-tree .swarm-stopped__row .swarm-row-lead {
+        display: none;
+    }
+}
+
+// Only a zoomed pane gets this narrow (a 128 px pane at 200% leaves 56 px): the row gives up most of its margin, the
+// leading controls stack, the state takes a line of its own from the left, and a stopped agent's buttons wrap.
+@container swarm-tree (max-width: 100px) {
+    .swarm-tree .swarm-agent-row {
+        padding-left: 4px;
+        padding-right: 2px;
+
+        .swarm-row-lead {
+            flex-wrap: wrap;
+            height: auto;
+            max-width: 100%;
+        }
+
+        // In line with the two controls, so it cannot sit on top of one of them.
+        .swarm-row-lead__chevron {
+            position: static;
+
+            &:not(:has(*)) {
+                display: none;
+            }
+        }
+
+        .swarm-row-line > .swarm-row-status {
+            float: none;
+            clear: both;
+            flex-wrap: wrap;
+            justify-content: flex-start;
+            max-width: 100%;
+            margin-left: 0;
+            text-align: left;
+
+            > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+
+            // The dot goes above the word before either is cut.
+            .swarm-status-chip {
+                flex-shrink: 1;
+                flex-wrap: wrap;
+            }
+
+            .swarm-status-label {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+        }
+
+        .swarm-row-actions {
+            justify-content: flex-start;
+            margin-left: 0;
+
+            > * {
+                min-width: 0;
+                max-width: 100%;
+            }
+        }
+    }
+
+    .swarm-tree .swarm-agent-group,
+    .swarm-tree .swarm-stopped {
+        --swarm-row-text-start: 4px;
     }
 }
 
@@ -607,18 +689,9 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    padding: 0 6px 2px 22px;
+    padding: 0 6px 2px var(--swarm-row-text-start);
     font-size: var(--text-2xs);
     color: var(--secondary-text-color);
-    min-width: 0;
-}
-
-// The spend and privacy chips' lines under the card's summary: they wrap with the card, whatever the width.
-.spend-chip-line,
-.privacy-chip-line {
-    display: flex;
-    flex-wrap: wrap;
-    padding: 0 6px 2px 22px;
     min-width: 0;
 }
 
@@ -996,7 +1069,7 @@
 // ── Haiku activity summary ───────────────────────────────────────────────
 
 .swarm-activity-summary {
-    padding: 0 10px 6px 30px;
+    padding: 0 10px 6px var(--swarm-row-text-start);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
     font-style: italic;
@@ -1076,7 +1149,7 @@
 }
 
 // In a narrow pane the button is its icon alone (its aria-label and the chip's tooltip carry the words), so the chip keeps its text.
-@container swarm-tree (max-width: 340px) {
+@container swarm-tree (max-width: 620px) {
     .swarm-tree .swarm-unavailable-check .swarm-unavailable-check-text {
         display: none;
     }
@@ -1119,12 +1192,6 @@
     white-space: nowrap;
 }
 
-// "quiet 22 min" gives up its width long before the status chip does: in a narrow row the state matters more, and the
-// note goes to an ellipsis (then to nothing) while "idle" stays whole.
-.swarm-quiet {
-    flex-shrink: 100;
-}
-
 // The tools down is a fault; being repaired is not yet.
 .swarm-mcp-health--down {
     color: var(--error-text-color);
@@ -1162,34 +1229,16 @@
 
 // ── Supervisor (SPEC_SWARM_SUPERVISOR_2026_10_16.md §3.8) ─────────────────
 // The chip is a compact line-style Button: its tone carries the state (quiet
-// Off, accent for a mode, attention for a pause). Only its place in the row
-// is set here.
+// Off, accent for a mode, attention for a pause). Its place in the row is
+// set with the row head's rules above.
 
 .swarm-supervisor-chip {
     flex-shrink: 0;
-    white-space: nowrap;
 }
 
-.swarm-supervisor-detail {
-    font-variant-numeric: tabular-nums;
-    opacity: 0.85;
-}
-
+.swarm-supervisor-detail,
 .swarm-supervisor-aims {
     font-variant-numeric: tabular-nums;
-    opacity: 0.7;
-}
-
-// Shown in a narrow pane only, in place of the words (the container rules above).
-.swarm-supervisor-aims-count {
-    display: none;
-}
-
-// One has slipped, or its reminders stopped: the words, or the number that stands for them in a narrow pane.
-.swarm-supervisor-chip--slipped .swarm-supervisor-aims,
-.swarm-supervisor-chip--slipped .swarm-supervisor-aims-count {
-    color: var(--warning-text-color);
-    opacity: 1;
 }
 
 // An agent's initiatives, under its card's lines.
@@ -1367,11 +1416,6 @@
     height: 18px;
     margin: 0;
     cursor: pointer;
-}
-
-.swarm-agent-select-spacer {
-    width: 18px;
-    flex-shrink: 0;
 }
 
 // The Swarm's one line about the Supervisor while it is switched off (swarm-fleet-toolbar.tsx).
@@ -1585,16 +1629,8 @@
     opacity: 0.6;
 }
 
-// Where the agent runs, after its name: machine (and channel), how it was
-// found, platform, and "seen …" when stale. Muted, and the first to shrink.
-.swarm-remote-where {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    overflow: hidden;
-}
-
+// Where the agent runs, on a row with no computer heading above it: machine (and channel), how it was found,
+// platform, and "seen …" when stale.
 .swarm-remote-title {
     font-size: var(--text-2xs);
     color: var(--secondary-text-color);
@@ -1625,38 +1661,19 @@
 }
 
 .swarm-remote-seen {
-    flex-shrink: 0;
     font-size: var(--text-2xs);
     color: var(--secondary-text-color);
 }
 
-.swarm-remote-agent {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 10px;
-    font-size: var(--text-sm);
-    color: var(--secondary-text-color);
-
-    // The seat badge's auto margin keeps the "where" tag and the state at the row's end.
-    .swarm-seat-slot {
-        margin-right: auto;
-    }
-}
-
-// As a local row's name; the "where" tag after it gives way first.
-.swarm-remote-agent-name {
-    flex-shrink: 0;
-    max-width: 50%;
-    color: var(--main-text-color);
-    @include mixins.truncate;
-}
-
-// The name of an agent that can be opened is a link-style button: it opens a pane that watches it.
+// The name of an agent that can be opened is a link-style button: it opens a pane that watches it. It wraps with the
+// line like any name.
 .swarm-remote-agent-open {
+    display: inline;
     max-width: 100%;
-    @include mixins.truncate;
-    // The name's box is the button's box and clips what is outside it: its focus ring is drawn inside.
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: break-word;
+
     &:focus-visible {
         @include mixins.focus-ring-inset(2px);
     }
@@ -1691,17 +1708,9 @@
     min-width: 0;
 }
 
-// The status chip sits at the row's right edge, as on a local row.
-.swarm-remote-agent-status {
-    margin-left: auto;
-    flex-shrink: 0;
-}
-
-// The agent's own summary line, styled as a local row's generated line and
-// aligned with the name: past the row's checkbox and its 16px provider icon
-// with the row's 6px gap.
+// The agent's own summary line, styled as a local row's generated line.
 .swarm-remote-agent-line {
-    padding: 0 10px 4px 54px;
+    padding: 0 10px 4px var(--swarm-row-text-start);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
     font-style: italic;
@@ -1777,49 +1786,15 @@
 }
 
 .swarm-stopped__row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: 4px 10px;
     cursor: pointer;
 }
 
-// The name and the role badge after it, flowing together as on a live agent's row. It takes only the room the
-// state chip and the buttons leave (they do not shrink: a narrow pane cut "stopped" to "stopp"), and the badge
-// is dropped once the name has less than 9rem, so the name keeps what there is.
-.swarm-stopped__who {
-    flex: 1 1 0;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    container-type: inline-size;
-}
-
-.swarm-stopped__row > :not(.swarm-stopped__who) {
-    flex-shrink: 0;
-}
-
-@container (max-width: 9rem) {
-    .swarm-stopped__who .swarm-seat-slot {
-        display: none;
-    }
-}
-
-.swarm-stopped__name {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 .swarm-stopped__removed {
-    padding: 0 10px 6px 36px;
+    padding: 0 10px 6px var(--swarm-row-text-start, 36px);
 }
 
 .swarm-stopped__error {
-    padding: 0 10px 4px 36px;
+    padding: 0 10px 4px var(--swarm-row-text-start, 36px);
     font-size: var(--text-xs);
     color: var(--error-text-color);
 }
@@ -1876,6 +1851,19 @@
     text-transform: uppercase;
     color: var(--secondary-text-color);
     border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
+    row-gap: 2px;
+
+    // The tags its rows leave out, in their own letters. They wrap under the name, and none is wider than the heading.
+    .ui-tag {
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        text-transform: none;
+        letter-spacing: normal;
+    }
 
     &:first-child {
         padding-top: 0;
@@ -1908,4 +1896,11 @@
         overflow-wrap: anywhere;
         text-align: start;
     }
+}
+
+// The task line starts on the activity line's edge: the button's own left padding is taken away.
+.swarm-tree .swarm-agent-card .kanban-held-chip {
+    margin-left: var(--swarm-row-text-start);
+    max-width: calc(100% - var(--swarm-row-text-start) - 6px);
+    padding-left: 0;
 }

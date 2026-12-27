@@ -20,7 +20,7 @@ export function MessagesUnreadChip(props: { blockId: string }): JSX.Element {
         <Show when={held()}>
             {(h) => (
                 <span class="messages-unread-chip" role="img" aria-label={chipTitle(h().unread, h().needsYou)}>
-                    <Pill tone="accent" title={chipTitle(h().unread, h().needsYou)}>
+                    <Pill tone="accent" icon="message" title={chipTitle(h().unread, h().needsYou)}>
                         {badgeText(h().unread)}
                     </Pill>
                 </span>

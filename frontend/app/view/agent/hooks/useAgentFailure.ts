@@ -116,7 +116,7 @@ export function jitteredBackoffSeconds(baseSeconds: number, rand: () => number =
 export const SEED_WAIT_MS = 1500;
 
 /**
- * A turn that ends with a failure still ends: the stream's `session_end` makes the pane say `turn-ended completed`,
+ * A provider whose translator does not mark a failed `session_end` can still make the pane say `turn-ended completed`
  * a moment before or after the failure event. That is no success, so a completion counts only once this long has
  * passed with no failure beside it. Counting it restarted the retry ladder on every attempt: it reset the budget and
  * healed the row, so a throttled turn was retried every few seconds for as long as it failed.
@@ -507,9 +507,9 @@ function onLiveFailure(s: FailureHookState, f: FailureEvent, settleSeed: () => v
 // which depended on the underlying OS process actually exiting between
 // turns. Persistent-mode agents never do (the exact case this PR's
 // FailureObserved fix targets), so that inference could never fire for
-// them — reagent P1 on #1987. A failed turn goes through
-// `FailureObserved` instead (never emits `turn-ended`), so this can
-// never misfire on a failure.
+// them (#1987). A failed turn ends with outcome "errored"
+// (via FailureObserved or a failed TurnEnd), never "completed", so this
+// can never misfire on a failure.
 function onPaneEvent(s: FailureHookState, settleSeed: () => void, blockId: string, event: AgentPaneEvent) {
     if (blockId !== s.opts.blockId) return;
     if (event.type === "turn-started") {

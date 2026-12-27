@@ -100,8 +100,8 @@ describe("the model tag on a Swarm row", () => {
         const parts = Array.from(card.children).map((c) => c.className.split(" ")[0]);
         expect(parts.slice(0, 2)).toEqual(["swarm-agent-row", "swarm-activity-summary"]);
         const tag = tagOf(container)!;
-        // In the row's chip group, and the group is what wraps a chip to the next line when room runs out.
-        const group = tag.closest(".swarm-row-chips")!;
+        // In the row's line, and the group is what wraps a chip to the next line when room runs out.
+        const group = tag.closest(".swarm-row-line")!;
         expect(group.parentElement!.classList.contains("swarm-agent-row")).toBe(true);
         expect(group.querySelector(".swarm-agent-label")).not.toBeNull();
         expect(tag.classList.contains("ui-tag--model-sonnet")).toBe(true);
@@ -207,22 +207,20 @@ describe("the model tag on a Swarm row", () => {
         expect(tagOf(empty.container)!.textContent).toBe("Model Haiku 5.5");
     });
 
-    it("sits with the seat tag in the row's chip group, each in its own colour", () => {
+    it("sits with the seat tag in the row's line, each in its own colour", () => {
         const { container } = renderRow(
             "b-s1",
             { agentId: "uid-s1", "agent:seat": { role: "leader", qualifier: "product", lead: null, area: null } },
             [{ agent_id: "uid-s1", model_label: "Opus 5.5", model_source: "effective" }]
         );
-        const group = container.querySelector(".swarm-agent-row .swarm-row-chips")!;
+        const group = container.querySelector(".swarm-agent-row .swarm-row-line")!;
         const seat = group.querySelector(".swarm-seat-badge")!;
         const modelTag = group.querySelector(".swarm-model-tag")!;
         expect(seat.classList.contains("ui-tag--seat-leader")).toBe(true);
         expect(modelTag.classList.contains("ui-tag--model-opus")).toBe(true);
-        // The name, then its seat, then the model, in that order, so they read as one line of facts.
-        expect([...group.children].map((c) => c.className.split(" ")[0])).toEqual([
-            "swarm-agent-label",
-            "swarm-seat-slot",
-            "ui-tag-anchor",
-        ]);
+        // After the status (first in the markup, so the line wraps round it): icon, name, then the marks, seat and model.
+        const classes = (el: Element) => [...el.children].map((c) => c.className.split(" ")[0]);
+        expect(classes(group)).toEqual(["swarm-row-status", "swarm-agent-icon", "swarm-agent-label", "swarm-row-marks"]);
+        expect(classes(group.querySelector(".swarm-row-marks")!)).toEqual(["swarm-seat-slot", "ui-tag-anchor"]);
     });
 });

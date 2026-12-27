@@ -19,9 +19,10 @@ import { isAwaitingUser } from "@/app/store/swarm-line";
 import AnsiLine from "@/element/ansiline";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
-import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
+import { RowHead } from "./swarm-row-head";
 import { InitiativesPanel } from "./swarm-initiatives";
 import { modelFactsForRow, restingState, signedOutBySrv } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
@@ -90,8 +91,9 @@ export function ClearCompletedButton(props: { model: SwarmViewModel; count: numb
 /**
  * The agents of other AgentMux instances, as rows of the Swarm's one list after
  * this instance's own (docs/specs/SPEC_SWARM_REFINEMENTS_2026_10_17.md §5). Each
- * has the same selection checkbox as a local row and says where it runs: the
- * machine (and channel), how it was found, and its platform
+ * has the same selection checkbox as a local row. Where it runs (the machine and
+ * channel, how it was found, its platform) is on its computer's heading, or on
+ * the row itself where there is none
  * (SPEC_SWARM_OTHER_HOSTS_AND_CHANNELS_2026_10_02.md,
  * SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md). A stale
  * agent can't be selected and says when it was last seen: it is about to
@@ -108,13 +110,19 @@ export function RemoteAgentRowHost(props: {
     rowKey: string;
     rows: Accessor<Map<string, RemoteRow>>;
     model: SwarmViewModel;
+    underHeading?: boolean;
 }): JSX.Element {
     let last = untrack(() => props.rows().get(props.rowKey))!;
     const row = createMemo(() => (last = props.rows().get(props.rowKey) ?? last));
-    return <RemoteAgentRow model={props.model} row={row()} />;
+    return <RemoteAgentRow model={props.model} row={row()} underHeading={props.underHeading} />;
 }
 
-export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow }): JSX.Element {
+export function RemoteAgentRow(props: {
+    model: SwarmViewModel;
+    row: RemoteRow;
+    /** Under its computer's heading, which already says where it runs. */
+    underHeading?: boolean;
+}): JSX.Element {
     const key = () => remoteAgentKey(props.row.section, props.row.agent);
     const section = () => props.row.section;
     const open = createRemoteOpen(() => props.row);
@@ -127,49 +135,61 @@ export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow })
             }}
             data-swarm-key={key()}
         >
-            <div class="swarm-remote-agent">
-                <input
-                    type="checkbox"
-                    class="swarm-agent-select-checkbox"
-                    checked={props.model.isSelected(key())}
-                    disabled={section().stale}
-                    onChange={() => props.model.toggleSelected(key())}
-                    title={
-                        section().stale
-                            ? t("swarm.select.stale")
-                            : t("swarm.select.fleet")
-                    }
-                />
-                <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
-                <span class="swarm-remote-agent-name">
-                    <RemoteOpenName row={props.row} open={open}>
-                        <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
-                    </RemoteOpenName>
-                </span>
+            <RowHead
+                class="swarm-remote-agent"
+                select={
+                    <input
+                        type="checkbox"
+                        class="swarm-agent-select-checkbox"
+                        checked={props.model.isSelected(key())}
+                        disabled={section().stale}
+                        onChange={() => props.model.toggleSelected(key())}
+                        title={
+                            section().stale
+                                ? t("swarm.select.stale")
+                                : t("swarm.select.fleet")
+                        }
+                    />
+                }
+                status={
+                    <Show when={remoteChip(props.row.agent.status, section().stale)}>
+                        {(chip) => (
+                            <span class="swarm-remote-agent-status" {...tip(chip().label)}>
+                                <Show
+                                    when={chip().unavailable}
+                                    fallback={<AgentStatusChip status={chip().status} awaitingUser={chip().awaitingUser} />}
+                                >
+                                    {(reason) => <UnavailableChip unavailable={{ reason: reason() }} />}
+                                </Show>
+                            </span>
+                        )}
+                    </Show>
+                }
+                identity={
+                    <>
+                        <span class="swarm-agent-icon">
+                            <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
+                        </span>
+                        <span class="swarm-agent-label swarm-remote-agent-name">
+                            <RemoteOpenName row={props.row} open={open}>
+                                <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
+                            </RemoteOpenName>
+                        </span>
+                    </>
+                }
+            >
                 <SwarmSeatPill seat={remoteSeatInfo(props.row).seat} />
-                <span class="swarm-remote-where">
+                <Show when={!props.underHeading}>
                     <span class="swarm-remote-title">{section().title}</span>
                     <Tag size="xs">{section().badge}</Tag>
                     <Show when={section().platform}>
                         <Tag size="xs">{section().platform}</Tag>
                     </Show>
-                    <Show when={section().stale}>
-                        <span class="swarm-remote-seen">{seenAgo(section().seenAtMs, Date.now())}</span>
-                    </Show>
-                </span>
-                <Show when={remoteChip(props.row.agent.status, section().stale)}>
-                    {(chip) => (
-                        <span class="swarm-remote-agent-status" {...tip(chip().label)}>
-                            <Show
-                                when={chip().unavailable}
-                                fallback={<AgentStatusChip status={chip().status} awaitingUser={chip().awaitingUser} />}
-                            >
-                                {(reason) => <UnavailableChip unavailable={{ reason: reason() }} />}
-                            </Show>
-                        </span>
-                    )}
                 </Show>
-            </div>
+                <Show when={section().stale}>
+                    <span class="swarm-remote-seen">{seenAgo(section().seenAtMs, Date.now())}</span>
+                </Show>
+            </RowHead>
             <RemotePairPanel row={props.row} open={open} />
             <Show when={remoteLine(props.row.agent.line, section().stale)}>
                 {(line) => (
@@ -289,7 +309,7 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     // Ticks in the view rather than the model because promotion is time-based:
     // the list changes with the clock, not only with backend events.
     const tick = useTick(1000);
-    // When the agent last produced output: "3m ago" beside its name. The text
+    // When the agent last produced output: its age ("3m") beside a resting status. The text
     // changes about once a minute, so the 1 s tick re-renders nothing most ticks.
     const lastActive = createMemo(() => lastActiveMs(blockMeta()));
     const lastActiveText = createMemo(() => {
@@ -415,6 +435,7 @@ export function AgentRow({
     const { activation, rowColors } = s;
     const modelFacts = createMemo(() => modelFactsForRow(s.blockMeta()));
     const [initiativesOpen, setInitiativesOpen] = createSignal(false);
+    const id = createUniqueId();
 
     return (
         <div class="swarm-agent-group" data-swarm-key={rowKey}>
@@ -436,9 +457,13 @@ export function AgentRow({
                 tabIndex={0}
                 onMouseDown={activation.onMouseDown}
                 onContextMenu={(e) => onAgentRowContextMenu(s, e)}
+                // Read as its name and then its state; the status is first in the markup only so the line can wrap round it.
+                aria-labelledby={`${id}-name ${id}-status`}
+                aria-describedby={`${id}-icon ${id}-marks ${id}-summary ${id}-task ${id}-tool${activation.isParked() ? ` ${id}-hint` : ""}`}
                 {...tip(activation.isParked() ? `${node().agentName}: ${PARKED_ROW_TITLE}` : node().agentName)}
             >
                 <AgentCardHead
+                    id={id}
                     node={node}
                     model={model}
                     blockMeta={s.blockMeta}
@@ -458,6 +483,7 @@ export function AgentRow({
                     onInitiatives={() => setInitiativesOpen(true)}
                 />
                 <AgentCardLines
+                    id={id}
                     node={node}
                     model={model}
                     unavailable={s.unavailable}
@@ -465,6 +491,12 @@ export function AgentRow({
                     blockMeta={s.blockMeta}
                     rowNow={s.rowNow}
                 />
+                {/* `aria-describedby` replaces the description `tip` gives, so what a click does is said from here too. */}
+                <Show when={activation.isParked()}>
+                    <span id={`${id}-hint`} class="swarm-row-hint" hidden>
+                        {PARKED_ROW_TITLE}
+                    </span>
+                </Show>
             </div>
             <Show when={activation.openRefused()}>
                 {(why) => (
