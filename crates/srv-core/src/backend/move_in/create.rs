@@ -119,6 +119,16 @@ pub fn holds(ready: &ReadyState, proposed_id: &str) -> bool {
     ready.agents.iter().chain(&ready.removed).any(|agent| agent.proposed_id == proposed_id)
 }
 
+/// Of the agents a create could not make, those still wanted: not made since, and not left out of the team by
+/// the person.
+pub fn still_failed(failures: Vec<CreateFailure>, ready: Option<&ReadyState>, team: Option<&TeamState>) -> Vec<CreateFailure> {
+    let left_out = |id: &str| team.is_some_and(|team| team.agents.iter().any(|agent| agent.id == id && !agent.included));
+    failures
+        .into_iter()
+        .filter(|failure| !ready.is_some_and(|ready| holds(ready, &failure.proposed_id)) && !left_out(&failure.proposed_id))
+        .collect()
+}
+
 /// Add one made agent to the record.
 pub fn record(ready: &mut ReadyState, agent: CreatedAgent) {
     if !holds(ready, &agent.proposed_id) {
