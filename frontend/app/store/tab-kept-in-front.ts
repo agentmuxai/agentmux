@@ -45,3 +45,20 @@ export function keepTabInFront(nodeId: string, blockId: string, isNext: (blockId
     const timer = setTimeout(stop, KEPT_AT_MOST_MS);
     return stop;
 }
+
+/** Blocks that get ready to take another's place, with the block that still has the keyboard's jump keys for them. */
+const keysStayAt = new Map<string, string>();
+
+/**
+ * While `ready` gets ready to take over from `blockId`, the keys pressed in its pane are for `blockId`: `ready` is the
+ * active tab already, and has nothing yet that could take them. Returns the way to end that.
+ */
+export function keepKeysAt(blockId: string, ready: string): () => void {
+    keysStayAt.set(ready, blockId);
+    return () => {
+        if (keysStayAt.get(ready) === blockId) keysStayAt.delete(ready);
+    };
+}
+
+/** The block that takes the keys pressed while `blockId` is its pane's active tab. */
+export const keysBlockOf = (blockId: string): string => keysStayAt.get(blockId) ?? blockId;

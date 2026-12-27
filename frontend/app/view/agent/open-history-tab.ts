@@ -28,7 +28,7 @@ import { getLayoutModelForStaticTab, openBlockInStack, setActiveBlockInStack } f
 import { setBlockMeta } from "@/app/store/block-meta";
 import { pushNotification, MOS } from "@/app/store/global";
 import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reveal";
-import { KEPT_AT_MOST_MS, keepTabInFront, tabKeptInFront } from "@/app/store/tab-kept-in-front";
+import { keepKeysAt, KEPT_AT_MOST_MS, keepTabInFront, tabKeptInFront } from "@/app/store/tab-kept-in-front";
 import { focusArrow, focusedArrow, markIsInView } from "./jump-place";
 import { messageJumpControlsFor } from "./message-jump-bridge";
 import { historyLanded } from "./history/history-landing";
@@ -98,6 +98,8 @@ export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<voi
     const key = `${opts.currentBlockId}|${opts.agentId}`;
     const inFlight = inFlightOpens.get(key);
     if (inFlight) {
+        // Up again after the person had moved on from the one that is opening: a press of its own, once that has ended.
+        if (opts.at?.prompt === "before") return inFlight.done.then(() => (opts.left?.() ? undefined : openOrFocusHistoryTab(opts)));
         inFlight.next = opts.at ?? inFlight.next;
         return inFlight.done;
     }
@@ -132,10 +134,12 @@ export function returnToConversation(historyBlockId: string, conversationBlockId
 /** Frames in a row that show the message in its place: by then its rows are measured and nothing moves any more. */
 const SETTLED_FRAMES = 4;
 
+const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
 /** Resolves when `tab` stands still on its message, and when `waiting` says that nobody waits any more. */
 async function settledOn(tab: string, waiting: () => boolean): Promise<void> {
     for (let still = 0; still < SETTLED_FRAMES && waiting(); still = markIsInView(tab) ? still + 1 : 0) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await nextFrame();
     }
 }
 
@@ -157,12 +161,17 @@ async function openLanded(opts: HistoryTabTarget, at: HistoryAt): Promise<string
     };
     if (!node || !onConversation()) return;
     let history: string | undefined;
+    let giveKeys = (): void => {};
     const showNow = keepTabInFront(node.id, conversation, (id) => id === history);
     const landed = historyLanded(at.n, KEPT_AT_MOST_MS);
     try {
         const tab = await showHistoryTab(opts, node.id, (id) => {
             history = id;
-            return onConversation();
+            if (!onConversation()) return false;
+            // History is the active tab from here on. A press of Alt+Up finds nobody there at first, and later one whose
+            // landing undoes it.
+            giveKeys = keepKeysAt(conversation, id);
+            return true;
         });
         if (!tab) return;
         // Whether the person has not chosen another tab of the pane meanwhile.
@@ -174,14 +183,17 @@ async function openLanded(opts: HistoryTabTarget, at: HistoryAt): Promise<string
             for (; active() && !opts.left?.() && gone < (opts.further?.() ?? 0); gone++) messageJumpControlsFor(tab)?.previous();
         };
         await landed;
+        // Also past the time the conversation is kept in front: a press must find somebody to take it.
+        while (active() && !opts.left?.() && !messageJumpControlsFor(tab)) await nextFrame();
         goOn();
-        await settledOn(tab, () => active() && tabKeptInFront(node.id, tab) === conversation);
+        await settledOn(tab, () => active() && !opts.left?.() && tabKeptInFront(node.id, tab) === conversation);
         if (!active()) return tab;
         goOn();
         if (opts.left?.()) setActiveBlockInStack(layoutModel, node.id, conversation);
         else focusArrow(tab, focusedArrow());
         return tab;
     } finally {
+        giveKeys();
         showNow();
     }
 }

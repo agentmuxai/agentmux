@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // (not dynamic) import order here — avoids a top-level `await import()`,
 // which `tsc --noEmit` rejects under this repo's module/target config even
 // though vitest's own esbuild transform handles it fine at test time.
-import { KEPT_AT_MOST_MS, tabKeptInFront } from "@/app/store/tab-kept-in-front";
+import { KEPT_AT_MOST_MS, keysBlockOf, tabKeptInFront } from "@/app/store/tab-kept-in-front";
 import { noteHistoryLanded } from "./history/history-landing";
 import { registerJumpArrow } from "./jump-place";
 import { registerMessageJumpControls, type MessageJumpControls } from "./message-jump-bridge";
@@ -283,11 +283,16 @@ describe("Up from the conversation into History", () => {
     let pane: { blockStack: string[]; activeBlockId: string };
     /** What the server takes to add the tab. */
     let opening: Promise<void> | undefined;
+    /** History's own jump, there from the start unless a test says otherwise. */
+    const previous = vi.fn();
+    let forget = () => {};
+    const historyIsUp = () => (forget = registerMessageJumpControls("history-block-1", { previous } as unknown as MessageJumpControls));
     const at = (n: number) => ({ prompt: "before" as const, at_line: 5, n });
     beforeEach(() => {
         vi.clearAllMocks();
         vi.useFakeTimers();
         opening = undefined;
+        historyIsUp();
         pane = { blockStack: ["live-block", "third-block"], activeBlockId: "live-block" };
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: pane });
         getObjectValue.mockReturnValue(undefined);
@@ -299,9 +304,12 @@ describe("Up from the conversation into History", () => {
             return "history-block-1";
         });
     });
-    afterEach(() => {
-        vi.runAllTimers();
+    afterEach(async () => {
+        // Whatever a test left opening ends here: the next Up of the same pane waits for it.
+        historyIsUp();
+        await vi.advanceTimersByTimeAsync(2 * KEPT_AT_MOST_MS);
         vi.useRealTimers();
+        forget();
     });
 
     it("keeps the conversation drawn until History stands on the message, with no cover over the pane", async () => {
@@ -315,6 +323,21 @@ describe("Up from the conversation into History", () => {
         expect(tabKeptInFront("node-1", "history-block-1")).toBeUndefined();
         expect(holdLeafRevealGate).not.toHaveBeenCalled();
         expect(setActiveBlockInStack).not.toHaveBeenCalled();
+    });
+
+    it("leaves the keys to the conversation while History is up and has not landed yet: landing would undo a press", async () => {
+        let pressed = 0;
+        const done = openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(24), further: () => pressed });
+        await vi.advanceTimersByTimeAsync(500);
+        expect(pane.activeBlockId).toBe("history-block-1");
+        expect(keysBlockOf("history-block-1")).toBe("live-block");
+        pressed = 2;
+        expect(previous).not.toHaveBeenCalled();
+        noteHistoryLanded(24);
+        await vi.advanceTimersByTimeAsync(200);
+        await done;
+        expect(previous).toHaveBeenCalledTimes(2);
+        expect(keysBlockOf("history-block-1")).toBe("history-block-1");
     });
 
     it("waits until the message stands in its place, when a long record's rows are still being measured", async () => {
@@ -379,17 +402,12 @@ describe("Up from the conversation into History", () => {
     });
 
     describe("the presses of Up made while the conversation is still in front", () => {
-        const previous = vi.fn();
         let pressed = 0;
         let left = false;
-        let forget = () => {};
         beforeEach(() => {
             [pressed, left] = [0, false];
-            forget = registerMessageJumpControls("history-block-1", { previous } as unknown as MessageJumpControls);
             void openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(8), left: () => left, further: () => pressed });
         });
-        afterEach(() => forget());
-
         it("go on in History from the message it landed on", async () => {
             await vi.advanceTimersByTimeAsync(100);
             pressed = 2;
@@ -421,6 +439,61 @@ describe("Up from the conversation into History", () => {
             noteHistoryLanded(8);
             await vi.advanceTimersByTimeAsync(200);
             expect(previous).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("a History that takes long to come up", () => {
+        it("leaves the keys to the conversation until it can take a press itself, also past the time that is kept in front", async () => {
+            forget();
+            let pressed = 0;
+            const done = openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(20), further: () => pressed });
+            await vi.advanceTimersByTimeAsync(100);
+            expect(pane.activeBlockId).toBe("history-block-1");
+            expect(keysBlockOf("history-block-1")).toBe("live-block");
+            pressed = 1;
+            await vi.advanceTimersByTimeAsync(KEPT_AT_MOST_MS + 500);
+            expect(tabKeptInFront("node-1", "history-block-1")).toBeUndefined();
+            expect(keysBlockOf("history-block-1")).toBe("live-block");
+            pressed = 2;
+            historyIsUp();
+            await vi.advanceTimersByTimeAsync(200);
+            await done;
+            expect(previous).toHaveBeenCalledTimes(2);
+            expect(keysBlockOf("history-block-1")).toBe("history-block-1");
+        });
+
+        it("gives the conversation back at once when the person moves on, and moves nothing later", async () => {
+            forget();
+            let left = false;
+            const done = openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(21), left: () => left, further: () => 2 });
+            await vi.advanceTimersByTimeAsync(100);
+            noteHistoryLanded(21);
+            await vi.advanceTimersByTimeAsync(100);
+            left = true;
+            await vi.advanceTimersByTimeAsync(100);
+            await done;
+            expect(setActiveBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "live-block");
+            historyIsUp();
+            await vi.advanceTimersByTimeAsync(500);
+            expect(previous).not.toHaveBeenCalled();
+        });
+
+        it("a new Up after moving on opens History again, once the first one has ended", async () => {
+            let left = false;
+            setActiveBlockInStack.mockImplementation((_model, _node, id: string) => (pane.activeBlockId = id));
+            const first = openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(22), left: () => left });
+            await vi.advanceTimersByTimeAsync(50);
+            left = true;
+            getObjectValue.mockImplementation((ref: string) => (ref === "block:history-block-1" ? { meta: { "agent:historyTabFor": "agent-1" } } : undefined));
+            const second = openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(23), left: () => false });
+            noteHistoryLanded(22);
+            await vi.advanceTimersByTimeAsync(200);
+            await first;
+            noteHistoryLanded(23);
+            await vi.advanceTimersByTimeAsync(200);
+            await second;
+            expect(pane.activeBlockId).toBe("history-block-1");
+            expect(setBlockMeta).toHaveBeenLastCalledWith("history-block-1", { "agent:historyAt": at(23) });
         });
     });
 
