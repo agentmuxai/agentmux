@@ -20,7 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
-import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -118,8 +118,8 @@ export interface UnavailableFacts {
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
     spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string; routeId?: string } | null;
-    /** The model API: down, degraded, or the CLI is retrying. */
-    api: { offline: boolean; degraded: boolean; retrying: boolean };
+    /** The model API: down, degraded, or the CLI/srv is retrying (optionally because the provider answered busy). */
+    api: { offline: boolean; degraded: boolean; retrying: boolean; retryBusy?: boolean; retryInMs?: number };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
     accountRemoved: string[];
     /** AgentMux moved the agent to another account after a failover. */
@@ -296,7 +296,7 @@ const ACCOUNT_SIGN_IN_NEEDED = new Set(["needs_reauth", "expired", "invalid"]);
 
 /** A "not signed in" record: from before any turn, or for want of a sign-in to use. No provider refused anything. */
 function nothingRefused(failure: { turnAttempted?: boolean; title?: string }): boolean {
-    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE;
+    return failure.turnAttempted === false || failure.title === NOT_SIGNED_IN_TITLE || failure.title === NO_ACCOUNT_LINKED_TITLE;
 }
 
 function notStarted(f: UnavailableFacts): boolean {
@@ -368,6 +368,16 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             return { sentence: t(key, { spent: money(spend.spent), cap: money(spend.cap) }) };
         }
         case "api_offline":
+            if (isBusyRetry(f)) {
+                const wait = typeof f.api.retryInMs === "number" && Number.isFinite(f.api.retryInMs) && f.api.retryInMs > 0
+                    ? retryWaitLabel(f.api.retryInMs)
+                    : null;
+                return {
+                    sentence: wait
+                        ? t("unavailable.sentence.apiBusy", { in: wait })
+                        : t("unavailable.sentence.apiBusySoon"),
+                };
+            }
             return {
                 sentence: f.api.degraded && !f.api.offline
                     ? t("unavailable.sentence.apiDegraded", { provider })
@@ -581,19 +591,36 @@ function describeSpend(f: UnavailableFacts): DescribedState {
     };
 }
 
+function isBusyRetry(f: UnavailableFacts): boolean {
+    return f.api.retrying && !f.api.offline && !!f.api.retryBusy;
+}
+
+/** "a few seconds", "about 30 s", "about 2 min": how long until AgentMux sends a busy turn again. */
+function retryWaitLabel(ms: number): string {
+    const secs = Math.max(1, Math.round(ms / 1000));
+    if (secs < 10) return t("unavailable.retryWait.fewSeconds");
+    if (secs < 60) {
+        const rounded = Math.round(secs / 5) * 5;
+        return rounded >= 60 ? t("unavailable.retryWait.minutes", { count: 1 }) : t("unavailable.retryWait.seconds", { count: rounded });
+    }
+    const mins = Math.max(1, Math.round(secs / 60));
+    return t("unavailable.retryWait.minutes", { count: mins });
+}
+
 /** The model API down, degraded, or being retried. */
 function describeApi(f: UnavailableFacts): DescribedState {
     const failure = f.failure;
+    const busy = isBusyRetry(f);
     return {
         tone: "warning",
         sigil: "☁",
-        title: t("unavailable.title.apiOffline", { provider: f.provider }),
+        title: t(busy ? "unavailable.title.apiBusy" : "unavailable.title.apiOffline", { provider: f.provider }),
         // Retry now is the state's one action (spec §7, row 10); what it does depends on the source: a
         // failed turn is sent again, a connectivity-only outage lifts the hold.
         primary: f.api.retrying ? "stop_retrying" : "retry_now",
         secondaries: ["copy_details", "details", "dismiss"],
         dismissible: true,
-        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
+        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : busy ? "busy" : "retrying"}:${failure?.at ?? ""}`,
         ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
     };
