@@ -336,6 +336,13 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
         expect(row.accent).toBe("active");
     });
 
+    it('labels it "Log in" for an agent that never had an account linked', () => {
+        const row = failureToRow(mkFailure({ code: "auth", title: "No account linked", retryable: false }), mkView({ turnAttempted: true }), mkActions());
+        expect(action(row, "Log in")).toBeDefined();
+        expect(action(row, "Login Again")).toBeUndefined();
+        expect(row.accent).toBe("active");
+    });
+
     it('labels the primary action "Login Again" when a turn was attempted', () => {
         expect(authAction({ turnAttempted: true })?.label).toBe("Login Again");
     });
