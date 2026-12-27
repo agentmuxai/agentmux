@@ -286,6 +286,38 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("takes a failed read's error away at the next read that succeeds, though nothing moved", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        // As srv answers a delta: the newest row again.
+        const same = { ...first, now: 110, partial: true, task_total: 1, task_limit: 10 } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error("srv restarting")).mockResolvedValue(same);
+        let error: unknown = null;
+        const boards: KanbanBoard[] = [];
+        const stop = followBoard({
+            onBoard: (b) => {
+                boards.push(b);
+                error = null;
+            },
+            onError: (e) => (error = e),
+        });
+        await settle();
+        const again = async () => {
+            await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+            await readBoardNow();
+        };
+        await again();
+        expect(error).not.toBeNull();
+        await again();
+        expect(error).toBeNull();
+        expect(boards).toHaveLength(2);
+        await again(); // unmoved once more: nobody is told
+        expect(boards).toHaveLength(2);
+        stop();
+    });
+
     it("reads now for a move of the operator's, without waiting for a burst", async () => {
         const stop = followBoard({ onBoard: () => {} });
         await settle();

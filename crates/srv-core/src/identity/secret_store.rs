@@ -38,7 +38,7 @@
 //! ([`get_optional_if_trusted`]; signing in again writes a fresh entry), and
 //! everything else reports it. A write
 //! over such an item replaces it ([`put`]), so the new one trusts this build.
-//! docs/analysis/ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.md.
+//! ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.
 //!
 //! **Reads are bounded by [`TIMEOUT`]; writes are not — see below.** Every
 //! operation here can require interactive OS consent ("App wants to access
@@ -349,7 +349,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 /// macOS uses `errSecInteractionNotAllowed` (handled by status above).
 fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    message.contains("is locked") || message.contains("locked keyring") || message.contains("islocked") || message.contains("not unlocked")
+    ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -1033,6 +1033,9 @@ mod tests {
             "org.freedesktop.Secret.Error.IsLocked: the collection is locked",
             "the keyring is locked",
             "Secret Service: collection not unlocked",
+            // What the Linux store's own errors come out as: a locked item, and an unlock dialog nobody took.
+            "Couldn't access platform storage: SS Error: object locked",
+            "Couldn't access platform storage: SS error: prompt dismissed",
         ] {
             assert!(is_locked_keyring(message), "{message}");
         }

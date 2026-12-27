@@ -32,7 +32,7 @@ fn machine() -> (AppState, tempfile::TempDir, Arc<WanIdentityStore>, String) {
     let state = test_state();
     let dir = tempfile::tempdir().unwrap();
     let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
-    let me = wan.instance_ensure("narko").unwrap().instance_id;
+    let me = wan.instance_ensure("niche").unwrap().instance_id;
     state.mstore.set_wan_identity(wan.clone());
     (state, dir, wan, me)
 }
@@ -48,7 +48,7 @@ fn pairing(install: &str, relation: Relation, person: &str) -> Pairing {
     Pairing {
         install_id: install.into(),
         public_key: String::new(),
-        host_hint: "starpower".into(),
+        host_hint: "stockroom".into(),
         person_id: person.into(),
         person_name: "Pat".into(),
         nickname: "pat".into(),
@@ -119,7 +119,7 @@ async fn a_revoked_install_is_unpaired_whatever_else_holds() {
     let (state, _d, wan, _me) = machine();
     let (_, id) = peer(6);
     wan.lan_pairing_put(&pairing(&id, Relation::Own, "loc:a")).unwrap();
-    wan.known_instance_observe(&id, "starpower", now()).unwrap();
+    wan.known_instance_observe(&id, "stockroom", now()).unwrap();
     wan.known_instance_record_revocation_check(&id, true, now()).unwrap();
     seed_directory_for_test(&id, Dir::Live);
     let c = classify(&state, &id).await;
@@ -131,7 +131,7 @@ async fn a_revoked_install_is_unpaired_whatever_else_holds() {
 async fn a_pin_from_before_pairing_is_legacy_for_seven_days_then_unpaired() {
     let (state, _d, wan, _me) = machine();
     let (_, id) = peer(7);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "stockroom", now()).unwrap();
     assert_eq!(classify(&state, &id).await.state, PeerState::Legacy);
     // The grace started when the gate first ran here; move that back past the seven days.
     wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", [now() - GRACE_SECS - 5]).unwrap();
@@ -145,7 +145,7 @@ async fn a_pin_from_before_the_gate_keeps_its_grace_when_the_directory_says_it_i
     let (state, _d, wan, _me) = machine();
     let (_, wan_pinned) = peer(8);
     let (_, lan_pinned) = peer(9);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &wan_pinned, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &wan_pinned, "stockroom", now()).unwrap();
     state.mstore.lan_peer_pubkey_pin_get_or_set("maop", "key").unwrap();
     assert!(state.mstore.lan_pin_bind("maop", "key", &PinInstall { instance_id: lan_pinned.clone(), host_hint: "masty".into() }, now()).unwrap());
     assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy, "a LAN name pin's install is pinned too");
@@ -157,7 +157,7 @@ async fn a_pin_from_before_the_gate_keeps_its_grace_when_the_directory_says_it_i
     assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy);
     // A pin made after the gate began has no grace: the directory decides at once, and the sentence says what to do.
     let (_, after) = peer(95);
-    wan.agent_instance_pin_get_or_set("korp", "stable", &after, "gamerlove", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("korp", "stable", &after, "greenroom", now()).unwrap();
     seed_directory_for_test(&after, Dir::NotLive);
     let c = classify(&state, &after).await;
     assert_eq!(c.state, PeerState::Unpaired, "signed in and not listed, pinned after the gate: decided at once");
@@ -178,7 +178,7 @@ async fn a_directory_that_cannot_be_asked_does_not_remove_a_pairing_or_a_pins_gr
     let (_, paired) = peer(10);
     let (_, pinned) = peer(11);
     wan.lan_pairing_put(&pairing(&paired, Relation::Own, "loc:a")).unwrap();
-    wan.agent_instance_pin_get_or_set("clare", "stable", &pinned, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &pinned, "stockroom", now()).unwrap();
     seed_directory_for_test(&paired, Dir::Unknown);
     seed_directory_for_test(&pinned, Dir::Unknown);
     assert_eq!(classify(&state, &paired).await.state, PeerState::PairedOwn);
@@ -207,7 +207,7 @@ async fn a_fresh_machine_with_no_pins_has_no_one_to_be_lenient_to() {
     let (fresh, _d2, _w2, _m2) = machine();
     assert!(!compat_open(&fresh), "no pins: no one to be lenient to");
     let (_, id) = peer(13);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "stockroom", now()).unwrap();
     assert!(compat_open(&state), "a pinned install nobody has classified yet");
     wan.lan_pairing_put(&pairing(&id, Relation::Own, "loc:a")).unwrap();
     assert!(!compat_open(&state), "once it is classified, nothing is left");
@@ -343,7 +343,7 @@ async fn an_unsigned_jekt_is_attributed_by_its_envelope_never_by_the_name_it_cla
     wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
     // A stranger claims the name of an agent that is bound to my own install, with no envelope and no signature.
     state.mstore.lan_peer_pubkey_pin_get_or_set("pats-agent", "key").unwrap();
-    assert!(state.mstore.lan_pin_bind("pats-agent", "key", &PinInstall { instance_id: own.clone(), host_hint: "starpower".into() }, now()).unwrap());
+    assert!(state.mstore.lan_pin_bind("pats-agent", "key", &PinInstall { instance_id: own.clone(), host_hint: "stockroom".into() }, now()).unwrap());
     let mut req = lan_request(LanOrigin::NoEnvelope);
     req.lan_verified = None;
     // The claim does not make the request that install's, and no envelope is no proof.
@@ -356,9 +356,9 @@ async fn an_unsigned_jekt_is_attributed_by_its_envelope_never_by_the_name_it_cla
 async fn a_host_from_before_envelopes_keeps_working_through_the_pin_its_signed_jekts_carry() {
     let (state, _d, wan, _me) = machine();
     let (_, old_host) = peer(25);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old_host, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old_host, "stockroom", now()).unwrap();
     state.mstore.lan_peer_pubkey_pin_get_or_set("clare", "key").unwrap();
-    assert!(state.mstore.lan_pin_bind("clare", "key", &PinInstall { instance_id: old_host.clone(), host_hint: "starpower".into() }, now()).unwrap());
+    assert!(state.mstore.lan_pin_bind("clare", "key", &PinInstall { instance_id: old_host.clone(), host_hint: "stockroom".into() }, now()).unwrap());
     let mut req = lan_request(LanOrigin::NoEnvelope);
     req.source_agent = Some("clare".into());
     req.lan_verified = Some(true);
@@ -373,7 +373,7 @@ fn person_with_a_verified_agent(state: &AppState, wan: &WanIdentityStore, instal
     wan.lan_shares_set("loc:bbbbbbbbbbbb", "agent", &items, now()).unwrap();
     let key = BASE64.encode([5u8; 32]);
     state.mstore.lan_peer_pubkey_pin_get_or_set("pats-agent", &key).unwrap();
-    assert!(state.mstore.lan_pin_bind("pats-agent", &key, &PinInstall { instance_id: install.into(), host_hint: "starpower".into() }, now()).unwrap());
+    assert!(state.mstore.lan_pin_bind("pats-agent", &key, &PinInstall { instance_id: install.into(), host_hint: "stockroom".into() }, now()).unwrap());
     let mut req = lan_request(LanOrigin::Install(install.into()));
     req.lan_verified = Some(true);
     req
@@ -416,7 +416,7 @@ async fn another_persons_agent_reaches_nothing_that_is_not_shared_and_must_have_
     let (_, mine) = peer(32);
     let mut relayed = person_with_a_verified_agent(&state, &wan, &id, &["korp"]);
     state.mstore.lan_peer_pubkey_pin_get_or_set("clare", &BASE64.encode([6u8; 32])).unwrap();
-    assert!(state.mstore.lan_pin_bind("clare", &BASE64.encode([6u8; 32]), &PinInstall { instance_id: mine, host_hint: "narko".into() }, now()).unwrap());
+    assert!(state.mstore.lan_pin_bind("clare", &BASE64.encode([6u8; 32]), &PinInstall { instance_id: mine, host_hint: "niche".into() }, now()).unwrap());
     relayed.source_agent = Some("clare".into());
     assert!(jekt::late(&state, ReactiveAuthVia::LanKey, &mut relayed).await.is_err());
 }
@@ -461,7 +461,7 @@ async fn another_persons_install_never_vouches_for_a_key_of_my_own_agents() {
     let (_, stranger) = peer(42);
     wan.lan_pairing_put(&pairing(&other, Relation::Other, "loc:b")).unwrap();
     // Even a pin of it, which would have made it trusted, does not.
-    wan.agent_instance_pin_get_or_set("pats-agent", "stable", &other, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("pats-agent", "stable", &other, "stockroom", now()).unwrap();
     wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
     assert!(instance_trust(&state, &other).await.unwrap_err().contains("another person's"));
     assert!(instance_trust(&state, &own).await.is_ok());
@@ -530,7 +530,7 @@ async fn a_peer_paired_before_an_upgrade_passes_the_request_checks_after_it_with
     let mut after = test_state();
     after.lan_key = "the-lan-key-of-the-new-launch".to_string();
     let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
-    assert_eq!(wan.instance_ensure("narko").unwrap().instance_id, me, "the same install id after the upgrade");
+    assert_eq!(wan.instance_ensure("niche").unwrap().instance_id, me, "the same install id after the upgrade");
     after.mstore.set_wan_identity(wan);
     let app = crate::server::build_router(after.clone());
 
@@ -567,7 +567,7 @@ async fn a_request_without_an_envelope_is_unproven_and_a_bad_one_is_refused_with
     assert_eq!(status, StatusCode::FORBIDDEN, "unproven and nothing to excuse it");
     // A pinned install from before envelopes exists: an unproven request is still unproven, whatever the grace.
     let (seed, old) = peer(53);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     let (status, _) = call(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![]).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "nothing says it is a host from before envelopes");
     // An envelope that was sent and did not hold is never covered: a wrong clock, another receiver, another path.
@@ -599,7 +599,7 @@ async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announ
     let (_, old) = peer(70);
     let (_, known) = peer(71);
     // The grace is running and a pinned install nobody has classified exists: the machine-wide switch is on.
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     assert!(compat_open(&state));
     // A sender that announces an install id, one that is nowhere in the announcements, and one that cannot be placed at all.
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.10", &known), announced("192.0.2.20", "")]);
@@ -648,7 +648,7 @@ async fn an_own_host_trusted_before_the_gate_keeps_working_inside_the_grace_with
     let app = crate::server::build_router(state.clone());
     let (_, old) = peer(90);
     // The install was pinned before the gate; the snapshot of what was trusted then is taken once.
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     assert!(compat_open(&state));
     // It announces its install id (a build between install ids and envelopes does) and sends no envelope.
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.40", &old)]);
@@ -663,7 +663,7 @@ async fn an_own_host_trusted_before_the_gate_is_refused_without_an_envelope_once
     let (state, _d, wan, _me) = machine();
     let app = crate::server::build_router(state.clone());
     let (_, old) = peer(91);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     assert!(compat_open(&state));
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.41", &old)]);
     let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.41", "POST", "/agentmux/remote/op").await;
@@ -681,7 +681,7 @@ async fn an_install_nobody_trusted_before_the_gate_is_refused_without_an_envelop
     let app = crate::server::build_router(state.clone());
     let (_, old) = peer(92);
     let (_, new) = peer(93);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     assert!(compat_open(&state));
     // Another install id at another address, one this machine never trusted; and an address that announces one of each.
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.42", &new), announced("192.0.2.43", &old), announced("192.0.2.43", &new)]);
@@ -737,7 +737,7 @@ async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_
     wan.lan_pairing_put(&pairing(&person, Relation::Other, "loc:b")).unwrap();
     // A pinned install nobody has classified yet: the grace is running, for the host that announces no install id.
     let (_, old) = peer(83);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "stockroom", now()).unwrap();
     assert!(compat_open(&state));
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.50", &stranger), announced("192.0.2.51", &own), announced("192.0.2.52", &person), announced("192.0.2.53", "")]);
     let url = |ip: &str| format!("http://{ip}:29700");
@@ -782,12 +782,12 @@ async fn a_pin_made_after_the_gate_started_is_never_legacy() {
     let (state, _d, wan, _me) = machine();
     let (_, before) = peer(72);
     let (_, after) = peer(73);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &before, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("clare", "stable", &before, "stockroom", now()).unwrap();
     assert_eq!(classify(&state, &before).await.state, PeerState::Legacy, "pinned before the gate first ran");
     // The gate has run: a pin made now is not "from before pairing existed", however it was made.
-    wan.agent_instance_pin_get_or_set("maop", "stable", &after, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("maop", "stable", &after, "stockroom", now()).unwrap();
     state.mstore.lan_peer_pubkey_pin_get_or_set("pats", "key").unwrap();
-    assert!(state.mstore.lan_pin_bind("pats", "key", &PinInstall { instance_id: after.clone(), host_hint: "starpower".into() }, now()).unwrap());
+    assert!(state.mstore.lan_pin_bind("pats", "key", &PinInstall { instance_id: after.clone(), host_hint: "stockroom".into() }, now()).unwrap());
     let later = classify(&state, &after).await;
     assert_eq!(later.state, PeerState::Unpaired, "{later:?}");
     assert!(later.why.contains("after pairing existed"), "{}", later.why);
@@ -905,7 +905,7 @@ async fn a_machine_with_no_install_key_makes_one_when_it_first_needs_it() {
 async fn a_handle_is_never_a_reserved_name_or_an_agent_of_this_machine() {
     use super::people::{handle_ok, is_reserved};
     let state = test_state();
-    for reserved in ["user", "SWARM", "Broadcast", "github-consumer", "muxreview", "my-consumer", "swarm-narko-1"] {
+    for reserved in ["user", "SWARM", "Broadcast", "github-consumer", "muxreview", "my-consumer", "swarm-niche-1"] {
         assert!(is_reserved(reserved), "{reserved}");
         assert!(handle_ok(&state, reserved).is_err(), "{reserved}");
     }

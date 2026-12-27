@@ -54,6 +54,22 @@ async fn an_update_changes_only_the_fields_given_and_is_recorded_under_the_calle
 }
 
 #[tokio::test]
+async fn an_update_switches_an_agents_message_digest_on_and_off() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "Editor"), agent(&state, "Edited"));
+    let enabled = || crate::backend::message_digest::enabled(&state.mstore, &target.id);
+    assert!(!enabled(), "off by default");
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": true })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(["message_digest"]));
+    assert!(body["note"].as_str().unwrap().contains("applies at once"), "{body}");
+    assert!(enabled());
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "message_digest": false })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!enabled());
+}
+
+#[tokio::test]
 async fn an_update_with_nothing_to_change_or_a_bad_value_is_refused_and_recorded() {
     let state = test_state();
     let (me, target) = (agent(&state, "Editor"), agent(&state, "Edited"));
@@ -103,6 +119,11 @@ async fn bundles_are_read_set_in_order_and_an_unknown_or_blank_one_is_refused() 
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = bundles_call(&state, Some(&me), json!({ "agent": target.slug, "bundle_ids": ["blank"] })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    let rules = serde_json::from_value(json!({ "id": "g1", "name": "Rules", "is_global": true })).unwrap();
+    state.id_store.bundle_upsert_with_version(&rules, "armory-ui", "", "human", "{}").unwrap();
+    assert!(state.id_store.bundle_delete("g1").unwrap());
+    let (status, body) = bundles_call(&state, Some(&me), json!({ "agent": target.slug, "bundle_ids": ["g1"] })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a deleted entry is not one to pick: {body}");
     assert_eq!(state.mstore.agent_bundle_ids(&target.id).unwrap(), ["b2", "b1"], "a refused list leaves the stored one");
 }
 
@@ -362,7 +383,7 @@ mod runtime_pick {
         assert_eq!(status, StatusCode::OK, "{body}");
 
         let served = agent(&state, "Served");
-        pane_of(&state, &served, json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434", "ANTHROPIC_MODEL": "flint:40b-a2b" } })).await;
+        pane_of(&state, &served, json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434", "ANTHROPIC_MODEL": "flint:40b-a2b" } })).await;
         let (status, body) = update_call(&state, Some(&me), json!({ "agent": served.slug, "model": "sonnet" })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert!(body["error"].as_str().unwrap().contains("env_set"), "{body}");
@@ -415,12 +436,12 @@ mod runtime_pick {
             .agent_content_set(&crate::backend::storage::store::AgentContent {
                 agent_id: in_env.id.clone(),
                 content_type: crate::backend::agent_env::CONTENT_TYPE.to_string(),
-                content: "ANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_MODEL=flint:40b-a2b\n".to_string(),
+                content: "ANTHROPIC_BASE_URL=http://192.0.2.64:11434\nANTHROPIC_MODEL=flint:40b-a2b\n".to_string(),
                 updated_at: 1,
             })
             .unwrap();
         let mut structured = test_agent_def(&uuid::Uuid::new_v4().to_string(), "UrlServed", "claude", "host", 1, "");
-        structured.model_vendor_base_url = "http://192.0.2.68:11434".to_string();
+        structured.model_vendor_base_url = "http://192.0.2.64:11434".to_string();
         state.mstore.agent_def_insert(&mut structured).unwrap();
         for target in [&in_env, &structured] {
             let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "model": "sonnet" })).await;

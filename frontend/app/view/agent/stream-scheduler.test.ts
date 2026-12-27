@@ -12,11 +12,13 @@ import {
     HIDDEN_DRAIN_MS,
     INPUT_WINDOW_MS,
     INTERACTING_MIN_GAP_MS,
+    MAX_HOLD_MS,
     MAX_PANES_PER_FRAME_IDLE,
     MAX_PANES_PER_FRAME_WHILE_INTERACTING,
     MAX_WAIT_MS,
     SLOW_FLUSH_MS,
     STARVATION_MS,
+    TYPING_PAUSE_MS,
     type FlushRate,
     __markInputForTests,
     __resetStreamSchedulerForTests,
@@ -668,5 +670,47 @@ describe("while a border is dragged", () => {
         requestStreamFlush("a", () => flushed++, () => "full");
         frame();
         expect(flushed).toBe(1);
+    });
+});
+
+describe("a hidden pane while the person types", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+    const pass = (ms: number) => {
+        clock += ms;
+        vi.advanceTimersByTime(ms);
+        frame();
+    };
+
+    it("does not flush until they pause, while the typed pane keeps flushing", () => {
+        const order: string[] = [];
+        __markInputForTests();
+        requestStreamFlush("hid", () => order.push("hid"), () => "hidden");
+        requestStreamFlush("full", () => order.push("full"));
+        pass(HIDDEN_DELAY_MS);
+        expect(order).toEqual(["full"]);
+        pass(TYPING_PAUSE_MS - HIDDEN_DELAY_MS - 1);
+        expect(order).toEqual(["full"]);
+        pass(1);
+        frame();
+        expect(order).toEqual(["full", "hid"]);
+    });
+
+    it("flushes once it has waited MAX_HOLD_MS, though the typing never pauses", () => {
+        const flush = vi.fn();
+        __markInputForTests();
+        requestStreamFlush("hid", flush, () => "hidden");
+        for (let at = 100; at < MAX_HOLD_MS; at += 100) {
+            pass(100);
+            __markInputForTests();
+        }
+        expect(flush).not.toHaveBeenCalled();
+        pass(100);
+        frame();
+        expect(flush).toHaveBeenCalledTimes(1);
     });
 });

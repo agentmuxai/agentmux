@@ -28,6 +28,8 @@ pub fn install_state_hooks(state: &AppState) {
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
     start_sensitive_requests(state);
+    // The requests for a Vault entry the last run left open are shown again, and their agents hear of the answers they missed.
+    crate::backend::vault::request_notes::start(state.identity_store.clone(), state.mstore.clone(), state.broker.clone());
     // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
     crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
@@ -474,6 +476,9 @@ fn install_turn_outcome_notes(state: &AppState) {
         Arc::clone(&state.filestore),
         Arc::clone(&state.config_watcher),
     );
+    // An agent's initiatives are not looked at just before one of its schedules wakes it.
+    let scheduler = state.cron_scheduler.clone();
+    backend::supervisor::watcher::set_wake_source(Arc::new(move |agent_id: &str, now_ms: u64| scheduler.next_wake_ms(agent_id, now_ms)));
     // A lead on another machine is sent the same note over the LAN (section 19 of that spec).
     crate::server::quiet_remote::install(state.clone());
     // Cards waiting on a check close, or go back, when it turns (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §5).
@@ -648,8 +653,9 @@ pub async fn shut_down(
     lan_discovery: &backend::lan::discovery::LanDiscoveryController,
 ) {
     arm_shutdown_deadline();
-    // This host's other LAN channels stop listing this one as a sibling.
-    lan_discovery.withdraw_instance_record();
+    // This host's other LAN channels stop listing this one as a sibling, and the daemon stops: while it
+    // runs, the runtime cannot end (`close_for_exit`).
+    lan_discovery.close_for_exit();
     backend::instance_registry::withdraw();
     crate::headless::withdraw_port_file();
     tracing::info!("shutdown: left the LAN, the instance registry and the port file");
@@ -662,14 +668,20 @@ pub async fn shut_down(
     // is left. Beside it, the cloud presence goodbye (at most 2 s, so it
     // never outlasts the teardown's own cap): devices show this computer as
     // offline at once instead of minutes later.
-    let (closed, ()) = tokio::join!(
+    // Beside it too, and under the same cap: the jobs that a cut would leave half done (`server/quit_holds.rs`).
+    let (closed, (), still_writing) = tokio::join!(
         crate::sagas::agent_teardown::app_exit(state),
         crate::muxbus::wan_presence::goodbye_on_shutdown(),
+        crate::server::quit_holds::QUIT_HOLDS.wait(crate::sagas::agent_teardown::APP_EXIT_CAP),
     );
     tracing::info!(agents = closed, "shutdown: agents closed");
+    if !still_writing.is_empty() {
+        tracing::warn!(jobs = ?still_writing, "shutdown: these did not finish in time and are cut off");
+    }
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;
+        let wait = super::shutdown_deadline::within_exit_wait(std::time::Duration::from_secs(3));
+        let _ = tokio::time::timeout(wait, backend::container::gateway_fwd::remove(&cm)).await;
     }
     tracing::info!("shutdown: container gateway removed");
     #[cfg(unix)]

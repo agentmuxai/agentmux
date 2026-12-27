@@ -850,11 +850,8 @@ pub struct UiBrowserEvalRequest {
     /// against its owner map; absent = the caller's own pane, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// A script that only reads: it is stopped at the first thing that would change or send something.
     pub script: String,
-    /// If true and the script returns a Promise, wait for it to resolve
-    /// before returning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub await_promise: Option<bool>,
 }
 
 /// `POST /api/v1/ui/browser/dispatch_key`

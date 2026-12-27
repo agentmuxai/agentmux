@@ -52,6 +52,7 @@ pub mod qr_read;
 pub mod plain_export;
 pub mod prompt_match;
 pub mod request_match;
+pub mod request_notes;
 pub mod requests;
 pub mod review;
 pub mod endpoint_key;

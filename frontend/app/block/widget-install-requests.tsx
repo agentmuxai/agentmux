@@ -24,8 +24,8 @@ import { followSrvList } from "@/app/store/srv-list-feed";
 import type { WidgetInstallRequest } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
-import { installLabel, WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
-import { InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
+import { WidgetApprovalDetails } from "@/app/view/settings/sections/widget-approval-details";
+import { approveLabel, denyLabel, InstallNote, installTitle, WidgetInstallCard } from "./widget-install-card";
 import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<WidgetInstallRequest[]>([]);
@@ -71,8 +71,8 @@ function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCl
             // Not signed by the publisher's usual key: the risky choice isn't
             // the bright one, and focus starts on "Don't install".
             destructive={r.signature?.state === "key_changed"}
-            confirmLabel={installLabel(r)}
-            cancelLabel={t("widgetInstall.deny")}
+            confirmLabel={approveLabel(r)}
+            cancelLabel={denyLabel(r)}
             onConfirm={() => answer(true)}
             onCancel={() => void answer(false)}
         >
@@ -95,7 +95,9 @@ function showCard(r: WidgetInstallRequest): PaneRequestHandle {
         operatorOnly: true,
         Component: WidgetInstallCard,
         props: { request: r, decide: (approve: boolean) => decide(r, approve) },
-        summary: r.source ? installTitle(r) : `${r.agent}: install ${r.name}`,
+        summary: r.source
+            ? installTitle(r)
+            : t(r.installed_version ? "widgetInstall.summaryUpdate" : "widgetInstall.summaryInstall", { agent: r.agent, name: r.name }),
         waits: false,
         // The pane was closed with the question open: No.
         onGone: () => void decide(r, false).catch(() => {}),

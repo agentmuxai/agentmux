@@ -16,6 +16,7 @@ import { keyLabel } from "@/app/keybindings";
 import { gatedPlaceOf } from "./editor-protected-gate";
 import type { EditorMode, EditorViewModel } from "./editor-model";
 import type { PreviewFind } from "./editor-preview-find";
+import { isDroppedPath } from "./viewers/viewer-tabs";
 import { previewMedia } from "./editor-preview-media";
 import { lspBannerKey } from "./editor-lsp-status";
 import { installHintFor } from "./lsp/install-hints";
@@ -50,15 +51,22 @@ export function EditorErrorPanel(props: { model: EditorViewModel }): JSX.Element
             <div class="editor-error-panel-title">{t("editorPanels.openFailed")}</div>
             <div class="editor-error-panel-path">{model.filePathAtom()}</div>
             <div class="editor-error-panel-message">{model.errorAtom()}</div>
-            <Button
-                class="editor-error-panel-close"
-                onClick={() => {
-                    const tab = model.activeTabAtom();
-                    if (tab) model.closeTab(tab.id);
-                }}
-            >
-                {t("editorPanels.closeTab")}
-            </Button>
+            <div class="editor-error-panel-actions">
+                {/* A dropped file has no place to read it from again. */}
+                <Show when={!isDroppedPath(model.filePathAtom() ?? "")}>
+                    <Button tone="accent" onClick={() => model.tryLoadAgain()}>
+                        {t("editorPanels.tryAgain")}
+                    </Button>
+                </Show>
+                <Button
+                    onClick={() => {
+                        const tab = model.activeTabAtom();
+                        if (tab) model.closeTab(tab.id);
+                    }}
+                >
+                    {t("editorPanels.closeTab")}
+                </Button>
+            </div>
         </div>
     );
 }

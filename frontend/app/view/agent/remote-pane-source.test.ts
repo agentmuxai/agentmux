@@ -47,7 +47,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             ring.from -= page.length;
             return held(ring.from, 0);
         },
-        computers: async () => ({ computers: [{ id: "c1", hostname: "Area54", address: "10.0.0.2:1", paired_ms: 1 }] }),
+        computers: async () => ({ computers: [{ id: "c1", hostname: "Atrium", address: "192.0.2.2:1", paired_ms: 1 }] }),
         send: async () => ({ status: "delivered" }),
         adoptProvider: async (blockId, provider) => {
             calls.push(`adopt ${blockId} ${provider}`);
@@ -268,7 +268,7 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         await source.open();
         await flush();
         expect(source.connection().state).toBe("reconnecting");
-        expect(source.hostname()).toBe("Area54");
+        expect(source.hostname()).toBe("Atrium");
         srv.tell({ kind: "connection", connection: { state: "ended", reason: "unpaired", message: "gone" } });
         expect(source.connection()).toEqual({ state: "ended", reason: "unpaired", message: "gone" });
     });

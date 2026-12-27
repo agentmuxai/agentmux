@@ -53,4 +53,4 @@ draft cancel
           "pic3.png"
         <button class="stub-remove" aria-label="Remove pic3.png">
   <span class="sr-only" aria-live="polite">
-    "3 images ready, 1 failed."
+    "2 images ready, 1 failed."

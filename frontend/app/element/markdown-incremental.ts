@@ -8,7 +8,7 @@
  * every commit (~11/sec). That is O(n) per commit and O(n²) over a message:
  * rendering one 32KB response burns 1.7s of main thread in blocks up to 92ms,
  * which starves keystrokes in the composer. Measured in
- * `docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md` §6.
+ * `ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22` §6.
  *
  * The fix is to parse each byte once: freeze the part of the message that can
  * no longer change meaning, and re-parse only the trailing open block. This

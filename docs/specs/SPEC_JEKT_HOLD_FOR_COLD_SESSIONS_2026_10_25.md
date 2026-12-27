@@ -43,7 +43,7 @@ Swarm broadcasts and the operator's own words never go through this path.
 
 - **Storage:** the durable hold's table (`db_jekt_held`) gains a `hold_reason` column (`idle` for these rows). No schema bump: an older build ignores the column and delivers the row at once.
 - **Replay:** the 30-second pass skips an `idle` row while the target is still cold and delivers it when the target is warm. The pass already delivers oldest first, eight a pass, and the first delivery starts the turn the rest join.
-- **Expiry:** at 24 hours an `idle` row is delivered, not dropped, so one quiet agent still gets everything once. It is dropped a whole TTL later only if its agent never came back.
+- **Expiry:** at 24 hours an `idle` row is delivered, not dropped, so one quiet agent still gets everything once. It is dropped a whole TTL later only if its agent never came back. A deadline the sender asked for drops the row when it passes. The day a sending machine puts on a LAN message whose sender asked for none (its outbox's lifetime) is not one, also when the message arrives as a later attempt.
 - **Replay keeps the original verdicts and send time**, as for the other held rows.
 
 ## 6. Files
@@ -81,3 +81,38 @@ Everything else that wakes today still does: reminders, "build unlocked", the wa
 | A control for the setting in Settings | It is a plain key in the settings file |
 | Holding WAN and LAN messages | A held row would lose the proof it arrived with, and review and CI notices should wake the agent |
 | Other providers | Their caches differ; measure first |
+
+## 10. The digest (a third reason)
+
+A warm agent that is between turns still pays a turn for each status that asked for nothing. With the agent's own `message_digest` setting on (`Agents update`; off by default), such a message waits and reaches the agent with others, in one turn.
+
+**What waits.** All of: the agent's setting is on; the sender is proven; the kind is `info`, `status` or `result` and was stated; the reply is `none`; not urgent; the session will still be warm ten minutes from now, has a process, no turn in flight, and a harness that takes messages into a running turn.
+
+**What goes at once.** Anything else, and always: a person's words, a quote, a provenance chain or a sensitive action; anything sensitive or with `ESCALATE=required`; files; a transcript request; a service notice or another person's agent; a message owed a receipt or numbered in its conversation; an answer to a message; a sender that waits for its person; one that would expire within ten minutes; and one that hands the agent a task or unblocks one (a task named that is for it and not taken, or its own and on hold or blocked, or filed for it by the sender in the last 15 minutes). Naming a task it is already working on does neither. So messages from other computers that are numbered or owed a receipt do not wait in this version.
+
+**When the waiting ones go.** At ten minutes, at eight messages, or with the next turn, whichever comes first. Once due they go even if the session has since gone cold; an agent that is signed out, out of quota, offline or not running keeps them until it is back. Each is its own delivery with its own marker and words, oldest first. A later message from the same sender that does not wait takes that sender's waiting ones ahead of it.
+
+**What is kept.** The held row (`hold_reason` `digest`): sender, proof, words, send time, and for a message that came in an envelope its kind. It survives a stop, a restart and an upgrade; an older build delivers it at once. The sender's expiry drops it, never AgentMux's own 24 h limit. A row delivered just before a stop is recorded by message id and not delivered again. Switching the setting off delivers what waits; a closed agent gets it as other held messages.
+
+**The sender.** `held: true, held_reason: "digest"`, with the latest time it goes. The tool text says to mark a failure, a stop or a changed head urgent: AgentMux does not read those from the words.
+
+## 11. A message never starts what it should not
+
+One rule, asked of an agent's message sent live (with files or without), relayed, sent ahead or replayed, whatever its age, after a restart too:
+
+- **An agent somebody stopped** is started by `Agents start`, the person's own message (a post of theirs in Chat included, when its pane is open), or an urgent message from one of its leads. Every other message waits, as for an agent that is not running.
+- **Any other agent with no process** (a persistent, ACP or MSP harness that crashed or was never started) is not started by a message that asks nothing (`reply: none`, not urgent). Work and urgent messages start it, and what was waiting then follows. Held work goes with what was sent before it, oldest first; a message delivered live arrives ahead of older waiting ones, which go on the next replay pass (its sender's own digest goes ahead of it, §10). Only what is ready to go counts: a waiting status is not sent ahead of work that is still held back.
+- **A job's run** (a scheduled prompt is one) that messages an agent somebody stopped, and that runs nowhere else, is a missed run, `target_stopped`: nothing is kept, so the runs do not pile up and arrive together. A job's message is not a note: an agent nobody stopped, with its pane open and no process, is started by it whether or not it asks for a reply.
+- **Waiting rows** are not let go by their 24-hour mark or a due digest. An agent that was just started and waits for its first message gets them.
+
+The agent stays registered for delivery meanwhile: the registration is its address, and a never-run agent is registered so that work can start it.
+
+**Files** ask the rule before a byte is read: a verified peer's message is held with its files, any other is refused.
+
+**Relayed.** A relayed message that waits for a start and cannot be held here (its sender is not proven) goes back to the relay once and is not claimed again while it waits. It does not count as left because the agent could not work, so no note follows.
+
+**Refused, not held.** A message from another channel on this computer to an agent that waits for a start is refused, and its sender is told.
+
+**By harness.** A persistent, ACP or MSP agent with no process is started by a delivery, so both rules apply. A harness that runs a process per turn starts one for every message and has none between turns in the ordinary way: only the stopped rule applies. A Codex App Server or a terminal is never started by a delivery.
+
+**Not asked yet:** the widget's send, the messaging bridges (Telegram, Discord, Slack, WhatsApp), the message bus, service notices and an outside assistant's message to its leader.

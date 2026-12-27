@@ -14,16 +14,16 @@ import type { AgentDisplayStatus } from "./swarm-display-status";
 import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunning";
 
 /**
- * The chip collapses the finer AgentDisplayStatus to three states:
+ * The chip collapses the finer AgentDisplayStatus to four states:
  * **working**, the agent is mid-turn, whether generating, running tools, or
  * stopping, in red (user, 2026-09-27); **question**, mid-turn and waiting on
- * the user's answer, in the theme's primary colour; and **idle**, everything
- * else, in green. The finer-grained AgentDisplayStatus is still computed and
+ * the user's answer, in the theme's primary colour; **stopped**, no process or stopped by somebody,
+ * muted; and **idle**, everything else, in green. The finer-grained AgentDisplayStatus is still computed and
  * still drives other logic (e.g. which subagent rows can be retired); only
  * what the chip shows collapses.
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §3.
  */
-type ChipStatus = "working" | "question" | "idle";
+type ChipStatus = "working" | "question" | "stopped" | "idle";
 
 /** `awaitingUser` is `isAwaitingUser(meta, agentStatus)` from swarm-line.ts,
  *  the same check as the row's "Waiting for you" line. `browserRequest` is
@@ -37,14 +37,15 @@ export function chipStatus(status: AgentDisplayStatus, awaitingUser = false, bro
         held: { stopping: status === "stopping" },
     });
     if (ranked.kind === "needs-you") return "question";
-    return isActiveStatus(ranked) ? "working" : "idle";
+    if (isActiveStatus(ranked)) return "working";
+    return status === "stopped" ? "stopped" : "idle";
 }
 
 /** The word the chip shows for its state. */
 function chipWord(chip: ChipStatus): string {
     if (chip === "working") return t("swarm.chip.working");
     if (chip === "question") return t("swarm.chip.question");
-    return t("swarm.chip.idle");
+    return chip === "stopped" ? t("swarm.chip.stopped") : t("swarm.chip.idle");
 }
 
 /** A working agent's longest-running tool call (30 s or more), as its kind of work: the chip shows it in place of the slash. */
@@ -70,6 +71,8 @@ export function AgentStatusChip(props: {
     status: AgentDisplayStatus;
     awaitingUser?: boolean;
     browserRequest?: boolean;
+    /** Somebody stopped this agent (`agent:desired`), so at rest it is "stopped", not "idle". */
+    stopped?: boolean;
     blockId?: string;
     /** The row's own long-running calls, already read for its header and buckets. Passed by a Swarm
      *  row so the chip does not classify the pane's whole transcript a second time each tick; a
@@ -77,6 +80,8 @@ export function AgentStatusChip(props: {
     rows?: Accessor<LongRunningToolRow[]>;
 }): JSX.Element {
     const chip = createMemo(() => chipStatus(props.status, props.awaitingUser, props.browserRequest));
+    // `stopped` turns only a resting chip: a turn that runs, or a question, is still what the chip says.
+    const shown = (): ChipStatus => (chip() === "idle" && props.stopped ? "stopped" : chip());
     const countdown = () => (chip() === "question" && props.blockId ? questionCountdown(props.blockId) : null);
     const tick = useTick(1000);
     const operation = createMemo(
@@ -93,16 +98,16 @@ export function AgentStatusChip(props: {
         { equals: (a, b) => a?.bucket === b?.bucket && a?.since === b?.since }
     );
     return (
-        <span class={`swarm-status-chip swarm-status-chip--${chip()}`}>
+        <span class={`swarm-status-chip swarm-status-chip--${shown()}`}>
             {/* The two animated states carry the ASCII spinner (the composer's
                 mark, one shared timer); a working agent whose current tool call has run long shows that
-                kind of work instead (ActivityAnimation); the resting state keeps a still dot. */}
-            <Show when={chip() !== "idle"} fallback={<span class="swarm-status-dot" />}>
+                kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
+            <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
                 <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
                     {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
                 </Show>
             </Show>
-            <span class="swarm-status-label">{chipWord(chip())}</span>
+            <span class="swarm-status-label">{chipWord(shown())}</span>
             <Show when={countdown()}>
                 {(cd) => (
                     <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>

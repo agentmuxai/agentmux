@@ -31,7 +31,7 @@ use super::forward::{ForwardOutcome, ForwardPeer};
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
 /// passed `delivery_tier` wrong failed silently and differently from its siblings
-/// (`docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §4).
+/// (`REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §4).
 ///
 /// Delivered means `success: true` in the body, in every tier. The LAN tier used to accept a body
 /// that omitted `success`, which echoed a delivery confirmation for a message that may never have
@@ -279,7 +279,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 mod stopped_key;
 pub(crate) mod former_slug;
-mod lan_v2;
+mod lan_v2; pub(super) mod moved_sender;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
@@ -492,7 +492,10 @@ pub(super) async fn handle_reactive_inject(
         "reactive inject request received"
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
-    Json(detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await)
+    let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
+    let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
+    super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
+    Json(answer)
 }
 
 /// Deliver an inject — verify, try this instance, then forward
@@ -513,9 +516,23 @@ pub(crate) async fn deliver(
     if crate::backend::reactive::sanitize::is_assistant_address(&req.target_agent) {
         return super::assistant::reply_to_assistant(state, caller_uid, req).await;
     }
-    let mut replay = match admit(state, auth_via, caller_uid, &mut req).await {
+    let began_ms = agentmux_common::time::now_ms();
+    let mut answer = deliver_settled(state, auth_via, caller_uid, &mut req).await;
+    // Read after `settle_terms`: only a deadline it applied is one a held copy keeps.
+    super::jekt_terms::say_deadline(&mut answer, super::jekt_terms::own_deadline_s(&req, began_ms));
+    answer
+}
+
+/// [`deliver`] for a message to an agent: settles `req`'s terms as it goes.
+async fn deliver_settled(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    caller_uid: &str,
+    req: &mut InjectionRequest,
+) -> serde_json::Value {
+    let mut replay = match admit(state, auth_via, caller_uid, req).await {
         Ok(replay) => replay,
-        Err(answer) => return flow_notes::noted(state, &req, answer),
+        Err(answer) => return flow_notes::noted(state, req, answer),
     };
     if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
 
@@ -616,6 +633,7 @@ async fn admit(
     verify_reagent_signature(req, now_unix_secs());
     super::lan_watch::during("sender signature check", verify_lan_signature(state, req)).await;
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
+    moved_sender::settle(state, auth_via, req);
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
@@ -705,7 +723,7 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
 }
 
 /// Where a jekt goes when no tier found its target live
-/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md` §5-§6).
+/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02` §5-§6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AbsentRoute {
     /// Hold it on this instance (24 h) and deliver when the agent opens here.
@@ -777,6 +795,7 @@ pub(crate) use super::hold_reason::HoldReason;
 pub(in crate::server) use super::jekt_hold::hold_for_absent_target;
 use super::jekt_hold::{hold_applies, hold_before_delivery};
 
+mod cloud_month;
 mod cloud_tier;
 pub(in crate::server) use cloud_tier::{cloud_relay_verdict, try_cloud_relay, CloudVerdict};
 
@@ -951,11 +970,11 @@ pub(super) struct UnregisterRequest {
 pub(super) async fn unregister_pane(state: &AppState, req: UnregisterRequest) -> Response {
     use crate::backend::reactive::handler::UnregisterOutcome;
 
-    // A detached agent's pane view unmounts and asks for this, though the agent stays and must stay reachable (and hold
-    // its name against an older pane of the same agent). The park is stored before the window is told: `close_pane`
-    // applies `BlockParked` to the store inside its dispatch, then tells the frontend.
-    if !req.explicit && super::app_api::agent_block::detached_and_not_stopped(&state.mstore, req.block_id.trim()) {
-        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and not stopped");
+    // An agent's pane view asks for this as it unmounts, though the agent may stay and must stay reachable (and hold its
+    // name against an older pane of the same agent): detached, or its pane closed. The × unmounts the view before
+    // `close_pane` parks the block, so a block the close will keep counts too.
+    if !req.explicit && super::app_api::agent_block::stays_without_its_view(state, req.block_id.trim()) {
+        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent stays without this view and is not stopped");
         return Json(json!({"success": true})).into_response();
     }
 
@@ -1376,7 +1395,7 @@ mod lan_direct_tests;
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
 mod deliver_tiers_tests;
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5-§6: the relay's lease
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5-§6: the relay's lease
 /// answer as a route. Holding here is the default; only "another install
 /// runs it" or an answer the relay cannot give plainly sends it to the relay.
 #[cfg(test)]

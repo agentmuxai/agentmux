@@ -68,7 +68,7 @@ interface Case {
 }
 const CASES: Case[] = [
     { id: "short", name: "Ann", host: "desk", provider: "claude" },
-    { id: "long", name: "An-agent-with-a-long-name", host: "starpower", provider: "codex" },
+    { id: "long", name: "An-agent-with-a-long-name", host: "stockroom", provider: "codex" },
 ];
 
 function nodeHtml(c: Case, left: number): string {

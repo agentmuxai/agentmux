@@ -106,7 +106,7 @@ fn the_oldest_released_shape_upgrades_with_its_rows_and_the_api_reads_them() {
     assert_eq!(s.work_board_default().unwrap().slug, "main");
 
     let conn = open(&path);
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
     let (board_id, board_num): (String, i64) = conn
         .query_row("SELECT board_id, board_num FROM db_work_cards WHERE work_id = 'a'", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
@@ -194,7 +194,7 @@ fn a_middle_released_shape_keeps_every_row_and_field_it_had() {
     assert_eq!(s.work_boards_list(true, 1).unwrap().len(), 2, "no board was added or lost");
 
     let conn = open(&path);
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
 
     // Every row and every field it had is still there, unchanged.
     let boards = |sql: &str| -> Vec<String> {
@@ -283,7 +283,7 @@ fn a_reopen_changes_nothing_and_a_lost_table_is_made_again() {
     let s = Store::open_identity_store(&path).unwrap();
     assert_eq!(s.work_board_get("#7").unwrap().unwrap().card.num, 7);
     let conn = open(&path);
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
     assert_eq!(conn.query_row("SELECT COUNT(*) FROM db_boards", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     drop(conn);
 
@@ -355,11 +355,11 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
     ] {
         assert!(indexes.iter().any(|i| i == index), "{index} is missing");
     }
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
 
     // Running it again on the current shape changes nothing and fails nothing.
     apply(&conn).unwrap();
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
 }
 
 #[test]
@@ -421,6 +421,170 @@ fn check_before_open_accepts_a_file_at_or_below_the_build_s_shape() {
     apply_through(&conn, 5).unwrap();
     check_before_open(&conn).expect("an older shape is opened, not refused");
     apply(&conn).unwrap();
-    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION);
+    assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
     check_before_open(&conn).expect("the current shape is opened");
+}
+
+/// The newest shape 0.60.93 to 0.60.96 know: they refuse a file stamped above it.
+const KNOWN_BY_0_60_96: i64 = 17;
+
+/// Every table and index, as the file declares it.
+fn declared(conn: &Connection) -> Vec<String> {
+    let mut stmt = conn.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").unwrap();
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// The stamp 0.60.97 writes on each open.
+fn stamp_as_0_60_97(conn: &Connection) {
+    conn.execute(
+        "INSERT INTO db_kanban_schema (id, version) VALUES (1, 18)
+         ON CONFLICT(id) DO UPDATE SET version = MAX(version, excluded.version)",
+        [],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_version_gone_back_to_after_this_build_prepared_the_data_still_opens_it() {
+    // The automatic rollback: this build prepares the older version's data, then does not answer.
+    let (_dir, path) = released(KNOWN_BY_0_60_96);
+    Store::open_identity_store(&path).unwrap();
+    let conn = open(&path);
+    assert!(columns(&conn, "db_work_card_prs").contains(&"named_heads".to_string()), "the new shape is there");
+    assert!(stored_version(&conn) <= KNOWN_BY_0_60_96);
+}
+
+#[test]
+fn a_file_0_60_97_stamped_is_lowered_however_often_the_two_take_turns() {
+    let (_dir, path) = released(18);
+    Store::open_identity_store(&path).unwrap();
+    let shape = declared(&open(&path));
+    for _ in 0..3 {
+        let conn = open(&path);
+        assert_eq!(stored_version(&conn), KANBAN_LOCK_VERSION);
+        stamp_as_0_60_97(&conn);
+        assert_eq!(stored_version(&conn), 18);
+        drop(conn);
+        Store::open_identity_store(&path).unwrap();
+        assert_eq!(declared(&open(&path)), shape, "taking turns changes no table");
+    }
+}
+
+#[test]
+fn a_stamp_newer_than_this_build_knows_is_never_lowered_and_stops_the_write() {
+    let (_dir, path) = released(KANBAN_SCHEMA_VERSION);
+    let conn = open(&path);
+    conn.execute("UPDATE db_kanban_schema SET version = ?1", [KANBAN_SCHEMA_VERSION + 1]).unwrap();
+    // As if a newer build had stamped it between this build's check and its transaction.
+    let refused = run(&conn, KANBAN_SCHEMA_VERSION, KANBAN_LOCK_VERSION);
+    assert!(matches!(refused, Err(StoreError::SchemaTooNew { .. })), "{refused:?}");
+    assert_eq!(stored_version(&conn), KANBAN_SCHEMA_VERSION + 1);
+}
+
+#[test]
+fn the_writes_of_0_60_96_work_on_the_new_shape_and_name_no_commit() {
+    let (_dir, path) = released(KNOWN_BY_0_60_96);
+    Store::open_identity_store(&path).unwrap();
+    let conn = open(&path);
+    // Its two inserts into the table that gained a column, as it writes them.
+    conn.execute_batch(
+        "INSERT INTO db_work_card_prs (work_id, repo, number, source, linked_at, repo_id)
+         VALUES ('a', 'acme/app', 12, 'holder', 5, NULL);
+         INSERT OR IGNORE INTO db_work_card_prs (work_id, repo, number, state, merged_at, updated_at, source, linked_at)
+         VALUES ('b', 'acme/app', 13, 'open', NULL, 0, 'holder', 5);",
+    )
+    .unwrap();
+    let mut stmt = conn.prepare("SELECT named_heads FROM db_work_card_prs ORDER BY work_id").unwrap();
+    let named: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(named, ["[]", "[]"]);
+}
+
+#[test]
+fn a_step_above_the_lock_only_adds() {
+    for step in STEPS.iter().filter(|s| s.version > KANBAN_LOCK_VERSION) {
+        for action in step.actions {
+            match action {
+                Action::Sql(sql) => {
+                    for statement in sql.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                        let adds = statement.starts_with("CREATE TABLE IF NOT EXISTS")
+                            || statement.starts_with("CREATE INDEX IF NOT EXISTS");
+                        assert!(adds && !statement.contains("REFERENCES"), "step {} is not only an addition: {statement}", step.version);
+                    }
+                }
+                Action::Columns(added) => {
+                    for column in added.iter() {
+                        let takes_old_inserts = !column.contains("NOT NULL") || column.contains("DEFAULT");
+                        assert!(column.contains(" ADD COLUMN ") && takes_old_inserts, "step {}: {column}", step.version);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Source with each run of white space, and each string continuation, made one space: SQL is often split over lines.
+fn one_line(source: &str) -> String {
+    source.replace("\\\r\n", " ").replace("\\\n", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The first statement in `source` that would break once `table` gains a column.
+fn breaks_on_a_new_column(source: &str, table: &str) -> Option<String> {
+    for lead in ["REPLACE INTO ", "SELECT * FROM ", "INTO "] {
+        let written = format!("{lead}{table}");
+        for (at, _) in source.match_indices(&written) {
+            let rest = &source[at + written.len()..];
+            if rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            // `INTO table (…)` names its columns; `INTO table VALUES` and `INTO table SELECT` don't.
+            if lead != "INTO " || rest.trim_start().starts_with("VALUES") || rest.trim_start().starts_with("SELECT") {
+                return Some(written);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_statement_that_would_break_on_a_new_column_is_found() {
+    for bad in ["INSERT OR REPLACE INTO db_x (a) VALUES (1)", "SELECT *\n  FROM db_x", "INSERT INTO db_x\n VALUES (1)", "INSERT INTO db_x \\\n SELECT a FROM y"] {
+        assert!(breaks_on_a_new_column(&one_line(bad), "db_x").is_some(), "{bad}");
+    }
+    for fine in ["INSERT INTO db_x (a) VALUES (1)", "SELECT a FROM db_x", "SELECT * FROM db_x_history"] {
+        assert_eq!(breaks_on_a_new_column(&one_line(fine), "db_x"), None, "{fine}");
+    }
+}
+
+/// This build is the older one for the next step: none of the server's code may rewrite a whole row of a Kanban table,
+/// read one by position, or insert into one without naming its columns.
+#[test]
+fn no_code_depends_on_the_columns_a_kanban_table_has_today() {
+    let tables: Vec<&str> = STEPS
+        .iter()
+        .flat_map(|s| s.actions)
+        .filter_map(|a| match a {
+            Action::Sql(sql) => Some(*sql),
+            Action::Columns(_) => None,
+        })
+        .flat_map(|sql| sql.split("CREATE TABLE IF NOT EXISTS ").skip(1))
+        .map(|rest| rest.split(|c: char| c == '(' || c.is_whitespace()).next().expect("a table name"))
+        .collect();
+    assert!(tables.contains(&"db_work_card_prs"), "{tables:?}");
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");
+    let mut folders = vec![crates.join("srv-core/src"), crates.join("srv/src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+                let source = one_line(&std::fs::read_to_string(&path).unwrap());
+                for table in &tables {
+                    assert_eq!(breaks_on_a_new_column(&source, table), None, "{name}");
+                }
+            }
+        }
+    }
 }

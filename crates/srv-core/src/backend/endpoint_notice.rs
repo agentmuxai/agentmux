@@ -164,7 +164,7 @@ mod tests {
     use super::*;
 
     const BEFORE: &str = "TZ=UTC\nOPERATOR_NOTE=keep\n";
-    const AFTER: &str = "TZ=UTC\nOPERATOR_NOTE=keep\nANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_MODEL=flint:40b-a2b\nANTHROPIC_AUTH_TOKEN=ollama\n";
+    const AFTER: &str = "TZ=UTC\nOPERATOR_NOTE=keep\nANTHROPIC_BASE_URL=http://192.0.2.64:11434\nANTHROPIC_MODEL=flint:40b-a2b\nANTHROPIC_AUTH_TOKEN=ollama\n";
 
     fn opened(now: i64) -> EndpointNoticeEvent {
         open(("a1", "lolly", "Lolly"), ("y1", "AgentY"), pointed(BEFORE, AFTER), BEFORE, AFTER, now)
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn the_event_names_the_server_and_model_and_never_a_key_or_the_old_text() {
         let event = opened(1_000);
-        assert_eq!(event.base_url.as_deref(), Some("http://192.0.2.68:11434"));
+        assert_eq!(event.base_url.as_deref(), Some("http://192.0.2.64:11434"));
         assert_eq!(event.model.as_deref(), Some("flint:40b-a2b"));
         assert_eq!((event.by.as_str(), event.state.as_str(), event.expires_at), ("AgentY", "open", 1_000 + WINDOW_MS));
         let wire = serde_json::to_string(&event).unwrap();

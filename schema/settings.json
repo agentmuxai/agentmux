@@ -447,7 +447,7 @@
         "cloud:gateway": {
           "type": "string",
           "default": "production",
-          "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default), staging, or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
+          "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default) or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
           "x-section": "Cloud and sharing"
         },
         "swarm:sharesummaries": {
@@ -1375,9 +1375,9 @@
         "dreams:assistantmaxpasses": {
           "type": "integer",
           "minimum": 0,
-          "default": 10,
-          "description": "The most Dreams passes one connected assistant is offered in 24 hours. A pass past that goes to the next runner of the group. 0 offers none.",
-          "x-section": "Agents"
+          "description": "The most Dreams passes one connected assistant is offered in 24 hours. Unset: no limit. A pass past a limit goes to the next runner of the group. 0 offers none.",
+          "x-section": "Agents",
+          "x-nodefault": "unset means no limit"
         },
         "dreams:never": {
           "type": "array",
@@ -1577,6 +1577,22 @@
           "maximum": 1440,
           "default": 10,
           "description": "Minutes an agent has been quiet after a turn before the Supervisor judges it. Most agents get their next message within minutes, so a turn's end is not judged at once: any new turn cancels the look. A question asked with the question tool pauses at once. 0 judges at the turn's end. See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D5.",
+          "x-section": "Fleet supervisor"
+        },
+        "supervisor:initiatives:quiet": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 60,
+          "description": "Minutes an agent with an initiative is idle before the Supervisor looks at it and, when an initiative has slipped, reminds it. The wait then doubles up to 4 hours until the agent runs again. 0 looks only when a turn ends. See docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I3.",
+          "x-section": "Fleet supervisor"
+        },
+        "supervisor:initiatives:busy": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 180,
+          "description": "Minutes without a look after which an agent that keeps working gets one at its next turn's end. 0 turns this off. See docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md I3.",
           "x-section": "Fleet supervisor"
         },
         "supervisor:cooldown": {

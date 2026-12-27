@@ -4,7 +4,7 @@
 // What Windows Firewall does to other computers reaching this one, where the person turns pairing on (Settings >
 // Paired devices, and the host popover that holds Pair a mobile device), with the one button that fixes it: AgentMux asks
 // Windows for permission once, through the helper in its install folder
-// (docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2 and 4.3). srv takes `lan:firewall:setup` from the AgentMux window
+// (SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.2 and 4.3). srv takes `lan:firewall:setup` from the AgentMux window
 // only, and nothing starts it but this click: a "no" to Windows' prompt is not asked again by itself.
 // reactive-coverage: the verdict is `lanFirewallAtom`, which `laninstances:firewall` keeps current; the button's answer
 // is read once, when the call returns.

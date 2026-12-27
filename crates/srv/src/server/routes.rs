@@ -778,6 +778,7 @@ declared_routes! {
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
     GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
+    POST "/api/v1/agent/memory/dream-all", Always => handle_agent_memory_dream_all;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
     // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
@@ -921,7 +922,8 @@ declared_routes! {
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
     POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
     POST "/api/v1/ui/browser/reload", Always => ui_handlers::handle_ui_browser_reload;
-    POST "/api/v1/ui/browser/eval", Always => ui_handlers::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/eval", Always => crate::server::browser_look::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/watch", Always => crate::server::browser_look::handle_ui_browser_watch;
     POST "/api/v1/ui/browser/dispatch_key", Always => ui_handlers::handle_ui_browser_dispatch_key;
     POST "/api/v1/ui/browser/focus_element", Always => ui_handlers::handle_ui_browser_focus_element;
     POST "/api/v1/ui/browser/focus_info", Never => ui_handlers::handle_ui_browser_focus_info;

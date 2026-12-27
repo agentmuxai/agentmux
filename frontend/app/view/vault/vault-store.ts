@@ -104,6 +104,7 @@ const store = createRoot(() => {
     const [signinVaults, setSigninVaults] = createSignal<Record<string, string>>({});
     const [requests, setRequests] = createSignal<VaultRequest[]>([]);
     const [uses, setUses] = createSignal<UseRequest[]>([]);
+    const [useAccounts, setUseAccounts] = createSignal<Record<string, string>>({});
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
     const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
@@ -114,7 +115,7 @@ const store = createRoot(() => {
     const [listAsOf, setListAsOf] = createSignal(-1);
     // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
     const [answerable, setAnswerable] = createSignal<string[]>([]);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, useAccounts, setUseAccounts, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -131,6 +132,9 @@ export const vaultChanges = store.changes;
 export const vaultArchived = store.archived;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
+/** The account each question about a password an agent typed is about, by the question's id. It is the person's only:
+ *  it comes with the list read through the app window, never with the `vault` event, which an agent may read. */
+export const vaultUseAccounts = store.useAccounts;
 /** Why the values couldn't be opened, when they couldn't. */
 export const vaultProblem = store.problem;
 export const vaultError = store.error;
@@ -190,6 +194,7 @@ export async function refreshVault(): Promise<void> {
             problem: string | null;
             requests: VaultRequest[];
             uses: UseRequest[];
+            accounts?: Record<string, string>;
             archived?: ArchivedEntry[];
         }>("list");
         store.setEntries(data.entries);
@@ -199,6 +204,7 @@ export async function refreshVault(): Promise<void> {
         store.setProblem(data.problem);
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setUseAccounts(data.accounts ?? {});
         store.setArchived(data.archived ?? []);
         store.setError(null);
         await refreshChanges();
@@ -283,9 +289,10 @@ export async function refreshVaultRequests(): Promise<void> {
         return;
     }
     try {
-        const data = await call<{ requests: VaultRequest[]; uses: UseRequest[] }>("requests");
+        const data = await call<{ requests: VaultRequest[]; uses: UseRequest[]; accounts?: Record<string, string> }>("requests");
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setUseAccounts(data.accounts ?? {});
     } catch (e) {
         console.log("vault: could not load agents' requests", e);
     }
@@ -320,6 +327,8 @@ export function followVault(): void {
         store.setRequests(data.requests);
         store.setUses(data.uses);
         store.setChangedMs(data.changed_ms);
+        // The event names no account: a question that needs one reads the list for it.
+        if (data.uses.some((u) => u.agent_typed && store.useAccounts()[u.id] === undefined)) void refreshVaultRequests();
         if (holders > 0) void refreshVault();
     });
 }

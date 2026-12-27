@@ -22,7 +22,8 @@ import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
-import { modelFactsForRow } from "./swarm-model-facts";
+import { InitiativesPanel } from "./swarm-initiatives";
+import { isStopped, modelFactsForRow } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
 import { phaseToDisplayStatus, type AgentDisplayStatus } from "./swarm-display-status";
@@ -329,10 +330,16 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     };
 }
 
+/** A row's status: its turn's, but "stopped" rather than a resting word once the agent has no process. A turn that
+ *  runs, as the pane or srv's live report has it, is believed over a runtime row that is late. */
+function rowDisplayStatus(node: AgentTreeNode): AgentDisplayStatus {
+    const status = phaseToDisplayStatus(node.blockId, node.agentStatus);
+    const busy = status === "working" || status === "tools" || status === "stopping" || node.agentStatus === "running";
+    return !busy && isStopped(node.blockId) ? "stopped" : status;
+}
+
 function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {
-    const displayStatus = createMemo<AgentDisplayStatus>(() =>
-        phaseToDisplayStatus(node().blockId, node().agentStatus)
-    );
+    const displayStatus = createMemo<AgentDisplayStatus>(() => rowDisplayStatus(node()));
     const collapsed = createMemo(() => model.isAgentCollapsed(node().blockId));
     const sources = createRowSources(node);
     const { blockMeta, longRunningRows, ownBackgroundRows, supervisorDecisions, rowNow } = sources;
@@ -403,6 +410,7 @@ export function AgentRow({
     const s = createRowState(node, model);
     const { activation, rowColors } = s;
     const modelFacts = createMemo(() => modelFactsForRow(s.blockMeta()));
+    const [initiativesOpen, setInitiativesOpen] = createSignal(false);
 
     return (
         <div class="swarm-agent-group" data-swarm-key={rowKey}>
@@ -443,6 +451,7 @@ export function AgentRow({
                     rowNow={s.rowNow}
                     modelFacts={modelFacts}
                     selectBox={<AgentSelectCheckbox node={node} model={model} />}
+                    onInitiatives={() => setInitiativesOpen(true)}
                 />
                 <AgentCardLines
                     node={node}
@@ -459,6 +468,9 @@ export function AgentRow({
                         {why()}
                     </div>
                 )}
+            </Show>
+            <Show when={initiativesOpen() ? node().blockId : null} keyed>
+                {(blockId) => <InitiativesPanel blockId={blockId} meta={s.blockMeta()} onClose={() => setInitiativesOpen(false)} />}
             </Show>
             <RowChildren s={s} />
         </div>

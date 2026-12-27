@@ -6,6 +6,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const createBlock = vi.hoisted(() => vi.fn(async () => "block-1"));
 const getPlatform = vi.hoisted(() => vi.fn(() => "linux"));
 const pushNotification = vi.hoisted(() => vi.fn());
+const resync = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/app/store/global", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/app/store/global")>();
+    return { ...real, atoms: { ...real.atoms, staticTabId: () => "tab-1" } };
+});
+vi.mock("@/app/store/rpc-api", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/app/store/rpc-api")>();
+    return { ...real, RpcApi: { ...real.RpcApi, ControllerResyncCommand: resync } };
+});
 vi.mock("@/app/store/flash-notifications", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/flash-notifications")>()),
     pushNotification,
@@ -27,6 +36,7 @@ describe("running a vendor's own installer", () => {
         createBlock.mockReset();
         createBlock.mockResolvedValue("block-1");
         pushNotification.mockClear();
+        resync.mockClear();
         getPlatform.mockReturnValue("linux");
     });
 
@@ -49,10 +59,10 @@ describe("running a vendor's own installer", () => {
             cmd: "/bin/sh",
             "cmd:args": ["-c", "curl -fsSL https://x.test/i.sh | bash"],
             "cmd:interactive": true,
-            "cmd:runonstart": true,
+            "cmd:runonstart": false,
             "frame:title": "Antigravity CLI",
         });
-        // Closed a while after it ends, so a saved pane is never restored and run again without a click.
+        // Closed a while after it ends.
         expect(unix["cmd:closeonexit"]).toBe(true);
         expect(unix["cmd:closeonexitdelay"]).toBe(60_000);
         const win = vendorInstallerMeta("irm https://x.test/i.ps1 | iex", "windows", "Antigravity CLI");
@@ -68,6 +78,20 @@ describe("running a vendor's own installer", () => {
         createBlock.mockClear();
         expect(await runVendorInstaller(PROVIDERS.opencode)).toBe(false);
         expect(createBlock).not.toHaveBeenCalled();
+    });
+
+    // The pane's meta says not to run on start, so this one forced start is the only run it ever gets: a resync after
+    // a backend restart finds "not on start" and leaves it (#49806).
+    it("starts the installer once, from the click", async () => {
+        expect(await runVendorInstaller(PROVIDERS.agy)).toBe(true);
+        expect(resync).toHaveBeenCalledTimes(1);
+        expect((resync.mock.calls[0] as unknown[])[1]).toEqual({ tabid: "tab-1", blockid: "block-1", forcerestart: true });
+    });
+
+    it("says so when the installer could not be started", async () => {
+        resync.mockRejectedValueOnce(new Error("no shell"));
+        expect(await runVendorInstaller(PROVIDERS.agy)).toBe(false);
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: "no shell" }));
     });
 
     it("says so when the pane could not be opened", async () => {

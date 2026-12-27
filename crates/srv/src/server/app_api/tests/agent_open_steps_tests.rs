@@ -21,6 +21,26 @@ fn set_content(store: &Store, agent_id: &str, kind: &str, content: &str) {
         .unwrap();
 }
 
+/// My Agents was open before the agent's first run and went on saying that it never ran.
+#[tokio::test]
+async fn the_open_lists_are_told_of_an_agents_first_run_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("agent-first-run", "First Run", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let told = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    for _ in 0..2 {
+        record_launch_and_tell(&state, "agent-first-run", &uuid::Uuid::new_v4().to_string(), "/home/u/agents/first-run").unwrap();
+    }
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_never_override_auth() {
     let mut def = test_agent_def("agent-env-1", "Env One", "claude", "host", 1, "");
@@ -196,9 +216,29 @@ async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_ses
     // A newer launch with no session yet says nothing: the older conversation is still the one.
     registry.upsert(&record("newer", None, 2)).unwrap();
     assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
-    // Ended on purpose: nothing to resume, not the one before it.
+    // Ended on purpose: nothing to resume, not the one before it, and not what the agent's own row still says.
     registry.upsert(&record("newer", Some(""), 2)).unwrap();
+    let row = crate::backend::storage::InstanceUpdate { session_id: Some("s-row".to_string()), ..Default::default() };
+    store.instance_update_partial("agent-resume-2", &row).unwrap().expect("the agent's row");
     assert_eq!(resume_session_for(&store, &def).await, None);
+    assert_eq!(newest_session(&store, &def.id), None, "nor does a change of account take it for the newest");
+}
+
+/// A moved, imported or spawned agent has no name in the shared registry, so no record there: its row holds the session.
+#[tokio::test]
+async fn an_agent_with_no_record_in_the_registry_resumes_the_session_in_its_own_row() {
+    use crate::backend::storage::InstanceUpdate;
+    use crate::registry::Registry;
+    let mut def = test_agent_def("agent-resume-3", "Resume Three", "codex", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    store.set_registry(std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap()));
+    let save = |sid: &str| store.instance_update_partial("agent-resume-3", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    assert_eq!(resume_session_for(&store, &def).await, None, "no session yet");
+    assert!(save("s-row").instance_name.is_empty(), "it has no name row");
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-row"));
+    save("");
+    assert_eq!(resume_session_for(&store, &def).await, None, "ended on purpose");
 }
 
 #[tokio::test]
@@ -260,6 +300,38 @@ async fn an_agent_with_no_row_here_whose_record_cannot_be_read_still_has_a_name_
         assert!(refused.starts_with("DEFINITION_UNREADABLE:") && refused.contains("Faraway") && refused.contains("newer AgentMux"), "{asked}: {refused}");
     }
     assert!(pick_openable_agent(&state, "nobody").unwrap_err().contains("AGENT_NOT_FOUND"), "a name that is nobody's is still not found");
+}
+
+fn peer(address: &str, hostname: &str, agents: &[&str]) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": hostname, "hostname": hostname, "version": "0.60.99", "address": address, "port": 29700, "auth_key": address,
+        "agents": agents, "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": ""
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_on_another_computer_is_refused_with_that_computers_name() {
+    let mut state = crate::server::tests::test_state();
+    state.hostname = "here".to_string();
+    state.lan_discovery.seed_peers_for_test(vec![
+        peer("192.0.2.1", "attic", &["Wilma", "Twin"]),
+        peer("192.0.2.2", "cellar", &["Twin", "Ada", "Zed-Bot", "Zed-3"]),
+        peer("192.0.2.3", "here", &["Nearby"]),
+    ]);
+    let refused = |wanted: &str| pick_openable_agent(&state, wanted).unwrap_err();
+    assert_eq!(refused("wilma"), "AGENT_ELSEWHERE: Wilma runs on attic");
+    assert_eq!(refused("twin"), "AGENT_ELSEWHERE: Twin runs on attic and cellar");
+    // A computer lists an agent by the name messages use, not by its display name.
+    for (wanted, listed) in [("Zed Bot", "Zed-Bot"), ("zed bot", "Zed-Bot"), ("Zed#3", "Zed-3"), ("zed-3", "Zed-3")] {
+        assert_eq!(refused(wanted), format!("AGENT_ELSEWHERE: {listed} runs on cellar"), "{wanted}");
+    }
+    assert_eq!(refused("nearby"), "AGENT_ELSEWHERE: Nearby runs in another AgentMux on this computer");
+    assert!(refused("nobody").starts_with("AGENT_NOT_FOUND: "), "{}", refused("nobody"));
+
+    let mut def = test_agent_def("ada-uid", "Ada", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert_eq!(pick_openable_agent(&state, "ada").unwrap().id, "ada-uid", "the one here is opened");
 }
 
 #[test]

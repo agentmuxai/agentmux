@@ -21,7 +21,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         PresenceStatusCommand: () => Promise.resolve({ state: "signed_out", since_ms: 0, record_version: 2 }),
         PinsListCommand: () => Promise.resolve({ lan: [], wan: [] }),
         ContactsViewCommand: () => Promise.resolve({ requests: [], contacts: [], blocked: [] }),
-        JektInstallCardCommand: () => Promise.resolve({ card: "{}", name: "narko", instance: "i", key: "k", fingerprint: "ABCD" }),
+        JektInstallCardCommand: () => Promise.resolve({ card: "{}", name: "niche", instance: "i", key: "k", fingerprint: "ABCD" }),
         MuxBusStatusCommand: () => Promise.reject(new Error("no srv")),
         MuxBusCloudConfigCommand: () => Promise.reject(new Error("no srv")),
     },
@@ -41,7 +41,7 @@ let firewall: { status: string } | null = null;
 vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings, lanFirewallAtom: () => firewall }));
 
 import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
-import { ago, DevicesSection } from "./devices-section";
+import { ago, DevicesSection, DEVICES_SETTINGS } from "./devices-section";
 
 const HOUR = 3_600_000;
 
@@ -65,6 +65,13 @@ describe("DevicesSection", () => {
         firewall = null;
     });
     afterEach(() => cleanup());
+
+    it("shows no lobby row, and Settings search leads to none", () => {
+        listDevices.mockResolvedValue({ devices: [] });
+        render(() => <DevicesSection />);
+        expect(screen.queryByText("Lobby")).toBeNull();
+        expect(Object.values(DEVICES_SETTINGS).map((entry) => entry.id)).not.toContain("devices.lobby");
+    });
 
     it("lists each device with when it paired and was last seen", async () => {
         const now = Date.now();

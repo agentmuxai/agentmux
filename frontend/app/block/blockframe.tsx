@@ -89,7 +89,7 @@ export function computeBlockColorBg(
 
 // A pane-tab pill's own colours (resting, selected, hover, bar) are `theme/paint.ts`'s `tabPaint`, the call a window
 // tab uses; the pill is stronger than the header tint on purpose, so a small pill is told from a neighbouring uncoloured one
-// (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md).
+// (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21).
 
 /** This block's identity at full strength for the theme: the active-tab
  * underline. Normalised in OKLCH so it clears 3:1 against the pill and header
@@ -106,7 +106,7 @@ export function computeBlockIdentityColor(
  * own. Must never be transparent: the pill sits on top of the header row,
  * whose background is the ACTIVE block's color — a transparent pill shows
  * that color through, so every uncolored tab appears to take on whichever
- * tab is selected (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21.md §7).
+ * tab is selected (ANALYSIS_PANE_TAB_COLOR_COLLAPSE_2026_09_21 §7).
  * Dark theme: the same fixed color this block's own header would show
  * (NON_AGENT_DEFAULT_HEADER_BG for non-agent panes). Light theme, or an
  * agent pane (whose uncolored header has no fixed color): the theme's

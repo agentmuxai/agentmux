@@ -310,7 +310,7 @@ async fn a_sign_in_names_only_the_panes_whose_turn_failed_on_the_login() {
     let elsewhere = pane(&state, &tab, "r4", "Elsewhere", "acct-b", Some(failure("auth", None, None)), false).await;
 
     let told = clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
-    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a").is_empty(), "the failure is cleared: a second report of the sign-in names no one");
     assert!(stored_failure(&state, &limited).is_some() && stored_failure(&state, &elsewhere).is_some());
     cleanup(&[&signed_out, &fine, &limited, &elsewhere]);
@@ -360,7 +360,7 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
 
     let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
     assert_eq!(cleared, 1);
-    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(stored_failure(&state, &moved).is_none(), "the failure is cleared at the relink");
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let (next, _guard) = crate::backend::reactive::held_notes::attach(&moved, "x");
@@ -371,6 +371,26 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
     assert_eq!(switch::panes_to_tell("operator", signed_out.clone(), &ids), signed_out);
     assert!(switch::panes_to_tell("operator", signed_out.clone(), &[]).is_empty(), "a pane that didn't restart is not told");
     assert!(switch::panes_to_tell(failover::ACTOR_EXPIRED, signed_out, &ids).is_empty(), "login_expiry::resume tells its own");
+    cleanup(&[&moved]);
+}
+
+#[tokio::test]
+async fn a_rebind_for_an_agent_with_no_account_linked_records_no_account_linked_reason() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let mut failed = failure("auth", None, None);
+    failed["title"] = json!(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
+    failed["atMs"] = json!(1_700_000_000_000u64);
+    let moved = pane(&state, &tab, "nolink1", "NoLink", "old", Some(failed), false).await;
+    let before = failed_panes(&state.mstore, &state.identity_store, "nolink1", "claude");
+
+    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
+    assert_eq!(cleared, 1);
+    assert_eq!(signed_out, vec![Failed {
+        block_id: moved.clone(),
+        failed_at_ms: Some(1_700_000_000_000),
+        reason: FailedReason::NoAccountLinked,
+    }]);
     cleanup(&[&moved]);
 }
 
@@ -445,7 +465,7 @@ async fn the_move_restarts_a_parked_agent_too() {
     assert!(parked.parentoref.is_empty(), "parked: no tab");
     // Stopped earlier (the idle sweep, or by hand): the move starts it, so it is wanted running from now.
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     let req = IdentityAccountMoveAgentsReq { from: "old-p".into(), to: "spare-p".into(), block_ids: vec![block.clone()] };
     let r = moves::move_agents(&state, &req).unwrap();
@@ -1415,6 +1435,40 @@ async fn an_agent_with_no_open_pane_resumes_only_its_accounts_own_conversation()
     remember("cx-b", "cx-a", "sess-b");
     state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
     assert_eq!(seed("sess-b"), Some("sess-a".to_string()));
+}
+
+/// The session of an agent that was moved, imported or spawned is in its own row alone. A change of account with no pane open
+/// records it as left like any other, so it isn't resumed on the wrong account and is there after the change back. One that was
+/// ended on purpose stays ended.
+#[tokio::test]
+async fn an_agent_whose_session_is_in_its_own_row_keeps_it_over_a_change_of_account() {
+    use crate::backend::storage::InstanceUpdate;
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let mut def = crate::backend::storage::agents::test_agent_def("imported", "Imported", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("imported", "cx-a", "codex").unwrap();
+    let save = |sid: &str| state.mstore.instance_update_partial("imported", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    let move_to = |n: usize| switch::switch_to(&state, "operator", "imported", &accounts[n], "codex", &accounts, switch::AccountSwitchWhen::Now).unwrap();
+    // What its next pane resumes (`open_agent_inner`).
+    let next = || conversations::seed(&state, "imported", "codex", crate::server::app_api::agent_open::newest_session(&state.mstore, "imported"));
+
+    assert!(save("sess-a").instance_name.is_empty(), "it has no name row, so no record in the registry");
+    assert_eq!(next().as_deref(), Some("sess-a"));
+    move_to(1);
+    assert_eq!(linked_account(&state, "imported"), ["cx-b"]);
+    assert_eq!(next(), None, "the first account's conversation is not resumed on the second");
+    move_to(0);
+    assert_eq!(next().as_deref(), Some("sess-a"), "back on its account, it is");
+
+    save("");
+    move_to(1);
+    assert_eq!(next(), None, "ended on purpose");
+    move_to(0);
+    assert_eq!(next(), None, "and a change back doesn't bring it back");
 }
 
 /// A Codex conversation lives in its account's folder: a change of account keeps it under the account left, starts a new one,

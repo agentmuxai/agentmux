@@ -98,6 +98,39 @@ pub struct CommandSupervisorSetModeData {
     pub mode: crate::backend::supervisor::SupervisorMode,
 }
 
+/// Input for supervisor.initiatives: the pane whose agent's initiatives are asked for.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSupervisorInitiativesData {
+    pub block_id: String,
+}
+
+/// Input for supervisor.save-initiative: with no `id` a new initiative for the pane's agent, else a change to that one. A
+/// field left out stays.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandSupervisorSaveInitiativeData {
+    pub block_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub aim: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub signs: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub until_ms: Option<u64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub state: Option<crate::backend::supervisor::initiative::InitiativeState>,
+}
+
 /// Caps blast radius on a bulk-stop: targets are stopped in batches of
 /// `batch_size`; if the failure rate within a completed batch exceeds
 /// `max_fail_percentage`, remaining batches are skipped. A simplified,

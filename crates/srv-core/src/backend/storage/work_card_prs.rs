@@ -413,6 +413,40 @@ pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {
     Some((repo, n.parse().ok().filter(|n| *n > 0)?))
 }
 
+/// `12` or `#12`: a pull-request number with no repository of its own.
+pub fn bare_pr_number(link: &str) -> bool {
+    let link = link.trim();
+    let digits = link.strip_prefix('#').unwrap_or(link);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The address to store for `link`. A bare number on a card that names no repository is read in
+/// `checkout` and returned as a pull-request address. `checkout` is not stored. A bare number that
+/// names no GitHub repository is an error. Any other link is returned unchanged.
+pub fn address_for_card(link: &str, card_repo: &str, checkout: &str) -> Result<String, ()> {
+    let link = link.trim();
+    let named = parse_pr_ref(link, card_repo).is_some() || !bare_pr_number(link) || !card_repo.trim().is_empty();
+    if named {
+        return Ok(link.to_string());
+    }
+    match parse_pr_ref(link, checkout) {
+        Some((repo, n)) => Ok(pr_url(&repo, n)),
+        None => Err(()),
+    }
+}
+
+/// The pull request `link` names. A bare number is read in the card's repository, or in `checkout`
+/// when the card names none. `checkout` is not stored.
+pub fn parse_pr_for_card(link: &str, card_repo: &str, checkout: &str) -> Option<(String, u64)> {
+    if let Some(found) = parse_pr_ref(link, card_repo) {
+        return Some(found);
+    }
+    if card_repo.trim().is_empty() && bare_pr_number(link) {
+        return parse_pr_ref(link, checkout);
+    }
+    None
+}
+
 /// The address of a pull request.
 pub fn pr_url(repo: &str, number: u64) -> String {
     format!("https://github.com/{repo}/pull/{number}")
@@ -837,13 +871,25 @@ impl Store {
     }
 
     /// Link a task to a pull request from `source` (a holder, a hand-in, a person, a tag). A card with no address
-    /// takes this one: the address is what the merge loop asks GitHub about. Returns whether the list changed.
+    /// takes this one, and so does a card whose address names another repository when this one is the task's own: the
+    /// address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
         if changed {
-            tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1 AND pr_url = ''", params![work_id, pr_url(repo, number)])?;
+            let (card_repo, card_url): (String, String) = tx
+                .query_row("SELECT repo, pr_url FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+                .unwrap_or_default();
+            let gives_way = super::work_prs::gives_way(&card_repo, &card_url, repo);
+            if gives_way {
+                // What was learned about the one before is not this one's.
+                tx.execute("DELETE FROM db_work_prs WHERE work_id = ?1", params![work_id])?;
+            }
+            if gives_way || card_url.is_empty() {
+                tx.execute("UPDATE db_work_cards SET pr_url = ?2 WHERE work_id = ?1", params![work_id, pr_url(repo, number)])?;
+            }
         }
         tx.commit()?;
         Ok(changed)

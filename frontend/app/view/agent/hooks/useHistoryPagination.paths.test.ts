@@ -396,6 +396,28 @@ describe("a history read that fails", () => {
     });
 });
 
+describe("whether the first read has ended", () => {
+    it("is still opening until the history is there, and an offset of 0 says nothing before that", async () => {
+        count(500);
+        range();
+        const m = mount();
+        expect(m.hook.opening()).toBe(true);
+        expect(m.hook.historyOffset()).toBe(0);
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(false);
+        expect(m.hook.historyOffset()).toBe(300);
+    });
+
+    it("says when it ended without the history", async () => {
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockRejectedValue(new Error("no such block"));
+        const m = mount();
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(true);
+    });
+});
+
 describe("a snapshot read for the agent", () => {
     const v2 = (over: Record<string, unknown> = {}) => ({
         schemaVersion: 2,

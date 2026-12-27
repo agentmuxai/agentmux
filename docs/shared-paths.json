@@ -109,6 +109,7 @@
         "crates/srv/src/server/reactive.rs",
         "crates/srv/src/server/reactive/channel_v2.rs",
         "crates/srv/src/server/reactive/forward_tiers.rs",
+        "crates/srv/src/server/reactive/moved_sender.rs",
         "crates/srv/src/server/reactive/registration_flags.rs",
         "crates/srv/src/server/work_done.rs"
       ],

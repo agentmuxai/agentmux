@@ -913,3 +913,13 @@ describe("which computer answers", () => {
         expect(button()).toBeNull();
     });
 });
+
+describe("the name the Claude steps give the connector", () => {
+    const claude = () => ASSISTANT_VENDORS.find((v) => v.id === "claude")!;
+
+    it("is AgentMux, and AgentMux Staging only for a staging address", () => {
+        expect(claude().steps("https://cloud.example.test/api/assistant/mcp")).toContain("Name: AgentMux. ");
+        expect(claude().steps("https://muxbus.staging.agentmux.ai/api/assistant/mcp")).toContain("Name: AgentMux Staging. ");
+        expect(claude().steps()).not.toContain("Staging");
+    });
+});

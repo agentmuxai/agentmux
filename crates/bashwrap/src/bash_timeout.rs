@@ -76,6 +76,13 @@ pub fn timeout_for(fields: &serde_json::Map<String, Value>, default_ms: Option<u
     set.filter(|t| *t > default_ms).map(|_| default_ms)
 }
 
+/// The timeout the call runs with, [`timeout_for`] applied. Once it is over, the CLI has stopped the call or moved it to the
+/// background: one that still runs no longer has the agent waiting for it.
+pub fn waited_for(tool_input: &Value, default_ms: Option<u64>) -> Option<u64> {
+    let fields = tool_input.as_object()?;
+    timeout_for(fields, default_ms).or(timeout_of(fields).ok()?).or(default_ms)
+}
+
 /// The hook's `updatedInput` answer for this Bash call, or `None` to leave it alone. Every other field the
 /// model set is carried through, as `updatedInput` replaces the whole input.
 pub fn response(tool_input: &Value, default_ms: Option<u64>) -> Option<Value> {
@@ -88,7 +95,11 @@ pub fn response(tool_input: &Value, default_ms: Option<u64>) -> Option<Value> {
 
 /// [`response`] with the default read from this process's environment (the CLI's, which it inherits).
 pub fn response_from_env(tool_input: &Value) -> Option<Value> {
-    response(tool_input, std::env::var(DEFAULT_ENV).ok().and_then(|v| v.trim().parse().ok()))
+    response(tool_input, default_from_env())
+}
+
+pub fn default_from_env() -> Option<u64> {
+    std::env::var(DEFAULT_ENV).ok().and_then(|v| v.trim().parse().ok())
 }
 
 #[cfg(test)]

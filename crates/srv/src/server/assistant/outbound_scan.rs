@@ -170,7 +170,7 @@ mod tests {
     use super::*;
 
     fn kinds(text: &str) -> Vec<&'static str> {
-        find_with(text, &["narko".to_string()])
+        find_with(text, &["niche".to_string()])
     }
 
     #[test]
@@ -204,7 +204,7 @@ mod tests {
         assert_eq!(kinds("on fe80::1ff:fe23:4567:890a or ::1"), vec![IP]);
         assert_eq!(kinds("reach build-box.local first"), vec![HOST]);
         assert_eq!(kinds("it listens on localhost"), vec![HOST]);
-        assert_eq!(kinds("it ran on Narko last night"), vec![HOST], "this computer's own name");
+        assert_eq!(kinds("it ran on Niche last night"), vec![HOST], "this computer's own name");
         assert_eq!(kinds(&format!("role {}:aws:iam::{}:root", "arn", "123456789012")), vec![AWS]);
         assert_eq!(kinds("the account is 123456789012"), vec![AWS]);
         assert_eq!(kinds("see C:\\Users\\jo\\work and D:/data"), vec![PATH]);
@@ -215,9 +215,9 @@ mod tests {
 
     #[test]
     fn this_computers_name_is_refused_from_the_os_hostname_and_its_short_form() {
-        assert!(screen("it ran on Narko.lan.example last night", "narko.lan.example").is_err());
-        assert!(screen("it ran on narko last night", "Narko.local").is_err(), "the short form of a dotted hostname");
-        assert!(screen("it ran on a build machine last night", "narko").is_ok());
+        assert!(screen("it ran on Niche.lan.example last night", "niche.lan.example").is_err());
+        assert!(screen("it ran on niche last night", "Niche.local").is_err(), "the short form of a dotted hostname");
+        assert!(screen("it ran on a build machine last night", "niche").is_ok());
         assert_eq!(own_host_names("  ").iter().filter(|n| n.is_empty()).count(), 0, "no empty name is ever a match");
     }
 

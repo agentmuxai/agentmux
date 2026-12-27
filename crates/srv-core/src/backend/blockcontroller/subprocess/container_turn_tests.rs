@@ -642,6 +642,44 @@ async fn a_message_waiting_behind_a_command_in_the_background_is_delivered_after
     assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
 }
 
+/// What runs as a pane's notes are taken (the factory rules) asks its controller for its status, which takes the
+/// controller's lock. Ending an exec takes notes for the waiting message, so that run must come before the lock: under it,
+/// the agent would hang with the message still queued.
+#[tokio::test]
+async fn what_runs_as_notes_are_taken_for_a_waiting_message_finds_the_controller_unlocked() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let block = unique("blk");
+    let ctrl = controller(&block, None);
+    ctrl.inner.lock().unwrap().pass.grace = Duration::from_millis(100);
+    // Whether the lock could be had, each time the run came for this pane.
+    let had = Arc::new(Mutex::new(Vec::new()));
+    let (seen, asked, mine) = (had.clone(), ctrl.clone(), block.clone());
+    crate::backend::reactive::held_notes::set_before_take(move |pane| {
+        if pane != mine {
+            return;
+        }
+        // Tried, not waited for: a wait would hang the test where the caller holds it. Others hold it only briefly.
+        let free = (0..200).any(|_| {
+            let free = asked.inner.try_lock().is_ok();
+            if !free {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            free
+        });
+        seen.lock().unwrap().push(free);
+    });
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+    wait_for("the CLI to answer", || ctrl.inner.lock().unwrap().pass.over).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("the answer you waited for")).unwrap();
+    wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    wait_done(&ctrl).await;
+
+    let had = had.lock().unwrap();
+    assert!(!had.is_empty() && had.iter().all(|free| *free), "{had:?}");
+}
+
 /// The first turn's answer was complete when its exec was ended for the waiting message: it is not reported as an
 /// interrupted turn.
 #[tokio::test]
@@ -866,7 +904,7 @@ fn startup_checking_image(ctrl: &SubprocessController, cm: crate::backend::conta
     }));
 }
 
-// The worker that started on narko with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
+// The worker that started on niche with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
 // must not get as far as a turn.
 #[tokio::test]
 async fn an_agent_whose_image_lacks_the_agentmux_tools_is_refused_at_start_and_runs_no_turn() {
@@ -2058,6 +2096,35 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
     let retried = &uploaded(&fake)[2];
     assert!(retried.contains("pong"), "the earlier answer is in the record: {retried}");
     assert!(retried.ends_with("two"), "and the message follows it: {retried}");
+}
+
+#[tokio::test]
+async fn starting_over_leaves_a_command_first_and_gives_the_record_next() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    // A stored Claude pane: its messages are written to its transcript, which the record is built from.
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentOutputFormat".to_string(), serde_json::json!("claude-stream-json"));
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), meta, ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let files = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, Some(Arc::new(Broker::new())), None, Some(store), Some(files), None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("/compact keep the plan")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    let retried = uploaded(&fake)[2].clone();
+    assert!(retried.starts_with("/compact"), "the command is first: {retried}");
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("three")).unwrap();
+    wait_for("the next turn", || fake.execs(Kind::Turn).len() == 4 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let next = uploaded(&fake)[3].clone();
+    assert!(next.ends_with("three") && next.len() > "three".len() && next.contains("one"), "the record goes with the next message: {next}");
 }
 
 /// A container whose first start fails and whose later ones work.

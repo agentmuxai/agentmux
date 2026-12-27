@@ -11,9 +11,8 @@
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { isFailure } from "@/app/selection/selection-machine";
 import type { SummaryClick } from "@/app/statusbar/summary";
-import { goToAnswerPlace } from "@/app/statusbar/summary-go";
+import { goToAnswerPlace, goToVaultRequest } from "@/app/statusbar/summary-go";
 import { revealBlock } from "@/app/util/reveal-block";
-import { openVaultAt } from "@/app/view/vault/open-vault";
 import { BridgeError, ERR } from "./widget-bridge";
 
 /** Every agent, running or not, is found here. */
@@ -28,7 +27,7 @@ export async function showWaitingPlace(click: SummaryClick): Promise<void> {
             return;
         }
         case "vault":
-            return openVaultAt(click.id);
+            return goToVaultRequest(click.id, click.pane);
         case "app":
             return goToAnswerPlace(click.kind, click.key);
         case "kanban":

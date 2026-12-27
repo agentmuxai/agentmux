@@ -3,7 +3,7 @@
 **Status:** retro
 
 **Date:** 2026-03-24
-**Related:** [`OFFLINE_CRASH_ANALYSIS`](../analysis/offline-crash.md), PR #214, commit `15c9a1a`
+**Related:** `OFFLINE_CRASH_ANALYSIS`, PR #214, commit `15c9a1a`
 
 ---
 
@@ -123,4 +123,4 @@ The enriched `backend-terminated` event showed the exit code. It looked informat
 - **`backendStatusAtom` init** — still `"running"`, should be `"connecting"`
 - **Version link** — still active when offline (spec said to suppress it)
 
-All of these are tracked as Phase 2 items in [`OFFLINE_CRASH_ANALYSIS`](../analysis/offline-crash.md).
+All of these are tracked as Phase 2 items in `OFFLINE_CRASH_ANALYSIS`.

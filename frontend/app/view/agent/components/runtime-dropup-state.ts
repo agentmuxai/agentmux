@@ -105,7 +105,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const routeModel = () => routeModelOf(props.blockAtom()?.meta);
     const routes = createRoutePanel(props);
 
-    const { replyModel, replyMismatchId } = createReplyFacts(props, sig, shown, routeModel);
+    const { replyModel, replyMismatchId } = createReplyFacts(props, sig, shown, () => routeModel() || isHarness());
     const compactSummary = (): string => {
         if (isHarness()) {
             const effort = runningEffort();

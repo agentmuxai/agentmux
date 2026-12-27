@@ -61,6 +61,7 @@
 
 pub mod carry_forward;
 pub(crate) mod carry_missed;
+mod carry_record;
 pub mod m0002_block_zones_v1;
 pub mod m0003_template_sessions_v1;
 pub mod m0007_agents_consolidate;
@@ -122,6 +123,7 @@ mod phase5_tests;
 
 pub(crate) use schema_probe::table_exists;
 
+pub use carry_missed::retry_at_start as retry_carry_missed;
 pub use gate::data_needs_preparing;
 pub use gate::refuse_if_real_home_would_move;
 pub use runner::count_pending_migrations;

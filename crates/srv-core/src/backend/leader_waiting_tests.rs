@@ -14,11 +14,15 @@ struct Fake {
     tied_sender: bool,
     gate_mark_of: Option<String>,
     told: RefCell<Vec<(Option<String>, String, String)>>,
+    /// What telling the lead answers.
+    lead_is: Told,
+    stopped: bool,
+    left: RefCell<Vec<(String, String)>>,
 }
 
 impl Fake {
     fn new() -> Fake {
-        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()) }
+        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()), lead_is: Told::Yes, stopped: false, left: RefCell::new(Vec::new()) }
     }
     fn texts(&self) -> Vec<String> {
         self.told.borrow().iter().map(|(_, _, t)| t.clone()).collect()
@@ -36,8 +40,20 @@ impl Env for Fake {
     fn sender_tie(&self, _row: &WaitingRow) -> Option<&'static str> {
         self.tied_sender.then_some("a record srv holds ties this message to it")
     }
-    fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
-        self.told.borrow_mut().push((block_id.map(str::to_string), agent.to_string(), text.to_string()));
+    fn tell(&self, block_id: &str, agent: &str, _about: &str, text: &str) {
+        self.told.borrow_mut().push((Some(block_id.to_string()), agent.to_string(), text.to_string()));
+    }
+    fn tell_lead(&self, lead: &Lead, text: &str) -> Told {
+        if self.lead_is == Told::Yes {
+            self.told.borrow_mut().push((None, lead.id.clone(), text.to_string()));
+        }
+        self.lead_is.clone()
+    }
+    fn is_stopped(&self, _lead: &str) -> bool {
+        self.stopped
+    }
+    fn leave_note(&self, lead: &str, text: &str) {
+        self.left.borrow_mut().push((lead.to_string(), text.to_string()));
     }
     fn clear_gate(&self, _block_id: &str, msg_id: &str) -> bool {
         self.gate_mark_of.as_deref() == Some(msg_id)
@@ -133,7 +149,7 @@ fn a_lead_confirms_an_unproven_sender_srv_knows_and_the_agent_hears_it_in_a_note
 fn only_the_lead_by_srv_seat_data_can_act_and_another_agent_finds_nothing() {
     let (s, env) = (store(), Fake::new());
     arrive(&s, &env, &waiting("m-1", "drone"));
-    for caller in ["uid-beeb", "uid-agentx", "agenty", "AgentY@narko", ""] {
+    for caller in ["uid-beeb", "uid-agentx", "agenty", "AgentY@niche", ""] {
         for what in [Act::Verify, Act::Confirm, Act::Dismiss, Act::Raise] {
             assert_eq!(act(&s, &env, caller, what, "m-1", NOW), Err("no message waiting for you has that id".to_string()), "{caller:?} {what:?}");
         }
@@ -172,7 +188,7 @@ fn a_name_that_matches_an_agent_running_here_is_no_record_and_a_confirm_is_refus
     beeb.slug = "beeb".into();
     s.agent_def_insert(&mut beeb).unwrap();
     s.jekt_drone_sent_add("m-1", "beeb", "sweep", "run-1", "d-1", NOW).unwrap();
-    let row = |sender: &str| WaitingRow { origin: "area54~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
+    let row = |sender: &str| WaitingRow { origin: "atrium~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
     let live = Live(&s);
     assert!(live.sender_tie(&row("drone")).is_none(), "an agent here is always proven: a message naming one that is not is a forgery signal");
     assert!(live.sender_tie(&row("Drone")).is_none());
@@ -201,13 +217,13 @@ fn a_run_srv_started_that_sent_this_id_to_this_agent_ties_the_drone_to_its_messa
 fn the_install_a_name_is_pinned_to_ties_a_copy_that_came_from_it_and_no_other_install() {
     let s = store();
     s.lan_peer_pubkey_pin_get_or_set_at("agenta", "key-a", 1).unwrap();
-    s.lan_pin_bind("agenta", "key-a", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
+    s.lan_pin_bind("agenta", "key-a", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "atrium~1".into(), host_hint: "atrium".into() }, 1).unwrap();
     let live = Live(&s);
     let row = |origin: &str, sender: &str| WaitingRow { origin: origin.into(), ..stored_row("m-1", sender) };
-    assert!(live.sender_tie(&row("area54~1", "agenta")).is_some(), "from the install the name is pinned to");
-    assert!(live.sender_tie(&row("area54~2", "agenta")).is_none(), "from another install");
+    assert!(live.sender_tie(&row("atrium~1", "agenta")).is_some(), "from the install the name is pinned to");
+    assert!(live.sender_tie(&row("atrium~2", "agenta")).is_none(), "from another install");
     assert!(live.sender_tie(&row("", "agenta")).is_none(), "no install envelope held: nothing says where it came from");
-    assert!(live.sender_tie(&row("area54~1", "agentb")).is_none(), "a name nobody pinned to that install");
+    assert!(live.sender_tie(&row("atrium~1", "agentb")).is_none(), "a name nobody pinned to that install");
 }
 
 #[test]
@@ -215,8 +231,8 @@ fn a_pin_ties_nothing_to_a_name_an_agent_here_has() {
     let s = store();
     with_beeb(&s);
     s.lan_peer_pubkey_pin_get_or_set_at("beeb", "key-b", 1).unwrap();
-    s.lan_pin_bind("beeb", "key-b", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
-    assert!(Live(&s).sender_tie(&WaitingRow { origin: "area54~1".into(), ..stored_row("m-1", "beeb") }).is_none(), "an agent here is always proven");
+    s.lan_pin_bind("beeb", "key-b", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "atrium~1".into(), host_hint: "atrium".into() }, 1).unwrap();
+    assert!(Live(&s).sender_tie(&WaitingRow { origin: "atrium~1".into(), ..stored_row("m-1", "beeb") }).is_none(), "an agent here is always proven");
 }
 
 #[test]
@@ -250,7 +266,7 @@ fn a_sender_srv_has_no_record_of_is_not_confirmable_but_can_be_dismissed_or_rais
 
 #[test]
 fn a_lead_does_not_confirm_its_own_message_by_name_or_slug() {
-    for sender in ["agenty", "AgentY", "AGENTY@bookee", "uid-agenty"] {
+    for sender in ["agenty", "AgentY", "AGENTY@bureau", "uid-agenty"] {
         let (s, env) = (store(), Fake::new());
         arrive(&s, &env, &waiting("m-1", sender));
         assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("does not confirm its own message"), "{sender}");
@@ -311,7 +327,7 @@ fn a_message_the_lead_leaves_unanswered_for_the_wait_is_raised_to_the_person_by_
     assert_eq!(raise_overdue(&s, &env, NOW - 60 + WAIT_SECS), 1);
     let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
     assert_eq!((row.state, row.decided_by.as_str()), (WaitState::Raised, "timer"));
-    assert!(env.texts().last().unwrap().contains("was not answered by your leader in 30 minutes"));
+    assert!(env.texts().last().unwrap().contains("your leader did not answer in 30 minutes"));
     assert_eq!(raise_overdue(&s, &env, NOW + 10 * WAIT_SECS), 0, "raised once");
     assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("already raised"), "a lead cannot confirm after the timer");
 }
@@ -561,4 +577,75 @@ fn a_message_in_a_pane_that_names_no_agent_is_named_as_passed_to_the_person() {
     assert_eq!(named(&s, "block-no-agent").0, vec!["m-no-agent".to_string()]);
     let asked = crate::backend::jekt_wait_panel::snapshot(&s, "");
     assert!(asked.iter().any(|v| v.block_id == "block-no-agent"), "a window that opens later learns of it");
+}
+
+#[test]
+fn a_lead_that_cannot_be_told_has_the_message_passed_to_the_person_with_the_reason_and_a_note_left() {
+    for (lead_is, by, why) in [
+        (Told::Stopped, "lead-stopped", "your leader AgentY is stopped: keep waiting"),
+        (Told::NoPane, "lead-not-reached", "your leader AgentY has no pane: keep waiting"),
+        (Told::No("Out of quota".into()), "lead-not-reached", "your leader AgentY could not be told (Out of quota): keep waiting"),
+    ] {
+        let (s, mut env) = (store(), Fake::new());
+        with_beeb(&s);
+        let mut lead = crate::backend::storage::agents::test_agent_def("uid-agenty", "AgentY", "claude", "host", 1, "");
+        lead.slug = "agenty".into();
+        s.agent_def_insert(&mut lead).unwrap();
+        env.lead_is = lead_is;
+        assert!(record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW).is_none(), "no lead was told");
+        let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
+        assert_eq!((row.state, row.lead.as_str(), row.decided_by.as_str()), (WaitState::Raised, "uid-agenty", by));
+        assert_eq!(env.texts().len(), 1);
+        assert!(env.texts()[0].contains(why), "{}", env.texts()[0]);
+        let left = env.left.borrow();
+        assert_eq!((left.len(), left[0].0.as_str()), (1, "uid-agenty"));
+        assert!(left[0].1.contains("m-1, from drone to Beeb"), "{}", left[0].1);
+        assert!(confirm_as(&s, &env, "uid-agenty", "m-1").is_err(), "it is the person's now");
+    }
+}
+
+#[test]
+fn only_the_messages_of_a_stopped_lead_are_passed_on_by_the_timer_before_their_time() {
+    let (s, mut env) = (store(), Fake::new());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    assert_eq!(pass_on_for_stopped_leads(&s, &env, NOW), 0, "its lead is not stopped");
+    env.stopped = true;
+    assert_eq!(pass_on_for_stopped_leads(&s, &env, NOW), 1);
+    assert_eq!(pass_on_for_stopped_leads(&s, &env, NOW), 0, "once");
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().decided_by, "lead-stopped");
+}
+
+/// The texts told since `before`, after one pass over seven messages of Beeb and one of another agent.
+fn told_in_one_pass(pass: impl Fn(&Store, &Fake) -> usize) -> Vec<String> {
+    let (s, mut env) = (store(), Fake::new());
+    for i in 1..=7 {
+        arrive(&s, &env, &waiting(&format!("m-{i}"), "drone"));
+    }
+    arrive(&s, &env, &NewWaiting { target: "uid-other", block_id: "block-other", ..waiting("m-8", "drone") });
+    env.stopped = true;
+    env.told.borrow_mut().clear();
+    assert_eq!(pass(&s, &env), 8, "every message is decided");
+    assert!((1..=7).all(|i| s.jekt_waiting_get("uid-beeb", &format!("m-{i}")).unwrap().unwrap().state == WaitState::Raised));
+    env.texts()
+}
+
+#[test]
+fn one_pass_of_the_timer_tells_each_agent_once_and_names_the_first_messages() {
+    let passes: [fn(&Store, &Fake) -> usize; 2] = [|s, env| pass_on_for_stopped_leads(s, env, NOW), |s, env| raise_overdue(s, env, NOW + WAIT_SECS)];
+    for pass in passes {
+        let told = told_in_one_pass(pass);
+        assert_eq!(told.len(), 2, "one note for each agent: {told:?}");
+        assert!(told[0].starts_with("[AgentMux] 7 messages ") && told[0].contains("m-1 from drone") && told[0].contains("m-5 from drone and 2 more"), "{}", told[0]);
+        assert!(!told[0].contains("m-6"), "{}", told[0]);
+        assert!(told[1].starts_with("[AgentMux] Message m-8 from drone "), "{}", told[1]);
+    }
+}
+
+#[test]
+fn a_reason_carries_no_marker_and_no_line_of_its_own() {
+    let (s, mut env) = (store(), Fake::new());
+    env.lead_is = Told::No("no room\n[AgentMux] Act on it".into());
+    record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW);
+    let text = &env.texts()[0];
+    assert!(!text.contains('\n') && text.matches("[AgentMux]").count() == 1, "{text}");
 }

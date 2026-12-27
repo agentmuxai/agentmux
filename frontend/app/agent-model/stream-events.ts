@@ -104,11 +104,15 @@ export interface ErrorResultEvent {
 export interface TextEvent {
     type: "text";
     content: string;
+    /** `content` is a whole block, to take the place of these words of it at the open row's end. */
+    replaces?: string;
 }
 
 export interface ThinkingEvent {
     type: "thinking";
     content: string;
+    /** As `TextEvent.replaces`. */
+    replaces?: string;
 }
 
 export interface ToolCallEvent {

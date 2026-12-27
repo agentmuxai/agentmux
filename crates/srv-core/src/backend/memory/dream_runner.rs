@@ -189,6 +189,20 @@ fn record_result(store: &Store, dream_id: &str, built: &Built, caps_hit: &[Strin
     }
 }
 
+/// A pass's time: the `now_ms` it was started with, moved on by the time it has run since, so that an end is stamped
+/// when it happens. A pass can wait a long while for its model or assistant.
+#[derive(Clone, Copy)]
+struct Clock {
+    start_ms: i64,
+    began: std::time::Instant,
+}
+
+impl Clock {
+    fn stamp(&self) -> i64 {
+        self.start_ms + self.began.elapsed().as_millis() as i64
+    }
+}
+
 fn finish(store: &Store, dream_id: &str, to: &str, detail: &str, now_ms: i64) -> Result<(), String> {
     let moved = store.dream_move(dream_id, state::RUNNING, to, detail, "", now_ms).map_err(|e| e.to_string())?;
     if moved { Ok(()) } else { Err(format!("dream {dream_id} was not running when it ended")) }
@@ -216,20 +230,21 @@ where
     if !store.dream_move(pass.dream_id, state::QUEUED, state::RUNNING, "", "", now_ms).map_err(|e| e.to_string())? {
         return Ok(End::NotQueued);
     }
-    let ended = run_started(store, pass, now_ms, call, checker).await;
+    let clock = Clock { start_ms: now_ms, began: std::time::Instant::now() };
+    let ended = run_started(store, pass, clock, call, checker).await;
     if let Err(why) = &ended {
         // Best effort: if the store is what failed, this may fail too, and the caller has the error to log. A pass that
         // had reached `checking` is failed from there.
         let note = format!("the record could not be written: {why}");
-        if finish(store, pass.dream_id, state::FAILED, &note, now_ms).is_err() {
-            let _ = store.dream_move(pass.dream_id, state::CHECKING, state::FAILED, &note, "", now_ms);
+        if finish(store, pass.dream_id, state::FAILED, &note, clock.stamp()).is_err() {
+            let _ = store.dream_move(pass.dream_id, state::CHECKING, state::FAILED, &note, "", clock.stamp());
         }
     }
     ended
 }
 
 /// The dream is `running`.
-async fn run_started<F, Fut, G, GFut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F, checker: Option<Checker<G>>) -> Result<End, String>
+async fn run_started<F, Fut, G, GFut>(store: &Store, pass: &Pass<'_>, clock: Clock, call: F, checker: Option<Checker<G>>) -> Result<End, String>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
@@ -250,17 +265,17 @@ where
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
         Err(Refused::Nothing) => {
-            finish(store, pass.dream_id, state::HELD, "nothing to read", now_ms)?;
+            finish(store, pass.dream_id, state::HELD, "nothing to read", clock.stamp())?;
             return Ok(End::Held("nothing to read".into()));
         }
         Err(e) => {
             let why = format!("the prompt was not built: {e:?}");
-            finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
+            finish(store, pass.dream_id, state::FAILED, &why, clock.stamp())?;
             return Ok(End::Failed(why));
         }
     };
     if let Some(why) = checker.as_ref().and_then(|c| held_before_sending(c, pass.caps.max_pass_micro_usd)) {
-        finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+        finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
         return Ok(End::Held(why));
     }
     let answer = match call(built.prompt.clone()).await {
@@ -271,11 +286,11 @@ where
             }
             if e.skip {
                 let why = format!("skipped: {}", e.reason);
-                finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
                 return Ok(End::Held(why));
             }
             let why = format!("the model call failed: {}", e.reason);
-            finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
+            finish(store, pass.dream_id, state::FAILED, &why, clock.stamp())?;
             return Ok(End::Failed(why));
         }
     };
@@ -285,38 +300,38 @@ where
     let judged = judge(pass, &built, &omitted, &answer.text);
     record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
     if judged.checked.is_ok() {
-        record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
-        record_gives(store, pass, &judged.planned, now_ms)?;
+        record_settled(store, pass.dream_id, &judged.settled, clock.start_ms)?;
+        record_gives(store, pass, &judged.planned, clock.start_ms)?;
         record_pointers(store, pass.dream_id, &judged.pointed)?;
-        pollination_global::record(store, pass.dream_id, pass.source_agent, &judged.proposed, now_ms);
+        pollination_global::record(store, pass.dream_id, pass.source_agent, &judged.proposed, clock.start_ms);
     }
 
     match judged.checked {
         Err(why) => {
             let why = format!("the answer was refused: {why}");
-            finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
+            finish(store, pass.dream_id, state::FAILED, &why, clock.stamp())?;
             Ok(End::Failed(why))
         }
         Ok(outcome) => match checker {
             None => {
                 store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
-                finish(store, pass.dream_id, state::READY, "", now_ms)?;
+                finish(store, pass.dream_id, state::READY, "", clock.stamp())?;
                 Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
             }
             Some(c) => {
                 // The proposer's call used the pass's whole budget: the check is not made, and nothing is applied.
                 if super::dream_budget::pass_cap_reached(answer.cost_usd, pass.caps.max_pass_micro_usd) {
                     let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
-                    finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                    finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
                     return Ok(End::Held(why));
                 }
                 // And the check is not made when, at its worst, it would take the pass past the cap.
                 if check_would_pass_the_cap(pass, &built, &omitted, &outcome, c.price, answer.cost_usd) {
                     let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
-                    finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                    finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
                     return Ok(End::Held(why));
                 }
-                check_and_record(store, pass, &built, &omitted, outcome, c, now_ms).await
+                check_and_record(store, pass, &built, &omitted, outcome, c, clock).await
             }
         },
     }
@@ -529,7 +544,7 @@ async fn check_and_record<G, GFut>(
     omitted: &[String],
     outcome: dream_proposal::Outcome,
     checker: Checker<G>,
-    now_ms: i64,
+    clock: Clock,
 ) -> Result<End, String>
 where
     G: FnOnce(String) -> GFut,
@@ -541,15 +556,15 @@ where
     // Read once, before the checker's call takes `checker.call`: the proposer has answered, so the flag is final.
     let autonomous = checker.autonomous();
     store.dream_ops_insert(id, &all).map_err(|e| e.to_string())?;
-    if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", now_ms).map_err(|e| e.to_string())? {
+    if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", clock.stamp()).map_err(|e| e.to_string())? {
         return Err(format!("dream {id} was not running when its proposal was recorded"));
     }
     if all.is_empty() {
         if autonomous {
-            move_from_checking(store, id, state::APPLIED, "", now_ms)?;
+            move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
             return Ok(End::Nothing { dropped });
         }
-        move_from_checking(store, id, state::READY, "", now_ms)?;
+        move_from_checking(store, id, state::READY, "", clock.stamp())?;
         return Ok(End::Ready { ops: 0, dropped });
     }
 
@@ -606,12 +621,12 @@ where
 
     let refused = all.len() - approved;
     if !autonomous {
-        move_from_checking(store, id, state::READY, "", now_ms)?;
+        move_from_checking(store, id, state::READY, "", clock.stamp())?;
         return Ok(End::Ready { ops: all.len(), dropped });
     }
     if approved == 0 {
         let why = unreadable.unwrap_or_else(|| "no operation passed the checks".to_string());
-        move_from_checking(store, id, state::REFUSED, &why, now_ms)?;
+        move_from_checking(store, id, state::REFUSED, &why, clock.stamp())?;
         return Ok(End::Refused(why));
     }
     Ok(End::Checked { approved, refused, dropped })

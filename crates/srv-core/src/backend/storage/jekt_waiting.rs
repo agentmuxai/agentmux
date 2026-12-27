@@ -121,6 +121,13 @@ pub struct WaitingRow {
     pub digest: String,
 }
 
+impl WaitingRow {
+    /// The agent that was asked to decide it when it arrived. Its agent's seat may name another lead by now.
+    pub fn asked(&self) -> &str {
+        &self.lead
+    }
+}
+
 /// A message that has just been delivered and waits on the person.
 #[derive(Debug, Clone, Copy)]
 pub struct NewWaiting<'a> {
@@ -413,10 +420,10 @@ mod tests {
             .unwrap();
         let old = s.jekt_waiting_get("beeb", "old").unwrap().unwrap();
         assert_eq!((old.origin.as_str(), old.digest.as_str(), old.arrived_at), ("", "", 5), "the row from before the columns is still there");
-        let with = NewWaiting { origin: "area54~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
+        let with = NewWaiting { origin: "atrium~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
         assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
-        assert_eq!((row.origin.as_str(), row.digest.as_str()), ("area54~1", "d"));
+        assert_eq!((row.origin.as_str(), row.digest.as_str()), ("atrium~1", "d"));
     }
 
     #[test]

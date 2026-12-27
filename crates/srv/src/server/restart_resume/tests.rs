@@ -30,7 +30,7 @@ fn wrote_a_turn(state: &AppState, block_id: &str) {
 async fn resumable(state: &AppState, tab: &str, agent: &str) -> String {
     let block = seed_agent_block(state, tab, agent).await;
     dispatch_apply(state, Command::ParkBlock { tab_id: tab.to_string(), block_id: block.clone() }).await;
-    set_desired(&state.mstore, &block, DESIRED_RUNNING);
+    set_desired(&state, &block, DESIRED_RUNNING);
     set_meta(state, &block, serde_json::json!({ "agent:sessionid": "sess-1" }));
     wrote_a_turn(state, &block);
     block
@@ -51,14 +51,14 @@ async fn only_a_parked_agent_wanted_running_with_a_session_and_a_recent_turn_com
     let back = resumable(&state, &tabs[0], "ag-back").await;
 
     let stopped = resumable(&state, &tabs[0], "ag-stopped").await;
-    set_desired(&state.mstore, &stopped, DESIRED_STOPPED);
+    set_desired(&state, &stopped, DESIRED_STOPPED);
 
     let lazy = resumable(&state, &tabs[0], "ag-lazy").await;
     set_meta(&state, &lazy, serde_json::json!({ "agent:sessionid": "" }));
 
     let silent = seed_agent_block(&state, &tabs[0], "ag-silent").await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: silent.clone() }).await;
-    set_desired(&state.mstore, &silent, DESIRED_RUNNING);
+    set_desired(&state, &silent, DESIRED_RUNNING);
     set_meta(&state, &silent, serde_json::json!({ "agent:sessionid": "sess-2" }));
 
     let signed_out = resumable(&state, &tabs[0], "ag-signed-out").await;
@@ -73,7 +73,7 @@ async fn only_a_parked_agent_wanted_running_with_a_session_and_a_recent_turn_com
 
     // Shown in a tab: a window (or the startup backstop) brings it back, not this.
     let shown = seed_agent_block(&state, &tabs[0], "ag-shown").await;
-    set_desired(&state.mstore, &shown, DESIRED_RUNNING);
+    set_desired(&state, &shown, DESIRED_RUNNING);
     set_meta(&state, &shown, serde_json::json!({ "agent:sessionid": "sess-3" }));
     wrote_a_turn(&state, &shown);
 
@@ -157,7 +157,7 @@ async fn an_older_layouts_agent_zone_in_the_channel_store_still_counts() {
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let block = seed_agent_block(&state, &tabs[0], "ag-legacy").await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
-    set_desired(&state.mstore, &block, DESIRED_RUNNING);
+    set_desired(&state, &block, DESIRED_RUNNING);
     set_meta(&state, &block, serde_json::json!({ "agent:sessionid": "sess-1" }));
     write_turn(&state.filestore, &agent_current_zone("ag-legacy"));
 
@@ -176,7 +176,7 @@ async fn an_agent_with_two_parked_blocks_is_started_once_whatever_lies_between_t
     std::thread::sleep(Duration::from_millis(20));
     let newer = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "ag-twice" })).await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: newer.clone() }).await;
-    set_desired(&state.mstore, &newer, DESIRED_RUNNING);
+    set_desired(&state, &newer, DESIRED_RUNNING);
     set_meta(&state, &newer, serde_json::json!({ "agent:sessionid": "sess-9" }));
     wrote_a_turn(&state, &newer);
 
@@ -194,16 +194,16 @@ async fn the_block_that_is_checked_is_the_block_a_start_runs() {
     let first = resumable(&state, &tabs[0], "ag-pick").await;
     let second = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "ag-pick" })).await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: second.clone() }).await;
-    set_desired(&state.mstore, &second, DESIRED_RUNNING);
+    set_desired(&state, &second, DESIRED_RUNNING);
     set_meta(&state, &second, serde_json::json!({ "agent:sessionid": "sess-2" }));
     wrote_a_turn(&state, &second);
     // The agent's block is the one it launched last (`resumable` launched `first`), whatever the ids' order.
     let (chosen, other) = (first, second);
 
-    set_desired(&state.mstore, &chosen, DESIRED_STOPPED);
+    set_desired(&state, &chosen, DESIRED_STOPPED);
     assert!(candidates(&state).is_empty(), "the block a start runs is stopped; the other is not resumed instead");
 
-    set_desired(&state.mstore, &chosen, DESIRED_RUNNING);
+    set_desired(&state, &chosen, DESIRED_RUNNING);
     let got: Vec<String> = candidates(&state).into_iter().map(|c| c.block_id).collect();
     assert_eq!(got, vec![chosen], "only the block a start runs, never both ({other} is left)");
 }
@@ -218,7 +218,7 @@ async fn an_agent_stopped_while_the_list_was_being_worked_is_not_started() {
     let queued = candidates(&state).into_iter().next().expect("a candidate");
     assert!(still_wanted(&state, &queued));
 
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     assert!(!still_wanted(&state, &queued), "the stop is seen right before the start");
 }
@@ -262,7 +262,7 @@ async fn a_stop_decided_in_this_run_holds_back_an_agent_on_the_exit_list() {
     let at_exit: HashSet<String> = ["ag-exit-stale", "ag-exit-early", "ag-exit-late"].map(String::from).into_iter().collect();
 
     // Stopped before the list is built (during the startup wait): not listed.
-    set_desired(&state.mstore, &early, DESIRED_STOPPED);
+    set_desired(&state, &early, DESIRED_STOPPED);
     let listed = candidates_with(&state, &at_exit);
     let mut got: Vec<&str> = listed.iter().map(|c| c.block_id.as_str()).collect();
     got.sort();
@@ -274,7 +274,7 @@ async fn a_stop_decided_in_this_run_holds_back_an_agent_on_the_exit_list() {
     assert!(still_wanted(&state, of(&late)));
 
     // Stopped while the list is worked.
-    set_desired(&state.mstore, &late, DESIRED_STOPPED);
+    set_desired(&state, &late, DESIRED_STOPPED);
     assert!(!still_wanted(&state, of(&late)), "the stop is seen right before the start");
     assert!(still_wanted(&state, of(&stale)), "the stale one is unchanged");
 }
@@ -285,12 +285,80 @@ async fn an_agent_stopped_in_this_run_is_not_carried_into_the_next_exit_list() {
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let stopped = resumable(&state, &tabs[0], "ag-carry-stopped").await;
     let kept = resumable(&state, &tabs[0], "ag-carry-kept").await;
-    set_desired(&state.mstore, &stopped, DESIRED_STOPPED);
+    set_desired(&state, &stopped, DESIRED_STOPPED);
 
     let pending = vec!["ag-carry-stopped".to_string(), "ag-carry-kept".to_string(), "ag-carry-gone".to_string()];
     let carried = without_stopped(&state, pending);
 
     assert_eq!(carried, vec!["ag-carry-kept".to_string(), "ag-carry-gone".to_string()], "{kept}");
+}
+
+/// The account of the agent is out of quota until an hour from now (`limited`), or its limit is over.
+fn set_limit(state: &AppState, block_id: &str, limited: bool) {
+    let failure = if limited {
+        let resets = agentmux_common::time::now_ms_u64() + 3_600_000;
+        serde_json::json!({ "code": "usage_limit", "title": "t", "detail": "d", "retryable": false, "resetsAtMs": resets })
+    } else {
+        serde_json::Value::Null
+    };
+    set_meta(state, block_id, serde_json::json!({ "agent:last_failure": failure }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parked_agent_out_of_quota_at_the_restart_is_started_when_its_limit_is_over() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let limited = resumable(&state, &tabs[0], "ag-limit-back").await;
+    set_limit(&state, &limited, true);
+    let stopped = resumable(&state, &tabs[0], "ag-limit-stopped").await;
+    set_limit(&state, &stopped, true);
+
+    assert_eq!(run_once(&state).await, 0, "a turn would only fail again");
+    assert!(blockcontroller::get_controller(&limited).is_none());
+    // An exit before the reset keeps it for the next start.
+    let kept = to_record(&state, &HashSet::new(), Vec::new());
+    assert!(kept.contains(&"ag-limit-back".to_string()), "{kept:?}");
+
+    set_desired(&state, &stopped, DESIRED_STOPPED);
+    for block in [&limited, &stopped] {
+        set_limit(&state, block, false);
+        start_after_limit(&state, block).await;
+    }
+    assert!(blockcontroller::get_controller(&limited).is_some(), "it comes back by itself");
+    assert!(blockcontroller::get_controller(&stopped).is_none(), "one stopped since stays stopped");
+    blockcontroller::delete_controller(&limited);
+}
+
+/// The end of a limit starts only what start-up left for it: an agent that was idle or stopped before is not woken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_end_of_a_limit_starts_no_agent_that_start_up_would_have_left_stopped_anyway() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let stopped = resumable(&state, &tabs[0], "ag-limit-was-stopped").await;
+    recorded_stopped(&state, &stopped);
+    set_limit(&state, &stopped, true);
+    assert_eq!(run_once(&state).await, 0);
+    set_limit(&state, &stopped, false);
+    start_after_limit(&state, &stopped).await;
+    assert!(blockcontroller::get_controller(&stopped).is_none());
+}
+
+/// The same for an agent with a pane in a tab that no window shows, which the startup backstop leaves alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_its_limit_is_over() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-limit-tab").await;
+    set_limit(&state, &block, true);
+    assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0);
+    assert!(blockcontroller::get_controller(&block).is_none());
+
+    set_limit(&state, &block, false);
+    start_after_limit(&state, &block).await;
+    assert!(blockcontroller::get_controller(&block).is_some());
+    blockcontroller::delete_controller(&block);
 }
 
 /// A claimed task for `slug`/`uid`, held until the test ends.
@@ -419,12 +487,12 @@ async fn an_idle_container_agent_is_up_at_exit_and_comes_back_past_its_idle_wind
     }
     // A stop leaves the container agent's controller registered at `done`: stopped, not up.
     register_stub(&container, BLOCK_CONTROLLER_SUBPROCESS, STATUS_DONE, false);
-    set_desired(&state.mstore, &container, DESIRED_STOPPED);
+    set_desired(&state, &container, DESIRED_STOPPED);
     assert!(!is_up(&block_of(&container)), "a container agent stopped in this run is not up, whatever its controller says");
-    set_desired(&state.mstore, &container, DESIRED_RUNNING);
+    set_desired(&state, &container, DESIRED_RUNNING);
     recorded_stopped(&state, &container);
     assert!(!is_up(&block_of(&container)), "nor one recorded stopped, as a restart reads it");
-    set_desired(&state.mstore, &container, DESIRED_RUNNING);
+    set_desired(&state, &container, DESIRED_RUNNING);
     delete_controller(&container);
     delete_controller(&native);
     assert!(!is_up(&block_of(&container)), "no controller: stopped");
@@ -594,7 +662,7 @@ async fn an_auto_start_agent_comes_back_over_a_stop_recorded_in_an_earlier_run_b
     blockcontroller::delete_controller(&block);
 
     // Stopped in this run (the person's own stop): not started again by this list.
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
     assert!(!extra_still_wanted(&state, "ag-auto-stopped"), "a stop decided while the list was worked is the person's");
     assert_eq!(start_extra(&state, &[]).await, 0);
     assert!(blockcontroller::get_controller(&block).is_none());
@@ -628,8 +696,8 @@ async fn a_running_agent_recorded_as_stopped_by_an_earlier_run_is_named_woken_no
     let wanted = seed_agent_block(&state, &tabs[0], "ag-wanted").await;
     let stopped_now = seed_agent_block(&state, &tabs[0], "ag-stopping").await;
     set_meta(&state, &woken, serde_json::json!({ "agent:desired": "stopped" }));
-    set_desired(&state.mstore, &wanted, DESIRED_RUNNING);
-    set_desired(&state.mstore, &stopped_now, DESIRED_STOPPED);
+    set_desired(&state, &wanted, DESIRED_RUNNING);
+    set_desired(&state, &stopped_now, DESIRED_STOPPED);
     let block = |id: &str| state.mstore.get::<obj::Block>(id).unwrap().unwrap();
     let blocks = [("woken", block(&woken)), ("wanted", block(&wanted)), ("stopping", block(&stopped_now))];
     let names = woken_not_wanted(blocks.iter().map(|(n, b)| (*n, b)));

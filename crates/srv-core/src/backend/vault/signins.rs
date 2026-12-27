@@ -662,6 +662,8 @@ fn refusal_at(site: &str) -> String {
 }
 
 /// Whether `origin`, one of the login's other sites, turned it down ([`refused_by_id`]).
+/// A version before 0.60.97 keeps this mark when a new password is saved there, so after going forward the site is
+/// still skipped until the password is saved again here. Accepted: no record says which password a mark was made for.
 pub(super) fn refused_at(row: &VaultRow, origin: &str) -> bool {
     other_site(row, origin).is_some_and(|site| tags_of(row).contains(&refusal_at(&site)))
 }

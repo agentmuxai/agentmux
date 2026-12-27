@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::backend::mps;
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::append::append_transcript;
+use crate::backend::transcript::append::{append_note, append_transcript};
 
 const ZONE: &str = "agent:def-live:current";
 
@@ -143,6 +143,24 @@ fn a_fragment_that_cannot_be_proven_is_kept_in_output_at_the_turn_end() {
     assert!(kept.contains("server_tool_use"), "nothing is lost for want of a proof");
     assert_eq!(kinds(&kept), vec!["stream_event", "stream_event", "stream_event", "result"]);
     assert_eq!(e.live(), "");
+}
+
+/// A second pane, or another AgentMux, that does not run the agent writes its refusal while the reply is streaming.
+#[test]
+fn a_note_from_a_pane_that_does_not_run_the_agent_leaves_the_reply_in_progress_alone() {
+    let e = env("blk-note-a");
+    e.write(None, &[user("hello")]);
+    e.write(None, &[start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "half a ")]);
+    let live = e.live();
+    assert!(live.contains("half a "));
+
+    let other = env("blk-note-b");
+    let refusal = line(json!({ "type": "result", "is_error": true, "subtype": "error_during_execution" }));
+    let data = format!("{refusal}\n");
+    append_note(None, &other.block, data.as_bytes(), Some(&other.fs), Some((&e.gfs, ZONE)), Some(ZONE));
+
+    assert_eq!(kinds(&e.output()), ["user", "result"]);
+    assert_eq!(e.live(), live);
 }
 
 #[test]

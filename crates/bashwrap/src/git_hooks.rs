@@ -543,8 +543,8 @@ key = {token}
         );
         assert_eq!(trailers(Some("korp"), None, None, None), vec!["Agent: korp".to_string()]);
         // On a machine with a name the agent is `agent@host`, lower case like a native agent's.
-        assert_eq!(trailers(Some("KCont"), Some("Narko"), None, None), vec!["Agent: kcont@narko".to_string()]);
+        assert_eq!(trailers(Some("KCont"), Some("Niche"), None, None), vec!["Agent: kcont@niche".to_string()]);
         assert_eq!(trailers(Some("kcont"), Some(""), None, None), vec!["Agent: kcont".to_string()]);
-        assert!(trailers(None, Some("narko"), Some("42"), None).is_empty());
+        assert!(trailers(None, Some("niche"), Some("42"), None).is_empty());
     }
 }

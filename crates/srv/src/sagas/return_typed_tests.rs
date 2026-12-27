@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::backend::attachments::prompt::{append, list_block, Resolved};
+use crate::backend::blockcontroller;
+use crate::backend::rpc_types::AttachmentRef;
 use crate::server::tests::test_state;
 
 /// A block of agent `uid-r` with `messages` held for it, the way the person's window stores them.
@@ -20,19 +23,20 @@ fn define_agent(state: &AppState) {
 
 #[test]
 fn queued_messages_come_before_held_ones_without_the_list_of_files_srv_added() {
-    let with_list = format!("look\n\n{BLOCK_OPEN}\n- a.png\n{BLOCK_CLOSE}");
-    let held = vec![("typed during an outage".to_string(), false), (String::new(), true)];
-    let (texts, files) = gather(vec!["queued first".to_string(), with_list], held);
-    assert_eq!(texts, ["queued first", "look", "typed during an outage"]);
-    assert!(files);
-    let quoted = format!("why does {BLOCK_OPEN} appear?");
-    assert_eq!(gather(vec![quoted.clone()], Vec::new()), (vec![quoted], false));
+    let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
+    let a = file('a', "a.txt");
+    let messages = gather(vec!["queued first".to_string(), sent_with("look", &[a.clone()], &[])], vec![typed("typed during an outage")]);
+    assert_eq!(messages, [typed("queued first"), Typed { files: vec![a], ..typed("look") }, typed("typed during an outage")]);
+    let quoted = format!("why does {} appear?", prompt::BLOCK_OPEN);
+    assert_eq!(gather(vec![quoted.clone()], Vec::new()), [typed(&quoted)]);
 }
 
 #[test]
 fn what_the_box_holds_stays_and_what_does_not_fit_is_left_out() {
-    let texts = vec!["x".repeat(INPUT_HISTORY_MAX_TEXT), "short".to_string()];
-    assert_eq!(add_to("half typed\n".to_string(), &texts), ("half typed\n\nshort".to_string(), 1));
+    let typed = |text: String| Typed { text, ..Default::default() };
+    let messages = [typed("x".repeat(INPUT_HISTORY_MAX_TEXT)), typed("short".into())];
+    let (draft, added) = add_to("half typed\n".to_string(), &messages);
+    assert_eq!((draft.as_str(), added), ("half typed\n\nshort", vec![&messages[1]]));
 }
 
 #[tokio::test]
@@ -65,4 +69,86 @@ async fn a_close_returns_what_srv_held_and_app_exit_leaves_it_on_the_block() {
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap(), None);
     run(&state, &block, Policy::close()).await;
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("held"));
+}
+
+/// The agent on block `0`, with messages still in its queue.
+struct Queue(String, std::sync::Mutex<Vec<String>>);
+
+impl blockcontroller::Controller for Queue {
+    fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn take_waiting_typed(&self) -> Vec<String> {
+        std::mem::take(&mut *self.1.lock().unwrap())
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "stub"
+    }
+    fn block_id(&self) -> &str {
+        &self.0
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn file(id: char, name: &str) -> AttachmentRef {
+    AttachmentRef { id: id.to_string().repeat(64), name: name.into() }
+}
+
+/// `text` sent with `files`, as it waits in the queue.
+fn sent_with(text: &str, files: &[AttachmentRef], missing: &[&str]) -> String {
+    let item = |(at, f): (usize, &AttachmentRef)| Resolved {
+        number: at + 1,
+        name: f.name.clone(),
+        path: format!("/data/attachments/named/{}/{}", f.id, f.name).into(),
+        mime: "text/plain".into(),
+        page_count: None,
+        note: None,
+    };
+    let items: Vec<_> = files.iter().enumerate().map(item).collect();
+    append(text, &list_block(&items, &missing.iter().map(|m| m.to_string()).collect::<Vec<_>>(), &[]))
+}
+
+/// What comes back for `queued` and `held`, and the draft with its files afterwards.
+fn returned(queued: Vec<String>, held: serde_json::Value) -> (Returned, String, Vec<AttachmentRef>) {
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, held);
+    blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(queued))));
+    let returned = return_waiting_typed(&state, &block);
+    let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap_or_default();
+    (returned, draft, state.mstore.input_draft_files_take("uid-r").unwrap())
+}
+
+#[tokio::test]
+async fn the_files_of_queued_and_held_messages_go_with_the_draft() {
+    let (a, b, c) = (file('a', "notes.md"), file('b', "plan.txt"), file('c', "log.txt"));
+    let queued = vec![sent_with("look", &[a.clone(), b.clone()], &[]), sent_with("", &[a.clone()], &[])];
+    let held = serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "attachments": [c.clone()] }]);
+    let (back, draft, files) = returned(queued, held);
+    assert_eq!((back.saved, back.unsaved, back.files), (2, 0, false));
+    assert_eq!(draft, "look\n\nheld");
+    assert_eq!(files, [a, b, c]);
+}
+
+#[tokio::test]
+async fn a_file_that_is_gone_or_whose_words_did_not_fit_is_said_to_be_missing() {
+    let (a, b) = (file('a', "a.txt"), file('b', "b.txt"));
+    let (back, _, files) = returned(vec![sent_with("look", &[a.clone()], &["swept.txt"])], serde_json::json!([]));
+    assert!(back.files);
+    assert_eq!(files, [a.clone()]);
+    let queued = vec![sent_with(&"x".repeat(INPUT_HISTORY_MAX_TEXT + 1), &[a], &[]), sent_with("short", &[b.clone()], &[])];
+    let (back, draft, files) = returned(queued, serde_json::json!([]));
+    assert_eq!((back.saved, back.unsaved, back.files), (1, 1, true));
+    assert_eq!((draft.as_str(), files), ("short", vec![b]));
 }

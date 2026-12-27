@@ -475,8 +475,10 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     let keys = (source_public, me.public_key, me.private_key);
     // The runtime the person decided on, asked again now: Docker may have stopped since.
     let at = runtime::Where::decide(state, summary.runtime == runtime::CONTAINER).await;
+    // A quit waits for it, as for any import: a cut one leaves the agent registered and half placed.
+    let quit = crate::server::quit_holds::QUIT_HOLDS.hold("agent import");
     let done = tokio::task::spawn_blocking(move || {
-        let _claim = claim;
+        let (_claim, _quit) = (claim, quit);
         commit_blocking(&st2, &who2, &req2, st.state, &summary, keys, &at)
     })
     .await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;

@@ -464,7 +464,7 @@ fn push_stack_member_at(
 ///
 /// This is the reducer's referential-integrity enforcement for `db_layout`,
 /// added after
-/// `docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`
+/// `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`
 /// found that a single point-fix (notifying the frontend on one specific
 /// delete path) only closes the one mechanism it targets — any other
 /// current or future caller that writes a stale/bad tree without going

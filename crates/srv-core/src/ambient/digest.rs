@@ -147,12 +147,44 @@ pub fn read_recent_activity_from(
     read_recent_activity_with(source, block_id, extract_digest_parts)
 }
 
+/// The entries of what followed the newest message srv stored for the agent that holds `note`, or of the whole window when
+/// none does, uncut: a stretch of tool calls alone has them too. Such a message is a `user` line whose content is one
+/// string, which the digest gives no `[user]` entry, so what the agent did before it would otherwise read as done after it.
+pub fn read_entries_since_note(
+    filestore: &crate::backend::storage::filestore::FileStore,
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+    note: &str,
+) -> Vec<String> {
+    let source = crate::backend::transcript::source::TranscriptSource::resolve(filestore, mstore, block_id);
+    let lines = window_lines(&source, block_id).unwrap_or_default();
+    let window: Vec<&str> = lines.iter().map(String::as_str).collect();
+    extract_digest_parts(&window[after_note(&window, note)..])
+}
+
+/// Where the lines after the newest stored message holding `note` begin; 0 when none does.
+fn after_note(lines: &[&str], note: &str) -> usize {
+    let holds = |line: &&str| {
+        line.contains(note)
+            && serde_json::from_str::<serde_json::Value>(line)
+                .is_ok_and(|v| v["type"] == "user" && v["message"]["content"].as_str().is_some_and(|c| c.contains(note)))
+    };
+    lines.iter().rposition(holds).map_or(0, |at| at + 1)
+}
+
 /// The window of `source` read into entries by `extract`.
 fn read_recent_activity_with(
     source: &crate::backend::transcript::source::TranscriptSource<'_>,
     block_id: &str,
     extract: fn(&[&str]) -> Vec<String>,
 ) -> Option<RecentActivity> {
+    let all_lines = window_lines(source, block_id)?;
+    let window: Vec<&str> = all_lines.iter().map(|s| s.as_str()).collect();
+    activity_of(extract(&window))
+}
+
+/// The lines of `source`'s recent window; `None` when there is nothing to read.
+fn window_lines(source: &crate::backend::transcript::source::TranscriptSource<'_>, block_id: &str) -> Option<Vec<String>> {
     // Authoritative gate — checked before any byte is read. See
     // HIDDEN_REINJECTION_BLOCKS's own doc comment for why this can't be
     // reconstructed from the tail window below.
@@ -170,12 +202,7 @@ fn read_recent_activity_with(
         None => Vec::new(),
     };
 
-    let window: Vec<&str> = all_lines.iter().map(|s| s.as_str()).collect();
-    if window.is_empty() {
-        return None;
-    }
-
-    activity_of(extract(&window))
+    (!all_lines.is_empty()).then_some(all_lines)
 }
 
 /// The recent activity a pane sent with its request: entries in the digest's own

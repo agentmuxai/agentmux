@@ -27,6 +27,7 @@ use crate::backend::rpc_types::{
     COMMAND_GET_AI_RATE_LIMIT, COMMAND_GET_FULL_CONFIG, COMMAND_GET_META, COMMAND_LIST_BACKGROUND_TASKS,
     COMMAND_ROUTE_ANNOUNCE, COMMAND_ROUTE_UNANNOUNCE, COMMAND_SET_CONFIG, COMMAND_SET_META, COMMAND_TOOL_DECISION,
 };
+use super::app_api::agent_attach::{desired_of, runs_when_shown, set_running_unless_stopped_since, stopped_on_purpose, DESIRED_STOPPED};
 use super::service::{schedule_agent_zoom_mirror, update_object_meta};
 use super::websocket::{parse_block_input, refuse_agent_input, with_question_controller};
 use super::AppState;
@@ -281,7 +282,7 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
 /// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
-/// `supervisor:*` key: the Supervisor tool is the way in.
+/// `supervisor:*` key: such a write is refused by name, since the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
@@ -361,7 +362,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `blockinput` arm below, which has the same lock check via
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
-    // docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md.
+    // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {
@@ -404,6 +405,8 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 /// `controllerresync`: load the block from the store and create or restart its controller.
+/// An agent AgentMux stopped by itself (idle with no view) that runs again when its pane is shown is recorded as
+/// wanted running, which its pane and its Fleet row read.
 fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
@@ -429,6 +432,8 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
     let registry = mstore.shared_agent_registry();
+    let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
+    let asked_at_ms = agentmux_common::time::now_ms_u64();
     blockcontroller::resync_controller(
         &block,
         &cmd.tabid,
@@ -449,6 +454,11 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         &auth_key,
         Some(config_watcher),
     )?;
+    // Not over a stop that was decided while it was being shown.
+    if stopped_by_agentmux && runs_when_shown(&block) && set_running_unless_stopped_since(&state.mstore, &block.oid, asked_at_ms) {
+        tracing::info!(block_id = %block.oid, "the pane of an agent AgentMux had stopped is shown: it is wanted running again");
+        blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid);
+    }
     Ok(())
 }
 

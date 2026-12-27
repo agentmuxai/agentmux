@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-parts";
 
 const section = (key: string, title: string) => ({ key, title });
-const SECTIONS = [section("h/other", "narko · dev"), section("lan/a", "Area54"), section("lan/b", "charlie")];
+const SECTIONS = [section("h/other", "niche · dev"), section("lan/a", "Atrium"), section("lan/b", "chamber")];
 const remote = new Map([
     ["r1", { section: SECTIONS[1] }],
     ["r2", { section: SECTIONS[2] }],
@@ -14,35 +14,35 @@ const remote = new Map([
 
 describe("partsByOrigin", () => {
     it("puts this machine first, then each other place in the sections' order, keeping the list's order inside each", () => {
-        const parts = partsByOrigin(["r2", "w1", "r1", "w2", "r3"], remote, SECTIONS, "narko", false);
+        const parts = partsByOrigin(["r2", "w1", "r1", "w2", "r3"], remote, SECTIONS, "niche", false);
         expect(parts.map((p) => [p.label, p.keys])).toEqual([
-            ["narko", ["w1", "w2"]],
-            ["Area54", ["r1", "r3"]],
-            ["charlie", ["r2"]],
+            ["niche", ["w1", "w2"]],
+            ["Atrium", ["r1", "r3"]],
+            ["chamber", ["r2"]],
         ]);
         expect(parts[0].id).toBe(LOCAL_PART_ID);
         expect(parts.map((p) => p.local)).toEqual([true, false, false]);
     });
 
     it("leaves out a place with no row left, which is how a filter hides its label", () => {
-        expect(partsByOrigin(["r2"], remote, SECTIONS, "narko", false).map((p) => p.label)).toEqual(["charlie"]);
+        expect(partsByOrigin(["r2"], remote, SECTIONS, "niche", false).map((p) => p.label)).toEqual(["chamber"]);
     });
 
     it("keeps this machine's part while it has stopped agents to list, rows or not", () => {
-        expect(partsByOrigin([], remote, SECTIONS, "narko", true).map((p) => p.label)).toEqual(["narko"]);
-        expect(partsByOrigin([], remote, SECTIONS, "narko", false)).toEqual([]);
+        expect(partsByOrigin([], remote, SECTIONS, "niche", true).map((p) => p.label)).toEqual(["niche"]);
+        expect(partsByOrigin([], remote, SECTIONS, "niche", false)).toEqual([]);
     });
 
     it("drops a remote row whose section is gone", () => {
         const gone = new Map([["x", { section: section("gone/z", "Gone") }]]);
-        expect(partsByOrigin(["x", "w1"], gone, SECTIONS, "narko", false).map((p) => p.keys)).toEqual([["w1"]]);
+        expect(partsByOrigin(["x", "w1"], gone, SECTIONS, "niche", false).map((p) => p.keys)).toEqual([["w1"]]);
     });
 });
 
 describe("localPartLabel", () => {
     it("names the channel only when others run on this machine", () => {
-        expect(localPartLabel("narko", "stable", false)).toBe("narko");
-        expect(localPartLabel("narko", "stable", true)).toBe("narko · stable");
+        expect(localPartLabel("niche", "stable", false)).toBe("niche");
+        expect(localPartLabel("niche", "stable", true)).toBe("niche · stable");
         expect(localPartLabel(undefined, undefined, false)).toBe("This machine");
     });
 });

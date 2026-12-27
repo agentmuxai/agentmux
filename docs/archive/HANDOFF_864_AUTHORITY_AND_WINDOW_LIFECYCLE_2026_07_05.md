@@ -11,7 +11,7 @@
 
 | PR | What | Key knowledge |
 |---|---|---|
-| **#1968** | Floating-pane redock lands at the ghost's exact rect | `nodesizefraction` (0.5 inner / 0.2 outer) on `LayoutActionData`, applied against the target's **live** size in `layoutTree.ts::applySizeFraction` — carves from the target so the parent's flex pool is conserved and siblings never move. Analysis: [`docs/analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`](../analysis/ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md) |
+| **#1968** | Floating-pane redock lands at the ghost's exact rect | `nodesizefraction` (0.5 inner / 0.2 outer) on `LayoutActionData`, applied against the target's **live** size in `layoutTree.ts::applySizeFraction` — carves from the target so the parent's flex pool is conserved and siblings never move. Analysis: `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md` |
 | **#1970** | **SPEC_864 Phase 2** — `UpdateObject`→`LayoutSetTree` reroute (the "sharp edge") | See §2 below — the mechanics matter for everything that follows |
 | **#1969** | Window-close leak fixed via **round-6 pool demote** + `backend_close_window` auth fix | See §4 — six rounds of evidence; the negative results are load-bearing |
 | **#1971** (open at handoff time) | **SPEC_864 Phase 3** — seeders reroute (sites #2 + #4) | CI green; merge on approval. See §3 |

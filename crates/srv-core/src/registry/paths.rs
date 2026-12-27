@@ -102,7 +102,7 @@ pub fn resolve_shared_instances_dir() -> Option<PathBuf> {
 /// #1387–#1396). Backing the `agent:<defId>:current` FileStore zone with a store
 /// rooted here makes a conversation load when you open the agent from *any*
 /// build/channel — the open path reads the same zone regardless of which channel
-/// wrote it. See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+/// wrote it. See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
 ///
 /// Returns `None` only if the global shared root can't be resolved — caller
 /// treats this as "global transcripts disabled" and falls back to the

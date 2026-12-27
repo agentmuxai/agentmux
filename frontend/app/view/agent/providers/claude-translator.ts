@@ -143,7 +143,7 @@ const finite = (v: unknown): number | undefined => (typeof v === "number" && Num
  * image's dimensions). A document's base64 is dropped: a PDF can be many
  * megabytes, and nothing in the pane renders it. Null when the blocks hold
  * neither an image nor a document.
- * docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §6.
+ * ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §6.
  */
 function mediaResultOf(content: unknown, structured: unknown): Record<string, unknown> | null {
     if (!Array.isArray(content)) return null;
@@ -214,6 +214,9 @@ export class ClaudeTranslator implements OutputTranslator {
     /** Text, or thinking, fragments arrived since the last complete line that ended a message's text or tool call. */
     private textPending = false;
     private thinkingPending = false;
+    /** The words drawn from fragments since the message started, or since its last complete line of that kind. */
+    private fragmentText = "";
+    private fragmentThinking = "";
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -349,6 +352,7 @@ export class ClaudeTranslator implements OutputTranslator {
         this.streamedThinking.clear();
         this.textPending = false;
         this.thinkingPending = false;
+        this.forgetFragments();
         this.currentToolCallId = null;
         this.currentToolName = null;
         this.toolInputBuffer = "";
@@ -375,7 +379,23 @@ export class ClaudeTranslator implements OutputTranslator {
             this.textPending = false;
             this.thinkingPending = false;
             this.streamingMessageId = null;
+            this.forgetFragments();
         }
+    }
+
+    private forgetFragments(): void {
+        this.fragmentText = "";
+        this.fragmentThinking = "";
+    }
+
+    /**
+     * Whether the fragments drawn are short of a complete block's words: the pane joined the reply part way (a window
+     * reloaded mid-reply; the transcript it loads has none of the reply in progress), or lost some of them. Only a line
+     * with one block of the kind can say which words the fragments were.
+     */
+    private isShort(content: any[], kind: "text" | "thinking", whole: unknown, drawn: string): whole is string {
+        return drawn !== "" && typeof whole === "string" && whole.length > drawn.length
+            && content.filter((b) => b?.type === kind).length === 1;
     }
 
     private isStreamEvent(event: any): boolean {
@@ -430,9 +450,10 @@ export class ClaudeTranslator implements OutputTranslator {
     /**
      * Top-level "assistant" event contains the complete message.
      *
-     * Text and thinking are drawn here only when no fragments of that kind arrived for the message: a live feed that
+     * Text and thinking are drawn here when no fragments of that kind arrived for the message: a live feed that
      * streams them has already drawn them (drawing again would duplicate the nodes), but a pane that fills from the
      * transcript poll, and a replay, never get fragments, and the complete line is the only place the reply is.
+     * Where the fragments drawn are only part of a block (`isShort`), the whole of it takes their place.
      *
      * Tool_use blocks are always extracted: they carry the final parsed params that content_block_start +
      * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
@@ -448,6 +469,12 @@ export class ClaudeTranslator implements OutputTranslator {
         const textStreamed = this.textPending || (id !== null && this.streamedText.has(id));
         const thinkingStreamed = this.thinkingPending || (id !== null && this.streamedThinking.has(id));
         for (const block of message.content) {
+            if (mainThread && block.type === "text" && this.isShort(message.content, "text", block.text, this.fragmentText)) {
+                events.push({ type: "text", content: block.text, replaces: this.fragmentText });
+            }
+            if (mainThread && block.type === "thinking" && this.isShort(message.content, "thinking", block.thinking, this.fragmentThinking)) {
+                events.push({ type: "thinking", content: block.thinking, replaces: this.fragmentThinking });
+            }
             if (block.type === "text" && mainThread && !textStreamed) {
                 if (typeof block.text === "string") {
                     if (block.text.length > 0) events.push({ type: "text", content: block.text });
@@ -482,6 +509,8 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
+        if (mainThread && message.content.some((b: any) => b?.type === "text")) this.fragmentText = "";
+        if (mainThread && message.content.some((b: any) => b?.type === "thinking")) this.fragmentThinking = "";
         if (hasToolUse || hasText) {
             this.textPending = false;
             this.thinkingPending = false;
@@ -595,6 +624,7 @@ export class ClaudeTranslator implements OutputTranslator {
     private handleMessageStart(event: any): StreamEvent[] {
         const message = event.message;
         if (!message) return [];
+        if (message.role === "assistant") this.forgetFragments();
         if (message.role === "assistant" && typeof message.id === "string") this.streamingMessageId = message.id;
 
         // Check for tool_result blocks in user messages
@@ -739,12 +769,14 @@ export class ClaudeTranslator implements OutputTranslator {
         switch (delta.type) {
             case "text_delta":
                 if (delta.text) {
+                    this.fragmentText += delta.text;
                     return [{ type: "text", content: delta.text }];
                 }
                 break;
 
             case "thinking_delta":
                 if (delta.thinking) {
+                    this.fragmentThinking += delta.thinking;
                     return [{ type: "thinking", content: delta.thinking }];
                 }
                 break;

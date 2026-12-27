@@ -144,6 +144,9 @@ fn as_written(dir: &std::path::Path) -> std::path::PathBuf {
 /// The working directory as the CLI's process sees it (`process.cwd()`):
 /// symlinks resolved. On Windows `canonicalize` returns a `\\?\` verbatim
 /// path the CLI never sees, and the current directory keeps links as given.
+/// That is about the folder of an agent's memory: the CLI names the folder of
+/// its sessions after the resolved path on Windows too
+/// (`session_backfill::project_dirs`).
 pub fn physical_dir(cwd: &std::path::Path) -> std::path::PathBuf {
     if cfg!(windows) {
         cwd.to_path_buf()

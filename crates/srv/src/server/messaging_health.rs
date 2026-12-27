@@ -3,7 +3,7 @@
 
 //! Health of the messaging path, for `/health` and `app.health`.
 //!
-//! On 2026-11-15 narko's message handler stopped answering for two hours while `/health` kept saying `ok`, because it only said
+//! On 2026-11-15 niche's message handler stopped answering for two hours while `/health` kept saying `ok`, because it only said
 //! that the process answered. Now the report also says whether the handler's lock can be taken (every message, spawn and Kanban
 //! load needs it), how many times a panic left it poisoned and it was recovered, and whether srv is panicking in bulk
 //! (`backend::panic_watch`). Either problem makes the status `degraded`.

@@ -99,6 +99,7 @@ POST /api/v1/agent/identity/switch	Always
 POST /api/v1/agent/identity/validate	Always
 POST /api/v1/agent/import	Handler
 POST /api/v1/agent/keep-running	Always
+POST /api/v1/agent/memory/dream-all	Always
 POST /api/v1/agent/memory/revert	Always
 POST /api/v1/agent/memory/session-start/ack	Never
 POST /api/v1/agent/memory/session-start/part	Never
@@ -273,6 +274,7 @@ POST /api/v1/ui/browser/take_control	Always
 POST /api/v1/ui/browser/terminal	Always
 POST /api/v1/ui/browser/vault_fill	Always
 POST /api/v1/ui/browser/wait_for	Never
+POST /api/v1/ui/browser/watch	Always
 POST /api/v1/ui/browser/zoom	Always
 POST /api/v1/ui/capture_mask	Never
 POST /api/v1/ui/click	Always

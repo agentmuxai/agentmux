@@ -10,7 +10,7 @@
 
 ## TL;DR
 
-Typing must remain fast **as the app grows**. AgentMux already shipped pointed fixes for terminal echo (`PR #926`, `SPEC_TERMINAL_LATENCY_BENCHMARK_2026_05_19`) and agent textarea reflow ([`docs/analysis/agent-typing-lag-trace-2026-04-12.md`](../analysis/agent-typing-lag-trace-2026-04-12.md) → `field-sizing: content`). Those are reactive: one regression, one chase. This spec captures the **structural rules** that must hold across both surfaces so we don't keep paying the same debugging cost.
+Typing must remain fast **as the app grows**. AgentMux already shipped pointed fixes for terminal echo (`PR #926`, `SPEC_TERMINAL_LATENCY_BENCHMARK_2026_05_19`) and agent textarea reflow (`agent-typing-lag-trace-2026-04-12.md` → `field-sizing: content`). Those are reactive: one regression, one chase. This spec captures the **structural rules** that must hold across both surfaces so we don't keep paying the same debugging cost.
 
 Three rules to enforce going forward:
 
@@ -321,6 +321,6 @@ Items 1, 2, 3, 4 are the "do these now" set — they're cheap, they prevent know
 - [`SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md`](./SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md) — sibling perf spec
 - [`SPEC_USER_INPUT_VISIBILITY_AND_STARTUP_COLLAPSE_2026_05_24.md`](./SPEC_USER_INPUT_VISIBILITY_AND_STARTUP_COLLAPSE_2026_05_24.md) — user-message rendering
 - [`SPEC_VOICE_INPUT_PER_PANE_2026_05_19.md`](./SPEC_VOICE_INPUT_PER_PANE_2026_05_19.md) — voice-driven input integration
-- [`docs/analysis/agent-typing-lag-trace-2026-04-12.md`](../analysis/agent-typing-lag-trace-2026-04-12.md) — the 22-ms `scrollHeight` incident
+- `agent-typing-lag-trace-2026-04-12.md` — the 22-ms `scrollHeight` incident
 - [`frontend/app/view/term/termwrap.ts`](../../frontend/app/view/term/termwrap.ts) — terminal write scheduler (fast path + RAF coalescer)
 - [`frontend/app/view/agent/components/AgentFooter.tsx`](../../frontend/app/view/agent/components/AgentFooter.tsx) — agent composer textarea

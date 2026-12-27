@@ -482,11 +482,11 @@ impl<'a> Tiers<'a> {
         // the chain silently stopped at three while that tool's description
         // promised "local → LAN → cloud". Owning it here means every caller
         // inherits it. See `crate::muxbus::relay` and
-        // REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md §5.
+        // REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06 §5.
         //
         // Except for an agent defined here that no tier found live: that one
         // is held here unless the relay says another install of the account
-        // runs it (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5). Before
+        // runs it (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5). Before
         // this, the relay came first for it too, so a same-computer agent got
         // the relay's 30 min expiry instead of the 24 h hold, and only a
         // sender NOT signed in to the cloud ever reached the hold.

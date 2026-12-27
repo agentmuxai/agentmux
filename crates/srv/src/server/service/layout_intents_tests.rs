@@ -266,7 +266,10 @@ async fn bootstrap_does_not_heal_when_the_blocks_cannot_be_read() {
 #[tokio::test]
 async fn bootstrap_leaves_a_clean_layout_row_untouched() {
     let state = test_state();
-    let (tab_id, oid, ..) = seed(&state).await;
+    let (tab_id, oid, _a, b) = seed(&state).await;
+    // Clean means every block of the tab has a pane: a block without one is given one at bootstrap.
+    let insert = LayoutIntent::Insert { node: leaf("nb", &b), magnified: false, focused: false };
+    assert!(apply_intent(&state, request(&tab_id, "act-1", insert, "")).await.unwrap().applied);
     let before = serde_json::to_string(&row(&state, &oid)).unwrap();
     let fresh = bootstrap_fresh(&state).await;
     assert_eq!(serde_json::to_string(&row(&state, &oid)).unwrap(), before);

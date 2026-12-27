@@ -431,8 +431,37 @@ declare global {
         setBadge?(blockId: string, badge: { text: string; color: string; background: string; border: string } | null): Promise<void>;
         /** Answer a camera/microphone request (`pane-media-permission-request`). */
         respondMediaPermission(requestId: number, allow: boolean): Promise<void>;
-        /** Stop a pane's camera/microphone capture. */
-        revokeMedia(blockId: string): Promise<void>;
+        /** The camera/microphone requests of this window's panes that still wait for an answer, oldest first. */
+        mediaQuestions(): Promise<PaneMediaQuestion[]>;
+        /** What this window's panes capture now (`pane-media-capture-changed` says what changes). */
+        mediaCaptures(): Promise<PaneMediaCapture[]>;
+        /** Stop a pane's camera/microphone capture: `live` when it had a page to reload, `capturing` while it isn't over. */
+        revokeMedia(blockId: string): Promise<{ live: boolean; capturing: boolean }>;
+    };
+
+    /** A page's request for the camera, the microphone or the screen (`media_prompt.rs`). */
+    type PaneMediaQuestion = {
+        requestId: number;
+        blockId: string;
+        origin: string;
+        /** `cef_media_access_permission_types_t`. */
+        requested: number;
+        /** When the host denies it on its own. */
+        expiresInMs: number;
+    };
+
+    /** What a browser pane captures. All false once it captures nothing. */
+    type PaneMediaCapture = {
+        blockId: string;
+        hasVideo: boolean;
+        hasAudio: boolean;
+        /** Which of the two the video, and the sound, is or may be. */
+        camera: boolean;
+        screen: boolean;
+        microphone: boolean;
+        systemAudio: boolean;
+        /** The site that was allowed, empty when it isn't known. */
+        origin: string;
     };
 
     /**
@@ -448,7 +477,8 @@ declare global {
         maximize(windowLabel?: string): Promise<void>;
         getPosition(windowLabel: string): Promise<{ x: number; y: number }>;
         setPosition(windowLabel: string, x: number, y: number): Promise<void>;
-        getRect(windowLabel: string): Promise<HostRect>;
+        /** In device pixels on Windows, with `border`: what Windows draws over each edge of the window. */
+        getRect(windowLabel: string): Promise<HostRect & { border?: number }>;
         setRect(windowLabel: string, rect: HostRect): Promise<void>;
         /** The cursor in screen coordinates. */
         getCursorScreenPoint(): Promise<{ x: number; y: number }>;
@@ -728,6 +758,8 @@ declare global {
         onQuicklook: (filePath: string) => void;
         /** Opens a folder in the file manager, or shows a file in its folder. Rejects with the host's reason. */
         revealInFileExplorer(filePath: string): Promise<void>;
+        /** Lets a window another process opens next come to the front (Windows; nothing elsewhere). */
+        allowForeground(): Promise<void>;
         /** Native "open file" dialog. Resolves to the chosen absolute path,
          *  or null if the user cancelled. See
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */

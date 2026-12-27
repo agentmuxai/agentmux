@@ -15,7 +15,7 @@ fn info() -> AgentInfo {
 }
 
 fn source() -> Source {
-    Source { instance_id: "inst".into(), host_hint: "narko".into(), app_version: "0.60.48".into(), os: "windows".into() }
+    Source { instance_id: "inst".into(), host_hint: "niche".into(), app_version: "0.60.48".into(), os: "windows".into() }
 }
 
 /// A signer over a fixed test key.

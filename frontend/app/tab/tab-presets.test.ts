@@ -107,7 +107,7 @@ describe("applyTabPreset sibling ordering (Codex P2 on PR #2796)", () => {
     });
 });
 
-// ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30.md §3.3: the preset's blocks are
+// ANALYSIS_NEW_WINDOW_TAB_LATENCY_2026_09_30 §3.3: the preset's blocks are
 // created concurrently, then placed in declared order whatever order their
 // round trips finish in.
 describe("applyTabPreset concurrent creation", () => {

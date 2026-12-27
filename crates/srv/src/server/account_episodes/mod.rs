@@ -65,7 +65,7 @@ use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
 use machine::{BlockedPane, Effect, Episode, Episodes};
-use resume::Failed;
+use resume::{Failed, FailedReason};
 
 pub use crate::backend::account_availability::{
     AccountAvailabilityEvent, AccountEpisodeAgent, AccountEpisodeTask,
@@ -634,7 +634,11 @@ pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, be
         }
         // The agent now runs on a login that works: one whose last turn failed on the old login is told.
         if let Some(failure) = mstore.get::<Block>(&block_id).ok().flatten().and_then(|b| failure_of_block(&b)).filter(|f| tell && !account_id.is_empty() && f.code == FailureClass::Auth) {
-            signed_out.push(Failed { block_id: block_id.clone(), failed_at_ms: failure.at_ms });
+            signed_out.push(Failed {
+                block_id: block_id.clone(),
+                failed_at_ms: failure.at_ms,
+                reason: FailedReason::from_title(&failure.title),
+            });
         }
         crate::backend::blockcontroller::core::persist_last_failure(&block_id, None, &Some(mstore.clone()), &Some(event_bus.clone()));
         cleared += 1;
@@ -691,7 +695,11 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
             continue;
         }
         crate::backend::blockcontroller::core::persist_last_failure(&block.oid, None, &Some(mstore.clone()), &Some(event_bus.clone()));
-        cleared.push(Failed { block_id: block.oid.clone(), failed_at_ms: failure.at_ms });
+        cleared.push(Failed {
+            block_id: block.oid.clone(),
+            failed_at_ms: failure.at_ms,
+            reason: FailedReason::from_title(&failure.title),
+        });
     }
     if !cleared.is_empty() {
         tracing::info!(cleared = cleared.len(), "account episode: a sign-in cleared its account's signed-out panes");
@@ -707,9 +715,11 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
 pub(crate) fn restart_panes_of(state: &AppState, def_id: &str) -> (u32, u32, Vec<String>) {
     let (mut restarted, mut next_turn, mut failed) = (0, 0, Vec::new());
     for block in switch::open_panes(state, def_id) {
-        // No controller: the agent is stopped, and a restart would start it. It reads the choice when it is started.
-        let one_shot = crate::backend::blockcontroller::get_controller(&block.oid)
-            .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
+        // No controller, or one that a stop left: the agent is stopped, and a restart would start it. It reads the choice when
+        // it is started.
+        let one_shot = crate::server::app_api::agent_attach::stopped_on_purpose(&block)
+            || crate::backend::blockcontroller::get_controller(&block.oid)
+                .is_none_or(|c| c.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_SUBPROCESS);
         if one_shot {
             next_turn += 1;
             continue;
