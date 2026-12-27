@@ -240,6 +240,178 @@ async fn an_agent_the_cut_off_close_had_parked_is_kept_and_the_rest_is_closed() 
     assert!(next.saga_log.unresolved_sagas().unwrap().is_empty());
 }
 
+/// The window takes a pane of terminals away with all its tabs. The start gives each of them a pane, and all of these go.
+#[tokio::test]
+async fn every_tab_of_a_pane_the_window_had_taken_away_stays_closed() {
+    for tabs_in_pane in [2, 3] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        let mut closing = Vec::new();
+        for _ in 0..tabs_in_pane {
+            closing.push(seed_block(&state, &tabs[0], json!({ "view": "term" })).await);
+        }
+        show(&state, &tabs[0], leaf(&shown, 10.0)).await;
+        let before = stored_tab(&state, &tabs[0]).1;
+        close_cut_off(&state, &closing.iter().collect::<Vec<_>>(), &closing[0], Default::default()).await;
+
+        let next = next_start(&state, true).await;
+
+        for id in &closing {
+            assert!(!stored(&next, id), "{tabs_in_pane} tabs: closed");
+            assert!(!on_screen(&next, &tabs[0], id), "{tabs_in_pane} tabs: no pane is left of it");
+        }
+        let (blocks, after) = stored_tab(&next, &tabs[0]);
+        assert_eq!(blocks, vec![shown.clone()]);
+        assert_eq!(serde_json::to_value(&after.rootnode).unwrap(), serde_json::to_value(&before.rootnode).unwrap());
+        assert!(next.saga_log.unresolved_sagas().unwrap().is_empty());
+    }
+}
+
+/// Finishing the close fails part way, at the second of two tabs: while the window's tab still lists that one, it stays in
+/// a pane, to close again. The first, closed or detached by then, leaves no empty pane.
+#[tokio::test]
+async fn a_tab_that_closed_leaves_no_pane_when_another_could_not_be() {
+    for (case, detach, stays) in [("close", false, true), ("detach", true, true), ("close, only its row stays", false, false)] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        let (first, refuses) = if detach {
+            (seed_agent_block(&state, &tabs[0], "part-way-1").await, seed_agent_block(&state, &tabs[0], "part-way-2").await)
+        } else {
+            (seed_block(&state, &tabs[0], json!({ "view": "term" })).await, seed_block(&state, &tabs[0], json!({ "view": "term" })).await)
+        };
+        show(&state, &tabs[0], leaf(&shown, 10.0)).await;
+        let input = json!({ "tab_id": tabs[0], "block_ids": [first, refuses], "park_agents": detach });
+        state.saga_log.start_saga(900, "close_pane", &input).unwrap();
+        let refused = if stays {
+            format!("UPDATE ON db_tab WHEN OLD.oid = '{}' AND instr(CAST(NEW.data AS TEXT), '{refuses}') = 0", tabs[0])
+        } else {
+            format!("DELETE ON db_block WHEN OLD.oid = '{refuses}'")
+        };
+        let trigger = format!("CREATE TRIGGER refuse BEFORE {refused} BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+        state.mstore.vault_run_sql_for_tests(&trigger);
+
+        let next = next_start(&state, true).await;
+
+        assert_eq!(stored(&next, &first), detach, "{case}: the first is closed, or detached");
+        assert!(!on_screen(&next, &tabs[0], &first), "{case}: no pane is left of it");
+        assert!(stored(&next, &refuses), "{case}: the second was refused");
+        assert_eq!(stored_tab(&next, &tabs[0]).0.contains(&refuses), stays, "{case}");
+        assert!(on_screen(&next, &tabs[0], &shown));
+        assert_eq!(on_screen(&next, &tabs[0], &refuses), stays, "{case}: a pane for what is in the tab, and no other");
+        assert!(next.saga_log.unresolved_sagas().unwrap().is_empty(), "{case}");
+    }
+}
+
+/// How far the cut-off close had got with one tab of the pane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Got {
+    TerminalOpen,
+    TerminalDeleted,
+    AgentOpen,
+    AgentParked,
+}
+
+/// The blocks every pane of `tree` names.
+fn named(tree: &LayoutNode) -> Vec<String> {
+    let own = tree.data.iter().flat_map(crate::backend::layout::leaf_members);
+    own.chain(tree.children.iter().flat_map(named)).collect()
+}
+
+/// Every pane of one or two tabs, with each tab as far as the close can have got with it; still in the layout, or taken
+/// away by the window; closed whole, or beside a tab that stays. Each is a tab of one window, all cut off by one end of srv.
+async fn every_cut_ends_closed(detach: bool, always_available: bool) {
+    let kinds: &[Got] = if detach { &[Got::AgentOpen, Got::AgentParked] } else { &[Got::TerminalOpen, Got::TerminalDeleted, Got::AgentOpen, Got::AgentParked] };
+    let mut panes: Vec<Vec<Got>> = kinds.iter().map(|k| vec![*k]).collect();
+    panes.extend(kinds.iter().flat_map(|a| kinds.iter().map(move |b| vec![*a, *b])));
+    let cases: Vec<(Vec<Got>, bool, bool)> =
+        panes.iter().flat_map(|p| [(true, false), (true, true), (false, false), (false, true)].map(|(placed, stays)| (p.clone(), placed, stays))).collect();
+
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, cases.len()).await;
+    let mut seeded = Vec::new();
+    for (i, (pane, placed, stays)) in cases.iter().enumerate() {
+        let tab = &tabs[i];
+        let mut kept = vec![seed_block(&state, tab, json!({ "view": "term" })).await];
+        let mut closing = Vec::new();
+        for (n, got) in pane.iter().enumerate() {
+            closing.push(match got {
+                Got::TerminalOpen | Got::TerminalDeleted => seed_block(&state, tab, json!({ "view": "term" })).await,
+                Got::AgentOpen | Got::AgentParked => seed_agent_block(&state, tab, &format!("every-cut-{i}-{n}")).await,
+            });
+        }
+        let mut in_pane = if *placed { closing.clone() } else { Vec::new() };
+        if *stays {
+            kept.push(seed_block(&state, tab, json!({ "view": "term" })).await);
+            in_pane.push(kept[1].clone());
+        }
+        let mut children = vec![in_row(&kept[0], 5.0)];
+        if let Some(first) = in_pane.first() {
+            let mut node = in_row(first, 5.0);
+            if let Some(data) = node.data.as_mut().filter(|_| in_pane.len() > 1) {
+                data.block_stack = in_pane.clone();
+                data.active_block_id = first.clone();
+            }
+            children.push(node);
+        }
+        let tree = if children.len() == 1 { leaf(&kept[0], 10.0) } else { LayoutNode { id: "root".into(), size: 10.0, children, ..Default::default() } };
+        show(&state, tab, tree).await;
+        let input = json!({ "tab_id": tab, "block_ids": closing, "park_agents": detach });
+        state.saga_log.start_saga(10_000 + i as u64, "close_pane", &input).unwrap();
+        for (got, id) in pane.iter().zip(&closing) {
+            let (tab_id, block_id) = (tab.clone(), id.clone());
+            match got {
+                Got::TerminalDeleted => dispatch_apply(&state, Command::DeleteBlock { tab_id, block_id }).await,
+                Got::AgentParked => dispatch_apply(&state, Command::ParkBlock { tab_id, block_id }).await,
+                Got::TerminalOpen | Got::AgentOpen => continue,
+            };
+        }
+        seeded.push((closing, kept));
+    }
+
+    let next = next_start(&state, always_available).await;
+
+    // Should the start's 5 s run out on a busy machine, the rest is finished beside it.
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    while !next.saga_log.unresolved_sagas().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < until, "not every close was finished");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut wrong = Vec::new();
+    for (i, ((pane, placed, stays), (closing, kept))) in cases.iter().zip(&seeded).enumerate() {
+        let (blocks, layout) = stored_tab(&next, &tabs[i]);
+        let mut shown = layout.rootnode.iter().flat_map(named).collect::<Vec<_>>();
+        shown.sort();
+        let mut expected = kept.clone();
+        expected.sort();
+        let mut ends_right = shown == expected && blocks == *kept;
+        for (got, id) in pane.iter().zip(closing) {
+            let parked = *got == Got::AgentParked || (*got == Got::AgentOpen && (detach || always_available));
+            ends_right &= stored(&next, id) == parked && in_tab(&next, id).await.as_deref() == parked.then_some("");
+        }
+        if !ends_right {
+            wrong.push(format!("{pane:?}, in the layout: {placed}, beside a tab that stays: {stays}: {} panes' blocks for {}", shown.len(), kept.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} cases:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn every_cut_of_a_close_ends_closed_with_agents_kept() {
+    every_cut_ends_closed(false, true).await;
+}
+
+#[tokio::test]
+async fn every_cut_of_a_close_ends_closed_with_agents_not_kept() {
+    every_cut_ends_closed(false, false).await;
+}
+
+#[tokio::test]
+async fn every_cut_of_a_detach_ends_detached() {
+    every_cut_ends_closed(true, false).await;
+}
+
 /// The window leaves an agent's pane in the layout until srv has closed it, so srv's end can leave it there with its agent
 /// parked already. The start keeps a parked agent's place, for a window that opens again: this pane goes all the same.
 #[tokio::test]

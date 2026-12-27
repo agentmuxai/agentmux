@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use super::close_pane::{self, CloseOpts};
 use super::log::{SagaOutcome, UnresolvedSaga};
+use crate::backend::obj::Tab;
 use crate::server::service::layout_intents::remove_block_from_layout;
 use crate::server::AppState;
 
@@ -64,19 +65,37 @@ pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose, u
 
 /// Returns the blocks it closed or parked. Those the close had deleted are gone, and those it had parked are in no tab.
 async fn close_what_is_left(state: &AppState, close: CutOffClose) -> Result<Vec<String>, String> {
-    let (left, done): (Vec<String>, Vec<String>) = {
+    let left: Vec<String> = {
         let s = state.srv_state.lock().await;
-        close.block_ids.into_iter().partition(|id| s.blocks.get(id).is_some_and(|b| b.tab_id == close.tab_id))
+        let in_its_tab = |id: &&String| s.blocks.get(*id).is_some_and(|b| b.tab_id == close.tab_id);
+        close.block_ids.iter().filter(in_its_tab).cloned().collect()
     };
     // The pane can still be in the layout, where the start keeps the place of a parked agent. First, so that the pane goes
     // with the last of its blocks.
-    for id in &done {
+    take_closed_out_of_layout(state, &close).await;
+    if left.is_empty() {
+        return Ok(left);
+    }
+    let closed = close_pane::run_with(state, left.clone(), CloseOpts { park_agents: close.park_agents, ..Default::default() }).await;
+    // A pane the window had taken away came back as one pane for each of its tabs, and a close takes one pane out. Also
+    // when it failed: only what is still in the tab keeps its pane.
+    take_closed_out_of_layout(state, &close).await;
+    closed.map(|_| left)
+}
+
+/// Take the blocks of `close` that are no longer in its tab out of the tab's layout. By the stored tab, as the start reads
+/// it: a delete that failed can have left srv's memory without the block.
+async fn take_closed_out_of_layout(state: &AppState, close: &CutOffClose) {
+    let in_tab = match state.mstore.get::<Tab>(&close.tab_id) {
+        Ok(tab) => tab.map(|t| t.blockids).unwrap_or_default(),
+        Err(e) => {
+            tracing::warn!(tab_id = %close.tab_id, "[saga] reading the tab of a closed pane failed, its layout stays: {e}");
+            return;
+        }
+    };
+    for id in close.block_ids.iter().filter(|id| !in_tab.contains(id)) {
         if let Err(e) = remove_block_from_layout(state, &close.tab_id, id).await {
             tracing::warn!(block_id = %id, tab_id = %close.tab_id, "[saga] taking a closed block out of the layout failed: {e}");
         }
     }
-    if !left.is_empty() {
-        close_pane::run_with(state, left.clone(), CloseOpts { park_agents: close.park_agents, ..Default::default() }).await?;
-    }
-    Ok(left)
 }
