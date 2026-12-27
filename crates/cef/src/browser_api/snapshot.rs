@@ -1345,6 +1345,26 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_role_scopes_to_the_first_element_with_it() {
+        let nodes = vec![
+            n("root", None, "RootWebArea", "", Some(1), &["m", "p1", "p2", "b"]),
+            n("m", Some("root"), "main", "", Some(30), &[]),
+            n("p1", Some("root"), "tabpanel", "Files", Some(31), &[]),
+            n("p2", Some("root"), "tabpanel", "Domain main", Some(32), &[]),
+            n("b", Some("root"), "button", "Search", Some(33), &[]),
+        ];
+        assert_eq!(first_match(&nodes, &q(None, "main", false)), Some(30), "the role comes before a name holding the word");
+        assert_eq!(first_match(&nodes, &q(None, "tabpanel", false)), Some(31));
+        // A word that is no role on the page is still a name, and so is one not written as a snapshot writes the role.
+        assert_eq!(first_match(&nodes, &q(None, "files", false)), Some(31));
+        assert_eq!(first_match(&nodes, &q(None, "Main", false)), Some(32));
+        assert_eq!(first_match(&nodes, &q(None, "Search", false)), Some(33));
+        // A role with a name is as it was, and nothing matching is still nothing.
+        assert_eq!(first_match(&nodes, &q(Some("tabpanel"), "main", false)), Some(32));
+        assert_eq!(first_match(&nodes, &q(None, "navigation", false)), None);
+    }
+
+    #[test]
     fn a_fields_length_limits_and_pattern_show_on_its_line() {
         let nodes = vec![
             n("root", None, "RootWebArea", "", Some(1), &["a", "b", "c"]),
