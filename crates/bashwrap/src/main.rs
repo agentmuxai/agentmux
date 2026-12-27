@@ -65,6 +65,8 @@ use clap::{Parser, Subcommand};
 
 mod askpass;
 mod background_hint;
+#[cfg(any(windows, test))]
+mod child_env;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;

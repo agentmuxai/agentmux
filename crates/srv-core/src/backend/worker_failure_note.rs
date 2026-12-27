@@ -45,6 +45,29 @@ pub(crate) fn failure_note_was_admitted(block_id: &str) -> bool {
     FAILURE_NOTE_ADMITTED.lock().get(block_id).copied().unwrap_or(false)
 }
 
+/// The panes asked for a turn since their agent was last stopped. Such a start that fails is news to the lead although the
+/// block may still say stopped: it failed before any turn began, so nothing recorded the agent as running again
+/// (`agent_wanted_running`). Kept by the order of the two calls, not by when a write lands.
+static ASKED_SINCE_STOP: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+/// The agent on `block_id` was just stopped.
+pub fn note_stopped(block_id: &str) {
+    ASKED_SINCE_STOP.lock().remove(block_id);
+}
+
+/// A turn is being asked of the agent on `block_id`, before anything that can refuse or fail it.
+pub fn note_turn_asked(block_id: &str) {
+    let mut asked = ASKED_SINCE_STOP.lock();
+    if asked.len() > 4096 {
+        asked.clear();
+    }
+    asked.insert(block_id.to_string());
+}
+
+pub(crate) fn asked_since_stop(block_id: &str) -> bool {
+    ASKED_SINCE_STOP.lock().contains(block_id)
+}
+
 /// The block's stored failure, or `None` when it has none this build can read.
 pub(crate) fn stored(meta: &MetaMapType) -> Option<StoredFailure> {
     let f = meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE)?;
