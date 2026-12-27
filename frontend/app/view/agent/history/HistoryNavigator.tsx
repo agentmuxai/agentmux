@@ -36,6 +36,8 @@ export interface HistoryNavigatorProps {
     /** Lines above what is loaded: "Show older" has something to show. */
     hasOlder?: Accessor<boolean>;
     onOpenArchive: (zone: string | null) => void;
+    /** A place was picked whose line must be found first. Answers whether it is still the newest one asked for. */
+    onPick: () => () => boolean;
     /** Show the conversation up to line `line`. */
     onJump: (line: number) => void;
     onShowNewer: () => void;
@@ -82,6 +84,12 @@ export function sessionLabel(s: Pick<HistorySession, "session_id" | "first_ms" |
     return `${id} · ${shortWhen(s.first_ms)} – ${shortWhen(s.last_ms)}`;
 }
 
+/** The line of a position in the conversation shown: an archive's, or the current one's. */
+async function lineAt(blockId: string, archive: string | null, at: { at_ms?: number; at_byte?: number }): Promise<number> {
+    const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, { block_id: blockId, ...(archive ? { archive_zone: archive } : {}), ...at });
+    return loc.line;
+}
+
 export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
     const [archives, setArchives] = createSignal<AgentArchiveRow[]>([]);
     const [sessions, setSessions] = createSignal<HistorySession[] | null>(null);
@@ -123,17 +131,15 @@ export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
     const shown = createMemo(() => sessionsIn(zone(), sessions() ?? []));
 
     const locate = async (at: { at_ms?: number; at_byte?: number }) => {
+        const newest = props.onPick();
         setJumping(true);
         try {
-            const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
-                block_id: props.readBlockId,
-                ...(props.archiveZone() ? { archive_zone: props.archiveZone()! } : {}),
-                ...at,
-            });
+            const line = await lineAt(props.readBlockId, props.archiveZone(), at);
+            if (!newest()) return;
             setError(null);
-            props.onJump(loc.line);
+            props.onJump(line);
         } catch (e) {
-            setError(String(e));
+            if (newest()) setError(String(e));
         } finally {
             setJumping(false);
             setPicked("");

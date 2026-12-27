@@ -9,7 +9,7 @@
 
 import { splitRecords, type TranscriptCursor } from "../transcript-cursor";
 import { createHistoryCursor } from "./history-cursor";
-import type { HistoryReader } from "./history-reader-state";
+import { choosePlace, type HistoryReader } from "./history-reader-state";
 import { untrack } from "solid-js";
 
 export function useHistoryFollowing(s: HistoryReader): void {
@@ -24,8 +24,9 @@ export function useHistoryFollowing(s: HistoryReader): void {
         s.setStale(true);
     };
     const jumpToLatest = async (): Promise<void> => {
+        const mine = choosePlace(s);
         await s.act.load();
-        s.scrollToBottom?.("history-jump-to-latest");
+        if (mine === s.placeSeq) s.scrollToBottom?.("history-jump-to-latest");
     };
 
     // ---- Following the transcript ----

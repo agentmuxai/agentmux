@@ -118,8 +118,9 @@ function useBatchAnnouncement(d: AttachmentDraft, noun: (n: number) => string) {
             (now, before) => {
                 if (before != null && before > 0 && now === 0) {
                     const failed = d.items().filter((i) => i.status === "error").length;
+                    const ready = d.count() - failed;
                     setAnnouncement(
-                        `${d.count()} ${noun(d.count())} ready${failed ? `, ${failed} failed` : ""}.`,
+                        `${ready} ${noun(ready)} ready${failed ? `, ${failed} failed` : ""}.`,
                     );
                 } else if ((before ?? 0) < now) {
                     setAnnouncement(`Adding ${now} ${noun(now)}.`);

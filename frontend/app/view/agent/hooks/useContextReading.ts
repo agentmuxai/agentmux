@@ -35,7 +35,9 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 
 import { getRuntimeConfig } from "../buildRuntimeArgs";
+import { isAcpFormat } from "../context-reader";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
+import { getProvider } from "../providers";
 import { effectiveRuntime } from "../runtime-capabilities";
 
 interface ContextMeter {
@@ -43,7 +45,7 @@ interface ContextMeter {
     reading: Accessor<ContextReading | null>;
     /** Where its numbers come from, for the tooltip and popover. */
     note: Accessor<string | undefined>;
-    /** Where auto-compaction happens for the reading (auto-compact.ts). */
+    /** Where auto-compaction happens for the reading (auto-compact.ts); unknown for an ACP agent. */
     autoCompact: Accessor<AutoCompactPoint | null>;
 }
 
@@ -169,7 +171,8 @@ export function useContextMeter(
             }, MOS.makeORef("block", blockId));
         onCleanup(() => unsub?.());
     });
-    const autoCompact = createMemo(() => autoCompactPoint(reading(), report()), null, {
+    const acp = () => isAcpFormat(getProvider(String(opts.meta()?.["agentProvider"] ?? ""))?.outputFormat);
+    const autoCompact = createMemo((): AutoCompactPoint | null => (reading() && acp() ? { kind: "unknown" } : autoCompactPoint(reading(), report())), null, {
         equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
     });
 

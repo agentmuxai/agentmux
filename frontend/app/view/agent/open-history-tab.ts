@@ -70,8 +70,9 @@ function isHistoryTabFor(blockId: string, agentId: string): boolean {
 // not-yet-created tab, and both push a duplicate — violating the
 // open-OR-focus guarantee. codex P2 / reagent P2 on PR #2539. A second
 // call while the first is still in flight AWAITS THE SAME PROMISE instead
-// of re-running the body, so it does no work of its own and can't race.
-const inFlightOpens = new Map<string, Promise<void>>();
+// of re-running the body, so it can't race; the newest position asked for
+// meanwhile (`next`) goes to the tab once it is there.
+const inFlightOpens = new Map<string, { done: Promise<void>; next?: HistoryAt }>();
 
 /** What [`openOrFocusHistoryTab`] opens. `currentBlockId` is the pane the tab
  *  joins; `provider` and `agentName` fill in the tab's display fields when that
@@ -88,15 +89,25 @@ interface HistoryTabTarget {
 export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<void> {
     const key = `${opts.currentBlockId}|${opts.agentId}`;
     const inFlight = inFlightOpens.get(key);
-    if (inFlight) return inFlight;
-
-    const promise = openOrFocusHistoryTabImpl(opts);
-    inFlightOpens.set(key, promise);
-    try {
-        await promise;
-    } finally {
-        inFlightOpens.delete(key);
+    if (inFlight) {
+        inFlight.next = opts.at ?? inFlight.next;
+        return inFlight.done;
     }
+
+    const open: { done: Promise<void>; next?: HistoryAt } = { done: Promise.resolve() };
+    open.done = (async () => {
+        try {
+            const tab = await openOrFocusHistoryTabImpl(opts);
+            for (let at = open.next; tab && at; at = open.next) {
+                open.next = undefined;
+                await setBlockMeta(tab, { [HISTORY_AT_META_KEY]: at });
+            }
+        } finally {
+            inFlightOpens.delete(key);
+        }
+    })();
+    inFlightOpens.set(key, open);
+    return open.done;
 }
 
 /** Back from a history reader to the conversation's own tab in the same pane, when it is still there. */
@@ -112,7 +123,8 @@ export function returnToConversation(historyBlockId: string, conversationBlockId
     }
 }
 
-async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> {
+/** Shows the tab, and answers its block; undefined when it could not be opened. */
+async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<string | undefined> {
     const { currentBlockId, agentId } = opts;
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(currentBlockId);
@@ -130,7 +142,7 @@ async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> 
         if (existing) {
             setActiveBlockInStack(layoutModel, node.id, existing);
             if (opts.at) await setBlockMeta(existing, { [HISTORY_AT_META_KEY]: opts.at });
-            return;
+            return existing;
         }
 
         // Copy the display fields AgentHistoryTabView reads off ITS OWN block
@@ -147,7 +159,7 @@ async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> 
         const format = ownPane ? liveMeta?.["agentOutputFormat"] : opts.provider ? (getProvider(opts.provider)?.styledOutputFormat ?? retiredProviderFormat(opts.provider)) : undefined;
 
         try {
-            await openBlockInStack(layoutModel, { blockId: currentBlockId }, "agent", {
+            return await openBlockInStack(layoutModel, { blockId: currentBlockId }, "agent", {
                 view: "agent",
                 agentId,
                 [HISTORY_TAB_FOR_META_KEY]: agentId,

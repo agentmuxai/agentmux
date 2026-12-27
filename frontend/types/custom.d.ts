@@ -431,10 +431,23 @@ declare global {
         setBadge?(blockId: string, badge: { text: string; color: string; background: string; border: string } | null): Promise<void>;
         /** Answer a camera/microphone request (`pane-media-permission-request`). */
         respondMediaPermission(requestId: number, allow: boolean): Promise<void>;
+        /** The camera/microphone requests of this window's panes that still wait for an answer, oldest first. */
+        mediaQuestions(): Promise<PaneMediaQuestion[]>;
         /** What this window's panes capture now (`pane-media-capture-changed` says what changes). */
         mediaCaptures(): Promise<PaneMediaCapture[]>;
         /** Stop a pane's camera/microphone capture: `live` when it had a page to reload, `capturing` while it isn't over. */
         revokeMedia(blockId: string): Promise<{ live: boolean; capturing: boolean }>;
+    };
+
+    /** A page's request for the camera, the microphone or the screen (`media_prompt.rs`). */
+    type PaneMediaQuestion = {
+        requestId: number;
+        blockId: string;
+        origin: string;
+        /** `cef_media_access_permission_types_t`. */
+        requested: number;
+        /** When the host denies it on its own. */
+        expiresInMs: number;
     };
 
     /** What a browser pane captures. All false once it captures nothing. */

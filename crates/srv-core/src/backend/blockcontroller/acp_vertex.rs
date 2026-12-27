@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::backend::agy_vertex::Running;
+use crate::backend::run_identity::{self, RunIdentity};
 use crate::backend::storage::store::Store;
 
 /// Puts a launch on its Google route: the tokens of a Vault service account, else the agent's own account's sign-in,
-/// else this computer's Google Cloud sign-in. Returns the token server, when there is one, and the project the launch
-/// bills on Vertex, when it does.
+/// else this computer's Google Cloud sign-in. Returns the token server, when there is one, the project the launch
+/// bills on Vertex, when it does, and what the launch signs in with when that is not a linked account.
 pub(super) fn at_launch(
     provider: &str,
     cli_path: &str,
@@ -20,7 +21,7 @@ pub(super) fn at_launch(
     block_id: &str,
     mstore: Option<&Store>,
     identity_store: Option<Arc<Store>>,
-) -> Result<(Option<Running>, Option<String>), String> {
+) -> Result<(Option<Running>, Option<String>, Option<RunIdentity>), String> {
     // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
     let server = crate::backend::agy_vertex::at_launch(provider, env, block_id, mstore, identity_store)?;
     // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
@@ -35,7 +36,10 @@ pub(super) fn at_launch(
     if let (None, Some(project)) = (&server, &project) {
         crate::backend::agy_vertex::publish_account_details(project, "");
     }
-    Ok((server, project))
+    let key_email = server.as_ref().map(|s| s.account().client_email.as_str());
+    let var = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let identity = run_identity::of_launch(provider, env, key_email, project.as_deref(), &var);
+    Ok((server, project, identity))
 }
 
 /// Tells the harness the project it is booked under, so one that srv's own environment holds, which the harness would
@@ -126,7 +130,7 @@ mod tests {
         let seen: Vec<_> = routes
             .into_iter()
             .map(|mut launch| {
-                let (_, booked) = at_launch("agy", "agy", &mut launch, "block-1", None, None).unwrap();
+                let (_, booked, _) = at_launch("agy", "agy", &mut launch, "block-1", None, None).unwrap();
                 // What the harness sees: the launch's own value, else srv's, which it inherits.
                 let child = |name: &str| launch.get(name).cloned().or_else(|| std::env::var(name).ok());
                 (booked, child("GOOGLE_CLOUD_QUOTA_PROJECT"), child("GOOGLE_CLOUD_PROJECT"))

@@ -72,13 +72,14 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
     s.forgetLanding = () => {
         cameFromConversation = false;
     };
-    s.landOnNewest = (beforeLine) => {
+    s.landOnNewest = (beforeLine, left) => {
         cameFromConversation = true;
+        const mine = s.placeSeq;
         // Two frames: the rows are in the list before the jump aims at one.
         requestAnimationFrame(() =>
             requestAnimationFrame(() => {
-                if (s.disposed) return;
-                messageJump.newest(beforeLine);
+                if (s.disposed || mine !== s.placeSeq) return;
+                if (!left?.()) messageJump.newest(beforeLine);
                 s.setLanding(false);
             })
         );
@@ -117,6 +118,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     hasNewer={() => s.endLine() < s.totalLines()}
                     hasOlder={() => s.historyOffset() > 0}
                     onOpenArchive={s.act.openArchive}
+                    onPick={s.act.pickPlace}
                     onJump={s.act.jumpTo}
                     onShowNewer={() => void s.act.loadNewer()}
                     onShowOlder={() => void s.act.showOlder()}

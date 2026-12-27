@@ -133,7 +133,7 @@ function desktopOnlyApi() {
         openSettingsFileInEditor: notInBrowser("Opening the settings file"),
         ensureSettingsFile: notInBrowser("The settings file"),
         browserPanes: {
-            ...unavailableHostApi<Omit<BrowserPaneHostApi, "mediaCaptures">>(
+            ...unavailableHostApi<Omit<BrowserPaneHostApi, "mediaCaptures" | "mediaQuestions">>(
                 "browserPanes",
                 refused(
                     "create",
@@ -168,7 +168,8 @@ function desktopOnlyApi() {
                     "revokeMedia"
                 )
             ),
-            // The window asks as it loads. No pane's page runs in a browser window, so none captures.
+            // The window asks as it loads. No pane's page runs in a browser window, so none asks or captures.
+            mediaQuestions: async () => [],
             mediaCaptures: async () => [],
         },
         windows: unavailableHostApi<WindowHostApi>(

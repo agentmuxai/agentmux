@@ -10,7 +10,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
 
-import { Button, Field, SegmentedControl, Select, TextInput, type SelectOption } from "@/app/element/ui";
+import { Button, Field, SegmentedControl, TextInput, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { TriggerCaps } from "@/types/rpc/TriggerCaps";
@@ -19,6 +19,7 @@ import { useAgentList } from "@/app/view/agent/use-agent-list";
 import { describeCron } from "../warden-jobs/jobs-format";
 import { EVENT_SOURCES, eventSourceLabel, isTriggerOff, triggerKindLabel } from "./drone-trigger-kind";
 import type { DroneViewModel } from "./drone-model";
+import { breakable, Whole, WholeSelect } from "./drone-whole";
 import { noCostStep, NO_COST_TIMEOUT_MINUTES, type NoCostStep } from "./drone-no-cost";
 
 /** A trigger's editable fields, as text (numbers blank when unset), mirroring the Jobs editor's draft. */
@@ -333,7 +334,7 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
                     <Field
                         label={t("jobs.fields.cron")}
                         layout="compact"
-                        hint={props.form.cron.trim() ? describeCron(props.form.cron, props.form.tz || "UTC") : undefined}
+                        hint={props.form.cron.trim() ? breakable(describeCron(props.form.cron, props.form.tz || "UTC")) : undefined}
                         description={t("jobs.fields.cronHelp")}
                     >
                         <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} />
@@ -351,6 +352,8 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
             <Show when={props.form.kind === "once"}>
                 <Field label={t("jobs.fields.at")} layout="compact" description={t("jobs.fields.atHelp")}>
                     <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} />
+                    {/* A very narrow date box shows the day and cuts the time off. */}
+                    <Whole text={props.form.onceAt.replace("T", " ")} />
                 </Field>
                 <Show when={props.off && new Date(props.form.onceAt).getTime() > Date.now()}>
                     <p class="drone-trigger-note">{t("drone.when.offUntilResume")}</p>
@@ -359,7 +362,7 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
             <Show when={props.form.kind === "event"}>
                 <div class="drone-when-grid">
                     <Field label={t("drone.when.source")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.source}
                             onChange={(v) => props.set("source", v)}
                             options={[
@@ -389,7 +392,7 @@ function EventFilterFields(props: FormProps): JSX.Element {
         <>
             <Show when={props.form.source === "app_event"}>
                 <Field label={t("drone.when.filterEvent")} layout="compact">
-                    <Select
+                    <WholeSelect
                         value={props.form.filterEvent}
                         onChange={(v) => props.set("filterEvent", v)}
                         options={[
@@ -404,7 +407,7 @@ function EventFilterFields(props: FormProps): JSX.Element {
                     {text("filterPath", t("drone.when.filterPath"), t("drone.when.filterPathHelp"))}
                     {text("filterGlob", t("drone.when.filterGlob"))}
                     <Field label={t("drone.when.filterChange")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.filterChange}
                             onChange={(v) => props.set("filterChange", v)}
                             options={[
@@ -422,7 +425,7 @@ function EventFilterFields(props: FormProps): JSX.Element {
             <Show when={props.form.source === "poll"}>
                 <div class="drone-when-grid">
                     <Field label={t("drone.when.filterQuery")} layout="compact">
-                        <Select
+                        <WholeSelect
                             value={props.form.filterQuery}
                             onChange={(v) => props.set("filterQuery", v)}
                             options={[...POLL_QUERIES.map((q) => ({ value: q, label: q })), ...(!POLL_QUERIES.includes(props.form.filterQuery) && props.form.filterQuery ? [{ value: props.form.filterQuery, label: props.form.filterQuery }] : [])]}
@@ -450,7 +453,7 @@ function PolicyFields(props: FormProps): JSX.Element {
         <>
             <div class="drone-when-grid">
                 <Field label={t("jobs.fields.overlap")} layout="compact">
-                    <Select
+                    <WholeSelect
                         value={props.form.overlap}
                         onChange={(v) => props.set("overlap", v)}
                         options={[
@@ -461,7 +464,7 @@ function PolicyFields(props: FormProps): JSX.Element {
                     />
                 </Field>
                 <Field label={t("jobs.fields.catchUp")} layout="compact" description={t("jobs.fields.catchUpHelp")}>
-                    <Select
+                    <WholeSelect
                         value={props.form.catchUp}
                         onChange={(v) => props.set("catchUp", v)}
                         options={[
@@ -485,9 +488,11 @@ function PolicyFields(props: FormProps): JSX.Element {
                 {numField(props, "maxAgeSecs", `${t("drone.when.maxAgeSecs")} (${t("drone.when.seconds")})`)}
                 <Field label={t("drone.when.runOnHost")} layout="compact" description={t("drone.when.runOnHelp")}>
                     <TextInput value={props.form.runOnHost} onInput={(e) => props.set("runOnHost", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnNone")} />
+                    <Whole example text={props.form.runOnHost ? undefined : t("drone.when.runOnNone")} />
                 </Field>
                 <Field label={t("drone.when.runOnLabel")} layout="compact">
                     <TextInput value={props.form.runOnLabel} onInput={(e) => props.set("runOnLabel", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnLabelExample")} />
+                    <Whole example text={props.form.runOnLabel ? undefined : t("drone.when.runOnLabelExample")} />
                 </Field>
             </div>
         </>

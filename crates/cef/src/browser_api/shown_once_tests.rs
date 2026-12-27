@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use agentmux_common::shown_once::SHOWN_ONCE;
 use serde_json::{json, Value};
 
-use super::super::snapshot::{find, render, DomFacts, ElementQuery};
+use super::super::snapshot::{find, first_match, render, DomFacts, ElementQuery};
 
 const SECRET: &str = "Xy8Q~abcDEF1234ghijKLmnoPQRstu.vwxYZ0123";
 const CLIENT_ID: &str = "0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f";
@@ -195,4 +195,26 @@ fn a_copy_buttons_container_is_its_nearest_ancestor_with_more_than_the_button() 
     assert!(zones.contains("2") && !zones.contains("1"), "{zones:?}");
     let s = render(&nodes, &HashMap::new(), None, "");
     assert_eq!(s.text.matches(SHOWN_ONCE).count(), 1, "only the one in the row: {}", s.text);
+}
+
+/// A scope by a bare role narrows what is read, never what is withheld: the Copy button that makes the row a
+/// shown-once one is outside the element scoped to.
+#[test]
+fn a_snapshot_scoped_by_a_bare_role_hides_what_a_whole_one_hides() {
+    let nodes = vec![
+        n("1", None, "RootWebArea", "", Some(1), &["2"]),
+        n("2", Some("1"), "main", "", Some(2), &["3"]),
+        n("3", Some("2"), "group", "", Some(3), &["4", "6"]),
+        n("4", Some("3"), "tabpanel", "", Some(4), &["5"]),
+        n("5", Some("4"), "StaticText", SECRET, Some(5), &[]),
+        n("6", Some("3"), "button", "Copy", Some(6), &[]),
+    ];
+    let whole = render(&nodes, &HashMap::new(), None, "");
+    assert!(!whole.text.contains(SECRET), "{}", whole.text);
+    for role in ["main", "tabpanel"] {
+        let scope = first_match(&nodes, &ElementQuery { name: role.into(), ..Default::default() });
+        assert!(scope.is_some(), "{role} is found");
+        let scoped = render(&nodes, &HashMap::new(), scope, "");
+        assert!(!scoped.text.contains(SECRET), "{role}: {}", scoped.text);
+    }
 }
