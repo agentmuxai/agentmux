@@ -277,7 +277,7 @@ describe("AgentMux Cloud while the keyring is locked", () => {
         const cloud: CloudSession = { connected: false, valid: false, keyringLocked: true, email: "cloud@example.com" };
         const entry = byKey(connectorEntries([], cloud), "agentmux");
         expect(entry.connected).toBe(true);
-        expect(entry.control).toBe("open");
+        expect(entry.control).toBe("unlock");
         expect(entry.tone).toBe("warn");
         expect(entry.state).toContain("Keyring locked");
         expect(entry.state).toContain("cloud@example.com");
