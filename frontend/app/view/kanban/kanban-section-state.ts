@@ -398,9 +398,11 @@ export function createKanbanSection(props: SectionProps) {
     };
 }
 
-/** The lookup of the task an agent is busy on (claimed or blocked). */
+/** The lookup of the task an agent is busy on (claimed or blocked). `agent` is a list's id when it has one, else its slug. */
 const holdingOn = (board: () => KanbanBoard | null) => (agent: string) =>
-    (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
+    (board()?.tasks ?? []).find(
+        (t) => (t.state === "claimed" || t.state === "blocked") && (t.claimed_by_uid === agent || t.claimed_by === agent)
+    );
 
 /** Everything an answer carries but the time it was made at. */
 export const sameCounts = (a: KanbanStageCounts, b: KanbanStageCounts): boolean =>
