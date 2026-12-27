@@ -8,11 +8,11 @@
  */
 
 /**
- * The name wraps and is never cut; a status has its own tooltip, except where it is itself a tag (a stopped agent);
+ * The marks only: the name wraps and is never cut; a status has its own tooltip, except where it is itself a tag (a stopped agent);
  * the two notes with a popup of their own open it with their words themselves (swarm-row-notes.tsx).
  */
 const ITEMS = [
-    ".swarm-row-line > :not(.swarm-row-status, .swarm-agent-label, .swarm-agent-icon, .swarm-held, .swarm-mcp-health)",
+    ".swarm-row-marks > :not(.swarm-held, .swarm-mcp-health)",
     ".swarm-row-status > .ui-pill",
 ].join(", ");
 

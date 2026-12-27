@@ -164,15 +164,19 @@ export function RemoteAgentRow(props: {
                         )}
                     </Show>
                 }
+                identity={
+                    <>
+                        <span class="swarm-agent-icon">
+                            <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
+                        </span>
+                        <span class="swarm-agent-label swarm-remote-agent-name">
+                            <RemoteOpenName row={props.row} open={open}>
+                                <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
+                            </RemoteOpenName>
+                        </span>
+                    </>
+                }
             >
-                <span class="swarm-agent-icon">
-                    <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
-                </span>
-                <span class="swarm-agent-label swarm-remote-agent-name">
-                    <RemoteOpenName row={props.row} open={open}>
-                        <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
-                    </RemoteOpenName>
-                </span>
                 <SwarmSeatPill seat={remoteSeatInfo(props.row).seat} />
                 <Show when={!props.underHeading}>
                     <span class="swarm-remote-title">{section().title}</span>
@@ -450,7 +454,7 @@ export function AgentRow({
                 onContextMenu={(e) => onAgentRowContextMenu(s, e)}
                 // Read as its name and then its state; the status is first in the markup only so the line can wrap round it.
                 aria-labelledby={`${id}-name ${id}-status`}
-                aria-describedby={`${id}-line ${id}-summary ${id}-tool`}
+                aria-describedby={`${id}-icon ${id}-marks ${id}-summary ${id}-tool`}
                 {...tip(activation.isParked() ? `${node().agentName}: ${PARKED_ROW_TITLE}` : node().agentName)}
             >
                 <AgentCardHead

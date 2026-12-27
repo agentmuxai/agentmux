@@ -168,7 +168,10 @@ describe("Swarm seats", () => {
         // The row lays out the badge's slot, which comes right after the name.
         const slot = badge.parentElement!;
         expect(slot.classList.contains("swarm-seat-slot")).toBe(true);
-        expect(slot.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
+        const marks = slot.parentElement!;
+        expect(marks.classList.contains("swarm-row-marks")).toBe(true);
+        expect(marks.firstElementChild).toBe(slot);
+        expect(marks.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
         expect(container.querySelector('[data-swarm-key="b-free"] .swarm-seat-badge')).toBeNull();
     });
 

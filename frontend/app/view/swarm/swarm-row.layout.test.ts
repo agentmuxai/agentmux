@@ -88,7 +88,7 @@ function row(id: string, width: number, { name = "Quill", marks = "", state = "i
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span>${seat}${model}${marks}</div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
@@ -132,7 +132,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const line = q('.swarm-row-line');
   const name = q('.swarm-agent-label');
   const statusBox = q('.swarm-row-status');
-  const items = [...line.children].filter((c) => c !== statusBox && shown(c));
+  const items = [...line.querySelectorAll(':scope > :not(.swarm-row-marks), :scope > .swarm-row-marks > *')].filter((c) => c !== statusBox && shown(c));
   const icon = q('.swarm-agent-icon');
   const nameRects = [...name.getClientRects()];
   const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;

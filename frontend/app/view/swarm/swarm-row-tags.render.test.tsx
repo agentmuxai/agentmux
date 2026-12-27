@@ -154,6 +154,19 @@ function expectOnTheLine(root: Element, marks: string[]): void {
 
 const childClasses = (el: Element) => [...el.children].map((c) => c.classList[0]);
 
+/** What a screen reader is given for `attr`: the words of the elements it points at. */
+const said = (el: Element, attr: "aria-labelledby" | "aria-describedby") =>
+    el.getAttribute(attr)!.split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+
+/** The row is named with its name and state; its description has the rest and says neither again. */
+function expectSaidOnce(el: Element, rest: string[]): void {
+    const description = said(el, "aria-describedby").toLowerCase();
+    const words = said(el, "aria-labelledby").toLowerCase().split(/\s+/).filter(Boolean);
+    expect(words.length).toBeGreaterThan(1);
+    for (const word of words) expect(description, `"${word}" is read twice`).not.toContain(word);
+    for (const part of rest) expect(description).toContain(part.toLowerCase());
+}
+
 describe("Fleet row marks", () => {
     it("are all on the line of a local agent's row", () => {
         seedLocalRow();
@@ -186,7 +199,7 @@ describe("Fleet row marks", () => {
         const { container } = render(() => <RemoteAgentRow model={model} row={remoteRow(false)} underHeading />);
         const line = container.querySelector(".swarm-row-line")!;
         expect(line.querySelector(".swarm-remote-title")).toBeNull();
-        expect([...line.querySelectorAll(":scope > .ui-tag")].map((t) => t.textContent)).toEqual([]);
+        expect([...line.querySelectorAll(":scope > .swarm-row-marks > .ui-tag")].map((t) => t.textContent)).toEqual([]);
     });
 
     it("are all on the line of a stopped agent's row", () => {
@@ -198,5 +211,17 @@ describe("Fleet row marks", () => {
         const row = container.querySelector(".swarm-stopped__row")!;
         expectOnTheLine(row, [".swarm-held"]);
         expect(childClasses(row)).toEqual(["swarm-agent-row"]);
+    });
+
+    it("are read out once: a row's description leaves out the name and the state that name it", () => {
+        seedLocalRow();
+        const live = render(() => <AgentRow node={() => node} focusedBlockId={() => null} model={model} />);
+        expectSaidOnce(live.container.querySelector(".swarm-agent-card")!, ["Leader · product", "Opus 5.5", "Privacy: limited", "64k context", "No activity yet"]);
+        cleanup();
+        const stopped = { agent_id: "uid-1", name: "Maple", provider: "claude", state: "stopped", block_id: BLOCK } as unknown as AgentRuntime;
+        const rows = render(() => (
+            <StoppedAgents agents={() => [stopped]} hasLive={() => false} onOpen={async () => undefined} onStart={async () => undefined} />
+        ));
+        expectSaidOnce(rows.container.querySelector(".swarm-stopped__row")!, ["2 held"]);
     });
 });

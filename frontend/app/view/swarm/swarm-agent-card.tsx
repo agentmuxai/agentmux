@@ -167,14 +167,18 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                     </Show>
                 </>
             }
+            identity={
+                <>
+                    <span class="swarm-agent-icon" id={`${props.id}-icon`}>
+                        <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={localProviderUnknown()} />
+                    </span>
+                    <span class="swarm-agent-label" id={`${props.id}-name`}>
+                        <Highlight text={node().agentName} words={highlightWords(model, "name")} />
+                    </span>
+                </>
+            }
         >
             {/* What it is. */}
-            <span class="swarm-agent-icon">
-                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={localProviderUnknown()} />
-            </span>
-            <span class="swarm-agent-label" id={`${props.id}-name`}>
-                <Highlight text={node().agentName} words={highlightWords(model, "name")} />
-            </span>
             <SwarmSeatBadge meta={blockMeta()} />
             <Show when={props.modelFacts?.()}>{(facts) => <SwarmModelTag facts={facts} />}</Show>
             {/* How it runs. */}

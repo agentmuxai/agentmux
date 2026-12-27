@@ -221,8 +221,15 @@
     // One height for every tag, count and pill, so those on a line share their top and bottom.
     --swarm-row-tag-height: calc(var(--text-xs) * var(--leading-tight) + 2px);
 
+    // The marks are grouped for the card's description only: the group has no box, and each mark is a part of the line.
+    // `:where` leaves the rules on them as weak as if they were the line's own children.
+    > .swarm-row-marks {
+        display: contents;
+    }
+
     // Every mark is one box on the line, never wider than the row: a new one has this without a rule of its own.
-    > * {
+    > *,
+    > :where(.swarm-row-marks) > * {
         display: inline-block;
         box-sizing: border-box;
         min-width: 0;
@@ -233,7 +240,8 @@
 
     // A wrapper around a tag (its tooltip's anchor, a button, a slot of two) is exactly its tag: with a line box of
     // its own it would sit the tag a little lower than the ones beside it.
-    > :not(.ui-tag):has(.ui-tag, .ui-pill) {
+    > :not(.ui-tag, .swarm-row-marks):has(.ui-tag, .ui-pill),
+    > :where(.swarm-row-marks) > :not(.ui-tag):has(.ui-tag, .ui-pill) {
         display: inline-flex;
         flex-wrap: wrap;
         align-items: center;
@@ -274,14 +282,14 @@
     }
 
     // Plain-text notes have no box of their own: a wider gap keeps two of them apart.
-    > .swarm-ctx-size,
-    > .swarm-long-tool,
-    > .swarm-build-slot,
-    > .swarm-held,
-    > .swarm-quiet,
-    > .swarm-mcp-health,
-    > .swarm-reg-badge,
-    > .swarm-remote-seen {
+    > :where(.swarm-row-marks) > .swarm-ctx-size,
+    > :where(.swarm-row-marks) > .swarm-long-tool,
+    > :where(.swarm-row-marks) > .swarm-build-slot,
+    > :where(.swarm-row-marks) > .swarm-held,
+    > :where(.swarm-row-marks) > .swarm-quiet,
+    > :where(.swarm-row-marks) > .swarm-mcp-health,
+    > :where(.swarm-row-marks) > .swarm-reg-badge,
+    > :where(.swarm-row-marks) > .swarm-remote-seen {
         max-width: calc(100% - 10px);
         margin-right: 10px;
         overflow: hidden;
@@ -291,7 +299,7 @@
     }
 
     // The warning's icon and words share one box, so the words are cut with an ellipsis and never mid-letter.
-    > .swarm-reg-badge {
+    > :where(.swarm-row-marks) > .swarm-reg-badge {
         display: inline-flex;
     }
 

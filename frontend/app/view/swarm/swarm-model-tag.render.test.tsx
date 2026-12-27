@@ -218,13 +218,9 @@ describe("the model tag on a Swarm row", () => {
         const modelTag = group.querySelector(".swarm-model-tag")!;
         expect(seat.classList.contains("ui-tag--seat-leader")).toBe(true);
         expect(modelTag.classList.contains("ui-tag--model-opus")).toBe(true);
-        // After the status (first in the markup, so the line wraps round it): icon, name, seat, model.
-        expect([...group.children].map((c) => c.className.split(" ")[0])).toEqual([
-            "swarm-row-status",
-            "swarm-agent-icon",
-            "swarm-agent-label",
-            "swarm-seat-slot",
-            "ui-tag-anchor",
-        ]);
+        // After the status (first in the markup, so the line wraps round it): icon, name, then the marks, seat and model.
+        const classes = (el: Element) => [...el.children].map((c) => c.className.split(" ")[0]);
+        expect(classes(group)).toEqual(["swarm-row-status", "swarm-agent-icon", "swarm-agent-label", "swarm-row-marks"]);
+        expect(classes(group.querySelector(".swarm-row-marks")!)).toEqual(["swarm-seat-slot", "ui-tag-anchor"]);
     });
 });

@@ -94,7 +94,7 @@ function NoPaneRow(props: {
                 role="button"
                 tabIndex={0}
                 aria-labelledby={`${id}-name ${id}-status`}
-                aria-describedby={`${id}-line`}
+                aria-describedby={`${id}-icon ${id}-marks`}
                 onClick={(e) => {
                     if ((e.target as Element).closest("button")) return;
                     void runner.run(agent(), props.onOpen);
@@ -133,13 +133,17 @@ function NoPaneRow(props: {
                             </Button>
                         </>
                     }
+                    identity={
+                        <>
+                            <span class="swarm-agent-icon" id={`${id}-icon`}>
+                                <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
+                            </span>
+                            <span class="swarm-agent-label swarm-stopped__name" id={`${id}-name`} {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
+                                {agent().name}
+                            </span>
+                        </>
+                    }
                 >
-                    <span class="swarm-agent-icon">
-                        <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
-                    </span>
-                    <span class="swarm-agent-label swarm-stopped__name" id={`${id}-name`} {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
-                        {agent().name}
-                    </span>
                     <SwarmSeatPill seat={props.seat} />
                     <HeldNote meta={blockMeta(agent().block_id)} />
                 </RowHead>
