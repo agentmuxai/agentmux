@@ -141,6 +141,14 @@ pub fn runs_in(store: &Store, agent: &str, except: &str) -> Option<String> {
     })
 }
 
+/// The pane that has the agent of pane `block_id` while that one has not: the agent runs there, or pane `block_id` says that it
+/// is open there and that is not over.
+pub fn had_by(store: &Store, block_id: &str) -> Option<String> {
+    let block = store.get::<Block>(block_id).ok().flatten()?;
+    let agent = agent_of(store, block_id, &block.meta)?;
+    runs_in(store, &agent, block_id).or_else(|| named_holder(&block.meta).filter(|_| !mark_is_over(store, &block)))
+}
+
 /// Wait for a process of pane `block_id`'s agent that is ending in another pane, for as long as a stop gives it: what is asked
 /// of this pane meanwhile is not refused for a pane that is about to be done.
 pub async fn until_ended_elsewhere(store: &Store, block_id: &str, meta: &MetaMapType) {

@@ -111,15 +111,33 @@ async fn address_here(panes: &Panes, uid: &str, from: &str, block_id: &str) {
     let Some(url) = panes.local_web_url.clone() else { return };
     let (mstore, uid, from, block_id) = (panes.mstore.clone(), uid.to_string(), from.to_string(), block_id.to_string());
     let filed = tokio::task::spawn_blocking(move || {
-        let Ok(Some(block)) = mstore.get::<Block>(&block_id) else { return };
-        let slug = mstore.agent_def_get(&uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
-        super::agent_handlers::turn_steps::register_turn_agent(&block, &block_id, &url, slug.as_deref(), Some(&uid));
+        if !file_address(&mstore, &uid, &block_id, &url) {
+            return;
+        }
         crate::backend::reactive::registry::remove_for_block(&crate::backend::base::get_mux_data_dir(), &from, None);
         crate::backend::reactive::registry::remove_shared_for_block_from_env(&from, None);
     });
     if let Err(e) = filed.await {
         tracing::warn!("agent_admission.move_here: the agent's address was not moved: {e}");
     }
+}
+
+/// File pane `block_id` as the address of agent `uid`: in memory, in the files other instances read, and for the cloud.
+fn file_address(mstore: &Store, uid: &str, block_id: &str, url: &str) -> bool {
+    let Ok(Some(block)) = mstore.get::<Block>(block_id) else { return false };
+    let slug = mstore.agent_def_get(uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
+    super::agent_handlers::turn_steps::register_turn_agent(&block, block_id, url, slug.as_deref(), Some(uid));
+    true
+}
+
+/// A second pane of agent `uid` asked to be its address, and pane `holder` has the agent: `holder` is, also when its own window
+/// has not asked yet (it is in a tab that was not shown since the start).
+pub(crate) async fn address_at(state: &AppState, uid: &str, holder: &str) {
+    if state.reactive_handler.block_for_uid(uid).as_deref() == Some(holder) {
+        return;
+    }
+    let (mstore, url, uid, holder) = (state.mstore.clone(), state.local_web_url.clone(), uid.to_string(), holder.to_string());
+    let _ = tokio::task::spawn_blocking(move || file_address(&mstore, &uid, &holder, &url)).await;
 }
 
 /// Tell `holder` to stop its agent: a turn in flight may finish for [`MOVE_GRACE`], then its process is killed. Whether it is a

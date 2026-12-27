@@ -83,9 +83,22 @@ pub(super) async fn register_refusal(
         return Some(forbidden(&refusal));
     }
     let store = crate::backend::agent_admission::lease_store_for(state.mstore.shared_agent_registry());
-    let uid_owned = uid.to_string();
-    let leased = tokio::task::spawn_blocking(move || store?.live_holder_block(&uid_owned).ok().flatten()).await.ok().flatten();
-    let holder = live_holder_elsewhere(&state.reactive_handler, leased, uid, block_id, |b| crate::backend::blockcontroller::get_controller(b).is_some())?;
+    let (mstore, uid_owned, own_block) = (state.mstore.clone(), uid.to_string(), block_id.to_string());
+    let (leased, had_by) = tokio::task::spawn_blocking(move || {
+        let leased = store.and_then(|s| s.live_holder_block(&uid_owned).ok().flatten());
+        // Before anything of the agent runs or is registered, after a restart, only what the pane itself says tells.
+        let had_by = leased.is_none().then(|| crate::backend::blockcontroller::one_live_pane::had_by(&mstore, &own_block)).flatten();
+        (leased, had_by)
+    })
+    .await
+    .unwrap_or_default();
+    let holder = match had_by {
+        Some(holder) => {
+            super::agent_move_here::address_at(state, uid, &holder).await;
+            holder
+        }
+        None => live_holder_elsewhere(&state.reactive_handler, leased, uid, block_id, |b| crate::backend::blockcontroller::get_controller(b).is_some())?,
+    };
     tracing::warn!(uid, block_id, holder_block = %holder, "reactive register refused: the agent is already open in another pane of this AgentMux");
     let error = crate::backend::blockcontroller::persistent::held_elsewhere_error(&holder, false);
     Some((StatusCode::CONFLICT, Json(serde_json::json!({ "success": false, "error": error }))).into_response())
