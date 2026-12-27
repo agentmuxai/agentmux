@@ -16,6 +16,15 @@ describe("projectUnavailable", () => {
         expect(p.tone).toBe("error");
     });
 
+    it("says an agent not signed in without claiming sign-in was refused", () => {
+        const p = projectUnavailable({ reason: "signed_out", notSignedIn: true }, NOW);
+        expect(p.chip).toBe("Signed out");
+        expect(p.line).toBe("Needs sign-in");
+        expect(p.tooltip).toBe("This agent isn't signed in, so it can't take a turn until you sign in.");
+        expect(p.tooltip).not.toContain("refused");
+        expect(p.tone).toBe("error");
+    });
+
     it("says a route out of credits in its own words, not as a plan's quota", () => {
         const p = projectUnavailable({ reason: "limited", routeCredits: true }, NOW);
         expect(p.chip).toBe("Route out of credits");
