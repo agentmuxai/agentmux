@@ -414,7 +414,7 @@ The build card for #6761 also asked for three things this spec had left out: (a)
 GitHub (an OAuth or GitHub App client secret), Azure (an app registration's client secret) and many consoles show a new secret once, often as text with a Copy button, and some offer a key only as a download (a GitHub App's private key `.pem`). Today the agent driving the pane reads it in its next `snapshot`.
 
 **Mask it before the agent can read it.** `snapshot`, `find`, read-backs and screenshots of every pane mask a value with the shape of a one-time secret. The rule, which every pane uses at all times:
-- **Shape:** 20 to 512 characters with no whitespace, and at least two of lowercase, uppercase, digits and symbols.
+- **Shape:** 20 to 512 characters with no whitespace, and at least two of lowercase, uppercase, digits and symbols. And it isn't made of words, as code, a path or a name is: it starts like a key of a well-known service, or has 16 letters and digits in a row, or changes between small letters, capitals, digits and symbols far more often than words do, or is four or more plain words joined by `-`. `capture`, hidden text and a row named like a secret go by the first sentence alone.
 - **Not one of these:** a GUID (an Azure client or tenant id, which isn't secret), pure hex (commit SHAs, which agents need), or a URL.
 - **Where it is:** a read-only `input` or `textarea`; a `code`, `pre`, `kbd` or `samp` element; or an element whose own row or nearest container has a button named like "Copy".
 - **Also masked:** anything the existing credential patterns in `crates/common/src/redact.rs` match (`ghp_`, `github_pat_`, `sk-` and the rest), wherever it is.

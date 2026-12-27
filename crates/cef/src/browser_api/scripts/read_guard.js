@@ -105,6 +105,8 @@
         return { localName: el.localName, attributes, label: label(el, root), listed: el.localName === "select" ? !chosen(el) : undefined };
     };
 
+    // What is in `el`: in its open shadow root, in itself when it is a template, and between its tags.
+    const within = (el) => [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
     // Whether `el` is visible. One without a box of its own is drawn as its parent, at the top of a shadow root as the element holding it.
     const visible = (el, display = window.getComputedStyle(el).display) => {
         return (display === "contents" ? (el.parentElement ?? el.parentNode?.host ?? el) : el).checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -120,13 +122,31 @@
         const all = gone || (flat && overflow !== "visible");
         const here = all || flat || !visible(el, display);
         // Text beside a shadow root is drawn where a slot there takes it, or not at all.
-        const leftOut = (n) => el.shadowRoot && !(n.assignedSlot && visible(n.assignedSlot));
+        const leftOut = (n) => el.shadowRoot && n.parentNode === el && !(n.assignedSlot && visible(n.assignedSlot));
         let text = display.startsWith("inline") ? "" : " ";
-        for (const n of el.childNodes) {
+        for (const n of within(el)) {
             if (n.nodeType === 3) text += here || leftOut(n) ? n.data : " ";
             else if (n.nodeType === 1) text += undrawnText(n, done, all);
         }
         return display.startsWith("inline") ? text : text + " ";
+    };
+    // The elements of a box and all its text, also of those in open shadow roots and templates in it. `boxes`: each box once.
+    const lookedAt = (box, boxes) => {
+        if (boxes.has(box)) return boxes.get(box);
+        const elements = [];
+        const roots = [];
+        const seen = (el) => {
+            elements.push(el);
+            if (el.shadowRoot) roots.push(el.shadowRoot);
+            if (el.localName === "template" && el.content) roots.push(el.content);
+        };
+        seen(box);
+        eachElement(box, seen);
+        if (box.shadowRoot) eachElement(box.shadowRoot, seen);
+        const text = (n) => (n.nodeType === 3 ? n.data : NOT_TEXT.has(n.localName) ? " " : [...n.childNodes].map(text).join(""));
+        const look = { elements, text: [box.textContent, ...roots.map(text)].join(" ") };
+        boxes.set(box, look);
+        return look;
     };
     // An element that is named for copying.
     const copies = (el) => el.localName.includes("-") && el.localName.includes("copy");
@@ -140,7 +160,7 @@
     const random = (part) => /^[A-Za-z0-9+=]{12,}$/.test(part) && [/[a-z]/, /[A-Z]/, /[0-9]/].every((kind) => kind.test(part));
     const isPath = (w) => /^\/[^/]+\//.test(w) && !w.split("/").some(random);
     const heldIn = (box, host, done) => {
-        const elements = done.held.has(box) ? [] : [box, ...box.querySelectorAll("*")];
+        const elements = done.held.has(box) ? [] : [...lookedAt(box, done.boxes).elements];
         done.held.add(box);
         if (host) elements.push(host);
         return elements
@@ -168,9 +188,8 @@
         // The whole of a small shadow root or template, when the button is alone in it.
         let beside = above(el) ?? el;
         for (let i = 0; beside.children.length <= 1 && i < 4 && above(beside); i++) beside = above(beside);
-        const text = beside.textContent;
         // Laying the page out is slow: not for a box in which no word is long enough.
-        const undrawnIn = (boxes) => boxes.filter((box) => /\S{20}/.test(box.textContent)).map((box) => undrawnText(box, done.undrawn)).join(" ");
+        const undrawnIn = (boxes) => boxes.filter((box) => /\S{20}/.test(lookedAt(box, done.boxes).text)).map((box) => undrawnText(box, done.undrawn)).join(" ");
         // The element whose shadow root the button is in can hold the key as well, in an attribute or between its tags. A document has
         // none, nor has a template.
         const host = root.nodeType === 11 && !done.hosts.has(root.host) ? root.host : null;
@@ -179,7 +198,7 @@
         if (copy) {
             const again = done.copied.has(beside);
             done.copied.add(beside);
-            return `${more} ${again ? "" : text}`;
+            return `${more} ${again ? "" : lookedAt(beside, done.boxes).text}`;
         }
         return `${more} ${undrawnIn(beside.nodeType === 11 ? [...beside.children] : [beside])}`;
     };
@@ -191,7 +210,7 @@
     const keys = () => {
         const words = new Set();
         const seen = new Set();
-        const done = { undrawn: new Set(), held: new Set(), hosts: new Set(), copied: new Set() };
+        const done = { boxes: new Map(), undrawn: new Set(), held: new Set(), hosts: new Set(), copied: new Set() };
         let vault = false;
         const visit = (win) => {
             if (!win || seen.has(win)) return;
@@ -233,11 +252,8 @@
             names.push(said);
             return parents.push(parent) - 1;
         };
-        const within = (el) => {
-            // With what is in the element itself, which is there to be shown when the frame can't be.
-            if (isFrame(el)) return [el.contentDocument?.documentElement, ...el.childNodes];
-            return [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
-        };
+        // With what is in a frame's element itself, which is there to be shown when the frame can't be.
+        const reached = (el) => (isFrame(el) ? [el.contentDocument?.documentElement, ...el.childNodes] : within(el));
         const left = [[document.documentElement, -1]];
         while (left.length > 0) {
             if (parents.length > MOST_NODES || length > MOST_TEXT) return { many: true };
@@ -250,7 +266,7 @@
                 if (text.trim() !== "") add(at, "StaticText", text);
                 text = "";
             };
-            for (const n of within(el)) {
+            for (const n of reached(el)) {
                 if (n?.nodeType === 3) text += n.data;
                 else if (n?.nodeType === 1) {
                     flush();
