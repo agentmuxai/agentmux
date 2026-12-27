@@ -4,7 +4,9 @@
 //! What the server layer tells `leader_waiting` about a lead that a message waits for: whether its agent can work, and how to start it.
 //! A lead nobody stopped is started as any message starts one, under the same limits. A refusal is the reason the person reads.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Instant;
 
 use crate::backend::leader_waiting::LeadDesk;
 
@@ -12,13 +14,26 @@ use super::{app_api::agent_block, jekt_hold, jekt_start, AppState};
 
 pub(super) struct Desk(pub AppState);
 
-/// The starts of leads that are under way.
+/// The last start of a lead: when it ended, and what came of it.
+type LastStart = Arc<Mutex<Option<(Instant, Result<(), String>)>>>;
+
+/// The starts of leads, one at a time for each, by uid.
 #[derive(Default)]
-struct Starts;
+struct Starts(Mutex<HashMap<String, LastStart>>);
 
 impl Starts {
-    fn once(&self, _uid: &str, start: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-        start()
+    /// Start the lead `uid` with `start`. A call that comes while a start of it is under way waits for that one and answers what it
+    /// answered: messages that come together are one start, and each has its reason. BLOCKING.
+    fn once(&self, uid: &str, start: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let asked = Instant::now();
+        let last = self.0.lock().unwrap_or_else(PoisonError::into_inner).entry(uid.to_string()).or_default().clone();
+        let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, answer)) = last.as_ref().filter(|(ended, _)| *ended >= asked) {
+            return answer.clone();
+        }
+        let answer = start();
+        *last = Some((Instant::now(), answer.clone()));
+        answer
     }
 }
 

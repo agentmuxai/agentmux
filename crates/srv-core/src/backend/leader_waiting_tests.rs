@@ -583,7 +583,7 @@ fn a_message_in_a_pane_that_names_no_agent_is_named_as_passed_to_the_person() {
 fn a_lead_that_cannot_be_told_has_the_message_passed_to_the_person_with_the_reason_and_a_note_left() {
     for (lead_is, by, why) in [
         (Told::Stopped, "lead-stopped", "your leader AgentY is stopped: keep waiting"),
-        (Told::NoPane, "lead-not-reached", "your leader AgentY has no open pane: keep waiting"),
+        (Told::NoPane, "lead-not-reached", "your leader AgentY has no pane: keep waiting"),
         (Told::No("Out of quota".into()), "lead-not-reached", "your leader AgentY could not be told (Out of quota): keep waiting"),
     ] {
         let (s, mut env) = (store(), Fake::new());

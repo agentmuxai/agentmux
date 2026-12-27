@@ -70,7 +70,7 @@ pub enum Told {
     Yes,
     /// Somebody stopped it: a note is no reason to start it.
     Stopped,
-    /// It has no open pane.
+    /// It has no pane, on screen or parked: nobody opened it.
     NoPane,
     /// It could not be started or told, and why.
     No(String),
@@ -188,7 +188,7 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
     let (by, why) = match env.tell_lead(&lead, &text) {
         Told::Yes => return Some(lead),
         Told::Stopped => (LEAD_STOPPED, "is stopped".to_string()),
-        Told::NoPane => (LEAD_NOT_REACHED, "has no open pane".to_string()),
+        Told::NoPane => (LEAD_NOT_REACHED, "has no pane".to_string()),
         Told::No(why) => (LEAD_NOT_REACHED, format!("could not be told ({})", quote_in_system_note(&why))),
     };
     let passed = Passed { target: new.target, msg_id: new.msg_id, sender: new.sender, block_id: new.block_id, asked: &lead.id };
@@ -465,10 +465,20 @@ const PASSED_ON_NOTE: &str = "leader-waiting:passed-on";
 const WAITING_NOTE: &str = "leader-waiting:own:";
 
 impl Live<'_> {
-    /// The pane of the agent `uid`: where it is registered, else its first open one.
+    /// The block of the agent `uid`: where it is registered, else its own one, on screen or parked. An agent whose process ended is not
+    /// registered.
     fn pane_of(&self, uid: &str) -> Option<String> {
         let registered = crate::backend::reactive::get_global_handler().block_for_uid(uid);
-        registered.or_else(|| crate::backend::worker_notes::live_panes_of(self.0, uid).into_iter().next())
+        registered.or_else(|| match DESK.get() {
+            Some(desk) => desk.block_of(uid),
+            None => crate::backend::worker_notes::live_panes_of(self.0, uid).into_iter().next(),
+        })
+    }
+
+    /// Whether the block `block_id` records that somebody stopped its agent.
+    fn stopped_in(&self, block_id: &str) -> bool {
+        let block = self.0.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+        block.is_some_and(|block| crate::backend::blockcontroller::core::stopped_on_purpose(&block.meta))
     }
 }
 
@@ -506,7 +516,7 @@ impl Env for Live<'_> {
     }
 
     fn tell(&self, block_id: &str, agent: &str, about: &str, text: &str) {
-        if self.is_stopped(agent) {
+        if self.stopped_in(block_id) {
             crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, &format!("{WAITING_NOTE}{about}"), text);
             return;
         }
@@ -521,8 +531,8 @@ impl Env for Live<'_> {
 
     fn tell_lead(&self, lead: &Lead, text: &str) -> Told {
         let Some(mut pane) = self.pane_of(&lead.id) else { return Told::NoPane };
-        // A stopped agent stays registered, so a note sent to it would start it.
-        if self.is_stopped(&lead.id) {
+        // A stopped agent can still be registered, and a note sent to it would start it.
+        if self.stopped_in(&pane) {
             return Told::Stopped;
         }
         if let Some(desk) = DESK.get() {
@@ -544,8 +554,7 @@ impl Env for Live<'_> {
     }
 
     fn is_stopped(&self, lead: &str) -> bool {
-        let pane = self.pane_of(lead).and_then(|block| self.0.get::<crate::backend::obj::Block>(&block).ok().flatten());
-        pane.is_some_and(|block| crate::backend::blockcontroller::core::stopped_on_purpose(&block.meta))
+        self.pane_of(lead).is_some_and(|block| self.stopped_in(&block))
     }
 
     fn leave_note(&self, lead: &str, text: &str) {

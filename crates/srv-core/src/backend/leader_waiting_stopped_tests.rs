@@ -226,7 +226,7 @@ fn a_lead_with_no_pane_passes_the_message_on_at_once() {
 
     arrived(a_message_for_beeb(), None);
 
-    assert_passed_on_once(&mut worker, "has no open pane");
+    assert_passed_on_once(&mut worker, "has no pane");
     assert_eq!(STARTS.load(Ordering::SeqCst), 0);
 }
 
