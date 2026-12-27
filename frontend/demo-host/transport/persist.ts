@@ -144,13 +144,15 @@ export function createMemory(storage: Storage, version = demoVersion()) {
     return {
         /** Puts the visitor's save into a fresh store. False when there is none that fits; throws on a broken one. */
         load(store: DemoStore): boolean {
-            const state = read()?.state;
-            if (!state) return false;
-            apply(store, state);
+            const save = read();
+            if (!save?.state) return false;
+            apply(store, save.state);
             // The page's timers did not survive: what was still playing is written out now.
             finishStory(store);
             settle(store);
             written = JSON.stringify(snapshot(store));
+            // Keep what was just written, or the next load would write it differently. The same `at`: the visitor did nothing.
+            if (written !== JSON.stringify(save.state)) put(snapshot(store), save.at);
             kept = true;
             return true;
         },

@@ -124,6 +124,28 @@ describe("the demo's memory", () => {
         expect(read(next.store, WEB).at(-1)?.type).toBe("result");
     });
 
+    it("shows the same replies and cards on the next load as on the one that wrote them", async () => {
+        const storage = memoryStorage();
+        const first = page(storage);
+        first.send(WEB, "fix the header", "m1");
+        first.send(WEB, "then the footer", "m2");
+        await run(1_000);
+        const before = JSON.parse(storage.getItem(SAVE_KEY)!).at;
+        const second = page(storage);
+        const lines = read(second.store, WEB);
+        const logs = JSON.stringify(second.store.logs);
+        const cards = JSON.stringify(second.store.story);
+
+        // Later, so anything written anew would differ. No timer runs: the first page is gone.
+        vi.setSystemTime(Date.now() + 60_000);
+        const third = page(storage);
+        expect(read(third.store, WEB)).toEqual(lines);
+        expect(JSON.stringify(third.store.logs)).toBe(logs);
+        expect(JSON.stringify(third.store.story)).toBe(cards);
+        // The visitor did nothing in between, so the save is no newer than it was.
+        expect(JSON.parse(storage.getItem(SAVE_KEY)!).at).toBe(before);
+    });
+
     it("keeps a message waiting behind the question, and answers it once after the answer", async () => {
         const storage = memoryStorage();
         const first = page(storage);
