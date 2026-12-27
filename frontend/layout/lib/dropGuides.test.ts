@@ -555,23 +555,23 @@ describe("dropGuides", () => {
             expect(wideZoneAt(model, { x: 600, y: 400 })).toBeUndefined();
         });
 
-        it("returns undefined for wide and tall zones when layout bounds are too small (L344 and L355 guards)", () => {
+        it("returns undefined for wide and tall zones when layout bounds are too small for min extent", () => {
             // Layout too small for wide guides (100 x 100):
             const tinyModel = makeMockLayoutModelWithLeafs([{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }]);
             expect(wideZoneAt(tinyModel, { x: 50, y: 10 })).toBeUndefined();
             expect(wideGuideSpots("top", "t", [{ direction: DropDirection.Center }], [{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }])).toEqual([]);
 
-            // Layout where tall zones do not fit (200 x 200: 2 * zoneWidth > 0.45 * bounds.width in tallSize at L355):
+            // Layout where tall zones do not fit (200 x 200: 2 * zoneWidth > 0.45 * bounds.width in tallSize):
             const sharedModel = makeMockLayoutModelWithLeafs([{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }]);
             expect(wideZoneAt(sharedModel, { x: 10, y: 100 })).toBeUndefined();
             expect(wideZoneAt(sharedModel, { x: 190, y: 100 })).toBeUndefined();
             expect(wideGuideSpots("left", "s", [{ direction: DropDirection.Center }], [{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }])).toEqual([]);
 
-            // Note on L357 "share ground":
+            // Note on tallSize shared ground with wide zones:
             // In tallSize: if (wide && bounds.height / 2 - halfHeight <= wide.zoneHeight && bounds.width / 2 - wide.halfWidth <= zoneWidth) return undefined;
-            // For wide to be defined, L344 requires 2 * zoneHeight <= 0.45 * bounds.height (bounds.height >= 4.44 * zoneHeight).
-            // For tall to pass L355, 2 * zoneWidth <= 0.45 * bounds.width.
-            // Whenever both L344 and L355 pass, bounds.height / 2 - halfHeight exceeds wide.zoneHeight by at least 29.5px,
+            // For wide to be defined, requires 2 * zoneHeight <= 0.45 * bounds.height (bounds.height >= 4.44 * zoneHeight).
+            // For tall to pass, requires 2 * zoneWidth <= 0.45 * bounds.width.
+            // Whenever both guards pass, bounds.height / 2 - halfHeight exceeds wide.zoneHeight by at least 29.5px,
             // and bounds.width / 2 - wide.halfWidth exceeds zoneWidth by at least 22.5px.
             // The closest layout (303 x 303) fits both wide and tall zones:
             const closeModel = makeMockLayoutModelWithLeafs([{ id: "c", rect: { top: 0, left: 0, width: 303, height: 303 } }]);
@@ -598,7 +598,7 @@ describe("dropGuides", () => {
             expect(squareSpots[0].height).toBe(72);
         });
 
-        it("generates side-by-side spots for top and bottom wide zones with exact coordinates (L398-402)", () => {
+        it("generates side-by-side spots for top and bottom wide zones with exact coordinates", () => {
             const options: DropOption[] = [
                 { direction: DropDirection.OuterTop },
                 { direction: DropDirection.Center },
@@ -623,7 +623,7 @@ describe("dropGuides", () => {
             expect(bottomSpots[2]).toMatchObject({ x: 718, y: 741, width: 108, height: 72 });
         });
 
-        it("generates vertically stacked spots for left and right tall zones with exact coordinates (L415-420)", () => {
+        it("generates vertically stacked spots for left and right tall zones with exact coordinates", () => {
             const options: DropOption[] = [
                 { direction: DropDirection.OuterLeft },
                 { direction: DropDirection.OuterRight },
@@ -892,7 +892,7 @@ describe("dropGuides", () => {
             });
         });
 
-        it("onGuidesShown(false) fires only when the last layout hides its guide (L527)", () => {
+        it("onGuidesShown(false) fires only when the last layout hides its guide", () => {
             const events: boolean[] = [];
             onGuidesShown((s) => events.push(s));
             const m1 = makeMockLayoutModelWithLeafs([{ id: "p1", rect: { top: 0, left: 0, width: 400, height: 400 } }]);
