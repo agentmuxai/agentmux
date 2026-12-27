@@ -81,17 +81,19 @@ pub fn route_agent_message_from(
             // turn.
             // An ACP or MSP agent whose process exited likewise: the turn
             // path starts it again (`SessionAgent::ensure_started`).
-            let recoverable = ctrl
-                .as_any()
-                .downcast_ref::<backend::blockcontroller::persistent::PersistentSubprocessController>()
-                .is_some_and(|p| p.needs_spawn())
+            // `NOT_RUNNING` counts even if another start has brought the process up since: the message was not kept.
+            let recoverable = e == backend::blockcontroller::acp::NOT_RUNNING
+                || ctrl
+                    .as_any()
+                    .downcast_ref::<backend::blockcontroller::persistent::PersistentSubprocessController>()
+                    .is_some_and(|p| p.needs_spawn())
                 || backend::blockcontroller::session_agent::session_agent(ctrl.as_ref())
                     .is_some_and(|a| !a.is_running());
             if !recoverable {
                 return Err(e);
             }
-            // Nothing was persisted or written, so falling through cannot
-            // double-deliver.
+            // Nothing was persisted, written or kept, so falling through
+            // cannot double-deliver.
             tracing::info!(
                 block_id = %block_id,
                 error = %e,

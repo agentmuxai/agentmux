@@ -10,9 +10,11 @@
 //! behaviour still. The secrets live in the file backend (`use_file_store`), never
 //! the OS keychain. macOS and Linux paths only: Windows reads the split layout
 //! first, so its branches are not exercised here.
+//!
+//! Each test sets the channel for the whole process, so each runs in a program of its own.
 
 use super::*;
-use crate::test_support::ISOLATED_AUTH_ENV_LOCK;
+use crate::test_support::{ran_in_own_process, ISOLATED_AUTH_ENV_LOCK};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -168,6 +170,9 @@ impl Drop for GlobalSet {
 
 #[test]
 fn no_row_means_not_signed_in() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     assert!(r.store.muxbus_load().unwrap().is_none());
     assert!(r.store.muxbus_load_impl(false).unwrap().is_none());
@@ -175,6 +180,9 @@ fn no_row_means_not_signed_in() {
 
 #[test]
 fn a_saved_sign_in_is_read_from_its_blob_and_the_blob_is_left_as_it_was() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let t = tokens("a", "user-1");
     r.save(&t);
@@ -190,6 +198,9 @@ fn a_saved_sign_in_is_read_from_its_blob_and_the_blob_is_left_as_it_was() {
 
 #[test]
 fn a_corrupted_blob_is_an_error_not_a_sign_out() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     r.save(&tokens("a", "user-1"));
     secret_store::put(&blob_key(&r.ns), "{ not json").unwrap();
@@ -201,6 +212,9 @@ fn a_corrupted_blob_is_an_error_not_a_sign_out() {
 
 #[test]
 fn split_entries_fresher_than_the_blob_win_and_a_normal_load_collapses_them_into_the_blob() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let old = tokens("old", "user-1");
     let fresh = tokens("fresh", "user-1");
@@ -222,6 +236,9 @@ fn split_entries_fresher_than_the_blob_win_and_a_normal_load_collapses_them_into
 
 #[test]
 fn a_blob_at_least_as_fresh_as_the_split_entries_wins_and_a_normal_load_removes_the_leftovers() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let stale = tokens("stale", "user-1");
     let current = tokens("current", "user-1");
@@ -239,6 +256,9 @@ fn a_blob_at_least_as_fresh_as_the_split_entries_wins_and_a_normal_load_removes_
 
 #[test]
 fn split_entries_alone_are_read_and_a_normal_load_collapses_them_into_a_blob() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let t = tokens("chunked", "user-1");
     r.save(&tokens("placeholder", "user-1"));
@@ -255,6 +275,9 @@ fn split_entries_alone_are_read_and_a_normal_load_collapses_them_into_a_blob() {
 
 #[test]
 fn torn_split_entries_with_a_whole_refresh_token_give_back_just_that_token() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let t = tokens("torn", "user-1");
     r.save(&tokens("placeholder", "user-1"));
@@ -273,6 +296,9 @@ fn torn_split_entries_with_a_whole_refresh_token_give_back_just_that_token() {
 
 #[test]
 fn torn_split_entries_with_no_whole_refresh_token_read_as_signed_out() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     GlobalSet::clear();
     r.save(&tokens("placeholder", "user-1"));
@@ -288,6 +314,9 @@ fn torn_split_entries_with_no_whole_refresh_token_read_as_signed_out() {
 
 #[test]
 fn the_old_plaintext_columns_are_read_and_a_normal_load_moves_them_into_the_blob() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let t = tokens("plain", "user-1");
     r.save(&tokens("placeholder", "user-1"));
@@ -306,6 +335,9 @@ fn the_old_plaintext_columns_are_read_and_a_normal_load_moves_them_into_the_blob
 
 #[test]
 fn a_channel_with_no_tokens_of_its_own_adopts_the_host_wide_session_of_the_same_account_once() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let host = tokens("host", "user-1");
     let _global = GlobalSet::put(&host);
@@ -322,6 +354,9 @@ fn a_channel_with_no_tokens_of_its_own_adopts_the_host_wide_session_of_the_same_
 
 #[test]
 fn the_host_wide_session_of_another_account_is_not_adopted() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     let _global = GlobalSet::put(&tokens("other", "someone-else"));
     r.save(&tokens("placeholder", "user-1"));
@@ -334,6 +369,9 @@ fn the_host_wide_session_of_another_account_is_not_adopted() {
 
 #[test]
 fn a_row_with_tokens_nowhere_reads_as_signed_out() {
+    if ran_in_own_process() {
+        return;
+    }
     let r = rig();
     r.save(&tokens("placeholder", "user-1"));
     r.remove_blob();
@@ -342,4 +380,68 @@ fn a_row_with_tokens_nowhere_reads_as_signed_out() {
     let c = r.load();
     assert!(c.access_token.is_empty() && c.refresh_token.is_empty() && c.id_token.is_empty());
     assert_eq!(c.user_sub, "user-1", "the row's metadata is still returned");
+}
+
+/// A read of a locked keyring opens an unlock dialog and waits on it, holding the sign-in lock: a read nobody asked
+/// for is not made, says why, and finds the sign-in again once the keyring is unlocked.
+#[test]
+fn a_locked_keyring_is_not_read_and_the_sign_in_is_back_once_it_is_unlocked() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("kept", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert!(!rig.store.muxbus_is_fresh());
+    assert_eq!(fake::dialogs(), 0, "a background read opens no dialog");
+
+    // The person asks to unlock and answers the dialog.
+    let (tx, rx) = std::sync::mpsc::channel();
+    assert!(crate::identity::linux_keyring::ask_unlock(move |unlocked| tx.send(unlocked).unwrap()));
+    assert!(rx.try_recv().unwrap());
+    assert_eq!(fake::dialogs(), 1);
+    assert!(same(&got(&rig.load()), &tokens("kept", "user-1")));
+}
+
+/// Tokens left in the row's columns don't make a locked keyring safe to read: a keyring entry beside them is read
+/// first. Nor are they used instead: they may be an already replaced sign-in.
+#[test]
+fn a_locked_keyring_is_not_read_when_old_tokens_are_left_beside_its_entry() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("new", "user-1"));
+    rig.set_sql_plaintext(&tokens("old", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert!(!rig.store.muxbus_is_fresh());
+    assert_eq!(fake::dialogs(), 0, "a background read opens no dialog");
+    assert_eq!(rig.sql_plaintext().0, "access-old", "the columns are left as they were");
+
+    fake::set_locked(false);
+    assert!(same(&got(&rig.load()), &tokens("new", "user-1")));
+}
+
+/// A row with its tokens only in the columns is moved into the keyring as it is read, and that write asks to unlock
+/// too.
+#[test]
+fn a_row_with_only_columns_is_not_moved_into_a_locked_keyring() {
+    use crate::identity::linux_keyring::fake;
+    let rig = rig();
+    rig.save(&tokens("replaced", "user-1"));
+    rig.remove_blob();
+    rig.set_sql_plaintext(&tokens("columns", "user-1"));
+
+    fake::set_locked(true);
+    let refused = rig.store.muxbus_load().map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("unlock your keyring"), "{refused}");
+    assert_eq!(fake::dialogs(), 0);
+    assert!(rig.blob().is_none(), "nothing was written to the keyring");
+    assert_eq!(rig.sql_plaintext().0, "access-columns", "the columns are left as they were");
+
+    fake::set_locked(false);
+    assert!(same(&got(&rig.load()), &tokens("columns", "user-1")));
+    assert!(same(&rig.blob().expect("moved after the unlock"), &tokens("columns", "user-1")));
 }

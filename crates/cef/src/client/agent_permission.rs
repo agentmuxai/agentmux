@@ -68,6 +68,7 @@ fn ask(state: &Arc<crate::state::AppState>, id: u64, target: &str, origin: &str,
     let auth_key = state.auth_key.lock().clone();
     let ipc_token = state.ipc_token.clone();
     let body = serde_json::json!({ "target": target, "origin": origin, "requested": requested, "prompt": prompt });
+    let (state, target, origin) = (state.clone(), target.to_string(), origin.to_string());
     let started = std::thread::Builder::new().name("browser-permission".into()).spawn(move || {
         let allow = match super::backend_browser_permission(&web_endpoint, &auth_key, &ipc_token, &body) {
             Ok(decision) => decision == "allow",
@@ -76,6 +77,9 @@ fn ask(state: &Arc<crate::state::AppState>, id: u64, target: &str, origin: &str,
                 false
             }
         };
+        if allow && !prompt {
+            crate::browser_panes::media_capture::allowed(&state, &target, &origin, requested);
+        }
         media_prompt::resolve_on_ui(id, allow);
     });
     if started.is_err() {

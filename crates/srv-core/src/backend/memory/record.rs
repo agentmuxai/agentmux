@@ -106,7 +106,9 @@ pub(crate) struct Heads {
     /// Head per file name.
     #[serde(default)]
     pub files: BTreeMap<String, Head>,
-    /// Per directory, per file: the version last projected there.
+    /// Per directory, per file: the version last projected there. A
+    /// directory with no file: reconciled, and nothing was there
+    /// ([`mark_met`]).
     #[serde(default)]
     pub projected: BTreeMap<String, BTreeMap<String, String>>,
     /// When the agent's per-channel version history was imported
@@ -365,6 +367,20 @@ pub(crate) fn reset_projections(fs: &FileStore, agent_uid: &str, dir_id: &str) -
     })
 }
 
+/// Remember that a pass has reconciled `dir_id`, though nothing may be projected there: a folder that was empty then holds
+/// only what the agent wrote since.
+pub(crate) fn mark_met(fs: &FileStore, agent_uid: &str, dir_id: &str) -> Result<(), StoreError> {
+    if heads(fs, agent_uid)?.projected.contains_key(dir_id) {
+        return Ok(());
+    }
+    let zone = zone_or_err(agent_uid)?;
+    fs.zone_txn(&zone, |z| {
+        let mut heads = read_heads(z.read(HEADS_FILE)?)?;
+        heads.projected.entry(dir_id.to_string()).or_default();
+        write_heads(z, &heads)
+    })
+}
+
 /// Which of `shas` another agent's record holds (a blob in its zone).
 pub(crate) fn held_by_other_records(
     fs: &FileStore,
@@ -533,6 +549,20 @@ pub(crate) fn version_shas(fs: &FileStore, agent_uid: &str) -> Result<std::colle
         .filter_map(|line| serde_json::from_slice::<Event>(line).ok())
         .filter_map(|e| match e {
             Event::Version(v) => Some((v.version, v.sha256)),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Every text each file ever had, as `(file, content hash)`, read once.
+pub(crate) fn texts_by_file(fs: &FileStore, agent_uid: &str) -> Result<std::collections::HashSet<(String, String)>, StoreError> {
+    let zone = zone_or_err(agent_uid)?;
+    let log = fs.read_files_consistent(&zone, &[LOG_FILE])?.pop().flatten().unwrap_or_default();
+    Ok(log
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Event>(line).ok())
+        .filter_map(|e| match e {
+            Event::Version(v) => Some((v.file, v.sha256?)),
             _ => None,
         })
         .collect())

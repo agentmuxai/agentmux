@@ -46,6 +46,18 @@ pub(super) fn has_a_process(block_id: &str) -> bool {
     get_controller(block_id).is_some_and(|c| c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| !p.needs_spawn()))
 }
 
+/// Whether the harness of `block_id` keeps a process and has none, so that a delivery would start one: a persistent, ACP or
+/// MSP agent after a stop or a crash, or before its first one (`agent_route::route_agent_message_from`). `false` for a
+/// harness that runs a process per turn, which has none between turns in the ordinary way, and for one a delivery never
+/// starts (App Server, a terminal).
+pub(super) fn awaits_a_process(block_id: &str) -> bool {
+    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController, session_agent::session_agent};
+    get_controller(block_id).is_some_and(|c| {
+        c.as_any().downcast_ref::<PersistentSubprocessController>().is_some_and(|p| p.needs_spawn())
+            || session_agent(c.as_ref()).is_some_and(|a| !a.is_running())
+    })
+}
+
 /// Whether the message hands the agent a task or unblocks one: it names a task that is for the agent and not taken yet,
 /// or one of its own that is stopped, or its sender filed the agent a task a moment ago. Naming a task the agent is
 /// already working on does neither.
@@ -151,8 +163,8 @@ pub(super) fn open(mstore: &Store, uid: &str, activity: Option<(bool, Option<i64
 
 /// Before a message that does not wait: deliver what its sender has waiting for the same agent, oldest first, so the
 /// sender's messages keep their order. One that cannot be delivered now stays, and the replay takes it: nothing is
-/// pushed at an agent that is signed out, out of quota or offline. An agent with no process gets them: the message
-/// they go ahead of is about to start it.
+/// pushed at an agent that is signed out, out of quota or offline. An agent with no process gets them when the message
+/// they go ahead of is about to start it, and not otherwise.
 pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     if !message_digest::any_waiting() {
         return;
@@ -161,7 +173,8 @@ pub(super) async fn send_ahead(state: &AppState, req: &InjectionRequest) {
     let Some(route) = crate::backend::reactive::sanitize::route_name(&req.target_agent) else { return };
     let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else { return };
     let Some(uid) = reg.uid else { return };
-    if reachable(state, &uid, None).await.is_none() {
+    // A message that itself waits for the agent's start takes nothing ahead of it.
+    if reachable(state, &uid, None).await.is_none() || super::jekt_start::registered_agent_waits(state, req, &uid) {
         return;
     }
     // Before the rows are read: the replay then has none of them half delivered, and takes none while these go.

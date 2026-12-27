@@ -13,9 +13,6 @@ FullView created
         <span class="native-memory-manager-crumbs">
           <span class="native-memory-manager-agent-name">
             "Global Memory"
-          <span class="native-memory-manager-crumb-sep" aria-hidden="true">
-            "·"
-          <span class="native-memory-manager-filename global-bundle-crumb-name">
       <div class="native-memory-manager-body native-memory-manager-body--pinned">
         <div data-stand="FullView">
           "entry"

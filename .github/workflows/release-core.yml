@@ -713,6 +713,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
         if: steps.retry_checkout.outcome == 'failure'
+        continue-on-error: true
       # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
       - uses: actions/setup-node@v4
         continue-on-error: true

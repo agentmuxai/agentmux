@@ -9,6 +9,8 @@
 //! - `attach --session ID [--offset N] [--cols C] [--rows R]`: attach to a
 //!   durable session, starting the daemon and the session as needed.
 //! - `end --session ID`, `list`: end a session; list them.
+//! - `end-detached --session ID`: end it unless a client is attached. A command of its own and not a flag of `end`, so a
+//!   helper too old to know it ends nothing.
 //! - `stop`: end every session and stop the daemon (Remotes' Remove helper).
 //! - `serve --stdio`: file operations for srv over stdio (`serve.rs`), on
 //!   any platform.
@@ -117,16 +119,21 @@ fn run(args: &[String]) -> i32 {
             None => 2,
         },
         #[cfg(unix)]
+        Some("end-detached") => match flag(args, "--session").filter(|s| daemon::valid_session_id(s)) {
+            Some(session) => attach::control(&base_dir(), &format!("END-DETACHED {session}")),
+            None => 2,
+        },
+        #[cfg(unix)]
         Some("list") => attach::control(&base_dir(), "LIST"),
         #[cfg(unix)]
         Some("stop") => attach::control(&base_dir(), "STOP"),
         #[cfg(not(unix))]
-        Some("daemon" | "attach" | "end" | "list" | "stop") => {
+        Some("daemon" | "attach" | "end" | "end-detached" | "list" | "stop") => {
             eprintln!("agentmux-remote: durable sessions need a Linux or macOS host");
             1
         }
         _ => {
-            eprintln!("usage: agentmux-remote version | serve --stdio | daemon | attach --session ID [--offset N] [--cols C] [--rows R] | end --session ID | list | stop");
+            eprintln!("usage: agentmux-remote version | serve --stdio | daemon | attach --session ID [--offset N] [--cols C] [--rows R] | end --session ID | end-detached --session ID | list | stop");
             2
         }
     }

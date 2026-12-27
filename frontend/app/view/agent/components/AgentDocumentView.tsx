@@ -74,6 +74,8 @@ interface AgentDocumentViewProps {
      * Re-engages stick-to-bottom as a side effect.
      */
     scrollToBottomRef?: (fn: (reason?: string) => void) => void;
+    /** Hands the parent a way to read the next older page with the reader's place kept (AgentDocumentVirtualList.tsx). */
+    pageOlderRef?: (fn: () => boolean) => void;
     /**
      * Hands the parent whether the reader is following the bottom (the
      * list's stick-to-bottom state) — History uses it to recover from a
@@ -225,7 +227,7 @@ export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element =>
             hasOlderHistory={props.hasOlderHistory}
             {...rowMarks(props)}
             scrollCommand={props.scrollCommand}
-            scrollToBottomRef={props.scrollToBottomRef}
+            scrollToBottomRef={props.scrollToBottomRef} pageOlderRef={props.pageOlderRef}
             onToggleCollapse={toggleCollapse}
             onTogglePin={togglePin}
             onHoldNodeOpen={holdNodeOpen}

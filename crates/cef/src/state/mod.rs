@@ -380,9 +380,10 @@ pub struct AppState {
     ///
     /// Session-only by design — see
     /// `docs/specs/SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md` §3.2. Absence
-    /// of a grant is denial, so an empty store (the state at startup, and the
-    /// state until a user explicitly allows something) denies every request.
+    /// of a grant is denial, so an empty store (as at startup) denies every request.
     pub media_grants: Mutex<crate::browser_panes::media_grants::MediaGrantStore>,
+    /// Which browser panes capture the camera, the microphone or the screen now.
+    pub media_captures: Mutex<crate::browser_panes::media_capture::CaptureStore>,
 
     /// Phase F.7 host-bridge dedup. Keyed by `"{event_kind}|{label}|{hwnd}"`,
     /// value is the highest launcher-event version dispatched to renderers
@@ -747,9 +748,8 @@ impl Default for AppState {
             site_limits: Default::default(),
             popup_openers: Mutex::new(std::collections::HashMap::new()),
             host_state,
-            media_grants: Mutex::new(
-                crate::browser_panes::media_grants::MediaGrantStore::new(),
-            ),
+            media_grants: Mutex::new(crate::browser_panes::media_grants::MediaGrantStore::new()),
+            media_captures: Default::default(),
             launcher_bridge_dedup: Mutex::new(crate::launcher_event_bridge::DedupCache::new()),
             windows: Mutex::new(HashMap::new()),
             browser_pane_overlays: Mutex::new(HashMap::new()),

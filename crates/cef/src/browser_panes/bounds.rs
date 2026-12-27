@@ -421,6 +421,13 @@ type PageRects = HashMap<String, (String, (i32, i32, i32, i32))>;
 #[cfg(target_os = "windows")]
 static PAGE_RECTS: LazyLock<Mutex<PageRects>> = LazyLock::new(Default::default);
 
+/// The window pane `label` sits in and the rect its page last sent. `None` also while another thread holds
+/// the rects: a caller in a window procedure never waits for them.
+#[cfg(target_os = "windows")]
+pub(crate) fn page_rect(label: &str) -> Option<(String, (i32, i32, i32, i32))> {
+    PAGE_RECTS.try_lock()?.get(label).cloned()
+}
+
 /// Where each of `window_label`'s shown panes that has a layout base goes in a
 /// client area of `client`, by label.
 #[cfg(any(target_os = "windows", test))]

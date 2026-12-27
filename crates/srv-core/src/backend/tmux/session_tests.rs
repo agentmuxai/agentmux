@@ -60,7 +60,7 @@ fn the_attach_command_sets_what_the_first_window_needs_then_creates_or_attaches(
     assert!(at("history-limit") < at("new-session"), "{args:?}");
     // Every command after the first is preceded by one separator word, and nothing else is `;`.
     let separators = args.iter().filter(|a| *a == ";").count();
-    assert_eq!(separators, 9, "{args:?}");
+    assert_eq!(separators, 10, "{args:?}");
 }
 
 #[test]
@@ -105,4 +105,29 @@ fn the_separator_word_is_never_quoted_into_a_literal() {
     let args = attach_argv(&name(), PANE_TERM, v(3, 4));
     assert!(args.iter().filter(|a| *a == ";").count() > 0);
     assert!(!args.iter().any(|a| a.contains("\\;")));
+}
+
+/// Windows' ssh can give the console tmux's opening output twice, so `ESC [ c` is answered twice.
+/// tmux takes the first answer; the second must be a key that does nothing, not text for the shell.
+#[test]
+fn a_second_console_answer_is_named_as_a_key_before_the_client_attaches() {
+    let args = attach_argv(&name(), PANE_TERM, v(3, 0));
+    let at = args
+        .iter()
+        .position(|a| a == "user-keys[0]")
+        .expect("the user key is set");
+    assert_eq!(
+        command(&args, at - 2, 4),
+        ["set-option", "-s", "user-keys[0]", "\x1b[?1;0c"]
+    );
+    assert!(
+        at < args.iter().position(|a| a == "new-session").unwrap(),
+        "{args:?}"
+    );
+    // An older server keeps its options: one it cannot set would fail the whole command.
+    let older = attach_argv(&name(), PANE_TERM, v(2, 9));
+    assert!(
+        !older.iter().any(|a| a.starts_with("user-keys")),
+        "{older:?}"
+    );
 }

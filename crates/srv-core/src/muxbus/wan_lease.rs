@@ -591,6 +591,9 @@ mod tests {
     /// answer is reused for HOLDER_FRESH, and "unreachable" is not cached.
     #[tokio::test]
     async fn the_holder_query_asks_once_and_names_the_caller() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Option<String>, Option<String>, Option<String>)>::new()));
         let sink = hits.clone();
         let app = axum::Router::new().route(

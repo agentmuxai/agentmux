@@ -20,7 +20,7 @@ import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { tip } from "@/app/element/tip";
 import { AgentChip, agentStateWords, KanbanCard, UntrackedCard } from "./kanban-card";
-import { backlogGroups, backlogOrder, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
+import { backlogGroups, backlogOrder, columnOf, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import { KanbanSectionBar, sectionOrder, useSectionBar, type SectionBarEntry } from "./kanban-section-bar";
 import { DEFAULT_SORT_DIR, flipSortDir, SORT_KEYS, sortKeyLabel, sortTip, type SortChoice } from "./kanban-sort";
@@ -35,7 +35,7 @@ import {
 } from "./kanban-stages";
 import { KanbanStageStrip } from "./kanban-stage-strip";
 import type { KanbanAgent, KanbanStageCounts, KanbanTask } from "./kanban-types";
-import { WindowedList } from "./kanban-window";
+import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-window";
 
 import "./kanban-stage-colours.scss";
 
@@ -75,6 +75,10 @@ function BacklogGroupView(props: {
     colors?: Record<string, string>;
     holding: (agent: string) => KanbanTask | undefined;
     onOpen: (t: KanbanTask) => void;
+    /** Longest list drawn whole (kanban-window.tsx). */
+    windowMin?: number;
+    /** The task whose drawer is open: its card is drawn wherever it is. */
+    openId?: string | null;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
     // Dropped here: the task waits for this group's agent (or anyone), at the end of its backlog.
@@ -125,6 +129,8 @@ function BacklogGroupView(props: {
             </div>
             <WindowedList
                 items={props.group.tasks}
+                min={props.windowMin}
+                keep={props.openId}
                 keyOf={(t) => t.id}
                 each={(t) => (
                     <KanbanCard
@@ -196,6 +202,8 @@ interface BoardProps {
     holding: (agent: string) => KanbanTask | undefined;
     onOpen: (t: KanbanTask) => void;
     onOpenAgent: (blockId: string) => void;
+    /** The task whose drawer is open: its card is drawn wherever it is in its list. */
+    openId?: string | null;
     /** The board's stages, in the order they are drawn (the person's own); the default eight when absent. */
     stages?: readonly KanbanStage[];
     /** Review's soft limit (`kanban:reviewlimit`): past it the header says so. 0: none. */
@@ -238,6 +246,8 @@ interface BoardState {
     stripped: (id: string) => boolean;
     gridColumns: () => string | undefined;
     review: () => ReturnType<typeof reviewLoad>;
+    /** Longest list drawn whole: shorter on a large board. */
+    windowMin: () => number | undefined;
     over: () => boolean;
     showCancelled: () => boolean;
     setShowCancelled: Setter<boolean>;
@@ -273,7 +283,13 @@ function createBoardState(props: BoardProps): BoardState {
         collapsedSet().size === 0
             ? undefined
             : stagesOf(props).map((s) => (stripped(s.id) ? "var(--kanban-strip-width)" : "minmax(160px, 1fr)")).join(" ");
-    const review = createMemo(() => reviewLoad(props.tasks, props.now));
+    // The tasks in Review are sorted out when the board changes; a tick only ages them.
+    const inReview = createMemo(() => props.tasks.filter((t) => columnOf(t) === "review"));
+    const review = createMemo(() => reviewLoad(inReview(), props.now));
+    // Once large, the board stays drawn as large: a task or a filter taking it back under the line would swap every
+    // middling list between drawn whole and drawn in part, and build all its cards again.
+    const large = createMemo<boolean>((was) => was || props.tasks.length > LARGE_BOARD, false);
+    const windowMin = () => (large() ? LARGE_BOARD_WINDOW_MIN : undefined);
     const over = () => props.reviewLimit > 0 && props.reviewTotal > props.reviewLimit;
     const [showCancelled, setShowCancelled] = createSignal(false);
     return {
@@ -289,6 +305,7 @@ function createBoardState(props: BoardProps): BoardState {
         stripped,
         gridColumns,
         review,
+        windowMin,
         over,
         showCancelled,
         setShowCancelled,
@@ -369,7 +386,8 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
 
 function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     const { props, folded, stripped } = s;
-    const tasks = () => stageTasks(props.tasks, stage, s.sort(stage.id));
+    // Filtered and sorted once for each new set of tasks, not once for each reader (nor on each tick).
+    const tasks = createMemo(() => stageTasks(props.tasks, stage, s.sort(stage.id)));
     const holdsMerged = stage.takes.includes("merged");
     const holdsProgress = stage.takes.includes("progress");
     const finished = () => (holdsMerged ? tasks().filter((t) => t.state !== "cancelled") : tasks());
@@ -395,8 +413,11 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
         >
             <Show when={!stripped(stage.id)} fallback={<ColumnStrip s={s} stage={stage} tasks={tasks} />}>
                 <ColumnHead s={s} stage={stage} count={stageCount(props, stage)} />
-                <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} />}>
-                    <ColumnList s={s} stage={stage} finished={finished} cancelled={cancelled} />
+                {/* A folded section is its head alone: no cards are drawn for a list nobody can see. */}
+                <Show when={!folded(stage)}>
+                    <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} />}>
+                        <ColumnList s={s} stage={stage} finished={finished} cancelled={cancelled} />
+                    </Show>
                 </Show>
             </Show>
         </section>
@@ -405,11 +426,13 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
 
 function ColumnStrip({ s, stage, tasks }: { s: BoardState; stage: KanbanStage; tasks: () => KanbanTask[] }) {
     const { props } = s;
+    // Read in several places on the strip: worked out once a change.
+    const stats = createMemo(() => columnStats(tasks(), props.now, stage.takes.includes("progress") ? props.untracked.length : 0));
     return (
         <CollapsedColumn
             label={stage.name}
             drops={isWaitingStage(stage)}
-            stats={columnStats(tasks(), props.now, stage.takes.includes("progress") ? props.untracked.length : 0)}
+            stats={stats()}
             onExpand={() => props.onToggleCollapsed?.(stage.id)}
             onDrop={(id) => {
                 // Dropped on a waiting stage's strip: the task waits for anyone, at
@@ -605,6 +628,8 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                                 colors={props.colors}
                                 holding={props.holding}
                                 onOpen={props.onOpen}
+                                windowMin={s.windowMin()}
+                                openId={props.openId}
                             />
                         )}
                     </Show>
@@ -645,7 +670,7 @@ function ColumnList(listProps: {
                     )}
                 </For>
             </Show>
-            <WindowedList items={finished()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+            <WindowedList items={finished()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
             <Show when={isFinishedStage(stage) && props.model.hasOlderFinished?.()}>
                 <Button
                     density="compact"
@@ -669,7 +694,7 @@ function ColumnList(listProps: {
                     {tr("kanbanBoard.column.cancelled", { n: cancelled().length })}
                 </Button>
                 <Show when={showCancelled()}>
-                    <WindowedList items={cancelled()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+                    <WindowedList items={cancelled()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
                 </Show>
             </Show>
         </div>

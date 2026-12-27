@@ -127,9 +127,10 @@ pub struct FleetMeta {
 }
 
 impl FleetMeta {
-    /// Whether the other machine still has, as an ordinary instruction set, what is deleted here.
+    /// Whether the other machine still has, as an ordinary instruction set, what was deleted here since. One it took out of
+    /// Global Memory after the delete was kept there on purpose.
     fn is_left_over_on(&self, theirs: &FleetMeta) -> bool {
-        self.deleted == Some(true) && theirs.deleted == Some(false)
+        self.deleted == Some(true) && theirs.deleted == Some(false) && self.updated_at >= theirs.updated_at
     }
 }
 
@@ -355,8 +356,24 @@ pub fn to_push(local: &[FleetMeta], remote: &[FleetMeta]) -> Vec<Push> {
     out.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Apply a write that is weighed against what is here, again when that changed before it landed: what a person or an agent here
+/// did meanwhile is weighed too, never overwritten unseen.
+fn weighed(write: impl Fn() -> Result<Outcome, FleetError>) -> Result<Outcome, FleetError> {
+    for _ in 0..3 {
+        match write() {
+            Err(FleetError::Store(StoreError::Conflict(_))) => {}
+            done => return done,
+        }
+    }
+    write()
+}
+
 /// Apply a write received from another machine.
 pub fn apply_put(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<Outcome, FleetError> {
+    weighed(|| put_once(store, entry, actor))
+}
+
+fn put_once(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<Outcome, FleetError> {
     validate_id(&entry.id)?;
     if entry.name.trim().is_empty() {
         return Err(FleetError::Invalid("memory.global.put: name is required".to_string()));
@@ -390,6 +407,7 @@ pub fn apply_put(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<
         lifts_default = true;
     }
 
+    let seen = local.clone();
     let incoming_hash = entry.hash();
     let (mut applied, mut bundle) = match local {
         None => (Applied::Created, new_bundle(entry)),
@@ -437,7 +455,7 @@ pub fn apply_put(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<
     bundle.context_files = entry.context_files.clone();
     bundle.is_global = true;
     bundle.updated_at = entry.updated_at;
-    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, FLEET_SOURCE, &source_detail(actor, &entry.edited_by, lifts_default).to_string())?;
+    store.bundle_upsert_from_fleet(&bundle, seen.as_ref(), actor.label, actor.uid, FLEET_SOURCE, &source_detail(actor, &entry.edited_by, lifts_default).to_string())?;
     if lifts_default {
         store.bundle_scope_follow_fleet(&bundle.id)?;
         if applied == Applied::Updated {
@@ -452,6 +470,10 @@ pub fn apply_put(store: &Store, entry: &FleetEntry, actor: Actor<'_>) -> Result<
 
 /// Apply a removal received from another machine.
 pub fn apply_remove(store: &Store, removal: &FleetRemoval, actor: Actor<'_>) -> Result<Outcome, FleetError> {
+    weighed(|| remove_once(store, removal, actor))
+}
+
+fn remove_once(store: &Store, removal: &FleetRemoval, actor: Actor<'_>) -> Result<Outcome, FleetError> {
     validate_id(&removal.id)?;
     if !is_fleet_id(&removal.id) {
         return Ok(Outcome::Skipped(Skipped::Protected));
@@ -473,17 +495,21 @@ pub fn apply_remove(store: &Store, removal: &FleetRemoval, actor: Actor<'_>) -> 
         if !removal.deleted || store.bundle_is_deleted(&removal.id)? {
             return Ok(Outcome::Skipped(Skipped::AlreadyRemoved));
         }
+        if removal.removed_at < bundle.updated_at {
+            return Ok(Outcome::Skipped(Skipped::Older));
+        }
     } else if !wins(removal.removed_at, REMOVED_HASH, bundle.updated_at, &bundle_hash(&bundle)) {
         return Ok(Outcome::Skipped(Skipped::Older));
     }
     let detail = source_detail(actor, &removal.edited_by, false);
     if removal.deleted {
-        store.bundle_delete_from_fleet(&removal.id, actor.label, actor.uid, detail, removal.removed_at)?;
+        store.bundle_delete_from_fleet(&bundle, actor.label, actor.uid, detail, removal.removed_at)?;
         return Ok(Outcome::Applied(Applied::Removed));
     }
+    let seen = bundle.clone();
     bundle.is_global = false;
     bundle.updated_at = removal.removed_at;
-    store.bundle_upsert_with_version(&bundle, actor.label, actor.uid, REMOVE_SOURCE, &detail.to_string())?;
+    store.bundle_upsert_from_fleet(&bundle, Some(&seen), actor.label, actor.uid, REMOVE_SOURCE, &detail.to_string())?;
     Ok(Outcome::Applied(Applied::Removed))
 }
 
@@ -495,7 +521,7 @@ fn keep_current_text(store: &Store, current: &Bundle) -> Result<(), StoreError> 
         return Ok(());
     }
     let detail = serde_json::json!({ "why": "the text before a newer fleet write replaced it" }).to_string();
-    store.bundle_upsert_with_version(current, "agentmux", "", BASELINE_SOURCE, &detail)?;
+    store.bundle_upsert_from_fleet(current, Some(current), "agentmux", "", BASELINE_SOURCE, &detail)?;
     Ok(())
 }
 
