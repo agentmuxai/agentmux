@@ -1,10 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
 use super::*;
 use crate::backend::blockcontroller::core::META_LAST_FAILURE;
-use crate::sagas::park_agents_tests::{in_tab, seed_agent_block, seed_workspace};
+use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_workspace};
 use crate::server::tests::test_state;
+use agentmux_common::ipc::Command;
 
 /// Asked as `leader_waiting` asks it: on a plain thread that entered the runtime.
 async fn started(state: &AppState, uid: &str) -> Result<(), String> {
@@ -53,4 +57,52 @@ async fn a_lead_out_of_quota_cannot_work_and_the_reason_says_so() {
     block.meta.remove(META_LAST_FAILURE);
     state.mstore.update(&mut block).unwrap();
     assert_eq!(Desk(state).cannot_work(&block.oid), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parked_lead_is_found_and_is_started_without_a_pane() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-lead").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    assert_eq!(Desk(state.clone()).block_of("ag-lead"), Some(block.clone()));
+    assert_eq!(Desk(state.clone()).block_of("ag-not-there"), None);
+
+    started(&state, "ag-lead").await.unwrap();
+
+    assert_eq!(state.reactive_handler.block_for_uid("ag-lead"), Some(block.clone()), "a note reaches it");
+    assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "it stays off the screen");
+}
+
+/// Two messages for one lead at the same time: the second comes while the start for the first is under way.
+#[test]
+fn messages_that_come_together_share_one_start_and_its_answer() {
+    let (starts, ran) = (Starts::default(), AtomicUsize::new(0));
+    let (second_asks, asks) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        let (starts, ran) = (&starts, &ran);
+        let first = threads.spawn(move || {
+            starts.once("ag-lead", || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                asks.recv().unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                Err("capacity: 8 agents run".to_string())
+            })
+        });
+        while ran.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let second = threads.spawn(move || {
+            second_asks.send(()).unwrap();
+            starts.once("ag-lead", || {
+                ran.fetch_add(1, Ordering::SeqCst);
+                Err("it was started and did not come up".to_string())
+            })
+        });
+        assert_eq!(first.join().unwrap(), Err("capacity: 8 agents run".to_string()));
+        assert_eq!(second.join().unwrap(), Err("capacity: 8 agents run".to_string()), "the reason, and not that it did not come up");
+    });
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+    // A message that comes later is a start of its own.
+    assert_eq!(starts.once("ag-lead", || Ok(())), Ok(()));
 }

@@ -428,6 +428,8 @@ static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
 /// What only the server layer knows of a lead: whether its agent can work, and how to start it.
 pub trait LeadDesk: Send + Sync {
+    /// The block of the agent `uid`, on screen or parked (in no tab): the one its stop is recorded in.
+    fn block_of(&self, uid: &str) -> Option<String>;
     /// Why the agent in the pane `block_id` can't work now (signed out, out of quota); `None` when it can.
     fn cannot_work(&self, block_id: &str) -> Option<String>;
     /// Start the agent `uid`, which nobody stopped, and wait until a note reaches it. The reason when it can't be started. BLOCKING.

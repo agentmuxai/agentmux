@@ -4,20 +4,38 @@
 //! What the server layer tells `leader_waiting` about a lead that a message waits for: whether its agent can work, and how to start it.
 //! A lead nobody stopped is started as any message starts one, under the same limits. A refusal is the reason the person reads.
 
+use std::sync::LazyLock;
+
 use crate::backend::leader_waiting::LeadDesk;
 
-use super::{jekt_hold, jekt_start, AppState};
+use super::{app_api::agent_block, jekt_hold, jekt_start, AppState};
 
 pub(super) struct Desk(pub AppState);
 
+/// The starts of leads that are under way.
+#[derive(Default)]
+struct Starts;
+
+impl Starts {
+    fn once(&self, _uid: &str, start: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        start()
+    }
+}
+
+static STARTS: LazyLock<Starts> = LazyLock::new(Starts::default);
+
 impl LeadDesk for Desk {
+    fn block_of(&self, uid: &str) -> Option<String> {
+        agent_block::find_agent_block_by_uid(&self.0.mstore, uid).ok().flatten().map(|found| found.block.oid)
+    }
+
     fn cannot_work(&self, block_id: &str) -> Option<String> {
         jekt_hold::holding_unavailable(&self.0.mstore, block_id).map(|unavailable| unavailable.reason())
     }
 
     fn start(&self, uid: &str) -> Result<(), String> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| "no runtime to start it on".to_string())?;
-        runtime.block_on(async {
+        let start = async {
             // A lead has a budget of its own: a burst of messages is one start (`start_once`), and other senders' starts don't use it up.
             jekt_start::start_once(&self.0, uid, &format!("waiting-message:{uid}")).await?;
             if jekt_start::wait_registered(&self.0, uid).await {
@@ -25,7 +43,8 @@ impl LeadDesk for Desk {
             } else {
                 Err("it was started and did not come up".to_string())
             }
-        })
+        };
+        STARTS.once(uid, || runtime.block_on(start))
     }
 }
 

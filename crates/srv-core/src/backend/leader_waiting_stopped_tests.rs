@@ -14,7 +14,7 @@ use super::*;
 use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED, META_STOPPED_BY_AGENTMUX};
 use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
 use crate::backend::blockcontroller::{delete_controller, register_controller};
-use crate::backend::obj::Block;
+use crate::backend::obj::{Block, Tab};
 use crate::backend::reactive::{get_global_handler, held_notes};
 use crate::test_support::ran_in_own_process;
 
@@ -59,6 +59,10 @@ struct Desk {
 static STARTS: AtomicUsize = AtomicUsize::new(0);
 
 impl LeadDesk for Desk {
+    fn block_of(&self, uid: &str) -> Option<String> {
+        let blocks = store().unwrap().get_all::<Block>().unwrap();
+        blocks.into_iter().find(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", "") == uid).map(|b| b.oid)
+    }
     fn cannot_work(&self, _block_id: &str) -> Option<String> {
         self.cannot_work.clone()
     }
@@ -84,6 +88,15 @@ fn mark(block: &str, key: &str, value: &str) {
     let mut pane = store.get::<Block>(block).unwrap().unwrap();
     pane.meta.insert(key.to_string(), serde_json::json!(value));
     store.update(&mut pane).unwrap();
+}
+
+/// The agent `slug` has no pane on screen and its process has ended: its block is in no tab and it is not registered.
+fn park(slug: &str, block: &str) {
+    let store = store().unwrap();
+    let mut tab = store.get::<Tab>("tab-1").unwrap().unwrap();
+    tab.blockids.retain(|id| id != block);
+    store.update(&mut tab).unwrap();
+    get_global_handler().unregister_agent(slug);
 }
 
 fn row() -> WaitingRow {
@@ -306,6 +319,85 @@ fn a_worker_with_three_messages_waiting_for_a_lead_that_is_stopped_is_told_once(
     assert_eq!(told.len(), 1, "one note, so one turn: {told:?}");
     assert!(["3 messages", "m-1", "m-2", "m-3", "is stopped"].iter().all(|said| told[0].contains(said)), "{}", told[0]);
     assert_eq!(super::super::jekt_wait_panel::view(&store().unwrap(), WORKER_BLOCK).raised.len(), 3, "the person's card has all three");
+}
+
+#[test]
+fn a_parked_lead_somebody_stopped_is_stopped_and_not_without_a_pane() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+    park("agenty", LEAD_BLOCK);
+
+    arrived(a_message_for_beeb(), None);
+
+    assert_passed_on_once(&mut worker, "is stopped");
+    assert_eq!(row().decided_by, "lead-stopped");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 0);
+    let (first, _held) = held_notes::attach(LEAD_BLOCK, "good morning");
+    assert!(first.contains("passed to the person"), "its next turn carries the note: {first}");
+}
+
+#[test]
+fn a_parked_lead_stopped_after_it_was_told_passes_the_message_on_at_the_next_look() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    arrived(a_message_for_beeb(), None);
+    assert!(lead.reads(Duration::from_secs(5)).is_some());
+    park("agenty", LEAD_BLOCK);
+    assert_eq!(tick(&store().unwrap()), 0, "it only has no process now");
+
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+    tick(&store().unwrap());
+
+    assert_passed_on_once(&mut worker, "is stopped");
+}
+
+#[test]
+fn a_parked_lead_without_a_process_that_nobody_stopped_is_started_and_told() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let mut lead = IdleLead::open();
+    park("agenty", LEAD_BLOCK);
+    attach_desk(Box::new(Desk { on_start: Some(Box::new(|| get_global_handler().register_agent("agenty", LEAD_BLOCK, None).unwrap())), ..Desk::default() }));
+
+    arrived(a_message_for_beeb(), None);
+
+    assert!(lead.reads(Duration::from_secs(5)).is_some(), "the lead is started and reads the note");
+    assert_eq!((STARTS.load(Ordering::SeqCst), row().state), (1, WaitState::Waiting));
+}
+
+#[test]
+fn a_parked_worker_somebody_stopped_finds_the_answer_with_its_next_turn() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, _worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    arrived(a_message_for_beeb(), None);
+    assert!(lead.reads(Duration::from_secs(5)).is_some());
+    mark(WORKER_BLOCK, META_DESIRED, DESIRED_STOPPED);
+    park("beeb", WORKER_BLOCK);
+
+    let store = store().unwrap();
+    act(&store, &Live(&store), "uid-agenty", Act::Dismiss, "m-1", agentmux_common::time::now_secs() as i64).unwrap();
+
+    let (first, _held) = held_notes::attach(WORKER_BLOCK, "good morning");
+    assert!(first.contains("m-1") && first.contains("dismissed it"), "{first}");
 }
 
 /// AgentMux restarts with a message waiting. Its lead has no process, no controller and no registration yet, and nobody stopped it.
