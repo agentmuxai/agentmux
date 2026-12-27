@@ -630,6 +630,7 @@ async fn messages_from_other_agents_that_wait_go_to_the_agent_in_its_new_pane() 
                 named(&state, &agent);
             }
             let here = agent.pane(&state, Some(&holder));
+            show(&state, &here);
 
             in_a_turn(&holder, false);
             crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
