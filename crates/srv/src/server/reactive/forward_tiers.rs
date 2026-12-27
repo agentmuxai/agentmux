@@ -356,7 +356,10 @@ impl<'a> Tiers<'a> {
         let mut unpaired = None;
         // The answer if no copy takes a message that asks for a sensitive action as an envelope: it is never sent to one as words.
         let mut action_refused = None;
-        for (peer_url, peer_auth_key) in candidates {
+        // The peers found for the agent, and once more when what was remembered of one is out of date (`lan_retry`).
+        let mut peers = lan_retry::Peers::new(candidates);
+        while let Some((peer_url, peer_auth_key)) = peers.next(state, req).await {
+            let mut reach = Reach::Known;
             match crate::server::jekt_files::lan_peer_takes(
                 &state.local_http_client,
                 req,
@@ -364,11 +367,15 @@ impl<'a> Tiers<'a> {
                 &peer_auth_key,
                 &mut self.files_too_old,
                 &mut self.candidate_seen,
+                &mut reach,
             )
             .await
             {
                 Ok(true) => {}
-                Ok(false) => continue,
+                Ok(false) => {
+                    peers.note(reach);
+                    continue;
+                }
                 Err(refusal) => return Some(refusal),
             }
             let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
@@ -382,27 +389,8 @@ impl<'a> Tiers<'a> {
                 continue;
             }
             let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
-            let outcome = forward_inject_to_peer(
-                state,
-                req,
-                &lan_forwarded,
-                ForwardPeer {
-                    url: &peer_url,
-                    auth_key: &peer_auth_key,
-                    kind: "lan-peer",
-                    channel: None,
-                    trust: EchoTrust {
-                        delivery_tier: "lan",
-                        sig_verified: None,
-                        // reagent signing is WAN-only; it never applies on the
-                        // LAN forward path.
-                        reagent_verified: None,
-                        lan_verified: req.lan_verified,
-                        channel_verified: req.channel_verified,
-                    },
-                },
-            )
-            .await;
+            let outcome = forward_to_lan_peer(state, req, &lan_forwarded, (&peer_url, &peer_auth_key), &mut reach).await;
+            peers.note(reach);
             // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
             // the same machine said no.
             self.lan_answered(&lan_forwarded, &outcome);
@@ -558,6 +546,20 @@ impl<'a> Tiers<'a> {
         }
         limited.map(|plain| refused_answer(req, plain))
     }
+}
+
+/// One attempt at one LAN peer, `peer` being its address and key.
+async fn forward_to_lan_peer(state: &AppState, req: &InjectionRequest, sent: &InjectionRequest, peer: (&str, &str), reach: &mut Reach) -> ForwardOutcome {
+    let trust = EchoTrust {
+        delivery_tier: "lan",
+        sig_verified: None,
+        // reagent signing is WAN-only; it never applies on the LAN forward path.
+        reagent_verified: None,
+        lan_verified: req.lan_verified,
+        channel_verified: req.channel_verified,
+    };
+    let at = ForwardPeer { url: peer.0, auth_key: peer.1, kind: "lan-peer", channel: None, trust };
+    forward_inject_reporting(state, req, sent, at, reach).await
 }
 
 /// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to
