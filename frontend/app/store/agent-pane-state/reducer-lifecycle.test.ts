@@ -223,6 +223,51 @@ describe("reducer-lifecycle", () => {
             expect(res.events).toEqual([]);
         });
 
+        it("defaults retryAfterMs to 0 when computing recoverThresholdMs under rate limit", () => {
+            let s = streaming(100);
+            s = {
+                ...s,
+                turnPhase: {
+                    kind: "Streaming",
+                    bufferSize: 0,
+                    toolsActive: 0,
+                    lastEventMs: 100,
+                    waitingReason: "rate_limited",
+                    retryAfterMs: undefined,
+                },
+            };
+
+            // At 100 + STUCK_THRESHOLD_MS + 1000 (below LIVENESS_RECOVERY_MS): reports stream-stuck with recoverThresholdMs = LIVENESS_RECOVERY_MS
+            const resStuck = onStreamWatchdogTick(
+                s,
+                { type: "StreamWatchdogTick", nowMs: 100 + STUCK_THRESHOLD_MS + 1000 },
+                100 + STUCK_THRESHOLD_MS + 1000
+            );
+            expect(resStuck.events).toEqual([
+                {
+                    type: "stream-stuck",
+                    idleSinceMs: STUCK_THRESHOLD_MS + 1000,
+                    thresholdMs: STUCK_THRESHOLD_MS,
+                    recoverThresholdMs: LIVENESS_RECOVERY_MS,
+                },
+            ]);
+
+            // At 100 + LIVENESS_RECOVERY_MS: recovers
+            const resRecovered = onStreamWatchdogTick(
+                s,
+                { type: "StreamWatchdogTick", nowMs: 100 + LIVENESS_RECOVERY_MS },
+                100 + LIVENESS_RECOVERY_MS
+            );
+            expect(resRecovered.state.turnPhase.kind).toBe("Idle");
+            expect(resRecovered.events).toEqual([
+                {
+                    type: "working-recovered",
+                    idleSinceMs: LIVENESS_RECOVERY_MS,
+                    thresholdMs: LIVENESS_RECOVERY_MS,
+                },
+            ]);
+        });
+
         it("suspends watchdog while compacting is active", () => {
             let s = streaming(100);
             s = { ...s, compacting: { trigger: "auto", startedAt: 100 } };
@@ -324,6 +369,63 @@ describe("reducer-lifecycle", () => {
 
             const sUnsub = mk();
             expect(onReconcileActiveWhileStreaming(sUnsub, { type: "ReconcileTurnActive", active: true, at: 200 })).toBeNull();
+        });
+
+        it("onReconcileTurnActive(active: true) promotes from Idle to Streaming", () => {
+            const s = mk();
+            const res = onReconcileTurnActive(s, { type: "ReconcileTurnActive", active: true, at: 300 });
+            expect(res.state.turnPhase).toEqual({
+                kind: "Streaming",
+                bufferSize: 0,
+                toolsActive: 0,
+                lastEventMs: 300,
+            });
+            expect(res.events).toEqual([{ type: "turn-active-reconciled" }]);
+        });
+
+        it("onReconcileTurnActive(active: true) promotes from Done.completed to Streaming", () => {
+            const s: AgentPaneState = {
+                ...ready(100),
+                turnPhase: { kind: "Done", outcome: "completed", finishedAt: 200 },
+            };
+            const res = onReconcileTurnActive(s, { type: "ReconcileTurnActive", active: true, at: 350 });
+            expect(res.state.turnPhase.kind).toBe("Streaming");
+            expect((res.state.turnPhase as any).lastEventMs).toBe(350);
+            expect(res.events).toEqual([{ type: "turn-active-reconciled" }]);
+        });
+
+        it("onReconcileTurnActive(active: true) applies pendingCompactionPing retroactively", () => {
+            const s: AgentPaneState = {
+                ...mk(),
+                pendingCompactionPing: { trigger: "manual", startedAt: 250 },
+            };
+            const res = onReconcileTurnActive(s, { type: "ReconcileTurnActive", active: true, at: 400 });
+            expect(res.state.turnPhase.kind).toBe("Streaming");
+            expect(res.state.compacting).toEqual({ trigger: "manual", startedAt: 250 });
+            expect(res.state.pendingCompactionPing).toBeNull();
+            expect(res.events).toEqual([
+                { type: "turn-active-reconciled" },
+                { type: "compaction-started", trigger: "manual" },
+            ]);
+        });
+
+        it("onReconcileTurnActive(active: true) does not promote from non-promotable phases", () => {
+            const nonPromotable: AgentPaneState["turnPhase"][] = [
+                { kind: "Done", outcome: "errored", finishedAt: 100 },
+                { kind: "Done", outcome: "stopped", finishedAt: 100 },
+                { kind: "Done", outcome: "interrupted", finishedAt: 100 },
+                { kind: "Submitting", submittedAt: 100, pendingContent: "test" },
+                { kind: "Streaming", bufferSize: 10, toolsActive: 0, lastEventMs: 100 },
+                { kind: "Interrupting", reason: "user", sigintSentAt: 100 },
+                { kind: "Disconnected", lastKind: "Streaming", lastConnectedAt: 100, reason: "stream-unsubscribed" },
+            ];
+
+            for (const phase of nonPromotable) {
+                const s: AgentPaneState = { ...ready(100), turnPhase: phase };
+                const res = onReconcileTurnActive(s, { type: "ReconcileTurnActive", active: true, at: 200 });
+                expect(res.state).toBe(s);
+                expect(res.events).toEqual([]);
+            }
         });
 
         it("onReconcileTurnActive(active: false) demotes stuck Streaming to Idle and settles activity", () => {
