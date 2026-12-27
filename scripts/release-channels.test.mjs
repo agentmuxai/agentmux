@@ -42,7 +42,7 @@ function world(change = () => {}) {
         [`https://api.github.com/repos/${REPO}/releases/tags/${TAG}`]: r(200, JSON.stringify({ draft: false, assets })),
         [`${DL}/AgentMux-${V}-manifest.json`]: r(200, manifestText),
         [`https://github.com/${REPO}/releases/latest`]: r(302, "", { location: `https://github.com/${REPO}/releases/tag/${TAG}` }),
-        [`${SITE}/release.json`]: r(200, JSON.stringify({ version: V, assets: { macos: { arm64: { url: `${DL}/AgentMux_${V}_arm64.dmg`, sha256: sha(files[`AgentMux_${V}_arm64.dmg`]) } } } })),
+        [`${SITE}/release.json`]: r(200, JSON.stringify({ version: V, demo: { version: V }, assets: { macos: { arm64: { url: `${DL}/AgentMux_${V}_arm64.dmg`, sha256: sha(files[`AgentMux_${V}_arm64.dmg`]) } } } })),
         [`${SITE}/install.sh`]: r(200, files["agentmux-install.sh"]),
         [`${SITE}/install.ps1`]: r(200, files["agentmux-install.ps1"]),
         [`${PACKAGES}/apt/dists/stable/main/binary-amd64/Packages`]: r(200, `Package: agentmux\nVersion: 0.60.54\n\nPackage: agentmux\nVersion: ${V}\n`),
@@ -78,6 +78,7 @@ describe("release channel ledger", () => {
             "container-image": "ok",
             homebrew: "ok",
             aur: "ok",
+            "website-demo": "ok",
             documentation: "off",
         });
         expect(failing(results)).toEqual([]);
@@ -270,5 +271,54 @@ describe("waiting for a channel to catch up", () => {
         let n = 0;
         await waitForChannels({ pass: async () => (n++, { a: { status: "behind" } }), boundMs: 0 });
         expect(n).toBe(1);
+    });
+});
+
+describe("the website demo is listed and never stops a release", () => {
+    const site = (body, status = 200) => (pages, r) => (pages[`${SITE}/release.json`] = r(status, body));
+    const demoOf = async (change) => (await run(change))["website-demo"];
+
+    it("is ok when the site serves this release's demo", async () => {
+        expect(await demoOf()).toEqual({ status: "ok", detail: "" });
+    });
+
+    it("is behind when the site serves an older demo, and does not fail the run", async () => {
+        const results = await run(site(JSON.stringify({ version: V, demo: { version: "0.60.54" }, assets: {} })));
+        expect(results["website-demo"]).toEqual({ status: "behind", detail: "serves 0.60.54, release is 0.60.55; this release carries no demo", advisory: true });
+        expect(failing(results).map(([id]) => id)).not.toContain("website-demo");
+    });
+
+    it("does not call the release demo-less when its manifest holds a demo", async () => {
+        const withDemo = JSON.stringify({ ...manifest, files: [...manifest.files, { name: `agentmux-demo-${V}.tar.gz`, size: 1, sha256: "c".repeat(64) }] });
+        const r = await demoOf((pages, res) => {
+            pages[`${DL}/AgentMux-${V}-manifest.json`] = res(200, withDemo);
+            site(JSON.stringify({ version: V, demo: { version: "0.60.54" } }))(pages, res);
+        });
+        expect(r.detail).toBe("serves 0.60.54, release is 0.60.55");
+    });
+
+    it("says so when the site states no demo version", async () => {
+        const r = await demoOf(site(JSON.stringify({ version: V, assets: {} })));
+        expect(r.status).toBe("behind");
+        expect(r.detail).toContain("the site states no demo version");
+        expect(r.advisory).toBe(true);
+    });
+
+    it("is unreadable, still advisory, when the site's answer cannot be read", async () => {
+        for (const change of [site("", 503), site("<html>")]) {
+            const results = await run(change);
+            expect(results["website-demo"]).toMatchObject({ status: "unreachable", advisory: true });
+            expect(failing(results).map(([id]) => id)).not.toContain("website-demo");
+        }
+    });
+});
+
+describe("the website demo when the release cannot be read", () => {
+    it("still reports what the site serves", async () => {
+        const results = await run((pages, r) => {
+            pages[`https://api.github.com/repos/${REPO}/releases/tags/${TAG}`] = r(403, "rate limited");
+            pages[`${SITE}/release.json`] = r(200, JSON.stringify({ version: V, demo: { version: "0.60.54" } }));
+        });
+        expect(results["website-demo"]).toEqual({ status: "behind", detail: "serves 0.60.54, release is 0.60.55", advisory: true });
     });
 });

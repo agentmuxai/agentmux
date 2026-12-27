@@ -200,6 +200,20 @@ const PROBES = {
         return served?.replace(/-\d+$/, "") === ctx.version ? ok() : behind(served?.replace(/-\d+$/, ""), ctx.version);
     },
 
+    // The website's live demo, which follows a release by itself (docs/specs/SPEC_RELEASE_FOLLOWERS_2026_12_24.md). The site
+    // states the version of the demo it serves as `demo.version` in release.json. Always advisory (ADVISORY below).
+    async "website-demo"(ctx) {
+        const meta = await ctx.get(`${SITE}/release.json`);
+        if (meta.status !== 200) throw new Error(`release.json answered ${meta.status}`);
+        const served = JSON.parse(text(meta)).demo?.version;
+        if (served === ctx.version) return ok();
+        // Only adds a note: a release that cannot be read must not hide what the site answered.
+        const r = await readRelease(ctx).catch(() => undefined);
+        const none = r && !notOut(r) && r.manifest && !r.manifest.files.some((f) => f.name === `agentmux-demo-${ctx.version}.tar.gz`);
+        const state = typeof served === "string" ? `serves ${served}` : "the site states no demo version";
+        return { status: "behind", detail: `${state}, release is ${ctx.version}${none ? "; this release carries no demo" : ""}` };
+    },
+
     // The documentation states no version yet (spec item 5): until it does there is nothing to read.
     async documentation() {
         return { status: "off", detail: "no probe until the documentation states its version" };
@@ -207,6 +221,9 @@ const PROBES = {
 };
 
 export const CHANNELS = Object.keys(PROBES);
+
+/** Channels that are listed and never stop or redden a release, whoever asks and with whatever flags. */
+export const ADVISORY = ["website-demo"];
 
 /** One pass: every channel once. `off` maps a channel to the variable that switched it off. */
 export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, off = {}, advisory = [], only = [] }) {
@@ -222,7 +239,7 @@ export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, of
             } catch (e) {
                 results[id] = { status: "unreachable", detail: String(e.message ?? e) };
             }
-            if (advisory.includes(id) && results[id].status !== "ok") results[id].advisory = true;
+            if ((ADVISORY.includes(id) || advisory.includes(id)) && results[id].status !== "ok" && results[id].status !== "off") results[id].advisory = true;
         }),
     );
     return results;

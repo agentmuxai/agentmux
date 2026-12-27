@@ -305,3 +305,13 @@ describe("the landing demo builds leave the Rust crate list out", () => {
         expect(env(ci, "run: node scripts/build-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
     });
 });
+
+describe("the landing demo job cannot redden a release", () => {
+    it("lets every step that can fail fail, and says when the release goes out without the demo", () => {
+        const steps = jobBlock("build-demo").split(/^      - /m).slice(1);
+        const canFail = steps.filter((s) => /(^|\n\s*)uses:|(^|\n\s*)run:/.test(s) && !/run: (sleep \d+|echo )/.test(s));
+        expect(canFail.length).toBeGreaterThan(5);
+        for (const step of canFail) expect(step, step.split("\n")[0]).toContain("continue-on-error: true");
+        expect(jobBlock("build-demo")).toContain("steps.retry_upload_landing_demo.outcome != 'success'");
+    });
+});
