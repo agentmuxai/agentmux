@@ -676,3 +676,54 @@ async fn a_failed_turn_is_marked_before_its_end_is_published() {
     p.say_then_end("done");
     assert_eq!(*marked.lock().unwrap(), [true, true, false]);
 }
+
+/// When a busy wait finishes and resends the prompt, srv must publish `controllerstatus` (`turn_active: true`) before
+/// clearing `agent-api-retry` (`retry: null`): otherwise the frontend sees the retry clear while the pane still looks
+/// idle and releases a message typed during the wait ahead of the resent turn's answer.
+#[tokio::test(start_paused = true)]
+async fn a_busy_wait_publishes_turn_active_before_clearing_retry_state() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    let busy_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+
+    let events = Arc::new(Mutex::new(Vec::<(String, Option<Value>)>::new()));
+    let sink = events.clone();
+    p.broker.add_observer(Arc::new(move |ev| {
+        sink.lock().unwrap().push((ev.event.clone(), ev.data.clone()));
+    }));
+
+    p.past_the_wait().await;
+    let resent = p.sent.try_recv().expect("resent prompt");
+    assert!(resent.contains("first"));
+
+    let recorded = events.lock().unwrap();
+    let active_pos = recorded.iter().position(|(name, data)| {
+        name == mps::EVENT_CONTROLLER_STATUS && data.as_ref().and_then(|d| d.get("turn_active")).and_then(Value::as_bool) == Some(true)
+    });
+    let cleared_pos = recorded.iter().position(|(name, data)| {
+        name == mps::EVENT_AGENT_API_RETRY && data.as_ref().and_then(|d| d.get("retry")).is_some_and(Value::is_null)
+    });
+    assert!(active_pos.is_some(), "expected controllerstatus turn_active: true on resend: {recorded:?}");
+    assert!(cleared_pos.is_some(), "expected agent-api-retry clear on resend: {recorded:?}");
+    assert!(active_pos.unwrap() < cleared_pos.unwrap(), "turn_active: true must be published before retry clears: {recorded:?}");
+}
+
+/// An Antigravity 429 that arrives as an ordinary reply (`stopReason: "end_turn"`) writes `retrying` instead of
+/// `end_turn` while waiting, so the working row does not show as "Worked" during the wait; the resent turn's real
+/// reply ends with `end_turn`.
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_reply_busy_warning_writes_retrying_not_end_turn() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first = p.answer_sent(VERTEX_BUSY);
+    assert!(p.sent.try_recv().is_err(), "it waits before sending again");
+    let during_wait = p.transcript();
+    assert!(during_wait.contains("\"stopReason\":\"retrying\""), "wait writes retrying: {during_wait}");
+    assert!(!during_wait.contains("\"stopReason\":\"end_turn\""), "wait must not write end_turn: {during_wait}");
+
+    p.past_the_wait().await;
+    assert_eq!(p.answer_sent("done"), first, "the same prompt");
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""), "resent turn ends cleanly");
+}
