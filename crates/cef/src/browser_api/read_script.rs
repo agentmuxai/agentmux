@@ -289,6 +289,24 @@ mod tests {
         answer_of(Ok(json!({ "result": { "type": "object" }, "exceptionDetails": { "text": "Uncaught", "exception": { "description": description } } })))
     }
 
+    /// The guard tells of a field, and compares in the script's step, only what it is judged by. So neither list may lack one the
+    /// other has: a field could then change in what isn't compared.
+    #[test]
+    fn the_guard_compares_all_that_a_field_is_judged_by() {
+        use std::collections::BTreeSet;
+        let code = |file: &'static str| file.split("#[cfg(test)]").next().unwrap();
+        let judgement = [code(include_str!("secret.rs")), code(include_str!("vault_slots.rs")), code(include_str!("read_script.rs"))].concat();
+        let mut judged: BTreeSet<&str> = judgement.split("attr(\"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+        // `why_no_script` asks for these two by turns.
+        assert!(judgement.contains(r#"for by in ["name", "id"]"#) && judgement.matches("attr(by)").count() == 1);
+        // The Vault's mark is the one attribute asked for in another way.
+        assert_eq!((judgement.matches(".attrs.").count(), judgement.matches(".attrs.contains_key(super::vault_fill::TAINT_ATTR)").count()), (2, 1), "the other takes one away");
+        judged.insert(super::super::vault_fill::TAINT_ATTR);
+        let list = GUARD.split("const JUDGED = new Set([").nth(1).and_then(|l| l.split("])").next()).expect("the guard's list");
+        let compared: BTreeSet<&str> = list.split(',').map(|n| n.trim().trim_matches('"')).collect();
+        assert_eq!(judged, compared);
+    }
+
     #[test]
     fn an_answer_is_what_the_guard_made_of_it() {
         assert_eq!(gave("value", "string", "a \"b\""), Answer::Value { text: "a \"b\"".into(), kind: "string".into() });

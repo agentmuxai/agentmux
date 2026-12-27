@@ -6,8 +6,8 @@
 //
 // In every document the reading script can reach from here, cookies and stored values are closed and what leads to another
 // window's document is taken away. Then `window[name]` is the check that runs in the same step as the script, right before it:
-// it throws when a document is there that was not prepared, or when a field holds something and was not looked at. The page can't
-// do anything between that check and the end of the script.
+// it throws when a document is there that was not prepared, or when a field holds something and isn't one the host was told of, as
+// it was then. The page can't do anything between that check and the end of the script.
 //
 // `window[name].answer` runs the script, in the same step, and makes its answer into text there: the browser stops what would
 // change something only until the step ends, so nothing of the script's own may leave it. Not a value, and not what it throws.
@@ -18,7 +18,7 @@
     const CLOSED = "AgentMux: a reading script can't use ";
     const RETRY = "AgentMux: the page changed";
     // Kept here, as the reading script could declare functions with these names.
-    const { Object, Error, Set, WeakSet, String, Promise } = window;
+    const { Object, Error, Set, WeakMap, String, Promise } = window;
     const { defineProperty } = Object;
     const { isArray } = window.Array;
     const { stringify } = window.JSON;
@@ -26,8 +26,10 @@
     const NO_TEXT = new Set(["button", "submit", "reset", "image", "checkbox", "radio", "range", "color", "file"]);
     // On the window of each prepared document, so that a frame's next document doesn't have it.
     const PREPARED = name + "p";
-    const allowed = new WeakSet();
-    let found = [];
+    const found = [];
+    // What the host was told of each field, as text, and whether it said yes to all of it.
+    const told = new WeakMap();
+    let allowed = false;
 
     const close = (on, key, why) => {
         if (!(key in on)) return;
@@ -44,15 +46,31 @@
         return el.isContentEditable && !el.parentElement?.isContentEditable && el.textContent !== "";
     };
 
-    // `seen` for every element of `root`, also those in open shadow roots. No generator: the browser stops one as a change.
+    // `seen` for every element of `root`, also those in open shadow roots, with the root it is in. No generator: the browser stops
+    // one as a change.
     const eachElement = (root, seen) => {
         for (const el of root.querySelectorAll("*")) {
-            seen(el);
+            seen(el, root);
             if (el.shadowRoot) eachElement(el.shadowRoot, seen);
         }
     };
     const isFrame = (el) => ["iframe", "frame", "object"].includes(el.localName);
     const isField = (el) => ["input", "textarea"].includes(el.localName) || el.isContentEditable;
+
+    // All the host judges a field by, with its label (`why_no_script` in read_script.rs; a test there compares the two): whoever
+    // adds something to that judgement adds it here. Only this is told and compared, so a box that sets its own height is read.
+    const JUDGED = new Set(["type", "name", "id", "autocomplete", "aria-label", "placeholder", "data-agentmux-vault"]);
+    // `root` is the document or shadow root the field is in: the browser stops getRootNode in the script's step, and getElementById.
+    const label = (el, root) => {
+        const byId = (id) => root.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`);
+        const byIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && byId(id)?.textContent) || "");
+        return [...(el.labels ?? [])].map((l) => l.textContent).concat(byIds, el.getAttribute("aria-label") ?? "").join(" ").replace(/\s+/g, " ").trim();
+    };
+    // A field as the host is told of it, and as it is compared with that in the script's step. Never what it holds.
+    const described = (el, root) => {
+        const attributes = [...el.attributes].filter((a) => JUDGED.has(a.name.toLowerCase())).flatMap((a) => [a.name, a.value]);
+        return { localName: el.localName, attributes, label: label(el, root) };
+    };
 
     const prepare = (win) => {
         for (const key of ["localStorage", "sessionStorage", "indexedDB", "caches", "cookieStore", "sharedStorage"]) {
@@ -78,9 +96,9 @@
         const inside = new Set();
         if (doc) {
             prepare(win);
-            eachElement(doc, (el) => {
+            eachElement(doc, (el, root) => {
                 if (isFrame(el)) inside.add(el.contentWindow);
-                if (isField(el) && holds(el)) found.push(el);
+                if (isField(el) && holds(el)) found.push([el, root]);
             });
         }
         for (let i = 0; i < win.length; i++) {
@@ -99,12 +117,12 @@
             if (win[PREPARED] !== true) throw new Error(RETRY);
             const inside = new Set();
             const docs = [];
-            eachElement(win.document, (el) => {
+            eachElement(win.document, (el, root) => {
                 if (isFrame(el)) {
                     inside.add(el.contentWindow);
                     if (el.contentDocument) docs.push(el.contentDocument);
                 }
-                if (isField(el) && holds(el) && !allowed.has(el)) throw new Error(RETRY);
+                if (isField(el) && holds(el) && !(allowed && told.get(el) === stringify(described(el, root)))) throw new Error(RETRY);
             });
             for (let i = 0; i < win.length; i++) if (!inside.has(win[i])) throw new Error(RETRY);
             for (const doc of docs) visit(doc.defaultView);
@@ -112,8 +130,7 @@
         visit(window);
     };
     check.allow = () => {
-        for (const el of found) allowed.add(el);
-        found = [];
+        allowed = true;
         return true;
     };
     // More than the host gives an agent.
@@ -145,14 +162,11 @@
     };
     defineProperty(window, name, { value: check, writable: false, configurable: false, enumerable: false });
 
-    const label = (el) => {
-        const byIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && el.getRootNode().getElementById?.(id)?.textContent) || "");
-        return [...(el.labels ?? [])].map((l) => l.textContent).concat(byIds, el.getAttribute("aria-label") ?? "").join(" ").replace(/\s+/g, " ").trim();
-    };
     const MAX = 500;
-    return {
-        many: found.length > MAX,
-        unknown,
-        fields: found.slice(0, MAX).map((el) => ({ localName: el.localName, attributes: [...el.attributes].filter((a) => a.name !== "value").flatMap((a) => [a.name, a.value]), label: label(el) })),
-    };
+    const fields = found.slice(0, MAX).map(([el, root]) => {
+        const field = described(el, root);
+        told.set(el, stringify(field));
+        return field;
+    });
+    return { many: found.length > MAX, unknown, fields };
 })
