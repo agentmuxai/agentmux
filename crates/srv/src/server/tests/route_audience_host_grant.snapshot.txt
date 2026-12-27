@@ -393,6 +393,7 @@
 /api/v1/ui/browser/terminal	open
 /api/v1/ui/browser/vault_fill	open
 /api/v1/ui/browser/wait_for	open
+/api/v1/ui/browser/watch	open
 /api/v1/ui/browser/zoom	open
 /api/v1/ui/capture_mask	open
 /api/v1/ui/click	open
