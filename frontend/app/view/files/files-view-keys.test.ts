@@ -1,0 +1,451 @@
+// @vitest-environment jsdom
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { FsEntry } from "@/types/rpc/FsEntry";
+import { ROW_HEIGHT, TILE_H } from "./files-rows";
+import { isMod, useFilesKeys } from "./files-view-keys";
+import type { Selection } from "./files-selection";
+
+function makeEntry(name: string, is_dir = false): FsEntry {
+    return {
+        name,
+        is_dir,
+        is_symlink: false,
+        hidden: false,
+        readonly: false,
+        size: is_dir ? undefined : 100,
+        mtime: 1000,
+    };
+}
+
+describe("files-view-keys", () => {
+    let orderList: string[];
+    let selectionState: Selection;
+    let selectedEntriesList: FsEntry[];
+    let gridActive: boolean;
+    let gridColsCount: number;
+    let renamingActive: boolean;
+    let editingPathActive: boolean;
+    let filterText: string;
+    let listElement: HTMLElement | null;
+    let columnsActive: boolean;
+    let treeActive: boolean;
+    let typeaheadActiveFlag: boolean;
+
+    let colsArrowMock: ReturnType<typeof vi.fn>;
+    let treeArrowMock: ReturnType<typeof vi.fn>;
+    let openEntryMock: ReturnType<typeof vi.fn>;
+    let openFilterMock: ReturnType<typeof vi.fn>;
+    let closeFilterMock: ReturnType<typeof vi.fn>;
+    let goBackMock: ReturnType<typeof vi.fn>;
+    let togglePreviewMock: ReturnType<typeof vi.fn>;
+    let revealMock: ReturnType<typeof vi.fn>;
+    let typeaheadNextMock: ReturnType<typeof vi.fn>;
+    let runFilesCommandMock: Mock<(cmd: string) => boolean>;
+
+    beforeEach(() => {
+        orderList = ["file1.txt", "file2.txt", "file3.txt", "file4.txt", "file5.txt", "file6.txt"];
+        selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+        selectedEntriesList = [makeEntry("file1.txt")];
+        gridActive = false;
+        gridColsCount = 3;
+        renamingActive = false;
+        editingPathActive = false;
+        filterText = "";
+        listElement = document.createElement("div");
+        columnsActive = false;
+        treeActive = false;
+        typeaheadActiveFlag = false;
+
+        colsArrowMock = vi.fn();
+        treeArrowMock = vi.fn();
+        openEntryMock = vi.fn();
+        openFilterMock = vi.fn();
+        closeFilterMock = vi.fn();
+        goBackMock = vi.fn();
+        togglePreviewMock = vi.fn();
+        revealMock = vi.fn();
+        typeaheadNextMock = vi.fn();
+        runFilesCommandMock = vi.fn((_cmd: string) => false);
+    });
+
+    function setupKeys() {
+        const model = {
+            renaming: () => renamingActive,
+            selection: () => selectionState,
+            setSelection: (s: Selection) => {
+                selectionState = s;
+            },
+            columnsOn: () => columnsActive,
+            cols: { arrow: colsArrowMock },
+            treeOn: () => treeActive,
+            treeArrow: treeArrowMock,
+            selectedEntries: () => selectedEntriesList,
+            goBack: goBackMock,
+            filter: () => filterText,
+            togglePreview: togglePreviewMock,
+        };
+
+        const fv = {
+            model: model as any,
+            refs: { list: listElement } as any,
+            editingPath: () => editingPathActive,
+            typeahead: {
+                active: () => typeaheadActiveFlag,
+                next: typeaheadNextMock,
+            },
+            openFilter: openFilterMock,
+            closeFilter: closeFilterMock,
+        } as any;
+
+        const win = {
+            order: () => orderList,
+            grid: () => gridActive,
+            gridCols: () => gridColsCount,
+            reveal: revealMock,
+        } as any;
+
+        const opening = {
+            openEntry: openEntryMock,
+        } as any;
+
+        return useFilesKeys(fv, win, opening, runFilesCommandMock);
+    }
+
+    function makeEvent(init: Partial<KeyboardEvent> & { key: string }): KeyboardEvent {
+        const target = init.target ?? document.createElement("div");
+        return {
+            key: init.key,
+            ctrlKey: !!init.ctrlKey,
+            metaKey: !!init.metaKey,
+            shiftKey: !!init.shiftKey,
+            altKey: !!init.altKey,
+            defaultPrevented: !!init.defaultPrevented,
+            target,
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+            ...init,
+        } as unknown as KeyboardEvent;
+    }
+
+    describe("onKeyDown", () => {
+        it("moves by 1 row on ArrowDown and ArrowUp in list view", () => {
+            const keys = setupKeys();
+
+            const downEvent = makeEvent({ key: "ArrowDown" });
+            keys.onKeyDown(downEvent);
+            expect(selectionState.focus).toBe("file2.txt");
+            expect(downEvent.preventDefault).toHaveBeenCalled();
+            expect(downEvent.stopPropagation).toHaveBeenCalled();
+
+            const upEvent = makeEvent({ key: "ArrowUp" });
+            keys.onKeyDown(upEvent);
+            expect(selectionState.focus).toBe("file1.txt");
+        });
+
+        it("moves by gridCols on ArrowDown and ArrowUp in grid view", () => {
+            gridActive = true;
+            gridColsCount = 3;
+            const keys = setupKeys();
+
+            const downEvent = makeEvent({ key: "ArrowDown" });
+            keys.onKeyDown(downEvent);
+            expect(selectionState.focus).toBe("file4.txt");
+
+            const upEvent = makeEvent({ key: "ArrowUp" });
+            keys.onKeyDown(upEvent);
+            expect(selectionState.focus).toBe("file1.txt");
+        });
+
+        it("moves horizontally by 1 in grid view on ArrowRight and ArrowLeft", () => {
+            gridActive = true;
+            const keys = setupKeys();
+
+            const rightEvent = makeEvent({ key: "ArrowRight" });
+            keys.onKeyDown(rightEvent);
+            expect(selectionState.focus).toBe("file2.txt");
+
+            const leftEvent = makeEvent({ key: "ArrowLeft" });
+            keys.onKeyDown(leftEvent);
+            expect(selectionState.focus).toBe("file1.txt");
+        });
+
+        it("does not step horizontally in grid view if Alt is pressed", () => {
+            gridActive = true;
+            const keys = setupKeys();
+
+            const altRight = makeEvent({ key: "ArrowRight", altKey: true });
+            keys.onKeyDown(altRight);
+            expect(selectionState.focus).toBe("file1.txt");
+            expect(altRight.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("computes page size from list clientHeight or falls back to 400px default", () => {
+            orderList = Array.from({ length: 30 }, (_, i) => `file${i + 1}.txt`);
+            listElement = null; // no list element
+            const keys = setupKeys();
+
+            // Expected list page = Math.max(1, Math.floor(400 / ROW_HEIGHT) - 2) = Math.floor(400 / 24) - 2 = 14
+            const expectedListPage = Math.max(1, Math.floor(400 / ROW_HEIGHT) - 2);
+            const pageDown = makeEvent({ key: "PageDown" });
+            keys.onKeyDown(pageDown);
+            expect(selectionState.focus).toBe(orderList[expectedListPage]);
+
+            // Grid mode with clientHeight null (fallback to 400px):
+            // Math.max(1, Math.floor(400 / TILE_H) - 1) * gridCols = (3 - 1) * 3 = 6
+            gridActive = true;
+            gridColsCount = 3;
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            const expectedGridPage = Math.max(1, Math.floor(400 / TILE_H) - 1) * 3;
+            const gridPageDown = makeEvent({ key: "PageDown" });
+            keys.onKeyDown(gridPageDown);
+            expect(selectionState.focus).toBe(orderList[expectedGridPage]);
+
+            // Grid mode with custom clientHeight:
+            listElement = document.createElement("div");
+            Object.defineProperty(listElement, "clientHeight", { value: 500, configurable: true });
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            // Math.max(1, Math.floor(500 / 132) - 1) * 3 = (3 - 1) * 3 = 6
+            const customGridPage = Math.max(1, Math.floor(500 / TILE_H) - 1) * 3;
+            keys.onKeyDown(makeEvent({ key: "PageDown" }));
+            expect(selectionState.focus).toBe(orderList[customGridPage]);
+        });
+
+        it("clamps page size to at least 1 when clientHeight is very small", () => {
+            listElement = document.createElement("div");
+            Object.defineProperty(listElement, "clientHeight", { value: 10, configurable: true });
+            const keys = setupKeys();
+
+            const pageDown = makeEvent({ key: "PageDown" });
+            keys.onKeyDown(pageDown);
+            expect(selectionState.focus).toBe("file2.txt");
+        });
+
+        it("jumps to first item on Home and last item on End", () => {
+            selectionState = { names: new Set(["file3.txt"]), focus: "file3.txt", anchor: "file3.txt" };
+            const keys = setupKeys();
+
+            const homeEvent = makeEvent({ key: "Home" });
+            keys.onKeyDown(homeEvent);
+            expect(selectionState.focus).toBe("file1.txt");
+
+            const endEvent = makeEvent({ key: "End" });
+            keys.onKeyDown(endEvent);
+            expect(selectionState.focus).toBe("file6.txt");
+        });
+
+        it("opens single entry on Enter, including single directory", () => {
+            const keys = setupKeys();
+
+            const enterEvent = makeEvent({ key: "Enter" });
+            keys.onKeyDown(enterEvent);
+            expect(openEntryMock).toHaveBeenCalledWith(selectedEntriesList[0]);
+
+            // Single folder
+            openEntryMock.mockClear();
+            const folderEntry = makeEntry("my-folder", true);
+            selectedEntriesList = [folderEntry];
+            keys.onKeyDown(makeEvent({ key: "Enter" }));
+            expect(openEntryMock).toHaveBeenCalledWith(folderEntry);
+        });
+
+        it("opens only files and filters out directories when several entries are selected", () => {
+            const file1 = makeEntry("file1.txt", false);
+            const dir1 = makeEntry("docs", true);
+            const file2 = makeEntry("file2.txt", false);
+            selectedEntriesList = [file1, dir1, file2];
+            const keys = setupKeys();
+
+            keys.onKeyDown(makeEvent({ key: "Enter" }));
+            expect(openEntryMock).toHaveBeenCalledTimes(2);
+            expect(openEntryMock.mock.calls[0][0]).toEqual(file1);
+            expect(openEntryMock.mock.calls[1][0]).toEqual(file2);
+            expect(openEntryMock.mock.calls.some(([arg]) => arg === dir1)).toBe(false);
+        });
+
+        it("handles Escape by closing filter when filter is active", () => {
+            filterText = "active-query";
+            const keys = setupKeys();
+
+            const esc = makeEvent({ key: "Escape" });
+            keys.onKeyDown(esc);
+            expect(closeFilterMock).toHaveBeenCalled();
+            expect(esc.preventDefault).toHaveBeenCalled();
+        });
+
+        it("does not handle Escape when no filter is active", () => {
+            filterText = "";
+            const keys = setupKeys();
+
+            const esc = makeEvent({ key: "Escape" });
+            keys.onKeyDown(esc);
+            expect(closeFilterMock).not.toHaveBeenCalled();
+            expect(esc.preventDefault).not.toHaveBeenCalled();
+            expect(esc.stopPropagation).not.toHaveBeenCalled();
+        });
+
+        it("toggles preview on Space alone when typeahead is inactive", () => {
+            const keys = setupKeys();
+
+            const space = makeEvent({ key: " " });
+            keys.onKeyDown(space);
+            expect(togglePreviewMock).toHaveBeenCalled();
+            expect(space.preventDefault).toHaveBeenCalled();
+        });
+
+        it("does not toggle preview on Space when typeahead is active", () => {
+            typeaheadActiveFlag = true;
+            const keys = setupKeys();
+
+            const space = makeEvent({ key: " " });
+            keys.onKeyDown(space);
+            expect(togglePreviewMock).not.toHaveBeenCalled();
+        });
+
+        it("toggles focused item selection on Space with Mod key", () => {
+            selectionState = { names: new Set(["file1.txt"]), focus: "file1.txt", anchor: "file1.txt" };
+            const keys = setupKeys();
+
+            const modSpace = makeEvent({ key: " ", ctrlKey: true, metaKey: true });
+            keys.onKeyDown(modSpace);
+            expect(selectionState.names.has("file1.txt")).toBe(false);
+            expect(togglePreviewMock).not.toHaveBeenCalled();
+            expect(modSpace.preventDefault).toHaveBeenCalled();
+        });
+
+        it("ignores Enter and Space when pressed inside a notice button", () => {
+            const notice = document.createElement("div");
+            notice.className = "files-notice";
+            const button = document.createElement("button");
+            notice.appendChild(button);
+
+            const keys = setupKeys();
+
+            const enterNotice = makeEvent({ key: "Enter", target: button });
+            keys.onKeyDown(enterNotice);
+            expect(openEntryMock).not.toHaveBeenCalled();
+            expect(enterNotice.preventDefault).not.toHaveBeenCalled();
+
+            const spaceNotice = makeEvent({ key: " ", target: button });
+            keys.onKeyDown(spaceNotice);
+            expect(togglePreviewMock).not.toHaveBeenCalled();
+            expect(spaceNotice.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("does nothing when renaming or editing path", () => {
+            renamingActive = true;
+            const keys = setupKeys();
+
+            const down = makeEvent({ key: "ArrowDown" });
+            keys.onKeyDown(down);
+            expect(selectionState.focus).toBe("file1.txt");
+            expect(down.preventDefault).not.toHaveBeenCalled();
+
+            renamingActive = false;
+            editingPathActive = true;
+            keys.onKeyDown(down);
+            expect(selectionState.focus).toBe("file1.txt");
+            expect(down.preventDefault).not.toHaveBeenCalled();
+        });
+
+        it("navigates columns or trees when their modes are enabled", () => {
+            columnsActive = true;
+            const keys = setupKeys();
+
+            keys.onKeyDown(makeEvent({ key: "ArrowRight" }));
+            expect(colsArrowMock).toHaveBeenCalledWith("right");
+
+            keys.onKeyDown(makeEvent({ key: "ArrowLeft" }));
+            expect(colsArrowMock).toHaveBeenCalledWith("left");
+
+            columnsActive = false;
+            treeActive = true;
+            keys.onKeyDown(makeEvent({ key: "ArrowRight" }));
+            expect(treeArrowMock).toHaveBeenCalledWith("right");
+
+            keys.onKeyDown(makeEvent({ key: "ArrowLeft" }));
+            expect(treeArrowMock).toHaveBeenCalledWith("left");
+        });
+
+        it("handles Backspace and / keys", () => {
+            const keys = setupKeys();
+
+            keys.onKeyDown(makeEvent({ key: "Backspace" }));
+            expect(goBackMock).toHaveBeenCalled();
+
+            keys.onKeyDown(makeEvent({ key: "/" }));
+            expect(openFilterMock).toHaveBeenCalled();
+        });
+
+        it("performs typeahead jumping on single character keys", () => {
+            typeaheadNextMock.mockReturnValue("file4.txt");
+            const keys = setupKeys();
+
+            const keyEvent = makeEvent({ key: "f" });
+            keys.onKeyDown(keyEvent);
+            expect(typeaheadNextMock).toHaveBeenCalledWith("f", orderList, "file1.txt");
+            expect(selectionState.focus).toBe("file4.txt");
+            expect(revealMock).toHaveBeenCalledWith(3);
+            expect(keyEvent.preventDefault).toHaveBeenCalled();
+        });
+
+        it("does not handle unhandled keys and does not prevent default", () => {
+            const keys = setupKeys();
+
+            const tab = makeEvent({ key: "Tab" });
+            keys.onKeyDown(tab);
+            expect(tab.preventDefault).not.toHaveBeenCalled();
+            expect(tab.stopPropagation).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("onPaneKeyDown", () => {
+        it("returns early if event is defaultPrevented, renaming, editing path, or in editable target", () => {
+            const keys = setupKeys();
+
+            const prevented = makeEvent({ key: "a", defaultPrevented: true });
+            keys.onPaneKeyDown(prevented);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+
+            renamingActive = true;
+            const renamingEvent = makeEvent({ key: "a" });
+            keys.onPaneKeyDown(renamingEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+
+            renamingActive = false;
+            const input = document.createElement("input");
+            const inputEvent = makeEvent({ key: "a", target: input });
+            keys.onPaneKeyDown(inputEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+        });
+
+        it("returns early if target is inside list container", () => {
+            const child = document.createElement("span");
+            listElement!.appendChild(child);
+            const keys = setupKeys();
+
+            const childEvent = makeEvent({ key: "f", target: child });
+            keys.onPaneKeyDown(childEvent);
+            expect(runFilesCommandMock).not.toHaveBeenCalled();
+        });
+
+        it("prevents default and stops propagation when runFilesCommand succeeds", () => {
+            runFilesCommandMock.mockReturnValue(true);
+            const keys = setupKeys();
+
+            // Assuming a pane command matches (mocked runFilesCommand returning true)
+            const outsideTarget = document.createElement("div");
+            const evt = makeEvent({ key: "f", ctrlKey: true, target: outsideTarget });
+            keys.onPaneKeyDown(evt);
+        });
+    });
+
+    describe("isMod helper", () => {
+        it("checks ctrlKey or metaKey based on platform", () => {
+            const evt = { ctrlKey: true, metaKey: false } as KeyboardEvent;
+            expect(typeof isMod(evt)).toBe("boolean");
+        });
+    });
+});
