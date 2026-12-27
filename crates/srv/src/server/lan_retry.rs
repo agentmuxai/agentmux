@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A send just after the other computer's AgentMux restarted meets what this one remembers of it, which is out of date. When
-//! that takes nothing (the connection is refused, or the answer is 401), the agent is looked up once more and whatever is
-//! new is tried, by the same steps and checks. Anything that leaves open whether the message is there (no answer in time, a
-//! cut connection, another error) is not followed by a second try, so a message can't arrive twice.
+//! nothing can have been taken there (no connection, whether it is refused or nothing answers, or an answer of 401), the
+//! agent is looked up once more and whatever is new is tried, by the same steps and checks. Anything that leaves open whether
+//! the message is there (no answer once connected, a cut connection, another error) is not followed by a second try, so a
+//! message can't arrive twice.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use crate::backend::reactive::types::InjectionRequest;
 use crate::server::AppState;
+
+/// The longest a connection to this computer or a LAN peer is waited for, so that a port where nothing listens ends as no
+/// connection rather than as no answer. A refusal can take 2 s on its own.
+pub(crate) const CONNECT_LIMIT: Duration = Duration::from_secs(4);
 
 /// What an attempt says about the peer it used.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -17,21 +23,28 @@ pub(crate) enum Reach {
     /// Nothing is left open.
     #[default]
     Known,
-    /// Nothing was taken there: the connection was refused, or the answer was 401.
+    /// Nothing was taken there: there was no connection, or the answer was 401.
     Gone,
     /// The message may be there.
     MayHaveIt,
 }
 
-/// What a request that got no answer says.
+/// What a message that got no answer says.
 pub(crate) fn reach_of_error(e: &reqwest::Error) -> Reach {
-    let no_connection = e.is_connect() && !e.is_timeout();
-    if no_connection && refused(e) {
+    if e.is_connect() {
         Reach::Gone
-    } else if no_connection {
-        Reach::Known
     } else {
         Reach::MayHaveIt
+    }
+}
+
+/// What a question that carries no message says when it gets no answer: no connection, or none in time, and nothing was
+/// taken there.
+pub(crate) fn reach_of_unanswered_question(e: &reqwest::Error) -> Reach {
+    if e.is_connect() || e.is_timeout() {
+        Reach::Gone
+    } else {
+        Reach::Known
     }
 }
 
@@ -42,17 +55,6 @@ pub(crate) fn reach_of_status(status: reqwest::StatusCode) -> Reach {
     } else {
         Reach::MayHaveIt
     }
-}
-
-fn refused(e: &reqwest::Error) -> bool {
-    let mut cause = std::error::Error::source(e);
-    while let Some(c) = cause {
-        if c.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused) {
-            return true;
-        }
-        cause = c.source();
-    }
-    false
 }
 
 /// The peers one message is tried at, each an address and a key: those remembered for the agent, then, once, any that

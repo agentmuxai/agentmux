@@ -480,19 +480,17 @@ async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> R
 /// (unreachable, an error status, a body that isn't JSON), which says
 /// nothing about the peer's build; it is `Gone` when nothing was taken there (`lan_retry`).
 pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Result<bool, Reach> {
-    // The question carries no message, so nothing else it meets leaves anything open.
-    let unanswered = |reach: Reach| if reach == Reach::Gone { Reach::Gone } else { Reach::Known };
     crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.map_err(|_| Reach::Known)?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
     let get = crate::backend::lan::envelope_send::attach(get, url);
-    let resp = get.send().await.map_err(|e| unanswered(lan_retry::reach_of_error(&e)))?;
+    let resp = get.send().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
     if !resp.status().is_success() {
-        return Err(unanswered(lan_retry::reach_of_status(resp.status())));
+        return Err(if resp.status() == reqwest::StatusCode::UNAUTHORIZED { Reach::Gone } else { Reach::Known });
     }
-    let body = resp.json::<serde_json::Value>().await.map_err(|_| Reach::Known)?;
+    let body = resp.json::<serde_json::Value>().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
     Ok(
         body.get("jekt_features")
             .and_then(|f| f.as_array())

@@ -128,6 +128,15 @@ fn announced(port: u16, auth_key: &str, install: &str) -> LanInstance {
 enum Fails {
     CutsTheConnection,
     SaysNothing,
+    /// Answers the first lookup, then nothing, another lookup included.
+    GoesMute,
+}
+
+const LOOKUP_YES: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+
+/// A client that gives up soon, on a connection (as the app's does after a few seconds) and on an answer.
+fn quick_to_give_up() -> reqwest::Client {
+    crate::http_client::local_client_with(|b| b.connect_timeout(std::time::Duration::from_secs(1)).timeout(std::time::Duration::from_secs(3)))
 }
 
 /// A machine that answers a lookup, and fails on anything else. Returns its port and how often it was sent a message.
@@ -138,22 +147,56 @@ async fn failing(how: Fails) -> (u16, Arc<AtomicUsize>) {
     let counted = sent.clone();
     tokio::spawn(async move {
         let mut silent = Vec::new();
+        let mut looked_up = false;
         while let Ok((mut sock, _)) = listener.accept().await {
             let mut buf = vec![0u8; 16 * 1024];
             let n = sock.read(&mut buf).await.unwrap_or(0);
-            if buf[..n].starts_with(b"GET ") {
-                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}").await;
+            let lookup = buf[..n].starts_with(b"GET ");
+            if lookup && !(looked_up && matches!(how, Fails::GoesMute)) {
+                looked_up = true;
+                let _ = sock.write_all(LOOKUP_YES).await;
                 let _ = sock.shutdown().await;
                 continue;
             }
-            counted.fetch_add(1, SeqCst);
+            if !lookup {
+                counted.fetch_add(1, SeqCst);
+            }
             match how {
                 Fails::CutsTheConnection => drop(sock),
-                Fails::SaysNothing => silent.push(sock),
+                Fails::SaysNothing | Fails::GoesMute => silent.push(sock),
             }
         }
     });
     (port, sent)
+}
+
+/// A machine that answers one lookup, then accepts no more: once its queue is full, a new connection hears nothing back,
+/// as at a port where nothing listens on many computers. Linux drops such a connection without a word. What is returned
+/// keeps it so.
+#[cfg(target_os = "linux")]
+async fn goes_silent_after_a_lookup(rig: &Rig) -> (tokio::net::TcpListener, Vec<tokio::net::TcpStream>) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(0).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    rig.sees(&[announced(port, "k", &rig.install)]);
+    let answered = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 16 * 1024];
+        let _ = sock.read(&mut buf).await;
+        let _ = sock.write_all(LOOKUP_YES).await;
+        let _ = sock.shutdown().await;
+        listener
+    });
+    rig.remembers_what_it_sees().await;
+    let listener = answered.await.unwrap();
+    let mut queued = Vec::new();
+    let wait = std::time::Duration::from_millis(500);
+    while let Ok(Ok(conn)) = tokio::time::timeout(wait, tokio::net::TcpStream::connect(("127.0.0.1", port))).await {
+        queued.push(conn);
+        assert!(queued.len() < 64, "the queue never filled");
+    }
+    (listener, queued)
 }
 
 /// This computer, with an agent that runs on another one.
@@ -274,6 +317,65 @@ async fn a_file_is_delivered_after_the_peer_restarted_on_a_new_port() {
     old.shut_down().await;
     rig.sees(&[new.announced("after", &rig.install)]);
     let out = rig.send_a_file("file-port").await;
+    assert_eq!(out["success"], true, "{out}");
+    assert_eq!(new.taken(), 1);
+}
+
+/// Refused or silent, a connection never made leaves nothing there.
+#[tokio::test]
+async fn a_connection_never_made_leaves_nothing_there_whether_refused_or_silent() {
+    use crate::server::lan_retry::{reach_of_error, Reach};
+    let client = crate::http_client::local_client_with(|b| b.connect_timeout(std::time::Duration::from_secs(3)).timeout(std::time::Duration::from_secs(8)));
+    // Refused: a port just freed.
+    let freed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    // Silent, or no way there: an address kept for documentation, where nothing is.
+    for url in [format!("http://{freed}"), "http://192.0.2.1:9".to_string()] {
+        let e = client.post(&url).send().await.expect_err("nothing is there");
+        assert!(e.is_connect(), "{url}: {e:?}");
+        assert_eq!(reach_of_error(&e), Reach::Gone, "{url}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_message_is_delivered_when_the_old_address_has_gone_silent() {
+    let mut rig = rig();
+    rig.state.local_http_client = quick_to_give_up();
+    let _old = goes_silent_after_a_lookup(&rig).await;
+
+    let new = Machine::start("k2").await;
+    rig.sees(&[new.announced("k2", &rig.install)]);
+    let out = rig.send("silent-text").await;
+    assert_eq!(out["success"], true, "{out}");
+    assert_eq!(new.taken(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_file_is_delivered_when_the_old_address_has_gone_silent() {
+    let mut rig = rig();
+    rig.state.local_http_client = quick_to_give_up();
+    let _old = goes_silent_after_a_lookup(&rig).await;
+
+    let new = Machine::start("k2").await;
+    rig.sees(&[new.announced("k2", &rig.install)]);
+    let out = rig.send_a_file("silent-file").await;
+    assert_eq!(out["success"], true, "{out}");
+    assert_eq!(new.taken(), 1);
+}
+
+/// A file's question carries no message: connected and not answered, nothing was taken.
+#[tokio::test]
+async fn a_file_is_delivered_when_the_old_address_connects_and_answers_nothing() {
+    let mut rig = rig();
+    rig.state.local_http_client = quick_to_give_up();
+    let (port, _) = failing(Fails::GoesMute).await;
+    rig.sees(&[announced(port, "k", &rig.install)]);
+    rig.remembers_what_it_sees().await;
+
+    let new = Machine::start("k2").await;
+    rig.sees(&[new.announced("k2", &rig.install)]);
+    let out = rig.send_a_file("mute-file").await;
     assert_eq!(out["success"], true, "{out}");
     assert_eq!(new.taken(), 1);
 }
