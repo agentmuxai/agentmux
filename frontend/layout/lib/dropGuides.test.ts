@@ -261,6 +261,15 @@ describe("dropGuides", () => {
             // Spacing from center to top is stepY; center to outerTop is 2 * stepY
             expect(center2.y - outerTop2.y).toBe(2 * (center2.y - top2.y));
             expect(outerBottom2.y - center2.y).toBe(2 * (shortSpots.find((s) => s.direction === DropDirection.Bottom)!.y - center2.y));
+            // Exact width and height: sized(3, 5) with ratio 350/600 = 0.5833 yields width 90, height 53
+            expect(outerTop2.width).toBe(90);
+            expect(outerTop2.height).toBe(53);
+            expect(outerTop2.x).toBe(300);
+            expect(outerTop2.y).toBe(53);
+            expect(outerBottom2.width).toBe(90);
+            expect(outerBottom2.height).toBe(53);
+            expect(outerBottom2.x).toBe(300);
+            expect(outerBottom2.y).toBe(297);
 
             // 3. Pane where outer spots stand outside pane (outerY + height / 2 > rect.height / 2)
             // Small height = 120px in 800x800 layout: outer top and bottom omitted
@@ -546,17 +555,30 @@ describe("dropGuides", () => {
             expect(wideZoneAt(model, { x: 600, y: 400 })).toBeUndefined();
         });
 
-        it("returns undefined for wide and tall zones when layout bounds are too small or share ground", () => {
+        it("returns undefined for wide and tall zones when layout bounds are too small (L344 and L355 guards)", () => {
             // Layout too small for wide guides (100 x 100):
             const tinyModel = makeMockLayoutModelWithLeafs([{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }]);
             expect(wideZoneAt(tinyModel, { x: 50, y: 10 })).toBeUndefined();
             expect(wideGuideSpots("top", "t", [{ direction: DropDirection.Center }], [{ id: "t", rect: { top: 0, left: 0, width: 100, height: 100 } }])).toEqual([]);
 
-            // Layout where tall zones share ground with wide zones (200 x 200):
+            // Layout where tall zones do not fit (200 x 200: 2 * zoneWidth > 0.45 * bounds.width in tallSize at L355):
             const sharedModel = makeMockLayoutModelWithLeafs([{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }]);
             expect(wideZoneAt(sharedModel, { x: 10, y: 100 })).toBeUndefined();
             expect(wideZoneAt(sharedModel, { x: 190, y: 100 })).toBeUndefined();
             expect(wideGuideSpots("left", "s", [{ direction: DropDirection.Center }], [{ id: "s", rect: { top: 0, left: 0, width: 200, height: 200 } }])).toEqual([]);
+
+            // Note on L357 "share ground":
+            // In tallSize: if (wide && bounds.height / 2 - halfHeight <= wide.zoneHeight && bounds.width / 2 - wide.halfWidth <= zoneWidth) return undefined;
+            // For wide to be defined, L344 requires 2 * zoneHeight <= 0.45 * bounds.height (bounds.height >= 4.44 * zoneHeight).
+            // For tall to pass L355, 2 * zoneWidth <= 0.45 * bounds.width.
+            // Whenever both L344 and L355 pass, bounds.height / 2 - halfHeight exceeds wide.zoneHeight by at least 29.5px,
+            // and bounds.width / 2 - wide.halfWidth exceeds zoneWidth by at least 22.5px.
+            // The closest layout (303 x 303) fits both wide and tall zones:
+            const closeModel = makeMockLayoutModelWithLeafs([{ id: "c", rect: { top: 0, left: 0, width: 303, height: 303 } }]);
+            expect(wideZoneAt(closeModel, { x: 151, y: 5 })).toBe("top");
+            expect(wideZoneAt(closeModel, { x: 151, y: 298 })).toBe("bottom");
+            expect(wideZoneAt(closeModel, { x: 5, y: 151 })).toBe("left");
+            expect(wideZoneAt(closeModel, { x: 298, y: 151 })).toBe("right");
         });
 
         it("calculates exact width and height for wide guide spots in wide and square layouts", () => {
@@ -576,35 +598,51 @@ describe("dropGuides", () => {
             expect(squareSpots[0].height).toBe(72);
         });
 
-        it("generates side-by-side spots for top and bottom wide zones", () => {
+        it("generates side-by-side spots for top and bottom wide zones with exact coordinates (L398-402)", () => {
             const options: DropOption[] = [
                 { direction: DropDirection.OuterTop },
                 { direction: DropDirection.Center },
                 { direction: DropDirection.OuterBottom },
             ];
 
-            const spots = wideGuideSpots("top", "target", options, layoutPanes);
-            expect(spots.length).toBe(3);
+            // layoutPanes is 1200 x 800: wideSize has width=108, height=72, gap=10, inset=23.
+            // middle = (3-1)/2 = 1. step = width + gap = 118.
+            // x coordinates: 600 - 118 = 482, 600, 600 + 118 = 718.
+            // top y = inset + height/2 = 23 + 36 = 59.
+            // bottom y = bounds.height - inset - height/2 = 800 - 23 - 36 = 741.
+            const topSpots = wideGuideSpots("top", "target", options, layoutPanes);
+            expect(topSpots.length).toBe(3);
+            expect(topSpots[0]).toMatchObject({ x: 482, y: 59, width: 108, height: 72 });
+            expect(topSpots[1]).toMatchObject({ x: 600, y: 59, width: 108, height: 72 });
+            expect(topSpots[2]).toMatchObject({ x: 718, y: 59, width: 108, height: 72 });
 
-            // Same Y coordinate, spaced out horizontally
-            expect(spots[0].y).toBe(spots[1].y);
-            expect(spots[1].y).toBe(spots[2].y);
-            expect(spots[0].x).toBeLessThan(spots[1].x);
-            expect(spots[1].x).toBeLessThan(spots[2].x);
+            const bottomSpots = wideGuideSpots("bottom", "target", options, layoutPanes);
+            expect(bottomSpots.length).toBe(3);
+            expect(bottomSpots[0]).toMatchObject({ x: 482, y: 741, width: 108, height: 72 });
+            expect(bottomSpots[1]).toMatchObject({ x: 600, y: 741, width: 108, height: 72 });
+            expect(bottomSpots[2]).toMatchObject({ x: 718, y: 741, width: 108, height: 72 });
         });
 
-        it("generates vertically stacked spots for left and right tall zones", () => {
+        it("generates vertically stacked spots for left and right tall zones with exact coordinates (L415-420)", () => {
             const options: DropOption[] = [
                 { direction: DropDirection.OuterLeft },
                 { direction: DropDirection.OuterRight },
             ];
 
-            const spots = wideGuideSpots("left", "target", options, layoutPanes);
-            expect(spots.length).toBe(2);
+            // layoutPanes is 1200 x 800: tallSize has width=108, height=72, gap=10, inset=23.
+            // middle = (2-1)/2 = 0.5. step = height + gap = 82.
+            // y coordinates: 400 - 41 = 359, 400 + 41 = 441.
+            // left x = inset + width/2 = 23 + 54 = 77.
+            // right x = bounds.width - inset - width/2 = 1200 - 23 - 54 = 1123.
+            const leftSpots = wideGuideSpots("left", "target", options, layoutPanes);
+            expect(leftSpots.length).toBe(2);
+            expect(leftSpots[0]).toMatchObject({ x: 77, y: 359, width: 108, height: 72 });
+            expect(leftSpots[1]).toMatchObject({ x: 77, y: 441, width: 108, height: 72 });
 
-            // Same X coordinate, spaced out vertically
-            expect(spots[0].x).toBe(spots[1].x);
-            expect(spots[0].y).toBeLessThan(spots[1].y);
+            const rightSpots = wideGuideSpots("right", "target", options, layoutPanes);
+            expect(rightSpots.length).toBe(2);
+            expect(rightSpots[0]).toMatchObject({ x: 1123, y: 359, width: 108, height: 72 });
+            expect(rightSpots[1]).toMatchObject({ x: 1123, y: 441, width: 108, height: 72 });
         });
     });
 
@@ -849,6 +887,32 @@ describe("dropGuides", () => {
                 // Guide should STILL be shown and onGuidesShown(false) should NOT have fired
                 expect(guideIn(model)).toBeDefined();
                 expect(shownFlag).toBe(true);
+
+                dispose();
+            });
+        });
+
+        it("onGuidesShown(false) fires only when the last layout hides its guide (L527)", () => {
+            const events: boolean[] = [];
+            onGuidesShown((s) => events.push(s));
+            const m1 = makeMockLayoutModelWithLeafs([{ id: "p1", rect: { top: 0, left: 0, width: 400, height: 400 } }]);
+            const m2 = makeMockLayoutModelWithLeafs([{ id: "p2", rect: { top: 0, left: 0, width: 400, height: 400 } }]);
+
+            createRoot((dispose) => {
+                showGuide(m1, { targetId: "p1", spots: [] });
+                expect(events).toEqual([true]);
+
+                showGuide(m2, { targetId: "p2", spots: [] });
+                // Second layout showing does not fire onGuidesShown(true) again
+                expect(events).toEqual([true]);
+
+                // Hide first layout: guided.size is still 1, so onGuidesShown(false) should NOT fire
+                hideGuide(m1, 0);
+                expect(events).toEqual([true]);
+
+                // Hide second layout: guided.size is now 0, so onGuidesShown(false) fires
+                hideGuide(m2, 0);
+                expect(events).toEqual([true, false]);
 
                 dispose();
             });

@@ -12,12 +12,14 @@ import {
     isInResizeHandleZone,
     getBoundingRect,
     computeSpiralOrder,
+    extendResizeHandlesThroughChips,
 } from "./layoutGeometry";
 import { HeaderHeightPx, MinimizedRowSlotWidthPx } from "./layoutMinimize";
 import { LayoutModel } from "./layoutModel";
 import {
     FlexDirection,
     LayoutNode,
+    LayoutNodeAdditionalProps,
     LayoutTreeActionType,
     ResizeHandleProps,
 } from "./types";
@@ -280,7 +282,7 @@ describe("layoutGeometry", () => {
             expect(alloc.pixelToSizeRatio).toBeCloseTo(20 / 66);
         });
 
-        it("handles no room left for flex children when fixed allocations take all pixels", () => {
+        it("records today's behavior where remainingPx === 0 with flexTotal > 0 causes overflow (22px allocated to flex child)", () => {
             // 2 minimized chips (66px) and 1 flex child in 66px container.
             // fixedTotal = 66, nodePixels = 66 => scale = 1, remainingPx = 0.
             // When remainingPx === 0, pixelToSizeRatio falls back to totalSize / nodePixels = 30 / 66.
@@ -603,24 +605,64 @@ describe("layoutGeometry", () => {
         });
 
         it("detects edges within epsilon (2px) of bounding box boundaries", () => {
-            // 4 panes around a central ring, each placed exactly at the epsilon threshold (2px off edge)
-            // minLeft = 0, maxRight = 1000, minTop = 0, maxBottom = 800
+            // Test verifies <= minTop + epsilon vs < (and >= maxRight - epsilon vs >)
+            // One pane at edge (0), second at exactly 2 on same side, third at 3 that does not count;
+            // same for top, right, bottom, left.
             const order: LeafOrderEntry[] = [
-                { nodeid: "topPane", blockid: "topPane" },
-                { nodeid: "rightPane", blockid: "rightPane" },
-                { nodeid: "bottomPane", blockid: "bottomPane" },
-                { nodeid: "leftPane", blockid: "leftPane" },
+                { nodeid: "t0", blockid: "t0" },
+                { nodeid: "t2", blockid: "t2" },
+                { nodeid: "t3", blockid: "t3" },
+                { nodeid: "r0", blockid: "r0" },
+                { nodeid: "r2", blockid: "r2" },
+                { nodeid: "r3", blockid: "r3" },
+                { nodeid: "b0", blockid: "b0" },
+                { nodeid: "b2", blockid: "b2" },
+                { nodeid: "b3", blockid: "b3" },
+                { nodeid: "l0", blockid: "l0" },
+                { nodeid: "l2", blockid: "l2" },
+                { nodeid: "l3", blockid: "l3" },
+                { nodeid: "center", blockid: "center" },
             ];
 
             const additionalProps: Record<string, any> = {
-                topPane: { rect: { top: 2.0, left: 200, width: 600, height: 100 } }, // top <= 0 + 2 (epsilon)
-                rightPane: { rect: { top: 200, left: 398.0, width: 600, height: 400 } }, // right = 998 >= 1000 - 2
-                bottomPane: { rect: { top: 698.0, left: 200, width: 600, height: 100 } }, // bottom = 798 >= 800 - 2
-                leftPane: { rect: { top: 200, left: 2.0, width: 200, height: 400 } }, // left <= 0 + 2
+                // Top: minTop = 0. t0 at 0, t2 at 2 (0+2, included in outer ring), t3 at 3 (excluded from top ring)
+                t0: { rect: { top: 0, left: 100, width: 200, height: 100 } },
+                t2: { rect: { top: 2, left: 350, width: 200, height: 100 } },
+                t3: { rect: { top: 3, left: 400, width: 100, height: 100 } },
+
+                // Right: maxRight = 1000. r0 right = 1000, r2 right = 998 (1000-2, included), r3 right = 997 (excluded)
+                r0: { rect: { top: 150, left: 800, width: 200, height: 100 } },
+                r2: { rect: { top: 300, left: 798, width: 200, height: 100 } },
+                r3: { rect: { top: 400, left: 797, width: 200, height: 100 } },
+
+                // Bottom: maxBottom = 800. b0 bottom = 800, b2 bottom = 798 (800-2, included), b3 bottom = 797 (excluded)
+                b0: { rect: { top: 700, left: 600, width: 200, height: 100 } },
+                b2: { rect: { top: 698, left: 350, width: 200, height: 100 } },
+                b3: { rect: { top: 697, left: 300, width: 200, height: 100 } },
+
+                // Left: minLeft = 0. l0 at 0, l2 at 2 (0+2, included), l3 at 3 (excluded)
+                l0: { rect: { top: 500, left: 0, width: 100, height: 100 } },
+                l2: { rect: { top: 350, left: 2, width: 100, height: 100 } },
+                l3: { rect: { top: 300, left: 3, width: 100, height: 100 } },
+
+                // Center
+                center: { rect: { top: 300, left: 300, width: 400, height: 200 } },
             };
 
             const spiral = computeSpiralOrder(order, additionalProps);
-            expect(spiral.map((e) => e.nodeid)).toEqual(["topPane", "rightPane", "bottomPane", "leftPane"]);
+            // Outer ring in clockwise order:
+            // Top (L->R): t0, t2
+            // Right (T->B): r0, r2
+            // Bottom (R->L): b0, b2
+            // Left (B->T): l0, l2
+            expect(spiral.slice(0, 8).map((e) => e.nodeid)).toEqual([
+                "t0", "t2", "r0", "r2", "b0", "b2", "l0", "l2"
+            ]);
+            // Excluded panes (at 3px from edge) are not in the outer ring
+            expect(spiral.slice(0, 8).map((e) => e.nodeid)).not.toContain("t3");
+            expect(spiral.slice(0, 8).map((e) => e.nodeid)).not.toContain("r3");
+            expect(spiral.slice(0, 8).map((e) => e.nodeid)).not.toContain("b3");
+            expect(spiral.slice(0, 8).map((e) => e.nodeid)).not.toContain("l3");
         });
 
         it("sorts multiple panes along each edge in proper clockwise direction", () => {
@@ -819,6 +861,118 @@ describe("layoutGeometry", () => {
             expect(handles![2].centerPx).toBe(364 + 72);
         });
 
+        it("clamps handle extent when a chip is under 9px high (thinnest/3 < halfSizePx)", () => {
+            // Container height 60px:
+            // Column: topPane (15px) | row (30px) | botPane (15px)
+            // In row: target pane + 5 slip children (raw height 5 * 33 = 165px)
+            // Slips scaled to fit 30px: 33 * (30 / 165) = 6px each!
+            const root = makeCol(
+                "col",
+                10,
+                makeLeaf("topPane", 10),
+                makeRow(
+                    "row",
+                    20,
+                    makeLeaf("target", 10),
+                    makeLeaf("s1", 10, true),
+                    makeLeaf("s2", 10, true),
+                    makeLeaf("s3", 10, true),
+                    makeLeaf("s4", 10, true),
+                    makeLeaf("s5", 10, true)
+                ),
+                makeLeaf("botPane", 10)
+            );
+            const model = makeMockLayoutModel(root, 1000, 60);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            expect(props["s1"]?.rect?.height).toBe(6);
+            const handles = props["col"]?.resizeHandles;
+            expect(handles?.length).toBe(7);
+
+            // Handle col-0-1 through s1: thinnest = 6px, half = min(6/2=3, 6/3=2) = 2px, height = 4px
+            const h = handles!.find((h) => h.id === "col-0-1")!;
+            expect(h.halfSizePx).toBe(2);
+            expect(h.centerPx).toBe(21); // 15 + 6
+            expect(h.transform.height).toBe("4px");
+            expect(h.transform.transform).toBe("translate3d(0px,19px, 0)"); // 21 - 2 = 19
+        });
+
+        it("creates two separate handles with exact spans for two chips on same edge with a gap between them", () => {
+            // Column: topPane | row | botPane
+            // In row: [s1, t1, gapPane, s2, t2] in 1000px container
+            // s1 docks onto t1 at top of row; s2 docks onto t2 at top of row.
+            // gapPane sits between t1 and t2 with no chips docked onto it.
+            const root = makeCol(
+                "col",
+                10,
+                makeLeaf("topPane", 10),
+                makeRow(
+                    "row",
+                    10,
+                    makeLeaf("s1", 10, true),
+                    makeLeaf("t1", 10),
+                    makeLeaf("gapPane", 10),
+                    makeLeaf("s2", 10, true),
+                    makeLeaf("t2", 10)
+                ),
+                makeLeaf("botPane", 10)
+            );
+            const model = makeMockLayoutModel(root, 1000, 800);
+
+            updateTree(model);
+
+            const props = model.additionalProps();
+            const handles = props["col"]?.resizeHandles;
+            // Extended handles at row top (through s1 and s2):
+            const h1 = handles!.find((h) => h.id === "col-0-1")!;
+            const h2 = handles!.find((h) => h.id === "col-0-2")!;
+            expect(h1).toBeDefined();
+            expect(h2).toBeDefined();
+            expect(h1.perpMinPx).toBe(0);
+            expect(h1.perpMaxPx).toBeCloseTo(333.33, 1);
+            expect(h2.perpMinPx).toBeCloseTo(666.67, 1);
+            expect(h2.perpMaxPx).toBe(1000);
+        });
+
+        it("clamps chip segments that start left of or end right of the pane above (L776-777)", () => {
+            const chip = makeLeaf("chip", 10, true);
+            const root = makeCol("col", 10, makeLeaf("topPane", 10), chip, makeLeaf("botPane", 10));
+
+            // Pane above handle has span [200, 800] (seg.min = 200, seg.max = 800)
+            // Chip starts left of the pane above at 100 (< 200) and ends right at 900 (> 800)
+            const handle: ResizeHandleProps = {
+                id: "col-0",
+                parentNodeId: "col",
+                parentIndex: 0,
+                afterIndex: 2,
+                transform: { transform: "translate3d(200px, 100px, 0)", width: "600px", height: "6px", left: 0, top: 0 },
+                flexDirection: FlexDirection.Column,
+                centerPx: 100,
+                perpMinPx: 200,
+                perpMaxPx: 800,
+            };
+
+            const additionalProps: Record<string, LayoutNodeAdditionalProps> = {
+                col: { resizeHandles: [handle] } as any,
+                chip: { rect: { top: 100, left: 100, width: 800, height: 36 } } as any,
+            };
+
+            extendResizeHandlesThroughChips(additionalProps, root, 6);
+
+            const handles = additionalProps["col"]?.resizeHandles;
+            expect(handles?.length).toBe(2);
+
+            const extended = handles![1];
+            // L776: Math.max(seg.min (200), chip.left (100)) = 200
+            expect(extended.perpMinPx).toBe(200);
+            // L777: Math.min(seg.max (800), chip.left + chip.width (900)) = 800
+            expect(extended.perpMaxPx).toBe(800);
+            expect(extended.transform.width).toBe("600px");
+            expect(extended.transform.transform).toBe("translate3d(200px,133px, 0)");
+        });
+
         it("merges touching and overlapping segments and preserves apart segments", () => {
             // Column with topPane, a Row of 2 chips side by side [0..500] and [500..1000], then botPane
             const root = makeCol(
@@ -1001,9 +1155,17 @@ describe("layoutGeometry", () => {
             const root = makeRow("row", 10, makeLeaf("a", 10), makeLeaf("b", 10));
             const model = makeMockLayoutModel(root, 1000, 800);
 
-            updateTree(model);
+            // Add an ephemeral leaf that has NO treeKey in additionalProps
+            (model as any).ephemeralNode = () => makeLeaf("ephemeral", 10);
+            (model as any).updateEphemeralNodeProps = (node: LayoutNode, propsMap: any, leafs: LayoutNode[]) => {
+                leafs.push(node);
+                // Intentionally do NOT set propsMap[node.id].treeKey
+                propsMap[node.id] = { rect: { top: 0, left: 0, width: 100, height: 100 } };
+            };
+
+            expect(() => updateTree(model)).not.toThrow();
             const order = model.leafOrder();
-            expect(order.length).toBe(2);
+            expect(order.map((e) => e.nodeid)).toContain("ephemeral");
         });
     });
 });
