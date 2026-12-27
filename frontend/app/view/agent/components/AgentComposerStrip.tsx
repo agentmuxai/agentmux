@@ -40,6 +40,7 @@ import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
 import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
 import { ACCOUNT_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
+import type { JumpPhase } from "../hooks/walk-back";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
@@ -168,6 +169,8 @@ interface AgentComposerStripProps {
     showJumpPrevious?: Accessor<boolean>;
     /** The marked message is the oldest, so the arrow stays and says there is no earlier one. */
     jumpAtOldest?: Accessor<boolean>;
+    /** What the last Up is waiting for or stopped at. */
+    jumpPhase?: Accessor<JumpPhase>;
     /** Jump to the person message before the one marked: the same action as Alt+Up. */
     onJumpPrevious?: () => void;
 }
@@ -571,7 +574,7 @@ function viewEye(props: AgentComposerStripProps): JSX.Element {
 function jumpInStrip(props: AgentComposerStripProps): JSX.Element {
     return (
         <Show when={props.onJumpPrevious && props.showJumpPrevious?.()}>
-            <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />
+            <JumpToLastMessageButton atOldest={props.jumpAtOldest} phase={props.jumpPhase} onClick={() => props.onJumpPrevious?.()} />
         </Show>
     );
 }

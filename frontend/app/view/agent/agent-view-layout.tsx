@@ -250,6 +250,9 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 scrollToBottomRef={(fn) => {
                     late.scrollToBottom = fn;
                 }}
+                pageOlderRef={(fn) => {
+                    late.pageOlder = fn;
+                }}
                 highlightNodeId={input.highlightId}
                 jumpTargetId={input.messageJump.markedId}
                 registerHistoryReadyCallback={feed.registerHistoryReady}
@@ -258,6 +261,7 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 layoutView={found.layoutView}
                 newActivityVisible={() => newActivitySource()()}
                 onJumpToNewActivity={() => late.scrollToBottom?.("new-activity-pill")}
+                jumpPhase={input.messageJump.phase}
             />
         </SearchPaintContext.Provider>
     );
@@ -355,6 +359,7 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
             showJumpPrevious={props.v.input.messageJump.canJump}
             jumpAtOldest={props.v.input.messageJump.atOldest}
+            jumpPhase={props.v.input.messageJump.phase}
             onJumpPrevious={props.v.input.messageJump.previous}
         />
     );

@@ -19,6 +19,8 @@ export interface PaneLate {
     root: HTMLDivElement | undefined;
     /** The list's scrollToBottom, assigned once AgentDocumentView mounts: the composer's onTyping and useAgentCommands' onSent call it. */
     scrollToBottom: ((reason?: string) => void) | null;
+    /** The list's way to read the next older page with the reader's place kept; false when it is busy and read nothing. */
+    pageOlder: (() => boolean) | null;
     /** AgentFooter supplies the composer's emptiness once it mounts; until then it counts as empty. */
     composerIsEmpty: (() => boolean) | null;
 }

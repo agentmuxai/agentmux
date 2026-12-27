@@ -9,7 +9,7 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { batch, createEffect, createSignal, untrack } from "solid-js";
-import type { EarlierMessages } from "../hooks/usePersonMessageJump";
+import { whenDone, type EarlierMessages } from "../hooks/walk-back";
 import type { HistoryReader } from "./history-reader-state";
 
 type Archive = { archive_zoneid: string; archived_at_ms: number };
@@ -36,25 +36,41 @@ export function historyEarlierMessages(s: HistoryReader): EarlierMessages {
         if (!s.loading() && agentId) void list(agentId).catch(() => setArchives(null));
     });
 
+    // Through the list, which keeps the reader's place as the page comes in above it; without it when it is busy.
+    const loadOlder = async (): Promise<void> => {
+        if (s.pageOlder?.()) await whenDone(s.loadingOlder);
+        else await s.act.loadOlder();
+    };
+
     return {
         may: () => {
-            if (s.historyOffset() > 0) return true;
+            if (s.historyOffset() > 0 || s.loadError() !== null) return true;
             if (!s.props.agentId) return false;
             const known = archives();
             return known === null || olderThan(known, s.archiveZone()) !== undefined;
         },
-        reach: async () => {
-            // Nothing is known about what is earlier until the page being read has arrived.
-            if (untrack(s.loading) || untrack(s.loadingOlder)) return "failed";
+        // Nothing is known about what is earlier until the page being read has arrived, and the reader is where it was asked to be.
+        reading: () => s.loading() || s.loadingOlder() || s.landing(),
+        ahead: () => {
+            if (untrack(s.historyOffset) > 0) void loadOlder();
+        },
+        reach: async (_tries, stopped) => {
+            // What should be shown could not be read: that comes first, not what is before it.
+            if (untrack(s.loadError) && s.accLines.length === 0) {
+                const placesItself = await s.act.again();
+                if (untrack(s.loadError)) return "failed";
+                return placesItself ? "placed" : "replaced";
+            }
             const offset = untrack(s.historyOffset);
             if (offset > 0) {
-                await s.act.loadOlder();
+                await loadOlder();
                 return untrack(s.historyOffset) < offset ? "loaded" : "failed";
             }
             const agentId = s.props.agentId;
             if (!agentId) return "none";
             try {
                 const next = olderThan(await list(agentId), untrack(s.archiveZone));
+                if (stopped()) return "left";
                 if (!next || s.disposed) return "none";
                 batch(() => {
                     s.setArchiveZone(next.archive_zoneid);

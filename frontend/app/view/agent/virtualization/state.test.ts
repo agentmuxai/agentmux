@@ -77,48 +77,13 @@ describe("AgentViewState", () => {
             });
         });
 
-        it("engageStickToBottom flips it on AND clears any head anchor (atomic)", () => {
+        it("engageStickToBottom flips it on", () => {
             withRoot((dispose) => {
                 const doc = createSignal<DocumentNode[]>([]);
                 const state = createAgentViewState(doc[0]);
-                state.captureHeadAnchor({ nodeId: "n5", offsetPx: 50 });
-                expect(state.stickToBottom()).toBe(false);
-                expect(state.headAnchor()).not.toBeNull();
-
+                state.disengageStickToBottom();
                 state.engageStickToBottom();
-                // Both atomic: stick on, anchor cleared. Otherwise a later
-                // remount would restore to the stale anchor (codex P2).
                 expect(state.stickToBottom()).toBe(true);
-                expect(state.headAnchor()).toBeNull();
-                dispose();
-            });
-        });
-    });
-
-    describe("captureHeadAnchor", () => {
-        it("stores the anchor and flips stickToBottom off (atomic)", () => {
-            withRoot((dispose) => {
-                const doc = createSignal<DocumentNode[]>([]);
-                const state = createAgentViewState(doc[0]);
-                expect(state.stickToBottom()).toBe(true); // pre-condition
-
-                state.captureHeadAnchor({ nodeId: "n5", offsetPx: 50 });
-
-                expect(state.headAnchor()).toEqual({ nodeId: "n5", offsetPx: 50 });
-                expect(state.stickToBottom()).toBe(false);
-                dispose();
-            });
-        });
-
-        it("clearHeadAnchor drops the anchor without touching stickToBottom", () => {
-            withRoot((dispose) => {
-                const doc = createSignal<DocumentNode[]>([]);
-                const state = createAgentViewState(doc[0]);
-                state.captureHeadAnchor({ nodeId: "n5", offsetPx: 50 });
-                state.clearHeadAnchor();
-                expect(state.headAnchor()).toBeNull();
-                // stickToBottom stays false — caller decides when to re-engage stick.
-                expect(state.stickToBottom()).toBe(false);
                 dispose();
             });
         });

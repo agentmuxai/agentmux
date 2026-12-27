@@ -83,7 +83,7 @@ describe("usePersonMessageJump past the oldest loaded message", () => {
         const [nodes, setNodes] = createSignal<any[]>(start);
         const jumpToTop = vi.fn();
         let controls: ReturnType<typeof usePersonMessageJump> | undefined;
-        const earlier = { may: () => true, reach: vi.fn((tries: number) => reach(tries, setNodes, nodes())) };
+        const earlier = { may: () => true, reading: () => false, reach: vi.fn((tries: number) => reach(tries, setNodes, nodes())) };
         const dispose = createRoot((d) => {
             controls = usePersonMessageJump("blk2", nodes, () => true, jumpToTop, vi.fn(), earlier);
             return d;
