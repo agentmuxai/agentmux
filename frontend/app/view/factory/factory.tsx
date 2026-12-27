@@ -17,6 +17,7 @@ export const factoryPaneTab = lazyPaneTab({
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; the graph fills the pane edge to edge.
     capabilities: { paneZoom: {}, noPadding: true },
-    members: ["liveTitle"],
+    // Its pane tab has no members: the graph is the view, and the title is its label.
+    members: [],
     load: () => import("./factory-instance"),
 });
