@@ -122,6 +122,21 @@ mod tests {
     }
 
     #[test]
+    fn a_held_window_never_rounds_up_to_the_next_hour() {
+        for (secs, words) in [
+            (1, "1 second"),
+            (90, "90 seconds"),
+            (7_199, "120 minutes"),
+            (7_200, "2 hours"),
+            (7_260, "2 hours 1 minute"),
+            (9_000, "2 hours 30 minutes"),
+            (86_399, "24 hours"),
+        ] {
+            assert_eq!(held_window_words(secs), words, "{secs}");
+        }
+    }
+
+    #[test]
     fn a_wan_time_is_fresh_as_the_wan_check_was() {
         let now: i64 = 1_000_000;
         // The rule the WAN check wrote inline: both bounds inclusive, and no overflow at the ends.
