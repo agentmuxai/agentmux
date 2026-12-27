@@ -56,7 +56,16 @@ pub fn held_window_words(secs: u64) -> String {
         1 => "1 second".to_string(),
         s if s < 120 => format!("{s} seconds"),
         s if s < 2 * 3600 => format!("{} minutes", s.div_ceil(60)),
-        s => format!("{} hours", s.div_ceil(3600)),
+        s => {
+            // Whole minutes, as below two hours: rounding up to the hour would promise time the message has not got.
+            let minutes = s.div_ceil(60);
+            let past = match minutes % 60 {
+                0 => String::new(),
+                1 => " 1 minute".to_string(),
+                m => format!(" {m} minutes"),
+            };
+            format!("{} hours{past}", minutes / 60)
+        }
     }
 }
 
@@ -118,6 +127,21 @@ mod tests {
         let now = 1_000;
         for ts in [-5_000, -300, 0, 1, 700, 1_300, 1_301] {
             assert_eq!(within_skew(ts, now, 300), (now - ts).abs() <= 300, "{ts}");
+        }
+    }
+
+    #[test]
+    fn a_held_window_never_rounds_up_to_the_next_hour() {
+        for (secs, words) in [
+            (1, "1 second"),
+            (90, "90 seconds"),
+            (7_199, "120 minutes"),
+            (7_200, "2 hours"),
+            (7_260, "2 hours 1 minute"),
+            (9_000, "2 hours 30 minutes"),
+            (86_399, "24 hours"),
+        ] {
+            assert_eq!(held_window_words(secs), words, "{secs}");
         }
     }
 
