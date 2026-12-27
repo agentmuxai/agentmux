@@ -205,10 +205,12 @@ export function rankBetween(before: number | undefined, after: number | undefine
 }
 
 export interface BacklogGroup {
-    /** Which list this is. A drop stores `key`, and two agents can share that slug. */
+    /** Which list this is. Stable when the board refreshes. Two agents can share a slug. */
     id: string;
-    /** The agent's slug, or "" for Anyone. A drop on the list stores this. */
+    /** The agent's slug, or "" for Anyone. A drop stores this when the list has no `uid`. */
     key: string;
+    /** The agent's id. A drop stores this when the list has one. Empty when it has none. */
+    uid: string;
     /** `target_agent_name` when a task has it, else the slug. Anyone uses the Anyone word. */
     label: string;
     agent: KanbanAgent | undefined;
@@ -304,16 +306,21 @@ function dropKey(tasks: readonly KanbanTask[]): string {
     return writtenSpelling(withUid.length > 0 ? withUid : any);
 }
 
-/** Which list the board mounts. A running agent's id, else the id on its tasks, else its slug. */
-function listId(agent: KanbanAgent | undefined, tasks: readonly KanbanTask[], key: string): string {
-    if (key === "") return "";
-    if (agent?.uid) return `uid:${agent.uid}`;
+/** The id a drop stores: the running agent's, else the smallest id on its tasks. */
+function bucketUid(agent: KanbanAgent | undefined, tasks: readonly KanbanTask[]): string {
+    if (agent?.uid) return agent.uid;
     let best = "";
     for (const t of tasks) {
         const uid = t.target_agent_uid;
         if (uid && (!best || uid.localeCompare(best) < 0)) best = uid;
     }
-    return best ? `uid:${best}` : `slug:${key}`;
+    return best;
+}
+
+/** Which list the board mounts. Built from `uid`, never read back out of this string. */
+function listId(uid: string, key: string): string {
+    if (key === "") return "";
+    return uid ? `uid:${uid}` : `slug:${key}`;
 }
 
 /** `target_agent_name` when a task has it, else the slug. One name either way the tasks are ordered. */
@@ -332,14 +339,9 @@ function orderedTasks(list: readonly KanbanTask[], sort: SortChoice | null): Kan
     return [...list].sort((a, b) => compareTasks(a, b, sort));
 }
 
-/** The smallest id on the list, so two lists with one slug stay in the same order either way the tasks arrive. */
+/** The list's own id, so two lists with one slug stay in the same order either way the tasks arrive. */
 function groupUid(g: BacklogGroup): string {
-    let best = "";
-    for (const t of g.tasks) {
-        const uid = t.target_agent_uid;
-        if (uid && (!best || uid.localeCompare(best) < 0)) best = uid;
-    }
-    return best;
+    return g.uid;
 }
 
 function bySlug(a: BacklogGroup, b: BacklogGroup): number {
@@ -374,19 +376,21 @@ export function backlogGroups(
             stopped.push(t);
             continue;
         }
-        let bucket = byAgent.get(matched.name);
+        let bucket = byAgent.get(matched.uid || matched.name);
         if (!bucket) {
             bucket = { agent: matched, tasks: [] };
-            byAgent.set(matched.name, bucket);
+            byAgent.set(matched.uid || matched.name, bucket);
         }
         bucket.tasks.push(t);
     }
     const buckets = [...byAgent.values(), ...stoppedBuckets(stopped)];
     const out: BacklogGroup[] = buckets.map((bucket) => {
         const key = bucket.agent ? bucket.agent.name : dropKey(bucket.tasks);
+        const uid = bucketUid(bucket.agent, bucket.tasks);
         return {
-            id: listId(bucket.agent, bucket.tasks, key),
+            id: listId(uid, key),
             key,
+            uid,
             label: groupLabel(bucket.tasks, key),
             agent: bucket.agent,
             tasks: orderedTasks(bucket.tasks, sort),
@@ -396,6 +400,7 @@ export function backlogGroups(
         out.push({
             id: "",
             key: "",
+            uid: "",
             label: tr("kanban.drawer.anyone"),
             agent: undefined,
             tasks: orderedTasks(anyone, sort),

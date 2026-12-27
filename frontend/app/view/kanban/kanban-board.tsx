@@ -39,6 +39,14 @@ import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-wind
 
 import "./kanban-stage-colours.scss";
 
+/** A reorder stays with the card. A card from another list is given to this list's agent id, or its slug when it has none. */
+function moveOnto(group: BacklogGroup, id: string): { action: "move"; id: string; rank: number; agent?: string } {
+    const last = [...group.tasks].sort(backlogOrder).pop();
+    const rank = rankBetween(last ? rankOf(last) : undefined, undefined);
+    if (group.tasks.some((t) => t.id === id)) return { action: "move", id, rank };
+    return { action: "move", id, agent: group.uid || group.key, rank };
+}
+
 /** A drop target for Kanban cards; `hover` shows it will take the card. */
 export function useCardDrop(
     el: () => HTMLElement | undefined,
@@ -81,18 +89,11 @@ function BacklogGroupView(props: {
     openId?: string | null;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
-    // Dropped here: the task waits for this group's agent (or anyone), at the end of its backlog.
+    // Dropped here: at the end of this list's manual order, whatever sort the section shows (D10).
     const hover = useCardDrop(
         () => el,
         (id) => {
-            // The end of the group's manual order, whatever sort the section shows (D10).
-            const last = [...props.group.tasks].sort(backlogOrder).pop();
-            void props.model.act({
-                action: "move",
-                id,
-                agent: props.group.key,
-                rank: rankBetween(last ? rankOf(last) : undefined, undefined),
-            });
+            void props.model.act(moveOnto(props.group, id));
         }
     );
     const busyOn = () => (props.group.key ? props.holding(props.group.key) : undefined);
@@ -615,7 +616,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     return (
         <div class="kanban-column__list">
             {/* Keyed by the list itself, so a group and its drop target stay mounted when the board
-                refreshes. Two agents can share a slug, and a drop stores that slug. */}
+                refreshes. Two agents can share a slug. A drop stores the list's id, or its slug when it has none. */}
             <For each={grouped().map((g) => g.id)}>
                 {(id) => (
                     <Show when={grouped().find((g) => g.id === id)}>
@@ -637,7 +638,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
             </For>
             <Show when={stage.takes.includes("backlog") && !grouped().some((g) => g.key === "")}>
                 <BacklogGroupView
-                    group={{ id: "", key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
+                    group={{ id: "", key: "", uid: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}
                     now={props.now}
                     agents={props.agents}

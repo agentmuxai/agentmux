@@ -841,7 +841,7 @@ describe("KanbanBoard: dropping a card", () => {
         expect(act).not.toHaveBeenCalled();
         vi.runAllTimers();
         expect(act).toHaveBeenCalledTimes(1);
-        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "Amy", rank: 4000 });
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "uid-Amy", rank: 4000 });
     });
 
     it("ranks a drop on an empty Anyone by the clock, and gives the task to anyone", () => {
@@ -860,7 +860,7 @@ describe("KanbanBoard: dropping a card", () => {
         const { act } = mount({ tasks: [t], agents: [agent("Amy")] });
         dropAt(column("Backlog").querySelector(".kanban-group") as HTMLElement).onDrop(dragged("w9"));
         vi.runAllTimers();
-        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "Amy", rank: t.created_at + 1000 });
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "uid-Amy", rank: t.created_at + 1000 });
     });
 
     it("takes only Kanban cards, and ignores a drop that carries no id", () => {
@@ -896,7 +896,7 @@ describe("KanbanBoard: dropping a card", () => {
         const { act } = mount({ tasks: [t], agents: [agent("Amy")] });
         dropAt(column("Spec'd").querySelector(".kanban-group") as HTMLElement).onDrop(dragged("w9"));
         vi.runAllTimers();
-        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "Amy", rank: 1500 });
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "uid-Amy", rank: 1500 });
     });
 
     it("takes a drop on the strip of a collapsed waiting column, to anyone, at the end of the column", () => {
@@ -933,6 +933,65 @@ describe("KanbanBoard: dropping a card", () => {
         expect(strip).toHaveClass("kanban-collapsed", "kanban-drop--hover");
         dropAt(strip).onDragLeave();
         expect(strip).not.toHaveClass("kanban-drop--hover");
+    });
+
+    const groupByName = (name: string) => {
+        const chip = within(column("Backlog")).getAllByTestId("chip").find((c) => c.getAttribute("data-name") === name);
+        if (!chip) throw new Error(`no group named ${name}`);
+        return chip.closest(".kanban-group") as HTMLElement;
+    };
+    const dropCard = (el: HTMLElement, id: string) => {
+        vi.useFakeTimers();
+        dropAt(el).onDrop(dragged(id));
+        vi.runAllTimers();
+    };
+
+    it("draws both stopped agents that share a slug, reorders inside one, and gives another card that agent's id", () => {
+        const one = task(
+            1,
+            "open",
+            { title: "One's work", target_agent: "ada", target_agent_uid: "u-one", target_agent_name: "One" },
+            { rank: 1000 }
+        );
+        const two = task(
+            2,
+            "open",
+            { title: "Two's work", target_agent: "ada", target_agent_uid: "u-two", target_agent_name: "Two" },
+            { rank: 2000 }
+        );
+        for (const tasks of [
+            [one, two],
+            [two, one],
+        ]) {
+            cleanup();
+            targets.length = 0;
+            const { act } = mount({ tasks, agents: [] });
+            const backlog = column("Backlog");
+            expect(within(backlog).getAllByText("One's work")).toHaveLength(1);
+            expect(within(backlog).getAllByText("Two's work")).toHaveLength(1);
+            dropCard(groupByName("Two"), "w2");
+            expect(act).toHaveBeenCalledWith({ action: "move", id: "w2", rank: 3000 });
+            expect((act.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty("agent");
+            act.mockClear();
+            dropCard(groupByName("Two"), "w1");
+            expect(act).toHaveBeenCalledWith({ action: "move", id: "w1", agent: "u-two", rank: 3000 });
+        }
+    });
+
+    it("reorders two spellings with no ids without naming an agent, and a new card takes the list's slug", () => {
+        const lower = task(1, "open", { title: "Lower", target_agent: "demo-ada" }, { rank: 1000 });
+        const upper = task(2, "open", { title: "Upper", target_agent: "Demo-Ada" }, { rank: 2000 });
+        const { act } = mount({ tasks: [lower, upper], agents: [] });
+        dropCard(groupByName("Demo-Ada"), "w1");
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w1", rank: 3000 });
+        expect((act.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty("agent");
+        act.mockClear();
+        dropCard(groupByName("Demo-Ada"), "w9");
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "Demo-Ada", rank: 3000 });
+        act.mockClear();
+        const anyone = column("Backlog").querySelector(".kanban-group__anyone")!.closest(".kanban-group") as HTMLElement;
+        dropCard(anyone, "w8");
+        expect(act).toHaveBeenCalledWith(expect.objectContaining({ action: "move", id: "w8", agent: "" }));
     });
 
     it("refuses a card on the strip of a column that isn't waiting", () => {

@@ -397,6 +397,15 @@ describe("the Backlog", () => {
             expect(groups[0].agent).toBeUndefined();
             expect(groups[0].key).toBe("ada");
         });
+        const owned = task(5, "open", { target_agent: "ada", target_agent_uid: "uid-same" });
+        const other = task(6, "open", { target_agent: "ada", target_agent_uid: "uid-also" });
+        bothWays([owned, other], [same, also], (groups) => {
+            expect(groups.map((g) => [g.key, g.uid, g.agent?.uid, g.tasks.map((t) => t.card.num)])).toEqual([
+                ["ada", "uid-also", "uid-also", [6]],
+                ["ada", "uid-same", "uid-same", [5]],
+            ]);
+            expect(new Set(groups.map((g) => g.id)).size).toBe(2);
+        });
     });
 
     it("still shows a task for an agent that is gone", () => {
