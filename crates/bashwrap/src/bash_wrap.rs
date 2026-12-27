@@ -900,7 +900,7 @@ pub(crate) async fn run_via_pty(
         Ok(code)
     });
 
-    // `idle_rx` resolves for TWO distinct reasons, and they must not be conflated (reagent P1, PR #2156): either
+    // `idle_rx` resolves for TWO distinct reasons, and they must not be conflated (#2156): either
     // `pty_reader_loop` sent the idle-timeout signal (`Ok(())`), or it dropped its `idle_tx` unsent because it hit a
     // normal EOF and returned, as it does for every ordinary command (`Err`). That drop can resolve before `wait_task`
     // finishes, on its own thread, so only `Ok(())` is a real signal; `Err` means "keep waiting on wait_task directly".
