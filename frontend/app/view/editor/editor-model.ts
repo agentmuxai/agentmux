@@ -56,7 +56,6 @@ import { openPendingFiles, pendingEntryKey } from "./pending-open-files";
 import { detectLanguage } from "./editor-language";
 import { refuseContent } from "./editor-refusal";
 import { sniffUnopenable } from "./editor-sniff";
-import { errorSentence } from "./editor-rename-names";
 import { followRename, renameOnDisk } from "./editor-tab-rename";
 import { openFileInNewTab } from "@/app/util/editor-open";
 import { applyMetaPatch, migrateMediaMeta } from "./media-migration";
@@ -74,6 +73,8 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { letNextWindowComeForward } from "@/app/util/let-window-come-forward";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
+import { askThroughCuts } from "./editor-connection";
+import { LoadOrder } from "./editor-load-order";
 import { recheckWatchedFiles, type ReconnectHost } from "./editor-reconnect";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { saveScratchAs, saveTab, saveUnsavedTabs, type SaveHost } from "./editor-save";
@@ -111,6 +112,8 @@ interface OpenFileOpts {
     page?: number;
 }
 const META_SCRATCH = "editor:scratch";
+/** Two opens of one file within this time are one double click. */
+const DOUBLE_CLICK_MS = 500;
 const PREVIEW_HEIGHT_DEFAULT = 300;
 const PREVIEW_HEIGHT_MIN = 80;
 const PREVIEW_HEIGHT_MAX = 1200;
@@ -237,9 +240,9 @@ export class EditorViewModel {
     /** The line pane.open asked the initial file to open at, until the view
      *  has moved the cursor there (takeOpenAtLine). */
     private _openAtLine: { path: string; line: number } | null = null;
-    /** Tabs that started loading via openFile — used so concurrent dispatches
-     *  for the same path don't double-fetch. */
-    private _loadingPaths = new Set<string>();
+    /** Paths being read, and since when: a double click must not read twice. */
+    private _loadingPaths = new Map<string, number>();
+    private readonly _loads = new LoadOrder((tabId) => this._contentByTab.get(tabId));
     readonly gate = new ProtectedFolderGate(() => this._ensureActiveLoaded());
     private _disposeFileDrop: () => void = () => {};
     private _disposeUnsaved: () => void = () => {};
@@ -663,7 +666,8 @@ export class EditorViewModel {
         // Dispatch OpenFile so the slice runs the pin-if-existing logic,
         // then bail (the RPC's continuation will populate content as
         // usual).
-        if (this._loadingPaths.has(canonical)) {
+        // Opened again later than that, the file is read afresh: the read under way may be stuck.
+        if (Date.now() - (this._loadingPaths.get(canonical) ?? -Infinity) < DOUBLE_CLICK_MS) {
             const events = dispatch(this.blockId, {
                 type: "OpenFile",
                 path: filePath,
@@ -678,7 +682,7 @@ export class EditorViewModel {
             }
             return;
         }
-        this._loadingPaths.add(canonical);
+        this._loadingPaths.set(canonical, Date.now());
         const followFolder = opts?.followFolder === true;
 
         // Dispatch OpenFile. The slice either activates an existing tab (and
@@ -785,6 +789,8 @@ export class EditorViewModel {
     ): Promise<string | null> {
         const canonical = canonicalizePath(filePath);
         const before = this._contentByTab.get(tabId);
+        const load = this._loads.begin();
+        const isOpen = () => !!snapshot(this.blockId)?.tabs.some((t) => t.id === tabId);
         /** When the tab holds unsaved text this load must leave: the hash of what that text was started from. */
         const unsaved = () => {
             const tab = opts?.replaceUnsaved ? undefined : snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
@@ -798,10 +804,10 @@ export class EditorViewModel {
             if (isDroppedPath(canonical)) return this._loadDroppedIntoTab(tabId, canonical, opts);
             let allowBinaryText = false;
             if (!this.on(tabId).connection && !tabAtStart?.isScratch) {
-                const probe = await RpcApi.FileProbeCommand(TabRpcClient, { path: filePath });
+                const probe = await askThroughCuts(() => RpcApi.FileProbeCommand(TabRpcClient, { path: filePath }), isOpen);
                 const tabNow = snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
                 if (!tabNow || tabNow.filePath !== canonical) return null;
-                if (this._keptEdits(tabId, before, opts)) return null;
+                if (this._keptEdits(tabId, load, before, opts)) return null;
                 const kept = unsaved();
                 if (kept !== undefined) return kept;
                 // The viewer is chosen from the probe `reprobe` kept, which still knows a file found too wide for the
@@ -815,12 +821,14 @@ export class EditorViewModel {
                 allowBinaryText = isBinaryProbe(merged);
             }
 
-            const result = await RpcApi.ReadEditorFileCommand(
-                TabRpcClient,
-                { path: filePath, ...this.on(tabId) },
-                // Over ssh, which may first ask the user something.
-                this.on(tabId).connection ? { timeout: 180_000 } : undefined
-            );
+            const read = () =>
+                RpcApi.ReadEditorFileCommand(
+                    TabRpcClient,
+                    { path: filePath, ...this.on(tabId) },
+                    // Over ssh, which may first ask the user something.
+                    this.on(tabId).connection ? { timeout: 180_000 } : undefined
+                );
+            const result = await askThroughCuts(read, isOpen);
             const content = editorText(result?.content);
 
             // Re-check the slice: the tab's path may have been swapped out
@@ -832,7 +840,7 @@ export class EditorViewModel {
             if (!tabNow || tabNow.filePath !== canonical) {
                 return null;
             }
-            if (this._keptEdits(tabId, before, opts)) return null;
+            if (this._keptEdits(tabId, load, before, opts)) return null;
             const kept = unsaved();
             if (kept !== undefined) return kept;
 
@@ -844,8 +852,9 @@ export class EditorViewModel {
             if (opts?.skipIfHashMatches !== undefined && opts.skipIfHashMatches === hash) {
                 return hash;
             }
-            if (this._keptEdits(tabId, before, opts)) return null; // typed while the hash was computed
+            if (this._keptEdits(tabId, load, before, opts)) return null; // typed while the hash was computed
 
+            this._loads.show(tabId, load, content);
             this._contentByTab.set(tabId, content);
             this._contentVersion[1]((v) => v + 1);
 
@@ -858,7 +867,7 @@ export class EditorViewModel {
             });
             return hash;
         } catch (e: unknown) {
-            if (unsaved() !== undefined) return null;
+            if (unsaved() !== undefined || !isOpen() || this._loads.overtaken(tabId, load)) return null;
             const message = e instanceof Error ? e.message : String(e);
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
@@ -870,12 +879,12 @@ export class EditorViewModel {
         }
     }
 
-    /** True when a reload must be dropped: the tab has unsaved text, or its text changed while the file was being
-     *  read. That text stays, and the person is asked Reload or Keep mine. */
-    private _keptEdits(tabId: string, before: string | undefined, opts?: { keepEdits?: boolean }): boolean {
-        if (!opts?.keepEdits) return false;
+    /** True when what a read brings must be dropped: a later read is already shown, the tab's text was typed since the
+     *  read began, or (`keepEdits`) it is unsaved. Typed text stays, and the person is asked Reload or Keep mine. */
+    private _keptEdits(tabId: string, load: number, before: string | undefined, opts?: { keepEdits?: boolean }): boolean {
+        if (this._loads.overtaken(tabId, load)) return true;
         const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
-        if (!tab || (!tab.dirty && this._contentByTab.get(tabId) === before)) return false;
+        if (!tab || (!(opts?.keepEdits && tab.dirty) && !this._loads.typedSince(tabId, before))) return false;
         void this.diskConflicts.noteChange(tab);
         return true;
     }
@@ -931,6 +940,7 @@ export class EditorViewModel {
     /** Stop watching whatever path `tabId` was registered under, if any.
      *  Called on tab close and pane dispose. */
     private _unwatchTab(tabId: string): void {
+        this._loads.forget(tabId);
         this.diskConflicts.forget(tabId);
         const prev = this._watchedPathByTab.get(tabId);
         if (!prev) return;
@@ -982,13 +992,19 @@ export class EditorViewModel {
         if (!tab || tab.contentLoaded || tab.loadError != null || this.gate.folderOf(tab.id)) return;
         const canonical = canonicalizePath(tab.filePath);
         if (this._loadingPaths.has(canonical)) return;
-        this._loadingPaths.add(canonical);
+        this._loadingPaths.set(canonical, Date.now());
         void (restoredOnly ? this.gate.holdIfProtected(tab.id, tab.filePath) : Promise.resolve(false))
             .then((held) => (held ? null : this._loadFileIntoTab(tab.id, tab.filePath)))
             .then((hash) => {
                 if (hash != null) this._syncWatch(tab.id, canonical);
             })
             .finally(() => this._loadingPaths.delete(canonical));
+    }
+
+    /** "Try again" on a file that could not be read. */
+    async tryLoadAgain(): Promise<void> {
+        const tab = this.activeTabAtom();
+        if (tab && !tab.contentLoaded) await this._openFileWithMode(tab.filePath, tab.isPreview ? "preview" : "pinned");
     }
 
     reopenLastClosed(): void {
@@ -1042,6 +1058,8 @@ export class EditorViewModel {
             report: (action, e) => this.reportFileOpError(action, e),
             showSaved: async (tabId, path) => {
                 await this._loadFileIntoTab(tabId, path, { keepEdits: true });
+                // The read can wait for the connection: the tab may be closed by now.
+                if (!snapshot(this.blockId)?.tabs.some((t) => t.id === tabId && t.filePath === canonicalizePath(path))) return;
                 await this.persistMeta({ [META_LEGACY_FILE]: path });
                 this._syncWatch(tabId, canonicalizePath(path));
             },
@@ -1098,10 +1116,13 @@ export class EditorViewModel {
             // Seeding "" here would clobber that content on the next Ctrl+S.
             // Marked as loading, so the restore path doesn't read it too.
             const scratchCanon = canonicalizePath(result.file_path);
-            this._loadingPaths.add(scratchCanon);
-            const fileResult = await RpcApi.ReadEditorFileCommand(TabRpcClient, { path: result.file_path }).finally(() =>
-                this._loadingPaths.delete(scratchCanon)
-            );
+            this._loadingPaths.set(scratchCanon, Date.now());
+            const fileResult = await askThroughCuts(() => RpcApi.ReadEditorFileCommand(TabRpcClient, { path: result.file_path }))
+                .catch((e: unknown) => {
+                    dispatch(this.blockId, { type: "TabContentLoadFailed", tabId, error: e instanceof Error ? e.message : String(e), source: "system" });
+                    throw e;
+                })
+                .finally(() => this._loadingPaths.delete(scratchCanon));
             const content = editorText(fileResult?.content);
             this._contentByTab.set(tabId, content);
             this._rememberEncoding(tabId, fileResult);
