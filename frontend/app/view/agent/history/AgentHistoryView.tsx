@@ -118,6 +118,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     hasNewer={() => s.endLine() < s.totalLines()}
                     hasOlder={() => s.historyOffset() > 0}
                     onOpenArchive={s.act.openArchive}
+                    onPick={s.act.pickPlace}
                     onJump={s.act.jumpTo}
                     onShowNewer={() => void s.act.loadNewer()}
                     onShowOlder={() => void s.act.showOlder()}

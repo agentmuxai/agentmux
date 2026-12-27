@@ -106,6 +106,8 @@ interface HistoryActions {
     loadNewer(): Promise<void>;
     backToLatest(): Promise<void>;
     openArchive(zone: string | null): void;
+    /** A place picked before its line is known. Answers whether it is still the newest one asked for. */
+    pickPlace(): () => boolean;
     jumpTo(line: number): void;
     onWheel(e: WheelEvent): void;
 }

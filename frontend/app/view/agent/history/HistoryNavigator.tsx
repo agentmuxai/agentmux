@@ -36,6 +36,8 @@ export interface HistoryNavigatorProps {
     /** Lines above what is loaded: "Show older" has something to show. */
     hasOlder?: Accessor<boolean>;
     onOpenArchive: (zone: string | null) => void;
+    /** A place was picked whose line must be found first. Answers whether it is still the newest one asked for. */
+    onPick: () => () => boolean;
     /** Show the conversation up to line `line`. */
     onJump: (line: number) => void;
     onShowNewer: () => void;
@@ -123,6 +125,7 @@ export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
     const shown = createMemo(() => sessionsIn(zone(), sessions() ?? []));
 
     const locate = async (at: { at_ms?: number; at_byte?: number }) => {
+        const newest = props.onPick();
         setJumping(true);
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
@@ -130,10 +133,11 @@ export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
                 ...(props.archiveZone() ? { archive_zone: props.archiveZone()! } : {}),
                 ...at,
             });
+            if (!newest()) return;
             setError(null);
             props.onJump(loc.line);
         } catch (e) {
-            setError(String(e));
+            if (newest()) setError(String(e));
         } finally {
             setJumping(false);
             setPicked("");

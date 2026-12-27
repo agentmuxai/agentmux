@@ -71,12 +71,16 @@ export function useHistoryNavigation(s: HistoryReader): void {
         void s.act.loadStatic();
     };
 
+    const pickPlace = (): (() => boolean) => {
+        const mine = choosePlace(s);
+        return () => mine === s.placeSeq;
+    };
     const jumpTo = (line: number): void => {
         choosePlace(s);
         if (untrack(s.mode) !== "archive") s.setMode("jumped");
         void s.act.loadStatic(line);
     };
-    Object.assign(s.act, { loadNewer, backToLatest, openArchive, jumpTo });
+    Object.assign(s.act, { loadNewer, backToLatest, openArchive, pickPlace, jumpTo });
     useStartAt(s);
 }
 
