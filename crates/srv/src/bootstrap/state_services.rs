@@ -653,8 +653,9 @@ pub async fn shut_down(
     lan_discovery: &backend::lan::discovery::LanDiscoveryController,
 ) {
     arm_shutdown_deadline();
-    // This host's other LAN channels stop listing this one as a sibling.
-    lan_discovery.withdraw_instance_record();
+    // This host's other LAN channels stop listing this one as a sibling, and the daemon stops: while it
+    // runs, the runtime cannot end (`close_for_exit`).
+    lan_discovery.close_for_exit();
     backend::instance_registry::withdraw();
     crate::headless::withdraw_port_file();
     tracing::info!("shutdown: left the LAN, the instance registry and the port file");
@@ -667,14 +668,20 @@ pub async fn shut_down(
     // is left. Beside it, the cloud presence goodbye (at most 2 s, so it
     // never outlasts the teardown's own cap): devices show this computer as
     // offline at once instead of minutes later.
-    let (closed, ()) = tokio::join!(
+    // Beside it too, and under the same cap: the jobs that a cut would leave half done (`server/quit_holds.rs`).
+    let (closed, (), still_writing) = tokio::join!(
         crate::sagas::agent_teardown::app_exit(state),
         crate::muxbus::wan_presence::goodbye_on_shutdown(),
+        crate::server::quit_holds::QUIT_HOLDS.wait(crate::sagas::agent_teardown::APP_EXIT_CAP),
     );
     tracing::info!(agents = closed, "shutdown: agents closed");
+    if !still_writing.is_empty() {
+        tracing::warn!(jobs = ?still_writing, "shutdown: these did not finish in time and are cut off");
+    }
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;
+        let wait = super::shutdown_deadline::within_exit_wait(std::time::Duration::from_secs(3));
+        let _ = tokio::time::timeout(wait, backend::container::gateway_fwd::remove(&cm)).await;
     }
     tracing::info!("shutdown: container gateway removed");
     #[cfg(unix)]

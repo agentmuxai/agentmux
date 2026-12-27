@@ -50,6 +50,12 @@ pub(crate) async fn seed_block(state: &AppState, tab_id: &str, meta: serde_json:
 /// An existing agent `id` with a pane block in `tab_id`.
 pub(crate) async fn seed_agent_block(state: &AppState, tab_id: &str, id: &str) -> String {
     let block = seed_block(state, tab_id, serde_json::json!({ "view": "agent", "agentId": id })).await;
+    bind_agent(state, id, &block);
+    block
+}
+
+/// The agent `id`, created, with `block` as the pane its latest launch ran in.
+pub(crate) fn bind_agent(state: &AppState, id: &str, block: &str) {
     let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
         "id": id, "slug": id, "name": id, "icon": "robot", "provider": "claude", "description": "", "created_at": 1,
     }))
@@ -59,10 +65,9 @@ pub(crate) async fn seed_agent_block(state: &AppState, tab_id: &str, id: &str) -
         .mstore
         .instance_create(&AgentInstance {
             session_id: "sess".to_string(),
-            ..crate::backend::storage::agents::test_agent_instance(id, id, &block, 1000)
+            ..crate::backend::storage::agents::test_agent_instance(id, id, block, 1000)
         })
         .unwrap();
-    block
 }
 
 /// The one folder every srv test keeps the person's shared-folder choices in. The folder is process-wide, so two test

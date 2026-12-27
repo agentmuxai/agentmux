@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backend::attachments::store::{text_cache_ids, Store};
+use crate::backend::cleanup_hold::Removal;
 use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
@@ -99,7 +100,8 @@ impl Roots {
 }
 
 /// What keeps an agent from starting while its session files are removed: the agent's single-live-instance lease,
-/// taken for the removal only. An agent that is running (or starting) holds it, so its sessions are not touched.
+/// taken for the removal only. An agent that is running holds it, so its sessions are not touched; one that starts
+/// meanwhile makes the removal stop at its next file (`cleanup_hold`).
 pub struct Admission {
     store: Arc<LeaseStore>,
     boot: Arc<str>,
@@ -109,16 +111,18 @@ pub struct Admission {
 
 /// A lease held for the removal. A thread renews it until the hold is dropped, so a long removal cannot outlast it;
 /// [`Hold::still_held`] renews it too and fails once it belongs to someone else. Let go on drop.
-struct Held {
+pub(super) struct Held {
     store: Arc<LeaseStore>,
     lease: crate::registry::Lease,
     stop: Arc<std::sync::atomic::AtomicBool>,
     lost: Arc<std::sync::atomic::AtomicBool>,
     renewer: Option<std::thread::JoinHandle<()>>,
+    /// A start of the agent waits until this is dropped, which is after the lease was let go.
+    removal: Removal,
 }
 
 impl Held {
-    fn new(store: Arc<LeaseStore>, lease: crate::registry::Lease, every: std::time::Duration) -> Self {
+    fn new(store: Arc<LeaseStore>, lease: crate::registry::Lease, every: std::time::Duration, removal: Removal) -> Self {
         use std::sync::atomic::{AtomicBool, Ordering};
         let (stop, lost) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let renewer = {
@@ -138,12 +142,15 @@ impl Held {
                 }
             })
         };
-        Self { store, lease, stop, lost, renewer: Some(renewer) }
+        Self { store, lease, stop, lost, renewer: Some(renewer), removal }
     }
 }
 
 impl Hold for Held {
     fn still_held(&self) -> Result<(), String> {
+        if self.removal.is_asked_to_stop() {
+            return Err(RUNNING.to_string());
+        }
         if self.lost.load(std::sync::atomic::Ordering::Relaxed) || self.store.renew(&self.lease).is_err() {
             self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
             return Err("the agent's lease was lost during the removal".to_string());
@@ -173,14 +180,15 @@ impl Admission {
     }
 
     #[cfg(test)]
-    fn with_store(store: Arc<LeaseStore>, renew_every: std::time::Duration) -> Self {
+    pub(super) fn with_store(store: Arc<LeaseStore>, renew_every: std::time::Duration) -> Self {
         Self { store, boot: Arc::from("provider-sweep-test"), renew_every }
     }
 
-    fn hold(&self, uid: &str) -> Option<Held> {
+    pub(super) fn hold(&self, uid: &str) -> Option<Held> {
+        let removal = Removal::begin(uid)?;
         let info = crate::backend::agent_admission::claimant_info();
         let lease = self.store.claim_as(uid, &self.boot, "provider-sweep", None, &info).ok()?;
-        Some(Held::new(Arc::clone(&self.store), lease, self.renew_every))
+        Some(Held::new(Arc::clone(&self.store), lease, self.renew_every, removal))
     }
 }
 

@@ -30,6 +30,7 @@ pub(crate) mod lan_gate;
 pub(crate) mod lan_pairing;
 pub(crate) mod lan_watch;
 pub(crate) mod quiet_remote;
+pub(crate) mod quit_holds;
 pub(crate) mod messaging_health;
 pub(crate) mod agent_takeover;
 mod pane_binding;
