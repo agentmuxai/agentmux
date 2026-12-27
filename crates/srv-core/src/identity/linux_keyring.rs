@@ -83,12 +83,13 @@ pub fn locked_keyring_error(backend: &str, locked: Option<bool>) -> Option<&'sta
         return None;
     }
     Some(
-        "the OS keyring is locked: unlock it, or open the Vault once, then try again; no key was created and nothing was written in plaintext",
+        "the OS keyring is locked: it is unlocked with Unlock in the Vault; no key was created and nothing was written in plaintext",
     )
 }
 
-/// What a read nobody asked for is refused with while the keyring is locked.
-const LOCKED_READ: &str = "keychain read failed: the keyring is locked — unlock your keyring and try again";
+/// What a keychain call is refused with while the keyring is locked. An agent reads it too: it says who can unlock, and
+/// that asking again before then gets the same answer.
+const LOCKED_READ: &str = "keychain read failed: the keyring is locked — unlock your keyring with Unlock in the Vault, which only the person at this computer can do; until then this fails the same way";
 
 /// What the last look before a background read found.
 static SEEN_LOCKED: AtomicBool = AtomicBool::new(false);
@@ -143,6 +144,11 @@ fn unlock_now() -> bool {
 #[cfg(not(target_os = "linux"))]
 fn unlock_now() -> bool {
     false
+}
+
+/// [`refuse_while_locked`] for a write or a delete, worded for it.
+pub fn refuse_call_while_locked(op: &str) -> Result<(), String> {
+    refuse_while_locked().map_err(|read| read.replacen("read", op, 1))
 }
 
 /// Refuses a background read while the keyring is locked. Reading a locked item opens an unlock dialog and waits on it

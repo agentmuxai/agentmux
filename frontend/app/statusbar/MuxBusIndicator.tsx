@@ -96,6 +96,7 @@ export function MuxBusIndicator(): JSX.Element {
                     }}
                     role={clickable() ? "button" : "status"}
                     tabIndex={clickable() ? 0 : undefined}
+                    data-operator-only={ind().unlock ? "Only the person at this computer unlocks the keyring." : undefined}
                     data-tip={ind().tip}
                     aria-label={ind().tip}
                     onClick={act}

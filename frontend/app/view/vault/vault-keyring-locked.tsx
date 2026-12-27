@@ -58,7 +58,7 @@ export function VaultKeyringLocked(props: { shown: boolean }): JSX.Element {
                     <span class="vault-changes__group" data-tone="needs">
                         {t("vault.keyringLocked")}
                     </span>
-                    <Button density="compact" onClick={unlock}>
+                    <Button density="compact" data-operator-only="Only the person at this computer unlocks the keyring." onClick={unlock}>
                         {t("muxbusDelivery.unlock")}
                     </Button>
                 </div>

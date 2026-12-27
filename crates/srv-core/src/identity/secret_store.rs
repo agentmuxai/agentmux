@@ -338,7 +338,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
         // Linux's Secret Service answers `IsLocked` (rather than showing a
         // prompt) when the keyring is locked: name the person's fix.
-        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring with Unlock in the Vault ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
 }
@@ -616,6 +616,9 @@ pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::put(dir, &account_key(account_id), secret);
     }
+    // No call is made to a locked keyring: it can answer one by opening the system's dialog, which only the person's
+    // Unlock may do. It also keeps a provider that hides locked items from being read as one that has none.
+    super::linux_keyring::refuse_call_while_locked("write")?;
     shared_reads().after_write(account_id, writes::put(account_id, secret))
 }
 
@@ -650,6 +653,7 @@ fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> 
     if let Some(dir) = FILE_STORE.get() {
         return file::get_optional(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_while_locked()?;
     let id = account_id.to_string();
     match shared_reads().read(account_id, TIMEOUT, move || get_optional_now(&id)) {
         Ok(result) => result,
@@ -689,6 +693,7 @@ pub fn delete(account_id: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::delete(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_call_while_locked("delete")?;
     shared_reads().after_write(account_id, writes::delete(account_id))
 }
 
