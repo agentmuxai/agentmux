@@ -20,10 +20,26 @@ pub(crate) fn install_log_bridge() -> bool {
     tracing_log::LogTracer::builder().with_max_level(log::LevelFilter::Info).init().is_ok()
 }
 
+/// What is written when `RUST_LOG` doesn't say.
+const DEFAULT_FILTER: &str = "agentmuxsrv=info,info";
+
+/// The server's log: a JSON line in the file and a readable one on stderr, both behind `filter`.
+fn server_subscriber<W>(filter: tracing_subscriber::EnvFilter, file: W) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    use tracing_subscriber::{fmt, layer::SubscriberExt};
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt::layer().json().with_writer(file).with_target(true).with_thread_ids(true))
+        .with(fmt::layer().with_writer(std::io::stderr).with_ansi(true))
+}
+
 /// Initialize tracing with dual output: JSON rolling file + human-readable stderr.
 /// Returns a guard that must be held for the lifetime of the app to ensure log flushing.
 pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
-    use tracing_subscriber::{fmt, layer::SubscriberExt, EnvFilter};
+    use tracing_subscriber::EnvFilter;
 
     // Prefer AGENTMUX_LOG_DIR (set by the launcher, per-instance-scoped —
     // agentmux-common::DataPaths::to_env_vars) so srv's log file lands in the
@@ -93,23 +109,8 @@ pub fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
             .ok();
     }
 
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("agentmuxsrv=info,info")),
-        )
-        .with(
-            fmt::layer()
-                .json()
-                .with_writer(non_blocking_file)
-                .with_target(true)
-                .with_thread_ids(true),
-        )
-        .with(
-            fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_ansi(true),
-        );
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
+    let subscriber = server_subscriber(filter, non_blocking_file);
 
     install_log_bridge();
     tracing::subscriber::set_global_default(subscriber).ok();
@@ -204,11 +205,50 @@ mod tests {
         }
     }
 
+    /// The bridge is one per process; every test here shares the one installed.
+    fn bridge() -> bool {
+        static OURS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *OURS.get_or_init(super::install_log_bridge)
+    }
+
+    /// What reaches the log file of `emit`, through the subscriber the server builds, with `filter`.
+    fn written(filter: &str, emit: impl FnOnce()) -> String {
+        let out = Capture::default();
+        let filter = tracing_subscriber::EnvFilter::new(filter);
+        tracing::subscriber::with_default(super::server_subscriber(filter, out.clone()), emit);
+        let bytes = out.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The network library's own info lines are left out, also when `RUST_LOG` asks for more.
+    #[test]
+    fn the_network_librarys_info_lines_are_left_out() {
+        if !bridge() {
+            eprintln!("skipped: a log logger is already installed in this process");
+            return;
+        }
+        for filter in [super::DEFAULT_FILTER, "debug", "trace", "info,mdns_sd=trace", "info,mdns_sd::service_daemon=trace"] {
+            let text = written(filter, || {
+                log::info!(target: "mdns_sd::service_daemon", "register service {}", "made-up-value");
+                log::info!(target: "mdns_sd", "made-up line at the root");
+                log::warn!(target: "mdns_sd::service_daemon", "a made-up warning");
+                log::error!(target: "mdns_sd::service_info", "a made-up error");
+                log::info!(target: "mdns_sdx", "another library's line");
+                tracing::info!("our own line");
+            });
+            assert!(!text.contains("register service") && !text.contains("made-up-value"), "{filter}: {text:?}");
+            assert!(!text.contains("made-up line at the root"), "{filter}: {text:?}");
+            for kept in ["a made-up warning", "a made-up error", "another library's line", "our own line"] {
+                assert!(text.contains(kept), "{filter}: {kept:?} must be written: {text:?}");
+            }
+        }
+    }
+
     /// The failure this exists for: a `log::error!` from `mdns-sd` must reach the srv
     /// log. Before the bridge it was dropped without a trace.
     #[test]
     fn a_log_crate_error_from_mdns_sd_reaches_tracing_but_debug_noise_does_not() {
-        if !super::install_log_bridge() {
+        if !bridge() {
             // Another `log` logger is already installed in this test process, so the
             // bridge cannot be exercised here; production has none before this runs.
             eprintln!("skipped: a log logger is already installed in this process");
