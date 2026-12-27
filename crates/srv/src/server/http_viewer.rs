@@ -265,13 +265,19 @@ pub(crate) fn send_state(device: &crate::backend::storage::viewer_devices::Viewe
     }
 }
 
+/// [`send_state`] of the paired device `device_id` as things stand: `off` too when its computer's list says so, or it
+/// can't be read.
+fn send_now(state: &AppState, device_id: &str) -> &'static str {
+    match state.mstore.viewer_device_get(device_id) {
+        Ok(Some(device)) if super::http_viewer_computers::list_lets_it_drive(state, device_id) => send_state(&device),
+        _ => "off",
+    }
+}
+
 /// `GET /agentmux/viewer/hello`: who this is, which device is asking, and
 /// whether it may send.
 async fn handle_viewer_hello(State(state): State<AppState>, Extension(caller): Extension<ViewerCaller>) -> Response {
-    let send = match state.mstore.viewer_device_get(&caller.device_id) {
-        Ok(Some(device)) if super::http_viewer_computers::list_lets_it_drive(&state, &caller.device_id) => send_state(&device),
-        _ => "off",
-    };
+    let send = send_now(&state, &caller.device_id);
     let mut out = json!({
         "hostname": state.hostname,
         "channel": crate::backend::reactive::registry::local_channel_id(),
@@ -578,6 +584,8 @@ pub(crate) struct AgentProbe {
     pub provider: Box<dyn Fn(&str) -> String + Send + Sync>,
     pub identity: Box<dyn Fn() -> serde_json::Value + Send + Sync>,
     pub pending: Box<dyn Fn(&str) -> PendingFacts + Send + Sync>,
+    /// Whether the computer watching may send now ([`send_now`]); `None` for a feed that isn't a computer's.
+    pub send: Box<dyn Fn() -> Option<&'static str> + Send + Sync>,
 }
 
 impl AgentProbe {
@@ -600,6 +608,7 @@ impl AgentProbe {
             pending: Box::new(|block_id| {
                 crate::backend::blockcontroller::get_controller(block_id).map(|c| c.pending_for_devices()).unwrap_or_default()
             }),
+            send: Box::new(|| None),
         }
     }
 
@@ -607,6 +616,10 @@ impl AgentProbe {
     /// (a computer, after its host's person stopped allowing computers), so the feed ends at its next event or
     /// heartbeat, as it does when the agent is hidden.
     pub(crate) fn for_device(mut self, state: &AppState, device_id: &str) -> Self {
+        if matches!(state.mstore.viewer_device_get(device_id), Ok(Some(d)) if d.kind == DeviceKind::Computer) {
+            let (state, device_id) = (state.clone(), device_id.to_string());
+            self.send = Box::new(move || Some(send_now(&state, &device_id)));
+        }
         let (state, device_id, hidden) = (state.clone(), device_id.to_string(), self.hidden);
         self.hidden = Box::new(move |block_id| {
             hidden(block_id) || !super::http_viewer_computers::device_admitted(&state, &device_id)
@@ -830,6 +843,7 @@ struct Shown {
     status: Option<crate::backend::agent_state::AgentStatus>,
     /// `None` until the first look.
     pending: Option<PendingFacts>,
+    send: Option<&'static str>,
 }
 
 /// Whether to send what waits in the agent now: when it changed since it was last sent, and after a snapshot (which
@@ -862,6 +876,11 @@ fn facts_events(shown: &mut Shown, probe: &AgentProbe, block_id: &str, after_sna
     }
     if let Some(pending) = pending_step(&mut shown.pending, (probe.pending)(block_id), after_snapshot) {
         out.push(feed::sse_event("pending", None, &pending));
+    }
+    let send = (probe.send)();
+    if send.is_some() && send != shown.send {
+        shown.send = send;
+        out.push(feed::sse_event("send", None, &json!({ "send": send })));
     }
     out
 }

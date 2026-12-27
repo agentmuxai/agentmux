@@ -661,3 +661,35 @@ async fn a_list_without_watch_refuses_every_request_while_the_device_record_stil
     assert_eq!(answers(&there, &agent).await, [403; 4]);
     assert!(!given(&mut stdin).contains("after the untick"));
 }
+
+/// Wait until the open pane knows `wanted` about sending: a few of the feed's looks, at most.
+async fn until_send(pane: &crate::backend::remote_panes::pane::RemotePane, wanted: &str) {
+    for _ in 0..100 {
+        if pane.facts().send == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("still {:?}, not {wanted:?}", pane.facts().send);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_view_is_told_when_drive_is_ticked_and_when_it_is_unticked() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-told");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+    until_send(&pane, "off").await;
+
+    // Ticked as the person's click does it, with no offer sent: the open feed itself says so.
+    tick(&host, &mine, true, true).await;
+    until_send(&pane, "allowed").await;
+    tick(&host, &mine, true, false).await;
+    until_send(&pane, "off").await;
+    assert_eq!(pane.facts().connection, Some(Connection::Live), "the view stays");
+}

@@ -28,7 +28,6 @@ use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::remote_panes::by_list::{self, Offered};
 use crate::backend::remote_panes::host::Host;
-use crate::backend::remote_panes::pane::Panes;
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::server::lan_gate::layer::OriginExt;
@@ -259,17 +258,6 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
     }
 }
 
-/// Say hello to the computer paired as `id`, and tell its open views what it says about sending: an offer follows every
-/// tick its person changes, and a view asks only when it connects. `false` when it did not answer.
-async fn greet(peers: &'static Peers, id: &str) -> bool {
-    let Ok(there) = Host::connect(peers, id).await else { return false };
-    let Ok(hello) = there.hello().await else { return false };
-    if let Some(panes) = Panes::installed() {
-        panes.learned_send(id, &hello.send);
-    }
-    true
-}
-
 /// One try at [`take`], with [`TAKING`] held. `true` when there is nothing left to try.
 async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpAddr, offer: &ViewerOffer) -> bool {
     let kept: Vec<Peer> = peers.computers().into_iter().filter(|p| p.install_id == host).collect();
@@ -288,7 +276,11 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
     let fingerprint = offer.fingerprint.to_ascii_lowercase();
     for old in &kept {
         if addresses.contains(&old.host) && old.port == offer.port && old.fingerprint == fingerprint {
-            if greet(peers, &old.id).await {
+            let answers = match Host::connect(peers, &old.id).await {
+                Ok(there) => there.hello().await.is_ok(),
+                Err(_) => false,
+            };
+            if answers {
                 return true; // the pairing it has still works
             }
         }
@@ -308,7 +300,9 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
                     forget(peers, old.id.clone()).await;
                 }
                 // Used once, so the host knows this computer connected: until then it offers again.
-                greet(peers, &new.id).await;
+                if let Ok(there) = Host::connect(peers, &new.id).await {
+                    let _ = there.hello().await;
+                }
                 tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");
                 return true;
             }

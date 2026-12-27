@@ -220,6 +220,15 @@ impl RemotePane {
                 self.tell(Change::Status(data));
                 Step::Continue
             }
+            // The watched computer's person ticked or unticked Drive while the view is open.
+            "send" => {
+                let send = data["send"].as_str().unwrap_or_default().to_string();
+                if self.facts.lock().send != send {
+                    self.facts.lock().send = send.clone();
+                    self.tell(Change::Send(send));
+                }
+                Step::Continue
+            }
             "pending" => {
                 self.facts.lock().pending = data.clone();
                 self.tell(Change::Pending(data));
@@ -588,16 +597,6 @@ impl Panes {
         }
     }
 
-    /// The computer paired as `peer_id` answered again whether this one may send (its person changed Can drive): every
-    /// open pane of that computer is told now, not at its next reconnect.
-    pub fn learned_send(&self, peer_id: &str, send: &str) {
-        let shown: Vec<Arc<RemotePane>> = self.open.lock().iter().filter(|((p, _), _)| p == peer_id).map(|(_, (pane, _))| pane.clone()).collect();
-        for pane in shown {
-            pane.facts.lock().send = send.to_string();
-            pane.tell(Change::Send(send.to_string()));
-        }
-    }
-
     /// The window's pane `block_id` is gone, or shows something else now.
     pub fn close_for(&self, block_id: &str) {
         let shown = self.blocks.lock().remove(block_id);
@@ -698,18 +697,17 @@ mod tests {
         assert!(panes.is_empty());
     }
 
-    #[tokio::test]
-    async fn a_computers_open_panes_are_told_when_it_says_again_whether_this_one_may_send() {
-        let dir = tempfile::tempdir().unwrap();
-        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
-        let panes = Panes::new(peers);
-        let shown = panes.open("p", "a").unwrap();
-        let other = panes.open("q", "a").unwrap();
-        let mut changes = shown.subscribe();
-        panes.learned_send("p", "allowed");
-        assert_eq!(shown.facts().send, "allowed");
-        assert!(matches!(changes.try_recv(), Ok(Change::Send(send)) if send == "allowed"));
-        assert_ne!(other.facts().send, "allowed", "another computer's pane is not told");
+    #[test]
+    fn a_send_event_changes_what_the_pane_may_do_and_is_told_only_when_it_differs() {
+        let pane = RemotePane::new("p", "a");
+        let mut changes = pane.subscribe();
+        for send in ["allowed", "off"] {
+            assert_eq!(pane.apply(&event("send", serde_json::json!({ "send": send }))), Step::Continue);
+            assert_eq!(pane.facts().send, send);
+            assert!(matches!(changes.try_recv(), Ok(Change::Send(told)) if told == send));
+            pane.apply(&event("send", serde_json::json!({ "send": send })));
+            assert!(changes.try_recv().is_err(), "the same again says nothing");
+        }
     }
 
     #[tokio::test]
