@@ -341,6 +341,20 @@ describe("useHistoryNavigation", () => {
             await Promise.resolve();
             expect(RpcApi.HistoryLocateCommand).not.toHaveBeenCalled();
 
+            // First valid request with n = 100
+            vi.mocked(RpcApi.HistoryLocateCommand).mockResolvedValueOnce({ line: 50 } as any);
+            setStartAt({ at_byte: 123, n: 100 });
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(RpcApi.HistoryLocateCommand).toHaveBeenCalledTimes(1);
+
+            // Re-send with unchanged n = 100
+            setStartAt({ at_byte: 123, n: 100 });
+            await Promise.resolve();
+            await Promise.resolve();
+            // Call count remains 1 because n was already applied
+            expect(RpcApi.HistoryLocateCommand).toHaveBeenCalledTimes(1);
+
             dispose();
         });
 
@@ -657,6 +671,8 @@ describe("useHistoryNavigation", () => {
             vi.mocked(reader.act.loadStatic).mockResolvedValueOnce(undefined);
             const againRes = await reader.act.again();
             expect(againRes).toBe(true);
+            expect(reader.act.loadStatic).toHaveBeenCalledTimes(2);
+            expect(reader.act.loadStatic).toHaveBeenLastCalledWith(900, { stay: true });
 
             dispose();
         });

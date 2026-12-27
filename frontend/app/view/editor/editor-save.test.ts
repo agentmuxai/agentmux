@@ -225,7 +225,7 @@ describe("saveTab", () => {
         expect(dispatch).toHaveBeenCalledWith("block-edit-1", {
             type: "TabContentLoadFailed",
             tabId: tab.id,
-            error: expect.any(String),
+            error: "This file is too large to save here. Your changes are still in this tab.",
             source: "system",
         });
     });
@@ -241,6 +241,11 @@ describe("saveTab", () => {
             .mockResolvedValueOnce({} as any);
 
         const save1 = saveTab(host);
+        // Wait until first write has been initiated with "v1"
+        while (vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.length === 0) {
+            await Promise.resolve();
+        }
+
         // While save1 is in flight, user types v2 and triggers save2
         setText("v2");
         const save2 = saveTab(host);
@@ -249,6 +254,9 @@ describe("saveTab", () => {
         await Promise.all([save1, save2]);
 
         expect(RpcApi.WriteEditorFileCommand).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls[0][1].content).toBe("v1");
+        expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls[1][1].content).toBe("v2");
+        expect(dispatch).toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
     });
 });
 
@@ -291,16 +299,7 @@ describe("saveUnsavedTabs", () => {
         const show = vi.fn();
         const res = await saveUnsavedTabs(host, show);
 
-        expect(RpcApi.WriteEditorFileCommand).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ path: "/workspace/t1.ts" }),
-            undefined
-        );
-        expect(RpcApi.WriteEditorFileCommand).not.toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({ path: "/tmp/scratch-2.txt" }),
-            expect.anything()
-        );
+        expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.map((c) => c[1].path)).toEqual(["/workspace/t1.ts"]);
         expect(show).toHaveBeenCalledWith(scratch.id);
         expect(res).toBe("scratch-2.txt has no name yet: keep editing, then save it.");
     });
@@ -400,6 +399,12 @@ describe("saveScratchAs", () => {
         const res = await saveScratchAs(host, "/workspace/promoted.ts", true, "t-scratch");
 
         expect(res).toBeNull();
+        // In-memory buffer is flushed before scratch file is moved
+        expect(
+            vi.mocked(RpcApi.WriteEditorFileCommand).mock.invocationCallOrder[0]
+        ).toBeLessThan(
+            vi.mocked(RpcApi.MoveScratchFileCommand).mock.invocationCallOrder[0]
+        );
         // Flushes in-memory buffer first
         expect(RpcApi.WriteEditorFileCommand).toHaveBeenCalledWith(
             expect.anything(),
