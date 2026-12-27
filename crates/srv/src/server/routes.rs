@@ -270,6 +270,7 @@ declared_routes! {
     POST "/agentmux/lan/pair/answer", Handler => super::lan_pairing::peer::handle_answer;
     POST "/agentmux/lan/pair/seal", Handler => super::lan_pairing::peer::handle_seal;
     POST "/agentmux/lan/pair/abort", Handler => super::lan_pairing::peer::handle_abort;
+    POST "/agentmux/lan/pair/status", Handler => super::lan_pairing::peer::handle_status;
     POST "/agentmux/lan/pair/unpair", Handler => super::lan_pairing::peer::handle_unpair;
     POST "/agentmux/lan/pair/share", Handler => super::lan_pairing::peer::handle_share;
     // A conversation shared with a person of another machine (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 3.4.4): one sealed message from a paired machine.

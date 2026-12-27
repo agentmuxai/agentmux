@@ -25,6 +25,7 @@ POST /agentmux/lan/pair/hello	Handler
 POST /agentmux/lan/pair/reveal	Handler
 POST /agentmux/lan/pair/seal	Handler
 POST /agentmux/lan/pair/share	Handler
+POST /agentmux/lan/pair/status	Handler
 POST /agentmux/lan/pair/unpair	Handler
 POST /agentmux/lan/viewer-offer	Handler
 POST /agentmux/notify	Always

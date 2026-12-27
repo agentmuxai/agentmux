@@ -206,6 +206,11 @@ impl Session {
     }
 }
 
+/// How the reason of a call that never got through to the other machine starts. The panels read it.
+pub const UNREACHED: &str = "couldn't reach that machine:";
+/// Why a pairing this machine asked for ended when nothing came back. The panels read it.
+pub const NO_ANSWER: &str = "no answer within two minutes";
+
 /// Every session and what each address has done.
 #[derive(Default)]
 pub struct Registry {
@@ -268,7 +273,8 @@ impl Registry {
             if pending {
                 self.sessions.remove(&sid);
             } else {
-                self.fail(&sid, "the pairing took too long", false, now);
+                let waiting = self.sessions.get(&sid).is_some_and(|s| s.role == Role::Asking && s.phase == Phase::Hello);
+                self.fail(&sid, if waiting { NO_ANSWER } else { "the pairing took too long" }, false, now);
             }
         }
         self.sessions.retain(|_, s| !(matches!(s.phase, Phase::Failed | Phase::Done) && now >= s.deadline));
@@ -277,6 +283,13 @@ impl Registry {
             !v.is_empty()
         });
         self.blocked_until.retain(|_, until| now < *until);
+    }
+
+    /// Why this side could not connect back to the machine that asked in `sid`, for that machine to hear while it waits. Nothing else about a
+    /// session is told to it: an ignored request stays unanswered.
+    pub fn unreached(&self, sid: &str, from: &str) -> Option<String> {
+        let s = self.sessions.get(sid).filter(|s| s.role == Role::Asked && s.peer_install == from)?;
+        s.failed.clone().filter(|why| why.starts_with(UNREACHED))
     }
 
     /// The sessions, newest first, for the panels.

@@ -40,6 +40,7 @@
 /agentmux/lan/pair/reveal	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/seal	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/share	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/status	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/unpair	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/viewer-offer	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.

@@ -12,7 +12,7 @@ import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import type { PairingActor } from "./lan-pairing-actor";
-import { clock, endedByCancel, groupedCode, isCodeComplete, secondsLeft, sentence, sessionLabel, unreachableHint } from "./lan-pairing-model";
+import { clock, endedByCancel, groupedCode, isCodeComplete, secondsLeft, sentence, sessionLabel, unanswered, unreachableHint } from "./lan-pairing-model";
 import type { PairSession, Relation } from "./lan-pairing-state";
 
 /** The code, large, for the person to read out to the other machine's person. */
@@ -195,8 +195,9 @@ export function RequestPanel(props: { s: PairSession; actor: PairingActor }): JS
 }
 
 /** A pairing that did not complete: one line, so a failed attempt is never silent. */
-export function FailedLine(props: { s: PairSession }): JSX.Element {
+export function FailedLine(props: { s: PairSession; actor: PairingActor; onNetwork: boolean }): JSX.Element {
     const host = () => props.s.host || sessionLabel(props.s);
+    const silent = () => (props.s.role === "asking" ? unanswered(props.s.failed ?? "", host()) : null);
     const hint = () => unreachableHint(props.s.failed ?? "");
     const compared = () => (
         <Show when={!endedByCancel(props.s)} fallback={t("lanPairing.cancelled", { host: host() })}>
@@ -208,9 +209,28 @@ export function FailedLine(props: { s: PairSession }): JSX.Element {
     );
     return (
         <div class="lan-pair-failed" role="status" data-testid="lan-pair-failed">
-            <Show when={hint()} fallback={compared()}>
-                {t("lanPairing.unreachable", { host: host() })}
-                <span class="lan-pair-note"> {hint()}</span>
+            <Show
+                when={silent()}
+                fallback={
+                    <Show when={hint()} fallback={compared()}>
+                        {t("lanPairing.unreachable", { host: host() })}
+                        <span class="lan-pair-note"> {hint()}</span>
+                    </Show>
+                }
+            >
+                {(said) => (
+                    <>
+                        {said().line}
+                        <span class="lan-pair-note"> {said().hint}</span>
+                        <Show when={props.onNetwork}>
+                            <div class="lan-pair-actions">
+                                <Button disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "ask", install_id: props.s.install_id })}>
+                                    {t("lanPairing.tryAgain")}
+                                </Button>
+                            </div>
+                        </Show>
+                    </>
+                )}
             </Show>
         </div>
     );

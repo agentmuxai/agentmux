@@ -63,6 +63,19 @@ export function unreachableHint(why: string): string | null {
     return port ? t("lanPairing.allowPort", { port }) : t("lanPairing.allowApp");
 }
 
+/**
+ * A pairing this computer asked for that ended with no answer: the other computer could not connect back here (srv's reason carries
+ * the port it tried), or nothing came in time. `null` for any other reason.
+ */
+export function unanswered(why: string, host: string): { line: string; hint: string } | null {
+    if (why.startsWith("couldn't connect back:")) {
+        const port = /\bhttps?:\/\/(?:\[[^\]]*\]|[^/\s:()]+):(\d{1,5})/.exec(why)?.[1];
+        return { line: t("lanPairing.notBack", { host }), hint: port ? t("lanPairing.allowHerePort", { port }) : t("lanPairing.allowHereApp") };
+    }
+    if (why === "no answer within two minutes") return { line: t("lanPairing.noAnswer", { host }), hint: t("lanPairing.noAnswerHint") };
+    return null;
+}
+
 /** Whether a failed pairing ended because a person cancelled it (here or there), which is not a mismatch. */
 export function endedByCancel(s: Pick<PairSession, "failed">): boolean {
     return /cancel/i.test(s.failed ?? "");

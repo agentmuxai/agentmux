@@ -60,6 +60,7 @@ const LAN: [&str; 22] = [
     "POST /agentmux/lan/pair/reveal",
     "POST /agentmux/lan/pair/seal",
     "POST /agentmux/lan/pair/share",
+    "POST /agentmux/lan/pair/status",
     "POST /agentmux/lan/pair/unpair",
     "POST /agentmux/lan/viewer-offer",
     "GET /agentmux/reactive/agent",
