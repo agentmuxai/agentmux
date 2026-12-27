@@ -360,6 +360,15 @@ pub(crate) fn note_line_for(mstore: &Store, work: Option<&Store>, filestore: &Fi
     if matches!(ev, WorkerEvent::Failed { title, .. } if title == crate::agents::failure::ROUTE_CREDITS_TITLE) {
         return None;
     }
+    // An agent somebody stopped: a start that still fails (one already under way, or one tried again) is no news, and
+    // each would note its leads again. A stop AgentMux chose by itself doesn't count: nobody decided it.
+    if matches!(ev, WorkerEvent::Failed { .. })
+        && mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| crate::backend::blockcontroller::core::stopped_on_purpose(&b.meta))
+    {
+        // Nothing went to the leader, so a sender's own note must not count on this one (#2629).
+        super::worker_failure_note::record_failure_admission(block_id, false);
+        return None;
+    }
     let worker = watched_of_block(mstore, work, block_id)?;
     if worker.watchers.is_empty() {
         return None;
