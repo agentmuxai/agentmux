@@ -311,6 +311,11 @@ markdown, `running`/`awaiting_answer`/`pending_approval` tool, open shell).
 A hard ceiling (count **and** bytes, e.g. 40 nodes / 512 KB, set from the
 Phase 0 curve) migrates the oldest *finished* nodes of a very long turn early.
 
+**A node in progress holds the tail back at most twice the ceiling.** A tool
+whose result never came (a turn cut off) stays `running` for good, and without
+this limit keeps every later row mounted. Further back than that it is an
+ordinary row of the virtualized head, which renders its current node.
+
 **One node bigger than the ceiling** (Codex review, second round): the ceiling
 only moves finished nodes, so a single growing markdown message or tool output
 can exceed it on its own and stay fully mounted. Such a node is windowed
