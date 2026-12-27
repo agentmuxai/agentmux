@@ -127,7 +127,7 @@ pub(super) struct Layout {
     pub hidden: HashSet<i64>,
     /// The layout could not be read, so what is hidden is not known (`hidden_secrets`).
     pub unknown: bool,
-    /// The words that are certainly drawn: none when the layout could not be read.
+    /// The words that are certainly drawn: none when the layout could not be read, nor in a frame of another site.
     pub drawn: Drawn,
     /// What responds to a click (`clickable.rs`).
     pub clickable: HashSet<i64>,
@@ -143,7 +143,8 @@ pub(super) async fn capture(cdp: &mut CdpSession) -> Layout {
             let hidden = hidden_ids(&r);
             Layout {
                 unknown: hidden.is_none(),
-                drawn: if hidden.is_some() { Drawn::from_snapshot(&r) } else { Drawn::default() },
+                // A frame of another site can't tell whether the page around it shows it.
+                drawn: if hidden.is_some() && !cdp.is_in_frame() { Drawn::from_snapshot(&r) } else { Drawn::default() },
                 hidden: hidden.unwrap_or_default(),
                 clickable: super::clickable::clickable_backend_ids(&r),
                 hints: super::icon_hints::hints(&r),

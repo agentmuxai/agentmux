@@ -6,7 +6,7 @@
 //! What a page draws is told from ordinary code by [`agentmux_common::shown_once::looks_shown_once`]. For what it doesn't draw the
 //! wide [`agentmux_common::shown_once::may_be_shown_once`] goes. So a word counts as drawn only when that is certain: it is in text
 //! that the browser laid out and shows, whole, and in no text of the page that it doesn't show. In doubt it isn't drawn: the layout
-//! couldn't be read, the word is in an attribute or a template, or in a frame that isn't known.
+//! couldn't be read, the word is in an attribute or a template, or in a frame that isn't known or is another site's.
 //!
 //! Read from `DOMSnapshot.captureSnapshot`, asked for [`STYLES`]. Not told: text that lies under another element of the page.
 
