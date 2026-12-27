@@ -190,6 +190,20 @@ async fn a_plain_prompt_error_publishes_one_failure_event_without_storing_it() {
     assert_eq!(events[0]["stderrTail"], "stand-in refuses this.");
 }
 
+/// A refused model/effort switch (`session/set_config_option`) on an idle pane is not a prompt error: it must
+/// publish no failure event and write no `TURN_ENDED_BY_ERROR` / `ATTEMPT_ENDED_BY_ERROR`.
+#[tokio::test]
+async fn a_refused_option_switch_on_an_idle_pane_does_not_end_a_turn_as_failed() {
+    let p = pane("agy");
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    p.controller.inner.lock().unwrap().option_switches.insert(77, (tx, None));
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32603, "message": "model not allowed" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"attempt_error\""));
+}
+
 /// A refused handshake (`session/new`) has no outstanding prompt: no failure event is published.
 #[tokio::test]
 async fn a_refused_handshake_publishes_no_failure_event() {

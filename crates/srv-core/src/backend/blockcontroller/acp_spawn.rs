@@ -972,7 +972,7 @@ impl AcpStdoutReader {
                 (was_prompt, resolve_prompt_and_check_idle(&mut outstanding, resolved_id))
             };
             state.prompt_resolved = was_prompt;
-            if turn_is_over && json.get("error").is_some() {
+            if was_prompt && turn_is_over && json.get("error").is_some() {
                 state.turn_ended_by_error = true;
             }
             state.turn_over = turn_is_over;
