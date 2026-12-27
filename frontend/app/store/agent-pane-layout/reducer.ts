@@ -61,22 +61,28 @@ function droppedUnknownExpansion(state: AgentPaneLayoutState): ReducerResult {
     return { state, events: [{ type: "command-dropped", reason: "expansion-unknown-id" }] };
 }
 
-/** Set a row's expansion, collapsing === deleting the key (default).
- *  No-op (same state ref) when unchanged. */
-function setExpansion(
+/** Set each row's expansion, collapsing === deleting the key (default). A row absent from the
+ *  document is dropped. `expansion` is copied once however many rows changed; nothing changed
+ *  returns the SAME state. */
+function resolveExpansions(
     state: AgentPaneLayoutState,
-    nodeId: string,
-    to: Expansion,
+    rows: ReadonlyArray<{ nodeId: string; to: Expansion }>,
 ): ReducerResult {
-    const from = state.expansion.get(nodeId) ?? COLLAPSED;
-    if (expansionEq(from, to)) return { state, events: [] };
-    const expansion = new Map(state.expansion);
-    if (to.open) expansion.set(nodeId, to);
-    else expansion.delete(nodeId);
-    return {
-        state: { ...state, expansion },
-        events: [{ type: "expansion-changed", nodeId, from, to }],
-    };
+    let expansion: Map<string, Expansion> | null = null;
+    const events: AgentPaneLayoutEvent[] = [];
+    for (const { nodeId, to } of rows) {
+        if (!state.idSet.has(nodeId)) {
+            events.push(...droppedUnknownExpansion(state).events);
+            continue;
+        }
+        const from = (expansion ?? state.expansion).get(nodeId) ?? COLLAPSED;
+        if (expansionEq(from, to)) continue;
+        expansion ??= new Map(state.expansion);
+        if (to.open) expansion.set(nodeId, to);
+        else expansion.delete(nodeId);
+        events.push({ type: "expansion-changed", nodeId, from, to });
+    }
+    return { state: expansion ? { ...state, expansion } : state, events };
 }
 
 /**
@@ -117,16 +123,29 @@ function measureRows(
     return { state: cur, events };
 }
 
-/** Write one (nodeId, state) slot into a height-ish map immutably. */
-function withSlot(
-    map: ReadonlyMap<string, RowHeight>,
-    nodeId: string,
-    st: ExpansionState,
-    cssPx: number,
-): ReadonlyMap<string, RowHeight> {
-    const prev = map.get(nodeId);
-    const next: RowHeight = { ...prev, [st]: cssPx };
-    return new Map(map).set(nodeId, next);
+/** Write estimates, each under EstimateSet's rules (known id, a valid height, unchanged is a
+ *  no-op). `estimates` is copied once however many rows changed. */
+function estimateRows(
+    state: AgentPaneLayoutState,
+    rows: ReadonlyArray<{ nodeId: string; state: ExpansionState; cssPx: number }>,
+): ReducerResult {
+    let estimates: Map<string, RowHeight> | null = null;
+    const events: AgentPaneLayoutEvent[] = [];
+    for (const row of rows) {
+        if (!state.idSet.has(row.nodeId)) {
+            events.push({ type: "command-dropped", reason: "estimate-unknown-id" });
+            continue;
+        }
+        if (!isValidPx(row.cssPx)) {
+            events.push({ type: "command-dropped", reason: "invalid-estimate-px" });
+            continue;
+        }
+        const prev = (estimates ?? state.estimates).get(row.nodeId);
+        if (prev?.[row.state] === row.cssPx) continue;
+        estimates ??= new Map(state.estimates);
+        estimates.set(row.nodeId, { ...prev, [row.state]: row.cssPx });
+    }
+    return { state: estimates ? { ...state, estimates } : state, events };
 }
 
 // ── Reducer ──────────────────────────────────────────────────────────
@@ -183,8 +202,11 @@ function onNodesChanged(state: AgentPaneLayoutState, command: Cmd<"NodesChanged"
 function onExpansionResolved(state: AgentPaneLayoutState, command: Cmd<"ExpansionResolved">): ReducerResult {
     // Authoritative resolved value (currentExpansion already applied the
     // per-kind precedence) — just set it. No "pin wins" guard here.
-    if (!state.idSet.has(command.nodeId)) return droppedUnknownExpansion(state);
-    return setExpansion(state, command.nodeId, command.to);
+    return resolveExpansions(state, [command]);
+}
+
+function onExpansionsResolved(state: AgentPaneLayoutState, command: Cmd<"ExpansionsResolved">): ReducerResult {
+    return resolveExpansions(state, command.rows);
 }
 
 function onRowMeasured(state: AgentPaneLayoutState, command: Cmd<"RowMeasured">): ReducerResult {
@@ -196,32 +218,11 @@ function onRowsMeasured(state: AgentPaneLayoutState, command: Cmd<"RowsMeasured"
 }
 
 function onEstimateSet(state: AgentPaneLayoutState, command: Cmd<"EstimateSet">): ReducerResult {
-    if (!state.idSet.has(command.nodeId)) {
-        return {
-            state,
-            events: [{ type: "command-dropped", reason: "estimate-unknown-id" }],
-        };
-    }
-    if (!isValidPx(command.cssPx)) {
-        return {
-            state,
-            events: [{ type: "command-dropped", reason: "invalid-estimate-px" }],
-        };
-    }
-    const prev = state.estimates.get(command.nodeId)?.[command.state];
-    if (prev === command.cssPx) return { state, events: [] };
-    return {
-        state: {
-            ...state,
-            estimates: withSlot(
-                state.estimates,
-                command.nodeId,
-                command.state,
-                command.cssPx,
-            ),
-        },
-        events: [],
-    };
+    return estimateRows(state, [command]);
+}
+
+function onEstimatesSet(state: AgentPaneLayoutState, command: Cmd<"EstimatesSet">): ReducerResult {
+    return estimateRows(state, command.rows);
 }
 
 function onMeasurementInvalidated(state: AgentPaneLayoutState, command: Cmd<"MeasurementInvalidated">): ReducerResult {
@@ -271,9 +272,11 @@ function onZoomChanged(state: AgentPaneLayoutState, command: Cmd<"ZoomChanged">)
 const HANDLERS: Handlers = {
     NodesChanged: onNodesChanged,
     ExpansionResolved: onExpansionResolved,
+    ExpansionsResolved: onExpansionsResolved,
     RowMeasured: onRowMeasured,
     RowsMeasured: onRowsMeasured,
     EstimateSet: onEstimateSet,
+    EstimatesSet: onEstimatesSet,
     MeasurementInvalidated: onMeasurementInvalidated,
     Scrolled: onScrolled,
     ScrollMarginChanged: onScrollMarginChanged,

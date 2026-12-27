@@ -270,7 +270,8 @@ describe("layoutGeometry", () => {
 
             // In 0px container, Math.max(nodePixels, 1) prevents division by zero
             expect(Number.isNaN(alloc.pixelToSizeRatio)).toBe(false);
-            expect(alloc.px[0] + alloc.px[1]).toBeCloseTo(1);
+            expect(alloc.pixelToSizeRatio).toBeGreaterThan(0);
+            expect(alloc.px[0] + alloc.px[1]).toBe(0);
         });
 
         it("handles container exactly full with fixed allocations (fixedTotal === nodePixels)", () => {
@@ -282,17 +283,16 @@ describe("layoutGeometry", () => {
             expect(alloc.pixelToSizeRatio).toBeCloseTo(20 / 66);
         });
 
-        it("records today's behavior where remainingPx === 0 with flexTotal > 0 causes overflow (22px allocated to flex child)", () => {
+        it("allocates 0px to flex children and prevents overflow when fixed allocations consume all pixels", () => {
             // 2 minimized chips (66px) and 1 flex child in 66px container.
             // fixedTotal = 66, nodePixels = 66 => scale = 1, remainingPx = 0.
-            // When remainingPx === 0, pixelToSizeRatio falls back to totalSize / nodePixels = 30 / 66.
-            // flex child receives 10 / (30/66) = 22px (overflowing nodePixels).
+            // When remainingPx === 0, flex children must get 0px so the sum does not exceed nodePixels (66px).
             const children = [makeLeaf("c1", 10, true), makeLeaf("c2", 10, true), makeLeaf("flex", 10, false)];
             const alloc = computeMainAxisAllocation(children, true, 66, (n) => n.size, 0);
 
-            expect(alloc.px[0]).toBe(33);
-            expect(alloc.px[1]).toBe(33);
-            expect(alloc.px[2]).toBe(22);
+            expect(alloc.px).toEqual([33, 33, 0]);
+            expect(alloc.px.reduce((a, b) => a + b, 0)).toBe(66);
+            expect(alloc.pixelToSizeRatio).toBeGreaterThan(0);
         });
 
         it("allocates correctly for a slip child placed beside minimized chips", () => {
@@ -936,7 +936,7 @@ describe("layoutGeometry", () => {
             expect(h2.perpMaxPx).toBe(1000);
         });
 
-        it("clamps chip segments that start left of or end right of the pane above (L776-777)", () => {
+        it("clamps chip segments that start left of or end right of the pane above", () => {
             const chip = makeLeaf("chip", 10, true);
             const root = makeCol("col", 10, makeLeaf("topPane", 10), chip, makeLeaf("botPane", 10));
 
@@ -965,9 +965,9 @@ describe("layoutGeometry", () => {
             expect(handles?.length).toBe(2);
 
             const extended = handles![1];
-            // L776: Math.max(seg.min (200), chip.left (100)) = 200
+            // Segment start clamped to seg.min (200) rather than chip.left (100)
             expect(extended.perpMinPx).toBe(200);
-            // L777: Math.min(seg.max (800), chip.left + chip.width (900)) = 800
+            // Segment end clamped to seg.max (800) rather than chip.left + chip.width (900)
             expect(extended.perpMaxPx).toBe(800);
             expect(extended.transform.width).toBe("600px");
             expect(extended.transform.transform).toBe("translate3d(200px,133px, 0)");
@@ -1136,7 +1136,7 @@ describe("layoutGeometry", () => {
     });
 
     describe("getLeafOrder", () => {
-        it("sorts leaves according to treeKey string comparison", () => {
+        it("sorts leaves according to treeKey hierarchical numeric order", () => {
             const root = makeRow(
                 "row",
                 10,
@@ -1149,6 +1149,69 @@ describe("layoutGeometry", () => {
 
             const order = model.leafOrder();
             expect(order.map((e) => e.nodeid)).toEqual(["a", "b", "c"]);
+        });
+
+        it("sorts more than ten panes in a row in numeric order (p0..p11)", () => {
+            const leaves = Array.from({ length: 12 }, (_, i) => makeLeaf(`p${i}`, 10));
+            const root = makeRow("row", 10, ...leaves);
+            const model = makeMockLayoutModel(root, 1200, 800);
+
+            updateTree(model);
+
+            const order = model.leafOrder();
+            expect(order.map((e) => e.nodeid)).toEqual(
+                Array.from({ length: 12 }, (_, i) => `p${i}`)
+            );
+        });
+
+        it("sorts more than ten panes in a column in numeric order (c0..c11)", () => {
+            const leaves = Array.from({ length: 12 }, (_, i) => makeLeaf(`c${i}`, 10));
+            const root = makeCol("col", 10, ...leaves);
+            const model = makeMockLayoutModel(root, 800, 1200);
+
+            updateTree(model);
+
+            const order = model.leafOrder();
+            expect(order.map((e) => e.nodeid)).toEqual(
+                Array.from({ length: 12 }, (_, i) => `c${i}`)
+            );
+        });
+
+        it("preserves numeric order for nested panes so leaf at 2, 10, 1 comes after one at 2, 9, 3", () => {
+            const branch2_9 = makeRow(
+                "branch_2_9",
+                10,
+                makeLeaf("dummy_2_9_0", 10),
+                makeLeaf("dummy_2_9_1", 10),
+                makeLeaf("dummy_2_9_2", 10),
+                makeLeaf("leaf_2_9_3", 10)
+            );
+            const branch2_10 = makeRow(
+                "branch_2_10",
+                10,
+                makeLeaf("dummy_2_10_0", 10),
+                makeLeaf("leaf_2_10_1", 10)
+            );
+            const col2Children: LayoutNode[] = [];
+            for (let i = 0; i < 9; i++) {
+                col2Children.push(makeLeaf(`dummy_2_${i}`, 10));
+            }
+            col2Children.push(branch2_9);
+            col2Children.push(branch2_10);
+
+            const child2 = makeCol("branch_2", 10, ...col2Children);
+            const root = makeRow("root", 10, makeLeaf("leaf_0", 10), makeLeaf("leaf_1", 10), child2);
+            const model = makeMockLayoutModel(root, 1000, 1000);
+
+            updateTree(model);
+
+            const order = model.leafOrder().map((e) => e.nodeid);
+            const idx2_9_3 = order.indexOf("leaf_2_9_3");
+            const idx2_10_1 = order.indexOf("leaf_2_10_1");
+
+            expect(idx2_9_3).toBeGreaterThanOrEqual(0);
+            expect(idx2_10_1).toBeGreaterThanOrEqual(0);
+            expect(idx2_10_1).toBeGreaterThan(idx2_9_3);
         });
 
         it("handles leaf with missing or undefined treeKey without throwing", () => {
