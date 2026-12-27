@@ -148,9 +148,12 @@ pub fn claim(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> 
     Ok(Some(Claim(agent)))
 }
 
-/// What a controller with no lease asks before it starts its agent's CLI: no other pane has the agent ([`claim`]), and no
-/// container agent can write its folder (`mcp_folder_rule`).
+/// What a controller with no lease asks before it starts its agent's CLI: the agent was not handed to another computer, no
+/// other pane has it ([`claim`]), and no container agent can write its folder (`mcp_folder_rule`).
 pub fn may_start(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
+    if let Some(refusal) = super::resync_steps::handed_over_start_refusal(store, meta) {
+        return Err(refusal);
+    }
     let claim = claim(store, block_id, meta)?;
     crate::backend::mcp_folder_rule::not_refused(meta)?;
     Ok(claim)

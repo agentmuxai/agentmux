@@ -51,7 +51,7 @@ impl Panes {
 /// starts with the message this pane refused, or its next one.
 pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentMoveHereResult, String> {
     let panes = Panes::of(state);
-    let moved = take(&panes, block_id).await?;
+    let moved = take(&panes, block_id, None).await?;
     if moved.start_here {
         let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
         super::app_api::agent_attach::resync_for_start(state, &block, "")?;
@@ -65,13 +65,17 @@ struct Moved {
     start_here: bool,
 }
 
-async fn take(panes: &Panes, block_id: &str) -> Result<Moved, String> {
+/// `only_from`: the one pane it may be taken from. Without it, whichever pane has the agent is stopped, as Move here asks.
+async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<Moved, String> {
     let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
     let mstore = &panes.mstore;
     let Some(uid) = one_live_pane::agent_of(mstore, block_id, &block.meta) else {
         return Err("this pane has no agent".to_string());
     };
     let running = one_live_pane::runs_in(mstore, &uid, block_id);
+    if let Some(other) = running.as_deref().filter(|pane| only_from.is_some_and(|only| only != *pane)) {
+        return Err(format!("pane {other} runs the agent"));
+    }
     // Nothing runs it: the pane this one says has it, which says from now on that it is here.
     let named = || one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(mstore, &block));
     let mut start_here = false;
@@ -116,14 +120,19 @@ async fn stop_holder(mstore: &Arc<Store>, holder: &str) -> bool {
 
 /// Before pane `block_id` is shown or runs a turn: when it says its agent is open in another pane, and that one was closed with
 /// the agent kept (parked, in no tab), the agent comes here without being asked for, unless it is in a turn, which is not cut off.
+/// When a third pane has taken it since, it stays there, and this pane says so.
 pub(crate) async fn take_from_a_closed_pane(panes: &Panes, block_id: &str) {
     let Ok(Some(block)) = panes.block(block_id).await else { return };
     let Some(holder) = one_live_pane::named_holder(&block.meta) else { return };
+    if let Some(other) = one_live_pane::agent_of(&panes.mstore, block_id, &block.meta).and_then(|agent| one_live_pane::runs_in(&panes.mstore, &agent, block_id)).filter(|pane| *pane != holder) {
+        one_live_pane::tell(block_id, &persistent::held_elsewhere_error(&other, false), &Some(panes.mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+        return;
+    }
     let parked = panes.block(&holder).await.ok().flatten().is_some_and(|b| obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false));
     if !parked || crate::backend::agent_state::in_turn(&panes.mstore, &holder) {
         return;
     }
-    if let Err(e) = take(panes, block_id).await {
+    if let Err(e) = take(panes, block_id, Some(&holder)).await {
         tracing::warn!(block_id, holder, "the agent of a closed pane was not brought here: {e}");
     }
 }

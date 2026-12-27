@@ -494,7 +494,7 @@ fn start_new<C: LeftStopped>(ctrl: &C, leave_stopped: bool, block: &Block, rt_op
 
 /// The refusal to start a pane's agent here while its shared record says it was handed to another computer: the controllers
 /// below have no lease path of their own, and a resync reaches them without a turn.
-fn handed_over_start_refusal(mstore: &Option<Arc<Store>>, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+pub(super) fn handed_over_start_refusal(mstore: &Option<Arc<Store>>, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
     let uid = crate::backend::obj::meta_get_string(meta, "agentId", "");
     let name = crate::backend::obj::meta_get_string(meta, "agentName", "");
     crate::backend::agent_admission::handed_over_check(mstore.as_ref()?, &uid, &name)

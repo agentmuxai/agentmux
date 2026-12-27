@@ -357,6 +357,85 @@ async fn an_agent_kept_without_a_pane_comes_to_the_pane_that_is_shown_but_not_ou
     }
 }
 
+/// Three panes of one agent say that a fourth has it, which was closed with the agent kept. The first one shown gets it. The
+/// other two still named the closed pane: shown, or with a message, they leave the agent where it runs now and say where that
+/// is, in a turn or not. Move here is what brings it to one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_left_the_closed_pane_is_not_taken_from_the_pane_it_went_to() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let kept = agent.pane(&state, None);
+        assert_eq!(show(&state, &kept), "running", "{kind}");
+        change(&state, &kept, serde_json::json!({ "agent:parked": true }));
+        let [has_it, shown, asked] = [(); 3].map(|_| agent.pane(&state, Some(&kept)));
+        let show_it = |id: String| {
+            let state = state.clone();
+            async move { show_pane(&state, &RpcContext::default(), serde_json::json!({ "blockid": id, "tabid": "t", "forcerestart": false })).await.unwrap() }
+        };
+        show_it(has_it.clone()).await;
+        assert_eq!((status(&kept).as_str(), status(&has_it).as_str()), ("done", "running"), "{kind}: it came to the first one shown");
+        assert_eq!(agent.starts(2).await, 2, "{kind}");
+
+        show(&state, &asked);
+        for in_turn in [true, false] {
+            in_a_turn(&has_it, in_turn);
+            for pane in [&shown, &asked] {
+                change(&state, pane, serde_json::json!({ "agent:last_failure": { "code": "open_in_other_pane", "holderBlockId": kept } }));
+            }
+            show_it(shown.clone()).await;
+            let refused = message(&state, &asked).await.unwrap_err();
+            assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
+            for pane in [&shown, &asked] {
+                assert_eq!((status(&has_it).as_str(), status(pane).as_str()), ("running", "done"), "{kind}, in a turn: {in_turn}");
+                let says = blockcontroller::one_live_pane::named_holder(&state.mstore.must_get::<Block>(pane).unwrap().meta);
+                assert_eq!(says.as_deref(), Some(has_it.as_str()), "{kind}: it says where the agent is now");
+            }
+        }
+        assert_eq!(agent.starts(2).await, 2, "{kind}: the same process");
+
+        let moved = crate::server::agent_move_here::move_here(&state, &shown).await.unwrap();
+        assert_eq!((moved.from_block.as_deref(), status(&shown).as_str()), (Some(has_it.as_str()), "running"), "{kind}");
+        end(&[&shown, &asked, &has_it, &kept]);
+    }
+}
+
+/// `agent.send` to an agent whose process ended after its pane was shown. Handed to another computer since, it is not started
+/// here again; brought back, the message starts it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_handed_to_another_computer_is_not_started_by_a_message_sent_to_it() {
+    use crate::registry::{DefinitionStore, Handover};
+    let send = |id: &str| crate::backend::rpc_types::CommandAgentSendData { block_id: id.to_string(), message: "hello".to_string() };
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let (state, other_channel, shared) = (test_state(), test_state(), tempfile::tempdir().unwrap());
+        // Its shared record, made by another channel: this one has no account to ask for.
+        let records = std::sync::Arc::new(DefinitionStore::open(shared.path().join("definitions")).unwrap());
+        other_channel.mstore.set_def_registry(records.clone());
+        other_channel.mstore.agent_def_insert(&mut crate::backend::storage::agents::test_agent_def(&agent.uid, "Wanderer", "claude", "host", 1, "")).unwrap();
+        state.mstore.set_def_registry(records);
+
+        let pane = agent.pane(&state, None);
+        assert_eq!(show(&state, &pane), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        let crash = agent.dir.path().join("crash");
+        std::fs::write(&crash, "").unwrap();
+        until_status(&pane, "done").await;
+        std::fs::remove_file(crash).unwrap();
+
+        let mark = Handover { state: Handover::MOVED.to_string(), to: "Stockroom".into(), at_ms: 1, manifest_hash: String::new() };
+        state.mstore.agent_handover_set(&agent.uid, Some(&mark)).unwrap();
+        let refused = crate::server::app_api::agent_io::agent_send(&state, send(&pane)).await.unwrap_err();
+        assert!(refused.contains("Stockroom"), "{kind}: {refused}");
+        assert_eq!((status(&pane).as_str(), agent.starts(1).await), ("done", 1), "{kind}");
+
+        state.mstore.agent_handover_set(&agent.uid, None).unwrap();
+        crate::server::app_api::agent_io::agent_send(&state, send(&pane)).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert_eq!(agent.starts(2).await, 2, "{kind}: brought back");
+        end(&[&pane]);
+    }
+}
+
 fn change(state: &AppState, id: &str, meta: serde_json::Value) {
     update_object_meta(&state.mstore, &format!("block:{id}"), &serde_json::from_value(meta).unwrap()).unwrap();
 }
