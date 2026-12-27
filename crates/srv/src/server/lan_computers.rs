@@ -117,6 +117,13 @@ fn devices_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
 }
 
+/// A computer is using its pairing here (it connected, or opened a view): what stood in the way of telling it no
+/// longer does, and the panel is told.
+pub(crate) fn in_use(state: &AppState, install_id: &str) {
+    state.viewer.offer_trouble.lock().remove(install_id);
+    devices_changed(state);
+}
+
 /// Store a computer's list and do at once what follows from it here: its views close, or its right to send changes.
 /// The Audit gets a row when the list is not what it was. `by` is who changed it and `why` what for.
 pub(crate) fn change(state: &AppState, install_id: &str, watch: bool, drive: bool, by: &str, why: &str) -> Result<ComputerGrant, String> {

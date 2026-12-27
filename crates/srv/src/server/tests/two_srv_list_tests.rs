@@ -217,6 +217,25 @@ async fn unpairing_on_the_watching_computer_forgets_how_it_watched_and_ends_its_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_using_its_pairing_is_not_said_to_be_out_of_reach() {
+    use crate::server::app_api::lan_computers::list_impl;
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-reached");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    // As after a restart: telling it failed, and it has not been told again yet.
+    host.state.viewer.offer_trouble.lock().insert(mine.clone(), "unreached");
+    let why = || async { list_impl(&host.state).await.unwrap().computers.into_iter().find(|c| c.install_id == mine).unwrap().why_not };
+    assert!(why().await.is_some());
+
+    let there = There::connect(peers, &peer.id).await.unwrap();
+    let _feed = there.open_feed(&agent.name, None).await.unwrap();
+    assert_eq!(why().await, None);
+    assert!(!host.state.viewer.offer_trouble.lock().contains_key(&mine), "nor once the view is closed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn removing_it_in_the_device_list_unticks_it_so_it_does_not_come_back() {
     let (host, own, mine) = host_with_my_computer();
     let dir = tempfile::tempdir().unwrap();

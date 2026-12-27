@@ -353,7 +353,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
         if reason.as_deref() == Some("computers_off") {
             return Err(format!(
-                "{} doesn't let a computer paired by link watch its agents now. Its person can change that in its Settings: \u{201c}Allow computers paired by link to watch agents here\u{201d} on, \u{201c}Block every computer\u{201d} off.",
+                "{} doesn't let a computer paired by link watch its agents now. Its person can change that there in Settings \u{203a} Paired devices: \u{201c}Allow computers paired by link to watch agents here\u{201d} on, \u{201c}Block every computer\u{201d} off.",
                 if link.hostname.is_empty() { "The other computer" } else { &link.hostname }
             ));
         }

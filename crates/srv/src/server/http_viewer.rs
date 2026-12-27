@@ -501,6 +501,9 @@ async fn handle_viewer_feed(
         Ok(lease) => audited_feed(&state, &caller.device_id, &agent.agent_id, lease),
         Err(refused) => return feed_refused(refused),
     };
+    if let Ok(Some(install_id)) = super::http_viewer_computers::listed_computer(&state, &caller.device_id) {
+        crate::server::lan_computers::in_use(&state, &install_id);
+    }
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let provider = provider_of(&state, &agent.block_id);
     tracing::info!(

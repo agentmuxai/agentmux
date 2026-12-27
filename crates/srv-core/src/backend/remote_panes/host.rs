@@ -112,6 +112,8 @@ impl Refusal {
         match (status, reason) {
             (401, _) => format!("{host} no longer accepts this computer (it was unpaired there). Pair again."),
             (403, "pair_again") => format!("This pairing with {host} can't send: pair again."),
+            (403, "computers_off") => format!("{host} isn't letting this computer in now. It works again by itself once it does."),
+            (403, "stopped_by_host") => format!("{host} stopped this computer's viewing for now. Its person can allow it again in Settings \u{203a} Paired devices there."),
             (403, "send_off") => format!(
                 "{host} has not let this computer drive. Its person can turn on Can drive for this computer in Settings › Paired devices there."
             ),
@@ -152,6 +154,8 @@ mod send_text_tests {
         for (r, expect) in [
             (refused(403, "send_off", hostile), "has not let this computer drive"),
             (refused(403, "stale_timestamp", hostile), "clock"),
+            (refused(403, "computers_off", hostile), "works again by itself"),
+            (refused(403, "stopped_by_host", hostile), "allow it again"),
             (refused(403, "bad_signature", hostile), "signature"),
             (refused(409, "in_flight", hostile), "try again in a moment"),
             (refused(409, "needs_login", hostile), "sign in"),

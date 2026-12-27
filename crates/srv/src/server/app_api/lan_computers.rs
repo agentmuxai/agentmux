@@ -59,10 +59,13 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
     let mut computers = Vec::new();
     for (install_id, row) in rows {
         let grant = wan.lan_grant_get(&install_id).map_err(error)?;
+        // A computer with a view open here is reached, whatever was last learnt of telling it.
+        let watching = wan.lan_grant_devices(&install_id).map_err(error)?.iter().any(|d| state.viewer.has_feed(d));
         // Why a ticked computer cannot watch yet, when something is known to stand in the way.
         let why_not = match grant.watch {
             false => None,
             true if state.viewer.advertised_port().is_none() => Some("not_listening"),
+            true if watching => None,
             true if !row.on_network => Some("away"),
             true => state.viewer.offer_trouble.lock().get(&install_id).copied(),
         };

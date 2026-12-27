@@ -124,7 +124,7 @@ async fn admit_computer(state: &AppState, install_id: &str, name: &str, device_k
     tracing::info!(%device_id, %install_id, "viewer: one of my computers connected by its list");
     let actor = ViewerActor { device_id: device_id.clone(), name: name.to_string(), kind: DeviceKind::Computer, user: None };
     audit::record(&actor, "pair", "", Proof::Install, None, None);
-    state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
+    lan_computers::in_use(state, install_id);
     Json(json!({
         "token": token,
         "device_id": device_id,
