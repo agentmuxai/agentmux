@@ -67,6 +67,16 @@ fn key() -> Option<&'static [u8; 32]> {
     settle(&KEY, read, looked_just_now, crate::identity::linux_keyring::seen_locked)
 }
 
+/// Whether there is no key to sign with now: a locked keyring keeps the stored one and it has not been read.
+pub(crate) fn key_out_of_reach() -> bool {
+    // A test program signs with a key of its own; its locked keyring stands for one that keeps the stored key.
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::identity::linux_keyring::fake::is_locked_here() {
+        return true;
+    }
+    key().is_none()
+}
+
 /// The key to sign with: the stored one once it has been read.
 fn settle<'a>(
     kept: &'a OnceLock<[u8; 32]>,

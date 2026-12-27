@@ -220,6 +220,11 @@ pub mod fake {
     pub(super) fn is_locked() -> bool {
         LOCKED.with(Cell::get)
     }
+
+    /// Whether this test has locked its keyring.
+    pub(crate) fn is_locked_here() -> bool {
+        is_locked()
+    }
 }
 
 #[cfg(test)]

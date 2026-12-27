@@ -54,6 +54,15 @@ pub enum ForkHistory {
 /// conversation whatever the pane shows, so only the pane's history is cut.
 pub const FORK_COPY_MAX_BYTES: i64 = 64 << 20;
 
+/// A copy made with no key to sign it for the fork would lose the person's mark on those lines for good, so none is
+/// made until the keyring is unlocked. Checked before anything is written.
+fn refuse_without_history_key() -> Result<(), String> {
+    if crate::backend::transcript::origin_sig::key_out_of_reach() {
+        return Err("copyforkhistory: the keyring is locked: unlock the keyring first, then fork".to_string());
+    }
+    Ok(())
+}
+
 /// Copy the parent's transcript into the fork's zone in `gfs`, when the
 /// fork continues `session_id`, the session the parent's transcript ends in.
 /// `session_id_field` is the provider's session field in its stream events.
@@ -87,6 +96,7 @@ fn copy_parent_history_capped(
     if session_id.trim().is_empty() || session_id_field.is_empty() {
         return Err("copyforkhistory: no session to fork".to_string());
     }
+    refuse_without_history_key()?;
     let (parent, fork) = (agent_current_zone(parent_id), agent_current_zone(fork_id));
     let Some(last) = last_session(gfs, &parent, session_id_field)? else {
         return Ok(ForkHistory::NoParentHistory);
@@ -385,6 +395,7 @@ fn copy_older_session_history_capped(
     if session_id.trim().is_empty() || session_id_field.is_empty() || end <= 0 {
         return Err("copyforkhistory: no session to fork".to_string());
     }
+    refuse_without_history_key()?;
     let fork = agent_current_zone(fork_id);
     let Some(output) = gfs.stat(src_zone, OUTPUT_FILE).map_err(|e| format!("stat transcript: {e}"))? else {
         return Ok(ForkHistory::NoParentHistory);
