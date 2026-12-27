@@ -37,7 +37,7 @@ import { sleep } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
+import { boundAccountDir, prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import {
     checkCliAuth,
@@ -772,6 +772,14 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     const cliPath = getBlockMetaKeyAtom(opts.blockId, "cmd")() as string | undefined;
     if (!cliPath) return false;
     const env = blockAuthEnv(opts.blockId);
+    const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
+    if (agentDefinitionId) {
+        const bound = await boundAccountDir(agentDefinitionId, prov.id);
+        if (bound.key) {
+            notifyControllerHealthy(c);
+            return true;
+        }
+    }
     try {
         const result = await checkCliAuth(cliPath, prov.authCheckCommand, prov.id === "gemini" ? geminiCheckEnv(opts.blockId, env) : env, 10000);
         if (!result.authenticated) return false;

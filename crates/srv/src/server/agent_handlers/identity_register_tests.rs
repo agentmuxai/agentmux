@@ -8,9 +8,10 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::identity::register;
+use crate::backend::obj::{Block, Tab};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
-use crate::backend::storage::store::AgentInstance;
+use crate::backend::storage::store::{AgentInstance, IdentityAccount, SecretRef};
 use crate::server::tests::test_state;
 use crate::server::AppState;
 
@@ -249,4 +250,82 @@ async fn linking_or_unlinking_github_keeps_the_route_a_moved_agent_waits_for() {
     assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting.clone()), "linked");
     h.call(COMMAND_UNLINK_AGENT_IDENTITY, json!({ "agent_id": "moved-2", "provider": "github" })).await.unwrap();
     assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting), "unlinked");
+}
+
+#[tokio::test]
+async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_and_respects_sealed_env() {
+    let mut h = harness();
+    let account = IdentityAccount {
+        id: "acct-claude".into(),
+        name: "acct-claude".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: "/home/u/.claude-custom".into() },
+        context: json!({}),
+        status: "ok".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account).unwrap();
+    h.state.identity_store.identity_upsert(&account).unwrap();
+
+    h.agent("agent-open", "Open Agent");
+
+    // An open pane for this agent:
+    let mut block = Block { oid: "blk-open".to_string(), ..Default::default() };
+    block.meta.insert("view".to_string(), json!("agent"));
+    block.meta.insert("agentId".to_string(), json!("agent-open"));
+    block.meta.insert("cmd:env".to_string(), json!({ "EXISTING": "1" }));
+    h.state.mstore.insert(&mut block).unwrap();
+
+    // A pane with a sealed env value that cannot be opened:
+    let mut block_sealed = Block { oid: "blk-sealed".to_string(), ..Default::default() };
+    block_sealed.meta.insert("view".to_string(), json!("agent"));
+    block_sealed.meta.insert("agentId".to_string(), json!("agent-open"));
+    block_sealed.meta.insert("cmd:env".to_string(), json!({
+        "UNOPENED": format!("{}unopened_ciphertext", crate::backend::storage::block_env_seal::PREFIX),
+    }));
+    h.state.mstore.insert(&mut block_sealed).unwrap();
+
+    let mut tab = Tab { oid: "tab-open".to_string(), blockids: vec!["blk-open".to_string(), "blk-sealed".to_string()], ..Default::default() };
+    h.state.mstore.insert(&mut tab).unwrap();
+
+    // Path 1: link_agent_identity RPC
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-open", "account_id": "acct-claude", "provider": "claude" }))
+        .await
+        .unwrap();
+
+    let after_p1: Block = h.state.mstore.must_get("blk-open").unwrap();
+    assert_eq!(after_p1.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-custom");
+    assert_eq!(after_p1.meta["cmd:env"]["EXISTING"], "1");
+
+    let sealed_p1: Block = h.state.mstore.must_get("blk-sealed").unwrap();
+    assert!(sealed_p1.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is left as it is");
+
+    // Path 2: app_api::identity::link_account
+    let account2 = IdentityAccount {
+        id: "acct-claude-2".into(),
+        name: "acct-claude-2".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: "/home/u/.claude-updated".into() },
+        context: json!({}),
+        status: "ok".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account2).unwrap();
+    h.state.identity_store.identity_upsert(&account2).unwrap();
+
+    crate::server::app_api::identity::link_account(&h.state, "agent-open", ("acct-claude-2", true), "claude", false)
+        .await
+        .unwrap();
+
+    let after_p2: Block = h.state.mstore.must_get("blk-open").unwrap();
+    assert_eq!(after_p2.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-updated");
+
+    let sealed_p2: Block = h.state.mstore.must_get("blk-sealed").unwrap();
+    assert!(sealed_p2.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is still left as it is");
 }

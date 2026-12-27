@@ -6,6 +6,8 @@ import { createRoot, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { describe, expect, it, vi } from "vitest";
 import { useAuthHealth, useSyntheticAuthRow } from "./useAuthHealth";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "./refused-send";
+import { registerComposerRestore } from "../composer-restore";
 
 type Cmd = { type: string; failure?: PaneFailure["data"]; turnAttempted?: boolean };
 
@@ -133,6 +135,47 @@ describe("useAuthHealth", () => {
         expect(recheck).toHaveBeenCalled();
         // A passing recheck is proof of health: the auth row clears.
         expect(blocked.pane.state.failure).toBeNull();
+        blocked.dispose();
+    });
+
+    it("an active turn does not restore a message kept for open_in_other_pane", () => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        rememberRefusedSend("b1", { text: "held for other pane", attachments: [] });
+        const m = mount({ failure: failure("open_in_other_pane") });
+
+        m.declareAuthHealthy();
+
+        expect(box).toEqual([]);
+        expect(refusedSendOf("b1")).toBeDefined();
+
+        unregister();
+        forgetRefusedSend("b1");
+        m.dispose();
+    });
+
+    it("an identity change for a blocked pane drops the auth failure and restores the refused send to the composer", async () => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        rememberRefusedSend("b1", { text: "hello after refusal", attachments: [] });
+        const recheck = vi.fn(async () => true);
+        const blocked = mount({ failure: failure("auth"), recheck });
+
+        blocked.handlers["agentidentities:changed:agent-1"]();
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(recheck).toHaveBeenCalled();
+        expect(blocked.pane.state.failure).toBeNull();
+        expect(box).toEqual(["hello after refusal"]);
+        expect(refusedSendOf("b1")).toBeUndefined();
+
+        // A subsequent event does not restore again:
+        blocked.handlers["agentidentities:changed:agent-1"]();
+        await new Promise((r) => setTimeout(r, 0));
+        expect(box).toEqual(["hello after refusal"]);
+
+        unregister();
+        forgetRefusedSend("b1");
         blocked.dispose();
     });
 
