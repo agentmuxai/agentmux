@@ -81,7 +81,8 @@ on release (§4). This also removes the window tab's jump.
 
 A window tab released out of its window tears off on every side, so a monitor above or beside works: below the
 strip as before, and above or to the sides past a margin of one tab's height. The picture shows in the same places.
-Closer than that, or elsewhere off the strip inside the window, the release does nothing.
+Closer than that, or elsewhere off the strip inside the window, the release does nothing. Native Wayland gives no
+position outside a window, so there a release outside it is decided as before this rule, and tears the tab off.
 
 Unchanged: dropping onto another AgentMux window, on either monitor; drop guides and the picture fading over them;
 the picture hidden over its own layout; Escape; the place in the layout that shows a tear-off; windows opened by an
@@ -89,7 +90,7 @@ agent or kept off screen.
 
 ## 7. macOS and Linux
 
-Read in the code, not tried. There is no following picture there: the system's own drag image crosses monitors, and
+Read in the code; only the window tab release rule of §6 was tried, on Linux. There is no following picture there: the system's own drag image crosses monitors, and
 the pane opens at the release point, without being pulled inside a monitor. A second monitor is therefore expected to
 work on macOS and on X11. On Wayland the compositor decides where a new window goes. Of this build, only the window
 tab release rule of §6 reaches them; each needs its own check with two displays.
