@@ -511,6 +511,48 @@ async fn the_agent_is_not_started_here_before_its_process_there_has_ended() {
     }
 }
 
+/// A message typed behind a turn waits in srv for these two kinds. Move here brings it along: it is in the agent's draft and
+/// told to the window, once, and not left in a pane that runs nothing more. The same when the pane was closed with the agent
+/// kept, and the agent comes to the pane that is shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_waits_behind_a_turn_comes_along_to_the_pane_the_agent_goes_to() {
+    let state = test_state();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Vec<String>)>::new()));
+    let sink = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            let e: crate::backend::mps_events::WordsReturnedEvent = serde_json::from_value(e.data.clone().unwrap()).unwrap();
+            sink.lock().unwrap().push((e.to_block, e.messages.into_iter().map(|m| m.text).collect()));
+        }
+    }));
+    for kind in ["subprocess", "app-server"] {
+        for asked in ["Move here", "shown"] {
+            let Some(agent) = Agent::new(kind) else { return };
+            named(&state, &agent);
+            let holder = agent.pane(&state, None);
+            show(&state, &holder);
+            if kind == "subprocess" {
+                message(&state, &holder).await.unwrap();
+            }
+            assert_eq!(agent.starts(1).await, 1, "{kind}");
+            message(&state, &holder).await.unwrap();
+            let here = agent.pane(&state, Some(&holder));
+
+            in_a_turn(&holder, false);
+            if asked == "Move here" {
+                crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            } else {
+                change(&state, &holder, serde_json::json!({ "agent:parked": true }));
+                show_pane(&state, &RpcContext::default(), serde_json::json!({ "blockid": here, "tabid": "t", "forcerestart": false })).await.unwrap();
+            }
+            assert_eq!(state.mstore.input_draft_get(&agent.uid).unwrap().as_deref(), Some("hello"), "{kind}, {asked}");
+            assert_eq!(std::mem::take(&mut *told.lock().unwrap()), [(here.clone(), vec!["hello".to_string()])], "{kind}, {asked}");
+            assert!(blockcontroller::get_controller(&holder).unwrap().take_waiting_typed().is_empty(), "{kind}, {asked}");
+            end(&[&here, &holder]);
+        }
+    }
+}
+
 /// Codex app-server's stand-in: it answers everything it is asked, and refuses every turn.
 const REFUSES_TURNS: &str = r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n");
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {

@@ -152,3 +152,64 @@ async fn a_file_that_is_gone_or_whose_words_did_not_fit_is_said_to_be_missing() 
     assert_eq!((back.saved, back.unsaved, back.files), (1, 1, true));
     assert_eq!((draft.as_str(), files), ("short", vec![b]));
 }
+
+/// The `agent-words-returned` events of `state` from now on, with the scopes each was sent to.
+fn told(state: &AppState) -> Arc<std::sync::Mutex<Vec<(WordsReturnedEvent, Vec<String>)>>> {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    state.broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            sink.lock().unwrap().push((serde_json::from_value(e.data.clone().unwrap()).unwrap(), e.scopes.clone()));
+        }
+    }));
+    seen
+}
+
+#[tokio::test]
+async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_once_with_the_files() {
+    let state = test_state();
+    define_agent(&state);
+    let (a, b) = (file('a', "a.txt"), file('b', "b.txt"));
+    let held = serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "attachments": [b.clone()] }]);
+    let from = block_holding(&state, held);
+    let queue = Queue(from.clone(), std::sync::Mutex::new(vec!["first".to_string(), sent_with("look", &[a.clone()], &[])]));
+    blockcontroller::register_controller(&from, Arc::new(queue));
+    state.mstore.input_draft_set("uid-r", "half typed", 1).unwrap();
+    let told = told(&state);
+
+    for _ in 0..2 {
+        hand_over(&state.mstore, &state.event_bus, &state.broker, &from, "pane-to", take_queued(&from));
+    }
+    let message = |text: &str, files: Vec<AttachmentRef>| ReturnedMessage { text: text.into(), files };
+    let event = WordsReturnedEvent {
+        from_block: from.clone(),
+        to_block: "pane-to".into(),
+        agent_id: "uid-r".into(),
+        messages: vec![message("first", vec![]), message("look", vec![a.clone()]), message("held", vec![b.clone()])],
+        in_draft: true,
+    };
+    assert_eq!(*told.lock().unwrap(), [(event, vec![format!("block:{from}"), "block:pane-to".to_string()])]);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("half typed\n\nfirst\n\nlook\n\nheld"));
+    assert_eq!(state.mstore.input_draft_files_take("uid-r").unwrap(), [a, b]);
+}
+
+#[tokio::test]
+async fn a_pane_its_agent_has_not_left_keeps_what_it_holds_for_an_outage() {
+    let state = test_state();
+    define_agent(&state);
+    let pane = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1 }]));
+    let told = told(&state);
+    hand_over(&state.mstore, &state.event_bus, &state.broker, &pane, &pane, Vec::new());
+    assert!(told.lock().unwrap().is_empty());
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&pane).unwrap().unwrap().meta).len(), 1);
+}
+
+#[tokio::test]
+async fn words_the_draft_cannot_take_are_still_told() {
+    let state = test_state();
+    let pane = block_holding(&state, serde_json::json!([]));
+    let told = told(&state);
+    hand_over(&state.mstore, &state.event_bus, &state.broker, &pane, "pane-to", vec![Typed { text: "first".into(), ..Default::default() }]);
+    let told = told.lock().unwrap();
+    assert_eq!((told.len(), told[0].0.in_draft, told[0].0.messages[0].text.as_str()), (1, false, "first"));
+}

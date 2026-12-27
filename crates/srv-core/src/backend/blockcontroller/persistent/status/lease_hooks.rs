@@ -28,9 +28,19 @@ impl PersistentSubprocessController {
         StopRequest(kill_rx)
     }
 
-    /// The process this pane stood for has exited: its lease is dropped.
+    /// The process this pane stood for has exited: its lease is dropped, and its queue is cleared, as a stop clears it.
     pub fn drop_lease_for_test(&self) {
-        self.inner.lock().unwrap().agent_lease = None;
+        let mut inner = self.inner.lock().unwrap();
+        inner.agent_lease = None;
+        inner.pending_send_messages.clear();
+    }
+
+    /// `message`, sent by the person while this pane's process was starting: it waits in the queue.
+    pub fn queue_for_test(&self, message: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        let seq = inner.take_next_message_seq();
+        let record = RecordOrigin::new(MessageOrigin::user());
+        inner.pending_send_messages.push_back(QueuedMessage::fresh(seq, Self::encode_user_message(message), record));
     }
 
     /// For the tests of the layer above (`server::http_viewer_input`): make this pane's process take messages, as a

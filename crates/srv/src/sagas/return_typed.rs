@@ -4,11 +4,20 @@
 //! Shutting an agent down, or closing its pane, tab or window on it, closes its block: the controller's queue and the pane's held messages go with it. What the
 //! person typed that nothing had run goes to the agent's message box first, its unsent draft, which a pane opened on the
 //! agent shows, with the files sent with it. What the pane holds in its own memory it writes there itself (`shutdown/return-unsent.ts`).
+//!
+//! An agent that leaves its pane for another one (`server::agent_move_here`) ends its queue there too, while the message box
+//! it goes to is open: that box is told the words as well ([`hand_over`]).
+
+use std::sync::Arc;
 
 use crate::backend::attachments::prompt;
+use crate::backend::eventbus::EventBus;
+use crate::backend::mps::Broker;
+use crate::backend::mps_events::{AgentWordsReturned, ReturnedMessage, WordsReturnedEvent};
 use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::rpc_types::AttachmentRef;
 use crate::backend::storage::agent_input_history::INPUT_HISTORY_MAX_TEXT;
+use crate::backend::storage::store::Store;
 use crate::server::held_input::{self, Typed};
 use crate::server::AppState;
 
@@ -31,12 +40,51 @@ pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned
     let held_any = !held.is_empty();
     let messages = gather(queued, held);
     let agent_id = meta_get_string(&block.meta, "agentId", "");
-    let returned = save(state, &agent_id, &messages);
+    let returned = save(&state.mstore, &agent_id, &messages);
     // Once: what reached the draft is no longer held, so a second Shut down doesn't add it again.
     if held_any && returned.unsaved == 0 {
-        held_input::forget_held(state, block_id);
+        held_input::forget_held(&state.mstore, &state.event_bus, block_id);
     }
     returned
+}
+
+/// What the person typed that waits in the queue of `block_id`'s agent, taken out of it. For [`hand_over`]; taken before the
+/// agent is stopped, as a stop empties Claude's queue.
+pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
+    let queued = crate::backend::blockcontroller::get_controller(block_id).map(|c| c.take_waiting_typed()).unwrap_or_default();
+    gather(queued, Vec::new())
+}
+
+/// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
+/// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
+pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, from: &str, to: &str, queued: Vec<Typed>) {
+    let Some(block) = mstore.get::<Block>(from).ok().flatten() else { return };
+    let held = if from == to { Vec::new() } else { held_input::held_typed(&block.meta) };
+    let held_any = !held.is_empty();
+    let messages: Vec<Typed> = queued.into_iter().chain(held).collect();
+    if messages.is_empty() {
+        return;
+    }
+    let agent_id = meta_get_string(&block.meta, "agentId", "");
+    let returned = save(mstore, &agent_id, &messages);
+    // A file that was gone before is in neither.
+    let gone = messages.iter().any(|m| m.lost_files);
+    if held_any {
+        held_input::forget_held(mstore, event_bus, from);
+    }
+    tracing::info!(from, to, messages = messages.len(), in_draft = returned.saved, "messages that waited for the agent are in its message box");
+    let event = WordsReturnedEvent {
+        from_block: from.to_string(),
+        to_block: to.to_string(),
+        agent_id,
+        in_draft: returned.unsaved == 0 && (!returned.files || gone),
+        messages: messages.into_iter().map(|m| ReturnedMessage { text: m.text, files: m.files }).collect(),
+    };
+    let mut scopes = vec![format!("block:{from}")];
+    if from != to {
+        scopes.push(format!("block:{to}"));
+    }
+    broker.publish_event::<AgentWordsReturned>(&event, scopes, 0);
 }
 
 /// The order typed: what srv queued was sent before what the pane holds for an outage. Of a queued message the list of
@@ -64,39 +112,39 @@ fn add_to(mut draft: String, messages: &[Typed]) -> (String, Vec<&Typed>) {
     (draft, added)
 }
 
-fn save(state: &AppState, agent_id: &str, messages: &[Typed]) -> Returned {
+fn save(mstore: &Store, agent_id: &str, messages: &[Typed]) -> Returned {
     let typed = messages.iter().filter(|m| !m.text.is_empty()).count();
-    let saved = if agent_id.is_empty() || typed == 0 { Vec::new() } else { save_words(state, agent_id, messages) };
+    let saved = if agent_id.is_empty() || typed == 0 { Vec::new() } else { save_words(mstore, agent_id, messages) };
     // Words that are not in the draft keep their files out too: they would arrive without them.
     let (with_draft, left): (Vec<_>, Vec<_>) =
         messages.iter().partition(|m| m.text.is_empty() || saved.iter().any(|s| std::ptr::eq(*s, *m)));
     let files: Vec<_> = with_draft.iter().flat_map(|m| m.files.iter().cloned()).collect();
     let lost = messages.iter().any(|m| m.lost_files) || left.iter().any(|m| !m.files.is_empty());
-    Returned { saved: saved.len(), unsaved: typed - saved.len(), files: !save_files(state, agent_id, &files) || lost }
+    Returned { saved: saved.len(), unsaved: typed - saved.len(), files: !save_files(mstore, agent_id, &files) || lost }
 }
 
 /// The messages whose words are now in the agent's draft.
-fn save_words<'a>(state: &AppState, agent_id: &str, messages: &'a [Typed]) -> Vec<&'a Typed> {
+fn save_words<'a>(mstore: &Store, agent_id: &str, messages: &'a [Typed]) -> Vec<&'a Typed> {
     // A draft that can't be read is not written over.
-    let Ok(draft) = state.mstore.input_draft_get(agent_id) else { return Vec::new() };
+    let Ok(draft) = mstore.input_draft_get(agent_id) else { return Vec::new() };
     let (draft, added) = add_to(draft.unwrap_or_default(), messages);
-    match state.mstore.input_draft_set(agent_id, &draft, agentmux_common::time::now_ms()) {
+    match mstore.input_draft_set(agent_id, &draft, agentmux_common::time::now_ms()) {
         Ok(true) => added,
         other => {
-            tracing::warn!(agent_id, waiting = messages.len(), result = ?other, "shutdown: couldn't keep the waiting messages");
+            tracing::warn!(agent_id, waiting = messages.len(), result = ?other, "couldn't keep the waiting messages");
             Vec::new()
         }
     }
 }
 
 /// Whether every one of `files` is kept with the agent's draft.
-fn save_files(state: &AppState, agent_id: &str, files: &[AttachmentRef]) -> bool {
+fn save_files(mstore: &Store, agent_id: &str, files: &[AttachmentRef]) -> bool {
     if files.is_empty() {
         return true;
     }
-    let kept = state.mstore.input_draft_files_add(agent_id, files);
+    let kept = mstore.input_draft_files_add(agent_id, files);
     if !matches!(kept, Ok(Some(_))) {
-        tracing::warn!(agent_id, files = files.len(), result = ?kept, "shutdown: couldn't keep the files of the waiting messages");
+        tracing::warn!(agent_id, files = files.len(), result = ?kept, "couldn't keep the files of the waiting messages");
     }
     matches!(kept, Ok(Some(_)))
 }
