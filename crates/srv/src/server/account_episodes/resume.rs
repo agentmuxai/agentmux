@@ -50,20 +50,10 @@ pub(super) enum FailedReason {
 }
 
 impl FailedReason {
-    /// Whether clearing this failure should start a turn on the note.
-    pub fn starts_turn(self) -> bool {
-        match self {
-            Self::LoginExpired => true,
-            // The refused message went back into the person's message box, so they will send it again.
-            // A turn here would make the agent answer twice.
-            Self::NoAccountLinked => false,
-        }
-    }
-
     /// From the stored failure's title. An older version's failure with no title (or another title) keeps
     /// today's behavior.
     pub fn from_title(title: &str) -> Self {
-        if title == "No account linked" {
+        if title == crate::agents::failure::NO_ACCOUNT_LINKED_TITLE {
             Self::NoAccountLinked
         } else {
             Self::LoginExpired
@@ -82,22 +72,16 @@ pub(super) struct Failed {
 }
 
 /// The note for one pane: what happened, and what is asked of the agent.
-pub(super) fn note_for(signed_in_ms: i64, failed_at_ms: Option<u64>, reason: FailedReason) -> String {
+pub(super) fn note_for(signed_in_ms: i64, failed_at_ms: Option<u64>) -> String {
     use crate::muxbus::delivery_status::notes::hhmm;
     let turn = match failed_at_ms {
         Some(at) => format!("Your turn at {}", hhmm(i64::try_from(at).unwrap_or(0))),
         None => "Your last turn".to_string(),
     };
-    match reason {
-        FailedReason::LoginExpired => format!(
-            "Signed in again at {}. {turn} did not run because the login had expired. Carry on from where you were and say in a line or two where things stand.",
-            hhmm(signed_in_ms)
-        ),
-        FailedReason::NoAccountLinked => format!(
-            "Signed in again at {}. {turn} did not run because no account was linked.",
-            hhmm(signed_in_ms)
-        ),
-    }
+    format!(
+        "Signed in again at {}. {turn} did not run because the login had expired. Carry on from where you were and say in a line or two where things stand.",
+        hhmm(signed_in_ms)
+    )
 }
 
 /// `failed` in groups of [`BATCH`], in the order given.
@@ -135,26 +119,11 @@ pub(super) enum Told {
 
 /// Tell one pane. Blocking: starting a turn can wait for a process.
 pub(super) fn tell(block_id: &str, text: &str) -> Told {
-    tell_turn(block_id, text, true)
+    tell_with(super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref()), block_id, text)
 }
 
 /// [`tell`], reading the pane's record from `store`: a stop from before a restart is only there.
 pub(super) fn tell_with(store: Option<&crate::backend::storage::store::Store>, block_id: &str, text: &str) -> Told {
-    tell_turn_with(store, block_id, text, true)
-}
-
-/// Tell one pane, optionally starting a turn.
-pub(super) fn tell_turn(block_id: &str, text: &str, start_turn: bool) -> Told {
-    tell_turn_with(super::RUNTIME.get().map(|rt| rt.state.mstore.as_ref()), block_id, text, start_turn)
-}
-
-/// [`tell_turn`], reading the pane's record from `store`.
-pub(super) fn tell_turn_with(
-    store: Option<&crate::backend::storage::store::Store>,
-    block_id: &str,
-    text: &str,
-    start_turn: bool,
-) -> Told {
     let recorded_stopped = || store.and_then(|s| s.get::<crate::backend::obj::Block>(block_id).ok().flatten()).is_some_and(|b| super::merge::stopped(&b));
     // An agent stopped on purpose is not started to be told it is signed in: its controller can still be registered.
     if crate::server::app_api::agent_attach::stopped_this_run(block_id) || recorded_stopped() {
@@ -167,10 +136,6 @@ pub(super) fn tell_turn_with(
     };
     if status.turn_active {
         return Told::Busy;
-    }
-    if !start_turn {
-        crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, NOTE_KEY, text);
-        return Told::Held;
     }
     let marked = crate::backend::reactive::sanitize::with_system_note_marker(text);
     match crate::backend::reactive::get_global_handler().send_system_turn(block_id, &marked) {
@@ -188,16 +153,15 @@ pub(super) fn tell_turn_with(
     }
 }
 
-async fn run(failed: Vec<Failed>, signed_in_ms: i64) {
+pub(super) async fn run(failed: Vec<Failed>, signed_in_ms: i64) {
     for (i, group) in batches(failed).into_iter().enumerate() {
         if i > 0 {
             tokio::time::sleep(BATCH_GAP).await;
         }
         let mut set = JoinSet::new();
         for f in group {
-            let text = note_for(signed_in_ms, f.failed_at_ms, f.reason);
-            let start_turn = f.reason.starts_turn();
-            set.spawn_blocking(move || (tell_turn_with(None, &f.block_id, &text, start_turn), f.block_id));
+            let text = note_for(signed_in_ms, f.failed_at_ms);
+            set.spawn_blocking(move || (tell(&f.block_id, &text), f.block_id));
         }
         while let Some(done) = set.join_next().await {
             if let Ok((told, block_id)) = done {
@@ -208,7 +172,11 @@ async fn run(failed: Vec<Failed>, signed_in_ms: i64) {
 }
 
 /// Tell each of `failed`, paced and once, in the background. Does nothing outside a runtime.
-pub(super) fn start(failed: Vec<Failed>, signed_in_ms: i64) {
+pub(super) fn start(mut failed: Vec<Failed>, signed_in_ms: i64) {
+    failed.retain(|f| f.reason != FailedReason::NoAccountLinked);
+    if failed.is_empty() {
+        return;
+    }
     static TOLD: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
     let failed = not_just_told(&mut TOLD.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()), failed, signed_in_ms);
     if failed.is_empty() {
@@ -232,32 +200,31 @@ mod tests {
 
     #[test]
     fn the_note_says_when_it_signed_in_and_which_turn_did_not_run_and_asks_for_the_status() {
-        let note = note_for(1_700_000_100_000, Some(1_700_000_000_000), FailedReason::LoginExpired);
+        let note = note_for(1_700_000_100_000, Some(1_700_000_000_000));
         assert!(note.starts_with("Signed in again at "), "{note}");
         assert!(note.contains("Your turn at ") && note.contains("did not run because the login had expired"), "{note}");
         assert!(note.ends_with("say in a line or two where things stand."), "{note}");
-        let unknown = note_for(1_700_000_100_000, None, FailedReason::LoginExpired);
+        let unknown = note_for(1_700_000_100_000, None);
         assert!(unknown.contains("Your last turn did not run"), "{unknown}");
     }
 
     #[test]
-    fn the_note_for_a_missing_account_link_says_no_account_was_linked_and_asks_for_no_turn() {
-        let note = note_for(1_700_000_100_000, Some(1_700_000_000_000), FailedReason::NoAccountLinked);
-        assert!(note.starts_with("Signed in again at "), "{note}");
-        assert!(note.contains("Your turn at ") && note.contains("did not run because no account was linked"), "{note}");
-        assert!(!note.contains("the login had expired"), "{note}");
-        assert!(!note.contains("Carry on from where you were"), "{note}");
-        assert!(!FailedReason::NoAccountLinked.starts_turn());
-        assert!(FailedReason::LoginExpired.starts_turn());
+    fn missing_account_link_reason_is_distinguished_from_login_expiry_and_older_failures() {
+        assert_eq!(FailedReason::from_title(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE), FailedReason::NoAccountLinked);
+        assert_eq!(FailedReason::from_title("Authentication failed"), FailedReason::LoginExpired);
+        assert_eq!(FailedReason::from_title(""), FailedReason::LoginExpired);
     }
 
-    #[test]
-    fn telling_a_pane_with_a_missing_link_holds_the_note_and_does_not_start_a_turn() {
-        let block = format!("resume-unlinked-{}", uuid::Uuid::new_v4());
-        let note = note_for(1_700_000_100_000, Some(1_700_000_000_000), FailedReason::NoAccountLinked);
-        assert_eq!(tell_turn(&block, &note, FailedReason::NoAccountLinked.starts_turn()), Told::Held);
-        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "hello");
-        assert!(message.contains("did not run because no account was linked"), "{message}");
+    #[tokio::test]
+    async fn a_pane_failed_for_missing_account_link_is_left_out_of_start() {
+        let unlinked = Failed {
+            block_id: format!("resume-unlinked-{}", uuid::Uuid::new_v4()),
+            failed_at_ms: Some(1_000),
+            reason: FailedReason::NoAccountLinked,
+        };
+        start(vec![unlinked.clone()], 1_700_000_100_000);
+        let (_message, held) = crate::backend::reactive::held_notes::attach(&unlinked.block_id, "hello");
+        assert!(!held, "no note was held for unlinked pane");
     }
 
     #[test]

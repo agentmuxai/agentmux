@@ -379,7 +379,7 @@ async fn a_rebind_for_an_agent_with_no_account_linked_records_no_account_linked_
     let state = test_state();
     let tab = new_tab(&state).await;
     let mut failed = failure("auth", None, None);
-    failed["title"] = json!("No account linked");
+    failed["title"] = json!(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
     failed["atMs"] = json!(1_700_000_000_000u64);
     let moved = pane(&state, &tab, "nolink1", "NoLink", "old", Some(failed), false).await;
     let before = failed_panes(&state.mstore, &state.identity_store, "nolink1", "claude");
