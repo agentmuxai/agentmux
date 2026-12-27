@@ -24,6 +24,8 @@ const hub = vi.hoisted(() => ({
     scopes: [] as { eventType: string; scope?: string }[],
     atomCalls: [] as [string, string][],
     persistedFailure: null as unknown,
+    /** The stored failure as it changes while the pane is open; `persistedFailure` when not set. */
+    storedNow: null as null | (() => unknown),
     listeners: 0,
     blockers: 0,
 }));
@@ -49,7 +51,7 @@ vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${
 vi.mock("@/app/store/global", () => ({
     getBlockMetaKeyAtom: (blockId: string, key: string) => {
         hub.atomCalls.push([blockId, key]);
-        return () => hub.persistedFailure;
+        return () => (hub.storedNow ? hub.storedNow() : hub.persistedFailure);
     },
 }));
 const restoreRefusedSendMock = vi.hoisted(() => vi.fn());
@@ -261,7 +263,7 @@ describe("the stored failure seeded at mount", () => {
             mk({ blockId: "blk-7" });
             await flush();
             // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
-            expect(hub.atomCalls).toEqual(Array(3).fill(["blk-7", "agent:last_failure"]));
+            expect(hub.atomCalls).toEqual(Array(4).fill(["blk-7", "agent:last_failure"]));
         });
     });
 
@@ -1149,6 +1151,64 @@ describe("Take over and Move here", () => {
                 await flush();
                 expect(ui.row()!.title).toBe("Could not move it here");
                 expect(ui.row()!.detail).toBe("stuck");
+            });
+        });
+
+        describe("the pane that had the agent is gone", () => {
+            const stored = (): [Accessor<unknown>, (v: unknown) => void] => {
+                const [now, set] = createSignal<unknown>(held());
+                hub.storedNow = now;
+                return [now, set];
+            };
+            afterEach(() => {
+                hub.storedNow = null;
+            });
+
+            it("the row goes when srv takes the refusal back, and a refused message returns to the composer", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk({ onMoveHere: vi.fn(async () => {}) });
+                    await flush();
+                    fire(held());
+                    expect(ui.row()).not.toBeNull();
+                    restoreRefusedSendMock.mockClear();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                    expect(restoreRefusedSendMock).toHaveBeenCalledWith(BLOCK_ID);
+                });
+            });
+
+            it("a move under way is left to end the row and to send the refused message", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    let done = () => {};
+                    const { ui } = mk({ onMoveHere: () => new Promise<void>((r) => (done = r)) });
+                    await flush();
+                    fire(held());
+                    click(ui, "Move here");
+                    click(ui, "Confirm move here");
+                    restoreRefusedSendMock.mockClear();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).not.toBeNull();
+                    expect(restoreRefusedSendMock).not.toHaveBeenCalled();
+                    done();
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
+            it("another failure that is on screen stays", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk();
+                    await flush();
+                    fire(fail("killed"));
+                    set(null);
+                    await flush();
+                    expect(ui.row()).not.toBeNull();
+                });
             });
         });
 
