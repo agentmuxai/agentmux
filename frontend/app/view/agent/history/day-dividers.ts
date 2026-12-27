@@ -24,20 +24,24 @@
 
 import type { DayDividerNode, DocumentNode } from "../../../agent-model/types";
 
-/** Local-calendar day key + label + midnight for a unix-ms timestamp. */
-function dayOf(ms: number): { key: string; label: string; midnight: number } {
+/** Local-calendar day key + midnight for a unix-ms timestamp. */
+function dayOf(ms: number): { key: string; midnight: number } {
     const d = new Date(ms);
     const y = d.getFullYear();
     const m = d.getMonth();
     const day = d.getDate();
     const key = `${y}-${String(m + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    const label = d.toLocaleDateString(undefined, {
+    return { key, midnight: new Date(y, m, day).getTime() };
+}
+
+/** A divider's text. Formatting a date in the reader's locale is dear, so only a divider asks for it, not every row. */
+function dayLabel(ms: number): string {
+    return new Date(ms).toLocaleDateString(undefined, {
         weekday: "short",
         month: "short",
         day: "numeric",
         year: "numeric",
     });
-    return { key, label, midnight: new Date(y, m, day).getTime() };
 }
 
 /**
@@ -79,7 +83,7 @@ export function injectDayDividers(nodes: ReadonlyArray<DocumentNode>): DocumentN
                     const divider: DayDividerNode = {
                         type: "day_divider",
                         id: `day-${day.key}`,
-                        dayLabel: day.label,
+                        dayLabel: dayLabel(ts),
                         timestamp: day.midnight,
                     };
                     out.push(divider);

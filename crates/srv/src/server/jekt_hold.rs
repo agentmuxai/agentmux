@@ -147,13 +147,39 @@ pub(in crate::server) fn holding_unavailable(
     block_id: &str,
 ) -> Option<crate::backend::agent_state::Unavailable> {
     let now_ms = agentmux_common::time::now_ms_u64();
-    use crate::backend::agent_availability::{of_unavailable, verdict, Verdict, WaitReason};
     crate::backend::agent_state::unavailable_of_block(mstore, None, block_id, now_ms)
-        .filter(|unavailable| {
-            let rule = verdict(&of_unavailable(unavailable), false, true, None, || false);
-            matches!(rule, Verdict::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin, .. })
-        })
+        .filter(holds_messages)
         .or_else(|| super::limit_probe::unavailable_while_probing(mstore, block_id, now_ms))
+}
+
+/// Whether messages to an agent that is `unavailable` wait for it.
+fn holds_messages(unavailable: &crate::backend::agent_state::Unavailable) -> bool {
+    use crate::backend::agent_availability::{of_unavailable, verdict, Verdict, WaitReason};
+    let rule = verdict(&of_unavailable(unavailable), false, true, None, || false);
+    matches!(rule, Verdict::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin, .. })
+}
+
+/// The limit messages to the agent on `block_id` would wait for if it were started now. [`holding_unavailable`] asks its controller,
+/// and an agent nothing has started since AgentMux did has none; what its last turn failed on is still stored. Only a failure with a
+/// known end counts, by the same rules: a refused sign-in or account can have been put right since without the stored failure being
+/// cleared, and the start is what finds that out. `None` for one that has a controller. BLOCKING.
+pub(super) fn limit_if_started(mstore: &crate::backend::storage::store::Store, block_id: &str) -> Option<crate::backend::agent_state::Unavailable> {
+    use crate::backend::agent_state::{decide, failure_of_block, StateInputs, Unavailable};
+    use crate::backend::blockcontroller::{get_controller, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
+    if get_controller(block_id).is_some() {
+        return None;
+    }
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let failure = failure_of_block(&mstore.get::<crate::backend::obj::Block>(block_id).ok()??).filter(|f| f.resets_at_ms.is_some())?;
+    let state = decide(&StateInputs {
+        controller_type: BLOCK_CONTROLLER_PERSISTENT,
+        process_status: STATUS_RUNNING,
+        failure: Some((failure.code, failure.resets_at_ms)),
+        now_ms,
+        ..Default::default()
+    })?;
+    let since_ms = failure.at_ms.unwrap_or(now_ms).min(now_ms);
+    Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id: None }).filter(holds_messages)
 }
 
 /// Whether a peer's answer to a forwarded jekt is a refusal by an instance
@@ -530,26 +556,41 @@ fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
     }
 }
 
+/// The copy a resend was not held beside: its request id, and the seconds its own sender's deadline leaves it when that
+/// ends before its hold does.
+type Standing = (String, Option<u64>);
+
 /// Hold `row`, unless the same words from the same sender are already waiting for a stopped agent: a resend of a
 /// message the sender had no good answer to. It is not held beside the first (both would be delivered, and the work
-/// done twice); the first one stands, and its id comes back.
+/// done twice); the first one stands, and comes back.
 fn keep_once(
     mstore: &crate::backend::storage::store::Store,
     reason: HoldReason,
     row: &crate::backend::storage::jekt_held::HeldJekt,
-) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<String>) {
+) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<Standing>) {
     if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
-        return match mstore.jekt_held_insert_once(row, agentmux_common::time::now_ms()) {
-            Ok((outcome, first)) => (Ok(outcome), first),
+        let now = agentmux_common::time::now_ms();
+        return match mstore.jekt_held_insert_once(row, now) {
+            Ok((outcome, first)) => (Ok(outcome), first.map(|id| standing(mstore, &row.target_uid, id, now))),
             Err(e) => (Err(e), None),
         };
     }
     (mstore.jekt_held_insert(row), None)
 }
 
-/// Say in the answer that the message was not held again, and which one stands.
-fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<String>) {
-    let Some(first) = first else { return };
+/// The held copy `id` of `target_uid`, with what its sender's deadline leaves it at `now_ms`.
+fn standing(mstore: &crate::backend::storage::store::Store, target_uid: &str, id: String, now_ms: i64) -> Standing {
+    let held = mstore.jekt_held_unread_get(target_uid, &id).ok().flatten();
+    let own_at = held.and_then(|h| h.sender_expires_at_ms.filter(|at| *at < h.expires_at_ms));
+    (id, own_at.map(|at| u64::try_from((at - now_ms) / 1000).unwrap_or(0)))
+}
+
+/// Say in the answer that the message was not held again, which one stands, and how long that one is kept.
+fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<Standing>) {
+    let Some((first, own_left_s)) = first else { return };
+    if let Some(secs) = own_left_s {
+        answer["held_for_s"] = json!(secs);
+    }
     let error = answer["error"].as_str().unwrap_or_default().to_string();
     // The id to follow is the held one: the resend was never stored.
     answer["request_id"] = json!(first);

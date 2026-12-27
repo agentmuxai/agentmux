@@ -27,6 +27,7 @@ pub mod app_server;
 mod app_server_input;
 pub mod app_server_controller;
 pub mod app_server_protocol;
+pub mod asked_exit;
 pub mod core;
 pub(crate) mod launch_note;
 pub mod durable_mode;

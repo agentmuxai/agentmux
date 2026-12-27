@@ -113,12 +113,18 @@ describe("AgentRow — an agent with no process", () => {
         expect(word("idle")).toBe("stopped");
     });
 
-    // srv reads a per-turn agent (Codex, a container agent) as idle between turns, and as `error` after a turn
-    // that failed or was interrupted: its next message still starts it, so it is not stopped.
-    it("does not say stopped after a turn that ended with an error", () => {
+    // What srv calls `error`: a process that was killed or crashed, or a per-turn agent's turn that failed. Its next
+    // message still starts it, so it is not stopped, and it is not idle either.
+    it("says error, not idle or stopped, when srv says error and no turn runs", () => {
         seedBlockMeta({});
         runtime.state = "error";
-        expect(word("idle")).toBe("idle");
+        expect(word("idle")).toBe("error");
+    });
+
+    it("believes a running turn over an error report", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("running")).toBe("working");
     });
 
     it("says idle for an agent between turns", () => {
@@ -162,6 +168,31 @@ describe("AgentRow — an agent that can't start a turn", () => {
         // The line is resolved by the model when it builds the row; the chip is what the row owns.
         const { container } = renderRow("idle");
         expect(container.querySelector(".swarm-unavailable-chip")).not.toBeNull();
+    });
+
+    // A launch that stops at sign-in has run nothing, so its block stores no failure: only srv knows.
+    it("shows signed out when srv says so and the block has no stored failure", () => {
+        seedBlockMeta({ "agent:launch_blocked": "sign_in" });
+        runtime.state = "signed_out";
+        const { container } = renderRow("idle");
+        expect(container.querySelector(".swarm-unavailable-chip--signed_out")?.textContent?.trim()).toBe("Signed out");
+        expect(container.querySelector(".swarm-status-chip")).toBeNull();
+    });
+
+    it("believes a running turn over srv's signed-out report", () => {
+        seedBlockMeta({});
+        runtime.state = "signed_out";
+        const { container } = renderRow("running");
+        expect(container.querySelector(".swarm-unavailable-chip")).toBeNull();
+        expect(container.querySelector(".swarm-status-chip")).not.toBeNull();
+    });
+
+    // srv drops the pane's mark once a process has run; the row does not read the mark for itself.
+    it("does not trust the pane's sign-in mark when srv says idle", () => {
+        seedBlockMeta({ "agent:launch_blocked": "sign_in" });
+        runtime.state = "idle";
+        const { container } = renderRow("idle");
+        expect(container.querySelector(".swarm-unavailable-chip")).toBeNull();
     });
 
     it("keeps the status chip for an agent mid-turn, whatever its last failure", () => {

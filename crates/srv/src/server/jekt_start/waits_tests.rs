@@ -382,3 +382,123 @@ async fn an_urgent_message_sent_before_the_stop_is_not_tried_again_after_it() {
     keep(&w.state, &w.worker, &again, 0, "");
     assert_eq!(replayed(&w.state).await.first().map(String::as_str), Some("old-ask"));
 }
+
+/// Its lead's urgent message, held for the worker after the stop: what the replay keeps trying.
+async fn held_ask(w: &StoppedWorker, id: &str) {
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), ..message(&w.worker, id, None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, "");
+}
+
+/// One replay pass, with whatever was last said about the worker still recent.
+async fn try_now(w: &StoppedWorker) {
+    replayed(&w.state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+/// One replay pass, a minute after the last note about the worker, so that only what is held back on purpose is missing.
+async fn try_again(w: &StoppedWorker) {
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    try_now(w).await;
+}
+
+/// The worker's process exits and the lead is told: the next note about it, within the minute, is held back.
+async fn worker_exited(w: &StoppedWorker) {
+    let data = serde_json::json!({ "block_id": w.worker_pane, "turn_id": 1, "end": "exited", "ended_at_ms": agentmux_common::time::now_ms_u64() });
+    w.state.broker.publish(crate::backend::mps::MuxEvent {
+        event: crate::backend::mps::EVENT_AGENT_TURN.to_string(),
+        scopes: vec![format!("block:{}", w.worker_pane)],
+        sender: String::new(),
+        persist: 0,
+        data: Some(data),
+    });
+    // An exit waits a moment for a failure that would speak for it.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while notes_to(&w.lead_pane) == 0 && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1, "the exit");
+}
+
+/// The worker can start from here on: on this computer, a program that reads its message and stays a moment.
+#[cfg(unix)]
+fn let_it_start(w: &StoppedWorker) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("cli");
+    std::fs::write(&cli, "#!/bin/sh\ncat >/dev/null\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = serde_json::from_value(serde_json::json!({ "agentMode": "host", "cmd": cli.to_string_lossy() })).unwrap();
+    crate::server::service::update_object_meta(&w.state.mstore, &format!("block:{}", w.worker_pane), &meta).unwrap();
+    dir
+}
+
+fn still_held(w: &StoppedWorker) -> usize {
+    w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().len()
+}
+
+/// A held ask is tried up to twenty times. Its lead hears of the failure once, and once more when it is given up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_keeps_failing_notes_the_lead_once_and_once_more_when_given_up() {
+    let w = stopped_worker().await;
+    held_ask(&w, "never-starts").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the first failed try");
+    for _ in 1..19 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1, "the tries after it say nothing");
+    assert_eq!(still_held(&w), 1);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "given up after its tries");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
+}
+
+/// A held ask that gets through after failed tries: its lead, told of the failure, hears that it arrived.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_failed_tries_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "starts-later").await;
+    for _ in 0..3 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1);
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 2);
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "said once");
+}
+
+/// The first failed try comes while a note about the worker is still recent, so its own note is held back: the lead
+/// has not been told yet, and a later try tells them, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_held_back_by_the_gap_is_told_on_a_later_try() {
+    let w = stopped_worker().await;
+    worker_exited(&w).await;
+    held_ask(&w, "told-later").await;
+    try_now(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "the next try tells the lead of the failure");
+    try_again(&w).await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "once");
+}
+
+/// A held ask that gets through before its lead heard of any failed try: there is nothing to follow up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_before_its_lead_heard_of_a_failure_says_nothing_more() {
+    let w = stopped_worker().await;
+    worker_exited(&w).await;
+    held_ask(&w, "starts-soon").await;
+    try_now(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 1);
+}

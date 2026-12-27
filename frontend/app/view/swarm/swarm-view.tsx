@@ -23,7 +23,7 @@ import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX }
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
 import { InitiativesPanel } from "./swarm-initiatives";
-import { isStopped, modelFactsForRow } from "./swarm-model-facts";
+import { modelFactsForRow, restingState, signedOutBySrv } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
 import { phaseToDisplayStatus, type AgentDisplayStatus } from "./swarm-display-status";
@@ -330,12 +330,15 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     };
 }
 
-/** A row's status: its turn's, but "stopped" rather than a resting word once the agent has no process. A turn that
- *  runs, as the pane or srv's live report has it, is believed over a runtime row that is late. */
+/** A turn runs, as the pane or srv's live report has it: believed over a runtime row that is late. */
+function turnRuns(node: AgentTreeNode, status: AgentDisplayStatus): boolean {
+    return status === "working" || status === "tools" || status === "stopping" || node.agentStatus === "running";
+}
+
+/** A row's status: its turn's, but srv's "stopped" or "crashed" rather than a resting word once it says so. */
 function rowDisplayStatus(node: AgentTreeNode): AgentDisplayStatus {
     const status = phaseToDisplayStatus(node.blockId, node.agentStatus);
-    const busy = status === "working" || status === "tools" || status === "stopping" || node.agentStatus === "running";
-    return !busy && isStopped(node.blockId) ? "stopped" : status;
+    return turnRuns(node, status) ? status : (restingState(node.blockId) ?? status);
 }
 
 function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {
@@ -344,11 +347,12 @@ function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {
     const sources = createRowSources(node);
     const { blockMeta, longRunningRows, ownBackgroundRows, supervisorDecisions, rowNow } = sources;
     // A question, or a Supervisor pause that needs you, ranks ahead of it (store/agent-status.ts).
-    const unavailable = createMemo(() =>
-        isAwaitingUser(blockMeta(), node().agentStatus)
-            ? null
-            : unavailableOfMeta(blockMeta(), node().agentStatus === "running", rowNow())
-    );
+    const unavailable = createMemo(() => {
+        if (isAwaitingUser(blockMeta(), node().agentStatus)) return null;
+        const stored = unavailableOfMeta(blockMeta(), node().agentStatus === "running", rowNow());
+        if (stored) return stored;
+        return turnRuns(node(), displayStatus()) ? null : signedOutBySrv(node().blockId);
+    });
     const totalRows = createMemo(() =>
         agentChildRowCount(node(), longRunningRows().length, ownBackgroundRows().length, supervisorDecisions().length)
     );
