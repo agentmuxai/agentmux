@@ -105,6 +105,10 @@
         return { localName: el.localName, attributes, label: label(el, root), listed: el.localName === "select" ? !chosen(el) : undefined };
     };
 
+    // Whether `el` is visible. One without a box of its own is drawn as its parent, at the top of a shadow root as the element holding it.
+    const visible = (el, display = window.getComputedStyle(el).display) => {
+        return (display === "contents" ? (el.parentElement ?? el.parentNode?.host ?? el) : el).checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
     // The text of `el` that isn't drawn: without a size, invisible, see-through or in a closed fold. `done`: each element once.
     const NOT_TEXT = new Set(["script", "style", "noscript", "option"]);
     const undrawnText = (el, done, gone = false) => {
@@ -112,37 +116,37 @@
         done.add(el);
         const { width, height } = el.getBoundingClientRect();
         const { display, overflow } = window.getComputedStyle(el);
-        // One without a box of its own: its text is drawn as its parent's, at the top of a shadow root as that of the element holding it.
-        const boxless = display === "contents";
-        const drawnAs = boxless ? (el.parentElement ?? el.parentNode?.host ?? el) : el;
-        const flat = !boxless && (width === 0 || height === 0);
+        const flat = display !== "contents" && (width === 0 || height === 0);
         const all = gone || (flat && overflow !== "visible");
-        const here = all || flat || !drawnAs.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const here = all || flat || !visible(el, display);
+        // Text beside a shadow root is drawn where a slot there takes it, or not at all.
+        const leftOut = (n) => el.shadowRoot && !(n.assignedSlot && visible(n.assignedSlot));
         let text = display.startsWith("inline") ? "" : " ";
         for (const n of el.childNodes) {
-            if (n.nodeType === 3) text += here ? n.data : " ";
+            if (n.nodeType === 3) text += here || leftOut(n) ? n.data : " ";
             else if (n.nodeType === 1) text += undrawnText(n, done, all);
         }
         return display.startsWith("inline") ? text : text + " ";
     };
-    // The words that the elements of a box hold for a script to copy or show, in their data attributes and values. JSON is taken apart
-    // at its quotes. An element that never shows anything has none for a button, and a path is no key, unless a part of it looks random:
-    // a key can have a / in it. The element whose shadow root the button is in counts as well: it is often the one that is given the
-    // key. `done`: each box and each such element once, however many buttons are in it.
+    // An element that is named for copying.
+    const copies = (el) => el.localName.includes("-") && el.localName.includes("copy");
+    // The words that the elements of a box hold for a script to copy or show, in their data attributes and values, and in any attribute
+    // of an element named for copying. JSON is taken apart at its quotes. An element that never shows anything has none for a button,
+    // nor has the name that a page's own tests know an element by, and a path is no key, unless a part of it looks random: a key can
+    // have a / in it. `host`, when it is new, is the element whose shadow root the button is in: it is often the one that is given the
+    // key. `done`: each box once, however many buttons are in it.
+    const FOR_TESTS = /^data-(test|cy|qa)/;
     const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
     const random = (part) => /^[A-Za-z0-9+=]{12,}$/.test(part) && [/[a-z]/, /[A-Z]/, /[0-9]/].every((kind) => kind.test(part));
     const isPath = (w) => /^\/[^/]+\//.test(w) && !w.split("/").some(random);
-    const heldIn = (box, root, done) => {
+    const heldIn = (box, host, done) => {
         const elements = done.held.has(box) ? [] : [box, ...box.querySelectorAll("*")];
         done.held.add(box);
-        // A document has none, nor has a template.
-        const host = root.nodeType === 11 ? root.host : null;
-        if (host && !done.hosts.has(host)) elements.push(host);
-        done.hosts.add(host);
+        if (host) elements.push(host);
         return elements
             .filter((el) => !NEVER_SHOWN.has(el.localName))
             .flatMap((el) => [...(el.attributes ?? [])])
-            .filter((a) => a.name === "value" || a.name.startsWith("data-"))
+            .filter((a) => !FOR_TESTS.test(a.name) && (a.name === "value" || a.name.startsWith("data-") || copies(a.ownerElement)))
             .flatMap((a) => a.value.split(/[\s"]+/))
             .filter((w) => !isPath(w))
             .join(" ");
@@ -157,23 +161,27 @@
         const tag = el.localName;
         if (["code", "pre", "kbd", "samp"].includes(tag)) return el.textContent;
         if (tag === "input" || tag === "textarea") return el.readOnly ? el.value : "";
-        const copies = tag.includes("-") && tag.includes("copy");
-        if (!copies && !["button", "a"].includes(tag) && el.getAttribute("role") !== "button") return "";
+        if (!copies(el) && !["button", "a"].includes(tag) && el.getAttribute("role") !== "button") return "";
         const name = `${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`.toLowerCase();
-        const copy = copies || name.includes("copy");
+        const copy = copies(el) || name.includes("copy");
         if (!copy && !/\b(reveal|show)\b/.test(name)) return "";
         // The whole of a small shadow root or template, when the button is alone in it.
         let beside = above(el) ?? el;
         for (let i = 0; beside.children.length <= 1 && i < 4 && above(beside); i++) beside = above(beside);
         const text = beside.textContent;
+        // Laying the page out is slow: not for a box in which no word is long enough.
+        const undrawnIn = (boxes) => boxes.filter((box) => /\S{20}/.test(box.textContent)).map((box) => undrawnText(box, done.undrawn)).join(" ");
+        // The element whose shadow root the button is in can hold the key as well, in an attribute or between its tags. A document has
+        // none, nor has a template.
+        const host = root.nodeType === 11 && !done.hosts.has(root.host) ? root.host : null;
+        done.hosts.add(host);
+        const more = `${heldIn(beside, host, done)} ${host ? undrawnIn([host]) : ""}`;
         if (copy) {
             const again = done.copied.has(beside);
             done.copied.add(beside);
-            return `${heldIn(beside, root, done)} ${again ? "" : text}`;
+            return `${more} ${again ? "" : text}`;
         }
-        // Laying the page out is slow: not for a box in which no word is long enough.
-        const boxes = beside.nodeType === 11 ? [...beside.children] : [beside];
-        return `${heldIn(beside, root, done)} ${/\S{20}/.test(text) ? boxes.map((box) => undrawnText(box, done.undrawn)).join(" ") : ""}`;
+        return `${more} ${undrawnIn(beside.nodeType === 11 ? [...beside.children] : [beside])}`;
     };
     // Every word that `looks_shown_once` can take for a key, and few others: the host has the last word.
     const couldBeKey = (w) =>
