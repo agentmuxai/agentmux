@@ -81,12 +81,34 @@ describe("an API key account in the chip menu", () => {
         m.dispose();
     });
 
-    it("is ticked when the agent is on it, and the chip then shows its name and the mark", async () => {
+    it("is ticked when the agent is on it, and with no address the chip is offered one for a key", async () => {
         const m = mount({ accounts: [plan("p", "a@x"), key("k", "Work key")], links: [{ provider: "anthropic", account_id: "k" }] });
         await flush();
-        expect(m.authEmail()).toBe("Work key · API");
+        expect(m.authEmail()).toBeUndefined();
+        expect(m.address()).toMatchObject({ key: true, missing: true, value: "" });
         const rows = items(m).filter((i) => i.type === "checkbox");
         expect(rows.map((i) => [i.label, i.checked])).toEqual([["a@x", false], ["Work key", true]]);
+        m.dispose();
+    });
+
+    it("shows the typed address and the mark, and its menu row keeps the key's name", async () => {
+        const typed = { ...key("k", "Work key"), context: { typed_email: { address: "made@up.example", by: null } } } as Account;
+        const m = mount({ accounts: [typed], links: [{ provider: "anthropic", account_id: "k" }] });
+        await flush();
+        expect(m.authEmail()).toBe("made@up.example · API");
+        expect(m.address()).toMatchObject({ key: true, missing: false, value: "made@up.example", by: null });
+        const rows = items(m);
+        expect(rows.filter((i) => i.type === "checkbox").map((i) => [i.label, i.sublabel])).toEqual([["made@up.example", "Work key · API"]]);
+        expect(rows.some((i) => i.label === "Change email…")).toBe(true);
+        m.dispose();
+    });
+
+    it("offers no typed address for a login whose provider reports one", async () => {
+        const m = mount({ accounts: [plan("p", "a@x")], links: [{ provider: "claude", account_id: "p" }] });
+        await flush();
+        // "a@x" has an "@": it is the reported address.
+        expect(m.address()).toBeUndefined();
+        expect(items(m).some((i) => i.label === "Change email…")).toBe(false);
         m.dispose();
     });
 

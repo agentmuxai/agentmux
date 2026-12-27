@@ -55,6 +55,11 @@ export interface AccountContext {
      */
     email?: string;
     /**
+     * An address typed for an account whose sign-in reports none, with the agent that added it (null: the person).
+     * Nothing checked it. Set with `identity.account.set_address`; a reported `email` replaces it.
+     */
+    typed_email?: { address: string; by?: string | null } | null;
+    /**
      * The organisation this login belongs to, filled in by srv only while two accounts of one provider
      * share the email (a personal and a Team sign-in): shown as `email (Organisation)`. There is one
      * login per email otherwise, so an account is just its email.
@@ -417,6 +422,12 @@ function accountToBackend(a: Account): Partial<IdentityAccount> {
     };
 }
 
+/** Store the address a form's field holds for an account; `undefined` means the field was not touched. */
+export async function saveTypedAddress(accountId: string, email: string | undefined): Promise<void> {
+    if (email === undefined) return;
+    await RpcApi.IdentityAccountSetAddressCommand(TabRpcClient, { account_id: accountId, email: email.trim() });
+}
+
 /** Pull the latest account list from the DB and update the cache.
  *
  * Latest-call-wins: two rapid `identityaccounts:changed` broadcasts (or a
@@ -479,11 +490,22 @@ export function primeAccountCache(): void {
  * tells two accounts on one provider apart
  * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
  */
+/**
+ * The address an account is known by: the one its provider reports, else the one typed for it (`typed`, with the
+ * agent that added it, or null for the person). A user name standing in `email` (Copilot's) is not an address.
+ */
+export function accountAddress(a: Pick<Account, "context">): { email: string; typed: boolean; by?: string | null } | undefined {
+    const reported = a.context?.email?.trim();
+    if (reported?.includes("@")) return { email: reported, typed: false };
+    const typed = a.context?.typed_email;
+    return typed?.address ? { email: typed.address, typed: true, by: typed.by ?? null } : undefined;
+}
+
 export function accountLabel(
     a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider">>,
     all?: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const base = a.context?.email || a.name;
+    const base = accountAddress(a)?.email || a.context?.email || a.name;
     return all ? sharedEmailLabel(a, base, all) : base;
 }
 
@@ -493,11 +515,11 @@ export function sharedEmailLabel(
     label: string,
     all: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const email = a.context?.email?.trim().toLowerCase();
+    const email = accountAddress(a)?.email.toLowerCase();
     const organization = a.context?.organization?.trim();
     if (!email || !organization) return label;
     const shared = all.filter(
-        (o) => o.context?.email?.trim().toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
+        (o) => accountAddress(o)?.email.toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
     );
     return shared.length >= 2 ? `${label} (${organization})` : label;
 }
@@ -510,7 +532,7 @@ export function boundAccountEmail(
 ): string | undefined {
     if (!linkedAccountId) return undefined;
     const a = accounts.find((x) => x.id === linkedAccountId);
-    if (!a?.context?.email) return undefined;
+    if (!a || !accountAddress(a)) return undefined;
     return accountLabel(a, accounts);
 }
 
@@ -704,7 +726,7 @@ export class IdentityViewModel implements ViewModel {
 
     // ── CRUD ────────────────────────────────────────────────────────────────
 
-    createAccount = async (data: Omit<Account, "id" | "status" | "created_at" | "updated_at">): Promise<void> => {
+    createAccount = async (data: Omit<Account, "id" | "status" | "created_at" | "updated_at">, email?: string): Promise<void> => {
         const now = new Date().toISOString();
         // Build a frontend-shape Account, then ship to backend. Backend mints
         // the canonical id + timestamps; we accept whatever it returns.
@@ -720,6 +742,7 @@ export class IdentityViewModel implements ViewModel {
                 TabRpcClient,
                 accountToBackend(draft),
             );
+            await saveTypedAddress(saved.id, email);
             await refreshAccountCache();
             this.setFormOpen(false);
             this.setEditingAccount(null);
@@ -733,7 +756,7 @@ export class IdentityViewModel implements ViewModel {
         }
     };
 
-    updateAccount = async (id: string, data: Partial<Omit<Account, "id" | "created_at">>): Promise<void> => {
+    updateAccount = async (id: string, data: Partial<Omit<Account, "id" | "created_at">>, email?: string): Promise<void> => {
         const existing = this.accountsAtom().find((a) => a.id === id);
         if (!existing) {
             this.setFormError(t("identityModel.notFound", { id }));
@@ -742,6 +765,7 @@ export class IdentityViewModel implements ViewModel {
         const merged: Account = { ...existing, ...data, updated_at: new Date().toISOString() };
         try {
             await RpcApi.UpsertIdentityAccountCommand(TabRpcClient, accountToBackend(merged));
+            await saveTypedAddress(id, email);
             await refreshAccountCache();
             this.setFormOpen(false);
             this.setEditingAccount(null);

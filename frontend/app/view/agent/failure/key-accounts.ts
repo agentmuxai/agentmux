@@ -6,7 +6,7 @@
 // `anthropic`, not `claude`, so the provider match the menu uses for plans does not see it; these
 // helpers are the one place that says what a key is, what it is called and where it is offered.
 
-import { accountLabel, boundAccountEmail, type Account } from "@/app/view/identity/identity-model";
+import { accountAddress, accountLabel, boundAccountEmail, type Account } from "@/app/view/identity/identity-model";
 import { resolveProviderAlias } from "../providers";
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 
@@ -23,9 +23,9 @@ function keyName(a: Pick<Account, "name" | "display_name">): string {
     return a.display_name?.trim() || a.name;
 }
 
-/** What the chip and its notices call a key: "Work key · API". */
-function keyLabel(a: Pick<Account, "name" | "display_name">): string {
-    return `${keyName(a)} · ${API_MARK}`;
+/** What the chip and its notices call a key: its address and the mark of what pays, or its name while it has none. */
+function keyLabel(a: Pick<Account, "name" | "display_name" | "context">): string {
+    return `${accountAddress(a)?.email ?? keyName(a)} · ${API_MARK}`;
 }
 
 /** What a plan or a key is called in the chip: a plan by its login, a key by its name and mark. */
@@ -49,10 +49,11 @@ export function currentAccountId(links: Array<{ provider: string; account_id: st
     return lastLinkedAccountId(links, providerId);
 }
 
-/** What the chip names the account the agent is on: a key by its name and mark, a plan by its login email. */
+/** The address the chip shows for the account the agent is on, a key's with its mark; none when it has none. */
 export function boundLabel(accounts: readonly Account[], linkedId: string | undefined): string | undefined {
     const bound = accounts.find((a) => a.id === linkedId);
-    return bound && isKeyAccount(bound) ? keyLabel(bound) : boundAccountEmail(accounts, linkedId);
+    if (!bound || !isKeyAccount(bound)) return boundAccountEmail(accounts, linkedId);
+    return accountAddress(bound) ? keyLabel(bound) : undefined;
 }
 
 /** The accounts the chip menu offers a providerId agent, newest first. A container agent is offered the same as a native one:
@@ -68,8 +69,9 @@ export function menuChoices(accounts: readonly Account[], providerId: string): A
 export function menuRow(a: Account, all: readonly Account[], current: string | undefined, quotaNote: string | undefined, click: () => void): ContextMenuItem {
     const key = isKeyAccount(a);
     return {
-        label: key ? keyName(a) : accountLabel(a, all),
-        sublabel: key ? API_MARK : quotaNote,
+        label: key ? (accountAddress(a)?.email ?? keyName(a)) : accountLabel(a, all),
+        // A key shown by its address keeps its name beside the mark: two keys can carry one address.
+        sublabel: key ? (accountAddress(a) ? `${keyName(a)} · ${API_MARK}` : API_MARK) : quotaNote,
         type: "checkbox",
         checked: a.id === current,
         click,

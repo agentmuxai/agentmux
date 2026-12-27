@@ -10,7 +10,11 @@ import type {
     IdentityViewModel,
     SecretRef,
 } from "./identity-model";
-import { PROVIDER_LABELS, refreshAccountCache } from "./identity-model";
+import {
+    PROVIDER_LABELS,
+    refreshAccountCache,
+    saveTypedAddress,
+} from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -20,7 +24,8 @@ import { supportsOAuth } from "@/app/view/accounts/oauth-catalog";
 import { isBrokeredGithub, isServiceOAuthAccount, reconnectScopes } from "@/app/view/accounts/oauth-account-state";
 import "./identity-view.scss";
 import "@/app/view/accounts/oauth-connect.scss";
-import { Button, CloseButton, TextInput } from "@/app/element/ui";
+import { Button, CloseButton, Field, TextInput } from "@/app/element/ui";
+import { isTypedAddress } from "@/app/view/agent/components/typed-address";
 import { focusOnOpen } from "@/util/focusutil";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
@@ -75,6 +80,9 @@ interface FormFields {
     kind: Accessor<AccountKind>;
     setKind: Setter<AccountKind>;
     displayName: Accessor<string>;
+    /** The address typed for the account, shown only while its provider reports none. */
+    email: Accessor<string>;
+    setEmail: (value: string) => void;
     setDisplayName: Setter<string>;
     secretBackend: Accessor<SecretRef["backend"]>;
     setSecretBackend: Setter<SecretRef["backend"]>;
@@ -128,6 +136,7 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [provider, setProvider] = createSignal<AccountProvider>(editing()?.provider ?? preset?.provider ?? "github");
     const [kind, setKind] = createSignal<AccountKind>(editing()?.kind ?? preset?.kind ?? "pat");
     const [displayName, setDisplayName] = createSignal(editing()?.display_name ?? "");
+    const [email, setEmail] = createSignal(editing()?.context.typed_email?.address ?? "");
     // A key kept in the Vault is shown and replaced like one in the keychain.
     const initialBackend = keepsPastedKey(editing() ?? {}) ? "keychain" : editing()?.secret_ref?.backend;
     const [secretBackend, setSecretBackend] = createSignal<SecretRef["backend"]>(initialBackend ?? "keychain");
@@ -144,7 +153,7 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [anthropicModel, setAnthropicModel] = createSignal(editing()?.context.anthropic_model ?? "");
     const [description, setDescription] = createSignal(editing()?.context.description ?? "");
     return {
-        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName,
+        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName, email, setEmail,
         secretBackend, setSecretBackend, secretEnvVar, setSecretEnvVar, secretSmPath, setSecretSmPath,
         secretSmJsonPath, setSecretSmJsonPath, secretValue, setSecretValue,
         ghUsername, setGhUsername, ghScopes, setGhScopes, awsProfile, setAwsProfile,
@@ -241,14 +250,27 @@ function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at
     };
 }
 
+/** The email field's text when it was changed, so a save that leaves it alone keeps who added the address. */
+function changedEmail({ f, editing }: FormCtx): string | undefined {
+    const typed = f.email().trim();
+    return typed === (editing()?.context.typed_email?.address ?? "") ? undefined : typed;
+}
+
+/** Whether the field holds something that cannot be an address. */
+const badEmail = (f: FormFields): boolean => !!f.email().trim() && !isTypedAddress(f.email().trim());
+
 function handleSubmit(ctx: FormCtx): void {
-    const { model, editing, isEdit } = ctx;
+    const { model, editing, isEdit, f } = ctx;
     const data = buildAccount(ctx);
     if (!data) return;
+    if (badEmail(f)) {
+        model["setFormError"](t("composerStrip.addressInvalid"));
+        return;
+    }
     if (isEdit()) {
-        model.updateAccount(editing()!.id, data);
+        model.updateAccount(editing()!.id, data, changedEmail(ctx));
     } else {
-        model.createAccount(data);
+        model.createAccount(data, changedEmail(ctx));
     }
 }
 
@@ -265,6 +287,10 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
     }
     if (!key.keychainKey().trim()) {
         key.setKeyError(t("accountForm.keyRequired"));
+        return;
+    }
+    if (badEmail(f)) {
+        key.setKeyError(t("composerStrip.addressInvalid"));
         return;
     }
     key.setKeyBusy(true);
@@ -288,6 +314,8 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
             key.setKeyError(res.error ?? t("accountForm.validationFailed"));
             return;
         }
+        // A new key drops the address typed for the old one, so only an address entered in this save is stored.
+        if (res.accountId) await saveTypedAddress(res.accountId, changedEmail(ctx));
         await refreshAccountCache();
         model.cancelForm();
     } catch (err) {
@@ -344,6 +372,12 @@ export function AccountForm({ model, inline }: { model: IdentityViewModel; inlin
                         placeholder={displayNamePlaceholder(f.provider())}
                     />
                 </FormField>
+
+                <Show when={!editing()?.context.email?.includes("@")}>
+                    <Field label={t("composerStrip.addressLabel")} description={t("composerStrip.addressHelp")} layout="compact">
+                        <TextInput type="text" inputMode="email" maxLength={254} value={f.email()} onInput={(e) => f.setEmail(e.currentTarget.value)} />
+                    </Field>
+                </Show>
 
                 <OAuthSection ctx={ctx} />
                 <SecretAndContextSections ctx={ctx} />
