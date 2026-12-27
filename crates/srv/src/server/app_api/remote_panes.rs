@@ -140,7 +140,7 @@ pub(crate) async fn send(panes: &Panes, req: &RemotePaneSendReq) -> Result<Remot
     let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok().filter(|u| !u.is_empty());
     match host.send(&req.agent, &req.message, &req.message_id, user.as_deref()).await {
         Ok((_, body)) => Ok(RemotePaneSendResult { status: body["state"].as_str().unwrap_or("accepted").to_string() }),
-        Err(refusal) => Err(refusal.send_text(&host.peer.hostname)),
+        Err(refusal) => Err(host.send_refused(&refusal)),
     }
 }
 

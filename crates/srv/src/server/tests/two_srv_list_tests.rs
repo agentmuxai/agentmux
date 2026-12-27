@@ -693,3 +693,33 @@ async fn an_open_view_is_told_when_drive_is_ticked_and_when_it_is_unticked() {
     until_send(&pane, "off").await;
     assert_eq!(pane.facts().connection, Some(Connection::Live), "the view stays");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_watch_is_unticked_the_watching_computer_says_who_stopped_it_not_that_they_are_unpaired() {
+    use crate::backend::remote_panes::pane::Panes;
+    let (host, own, _mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-stopped");
+    let (watcher, offer) = watcher_of(&host, &own, true).await;
+    let watcher_id = crate::server::lan_gate::origin::own_install_id(&watcher).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    take(&watcher, peers, &own, host.addr.ip(), offer(host.addr.port(), 1)).await;
+    let id = peers.computers()[0].id.clone();
+    let there = There::connect(peers, &id).await.unwrap();
+
+    // Unticked on the watched computer, before the watching one has heard: the token is refused.
+    tick(&host, &watcher_id, false, false).await;
+    let refusal = there.send(&agent.name, "still there?", &uuid::Uuid::new_v4().to_string(), None).await.unwrap_err();
+    assert_eq!(there.send_refused(&refusal), "studio no longer lets this computer watch it.");
+
+    // And once it has: the entry is gone, and what is asked of it still says whose doing that was.
+    let withdrawal = ViewerOffer { watch: false, port: 0, fingerprint: String::new(), ..offer(0, 2) };
+    take(&watcher, peers, &own, host.addr.ip(), withdrawal).await;
+    assert!(peers.computers().is_empty());
+    let answer = There::connect(peers, &id).await.err().expect("nothing is kept to connect with");
+    assert_eq!(answer, "studio no longer lets this computer watch it.");
+    let panes = Panes::new(peers);
+    let (reason, message) = ended(&panes.open(&id, &agent.name).unwrap()).await;
+    assert_eq!(reason, "withdrawn");
+    assert_eq!(message, "Access ended by studio: it no longer lets this computer watch it.");
+}

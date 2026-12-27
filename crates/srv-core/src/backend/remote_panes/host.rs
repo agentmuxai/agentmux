@@ -12,7 +12,27 @@ use super::key::ComputerKey;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::backend::viewer::client::{pinned_client_connecting, pinned_stream_client, ADDRESS_TIMEOUT};
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+/// The computers that stopped letting this one watch since this srv started: their names, by the pairing's id. What is
+/// asked of one after its entry is gone still says whose doing that was.
+static STOPPED: LazyLock<parking_lot::Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// The computer `name`, paired here as `id`, has stopped letting this one watch it.
+pub fn stopped_letting(id: &str, name: &str) {
+    STOPPED.lock().insert(id.to_string(), name.to_string());
+}
+
+/// The name of the computer paired here as `id`, when it was its own doing that the entry is gone.
+pub(crate) fn who_stopped(id: &str) -> Option<String> {
+    STOPPED.lock().get(id).cloned()
+}
+
+fn not_watching(name: &str) -> String {
+    format!("{name} no longer lets this computer watch it.")
+}
 
 /// A request that is not a stream.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -249,7 +269,10 @@ pub struct Host {
 impl Host {
     /// The host this computer paired with as `id`, with its token and key read from the secret store.
     pub async fn connect(peers: &'static Peers, id: &str) -> Result<Self, String> {
-        let peer = peers.computers().into_iter().find(|p| p.id == id).ok_or("That computer is no longer paired.")?;
+        let peer = peers.computers().into_iter().find(|p| p.id == id).ok_or_else(|| match who_stopped(id) {
+            Some(name) => not_watching(&name),
+            None => "This computer is not set up to watch that computer.".to_string(),
+        })?;
         // Keychain reads may wait on the OS: off the async workers.
         let (token_name, key_name) = (peer.secret_key(), peer.signing_key_secret());
         let (token, key) = tokio::task::spawn_blocking(move || Ok::<_, String>((peers.tokens().get(&token_name)?, peers.tokens().get(&key_name)?)))
@@ -263,6 +286,15 @@ impl Host {
             peer,
             token,
         })
+    }
+
+    /// What the person here is told when a send was refused. A computer that let this one in by its list was paired with
+    /// no code: it refusing the token means its ticks changed, not that the two are no longer paired.
+    pub fn send_refused(&self, refusal: &Refusal) -> String {
+        if refusal.unpaired() && !self.peer.install_id.is_empty() {
+            return not_watching(&self.peer.hostname);
+        }
+        refusal.send_text(&self.peer.hostname)
     }
 
     /// The same pairing, reached at `address`. What it accepts there is unchanged: the pinned certificate only.

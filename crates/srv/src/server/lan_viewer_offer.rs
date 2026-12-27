@@ -27,7 +27,7 @@ use serde_json::json;
 use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::remote_panes::by_list::{self, Offered};
-use crate::backend::remote_panes::host::Host;
+use crate::backend::remote_panes::host::{stopped_letting, Host};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::server::lan_gate::layer::OriginExt;
@@ -263,6 +263,7 @@ async fn apply(state: &AppState, peers: &'static Peers, host: &str, address: IpA
     let kept: Vec<Peer> = peers.computers().into_iter().filter(|p| p.install_id == host).collect();
     if !offer.watch {
         for old in kept {
+            stopped_letting(&old.id, &old.hostname);
             forget(peers, old.id).await;
         }
         return true;

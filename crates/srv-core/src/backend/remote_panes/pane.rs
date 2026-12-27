@@ -333,7 +333,11 @@ enum Lost {
 /// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
 async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
     let Some(kept) = peers.computers().into_iter().find(|p| p.id == pane.peer_id) else {
-        let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
+        // Ended by that computer: the pane says so, as one that was open at the time does.
+        if let Some(name) = host::who_stopped(&pane.peer_id) {
+            pane.facts.lock().listed_host = Some(name);
+        }
+        let message = "This computer is not set up to watch that computer any more. Open the agent again from Fleet.".to_string();
         return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
     };
     if !kept.install_id.is_empty() {
@@ -748,7 +752,7 @@ mod tests {
         let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
         let pane = RemotePane::new("gone", "demo");
         let refusal = open(&pane, peers, true).await.unwrap_err();
-        assert!(matches!(ending(&refusal, ""), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Pair again")));
+        assert!(matches!(ending(&refusal, ""), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Open the agent again")));
 
         // Kept on disk, but with no secrets to read (a keychain that refuses): not the end of it.
         let peer = crate::backend::tower::peers::Peer {
