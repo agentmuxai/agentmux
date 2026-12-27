@@ -10,16 +10,15 @@
 
 use tokio::process::Child;
 
+/// It waits for nothing before it begins to end them. A caller that is dropped at a wait, with the runtime for one, would
+/// leave the CLI running.
 pub(super) async fn kill_cli(child: &mut Child) {
     #[cfg(windows)]
-    if let Some(cli) = child.id() {
-        // Reads the process table, more than once.
-        if matches!(tokio::task::spawn_blocking(move || windows::spare_background_calls(cli)).await, Ok(true)) {
-            // What there is to end is ended: the whole tree would take the calls with it.
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return;
-        }
+    if child.id().is_some_and(windows::spare_background_calls) {
+        // What there is to end is ended: the whole tree would take the calls with it.
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return;
     }
     let _ = agentmux_common::process::kill_child_and_group(child).await;
 }
@@ -203,6 +202,21 @@ mod windows {
             agentmux_common::process::kill_tree(call);
             drop(mark);
             assert!(goes_on, "the background call's program ended with the CLI");
+        }
+
+        /// With no background call, and with one.
+        #[tokio::test]
+        async fn a_stop_that_is_dropped_at_its_first_wait_ends_the_cli_all_the_same() {
+            for in_the_background in [false, true] {
+                let (mut cli, call) = cli_with_two_programs();
+                let other = pinging(cli.id().unwrap(), "127.0.0.41").unwrap();
+                let mark = in_the_background.then(|| agentmux_common::background_call::mark(call).unwrap());
+                let _ = tokio::time::timeout(Duration::ZERO, super::super::kill_cli(&mut cli)).await;
+                let ended = within(|| !agentmux_procstats::is_running(other.key()) && cli.try_wait().unwrap().is_some());
+                agentmux_common::process::kill_tree(call);
+                drop(mark);
+                assert!(ended, "it goes on, in_the_background {in_the_background}");
+            }
         }
 
         #[tokio::test]
