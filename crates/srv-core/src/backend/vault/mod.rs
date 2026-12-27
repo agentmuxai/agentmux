@@ -1047,7 +1047,7 @@ pub struct KeyringState {
 /// Reads the lock state only: no dialog, and nothing noted.
 pub fn keyring_state() -> KeyringState {
     let vault_opens = seal::cached().is_some();
-    let keyring_locked = !vault_opens && crate::identity::linux_keyring::is_locked();
+    let keyring_locked = crate::identity::linux_keyring::is_locked();
     let can_lock = cfg!(target_os = "linux") && crate::identity::secret_store::backend_name() == "keychain";
     KeyringState { keyring_locked, vault_opens, can_lock }
 }
@@ -1055,7 +1055,7 @@ pub fn keyring_state() -> KeyringState {
 /// What a sign-in is told when a login's one-time code seed can't be read: the lock when that is why, else that there
 /// is none.
 pub fn no_code_seed(read_error: String) -> String {
-    if crate::identity::linux_keyring::is_locked() {
+    if seal::cached().is_none() && crate::identity::linux_keyring::is_locked() {
         return read_error;
     }
     "this login has no one-time code seed saved, so no code was typed".to_string()

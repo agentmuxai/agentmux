@@ -3912,6 +3912,7 @@
     "vault.import": "Import",
     "vault.export": "Export",
     "vault.keyringLocked": "The keyring on this computer is locked, so the Vault can't open its entries.",
+    "vault.keyringLockedOpen": "The keyring on this computer is locked. The Vault still opens, but sign-ins and keys kept in the keyring can't be read or saved until you unlock it.",
     "vault.vaults.change": "Change {{name}}",
     "vault.vaults.discardTitle": "Discard the changes to {{name}}?",
     "vault.vaults.discardAbout": "They are not saved.",
