@@ -236,6 +236,12 @@ function followTheSession(refresh: () => Promise<void>): void {
     });
 }
 
+/** `error`, less a refusal for a locked keyring once the keyring is open. */
+function lessUnlockedRefusal(error: string | null): string | null {
+    const delivery = muxbusDelivery();
+    return delivery && !delivery.keyring_locked && error?.includes("keyring is locked") ? null : error;
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -322,17 +328,11 @@ export function useMuxBusStatus(): MuxBusController {
 
     const isConfigured = () => cloudConfig.signIn() !== null;
 
-    // A refusal for a locked keyring is over once the keyring is open.
-    const currentError = () => {
-        const delivery = muxbusDelivery();
-        return delivery && !delivery.keyring_locked && error()?.includes("keyring is locked") ? null : error();
-    };
-
     return {
         status,
         loading,
         signingIn,
-        error: currentError,
+        error: () => lessUnlockedRefusal(error()),
         refresh,
         connect,
         cancel: cancelMuxBusLogin,
