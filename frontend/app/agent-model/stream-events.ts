@@ -91,6 +91,8 @@ export type StreamEvent =
 /** Closes open text/thinking runs after a failed attempt that srv retries or supersedes, without ending the pane's turn. */
 interface AttemptEndEvent {
     type: "attempt_end";
+    /** True during a busy-retry wait (no prompt in flight): settle the pane back to Idle after flushing the error text. */
+    settleIdle?: boolean;
 }
 
 /** Provider is rate-limited and retrying. Updates lastEventMs; shows "Rate limited…" in working row. */

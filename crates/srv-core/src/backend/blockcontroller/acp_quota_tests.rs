@@ -313,7 +313,7 @@ async fn a_retrying_busy_error_does_not_end_the_turn_as_failed_and_works_on_rese
     let busy_err = json!({ "jsonrpc": "2.0", "id": first["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
     p.reader.handle_line(busy_err.to_string());
     assert!(p.failure_events().is_empty(), "no failure event while waiting to resend");
-    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools during the wait");
+    assert!(p.transcript().contains("\"stopReason\":\"retrying\""), "closes the failed attempt and settles idle during the wait");
     assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not write TURN_ENDED_BY_ERROR during the wait");
 
     p.past_the_wait().await;

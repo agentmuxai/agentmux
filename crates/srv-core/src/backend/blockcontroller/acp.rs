@@ -55,8 +55,11 @@ pub const BLOCK_CONTROLLER_ACP: &str = "acp";
 /// mid-turn steering prompt while the first one still runs.
 const TURN_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"error"}}"#;
 /// Closes a failed attempt's text run and open tool calls in the transcript without ending the pane's turn or
-/// marking it failed (used when srv is about to retry a busy prompt or a queued next prompt is already in flight).
+/// marking it failed (used when a queued next prompt is already in flight).
 const ATTEMPT_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"attempt_error"}}"#;
+/// Same as [`ATTEMPT_ENDED_BY_ERROR`], for a busy-retry wait: also lets the pane settle back to Idle during the wait
+/// after the error text flushes, without marking the turn failed.
+const ATTEMPT_RETRYING: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"retrying"}}"#;
 
 // ---- ACP v1 messages (SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md) ----
 // Checked against @agentclientprotocol/sdk 0.26.0 (`PROTOCOL_VERSION = 1`).

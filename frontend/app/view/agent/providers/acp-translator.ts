@@ -69,6 +69,9 @@ export class AcpTranslator implements OutputTranslator {
             this.ended.clear();
             this.calls.clear();
             this.terminal.clear();
+            if (stopReason === "retrying") {
+                return [...ended, { type: "attempt_end", settleIdle: true }];
+            }
             if (stopReason === "attempt_error") {
                 return [...ended, { type: "attempt_end" }];
             }

@@ -1154,7 +1154,9 @@ impl AcpStdoutReader {
                 self.global_output_zone.as_deref(),
             );
             if state.turn_ended_by_error {
-                let marker = if state.busy_retrying || state.next_in_flight {
+                let marker = if state.busy_retrying {
+                    ATTEMPT_RETRYING
+                } else if state.next_in_flight {
                     ATTEMPT_ENDED_BY_ERROR
                 } else {
                     TURN_ENDED_BY_ERROR

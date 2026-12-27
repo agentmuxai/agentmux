@@ -973,12 +973,19 @@ describe("agent-pane-state reducer", () => {
             expect(ok.state.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
         });
 
-        it("busy retry sequence: error without TurnEnd, wait, resend, answer ends in Done.completed (not Failed)", () => {
+        it("busy retry sequence: inactive status, error flush, retrying marker settles Idle, resend, answer ends in Done.completed", () => {
             const s0 = ready(100);
             const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
-            // Busy error arrives with no TURN_ENDED_BY_ERROR: text flushes, then srv reports turn inactive during the wait.
-            const s2 = update(s1, { type: "StreamFlushObserved", addedCount: 1, at: 120 }).state;
-            const waiting = update(s2, { type: "ReconcileTurnActive", active: false, at: 130 }).state;
+            const running = update(s1, { type: "StreamSubscribe", at: 115 }).state;
+            expect(running.turnPhase.kind).toBe("Streaming");
+            // Real srv order: on_prompt_resolved publishes turn_active: false before append_line writes the error line.
+            const afterInactive = update(running, { type: "ReconcileTurnActive", active: false, at: 120 }).state;
+            expect(afterInactive.turnPhase).toEqual({ kind: "Idle" });
+            // The error line then flushes and re-promotes Idle -> Streaming.
+            const afterErrFlush = update(afterInactive, { type: "StreamFlushObserved", addedCount: 1, at: 125 }).state;
+            expect(afterErrFlush.turnPhase.kind).toBe("Streaming");
+            // srv's `retrying` marker (`attempt_end` with settleIdle) flushes and settles back to Idle (not Failed, not Working).
+            const waiting = update(afterErrFlush, { type: "ReconcileTurnActive", active: false, at: 130 }).state;
             expect(waiting.turnPhase).toEqual({ kind: "Idle" });
             expect(waiting.sessionStats).toBeNull();
             // srv resends after the wait: turn becomes active again (working).
