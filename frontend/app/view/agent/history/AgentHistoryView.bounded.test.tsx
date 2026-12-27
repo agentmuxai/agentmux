@@ -14,6 +14,7 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Emitter } from "@/util/emitter";
 import { TURN_TAIL_MAX_NODES } from "../../../agent-model/streaming-buffer";
+import { snapshot } from "@/app/store/agent-pane-layout-store";
 
 const STREAM = "g:agent:a1:current";
 const disk = { lines: [] as string[] };
@@ -38,11 +39,11 @@ vi.mock("@/app/store/mps", () => ({
     muxEventSubscribe: () => () => {},
 }));
 
-import { AgentHistoryView, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
+import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
 
 const NODES = 18_000;
 /** Tool calls per record: several nodes to a line, so one page of lines holds the whole conversation. */
-const PER_LINE = 12;
+const PER_LINE = 18;
 
 const ev = (event: object): string => JSON.stringify(event);
 const user = (message: string) => ev({ type: "user", message: { role: "user", content: message }, amx: { v: 1, verified: true, origin: { kind: "user" } } });
@@ -70,6 +71,9 @@ const flush = async (ms = 0) => {
 const rows = () => document.querySelectorAll(".agent-document-row").length;
 /** The tail's hard limit, and a few rows the window may add. */
 const BOUND = 2 * TURN_TAIL_MAX_NODES + 20;
+
+/** How many rows the list has, mounted or not: the windowed ones the layout holds and the mounted tail. */
+const listed = () => (snapshot("hist-b:history")?.orderedIds.length ?? 0) + rows();
 
 async function open(): Promise<void> {
     render(() => <AgentHistoryView blockId="hist-b" sourceBlockId="live-b" outputFormat={() => "claude-stream-json"} />);
@@ -106,6 +110,8 @@ describe.each([
     ])("puts a bounded number of rows on the page: %s", async (_case, unanswered) => {
         disk.lines = conversation(NODES, turn, unanswered);
         await open();
+        expect(disk.lines.length).toBeLessThanOrEqual(HISTORY_PAGE);
+        expect(listed()).toBeGreaterThanOrEqual(NODES);
         expect(rows()).toBeGreaterThan(0);
         expect(rows()).toBeLessThanOrEqual(BOUND);
     });
@@ -124,5 +130,16 @@ describe.each([
         await flush(2 * HISTORY_PUBLISH_MIN_INTERVAL_MS);
         expect(rows()).toBeGreaterThan(0);
         expect(rows()).toBeLessThanOrEqual(BOUND);
+    });
+});
+
+describe("closing History", () => {
+    it("takes its rows and its layout with it", async () => {
+        disk.lines = conversation(360, 36, false);
+        await open();
+        expect(rows()).toBeGreaterThan(0);
+        cleanup();
+        expect(rows()).toBe(0);
+        expect(snapshot("hist-b:history")).toBeNull();
     });
 });
