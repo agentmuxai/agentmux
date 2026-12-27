@@ -367,6 +367,7 @@ async fn an_agent_that_left_the_closed_pane_is_not_taken_from_the_pane_it_went_t
         let Some(agent) = Agent::new(kind) else { return };
         let kept = agent.pane(&state, None);
         assert_eq!(show(&state, &kept), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}: it is up before it is taken");
         change(&state, &kept, serde_json::json!({ "agent:parked": true }));
         let [has_it, shown, asked] = [(); 3].map(|_| agent.pane(&state, Some(&kept)));
         let show_it = |id: String| {
