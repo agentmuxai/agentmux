@@ -528,7 +528,6 @@ async fn a_message_that_waits_behind_a_turn_comes_along_to_the_pane_the_agent_go
     for kind in ["subprocess", "app-server"] {
         for asked in ["Move here", "shown"] {
             let Some(agent) = Agent::new(kind) else { return };
-            named(&state, &agent);
             let holder = agent.pane(&state, None);
             show(&state, &holder);
             if kind == "subprocess" {
@@ -536,6 +535,8 @@ async fn a_message_that_waits_behind_a_turn_comes_along_to_the_pane_the_agent_go
             }
             assert_eq!(agent.starts(1).await, 1, "{kind}");
             message(&state, &holder).await.unwrap();
+            // A draft is kept for an agent with a row. With one, a turn asks for an account, which the stand-in has none of.
+            named(&state, &agent);
             let here = agent.pane(&state, Some(&holder));
 
             in_a_turn(&holder, false);
