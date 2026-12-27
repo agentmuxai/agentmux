@@ -512,6 +512,60 @@ describe("useAgentActivitySummary — trigger", () => {
         dispose();
     });
 
+    it("delayed write: first message refused with rollback held back, second message counts as turn 1 and refusal leaves no count", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+
+        // Fresh session: no turn count, no last prompt yet
+        expect(hub.meta["term:human_turns"]).toBeUndefined();
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+
+        // Request A submitted and refused
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "refused A" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Write A lands in block meta (showing A's words), but rollback A is still in flight
+        if (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:last_prompt"]).toBe("refused A");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Request B submitted while A's rollback is held back (still in queue)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "message B" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Flush all pending writes (A's held-back rollback and B's rollback)
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // Afterwards: no last message and no count remain!
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+        expect(hub.meta["term:human_turns"]).toBeUndefined();
+        dispose();
+    });
+
     it("baseline after rollback: request A refused (rollback late), B accepted, C refused restores B", async () => {
         hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
         const queue: (() => void)[] = [];

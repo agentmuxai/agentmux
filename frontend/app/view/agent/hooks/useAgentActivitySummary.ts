@@ -270,7 +270,7 @@ function handleSubmit(
     // If a later message was accepted, advance baseline to the accepted message.
     const fromMetaTurns = typeof meta?.[META_HUMAN_TURNS] === "number" ? meta[META_HUMAN_TURNS] : 0;
     const fromAcceptedTurns = typeof state.acceptedMeta?.humanTurns === "number" ? state.acceptedMeta.humanTurns : 0;
-    const fromBaselineTurns = typeof state.capturedBaseline?.humanTurns === "number" ? state.capturedBaseline.humanTurns : -1;
+    const fromBaselineTurns = typeof state.capturedBaseline?.humanTurns === "number" ? state.capturedBaseline.humanTurns : 0;
 
     if (!state.capturedBaseline || fromAcceptedTurns > fromBaselineTurns) {
         state.capturedBaseline = (state.acceptedMeta && fromAcceptedTurns >= fromMetaTurns)
