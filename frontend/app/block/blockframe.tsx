@@ -153,8 +153,8 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     // pick (`frame:hue`) read as the slot nearest it.
     const pickOf = (b: Block) => slotOf((b?.meta?.["frame:color"] ?? b?.meta?.["frame:hue"]) as string | number | null | undefined);
     const currentSlot = pickOf(blockData);
-    // Only real agent panes have an identity color to persist into — see
-    // setPaneColor's own doc comment for why "Default" never passes this.
+    // Only real agent panes have an identity color to persist into, and a backdrop
+    // that may follow the border (setPaneColor's own doc comment).
     const agentId = blockData?.meta?.agentId as string | undefined;
     const isLight = isLightThemeActive();
     // A colour pick leaves the menu open: the person tries one colour after another.
@@ -175,7 +175,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
             checked: !currentSlot,
             live: () => ({ checked: !pickOf(now()) }),
             keepOpen: true,
-            click: () => setPaneColor(blockData.oid, null),
+            click: () => setPaneColor(blockData.oid, null, agentId),
         },
         { type: "separator" as const },
         ...PALETTE.filter((slot) => !slot.neutral).map(colorItem),

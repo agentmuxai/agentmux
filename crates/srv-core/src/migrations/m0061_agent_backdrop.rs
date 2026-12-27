@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Gives every existing agent its backdrop, once (`docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md` §8.1).
+//! Gives every existing agent its backdrop, once (`docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md` §9.1).
 //!
 //! An agent that has one on a saved pane keeps it: every pane keeps its own, and the one most of its panes have is
 //! saved with the agent (between equals, the one on the first pane by id). Every other agent follows its border

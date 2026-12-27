@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The backdrop an agent's panes are born with, kept with the agent as `ui:backdrop` in the per-agent content store
-//! (`docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md` §8.1). It follows the agent's border colour until the
+//! (`docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md` §9.1). It follows the agent's border colour until the
 //! person picks a backdrop on one of its panes; from then on it is that pick, None included. The frontend reads the
 //! same values (`frontend/app/backdrop/agent-backdrop.ts`), and a pane keeps the record it was born with as block
 //! meta `backdrop`.

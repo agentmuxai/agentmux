@@ -3,7 +3,7 @@
 
 /**
  * The backdrop an agent's panes are born with, kept with the agent as `ui:backdrop`
- * (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md §8.1). It follows the agent's border colour until the person
+ * (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md §9.1). It follows the agent's border colour until the person
  * picks a backdrop on one of its panes; from then on it is that pick, None included. srv reads the same values
  * (`backend/agent_backdrop.rs`).
  */
