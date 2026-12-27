@@ -126,6 +126,8 @@ pub(crate) mod blockfile;
 mod open_tail;
 pub(crate) mod session;
 mod identity;
+#[cfg(test)]
+pub(crate) use identity::link_account;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
