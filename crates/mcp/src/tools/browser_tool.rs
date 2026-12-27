@@ -43,6 +43,7 @@ pub(super) const ACTS: &[Act] = &[
         rename: &[("until_text", "text"), ("until_url", "url_contains"), ("until_gone", "gone"), ("until_state", "state")],
     },
     Act { action: "eval", tool: "BrowserEval", rename: &[] },
+    Act { action: "watch", tool: "BrowserWatch", rename: &[] },
     Act { action: "handoff", tool: "BrowserHandoff", rename: &[] },
     Act { action: "handoff_status", tool: "BrowserHandoffStatus", rename: &[] },
     Act { action: "request_status", tool: "BrowserRequestStatus", rename: &[] },

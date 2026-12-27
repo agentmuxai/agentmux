@@ -413,6 +413,40 @@ pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {
     Some((repo, n.parse().ok().filter(|n| *n > 0)?))
 }
 
+/// `12` or `#12`: a pull-request number with no repository of its own.
+pub fn bare_pr_number(link: &str) -> bool {
+    let link = link.trim();
+    let digits = link.strip_prefix('#').unwrap_or(link);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The address to store for `link`. A bare number on a card that names no repository is read in
+/// `checkout` and returned as a pull-request address. `checkout` is not stored. A bare number that
+/// names no GitHub repository is an error. Any other link is returned unchanged.
+pub fn address_for_card(link: &str, card_repo: &str, checkout: &str) -> Result<String, ()> {
+    let link = link.trim();
+    let named = parse_pr_ref(link, card_repo).is_some() || !bare_pr_number(link) || !card_repo.trim().is_empty();
+    if named {
+        return Ok(link.to_string());
+    }
+    match parse_pr_ref(link, checkout) {
+        Some((repo, n)) => Ok(pr_url(&repo, n)),
+        None => Err(()),
+    }
+}
+
+/// The pull request `link` names. A bare number is read in the card's repository, or in `checkout`
+/// when the card names none. `checkout` is not stored.
+pub fn parse_pr_for_card(link: &str, card_repo: &str, checkout: &str) -> Option<(String, u64)> {
+    if let Some(found) = parse_pr_ref(link, card_repo) {
+        return Some(found);
+    }
+    if card_repo.trim().is_empty() && bare_pr_number(link) {
+        return parse_pr_ref(link, checkout);
+    }
+    None
+}
+
 /// The address of a pull request.
 pub fn pr_url(repo: &str, number: u64) -> String {
     format!("https://github.com/{repo}/pull/{number}")

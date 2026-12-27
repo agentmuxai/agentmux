@@ -274,6 +274,7 @@ POST /api/v1/ui/browser/take_control	Always
 POST /api/v1/ui/browser/terminal	Always
 POST /api/v1/ui/browser/vault_fill	Always
 POST /api/v1/ui/browser/wait_for	Never
+POST /api/v1/ui/browser/watch	Always
 POST /api/v1/ui/browser/zoom	Always
 POST /api/v1/ui/capture_mask	Never
 POST /api/v1/ui/click	Always

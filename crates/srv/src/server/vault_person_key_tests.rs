@@ -6,7 +6,6 @@
 //! `tests/local_session_route_tests.rs`, which asks every person-only route the same way.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -119,7 +118,7 @@ async fn a_decline_answers_the_request_and_writes_nothing() {
 #[tokio::test]
 async fn a_refused_key_never_takes_the_writes_slot_and_two_writes_wait_for_each_other() {
     let state = state();
-    GATE_ENABLED.store(true, Ordering::Relaxed);
+    GATE_ENABLED.set(true);
     *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
     let long = "x".repeat(MAX_KEY_CHARS + 1);
     for bad in ["", "   ", "two\nlines", long.as_str()] {
@@ -134,7 +133,7 @@ async fn a_refused_key_never_takes_the_writes_slot_and_two_writes_wait_for_each_
     let (second, answer) = said(save(&state, body(KEY, "")).await).await;
     assert_eq!(second, StatusCode::TOO_MANY_REQUESTS, "{answer}");
     *LAST.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|e| e.into_inner()) = None;
-    GATE_ENABLED.store(false, Ordering::Relaxed);
+    GATE_ENABLED.set(false);
 }
 
 // ---- One request is answered once ----

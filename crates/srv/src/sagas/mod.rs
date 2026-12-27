@@ -53,6 +53,7 @@ pub mod agent_teardown;
 pub(crate) mod teardown_hooks;
 pub(crate) mod durable_sessions;
 pub mod close_pane;
+mod cut_off_close;
 pub mod delete_block;
 pub mod delete_tab;
 pub mod delete_workspace;
@@ -61,6 +62,8 @@ pub mod orphan_reaper;
 pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
+#[cfg(test)]
+mod cut_off_close_tests;
 #[cfg(test)]
 mod late_blocks_tests;
 #[cfg(test)]
