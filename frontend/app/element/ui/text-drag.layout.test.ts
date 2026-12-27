@@ -123,6 +123,8 @@ interface Slow {
     from: (width: number) => number;
     out: "left" | "right";
     selected?: boolean;
+    /** The field holds more than it shows, and scrolls under the held button after this many one-pixel moves. */
+    scrollAfter?: number;
 }
 
 /**
@@ -138,11 +140,19 @@ const slowDrag = (how: Slow) => async (p: DrivenPage): Promise<Sel[]> => {
     const x = r.left + how.from(r.right - r.left);
     const y = r.top + 9;
     if (how.selected) await p.eval(`(() => { const f = document.getElementById("f"); f.focus(); f.select(); })()`);
+    if (how.scrollAfter !== undefined) await p.eval(`(() => { const f = document.getElementById("f"); f.value = ${JSON.stringify(`${TEXT} `.repeat(4))}; f.setSelectionRange(0, 0); f.scrollTop = 0; })()`);
     await p.mouse("mouseMoved", x, y);
     await p.mouse("mousePressed", x, y);
     let at = x;
     const [end, step] = how.out === "left" ? [r.left - 20, -1] : [r.right + 20, 1];
-    while (step * (end - at) > 0) await p.mouse("mouseMoved", (at += step), y);
+    for (let moves = 0; step * (end - at) > 0; moves++) {
+        if (moves === how.scrollAfter) {
+            await p.eval(`document.getElementById("f").scrollTop = 32`);
+            // The scroll event comes with the next frame.
+            await new Promise((res) => setTimeout(res, 100));
+        }
+        await p.mouse("mouseMoved", (at += step), y);
+    }
     await new Promise((res) => setTimeout(res, 60));
     await p.mouse("mouseReleased", at, y);
     await new Promise((res) => setTimeout(res, 100));
@@ -185,6 +195,15 @@ describe.skipIf(!BROWSER)("a selection drag out of a text field", () => {
         const [moved, control] = await both({ from: (width) => width * 0.4, out: "left" });
         expect(moved).toEqual(control);
     }, 120_000);
+
+    // The engine takes the character under the press when the pointer first moves, and keeps it: a scroll before that
+    // moves what is there, a scroll after it does not.
+    it("starts where a plain text box does, when the field scrolls under the held button before the drag is marked", async () => {
+        for (const scrollAfter of [0, 2]) {
+            const [moved, control] = await both({ from: (width) => width * 0.4, out: "left", scrollAfter });
+            expect(moved, `scrolled after ${scrollAfter} moves`).toEqual(control);
+        }
+    }, 240_000);
 
     // Only macOS starts a new selection from a press inside one: elsewhere the press picks the selected text up to move it.
     it.skipIf(process.platform !== "darwin")("selects from the press, when a quick drag starts inside a selection", async () => {
