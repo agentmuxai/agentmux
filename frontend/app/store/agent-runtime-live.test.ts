@@ -178,14 +178,14 @@ describe("openAgentInActiveTab", () => {
             paneResult = async () => {
                 throw new Error("no tab");
             };
-            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe(held);
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe("Ada (host) and Aria (container) share a folder");
         });
 
         it("makes no pane for any other refusal", async () => {
             openResult = async () => {
                 throw new Error("AGENT_LIVE_ELSEWHERE: it runs in another AgentMux");
             };
-            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBe("AGENT_LIVE_ELSEWHERE: it runs in another AgentMux");
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" }), "the words, without srv's code").toBe("it runs in another AgentMux");
             expect(createBlock).not.toHaveBeenCalled();
         });
     });
