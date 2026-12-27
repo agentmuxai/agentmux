@@ -51,15 +51,30 @@ export interface NodeSettler {
     start: () => void;
     /** Stop at once, leaving the position where it is. */
     cancel: () => void;
+    /** Rows were just measured, before the paint: a jump that is landing aims again in this same frame. */
+    measured: () => void;
+    /** A jump is landing, and the person has not taken over since it started. */
     active: () => boolean;
 }
 
 export function createNodeSettler(host: NodeSettlerHost): NodeSettler {
     let raf = 0;
     let running = false;
+    let wasActive = false;
     // Bumped by every start and cancel: a frame that finds it changed belongs to a jump that is over.
     let token = 0;
 
+    let aimed: number | null = null;
+    let quiet = 0;
+    /** Moves to the aim if it is another one by now; false when it is the same. */
+    const reaim = (aim: number): boolean => {
+        if (aimed !== null && Math.abs(aim - aimed) < SAME_AIM_PX) return false;
+        host.write(aim);
+        aimed = aim;
+        quiet = 0;
+        return true;
+    };
+    const takenOver = (): boolean => !wasActive && host.userActive();
     const stop = (): void => {
         token++;
         running = false;
@@ -74,31 +89,30 @@ export function createNodeSettler(host: NodeSettlerHost): NodeSettler {
             running = true;
             const startedAt = host.now();
             const key = host.viewKey();
-            const wasActive = host.userActive();
-            let aimed = host.aim();
+            wasActive = host.userActive();
+            aimed = host.aim();
             if (aimed !== null) host.write(aimed);
-            let quiet = 0;
+            quiet = 0;
             const tick = (): void => {
                 raf = 0;
                 if (mine !== token) return;
                 // Input that began after the jump ends it; one already open when the jump started cannot be told
                 // apart from the person's last flick, so it is let be.
-                if ((!wasActive && host.userActive()) || host.viewKey() !== key) return stop();
+                if (takenOver() || host.viewKey() !== key) return stop();
                 const aim = host.aim();
-                if (aim !== null && (aimed === null || Math.abs(aim - aimed) >= SAME_AIM_PX)) {
-                    host.write(aim);
-                    aimed = aim;
-                    quiet = 0;
-                } else if (aim !== null) {
-                    // The aim holding counts only once the layout has caught up with where the page is.
-                    quiet = host.ready() ? quiet + 1 : 0;
-                }
+                // The aim holding counts only once the layout has caught up with where the page is.
+                if (aim !== null) quiet = !reaim(aim) && host.ready() ? quiet + 1 : 0;
                 if (quiet >= SETTLE_NODE_QUIET_FRAMES || host.now() - startedAt >= SETTLE_NODE_MAX_MS) return stop();
                 raf = host.frame(tick);
             };
             raf = host.frame(tick);
         },
         cancel: stop,
-        active: () => running,
+        measured() {
+            if (!running || takenOver()) return;
+            const aim = host.aim();
+            if (aim !== null) reaim(aim);
+        },
+        active: () => running && !takenOver(),
     };
 }
