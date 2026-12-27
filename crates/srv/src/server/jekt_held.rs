@@ -237,7 +237,7 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
 
 /// Drops the held messages whose time ran out, tells their senders and whoever watches their agents, and answers the
 /// targets that still have some.
-async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
+pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     let mstore = state.mstore.clone();
     let (targets, expired) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();

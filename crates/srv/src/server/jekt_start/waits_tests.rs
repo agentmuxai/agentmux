@@ -503,28 +503,31 @@ async fn a_held_ask_that_gets_through_before_its_lead_heard_of_a_failure_says_no
     assert_eq!(notes_to(&w.lead_pane), 1);
 }
 
-/// [`held_ask`], with a deadline from its sender `ttl_ms` from now.
-async fn held_ask_until(w: &StoppedWorker, id: &str, ttl_ms: i64) {
-    let expires_at_ms = Some(agentmux_common::time::now_ms() + ttl_ms);
+const HOUR_MS: i64 = 3_600_000;
+
+/// [`held_ask`], with a deadline from its sender an hour from now: no try in a test is late for it, however loaded the machine.
+async fn held_ask_until_in_an_hour(w: &StoppedWorker, id: &str) {
+    let expires_at_ms = Some(agentmux_common::time::now_ms() + HOUR_MS);
     let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), expires_at_ms, ..message(&w.worker, id, None, Some("urgent")) };
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     keep(&w.state, &w.worker, &req, 0, "");
 }
 
-/// Past the deadline of a [`held_ask_until`] of 1.5 seconds.
-async fn past_the_deadline() {
-    tokio::time::sleep(std::time::Duration::from_millis(1_600)).await;
+/// The expiry sweep as it runs after the deadline of a [`held_ask_until_in_an_hour`], a minute after the last note.
+async fn sweep_after_the_deadline(w: &StoppedWorker) {
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    crate::server::jekt_held::drop_expired(&w.state, agentmux_common::time::now_ms() + 2 * HOUR_MS).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 }
 
 /// A held ask whose deadline passes after a failed try: its lead, told of the failure, hears that it was dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_ask_that_expires_after_a_failed_try_notes_the_lead_once_more() {
     let w = stopped_worker().await;
-    held_ask_until(&w, "expires", 1_500).await;
+    held_ask_until_in_an_hour(&w, "expires").await;
     try_again(&w).await;
     assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
-    past_the_deadline().await;
-    try_again(&w).await;
+    sweep_after_the_deadline(&w).await;
     assert_eq!(still_held(&w), 0, "expired");
     assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told it was dropped");
     try_again(&w).await;
@@ -565,11 +568,10 @@ async fn a_held_ask_refused_for_good_after_a_failed_try_notes_the_lead_once_more
 async fn a_held_ask_that_expires_before_its_lead_heard_of_a_failure_says_nothing_more() {
     let w = stopped_worker().await;
     worker_exited(&w).await;
-    held_ask_until(&w, "short-lived", 1_500).await;
+    held_ask_until_in_an_hour(&w, "short-lived").await;
     try_now(&w).await;
     assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
-    past_the_deadline().await;
-    try_again(&w).await;
+    sweep_after_the_deadline(&w).await;
     assert_eq!(still_held(&w), 0, "expired");
     assert_eq!(notes_to(&w.lead_pane), 1);
 }
