@@ -183,10 +183,16 @@ function sendPendingTitleRequest(blockId: string, req: PendingTitleRequest): voi
 
 function performRollback(blockId: string): void {
     const s = getBlockState(blockId);
-    cancelPendingTitle(s);
     if (!s.pendingRollback) return;
     const rollback = s.pendingRollback;
     s.pendingRollback = null;
+    // Only cancel a pending title request if it was scheduled for the rolled-back turn
+    // (or a turn after the rollback baseline). A scheduled request from an earlier
+    // accepted turn that is still within its delay should be preserved.
+    const rolledBackTurns = typeof rollback.humanTurns === "number" ? rollback.humanTurns : null;
+    if (s.pendingTitleRequest && (rolledBackTurns == null || s.pendingTitleRequest.turn > rolledBackTurns)) {
+        cancelPendingTitle(s);
+    }
     rewindHumanTurns(blockId, rollback.humanTurns);
     s.rollbackInFlight = true;
     // Let the rollback wait for any in-flight write to land first so order is preserved.
@@ -222,8 +228,6 @@ function handleSubmit(
         state.capturedBaseline = null;
         return;
     }
-
-    cancelPendingTitle(state);
 
     const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
 
@@ -276,9 +280,10 @@ function handleSubmit(
     // not the easy answer (title-schedule.ts `isTitleAged`).
     const request = titleRequest(hasTitle, turn, isTitleAged(meta, turn, Date.now()));
     if (request === "none") {
-        state.pendingTitleRequest = null;
         return;
     }
+
+    cancelPendingTitle(state);
     const rootWidth = getRootWidth() ?? 400;
     const textWidth = Math.max(0, rootWidth - 280);
     const wordTarget = Math.max(5, Math.min(12, Math.floor(textWidth / 48)));

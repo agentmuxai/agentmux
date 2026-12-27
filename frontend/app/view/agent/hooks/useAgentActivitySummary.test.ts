@@ -848,6 +848,56 @@ describe("useAgentActivitySummary — schedule (hardening PR 3)", () => {
         expect(hub.activitySummary).toHaveBeenCalledTimes(1);
         dispose();
     });
+
+    it("preserves a scheduled title request when the next submission within the delay is unscheduled", async () => {
+        hub.activitySummary.mockImplementation(() => Promise.resolve({ summary: "New title", tokens: null }));
+        hub.meta = { "term:ambient_summary": "Fix the login race", "term:human_turns": 1 };
+        judgedNow(1);
+        const { setPhase, dispose } = setup();
+
+        // Turn 2 is scheduled to request a title
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "message 2" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        // Turn 2 finishes quickly before the 2s title delay expires
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 2500 });
+
+        // Turn 3 is submitted immediately (within the 2s delay) and is unscheduled
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "message 3" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
+        await flush();
+
+        // The scheduled title request from turn 2 must still have fired
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        expect(hub.activitySummary.mock.calls[0][1].turn).toBe(2);
+        dispose();
+    });
+
+    it("preserves a scheduled title request when a subsequent unscheduled turn is refused within the delay", async () => {
+        hub.activitySummary.mockImplementation(() => Promise.resolve({ summary: "New title", tokens: null }));
+        hub.meta = { "term:ambient_summary": "Fix the login race", "term:human_turns": 1 };
+        judgedNow(1);
+        const { setPhase, dispose } = setup();
+
+        // Turn 2 is scheduled to request a title
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "message 2" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 2500 });
+
+        // Turn 3 is submitted immediately (within 2s) and fails to start (refused)
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "message 3 refused" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
+        await flush();
+
+        // The scheduled title request from turn 2 must still fire
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        expect(hub.activitySummary.mock.calls[0][1].turn).toBe(2);
+        dispose();
+    });
 });
 
 
