@@ -16,7 +16,7 @@ vi.mock("@/app/store/mos", () => ({
     reloadMuxObject: () => reloadMuxObject(),
 }));
 
-import { createKeyringGate, envIsSealed, waitsForKeyring } from "./keyring-wait";
+import { createKeyringGate, envIsSealed, paneLoad, waitsForKeyring } from "./keyring-wait";
 
 const SEALED = "agentmux-sealed-block-env:1:00ff";
 const sealedMeta = () => ({ "cmd:env": { AGENTMUX_AGENT_ID: SEALED, UNSET: "" } });
@@ -52,7 +52,7 @@ describe("createKeyringGate", () => {
         expect(waitsForKeyring("plain")).toBe(false);
     });
 
-    it("waits while the keyring is locked and starts once, after it is unlocked and the pane is read again", async () => {
+    it("waits while the keyring is locked and, after the unlock, has the pane read again and loaded anew", async () => {
         const start = vi.fn(async () => {});
         const gate = createKeyringGate("locked");
         void gate.start(start);
@@ -62,10 +62,16 @@ describe("createKeyringGate", () => {
         expect(waitsForKeyring("locked")).toBe(true);
         expect(reloadMuxObject).not.toHaveBeenCalled();
 
+        expect(paneLoad("locked")).toBe(1);
+
         loadVaultKeyring.mockResolvedValue({ keyring_locked: false });
         await vi.advanceTimersByTimeAsync(10_000);
-        expect(start).toHaveBeenCalledOnce();
+        // The history it showed was read without the key, so the view loads again and starts from there.
+        expect(paneLoad("locked")).toBe(2);
+        expect(start).not.toHaveBeenCalled();
         expect(waitsForKeyring("locked")).toBe(false);
+        await createKeyringGate("locked").start(start);
+        expect(start).toHaveBeenCalledOnce();
     });
 
     it("keeps waiting when a look at the keyring fails", async () => {
@@ -85,6 +91,7 @@ describe("createKeyringGate", () => {
         void createKeyringGate("lost-key").start(start);
         await vi.advanceTimersByTimeAsync(30_000);
         expect(start).toHaveBeenCalledOnce();
+        expect(paneLoad("lost-key")).toBe(1);
         expect(waitsForKeyring("lost-key")).toBe(false);
     });
 
