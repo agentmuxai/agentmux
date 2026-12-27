@@ -28,11 +28,27 @@ function mount(opts: { grant?: string; live?: boolean; answers?: string[] } = {}
     );
     drive.learn(opts.grant ?? "allowed");
     const [ended, setEnded] = createSignal(false);
-    const view = render(() => <RemoteComposer drive={drive} host={() => "Atrium"} agent={() => "Posa"} live={() => opts.live ?? true} ended={ended} />);
-    return { ...view, drive, sent, end: () => setEnded(true) };
+    const [held, setHeld] = createSignal<string | undefined>(undefined);
+    const view = render(() => <RemoteComposer drive={drive} host={() => "Atrium"} agent={() => "Posa"} live={() => opts.live ?? true} ended={ended} held={held} />);
+    return { ...view, drive, sent, end: () => setEnded(true), hold: setHeld };
 }
 
 describe("RemoteComposer", () => {
+    it("while the other computer holds the view, says that and not that Can drive is off, and keeps unsent text", () => {
+        const view = mount();
+        view.drive.start();
+        fireEvent.input(screen.getByRole("textbox"), { target: { value: "half a thought" } });
+        view.drive.learn("off");
+        view.hold("Atrium is not letting this computer watch it now.");
+        expect(view.container.textContent).toContain("Atrium is not letting this computer watch it now.");
+        expect(view.container.textContent).not.toContain("has not let this computer drive");
+        expect(screen.queryByRole("button", { name: "Drive" })).toBeNull();
+        expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("half a thought");
+        view.drive.learn("allowed");
+        view.hold(undefined);
+        expect(screen.getByRole("button", { name: "Drive" })).toBeTruthy();
+    });
+
     it("opens watching: a Drive button and no text box", () => {
         mount();
         expect(screen.getByRole("button", { name: "Drive" })).toBeTruthy();

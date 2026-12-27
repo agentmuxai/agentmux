@@ -160,6 +160,8 @@ export function AgentComposerRegion(props: {
                         agent={() => remote().target.agent}
                         live={() => remote().connection().state === "live"}
                         ended={() => remote().connection().state === "ended"}
+                        // Only a view on hold reconnects with a message of its own.
+                        held={() => (remote().connection().state === "reconnecting" ? remote().connection().message : undefined)}
                     />
                 )}
             </Show>

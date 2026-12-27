@@ -81,6 +81,24 @@ describe("a computer's ticks", () => {
         expect(set).toHaveBeenCalledWith(expect.anything(), true, true);
     });
 
+    it("brings the Drive question into view, so its buttons are not below the panel's edge", async () => {
+        // Frames an earlier test left queued run first.
+        await new Promise((done) => requestAnimationFrame(done));
+        const seen: unknown[] = [];
+        const before = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+            seen.push([this.textContent?.includes("Allow driving"), how]);
+        };
+        try {
+            const { drive } = panel(computer({ watch: true }));
+            fireEvent.click(drive);
+            await new Promise((done) => requestAnimationFrame(done));
+            expect(seen).toEqual([[true, { block: "nearest" }]]);
+        } finally {
+            Element.prototype.scrollIntoView = before;
+        }
+    });
+
     it("unticks Drive at once, and unticking Watch takes Drive with it", () => {
         const on = panel(computer({ watch: true, drive: true }));
         fireEvent.click(on.drive);

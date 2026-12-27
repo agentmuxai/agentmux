@@ -106,6 +106,8 @@ export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }):
             </div>
             <div class="lan-pair-note">{t("lanComputers.driveNote")}</div>
             <Show when={asking() && props.c.watch && !props.c.drive}>
+                {/* The network panel may be too short to show it where it opens: it is brought into view. */}
+                <div ref={(el) => requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest" }))}>
                 <ConfirmPanel
                     title={t("settings.devices.driveConfirm.title", { name: props.c.name })}
                     confirmLabel={t("settings.devices.driveConfirm.confirm")}
@@ -118,6 +120,7 @@ export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }):
                 >
                     {t("settings.devices.driveConfirm.body", { name: props.c.name })}
                 </ConfirmPanel>
+                </div>
             </Show>
             <Show when={whyNot()}>
                 {(key) => (
