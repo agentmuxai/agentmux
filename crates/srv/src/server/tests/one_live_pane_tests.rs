@@ -3,7 +3,8 @@
 
 //! One pane runs an agent at a time, for every kind of controller. The agent's CLI is a script `node` runs, which stays up and
 //! adds a line to `starts` in its folder each time it is run: every kind starts it as its own CLI, whatever it then says to it.
-//! It ends with an error once its folder has a file `crash`.
+//! It ends with an error once its folder has a file `crash`, and writes one named `overlap` when it is run while an earlier run
+//! of it has not ended.
 
 use super::*;
 use crate::backend::obj::Block;
@@ -25,7 +26,9 @@ impl Agent {
             return None;
         }
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cli.js"), r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n"); setInterval(() => { if (fs.existsSync(__dirname + "/crash")) process.exit(1); }, 25);"#).unwrap();
+        std::fs::write(dir.path().join("cli.js"), r#"const fs = require("fs"); const starts = __dirname + "/starts";
+for (const pid of fs.existsSync(starts) ? fs.readFileSync(starts, "utf8").trim().split("\n") : []) try { process.kill(Number(pid), 0); fs.writeFileSync(__dirname + "/overlap", pid); } catch {}
+fs.appendFileSync(starts, process.pid + "\n"); setInterval(() => { if (fs.existsSync(__dirname + "/crash")) process.exit(1); }, 25);"#).unwrap();
         Some(Self { kind, uid: format!("uid-{}", uuid::Uuid::new_v4()), dir })
     }
 
@@ -467,6 +470,44 @@ async fn move_here_waits_for_the_turn_and_then_runs_the_agent_here() {
         assert_eq!(crate::server::app_api::agent_attach::desired_of(&state.mstore.must_get::<Block>(&here).unwrap()).as_deref(), Some("running"), "{kind}");
         assert_eq!(agent.starts(2).await, 2, "{kind}: one process there, then one here");
         end(&[&here, &holder]);
+    }
+}
+
+/// A pane says that it is done as soon as it is told to stop, and its process ends after that. The agent runs there until it
+/// has: Move here waits for it, and a message to another pane does too, so that no two processes have one session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_is_not_started_here_before_its_process_there_has_ended() {
+    let state = test_state();
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        for asked in ["Move here", "a message after a stop"] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            show(&state, &holder);
+            if kind == "subprocess" {
+                message(&state, &holder).await.unwrap();
+            }
+            assert_eq!((status(&holder).as_str(), agent.starts(1).await), ("running", 1), "{kind}");
+            let first: u32 = std::fs::read_to_string(agent.dir.path().join("starts")).unwrap().trim().parse().unwrap();
+            let gone = || agentmux_common::process::process_start_time(first).is_none();
+            let here = agent.pane(&state, Some(&holder));
+            show(&state, &here);
+
+            if asked == "Move here" {
+                in_a_turn(&holder, false);
+                crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            } else {
+                blockcontroller::get_controller(&holder).unwrap().stop(true, "done").unwrap();
+                assert_eq!(status(&holder), "done", "{kind}");
+                let runs_in = blockcontroller::one_live_pane::runs_in(&state.mstore, &agent.uid, &here);
+                assert!(runs_in.as_deref() == Some(holder.as_str()) || gone(), "{kind}: its process has not ended");
+            }
+            if asked != "Move here" || kind == "subprocess" {
+                message(&state, &here).await.unwrap_or_else(|e| panic!("{kind}, {asked}: {e}"));
+            }
+            assert_eq!((status(&here).as_str(), agent.starts(2).await), ("running", 2), "{kind}, {asked}");
+            assert!(!agent.dir.path().join("overlap").exists(), "{kind}, {asked}: two processes of the agent at one time");
+            end(&[&here, &holder]);
+        }
     }
 }
 
