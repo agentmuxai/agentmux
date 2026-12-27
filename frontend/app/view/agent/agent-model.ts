@@ -50,6 +50,7 @@ import {
     buildLaunchEnv,
     buildLaunchMeta,
     createLaunchInstance,
+    launchAgentBackdrop,
     launchAgentColor,
     launchWorkDir,
     linkLaunchAccount,
@@ -434,6 +435,7 @@ export class AgentViewModel {
             const finalWorkDir = await allocateLaunchWorkDir({ agent, overrides, workDir, instanceName, agentMode });
             markAgentOpen(blockId, "config");
             const agentColor = launchAgentColor(agent, contentMap);
+            const backdrop = launchAgentBackdrop(agent, contentMap, agentColor, MOS.getMuxObjectAtom<Block>(oref)()?.meta);
             // An ACP harness starts on the model and effort last picked on it: a fork's carried pick, else the agent's remembered one.
             const harnessChoice = isHarnessProvider(provider.id) ? (overrides?.harnessChoice ?? (await recallHarnessChoice(agent.id))) : undefined;
             const meta = buildLaunchMeta({
@@ -453,6 +455,7 @@ export class AgentViewModel {
                 continueSid: forkSessionArgs.continueSessionId,
                 contentMap,
                 agentColor,
+                backdrop,
             });
             // The composer mounts as soon as the meta write below lands; ask it to take focus so the
             // user can type right away (SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §3).
