@@ -2827,7 +2827,7 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     assert_eq!(fake.clicks.load(SeqCst), 2);
     let log = logged(&state, &pane);
     let kinds: Vec<&str> = log.iter().map(|e| e["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["fill", "eval", "auto-approve-on", "click", "pause", "resume", "click"]);
+    assert_eq!(kinds, ["fill", "click", "auto-approve-on", "click", "pause", "resume", "click"]);
 
     // A Pause that lands after the act passed target_block_id still stops
     // the click Auto-approve would have made.
