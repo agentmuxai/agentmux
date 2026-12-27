@@ -369,41 +369,101 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     assert_eq!(after_agy.meta["cmd:env"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
 }
 
+async fn held_wake_notified() -> bool {
+    tokio::time::timeout(std::time::Duration::from_millis(50), crate::backend::reactive::held_jekt_wake().notified()).await.is_ok()
+}
+
 #[tokio::test]
-async fn linking_an_invalid_api_key_does_not_clear_the_stored_failure() {
+async fn linking_an_invalid_or_expired_api_key_keeps_failure_and_held_message_while_valid_unknown_and_plan_clear_both() {
     let mut h = harness();
-    let account = IdentityAccount {
-        id: "acct-key-invalid".into(),
-        name: "acct-key-invalid".into(),
-        provider: "anthropic".into(),
-        kind: "api_key".into(),
-        display_name: "Bad Key".into(),
-        secret_ref: SecretRef::PlaintextDev { plaintext_dev: "sk-ant-...".into() },
-        context: json!({}),
-        status: "invalid".into(),
-        created_at: 0,
-        updated_at: 0,
+
+    let accounts = vec![
+        ("acct-key-invalid", "anthropic", "api_key", "invalid"),
+        ("acct-key-expired", "anthropic", "api_key", "expired"),
+        ("acct-key-valid", "anthropic", "api_key", "valid"),
+        ("acct-key-unknown", "anthropic", "api_key", "unknown"),
+        ("acct-plan-oauth", "claude", "oauth", "valid"),
+    ];
+    for (id, provider, kind, status) in accounts {
+        let account = IdentityAccount {
+            id: id.into(),
+            name: id.into(),
+            provider: provider.into(),
+            kind: kind.into(),
+            display_name: id.into(),
+            secret_ref: SecretRef::PlaintextDev { plaintext_dev: "secret".into() },
+            context: json!({}),
+            status: status.into(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        h.state.mstore.identity_upsert(&account).unwrap();
+        h.state.identity_store.identity_upsert(&account).unwrap();
+    }
+
+    // Helper to create an agent pane with a stored auth failure
+    let make_pane = |h: &Harness, agent_id: &str| -> String {
+        h.agent(agent_id, agent_id);
+        let blk_id = uuid::Uuid::new_v4().to_string();
+        let mut block = Block { oid: blk_id.clone(), ..Default::default() };
+        block.meta.insert("view".to_string(), json!("agent"));
+        block.meta.insert("agentId".to_string(), json!(agent_id));
+        block.meta.insert("agentProvider".to_string(), json!("claude"));
+        block.meta.insert("agent:last_failure".to_string(), json!({ "code": "auth", "title": "Not signed in" }));
+        h.state.mstore.insert(&mut block).unwrap();
+
+        let tab = Tab { oid: format!("tab-{agent_id}"), blockids: vec![blk_id.clone()], ..Default::default() };
+        h.state.mstore.insert(&mut tab.clone()).unwrap();
+        blk_id
     };
-    h.state.mstore.identity_upsert(&account).unwrap();
-    h.state.identity_store.identity_upsert(&account).unwrap();
 
-    h.agent("agent-bad-key", "Bad Key Agent");
-
-    let blk_id = uuid::Uuid::new_v4().to_string();
-    let mut block = Block { oid: blk_id.clone(), ..Default::default() };
-    block.meta.insert("view".to_string(), json!("agent"));
-    block.meta.insert("agentId".to_string(), json!("agent-bad-key"));
-    block.meta.insert("agentProvider".to_string(), json!("claude"));
-    block.meta.insert("agent:last_failure".to_string(), json!({ "code": "auth", "title": "Not signed in" }));
-    h.state.mstore.insert(&mut block).unwrap();
-
-    let tab = Tab { oid: "tab-bad-key".to_string(), blockids: vec![blk_id.clone()], ..Default::default() };
-    h.state.mstore.insert(&mut tab.clone()).unwrap();
-
-    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-bad-key", "account_id": "acct-key-invalid", "provider": "anthropic" }))
+    // 1. Linking an invalid key keeps stored failure and held message
+    let blk_invalid = make_pane(&h, "agent-bad-invalid");
+    let _ = held_wake_notified().await;
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-bad-invalid", "account_id": "acct-key-invalid", "provider": "anthropic" }))
         .await
         .unwrap();
+    let after_invalid: Block = h.state.mstore.must_get(&blk_invalid).unwrap();
+    assert!(after_invalid.meta.get("agent:last_failure").is_some(), "an invalid key link keeps stored auth failure");
+    assert!(!held_wake_notified().await, "an invalid key link does not wake held messages");
 
-    let after: Block = h.state.mstore.must_get(&blk_id).unwrap();
-    assert!(after.meta.get("agent:last_failure").is_some(), "an invalid key link does not clear stored auth failure");
+    // 2. Linking an expired key keeps stored failure and held message
+    let blk_expired = make_pane(&h, "agent-bad-expired");
+    let _ = held_wake_notified().await;
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-bad-expired", "account_id": "acct-key-expired", "provider": "anthropic" }))
+        .await
+        .unwrap();
+    let after_expired: Block = h.state.mstore.must_get(&blk_expired).unwrap();
+    assert!(after_expired.meta.get("agent:last_failure").is_some(), "an expired key link keeps stored auth failure");
+    assert!(!held_wake_notified().await, "an expired key link does not wake held messages");
+
+    // 3. Linking a working key clears failure and wakes held message
+    let blk_valid = make_pane(&h, "agent-good-valid");
+    let _ = held_wake_notified().await;
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-good-valid", "account_id": "acct-key-valid", "provider": "anthropic" }))
+        .await
+        .unwrap();
+    let after_valid: Block = h.state.mstore.must_get(&blk_valid).unwrap();
+    assert!(after_valid.meta.get("agent:last_failure").is_none(), "a valid key link clears stored auth failure");
+    assert!(held_wake_notified().await, "a valid key link wakes held messages");
+
+    // 4. Linking an unchecked (unknown) key clears failure and wakes held message
+    let blk_unknown = make_pane(&h, "agent-good-unknown");
+    let _ = held_wake_notified().await;
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-good-unknown", "account_id": "acct-key-unknown", "provider": "anthropic" }))
+        .await
+        .unwrap();
+    let after_unknown: Block = h.state.mstore.must_get(&blk_unknown).unwrap();
+    assert!(after_unknown.meta.get("agent:last_failure").is_none(), "an unchecked key link clears stored auth failure");
+    assert!(held_wake_notified().await, "an unchecked key link wakes held messages");
+
+    // 5. Plan sign-in is unchanged: linking an oauth plan clears failure and wakes held message
+    let blk_plan = make_pane(&h, "agent-good-plan");
+    let _ = held_wake_notified().await;
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-good-plan", "account_id": "acct-plan-oauth", "provider": "claude" }))
+        .await
+        .unwrap();
+    let after_plan: Block = h.state.mstore.must_get(&blk_plan).unwrap();
+    assert!(after_plan.meta.get("agent:last_failure").is_none(), "a plan sign-in clears stored auth failure");
+    assert!(held_wake_notified().await, "a plan sign-in wakes held messages");
 }

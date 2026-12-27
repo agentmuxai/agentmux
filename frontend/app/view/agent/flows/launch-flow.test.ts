@@ -996,4 +996,57 @@ describe("boundAccountDir", () => {
         const bound = await boundAccountDir("agent-1", "claude");
         expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false });
     });
+
+    it("launch with an invalid key does not reach checkCliAuth and returns auth_failed", async () => {
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-invalid" }]);
+        hub.getIdentityAccount.mockResolvedValue({
+            id: "acct-key-invalid",
+            provider: "anthropic",
+            kind: "api_key",
+            status: "invalid",
+        });
+        const phases: string[] = [];
+        const notices: Array<{ text: string; style: string }> = [];
+        const result = await runLaunchFlow({
+            blockId: "block-1",
+            provider: claude,
+            log: vi.fn(),
+            setLaunchPhase: (p) => { if (p) phases.push(p.kind); },
+            onNotify: (text, style) => notices.push({ text, style }),
+        });
+
+        expect(result).toBe("auth_failed");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(phases).not.toContain("checking-auth");
+        expect(phases).not.toContain("auth-expired");
+        expect(phases).not.toContain("first-login");
+        expect(notices).toEqual([
+            { text: "The linked API key is invalid or expired. Replace the key or switch the account.", style: "warning" },
+        ]);
+    });
+
+    it("launch with an expired key does not reach checkCliAuth and returns auth_failed", async () => {
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-expired" }]);
+        hub.getIdentityAccount.mockResolvedValue({
+            id: "acct-key-expired",
+            provider: "anthropic",
+            kind: "api_key",
+            status: "expired",
+        });
+        const phases: string[] = [];
+        const notices: Array<{ text: string; style: string }> = [];
+        const result = await runLaunchFlow({
+            blockId: "block-1",
+            provider: claude,
+            log: vi.fn(),
+            setLaunchPhase: (p) => { if (p) phases.push(p.kind); },
+            onNotify: (text, style) => notices.push({ text, style }),
+        });
+
+        expect(result).toBe("auth_failed");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(phases).not.toContain("checking-auth");
+        expect(phases).not.toContain("auth-expired");
+        expect(phases).not.toContain("first-login");
+    });
 });

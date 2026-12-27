@@ -288,6 +288,23 @@ function cliResolveFailed(err: unknown, log: LogFn, setPhase: (phase: LaunchPhas
     notify(`${t.title}: ${t.message}`, "warning");
 }
 
+async function rejectBadKey(
+    bound: Awaited<ReturnType<typeof boundAccountDir>>,
+    blockId: string,
+    cliResolve: { unsubscribe: () => void } | undefined,
+    log: LogFn,
+    notify: (text: string, style: "info" | "warning", kind?: "sign-in") => void,
+    onAuthCheckResult?: (confirmed: boolean) => void,
+): Promise<boolean> {
+    if (!bound.key || bound.keyValid !== false) return false;
+    cliResolve?.unsubscribe();
+    log("auth", "linked API key is invalid or expired — keeping sign-in card");
+    notify("The linked API key is invalid or expired. Replace the key or switch the account.", "warning");
+    await markLaunchBlockedOnSignIn(blockId);
+    onAuthCheckResult?.(false);
+    return true;
+}
+
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
     const { blockId, provider, log } = opts;
     const setPhase = opts.setLaunchPhase ?? (() => {});
@@ -349,18 +366,16 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // The lookups that don't depend on each other start together: the caller's auth dir, this agent's bound
     // account, and, for a host agent, the CLI itself. Run one after the other, a restart's burst of panes made
     // each of them wait three round trips before its CLI request even left the pane.
-    const boundAccount =
-        agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
+    const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined;
-    let linkLookupDone = false, onKey = false;
-    let effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey] = [bound.accountId, !!bound.key];
+        [linkedAccountId, onKey] = [bound.accountId, !!bound.key && bound.keyValid !== false];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
+        if (await rejectBadKey(bound, blockId, cliResolve, log, notify, opts.onAuthCheckResult)) return "auth_failed";
     }
 
     if (isContainerAgentMode(agentMode)) {
