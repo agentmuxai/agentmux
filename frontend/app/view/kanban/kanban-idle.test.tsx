@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     answer: (_req: { since?: number }) => null as any,
     reads: 0,
+    counts: 0,
     /** Age tooltips made, and pictures fetched. */
     tips: 0,
     pictures: 0,
@@ -28,11 +29,10 @@ vi.mock("@/app/store/rpc-api", () => ({
             return h.answer(req);
         },
         // As srv answers: the same counts again, at a new `now`.
-        KanbanStageCountsCommand: async () => ({
-            board: "main",
-            now: Date.now(),
-            stages: [{ stage: "progress", count: 100, held: 0, oldest_updated_at: 1 }],
-        }),
+        KanbanStageCountsCommand: async () => {
+            h.counts++;
+            return { board: "main", now: Date.now(), stages: [{ stage: "progress", count: 100, held: 0, oldest_updated_at: 1 }] };
+        },
         IdentityAccountAvailabilityCommand: async () => ({ episodes: [] }),
         ListAgentDefinitionsCommand: async () => [],
     },
@@ -231,7 +231,7 @@ beforeEach(() => {
             disconnect() {}
         }
     );
-    h.reads = h.tips = h.pictures = 0;
+    h.reads = h.tips = h.pictures = h.counts = 0;
     h.widths = [];
     __resetStreamSchedulerForTests();
 });
@@ -313,6 +313,29 @@ describe("an open Kanban on a board of 600 cards", () => {
         merged().querySelector<HTMLElement>(".kanban-column__head")?.click();
         await flush();
         expect(merged().querySelectorAll(".kanban-card").length).toBeGreaterThan(0);
+    });
+
+    it("shows the card a link opens, though it is far down a windowed list", async () => {
+        const server = srv(600);
+        // The oldest task in progress: last in its list, and not drawn until something asks for it.
+        const far = server.rows.find((r) => r.state === "claimed") as ReturnType<typeof row>;
+        const view = render(() => <KanbanSection visible openRequest={far.id} onOpenHandled={() => {}} />);
+        for (let i = 0; i < 5; i++) await flush();
+        const card = view.container.querySelector(`.kanban-card[data-task="${far.id}"]`);
+        expect(card).not.toBeNull();
+    });
+
+    it("counts again when a task goes, though the stamp stays", async () => {
+        const { server, view } = await mount();
+        const counts = h.counts;
+        const refresh = view.getByRole("button", { name: /refresh/i });
+        refresh.click();
+        await flush();
+        expect(h.counts).toBe(counts);
+        server.rows.splice(0, 1);
+        refresh.click();
+        await flush();
+        expect(h.counts).toBe(counts + 1);
     });
 
     it("holds the poll while the person types, and reads at their pause", async () => {

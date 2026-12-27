@@ -392,7 +392,7 @@ export function createKanbanSection(props: SectionProps) {
         model, bindContainer, narrow, now,
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
-        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
+        stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
         board, agents, agentColors, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
@@ -427,11 +427,12 @@ function useStageCounts(model: KanbanModel, slug: () => string, visible: () => b
             held?.();
         });
     });
-    // The stamp alone: a board read again with nothing changed in it is no reason to count again.
-    const stamp = createMemo(() => model.everything()?.stamp);
+    // A board read again with nothing changed in it is no reason to count again. The stamp is the newest task's time,
+    // so a task removed moves only the number of them.
+    const moved = createMemo(() => `${model.everything()?.stamp}:${model.everything()?.tasks.length}`);
     createEffect(() => {
         const board = slug();
-        stamp();
+        moved();
         poked();
         if (!visible() || !board) return;
         if (shownFor !== board) {

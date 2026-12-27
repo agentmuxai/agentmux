@@ -77,6 +77,8 @@ function BacklogGroupView(props: {
     onOpen: (t: KanbanTask) => void;
     /** Longest list drawn whole (kanban-window.tsx). */
     windowMin?: number;
+    /** The task whose drawer is open: its card is drawn wherever it is. */
+    openId?: string | null;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
     // Dropped here: the task waits for this group's agent (or anyone), at the end of its backlog.
@@ -128,6 +130,7 @@ function BacklogGroupView(props: {
             <WindowedList
                 items={props.group.tasks}
                 min={props.windowMin}
+                keep={props.openId}
                 keyOf={(t) => t.id}
                 each={(t) => (
                     <KanbanCard
@@ -199,6 +202,8 @@ interface BoardProps {
     holding: (agent: string) => KanbanTask | undefined;
     onOpen: (t: KanbanTask) => void;
     onOpenAgent: (blockId: string) => void;
+    /** The task whose drawer is open: its card is drawn wherever it is in its list. */
+    openId?: string | null;
     /** The board's stages, in the order they are drawn (the person's own); the default eight when absent. */
     stages?: readonly KanbanStage[];
     /** Review's soft limit (`kanban:reviewlimit`): past it the header says so. 0: none. */
@@ -621,6 +626,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                                 holding={props.holding}
                                 onOpen={props.onOpen}
                                 windowMin={s.windowMin()}
+                                openId={props.openId}
                             />
                         )}
                     </Show>
@@ -661,7 +667,7 @@ function ColumnList(listProps: {
                     )}
                 </For>
             </Show>
-            <WindowedList items={finished()} min={s.windowMin()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+            <WindowedList items={finished()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
             <Show when={isFinishedStage(stage) && props.model.hasOlderFinished?.()}>
                 <Button
                     density="compact"
@@ -685,7 +691,7 @@ function ColumnList(listProps: {
                     {tr("kanbanBoard.column.cancelled", { n: cancelled().length })}
                 </Button>
                 <Show when={showCancelled()}>
-                    <WindowedList items={cancelled()} min={s.windowMin()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+                    <WindowedList items={cancelled()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
                 </Show>
             </Show>
         </div>
