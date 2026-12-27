@@ -532,6 +532,22 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
         const idle = resolveUnavailable(facts({ waiting: 1, heldHere: 1, turnRunning: false }))!;
         expect(idle.primary).toBe("send_now");
         expect(idle.sentence).toContain("couldn't be reached");
+
+        const heldManualOne = resolveUnavailable(
+            facts({ waiting: 1, heldHere: 1, turnRunning: true, heldAutoReleases: false })
+        )!;
+        expect(heldManualOne.kind).toBe("held_waiting");
+        expect(heldManualOne.title).toBe("Messages waiting");
+        expect(heldManualOne.sentence).toBe("This message is still held. You can send it when the current turn ends.");
+        expect([heldManualOne.primary, ...heldManualOne.secondaries]).not.toContain("send_now");
+
+        const heldManualMany = resolveUnavailable(
+            facts({ waiting: 2, heldHere: 2, turnRunning: true, heldAutoReleases: false })
+        )!;
+        expect(heldManualMany.kind).toBe("held_waiting");
+        expect(heldManualMany.title).toBe("Messages waiting");
+        expect(heldManualMany.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+        expect([heldManualMany.primary, ...heldManualMany.secondaries]).not.toContain("send_now");
     });
 });
 

@@ -144,6 +144,8 @@ export interface UnavailableFacts {
     workspaceAccount?: boolean;
     /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
     turnRunning?: boolean;
+    /** Whether the held queue will go out on its own once the running turn ends. */
+    heldAutoReleases?: boolean;
 }
 
 /** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
@@ -395,6 +397,11 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
         case "held_waiting":
             if (f.turnRunning) {
                 const count = f.heldHere ?? f.waiting;
+                if (f.heldAutoReleases === false) {
+                    return {
+                        sentence: t(count === 1 ? "unavailable.sentence.heldWaitingManualOne" : "unavailable.sentence.heldWaitingManualMany"),
+                    };
+                }
                 return {
                     sentence: t(count === 1 ? "unavailable.sentence.heldWaitingTurnOne" : "unavailable.sentence.heldWaitingTurnMany"),
                 };

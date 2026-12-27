@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@solidjs/testing-library";
 
@@ -102,6 +102,7 @@ vi.mock("../spend-stopped", async (importOriginal) => {
 });
 
 import { useAgentUnavailable } from "./useAgentUnavailable";
+import { createOfflineInput, keyedLock, type DeliveryOutcome, type HeldInput } from "../offline/offline-input";
 import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
 import { refusedMessageFailure } from "../failure/refused-message";
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
@@ -153,6 +154,7 @@ function mount(over: Record<string, unknown> = {}) {
         },
         offline: {
             held,
+            willAutoRelease: () => true,
             apiRetry: () => null,
             sendNow: () => Promise.resolve(),
             cancel: () => {},
@@ -370,7 +372,7 @@ describe("useAgentUnavailable", () => {
 
     it("counts the pane's held messages and the ones AgentMux holds for the agent", async () => {
         h.runtimeRow = { state: "idle", desired: "running", runtime: "host", held_for_you: 2 };
-        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
+        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
         c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(0);
@@ -505,7 +507,7 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const retryLastTurn = vi.fn();
         h.setServices!([{ service: "model_api:claude", state: "offline" }]);
-        const offline = { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] };
+        const offline = { held: () => [], apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel: () => {}, notices: () => [] };
         const c = mount({ offline, retryLastTurn });
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
@@ -547,7 +549,7 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const cancel = vi.fn();
         const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
-        const c = mount({ offline: { held, apiRetry: () => null, sendNow, cancel, notices: () => [] } });
+        const c = mount({ offline: { held, apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel, notices: () => [] } });
         // Healthy API, no failure: no panel while nothing is held.
         await vi.advanceTimersByTimeAsync(0);
         expect(c.result().view()).toBeNull();
@@ -716,7 +718,7 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const retryLastTurn = vi.fn();
         h.setServices!([{ service: "model_api:claude", state: "offline" }]);
-        const c = mount({ offline: { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] }, retryLastTurn });
+        const c = mount({ offline: { held: () => [], apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel: () => {}, notices: () => [] }, retryLastTurn });
         c.setFailure(notSent());
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
@@ -875,7 +877,7 @@ describe("useAgentUnavailable", () => {
             error: "overloaded_error",
         });
         const c = mount({
-            offline: { held: () => [], apiRetry: retry, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+            offline: { held: () => [], apiRetry: retry, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
         });
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(c.result().view()?.descriptor.title).toBe("Claude is busy");
@@ -894,7 +896,7 @@ describe("useAgentUnavailable", () => {
     it("shows the turn-running held-waiting state with no Send now while a turn runs, and restores Send now when idle", async () => {
         const [held, setHeld] = createSignal([{ id: "h1", text: "after this turn", heldAt: NOW }]);
         const c = mount({
-            offline: { held, apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+            offline: { held, apiRetry: () => null, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
         });
         c.setTurnPhase({ kind: "Streaming" });
         await vi.advanceTimersByTimeAsync(0);
@@ -914,5 +916,99 @@ describe("useAgentUnavailable", () => {
         setHeld([]);
         await vi.advanceTimersByTimeAsync(0);
         expect(c.result().view()).toBeNull();
+    });
+
+    it("with the real offline input: sends a held message once when the turn ends, and says still held for unconfirmed or paused sends", async () => {
+        const disposers: Array<() => void> = [];
+        const makeRealOffline = (outcome: DeliveryOutcome) =>
+            createRoot((dispose) => {
+                disposers.push(dispose);
+                const [retrying, setRetrying] = createSignal(false);
+                const [working, setWorking] = createSignal(false);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const delivered: string[] = [];
+                const offline = createOfflineInput({
+                    retrying,
+                    api: () => "online",
+                    ready: () => true,
+                    working,
+                    document: () => [],
+                    send: async (text) => {
+                        delivered.push(text);
+                    },
+                    deliver: async (text) => {
+                        if (outcome !== "rejected") delivered.push(text);
+                        return outcome;
+                    },
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1"),
+                    now: () => NOW,
+                });
+                return { offline, setRetrying, setWorking, delivered };
+            });
+
+        try {
+            // 1. Busy wait -> resent turn runs -> turn ends: held message goes out exactly once.
+            const normal = makeRealOffline("accepted");
+            normal.setRetrying(true);
+            await normal.offline.submit("after this turn");
+            normal.setWorking(true);
+            normal.setRetrying(false);
+            const c1 = mount({
+                offline: { ...normal.offline, apiRetry: () => null },
+            });
+            c1.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c1.result().view()?.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+            expect(c1.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(normal.delivered).toEqual([]);
+
+            normal.setWorking(false);
+            c1.setTurnPhase({ kind: "Idle" });
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(normal.delivered).toEqual(["after this turn"]);
+            expect(c1.result().view()).toBeNull();
+
+            // 2. Unconfirmed send (timed out / unknown): won't auto-release, so panel says still held while turn runs.
+            const unconfirmed = makeRealOffline("unknown");
+            unconfirmed.setRetrying(true);
+            await unconfirmed.offline.submit("may have gone");
+            unconfirmed.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            unconfirmed.setWorking(true);
+            const c2 = mount({
+                offline: { ...unconfirmed.offline, apiRetry: () => null },
+            });
+            c2.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c2.result().view()?.descriptor.title).toBe("Messages waiting");
+            expect(c2.result().view()?.descriptor.sentence).toBe("This message is still held. You can send it when the current turn ends.");
+            expect(c2.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(c2.result().view()?.onSendNow).toBeUndefined();
+
+            // 3. Refused send (paused): won't auto-release, so panel says still held (plural with 2 messages).
+            const refused = makeRealOffline("rejected");
+            refused.setRetrying(true);
+            await refused.offline.submit("first held");
+            await refused.offline.submit("second held");
+            refused.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            refused.setWorking(true);
+            const c3 = mount({
+                offline: { ...refused.offline, apiRetry: () => null },
+            });
+            c3.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c3.result().view()?.descriptor.title).toBe("Messages waiting");
+            expect(c3.result().view()?.descriptor.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+            expect(c3.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(c3.result().view()?.onSendNow).toBeUndefined();
+        } finally {
+            for (const dispose of disposers) dispose();
+        }
     });
 });

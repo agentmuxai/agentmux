@@ -261,6 +261,8 @@ export interface OfflineInputDeps {
 export interface OfflineInput {
     held: Accessor<HeldInput[]>;
     notices: Accessor<OfflineNotice[]>;
+    /** Whether the oldest held message will go out by itself once the pane is idle and ready. */
+    willAutoRelease: Accessor<boolean>;
     /** The composer's send: holds while {@link holdsInput} says so, or
      *  while earlier held messages haven't gone yet. */
     submit: (text: string, attachments?: AttachmentRef[]) => Promise<void>;
@@ -356,14 +358,14 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
      * at a time, each when the pane is idle: a message sent during a turn
      * would only join the pane's own queue, which a reload loses.
      */
+    const willAutoRelease = () => {
+        const item = held()[0];
+        return !!item && !paused() && (forced() || (!holding() && !item.unconfirmed));
+    };
     const releaseOne = (): Promise<void> =>
         deps.lock.run(async () => {
             const item = untrack(held)[0];
-            const isForced = untrack(forced);
-            // One that may have gone already waits for the operator, and so
-            // does everything after it.
-            const blocked = !isForced && (untrack(holding) || !!item?.unconfirmed);
-            if (disposed || !item || blocked || untrack(paused) || untrack(deps.working) || !untrack(deps.ready)) return;
+            if (disposed || !item || !untrack(willAutoRelease) || untrack(deps.working) || !untrack(deps.ready)) return;
             const wasUnconfirmed = !!item.unconfirmed;
             setInFlight(item.id);
             // Stored as possibly gone before it goes: a reload before srv's
@@ -400,8 +402,7 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     // Release once nothing holds (the API is known reachable and the turn
     // isn't retrying) and the pane is idle; the next goes when that turn ends.
     createEffect(() => {
-        const due = held().length > 0 && (forced() || !holding()) && !paused() && deps.ready() && !deps.working();
-        if (due && inFlight() === null) void releaseOne();
+        if (willAutoRelease() && deps.ready() && !deps.working() && inFlight() === null) void releaseOne();
     });
     // A new outage starts over: what didn't go out last time is tried again.
     createEffect(() => {
@@ -455,6 +456,7 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     return {
         held: () => held().filter((m) => m.id !== inFlight()),
         notices,
+        willAutoRelease,
         submit,
         sendNow,
         cancel,

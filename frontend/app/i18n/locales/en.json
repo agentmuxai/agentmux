@@ -749,6 +749,8 @@
     "unavailable.sentence.heldWaiting": "These messages were written while the agent couldn't be reached, so they are still waiting to go out. Send them now, or cancel one to take it back.",
     "unavailable.sentence.heldWaitingTurnOne": "This message goes out when the current turn ends.",
     "unavailable.sentence.heldWaitingTurnMany": "These messages go out when the current turn ends.",
+    "unavailable.sentence.heldWaitingManualOne": "This message is still held. You can send it when the current turn ends.",
+    "unavailable.sentence.heldWaitingManualMany": "These messages are still held. You can send them when the current turn ends.",
     "unavailable.sentence.containerSignIn": "Sign-in opens in your browser.",
     "unavailable.sentence.thisRoute": "its route",
     "unavailable.detail.noAccount": "Sign in to this agent's provider to give it an account. A new account is added in Connectors, on Accounts; an existing one can be used from the panel.",
