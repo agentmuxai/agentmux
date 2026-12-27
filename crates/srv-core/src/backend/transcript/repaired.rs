@@ -174,7 +174,8 @@ fn notice(last: &Last) -> Incident {
 /// What could not be read, and whose it was. "At least": what the damaged index no longer lists is not counted.
 fn lost(last: &Last) -> String {
     let pieces = if last.rows_lost == 1 { "At least 1 piece of saved data".to_string() } else { format!("At least {} pieces of saved data", last.rows_lost) };
-    let whose: BTreeSet<String> = last.damaged_zones.iter().map(|z| damage::owner_of(z)).collect();
+    let lost_in = last.damaged_zones.iter().filter(|z| !last.put_back_only.contains(z));
+    let whose: BTreeSet<String> = lost_in.map(|z| damage::owner_of(z)).collect();
     let mut names: Vec<String> = whose.iter().take(NAMED).cloned().collect();
     if whose.len() > NAMED {
         names.push(format!("{} more", whose.len() - NAMED));
