@@ -240,6 +240,29 @@ describe("dispatchSlashCommand", () => {
             expect(handler).toHaveBeenCalledWith(ctx, "claude-3-7-sonnet");
         });
 
+        it("matches enum alias written with uppercase in definition against lowercase input", async () => {
+            const ctx = makeContext();
+            const handler = vi.fn(async (_ctx, arg): Promise<SlashResult> => ({ kind: "ok", message: arg }));
+            const cmd: SlashCommand = {
+                name: "greet",
+                description: "Greet",
+                category: "runtime",
+                arg: {
+                    kind: "enum",
+                    choices: [
+                        { value: "greeting-canonical", label: "Greeting", aliases: ["Hi", "HELLO"] },
+                    ],
+                    required: true,
+                },
+                handler,
+            };
+            const registry = makeRegistry([cmd]);
+
+            const res = await dispatchSlashCommand("/greet hi", registry, ctx);
+            expect(res).toEqual({ kind: "handled" });
+            expect(handler).toHaveBeenCalledWith(ctx, "greeting-canonical");
+        });
+
         it("supports enum choices provided as a factory function receiving ctx", async () => {
             const ctx = makeContext();
             const choicesFactory = vi.fn((_c: SlashCommandContext) => [

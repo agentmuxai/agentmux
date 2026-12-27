@@ -76,6 +76,23 @@ describe("register-seeded-account", () => {
             expect(logs).toEqual([]);
         });
 
+        it("returns server-minted accountId when server answers with different id than requested", async () => {
+            const { log, logs } = makeLogger();
+            rpcMock.EnsureAccountDirCommand.mockResolvedValueOnce({
+                accountId: "server-minted-id",
+                dir: "/home/user/.agentmux/accounts/claude/server-minted-id",
+            });
+
+            const res = await ensureAccountDir("claude", log, "requested-id");
+            expect(res).toEqual({
+                accountId: "server-minted-id",
+                dir: "/home/user/.agentmux/accounts/claude/server-minted-id",
+            });
+            expect(res?.accountId).toBe("server-minted-id");
+            expect(res?.accountId).not.toBe("requested-id");
+            expect(logs).toEqual([]);
+        });
+
         it("logs error and returns null when mint.dir is missing or empty", async () => {
             const { log, logs } = makeLogger();
             rpcMock.EnsureAccountDirCommand.mockResolvedValueOnce({
@@ -107,6 +124,22 @@ describe("register-seeded-account", () => {
                     level: "error",
                 },
             ]);
+        });
+
+        it("logs plain string error without message property in catch", async () => {
+            const { log, logs } = makeLogger();
+            rpcMock.EnsureAccountDirCommand.mockRejectedValueOnce("raw string failure in ensureAccountDir");
+
+            const res = await ensureAccountDir("claude", log);
+            expect(res).toBeNull();
+            expect(logs).toEqual([
+                {
+                    channel: "auth",
+                    message: "couldn't allocate an account directory: raw string failure in ensureAccountDir",
+                    level: "error",
+                },
+            ]);
+            expect(logs[0].message).not.toContain("undefined");
         });
     });
 
@@ -164,6 +197,22 @@ describe("register-seeded-account", () => {
             ]);
         });
 
+        it("logs plain string error without message property when upsert throws", async () => {
+            const { log, logs } = makeLogger();
+            rpcMock.UpsertIdentityAccountCommand.mockRejectedValueOnce("raw string upsert error");
+
+            const res = await persistSeededAccount("claude", "acc-str", "/path/to/dir", log);
+            expect(res).toBe(false);
+            expect(logs).toEqual([
+                {
+                    channel: "auth",
+                    message: "credential seeded but the account couldn't be registered in Connectors → Accounts: raw string upsert error",
+                    level: "error",
+                },
+            ]);
+            expect(logs[0].message).not.toContain("undefined");
+        });
+
         it("returns true and logs warning when IdentityAccountSignedInCommand fails after successful upsert", async () => {
             const { log, logs } = makeLogger();
             rpcMock.UpsertIdentityAccountCommand.mockResolvedValueOnce({});
@@ -186,6 +235,28 @@ describe("register-seeded-account", () => {
                     level: "warn",
                 },
             ]);
+        });
+
+        it("logs plain string error without message property when signedIn throws", async () => {
+            const { log, logs } = makeLogger();
+            rpcMock.UpsertIdentityAccountCommand.mockResolvedValueOnce({});
+            rpcMock.IdentityAccountSignedInCommand.mockRejectedValueOnce("raw string signedIn warning");
+
+            const res = await persistSeededAccount("claude", "acc-str", "/path/to/dir", log);
+            expect(res).toBe(true);
+            expect(logs).toEqual([
+                {
+                    channel: "auth",
+                    message: "registered a real account (Connectors → Accounts) from your existing login",
+                    level: undefined,
+                },
+                {
+                    channel: "auth",
+                    message: "couldn't tell AgentMux the account is signed in again: raw string signedIn warning",
+                    level: "warn",
+                },
+            ]);
+            expect(logs[1].message).not.toContain("undefined");
         });
     });
 });

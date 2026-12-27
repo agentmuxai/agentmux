@@ -91,6 +91,15 @@ describe("driven-by-strip-state", () => {
     });
 
     describe("createBypassControl (Auto-approve)", () => {
+        it("starts duration at 60 minutes", () => {
+            createRoot((dispose) => {
+                const fake = makeFakeModel();
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+                expect(state.minutes()).toBe(60);
+                dispose();
+            });
+        });
+
         it("captures snapshot on confirming open and grants exact snapshot and chosen minutes", async () => {
             await createRoot(async (dispose) => {
                 const fake = makeFakeModel({ driverAgent: "Naki", origins: ["https://site1.com", "https://site2.com"] });
@@ -193,6 +202,33 @@ describe("driven-by-strip-state", () => {
             });
         });
 
+        it("clears old error at once on second turnOn attempt before second answer arrives", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel();
+                fake.calls.setBypass.mockRejectedValueOnce(new Error("first failure"));
+
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+                state.setConfirming(true);
+
+                state.turnOn(new MouseEvent("click", { detail: 1 }));
+                await flush();
+                expect(state.error()).toBe("first failure");
+
+                let resolveSecond!: () => void;
+                fake.calls.setBypass.mockReturnValueOnce(new Promise<void>((r) => (resolveSecond = r)));
+
+                // Press again: error must be cleared immediately, before second promise settles
+                state.turnOn(new MouseEvent("click", { detail: 1 }));
+                expect(state.error()).toBeUndefined();
+                expect(state.busy()).toBe(true);
+
+                resolveSecond();
+                await flush();
+                expect(state.busy()).toBe(false);
+                dispose();
+            });
+        });
+
         it("closes confirmation if sites array length changes while open", async () => {
             await createRoot(async (dispose) => {
                 const fake = makeFakeModel({ origins: ["https://a.com", "https://b.com"] });
@@ -202,6 +238,23 @@ describe("driven-by-strip-state", () => {
                 expect(state.confirming()).toBe(true);
 
                 fake.setOrigins(["https://a.com", "https://b.com", "https://c.com"]);
+                await flush();
+
+                expect(state.confirming()).toBe(false);
+                dispose();
+            });
+        });
+
+        it("closes confirmation if sites array gets shorter while open", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel({ origins: ["https://a.com", "https://b.com"] });
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+
+                state.setConfirming(true);
+                expect(state.confirming()).toBe(true);
+
+                // Two sites, then only the first (gets shorter)
+                fake.setOrigins(["https://a.com"]);
                 await flush();
 
                 expect(state.confirming()).toBe(false);
@@ -274,6 +327,31 @@ describe("driven-by-strip-state", () => {
                 dispose();
             });
         });
+
+        it("clears old error at once on second end attempt before second answer arrives", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel();
+                fake.calls.setBypass.mockRejectedValueOnce(new Error("first stop failure"));
+
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+
+                state.end();
+                await flush();
+                expect(state.error()).toBe("Couldn't stop auto-approve: first stop failure");
+
+                let resolveSecond!: () => void;
+                fake.calls.setBypass.mockReturnValueOnce(new Promise<void>((r) => (resolveSecond = r)));
+
+                // Call end() again: error must be cleared immediately
+                state.end();
+                expect(state.error()).toBeUndefined();
+
+                resolveSecond();
+                await flush();
+                expect(state.error()).toBeUndefined();
+                dispose();
+            });
+        });
     });
 
     describe("createPauseControl (Pause, Resume, Take over)", () => {
@@ -337,6 +415,21 @@ describe("driven-by-strip-state", () => {
             });
         });
 
+        it("calls model.setPaused(true) and never setAgentBrowsingPaused when pausing while Pause all is on", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel({ paused: false });
+                h.pauseAllState.paused = true;
+
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+
+                state.togglePause(new MouseEvent("click", { detail: 1 }));
+
+                expect(fake.calls.setPaused).toHaveBeenCalledWith(true);
+                expect(h.setAgentBrowsingPaused).not.toHaveBeenCalled();
+                dispose();
+            });
+        });
+
         it("records pauseError on pause failure and clears it on next attempt", async () => {
             await createRoot(async (dispose) => {
                 const fake = makeFakeModel({ paused: false });
@@ -373,6 +466,50 @@ describe("driven-by-strip-state", () => {
                 fake.calls.setPaused.mockResolvedValue();
                 state.togglePause(new MouseEvent("click", { detail: 1 }));
                 expect(state.pauseError()).toBeUndefined();
+                dispose();
+            });
+        });
+
+        it("names what was pressed (pause) even if pausedAtom changes to true before failure settles", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel({ paused: false });
+                let rejectPause!: (err: unknown) => void;
+                fake.calls.setPaused.mockReturnValue(new Promise<void>((_, rej) => (rejectPause = rej)));
+
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+
+                state.togglePause(new MouseEvent("click", { detail: 1 }));
+
+                // Paused state flips to true while call is pending
+                fake.setPaused(true);
+
+                // Now the call fails
+                rejectPause(new Error("network error"));
+                await flush();
+
+                expect(state.pauseError()).toBe("Couldn't pause: network error");
+                dispose();
+            });
+        });
+
+        it("names what was pressed (resume) even if pausedAtom changes to false before failure settles", async () => {
+            await createRoot(async (dispose) => {
+                const fake = makeFakeModel({ paused: true });
+                let rejectResume!: (err: unknown) => void;
+                fake.calls.setPaused.mockReturnValue(new Promise<void>((_, rej) => (rejectResume = rej)));
+
+                const state = createDrivenBy({ model: fake.model, agent: "agent-test" });
+
+                state.togglePause(new MouseEvent("click", { detail: 1 }));
+
+                // Paused state flips to false while call is pending
+                fake.setPaused(false);
+
+                // Now the call fails
+                rejectResume(new Error("network error"));
+                await flush();
+
+                expect(state.pauseError()).toBe("Couldn't resume: network error");
                 dispose();
             });
         });
