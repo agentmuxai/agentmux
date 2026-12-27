@@ -45,6 +45,7 @@ pub mod prompt_record;
 mod queued_from;
 pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
+pub mod one_live_pane;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;

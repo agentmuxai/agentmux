@@ -431,6 +431,7 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .get(&cmd.blockid)
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
+    let block = blockcontroller::one_live_pane::settled(block, &mstore, &event_bus, &broker);
     let registry = mstore.shared_agent_registry();
     let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
     let asked_at_ms = agentmux_common::time::now_ms_u64();
@@ -1223,3 +1224,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
 #[cfg(test)]
 #[path = "tests/ws_register_tests.rs"]
 mod ws_register_tests;
+
+#[cfg(test)]
+#[path = "tests/one_live_pane_tests.rs"]
+mod one_live_pane_tests;

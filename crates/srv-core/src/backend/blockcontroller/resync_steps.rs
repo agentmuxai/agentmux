@@ -38,7 +38,7 @@ impl Force {
 /// instead of fifteen parameters.
 pub(super) struct ResyncCtx<'a> {
     pub block: &'a Block,
-    /// Somebody stopped this agent: register its controller, start nothing.
+    /// Somebody stopped this agent, or it is open in another pane: register its controller, start nothing.
     pub leave_stopped: bool,
     pub tab_id: &'a str,
     pub rt_opts: Option<serde_json::Value>,
@@ -436,7 +436,7 @@ impl ResyncCtx<'_> {
     }
 }
 
-/// Whether this resync leaves the agent stopped: somebody stopped it, and nobody asks for a start. `IfEnded` asks for one
+/// Whether this resync leaves the agent stopped: somebody stopped it or it is open in another pane, and nobody asks for a start. `IfEnded` asks for one
 /// also where there is no ended process to replace, as for an agent with no controller yet after a restart. Only for a
 /// controller that runs an agent's CLI, not a terminal's shell or command.
 pub(super) fn leaves_stopped(block: &Block, controller_type: &str, asked: Force) -> bool {
@@ -444,9 +444,13 @@ pub(super) fn leaves_stopped(block: &Block, controller_type: &str, asked: Force)
         controller_type,
         BLOCK_CONTROLLER_SUBPROCESS | BLOCK_CONTROLLER_PERSISTENT | BLOCK_CONTROLLER_ACP | BLOCK_CONTROLLER_MSP | BLOCK_CONTROLLER_APP_SERVER
     );
-    let leaves = asked == Force::Never && runs_an_agent && core::stopped_on_purpose(&block.meta);
+    if asked != Force::Never || !runs_an_agent {
+        return false;
+    }
+    let elsewhere = core::closed_for_another_pane(&block.meta);
+    let leaves = elsewhere || core::stopped_on_purpose(&block.meta);
     if leaves {
-        tracing::info!(block_id = %block.oid, "resync_controller: the agent is recorded as stopped; its controller is registered and not started");
+        tracing::info!(block_id = %block.oid, elsewhere, "resync_controller: the agent is recorded as stopped, or open in another pane; its controller is registered and not started");
     }
     leaves
 }
