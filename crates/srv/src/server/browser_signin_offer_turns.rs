@@ -98,7 +98,7 @@ impl Offers {
 pub(super) fn put_up(state: &AppState, block_id: &str, mut held: Held, after_another: bool) {
     held.at = Instant::now();
     held.shown_at = None;
-    let (id, turn) = (held.id.clone(), held.turn);
+    let (id, turn, password) = (held.id.clone(), held.turn, held.password.clone());
     let (up, lasts, older) = {
         let mut guard = OFFERS.lock();
         let o = &mut *guard;
@@ -118,11 +118,11 @@ pub(super) fn put_up(state: &AppState, block_id: &str, mut held: Held, after_ano
         } else {
             held.shown_at = Some(held.at);
             let lasts = held.hold();
-            o.held.insert(block_id.to_string(), held);
+            older.extend(o.held.insert(block_id.to_string(), held));
             (true, lasts, older)
         }
     };
-    older.iter().filter(|h| h.saved.is_some()).for_each(|h| not_shown(state, h));
+    older.iter().filter(|h| *h.password != *password).for_each(|h| not_shown(state, h));
     expire_later(state.clone(), block_id.to_string(), id, turn, lasts);
     if up {
         refresh(state, block_id);
@@ -180,17 +180,22 @@ fn come_up(state: &AppState, block_id: &str) {
         let Some(mut held) = o.take(block_id, |h| !h.is_sign_in() || h.moved_on) else { return };
         // The person may have said never for the site since, or the Vault may have this very password by now.
         if held.saved.is_none() && held.made.is_none() && !still_open(state, &held) {
-            return;
+            drop(guard);
+            return not_shown(state, &held);
         }
         let keep = held.is_sign_in();
         // A timer from while it waited is not its own any more.
         held.turn += 1;
-        held.at = Instant::now();
-        held.shown_at = Some(held.at);
+        let now = Instant::now();
+        held.shown_at = Some(now);
         if keep {
             save_now(state, &mut held);
         }
-        let up = (held.id.clone(), held.turn, held.hold(), keep && held.saved.is_some());
+        // A sign-in's password that couldn't be saved isn't kept past the two minutes it had when it was sent.
+        if !keep || held.saved.is_some() {
+            held.at = now;
+        }
+        let up = (held.id.clone(), held.turn, held.hold().saturating_sub(held.at.elapsed()), keep && held.saved.is_some());
         o.held.insert(block_id.to_string(), held);
         up
     };
@@ -206,14 +211,17 @@ fn still_open(state: &AppState, h: &Held) -> bool {
     decide(state, &space, &h.username, &h.password).is_some() || signins::saved_as(&state.identity_store, &space, &h.username, &h.password).is_err()
 }
 
-/// `h` waited and goes without having come up: Activity says so of a password change, asked about or saved. Anything else
-/// goes as an offer does.
+/// `h` goes. If it never came up, Activity says so of a password change, asked about or saved. Anything else goes as an
+/// offer does.
 pub(super) fn not_shown(state: &AppState, h: &Held) {
     use crate::server::browser_change::{not_asked, saved_unseen};
+    if h.shown_at.is_some() {
+        return;
+    }
     if let Some(saved) = &h.saved {
         saved_unseen(state, &saved.id, &h.origin);
     } else if h.is_change() || h.for_change {
-        not_asked(state, &(h.profile.clone(), h.origin.clone(), h.username.to_string()));
+        not_asked(state, &(h.profile.clone(), h.origin.clone(), h.username.to_string()), &h.password);
     }
 }
 
