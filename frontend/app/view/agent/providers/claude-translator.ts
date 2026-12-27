@@ -322,7 +322,11 @@ export class ClaudeTranslator implements OutputTranslator {
             // fresh with its record, and the pane's resume notice says so. No error row.
             const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
             if (!unresumable) {
-                failed = true;
+                // Turns AgentMux interrupted on purpose (loop guard, spend cap, Supervisor cancel, pane close)
+                // carry `agentmux_stopped: true`: show their reason, but do not mark the turn failed.
+                if (rawEvent.agentmux_stopped !== true) {
+                    failed = true;
+                }
                 events.push({ type: "error_result", code, message });
             }
         }

@@ -1158,6 +1158,8 @@ impl AcpStdoutReader {
                     ATTEMPT_RETRYING
                 } else if state.next_in_flight {
                     ATTEMPT_ENDED_BY_ERROR
+                } else if state.srv_cancelled {
+                    TURN_ENDED_BY_CANCEL
                 } else {
                     TURN_ENDED_BY_ERROR
                 };

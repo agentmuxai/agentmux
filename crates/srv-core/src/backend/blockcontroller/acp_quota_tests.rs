@@ -298,6 +298,8 @@ async fn a_cancelled_prompt_error_publishes_no_failure_event() {
     p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "cancelled" } }).to_string());
     assert!(p.failure_events().is_empty());
     assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"cancelled\""), "ends the cancelled turn without failed: true");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not mark a srv-cancelled turn as failed");
 }
 
 /// A busy JSON-RPC error that srv retries (`Busy::Retrying`): no `TURN_ENDED_BY_ERROR` and no failure event during

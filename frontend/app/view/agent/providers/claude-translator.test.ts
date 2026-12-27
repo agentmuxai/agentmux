@@ -668,6 +668,23 @@ describe("ClaudeTranslator", () => {
             expect(events[1]).toEqual({ type: "session_end", stats: {}, failed: true });
         });
 
+        it("does not mark session_end failed when agentmux_stopped is true", () => {
+            const t = new ClaudeTranslator();
+            const events = t.translate({
+                type: "result",
+                subtype: "error_during_execution",
+                is_error: true,
+                agentmux_stopped: true,
+                result: "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck.",
+            });
+            expect(events).toHaveLength(2);
+            expect(events[0].type).toBe("error_result");
+            expect((events[0] as any).message).toBe(
+                "Stopped by AgentMux: the Supervisor cancelled it because it looked stuck."
+            );
+            expect(events[1]).toEqual({ type: "session_end", stats: {} });
+        });
+
         it("does NOT emit error_result when is_error is false", () => {
             const t = new ClaudeTranslator();
             const events = t.translate({

@@ -54,6 +54,10 @@ pub const BLOCK_CONTROLLER_ACP: &str = "acp";
 /// `stopReason`; it can't tell from an error alone, which may answer only a
 /// mid-turn steering prompt while the first one still runs.
 const TURN_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"error"}}"#;
+/// Written after an error answering a prompt AgentMux itself cancelled
+/// (`srv_cancelled_prompts`): ends the turn and open tool calls without marking
+/// it failed.
+const TURN_ENDED_BY_CANCEL: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"cancelled"}}"#;
 /// Closes a failed attempt's text run and open tool calls in the transcript without ending the pane's turn or
 /// marking it failed (used when a queued next prompt is already in flight).
 const ATTEMPT_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"attempt_error"}}"#;
