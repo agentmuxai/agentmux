@@ -83,14 +83,14 @@ const LINES_PAST_LANDING = 600;
 /** A position asked for from outside: the Audit's "In history", and Up from the conversation. */
 function useStartAt(s: HistoryReader): void {
     let appliedAt = -1;
-    // Counts the positions asked for: a read for an earlier one says nothing about the newest.
+    // Counts the positions asked for: once a newer one is asked for, an earlier one's answer moves nothing.
     let opened = 0;
     // The Audit's "In history": scroll to the message. A byte locates exactly, a time to the nearest line.
     const openAt = async (at: HistoryAt): Promise<void> => {
         const archive = at.zone && !at.zone.endsWith(":current") ? at.zone : null;
         if (at.prompt === "before") return openBefore(at, archive);
         s.forgetLanding?.();
-        opened++;
+        const mine = ++opened;
         s.setLanding(false);
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
@@ -98,14 +98,14 @@ function useStartAt(s: HistoryReader): void {
                 ...(archive ? { archive_zone: archive } : {}),
                 ...(at.at_byte !== undefined ? { at_byte: at.at_byte } : { at_ms: at.at_ms }),
             });
-            if (s.disposed) return;
+            if (s.disposed || mine !== opened) return;
             batch(() => {
                 s.setArchiveZone(archive);
                 s.setMode(archive ? "archive" : "jumped");
             });
             void s.act.loadStatic(loc.line);
         } catch (err) {
-            if (!s.disposed) s.setLoadError((err as Error | undefined)?.message ?? String(err));
+            if (!s.disposed && mine === opened) s.setLoadError((err as Error | undefined)?.message ?? String(err));
         } finally {
             s.props.onStartAtApplied?.();
         }
@@ -122,7 +122,7 @@ function useStartAt(s: HistoryReader): void {
             if (line === undefined && at.at_ms !== undefined && !archive) {
                 line = (await RpcApi.HistoryLocateCommand(TabRpcClient, { block_id: s.readBlockId, at_ms: at.at_ms })).line;
             }
-            if (s.disposed) return;
+            if (s.disposed || mine !== opened) return;
             batch(() => {
                 s.setArchiveZone(archive);
                 s.setMode(archive ? "archive" : "jumped");

@@ -678,4 +678,105 @@ describe("useHistoryNavigation", () => {
             dispose();
         });
     });
+
+    describe("useStartAt / the newest position asked for wins", () => {
+        const settle = () => new Promise<void>((r) => setTimeout(r));
+        /** A lookup that answers when the test says so. */
+        const slowLocate = () => {
+            let answer: (line: number) => void = () => {};
+            let fail: (message: string) => void = () => {};
+            vi.mocked(RpcApi.HistoryLocateCommand).mockImplementationOnce(
+                () =>
+                    new Promise((resolve, reject) => {
+                        answer = (line) => resolve({ line } as any);
+                        fail = (message) => reject(new Error(message));
+                    })
+            );
+            return { answer: (line: number) => answer(line), fail: (message: string) => fail(message) };
+        };
+
+        it("stays on the second of two positions when the first is located last", async () => {
+            const { reader, setStartAt, dispose } = createMockReader();
+            const first = slowLocate();
+            const second = slowLocate();
+            setStartAt({ at_byte: 100, zone: "arch-1", n: 30 });
+            setStartAt({ at_byte: 200, n: 31 });
+
+            second.answer(20);
+            await settle();
+            first.answer(10);
+            await settle();
+
+            expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[20]]);
+            expect(reader.mode()).toBe("jumped");
+            expect(reader.archiveZone()).toBeNull();
+            dispose();
+        });
+
+        it("does not load the first of two positions when it is located before the second", async () => {
+            const { reader, setStartAt, dispose } = createMockReader();
+            const first = slowLocate();
+            const second = slowLocate();
+            setStartAt({ at_byte: 100, n: 32 });
+            setStartAt({ at_byte: 200, n: 33 });
+
+            first.answer(10);
+            await settle();
+            second.answer(20);
+            await settle();
+
+            expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[20]]);
+            dispose();
+        });
+
+        it("stays where Up went when a position asked for before it is located last", async () => {
+            const { reader, setStartAt, dispose } = createMockReader();
+            const first = slowLocate();
+            setStartAt({ at_byte: 100, zone: "arch-1", n: 34 });
+            setStartAt({ prompt: "before", at_line: 400, n: 35 });
+            await settle();
+            first.answer(10);
+            await settle();
+
+            expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[1000, { stay: true }]]);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(400);
+            expect(reader.archiveZone()).toBeNull();
+            dispose();
+        });
+
+        it("stays on a position asked for after Up when Up's own is located last", async () => {
+            const { reader, setStartAt, dispose } = createMockReader();
+            const up = slowLocate();
+            setStartAt({ prompt: "before", at_ms: 1700000000, n: 36 });
+            await settle();
+            const second = slowLocate();
+            setStartAt({ at_byte: 200, zone: "arch-2", n: 37 });
+            second.answer(20);
+            await settle();
+            up.answer(10);
+            await settle();
+
+            expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[20]]);
+            expect(reader.archiveZone()).toBe("arch-2");
+            expect(reader.mode()).toBe("archive");
+            expect(reader.landing()).toBe(false);
+            dispose();
+        });
+
+        it("does not show an older position's failure over a newer place", async () => {
+            const { reader, setStartAt, dispose } = createMockReader();
+            const first = slowLocate();
+            const second = slowLocate();
+            setStartAt({ at_byte: 100, n: 38 });
+            setStartAt({ at_byte: 200, n: 39 });
+            second.answer(20);
+            await settle();
+            first.fail("Block not found");
+            await settle();
+
+            expect(reader.loadError()).toBeNull();
+            expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[20]]);
+            dispose();
+        });
+    });
 });
