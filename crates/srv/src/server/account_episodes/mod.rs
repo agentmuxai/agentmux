@@ -595,7 +595,7 @@ pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: 
     tab_blocks(mstore)
         .into_iter()
         .filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == agent_id)
-        .filter(|b| canonical(&obj::meta_get_string(&b.meta, "agentProvider", "")) == provider)
+        .filter(|b| key_account::is_link_of(&canonical(&obj::meta_get_string(&b.meta, "agentProvider", "")), &provider))
         .filter(|b| blocking_failure(b).is_some())
         .map(|b| {
             let accounts = run_accounts_of_block(identity, &b);

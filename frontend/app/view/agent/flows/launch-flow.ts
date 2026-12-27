@@ -140,7 +140,11 @@ export async function boundAccountDir(agentDefinitionId: string, providerId: str
     try {
         const account = await RpcApi.GetIdentityAccountCommand(TabRpcClient, { id: accountId });
         // An API key signs in nowhere: the gateway carries it, so the CLI's own sign-in is not what is checked.
-        if (isKeyAccount(account)) return { accountId, key: true };
+        // A key account marked invalid or expired is not a working key.
+        if (isKeyAccount(account)) {
+            const valid = account?.status !== "invalid" && account?.status !== "expired";
+            return { accountId, key: valid };
+        }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };
         }

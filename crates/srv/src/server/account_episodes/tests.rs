@@ -245,6 +245,25 @@ async fn a_rebind_clears_only_the_failures_of_the_old_account() {
     cleanup(&[&old, &already, &other_agent]);
 }
 
+#[tokio::test]
+async fn linking_an_api_key_account_clears_the_stored_sign_in_failure_of_a_claude_agent() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let pane = pane(&state, &tab, "agent-claude", "Claude", "", Some(failure("auth", None, None)), false).await;
+
+    // A link for another provider (e.g. github) leaves the claude agent's failure untouched:
+    let other_provider = failed_panes(&state.mstore, &state.identity_store, "agent-claude", "github");
+    assert!(other_provider.is_empty(), "a link for another provider leaves the claude agent alone");
+
+    // An anthropic API key is matched for the claude agent through key_account::is_link_of:
+    let before = failed_panes(&state.mstore, &state.identity_store, "agent-claude", "anthropic");
+    assert_eq!(before.len(), 1, "an anthropic API-key matches a claude agent's failure");
+
+    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "key-acct"), 1);
+    assert_eq!(stored_failure(&state, &pane), None, "the failure is gone without a send");
+    cleanup(&[&pane]);
+}
+
 /// Whether `held_jekt_wake` was notified since it was last drained.
 async fn held_wake_notified() -> bool {
     tokio::time::timeout(Duration::from_millis(200), crate::backend::reactive::held_jekt_wake().notified()).await.is_ok()

@@ -81,7 +81,7 @@ vi.mock("@/app/store/global", () => ({
 
 import { PROVIDERS } from "../providers";
 import { beginAgentOpen, finishAgentOpen, openTraceEnv, resetAgentOpenTracesForTests } from "../open-trace";
-import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, runLaunchFlow } from "./launch-flow";
+import { RUNTIME_CHECK_ATTEMPTS, RUNTIME_CHECK_RETRY_MS, boundAccountDir, runLaunchFlow } from "./launch-flow";
 
 const claude = {
     id: "claude",
@@ -970,4 +970,30 @@ describe("runLaunchFlow — a start srv refuses", () => {
             expect(await noticesOfFailedStart(error)).toEqual([expect.stringContaining("Something went wrong finishing setup")]);
         },
     );
+});
+
+describe("boundAccountDir", () => {
+    it("returns key: true for a valid or unknown API key account", async () => {
+        hub.listAgentIdentities.mockResolvedValueOnce([{ provider: "anthropic", account_id: "acct-key-1" }]);
+        hub.getIdentityAccount.mockResolvedValueOnce({
+            id: "acct-key-1",
+            provider: "anthropic",
+            kind: "api_key",
+            status: "valid",
+        });
+        const bound = await boundAccountDir("agent-1", "claude");
+        expect(bound).toEqual({ accountId: "acct-key-1", key: true });
+    });
+
+    it("returns key: false for an invalid or expired API key account", async () => {
+        hub.listAgentIdentities.mockResolvedValueOnce([{ provider: "anthropic", account_id: "acct-key-2" }]);
+        hub.getIdentityAccount.mockResolvedValueOnce({
+            id: "acct-key-2",
+            provider: "anthropic",
+            kind: "api_key",
+            status: "invalid",
+        });
+        const bound = await boundAccountDir("agent-1", "claude");
+        expect(bound).toEqual({ accountId: "acct-key-2", key: false });
+    });
 });
