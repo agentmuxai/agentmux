@@ -16,9 +16,9 @@ export function lastActiveMs(meta: Record<string, unknown> | null | undefined): 
     return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-/** `just now`, `3m ago`, `2h ago`, `1d ago`; empty when there is nothing to say. */
+/** `just now`, `3m`, `2h`, `1d`, read beside the status ("idle 2h"); empty when there is nothing to say. */
 export function lastActiveLabel(ms: number, now: number): string {
-    return ms > 0 ? formatTimeAgo(ms, now) : "";
+    return ms > 0 ? formatTimeAgo(ms, now).replace(/ ago$/, "") : "";
 }
 
 /** The row's tooltip: the exact time of that last output. */
