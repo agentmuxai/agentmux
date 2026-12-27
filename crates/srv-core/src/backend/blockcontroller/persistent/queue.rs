@@ -164,9 +164,9 @@ impl PersistentSubprocessController {
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
         let mut words = Vec::new();
-        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes));
+        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes, Some(&d.record.origin)));
         take_from(&mut inner.pending_send_messages, &mut words, |m| {
-            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), m.record.as_ref().map(|r| &r.origin))
         });
         words
     }

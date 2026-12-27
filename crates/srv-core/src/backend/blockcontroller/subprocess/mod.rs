@@ -234,6 +234,9 @@ struct SubprocessControllerInner {
     session_context_gate: first_turn_hold::SessionContextGate,
     /// Whether the container turn's pass is over while its exec lives on (yield_to_queue.rs).
     pass: yield_to_queue::Pass,
+    /// The rebuilt history a command went without when the container had to start a new session: it goes in front of
+    /// the next ordinary message (container_spawn_steps.rs).
+    owed_history: Option<String>,
 }
 
 /// SubprocessController manages per-turn subprocess lifecycle for agent blocks.
@@ -366,6 +369,7 @@ impl SubprocessController {
                 unsent_first: false,
                 sign_in_watch: false,
                 pass: Default::default(),
+                owed_history: None,
             })),
             broker,
             event_bus,
@@ -671,7 +675,7 @@ impl Controller for SubprocessController {
         let inner = &mut *inner;
         let mut words = Vec::new();
         let typed = |c: &SubprocessSpawnConfig| {
-            super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+            super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), c.record.as_ref().map(|r| &r.origin))
         };
         // In the order sent: what a stop held came before what was queued since.
         for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {
