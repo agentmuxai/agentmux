@@ -1147,7 +1147,8 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
     let conflicts = store.vault_kept_counts(versions::KEPT_PREFIX).map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
     let key = if rows.is_empty() { Ok(None) } else { seal::key(false).map(Some) };
-    let mut problem = key.as_ref().err().cloned();
+    // A locked keyring is not reported here: the pane says it on its own, with Unlock.
+    let mut problem = key.as_ref().err().filter(|_| !crate::identity::linux_keyring::is_locked()).cloned();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(kind) = kinds::kind(&row.kind) else { continue };

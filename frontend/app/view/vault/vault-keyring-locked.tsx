@@ -12,7 +12,7 @@ import { createEffect, createSignal, on, onCleanup, Show, type JSX } from "solid
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
-import { loadVaultKeyring, vaultReadMemo } from "./vault-store";
+import { loadVaultKeyring, refreshVault, vaultReadMemo } from "./vault-store";
 
 const LOOK_AGAIN_MS = 3000;
 
@@ -24,7 +24,12 @@ export function VaultKeyringLocked(props: { shown: boolean }): JSX.Element {
     const readMemo = vaultReadMemo();
     const look = () =>
         loadVaultKeyring().then(
-            (r) => setLocked(r.keyring_locked),
+            (r) => {
+                const opened = locked() && !r.keyring_locked;
+                setLocked(r.keyring_locked);
+                // The list was read without the key: read it again, so the entries' details come back.
+                if (opened) void refreshVault();
+            },
             () => readMemo.failed()
         );
     createEffect(
