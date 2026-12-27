@@ -14,6 +14,9 @@ const hub = vi.hoisted(() => ({
     handlers: new Map<string, (payload: unknown) => void>(),
     restore: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
     closeWindow: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+    move: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+    answer: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+    mac: true,
 }));
 
 vi.mock("@/store/global", () => ({
@@ -24,12 +27,14 @@ vi.mock("@/store/global", () => ({
         },
         closeWindowByLabel: hub.closeWindow,
         getWindowLabel: async () => "main",
+        answerTabDrop: hub.answer,
     }),
 }));
-vi.mock("../store/services", () => ({ WorkspaceService: { RestoreTornOffTab: hub.restore, MoveTabToWorkspace: vi.fn() } }));
+vi.mock("../store/services", () => ({ WorkspaceService: { RestoreTornOffTab: hub.restore, MoveTabToWorkspace: hub.move } }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     isWindows: () => false,
+    isMacOS: () => hub.mac,
 }));
 vi.mock("@/app/drag/foreign-drop", () => ({ acceptWindowTabsFromOtherWindows: () => () => {} }));
 
@@ -71,6 +76,9 @@ beforeEach(() => {
     hub.handlers.clear();
     hub.restore.mockClear();
     hub.closeWindow.mockClear();
+    hub.move.mockClear();
+    hub.answer.mockClear();
+    hub.mac = true;
     tabWrapperRefs.clear();
     setInsertionPoint(null);
 });
@@ -127,6 +135,47 @@ describe("tearoff:merge", () => {
         await settle();
         expect(hub.restore).not.toHaveBeenCalled();
         expect(hub.closeWindow).not.toHaveBeenCalled();
+    });
+});
+
+describe("tabdrag:merge-direct", () => {
+    const payload = { tabId: "t9", fromWsId: "ws-from", sourceWindowLabel: "window-2", isLastTab: false, cursorX: 120 };
+
+    it("on the strip: says that it takes the tab before it moves it, and puts it where it was dropped", async () => {
+        const fire = await mount();
+        fire("tabdrag:merge-direct", { ...payload, cursorY: ON_STRIP });
+        await vi.waitFor(() => expect(hub.move).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1));
+        expect(hub.answer.mock.calls).toEqual([["t9", true]]);
+        expect(hub.answer.mock.invocationCallOrder[0]).toBeLessThan(hub.move.mock.invocationCallOrder[0]);
+    });
+
+    it("takes a torn-off window's only tab and closes that window", async () => {
+        const fire = await mount();
+        fire("tabdrag:merge-direct", { ...payload, isLastTab: true, cursorY: ON_STRIP });
+        await vi.waitFor(() => expect(hub.closeWindow).toHaveBeenCalledWith("window-2"));
+        expect(hub.restore).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1);
+        expect(hub.answer.mock.calls).toEqual([["t9", true]]);
+    });
+
+    it.each([
+        ["over the window's body", { cursorY: BELOW_STRIP }],
+        ["from a window on the same workspace", { cursorY: ON_STRIP, fromWsId: "ws-1" }],
+        ["the main window's last tab", { cursorY: ON_STRIP, sourceWindowLabel: "main", isLastTab: true }],
+    ])("%s: says that it leaves the tab, and moves nothing", async (_what, release) => {
+        const fire = await mount();
+        fire("tabdrag:merge-direct", { ...payload, ...release });
+        await settle();
+        expect(hub.answer.mock.calls).toEqual([["t9", false]]);
+        expect(hub.move).not.toHaveBeenCalled();
+        expect(hub.restore).not.toHaveBeenCalled();
+    });
+
+    it("asks the host nothing off macOS, and joins all the same", async () => {
+        hub.mac = false;
+        const fire = await mount();
+        fire("tabdrag:merge-direct", { ...payload, cursorY: ON_STRIP });
+        await vi.waitFor(() => expect(hub.move).toHaveBeenCalled());
+        expect(hub.answer).not.toHaveBeenCalled();
     });
 });
 

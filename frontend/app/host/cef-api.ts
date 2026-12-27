@@ -615,6 +615,12 @@ function crossWindowDragApi() {
         stopTabDragTracking: async () => {
             await invokeCommand("stop_tab_drag_tracking");
         },
+        answerTabDrop: async (tabId, taken) => {
+            await invokeCommand("answer_tab_drop", { tabId, taken });
+        },
+        tabDropTaken: async (tabId) => {
+            return await invokeCommand<boolean>("tab_drop_taken", { tabId });
+        },
     } satisfies Partial<AppApi>;
 }
 

@@ -920,6 +920,10 @@ declare global {
          *  degrades every mouse event on the system, so dragend calls
          *  this unconditionally. Idempotent. */
         stopTabDragTracking: () => Promise<void>;
+        /** macOS: this window takes the tab let go over it (`tabdrag:merge-direct`), or leaves it to its source. */
+        answerTabDrop?: (tabId: string, taken: boolean) => Promise<void>;
+        /** macOS: whether another window takes the tab just let go. Waits for its answer, up to a second. */
+        tabDropTaken?: (tabId: string) => Promise<boolean>;
         /** Windows: the picture of the source window that follows the cursor while a window-tab drag would
          *  tear off (live_follow.rs). The sizes and offsets are DIP. */
         liveFollowBegin: (args: {

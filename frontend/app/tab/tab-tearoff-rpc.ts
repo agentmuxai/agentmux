@@ -15,6 +15,7 @@ import { Logger } from "@/util/logger";
 import { isWindows } from "@/util/platformutil";
 import { takeWindowTabSnapshot } from "@/app/drag/tearoff-snapshot";
 import { openTearOffWindow } from "@/app/drag/tear-off-pool-helper";
+import { takenByAnotherWindow } from "@/app/drag/tab-handover";
 
 /**
  * Phase 2 — orchestrates the Chrome-faithful tear-off when the cursor
@@ -277,6 +278,8 @@ export function createTearOffTabAtRelease(
             draggedTabId, screenX, screenY, tabAnchorX, tabAnchorY,
         });
         fireAndForget(async () => {
+            // Below this window's strip may still be another window's.
+            if (await takenByAnotherWindow(draggedTabId)) return;
             if (!(await askBeforeMoving(blocksOfTab(draggedTabId)))) return;
             await requestTearOff(
                 draggedTabId,

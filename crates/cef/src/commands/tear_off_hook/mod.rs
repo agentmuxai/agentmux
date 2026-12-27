@@ -49,6 +49,11 @@
 
 #[cfg(target_os = "windows")]
 mod windows;
+// Also built for tests elsewhere: neither touches the system.
+#[cfg(any(target_os = "macos", test))]
+mod front_window;
+#[cfg(any(target_os = "macos", test))]
+mod handover;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -65,7 +70,16 @@ pub use macos::stop_active_hook_session;
 pub fn stop_active_hook_session() {}
 
 #[cfg(target_os = "macos")]
-pub use macos::start_tab_drag_tracking;
+pub use macos::{answer_tab_drop, start_tab_drag_tracking, tab_drop_taken};
+
+#[cfg(not(target_os = "macos"))]
+pub fn answer_tab_drop(_tab_id: &str, _taken: bool) {}
+
+/// Off macOS nothing is known of it: Windows' hook doesn't say, and on Linux the window that takes a tab claims it.
+#[cfg(not(target_os = "macos"))]
+pub fn tab_drop_taken(_tab_id: &str) -> bool {
+    false
+}
 
 /// windowNumber → label registration, called from `app/mod.rs`'s
 /// `on_window_created`/`on_window_destroyed` on the CEF UI thread. See

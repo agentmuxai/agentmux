@@ -21,6 +21,7 @@ import { Logger } from "@/util/logger";
 import { markEscaped } from "@/app/drag/drag-session";
 import { noteHostEscape } from "@/app/drag/host-escape";
 import { acceptWindowTabsFromOtherWindows, type WindowTabDragData } from "@/app/drag/foreign-drop";
+import { answerTabDrop } from "@/app/drag/tab-handover";
 
 /**
  * Phase 4 — listen for the host's tear-off events. Each AgentMux
@@ -101,7 +102,7 @@ export function useTabTearOffEvents(
         /**
          * Move a window tab from another window into this one, at `clientX`
          * on the strip. A window's last tab is restored here and its emptied
-         * window closed; the main window's last tab never moves (SPEC §4.3).
+         * window closed.
          */
         const mergeTabFromAnotherWindow = (
             payload: WindowTabDragData,
@@ -110,23 +111,13 @@ export function useTabTearOffEvents(
             via: string,
         ) => {
             setInsertionPoint(null);
+            const ownWsId = takesInto(workspace()?.oid, payload, overStrip(clientY), via);
+            // The source waits for this, and tears the tab off when nobody takes it.
+            answerTabDrop(payload.tabId, ownWsId !== undefined);
+            if (!ownWsId) return;
             fireAndForget(async () => {
                 try {
-                    const ownWsId = workspace()?.oid;
-                    if (!ownWsId) {
-                        Logger.warn("dnd", `${via} — no own workspace, skipping`, payload);
-                        return;
-                    }
-                    if (payload.fromWsId === ownWsId) return; // a same-workspace "move" would reorder-to-end
-                    if (!overStrip(clientY)) {
-                        Logger.info("dnd", `${via} — cursor not over strip, ignoring`, payload);
-                        return;
-                    }
                     const insertIdx = insertionPointToIndex(computeInsertionPoint(clientX), tabIds());
-                    if (payload.isLastTab && payload.sourceWindowLabel === "main") {
-                        Logger.info("dnd", `${via} — declining last tab of main window`, payload);
-                        return;
-                    }
                     if (payload.isLastTab) {
                         await WorkspaceService.RestoreTornOffTab(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
                         await getApi().closeWindowByLabel(payload.sourceWindowLabel);
@@ -373,6 +364,25 @@ export function useTabTearOffEvents(
             unsubs = [];
         });
     });
+}
+
+/** The workspace a window tab dropped here joins (`ownWsId`), or undefined when this window doesn't take it. The main
+ *  window's last tab never moves (SPEC §4.3). */
+function takesInto(ownWsId: string | undefined, payload: WindowTabDragData, onStrip: boolean, via: string): string | undefined {
+    if (!ownWsId) {
+        Logger.warn("dnd", `${via} — no own workspace, skipping`, payload);
+        return;
+    }
+    if (payload.fromWsId === ownWsId) return; // a same-workspace "move" would reorder-to-end
+    if (!onStrip) {
+        Logger.info("dnd", `${via} — cursor not over strip, ignoring`, payload);
+        return;
+    }
+    if (payload.isLastTab && payload.sourceWindowLabel === "main") {
+        Logger.info("dnd", `${via} — declining last tab of main window`, payload);
+        return;
+    }
+    return ownWsId;
 }
 
 /** The host's hook saw Escape during a drag: mark the session, and keep it for the drag's end. */

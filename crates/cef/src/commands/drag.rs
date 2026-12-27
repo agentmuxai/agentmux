@@ -859,6 +859,27 @@ pub fn stop_tab_drag_tracking() -> Result<serde_json::Value, String> {
     Ok(serde_json::Value::Null)
 }
 
+fn tab_id_arg(args: &serde_json::Value) -> Result<String, String> {
+    let id = args.get("tabId").and_then(|v| v.as_str()).ok_or_else(|| "missing tabId".to_string())?;
+    Ok(id.to_string())
+}
+
+/// The window a tab was let go over says whether it takes it (`tear_off_hook/handover.rs`).
+pub fn answer_tab_drop(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let taken = args.get("taken").and_then(|v| v.as_bool()).unwrap_or(false);
+    crate::commands::tear_off_hook::answer_tab_drop(&tab_id_arg(args)?, taken);
+    Ok(serde_json::Value::Null)
+}
+
+/// Whether another window takes the tab that was let go. Waits for that window's answer, so on the blocking pool.
+pub async fn tab_drop_taken_blocking(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let tab_id = tab_id_arg(args)?;
+    tokio::task::spawn_blocking(move || crate::commands::tear_off_hook::tab_drop_taken(&tab_id))
+        .await
+        .map(|taken| serde_json::json!(taken))
+        .map_err(|e| format!("tab_drop_taken join error: {}", e))
+}
+
 /// Poll state.browsers for `label` until its host's HWND is non-null
 /// or the deadline elapses. Returns the HWND as a raw pointer.
 /// Releases the browsers mutex between polls so on_after_created can

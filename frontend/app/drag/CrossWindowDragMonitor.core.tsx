@@ -17,6 +17,7 @@ import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
+import { takenByAnotherWindow } from "./tab-handover";
 import { getCurrentDragPayload, isTabHeldInWindow, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd, type Platform } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
@@ -173,6 +174,7 @@ async function handleCrossWindowDragEnd(
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
+        if (await takenByAnotherWindow(payload.tabId)) return;
         dragPayloadForApi = { tabId: payload.tabId };
         dragType = "tab";
     }
