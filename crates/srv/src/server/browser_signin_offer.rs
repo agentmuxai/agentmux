@@ -192,7 +192,10 @@ pub(crate) fn changed(state: &AppState, block_id: &str, origin: &str, username: 
         Some(update) => update,
         // A Vault that can't be read (a locked keyring): the person is still asked.
         None if ask && signins::saved_as(&state.identity_store, &space, &username, &password).is_err() => true,
-        None => return None,
+        None => {
+            super::browser_change::not_asked(state, &(profile, origin.to_string(), username.to_string()), &password);
+            return None;
+        }
     };
     let mut held = Held::new(profile, origin, username, password, update);
     if !ask {
@@ -215,10 +218,11 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     super::browser_change::give_up(state, block_id);
     super::browser_signup::give_up(state, block_id);
     let Some(profile) = profile_of(state, block_id) else { return };
+    // What was held for panes that never moved on goes with time.
+    let over: Vec<Held> = OFFERS.lock().held.extract_if(|_, h| h.at.elapsed() >= h.hold()).map(|(_, h)| h).collect();
+    over.iter().for_each(|h| turns::not_shown(state, h));
     let mut guard = OFFERS.lock();
     let offers = &mut *guard;
-    // What was held for panes that never moved on goes with time.
-    offers.held.retain(|_, h| h.at.elapsed() < h.hold());
     offers.identifiers.retain(|_, i| i.at.elapsed() < HOLD);
     let Some(password) = password.filter(|p| !p.is_empty()) else {
         if !username.is_empty() {
@@ -241,6 +245,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     if let Some(waiting) = offers.waiting.get_mut(block_id) {
         out_of_date.extend(waiting.extract_if(.., |h| h.is_sign_in() && !h.moved_on));
     }
+    let held_back = super::browser_change::take_held(&profile, origin, &joined);
     let waits = offers.sign_in_waits(block_id, origin, &joined);
     // A newer sign-in in the pane replaces what it held, offered or not: an
     // earlier wrong password's "Update" must not outlive the right one. A question
@@ -266,7 +271,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
             let mut held = Held::new(profile.clone(), origin, joined.clone(), password.clone(), update);
             (held.made, held.retry) = (made, retry);
             let stood_for = |h: &Held| (h.is_change() || h.for_change) && h.of(origin, &joined) && *h.password == *password;
-            held.for_change = out_of_date.iter().any(stood_for);
+            held.for_change = out_of_date.iter().any(stood_for) || held_back.iter().any(|(_, p)| **p == *password);
             // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
             // leaves the field up, a tab closes): the password isn't kept past that.
             expire_later(state.clone(), block_id.to_string(), held.id.clone(), held.turn, HOLD);
@@ -283,9 +288,11 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     if waits {
         turns::look(state, block_id);
     }
-    // One with this very password is this sign-in's own to offer.
-    out_of_date.iter().filter(|h| *h.password != *password).for_each(|h| turns::not_shown(state, h));
-    super::browser_change::drop_held(state, &profile, origin, &joined, &password);
+    // One with this very password is this sign-in's own to offer, or the Vault has it by now.
+    let stands = update.is_some() || signins::saved_as(&state.identity_store, &space, &joined, &password) == Ok(Some(true));
+    out_of_date.iter().filter(|h| !stands || *h.password != *password).for_each(|h| turns::not_shown(state, h));
+    let gone = held_back.iter().filter(|(_, p)| !stands || **p != *password);
+    gone.for_each(|(account, p)| super::browser_change::not_asked(state, account, p));
     // The pair a showing bar offered is gone: so is the bar.
     turns::refresh(state, block_id);
 }
@@ -412,32 +419,36 @@ pub(crate) fn took_change_asked(state: &AppState, profile: &str, origin: &str, u
 }
 
 /// Takes down the questions about a password change of `username` on `origin` in `profile`, in every pane: a newer change
-/// of that account is the one to ask about. What else waits about the account is older than the change and goes too:
-/// sign-ins from before `at`, and the strip of an earlier change that was saved.
-pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str, at: Instant) {
+/// of that account, to `password`, is the one to ask about. What else waits about the account is older than the change
+/// and goes too: sign-ins from before `at`, and the strip of an earlier change that was saved.
+pub(crate) fn drop_change_questions(state: &AppState, profile: &str, origin: &str, username: &str, password: &str, at: Instant) {
     let older = |h: &Held| ((h.is_sign_in() && h.at < at) || h.saved.is_some()) && h.of(origin, username);
-    let waited = OFFERS.lock().drop_waiting(profile, older);
-    waited.iter().for_each(|(_, h)| turns::not_shown(state, h));
-    let panes: Vec<String> = {
+    let mut gone = OFFERS.lock().drop_waiting(profile, older);
+    {
         let mut offers = OFFERS.lock();
         let of_account = |h: &Held| h.is_change() && h.profile == profile && h.of(origin, username);
         let panes: Vec<String> = offers.all().filter(|(_, h)| of_account(h)).map(|(pane, _)| pane.clone()).collect();
-        for pane in &panes {
-            offers.take(pane, of_account);
-        }
-        panes
-    };
-    panes.iter().for_each(|pane| turns::refresh(state, pane));
+        gone.extend(panes.into_iter().filter_map(|pane| offers.take(&pane, of_account).map(|h| (pane, h))));
+    }
+    replaced(state, &gone, password);
+    gone.iter().for_each(|(pane, _)| turns::refresh(state, pane));
+}
+
+/// `gone` went for a newer change to `password`, which stands for one to that very password.
+fn replaced(state: &AppState, gone: &[(String, Held)], password: &str) {
+    gone.iter().filter(|(_, h)| *h.password != password).for_each(|(_, h)| turns::not_shown(state, h));
 }
 
 /// The same for the sign-ins only: a change of that account sent `at`, which may have happened, is held back.
-pub(crate) fn drop_waiting_sign_ins(profile: &str, origin: &str, username: &str, at: Instant) {
-    OFFERS.lock().drop_waiting(profile, |h| h.is_sign_in() && h.at < at && h.of(origin, username));
+pub(crate) fn drop_waiting_sign_ins(state: &AppState, profile: &str, origin: &str, username: &str, password: &str, at: Instant) {
+    let gone = OFFERS.lock().drop_waiting(profile, |h| h.is_sign_in() && h.at < at && h.of(origin, username));
+    replaced(state, &gone, password);
 }
 
 /// Takes down a question about a sign-up: another password is being made or sent for it.
 pub(crate) fn drop_sign_up_question(state: &AppState, block_id: &str) {
-    OFFERS.lock().take(block_id, |h| h.made.is_some());
+    let gone = OFFERS.lock().take(block_id, |h| h.made.is_some());
+    gone.iter().for_each(|h| turns::not_shown(state, h));
     turns::refresh(state, block_id);
 }
 
@@ -475,7 +486,7 @@ fn decide(state: &AppState, space: &Space, username: &str, password: &str) -> Op
 /// page): a held sign-in's offer shows; one already showing goes, unless the
 /// sign-in is still finishing.
 pub(crate) fn settled(state: &AppState, block_id: &str) {
-    let (mut kept, mut confirmed) = (false, None);
+    let (mut kept, mut confirmed, mut unseen) = (false, None, Vec::new());
     {
         let mut guard = OFFERS.lock();
         let o = &mut *guard;
@@ -500,6 +511,7 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
         let behind = o.take(block_id, |h| h.is_sign_in() && !h.moved_on);
         let gone = match behind {
             Some(held) if held.made.is_some() => {
+                unseen.extend(gone);
                 confirmed = Some(confirm_sign_up(state, &held));
                 Some(held)
             }
@@ -510,10 +522,12 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
             }
             _ => gone,
         };
-        if let (Some(true), Some(held)) = (confirmed, gone) {
-            remember_confirmed(block_id, held);
+        match gone {
+            Some(held) if confirmed == Some(true) => remember_confirmed(block_id, held),
+            gone => unseen.extend(gone),
         }
     }
+    unseen.iter().for_each(|h| turns::not_shown(state, h));
     if kept || confirmed == Some(true) {
         now_kept(state, block_id);
     }
@@ -610,9 +624,7 @@ fn expire_later(state: AppState, block_id: String, id: String, turn: u32, after:
     tokio::spawn(async move {
         tokio::time::sleep(after).await;
         let gone = OFFERS.lock().take(&block_id, |h| h.id == id && h.turn == turn);
-        if let Some(held) = gone.filter(|h| h.shown_at.is_none()) {
-            turns::not_shown(&state, &held);
-        }
+        gone.iter().for_each(|h| turns::not_shown(&state, h));
         turns::refresh(&state, &block_id);
     });
 }

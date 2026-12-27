@@ -1520,3 +1520,6 @@ async fn only_the_newest_question_about_a_sites_password_is_up() {
     assert!(up(&s).is_empty());
     assert_eq!(password_of(&s, &saved), "the one that works");
 }
+
+#[path = "browser_change_unasked_tests.rs"]
+mod unasked;

@@ -456,3 +456,62 @@ async fn what_waits_goes_when_its_time_is_over() {
     assert!(OFFERS.lock().waiting.get(&p).is_none_or(Vec::is_empty), "a sign-in's password isn't kept past two minutes");
     assert_eq!(shown(&s, &p), first, "the question's own time isn't over");
 }
+
+/// How often Activity says that a password change of `site` was not asked about.
+fn unasked(state: &AppState, site: &str) -> usize {
+    let lines = serde_json::to_value(crate::backend::vault::activity(&state.identity_store, 50).unwrap()).unwrap();
+    let of_site = |l: &&Value| l.to_string().contains(site) && l.to_string().contains("a password change was not asked about");
+    lines.as_array().unwrap().iter().filter(of_site).count()
+}
+
+/// Pane `block_id` holds a sign-in that stands for a question about a change, and its two minutes are over. Its own
+/// timer has not run yet.
+fn stands_and_is_over(state: &AppState, block_id: &str, site: &str) {
+    signins::save(&state.identity_store, &personal(site), "alex", "old").unwrap();
+    sign_in(state, block_id, site, "alex", "new");
+    let mut offers = OFFERS.lock();
+    let held = offers.held.get_mut(block_id).unwrap();
+    held.for_change = true;
+    held.at = Instant::now() - HOLD - Duration::from_secs(1);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_stood_for_a_change_and_is_over_is_said_whoever_takes_it_away() {
+    let s = state();
+    // The next sign-in, in any tab.
+    let (p, first) = (pane(&s, None), site());
+    stands_and_is_over(&s, &p, &first);
+    offer(&s, &pane(&s, None), &site(), z("sam"), None);
+    assert!(!OFFERS.lock().held.contains_key(&p));
+    assert_eq!(unasked(&s, &first), 1);
+    // Its page moving on.
+    let (p, second) = (pane(&s, None), site());
+    stands_and_is_over(&s, &p, &second);
+    settled(&s, &p);
+    assert!(!OFFERS.lock().held.contains_key(&p) && shown(&s, &p).is_null());
+    assert_eq!(unasked(&s, &second), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_that_waited_and_cannot_be_saved_keeps_its_first_two_minutes() {
+    let (s, site, elsewhere) = (state(), site(), site());
+    let p = pane(&s, None);
+    let entry = signins::save(&s.identity_store, &personal(&site), "alex", "old").unwrap();
+    asks(&s, &p, &elsewhere, "sam", "sam's new one");
+    let question = shown(&s, &p);
+    sign_in(&s, &p, &site, "alex", "new");
+    settled(&s, &p);
+    // Ninety seconds later the question is answered, and the Vault can't open what it has.
+    OFFERS.lock().waiting.get_mut(&p).unwrap()[0].at = Instant::now() - Duration::from_secs(90);
+    let mut row = s.identity_store.vault_get(&entry).unwrap().unwrap();
+    row.sealed = vec![1; 48];
+    assert!(s.identity_store.vault_update(&row).unwrap());
+    answer(&s, &p, question["id"].as_str().unwrap(), Answer::NotNow).unwrap();
+    let (strip, _) = next(&s, &p, &question).await;
+    assert_eq!(strip["saved"].as_bool(), Some(false), "{strip}");
+    let left = |s: &AppState| OFFERS.lock().held.contains_key(&p) || !shown(s, &p).is_null();
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(left(&s), "its time isn't over");
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(!left(&s), "an unsaved password isn't kept past its two minutes");
+}
