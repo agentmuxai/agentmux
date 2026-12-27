@@ -2262,6 +2262,8 @@
     "healthRecord.growth.pageHeap": "Memory in one window has grown faster than its content for two days: about {{rise}} a day, now {{level}}.",
     "healthRecord.growth.pageElements": "One window's page has grown faster than its content for two days: about {{rise}} a day, now {{level}}.",
     "healthRecord.growth.core": "AgentMux's own memory has grown for two days: about {{rise}} a day, now {{level}}.",
+    "healthRecord.growthAge.pageHeap": "One window uses about {{rise}} more memory than it did after earlier reloads, the same time after loading (now {{level}}).",
+    "healthRecord.growthAge.pageElements": "One window's page is about {{rise}} larger than it was after earlier reloads, the same time after loading (now {{level}}).",
     "healthRecord.mb": "{{n}} MB",
     "healthRecord.elements": "{{n}} elements",
     "healthRecord.tail": "Nothing was stopped. The record in the Tower has the days behind this.",
