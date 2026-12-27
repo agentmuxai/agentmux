@@ -44,3 +44,12 @@ export function holdTabInWindow(): void {
 export function isTabHeldInWindow(payload: DragItemPayload): boolean {
     return payload.kind === "tab" && !!payload.noTearOff;
 }
+
+// A release the window's tab bar took to tear a tab off. The drag monitor hears the drag's dragend next, with
+// nothing left to drag, and must leave the picture up: it says where the new window opens.
+export function tearOffFromTabBar(): void {}
+
+/** Whether the tab bar took the release that just ended; asked once. */
+export function takeTabBarTearOff(): boolean {
+    return false;
+}

@@ -53,7 +53,7 @@ vi.mock("@/app/tab/tab-grab-offset", () => ({ getTabGrabOffset: () => null }));
 
 import { CrossWindowDragMonitor as CoreMonitor, type CrossWindowDragPlatform } from "./CrossWindowDragMonitor.core";
 import { CrossWindowDragMonitor as Win32Monitor } from "./CrossWindowDragMonitor.win32";
-import { getCurrentDragPayload, holdTabInWindow, setCurrentDragPayload } from "./drag-payload";
+import { getCurrentDragPayload, holdTabInWindow, setCurrentDragPayload, tearOffFromTabBar } from "./drag-payload";
 
 /** Linux: the monitor itself joins a tab to the window under the pointer. */
 const linux: CrossWindowDragPlatform = {
@@ -163,6 +163,27 @@ describe("a release the drag's own end reports late, Windows", () => {
         answer({ x: 2000, y: 120 });
         await vi.advanceTimersByTimeAsync(0);
         expect(tearOffTabToWindow).toHaveBeenCalledOnce();
+        dispose();
+        host.remove();
+    });
+});
+
+describe("a release the window's tab bar took, Windows", () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it("keeps the picture for the window the tab bar is opening, and ends a later drag's", async () => {
+        const host = document.body.appendChild(document.createElement("div"));
+        const dispose = render(() => <Win32Monitor />, host);
+        await settle();
+        setCurrentDragPayload({ kind: "tab", tabId: "t1", workspaceId: "ws-src" });
+        tearOffFromTabBar();
+        setCurrentDragPayload(null);
+        document.dispatchEvent(new MouseEvent("dragend"));
+        await settle();
+        expect(endLiveFollow).not.toHaveBeenCalled();
+        document.dispatchEvent(new MouseEvent("dragend"));
+        await settle();
+        expect(endLiveFollow).toHaveBeenCalledOnce();
         dispose();
         host.remove();
     });

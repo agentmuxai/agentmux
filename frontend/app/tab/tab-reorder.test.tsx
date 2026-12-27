@@ -32,13 +32,15 @@ vi.mock("@/layout/lib/crossTabDrag", () => ({ clearCrossTabDrop: () => {} }));
 vi.mock("@/layout/lib/layoutIntents", () => ({ layoutDragEnded: () => {} }));
 vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({ setCurrentDragPayload: () => {} }));
 vi.mock("../store/services", () => ({ WorkspaceService: { ReorderTab: () => Promise.resolve() } }));
+vi.mock("@/util/host-caps", () => ({ hostHas: () => true }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     isWindows: () => true,
 }));
 
+import { takeTabBarTearOff } from "@/app/drag/drag-payload";
 import { beginDrag, endDrag, markReleased, session } from "@/app/drag/drag-session";
-import { tileItemType } from "@/app/drag/drag-types";
+import { tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { dragActivatedTabIds, startWindowTabDrag } from "./tabbar-dnd";
 import { useTabDragAndDrop } from "./tab-reorder";
 
@@ -187,5 +189,19 @@ describe("Escape during a window-tab drag", () => {
         startWindowTabDrag("tab-1", "ws-1", true);
         escape();
         expect(session()?.escaped).toBeFalsy();
+    });
+});
+
+describe("a window tab released out of its window", () => {
+    it("takes the release, so the drag monitor keeps the picture for the new window", async () => {
+        mount();
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: { clientX: 200, clientY: -200 }, dropTargets: [] } },
+        });
+        expect(takeTabBarTearOff()).toBe(true);
     });
 });
