@@ -50,6 +50,11 @@ pub(super) fn own_deadline_s(req: &InjectionRequest, began_ms: i64) -> Option<u6
 /// 24 hours: `held_for_s` for a client that writes its own words, and in the reason.
 pub(super) fn say_deadline(answer: &mut serde_json::Value, own_s: Option<u64>) {
     let holds = answer.get("held").and_then(serde_json::Value::as_bool) == Some(true) || answer.get("held_copy_host").is_some();
+    // A resend is not stored: the copy that stands keeps its own deadline, which the hold put on the answer.
+    let own_s = match answer.get("duplicate_of") {
+        Some(_) => answer.get("held_for_s").and_then(serde_json::Value::as_u64),
+        None => own_s,
+    };
     let Some(secs) = own_s.filter(|_| holds) else { return };
     let window = agentmux_common::jekt_windows::held_window_words(secs);
     let why = answer.get("error").and_then(serde_json::Value::as_str).map(|why| why.replace("up to 24 h", &format!("up to {window}")));

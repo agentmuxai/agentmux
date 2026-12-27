@@ -56,7 +56,16 @@ pub fn held_window_words(secs: u64) -> String {
         1 => "1 second".to_string(),
         s if s < 120 => format!("{s} seconds"),
         s if s < 2 * 3600 => format!("{} minutes", s.div_ceil(60)),
-        s => format!("{} hours", s.div_ceil(3600)),
+        s => {
+            // Whole minutes, as below two hours: rounding up to the hour would promise time the message has not got.
+            let minutes = s.div_ceil(60);
+            let past = match minutes % 60 {
+                0 => String::new(),
+                1 => " 1 minute".to_string(),
+                m => format!(" {m} minutes"),
+            };
+            format!("{} hours{past}", minutes / 60)
+        }
     }
 }
 

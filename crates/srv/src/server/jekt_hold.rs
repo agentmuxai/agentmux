@@ -530,26 +530,41 @@ fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
     }
 }
 
+/// The copy a resend was not held beside: its request id, and the seconds its own sender's deadline leaves it when that
+/// ends before its hold does.
+type Standing = (String, Option<u64>);
+
 /// Hold `row`, unless the same words from the same sender are already waiting for a stopped agent: a resend of a
 /// message the sender had no good answer to. It is not held beside the first (both would be delivered, and the work
-/// done twice); the first one stands, and its id comes back.
+/// done twice); the first one stands, and comes back.
 fn keep_once(
     mstore: &crate::backend::storage::store::Store,
     reason: HoldReason,
     row: &crate::backend::storage::jekt_held::HeldJekt,
-) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<String>) {
+) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<Standing>) {
     if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) {
-        return match mstore.jekt_held_insert_once(row, agentmux_common::time::now_ms()) {
-            Ok((outcome, first)) => (Ok(outcome), first),
+        let now = agentmux_common::time::now_ms();
+        return match mstore.jekt_held_insert_once(row, now) {
+            Ok((outcome, first)) => (Ok(outcome), first.map(|id| standing(mstore, &row.target_uid, id, now))),
             Err(e) => (Err(e), None),
         };
     }
     (mstore.jekt_held_insert(row), None)
 }
 
-/// Say in the answer that the message was not held again, and which one stands.
-fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<String>) {
-    let Some(first) = first else { return };
+/// The held copy `id` of `target_uid`, with what its sender's deadline leaves it at `now_ms`.
+fn standing(mstore: &crate::backend::storage::store::Store, target_uid: &str, id: String, now_ms: i64) -> Standing {
+    let held = mstore.jekt_held_unread_get(target_uid, &id).ok().flatten();
+    let own_at = held.and_then(|h| h.sender_expires_at_ms.filter(|at| *at < h.expires_at_ms));
+    (id, own_at.map(|at| u64::try_from((at - now_ms) / 1000).unwrap_or(0)))
+}
+
+/// Say in the answer that the message was not held again, which one stands, and how long that one is kept.
+fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<Standing>) {
+    let Some((first, own_left_s)) = first else { return };
+    if let Some(secs) = own_left_s {
+        answer["held_for_s"] = json!(secs);
+    }
     let error = answer["error"].as_str().unwrap_or_default().to_string();
     // The id to follow is the held one: the resend was never stored.
     answer["request_id"] = json!(first);
