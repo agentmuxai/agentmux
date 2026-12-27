@@ -246,3 +246,139 @@ async fn the_persons_chat_post_is_not_held_for_an_agent_they_stopped() {
     let answer = send(&state, post).await;
     assert!(answer.get("held").is_none(), "{answer}");
 }
+
+/// A lead with an open pane and its container worker, stopped. The worker is delivered to by a handler of its own, with
+/// the real turn callback and no Docker, so every start fails at once; worker notes go out through the process's handler,
+/// where the lead is.
+struct StoppedWorker {
+    state: AppState,
+    lead: String,
+    lead_pane: String,
+    worker: String,
+    worker_pane: String,
+    /// The folder of the worker's sign-in.
+    _login: tempfile::TempDir,
+}
+
+async fn stopped_worker() -> StoppedWorker {
+    let mut state = test_state();
+    state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
+    crate::bootstrap::install_agent_turn_delivery(&state);
+    crate::backend::worker_notes::install(
+        state.broker.clone(),
+        state.srv_events_tx.subscribe(),
+        state.mstore.clone(),
+        state.work_store.clone(),
+        state.filestore.clone(),
+        state.config_watcher.clone(),
+    );
+    crate::server::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+
+    let tag = uuid::Uuid::new_v4().simple().to_string();
+    let (lead, worker) = (format!("ag-lead-{tag}"), format!("ag-worker-{tag}"));
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let lead_pane = seed_agent_block(&state, &tabs[0], &lead).await;
+    let worker_pane = seed_agent_block(&state, &tabs[0], &worker).await;
+    let mut def = state.mstore.agent_def_get(&worker).unwrap().unwrap();
+    def.agent_type = "container".into();
+    state.mstore.agent_def_update(&mut def).unwrap();
+    state
+        .mstore
+        .agent_content_set(&crate::backend::storage::store::AgentContent {
+            agent_id: worker.clone(),
+            content_type: crate::backend::agent_seat::WORKER_OF_CONTENT.into(),
+            content: serde_json::json!({ "agent": lead, "id": lead }).to_string(),
+            updated_at: 1,
+        })
+        .unwrap();
+    // Signed in, so the start gets as far as looking for Docker.
+    let login = tempfile::tempdir().unwrap();
+    std::fs::write(login.path().join(".credentials.json"), r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":9999999999999}}"#).unwrap();
+    let account = crate::backend::storage::identities::IdentityAccount {
+        id: format!("acct-{tag}"),
+        name: format!("claude-{tag}"),
+        provider: "claude".to_string(),
+        kind: "oauth".to_string(),
+        display_name: String::new(),
+        secret_ref: crate::backend::storage::identities::SecretRef::OAuthConfigDir { dir: login.path().to_string_lossy().into_owned() },
+        context: serde_json::json!({}),
+        status: "valid".to_string(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    state.identity_store.identity_upsert(&account).unwrap();
+    state.identity_store.agent_identity_link(&worker, &account.id, "claude").unwrap();
+    let meta = serde_json::from_value(serde_json::json!({ "agentMode": "container", "agentProvider": "claude", "cmd": "claude" })).unwrap();
+    crate::server::service::update_object_meta(&state.mstore, &format!("block:{worker_pane}"), &meta).unwrap();
+    let controller = Arc::new(crate::backend::blockcontroller::subprocess::SubprocessController::new(
+        tabs[0].clone(),
+        worker_pane.clone(),
+        Some(state.broker.clone()),
+        Some(state.event_bus.clone()),
+        Some(state.mstore.clone()),
+        Some(state.filestore.clone()),
+        None,
+        Arc::from("test-boot"),
+    ));
+    controller.set_self_ref();
+    blockcontroller::register_controller(&worker_pane, controller);
+    state.reactive_handler.register_agent_full(&worker, &worker_pane, None, 0, Some(&worker), Some(&worker), "registration.start").unwrap();
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&lead, &lead_pane, None, 0, Some(&lead), Some(&lead), "registration.start")
+        .unwrap();
+    set_desired(&state, &worker_pane, DESIRED_STOPPED);
+    StoppedWorker { state, lead, lead_pane, worker, worker_pane, _login: login }
+}
+
+/// How many `[AgentMux]` notes went to `pane`.
+fn notes_to(pane: &str) -> usize {
+    let audit = crate::backend::reactive::get_global_handler().get_audit_log(usize::MAX);
+    audit.iter().filter(|e| e.block_id == pane && e.outcome.as_deref() == Some("system_note")).count()
+}
+
+async fn urgent_from_its_lead(w: &StoppedWorker, id: &str) -> serde_json::Value {
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), ..message(&w.worker, id, None, Some("urgent")) };
+    crate::server::reactive::deliver(&w.state, FullAuthKey, &w.lead, req).await
+}
+
+/// A lead's urgent message starts a worker that was stopped, and the start fails at once: no turn ever begins, and the lead
+/// who just asked for work hears of it, once, every time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leads_urgent_message_to_a_stopped_worker_that_cannot_start_notes_the_lead_once() {
+    for round in 0..50 {
+        let w = stopped_worker().await;
+        let answer = urgent_from_its_lead(&w, &format!("ask-{round}")).await;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while notes_to(&w.lead_pane) == 0 && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let block = w.state.mstore.get::<crate::backend::obj::Block>(&w.worker_pane).unwrap().unwrap();
+        let failure = block.meta.get("agent:last_failure").cloned().unwrap_or_default().to_string();
+        assert!(failure.contains("Docker"), "round {round}: the start failed for want of Docker: {failure} / {answer}");
+        assert_eq!(notes_to(&w.lead_pane), 1, "round {round}: {answer}");
+    }
+}
+
+/// An urgent message its lead sent before stopping the worker is no reason to try the start again: tried on every pass,
+/// it failed up to twenty times over, and each failure was a note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_urgent_message_sent_before_the_stop_is_not_tried_again_after_it() {
+    let w = stopped_worker().await;
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), ..message(&w.worker, "old-ask", None, Some("urgent")) };
+    let row = InjectionRequest { audit_source_uid: w.lead.clone(), ..req };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &row, 60_000, "");
+    for _ in 0..3 {
+        assert!(replayed(&w.state).await.is_empty());
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(notes_to(&w.lead_pane), 0);
+    assert_eq!(w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().len(), 1, "kept for when it is started");
+
+    // One sent after the stop is a new ask: it is tried, and the older one goes ahead of it.
+    let again = InjectionRequest { request_id: Some("new-ask".to_string()), ..row };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &again, 0, "");
+    assert_eq!(replayed(&w.state).await.first().map(String::as_str), Some("old-ask"));
+}
