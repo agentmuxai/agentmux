@@ -56,6 +56,8 @@ const said = (line: number): DocumentNode => ({ type: "markdown", id: `node_g1_L
 /** A tool row's id is the provider's and says no line. */
 const tool = (n: number): DocumentNode =>
     ({ type: "tool", id: `toolu_${n}`, tool: "Read", params: {}, status: "success", collapsed: true, summary: `Read ${n}`, timestamp: n }) as DocumentNode;
+/** A row that is estimated much taller than it is. */
+const long = (line: number): DocumentNode => ({ ...said(line), content: "a long text ".repeat(300) }) as DocumentNode;
 const day = (date: string): DocumentNode => ({ type: "day_divider", id: `day-${date}`, dayLabel: date, timestamp: 1 });
 const link: DocumentNode = { type: "history_link", id: "history-link" };
 const note: DocumentNode = { type: "resume_preflight", id: "resume-preflight", pending: true, steps: [] };
@@ -73,6 +75,7 @@ function setup(rows: DocumentNode[], tailPolicy: "count" | "turn" = "count") {
     const [nodes, setNodes] = createSignal<DocumentNode[]>(rows);
     const [command, setCommand] = createSignal<ScrollCommand | null>(null);
     const viewState = createAgentViewState(nodes);
+    let changing = false; // the rows are being changed: no layout until that is through
     let drawn = rows; // what the page has laid out: the old rows until a change is through
     let land = () => {};
     let pageOlder: (() => boolean) | undefined;
@@ -104,22 +107,29 @@ function setup(rows: DocumentNode[], tailPolicy: "count" | "turn" = "count") {
     Object.defineProperties(el, {
         clientHeight: { configurable: true, get: () => VIEW },
         scrollHeight: { configurable: true, get: height },
-        scrollTop: { configurable: true, get: () => top, set: scrollTo },
+        // Content that got shorter leaves the scroll position no farther than its end.
+        scrollTop: { configurable: true, get: () => (changing ? top : (top = Math.max(0, Math.min(top, height() - VIEW)))), set: scrollTo },
     });
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
         const start = startOf((this as HTMLElement).dataset?.nodeId);
-        const [y, h] = start === null ? [0, this === el ? VIEW : 0] : [start - top, ROW];
+        const [y, h] = start === null ? [0, this === el ? VIEW : 0] : [start - el.scrollTop, ROW];
         return { x: 0, y, top: y, left: 0, right: 400, width: 400, bottom: y + h, height: h } as DOMRect;
     });
     vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
         return startOf(this.dataset?.nodeId) ?? 0;
     });
     const painted = new Map<string, (number | null)[]>();
+    let runs: number[] = []; // how far the browser goes on scrolling at the start of each of the next frames
     const flush = () => {
-        for (let n = 0; n < 30 && frames.length + sizes.length > 0; n++) {
+        for (let n = 0; n < 30 && frames.length + sizes.length + runs.length > 0; n++) {
+            const by = runs.shift();
+            if (by) {
+                top = Math.max(0, Math.min(top + by, height() - VIEW));
+                el.dispatchEvent(new Event("scroll"));
+            }
             frames.splice(0).forEach((cb) => cb(0));
             for (let i = 0; i < 9 && sizes.length > 0; i++) sizes.splice(0).forEach((say) => say());
-            for (const [id, tops] of painted) tops.push(el.querySelector(`[data-node-id="${id}"]`) ? Math.round(startOf(id)! - top) : null);
+            for (const [id, tops] of painted) tops.push(el.querySelector(`[data-node-id="${id}"]`) ? Math.round(startOf(id)! - el.scrollTop) : null);
         }
     };
     const s = {
@@ -131,22 +141,31 @@ function setup(rows: DocumentNode[], tailPolicy: "count" | "turn" = "count") {
             el.dispatchEvent(new Event("scroll"));
             flush();
         },
+        /** The reader's last wheel or touch; the browser scrolls on for some frames with no further event. */
+        runsOn(input: "wheel" | "touch", by: number[]) {
+            if (input === "wheel") el.dispatchEvent(new WheelEvent("wheel", { deltaY: by[0], bubbles: true }));
+            else for (const type of ["touchstart", "touchmove", "touchend"]) el.dispatchEvent(new Event(type, { bubbles: true }));
+            runs = by;
+        },
         jumpTo: (nodeId: string) => setCommand((c) => ({ nodeId, align: "top", seq: (c?.seq ?? 0) + 1 })),
         pageOlder: () => pageOlder!(),
         /** Where the top of row `id` is, from the top of the pane. */
-        topOf: (id: string) => startOf(id)! - top,
+        topOf: (id: string) => startOf(id)! - el.scrollTop,
         /** From here on, where each painted frame shows the top of row `id`; null for a frame without the row. */
         paintsOf: (id: string) => {
             painted.set(id, []);
             return painted.get(id)!;
         },
-        /** The first row on screen that is a message of the conversation. */
-        reads: () => drawn.find((n) => (n.type === "markdown" || n.type === "tool") && startOf(n.id)! + ROW > top + 1)!.id,
+        /** The first row on screen that is a message of the conversation, and is one of `next` too. */
+        reads: (next = drawn) =>
+            drawn.find((n) => (n.type === "markdown" || n.type === "tool") && next.some((m) => m.id === n.id) && startOf(n.id)! + ROW > top + 1)!.id,
         /** The rows change to `next`; then the read that brought them ends. */
         async lands(next: DocumentNode[] | null, meanwhile = () => {}) {
             if (next) {
+                changing = true;
                 setNodes(next);
                 drawn = next;
+                changing = false;
             }
             meanwhile();
             land();
@@ -175,6 +194,9 @@ const PAGES: Record<string, (own: DocumentNode[]) => [DocumentNode[], DocumentNo
     "of the same day": (own) => [[day(D), ...own], [day(D), ...many(20, 1), ...own]],
     "of the day before": (own) => [[day(D), ...own], [day("2026-08-09"), ...many(20, 1), day(D), ...own]],
     "of tool calls only": (own) => [[day(D), ...own], [day(D), ...many(20, 1, tool), ...own]],
+    "of rows that are shorter than estimated": (own) => [[day(D), ...own], [day(D), ...many(20, 1, long), ...own]],
+    // The oldest row was the end of a longer text: read whole, it has the id of the line it really starts at.
+    "that completes the oldest row": (own) => [[day(D), ...own], [day(D), ...many(20, 1), said(990), ...own.slice(1)]],
     "below the link to Agent History": (own) => [[link, ...own], [link, ...many(20, 1), ...own]],
     "below the note on what a restart continues": (own) => [[note, link, ...own], [note, link, ...many(20, 1), ...own]],
 };
@@ -193,7 +215,7 @@ describe.each(Object.entries(SIZES))("a page of older rows, %s", (_size, count) 
         it.each(Object.keys(PAGES))("%s: the row being read stays", async (page) => {
             const [before, after] = PAGES[page](many(count, 1000));
             const s = start(before);
-            const [row, at] = [s.reads(), s.topOf(s.reads())];
+            const [row, at] = [s.reads(after), s.topOf(s.reads(after))];
             const paints = s.paintsOf(row);
             await s.lands(after);
             expect([...new Set(paints)]).toEqual([Math.round(at)]); // on every frame, not only in the end
@@ -241,6 +263,28 @@ describe.each(Object.entries(SIZES))("a page of older rows, %s", (_size, count) 
             expect(s.topOf(row)).toBeCloseTo(at - 30, 0);
         });
 
+        it.each(["wheel", "touch"] as const)("the scroll of a %s before it landed is still running: the row goes along, evenly", async (input) => {
+            const [before, after] = PAGES["of the same day"](many(count, 1000));
+            const s = start(before);
+            const [row, at] = [s.reads(), s.topOf(s.reads())];
+            const by = ASKS[who].from > 0 ? -15 : 15; // at the very top there is no way up yet as the first frame begins
+            const paints = s.paintsOf(row);
+            s.runsOn(input, Array<number>(8).fill(by));
+            await s.lands(after);
+            expect(paints.slice(0, 8)).toEqual(Array.from({ length: 8 }, (_, i) => Math.round(at) - by * (i + 1)));
+            expect([...new Set(paints.slice(8))]).toEqual(paints.length > 8 ? [Math.round(at) - by * 8] : []);
+        });
+
+        it("a jump is still landing as it comes in: the jump lands", async () => {
+            const [before, after] = PAGES["of the same day"](many(count, 1000));
+            const s = start(before);
+            s.jumpTo("node_g1_L1003_0"); // written, and not yet settled
+            const paints = s.paintsOf("node_g1_L1003_0");
+            await s.lands(after);
+            expect(s.topOf("node_g1_L1003_0")).toBeCloseTo(0, 0);
+            expect(new Set(paints).size).toBe(1);
+        });
+
         it("the reader jumps during the read, or as it lands: the jump stays", async () => {
             const [before, after] = PAGES["of the same day"](many(count, 1000));
             const s = start(before);
@@ -281,6 +325,18 @@ describe.each(Object.entries(SIZES))("a page of older rows, %s", (_size, count) 
         const paints = s.paintsOf(row);
         await s.lands([day(D), ...many(20, 1), ...own]);
         expect(s.viewState.stickToBottom()).toBe(true);
+        expect([...new Set(paints)]).toEqual([Math.round(at)]);
+    });
+
+    it("a reader close to the end keeps their row when the page is shorter than estimated and the content ends sooner", async () => {
+        const last: DocumentNode = { type: "user_message", id: "user_g1_L2000_0", message: "the last question", timestamp: 2000 } as DocumentNode;
+        const own = [...many(4, 1000), last, said(2001)];
+        const s = setup([day(D), ...own], "turn");
+        s.viewState.disengageStickToBottom();
+        s.wheelTo(s.el.scrollHeight - VIEW - 120);
+        const [row, at] = [s.reads(), s.topOf(s.reads())];
+        const paints = s.paintsOf(row);
+        await s.lands([day(D), ...many(3, 1, long), ...own]);
         expect([...new Set(paints)]).toEqual([Math.round(at)]);
     });
 
