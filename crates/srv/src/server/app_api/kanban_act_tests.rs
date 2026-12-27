@@ -392,6 +392,39 @@ async fn a_real_agent_wins_when_a_template_shares_its_slug() {
     assert_eq!(t.item.target_agent_uid, real);
 }
 
+/// A stored row with this display name. The name is not a slug.
+fn stored_named(state: &AppState, id: &str, slug: &str, name: &str) {
+    let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
+    def.slug = format!("{slug}-before-force");
+    def.is_seeded = 0;
+    def.user_hidden = 0;
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.test_force_slug(id, slug).unwrap();
+}
+
+#[tokio::test]
+async fn a_display_name_does_not_take_a_different_slug() {
+    let state = test_state();
+    let by_slug = Uuid::new_v4().to_string();
+    let by_name = Uuid::new_v4().to_string();
+    stored_named(&state, &by_slug, "ada", "Slug");
+    stored_named(&state, &by_name, "ada-2", "Ada");
+    let task = file(&state, "Display name").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "ada");
+    assert_eq!(t.item.target_agent_uid, by_slug);
+
+    let state = test_state();
+    let only_name = Uuid::new_v4().to_string();
+    stored_named(&state, &only_name, "ada-2", "Ada");
+    let task = file(&state, "Name only").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "Ada");
+    assert_eq!(t.item.target_agent_uid, "");
+}
+
 // ---- start ----
 
 #[tokio::test]

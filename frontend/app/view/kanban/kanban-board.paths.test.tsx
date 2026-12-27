@@ -1008,6 +1008,49 @@ describe("KanbanBoard: dropping a card", () => {
         expect((act.mock.calls as unknown[][]).at(-1)?.[0]).not.toHaveProperty("agent");
     });
 
+    it("keeps the rank when a reorder names an agent that is no longer on this computer", async () => {
+        const bare = task(1, "open", { target_agent: "ada", target_agent_uid: "" }, { rank: 1000 });
+        const known = task(2, "open", { target_agent: "ada", target_agent_uid: "u-gone" }, { rank: 2000 });
+        const act = vi.fn(async (req: { agent?: string }) => (req.agent !== undefined ? null : { ok: true }));
+        mount({ tasks: [bare, known], agents: [] }, {
+            act: act as unknown as KanbanModel["act"],
+            error: (() => "that agent is no longer on this computer") as unknown as KanbanModel["error"],
+        });
+        vi.useFakeTimers();
+        dropAt(groupByName("ada")).onDrop(dragged("w1"));
+        await vi.runAllTimersAsync();
+        expect(act).toHaveBeenNthCalledWith(1, { action: "move", id: "w1", agent: "u-gone", rank: 3000 });
+        expect(act).toHaveBeenNthCalledWith(2, { action: "move", id: "w1", rank: 3000 });
+    });
+
+    it("does not send the rank alone when a reorder is refused for another reason", async () => {
+        const bare = task(1, "open", { target_agent: "ada", target_agent_uid: "" }, { rank: 1000 });
+        const known = task(2, "open", { target_agent: "ada", target_agent_uid: "u-ada" }, { rank: 2000 });
+        const act = vi.fn(async () => null);
+        mount({ tasks: [bare, known], agents: [] }, {
+            act: act as unknown as KanbanModel["act"],
+            error: (() => "only a waiting task can be moved to another agent") as unknown as KanbanModel["error"],
+        });
+        vi.useFakeTimers();
+        dropAt(groupByName("ada")).onDrop(dragged("w1"));
+        await vi.runAllTimersAsync();
+        expect(act).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not send the rank alone when a card from another list names an agent that is gone", async () => {
+        const known = task(2, "open", { target_agent: "ada", target_agent_uid: "u-gone" }, { rank: 2000 });
+        const act = vi.fn(async () => null);
+        mount({ tasks: [known], agents: [] }, {
+            act: act as unknown as KanbanModel["act"],
+            error: (() => "that agent is no longer on this computer") as unknown as KanbanModel["error"],
+        });
+        vi.useFakeTimers();
+        dropAt(groupByName("ada")).onDrop(dragged("w9"));
+        await vi.runAllTimersAsync();
+        expect(act).toHaveBeenCalledTimes(1);
+        expect(act).toHaveBeenCalledWith({ action: "move", id: "w9", agent: "u-gone", rank: 3000 });
+    });
+
     it("shows who is busy by the list's id, and asks a list with no id by its slug", () => {
         const one = task(1, "open", { title: "One", target_agent: "ada", target_agent_uid: "u-one", target_agent_name: "One" });
         const two = task(2, "open", { title: "Two", target_agent: "ada", target_agent_uid: "u-two", target_agent_name: "Two" });

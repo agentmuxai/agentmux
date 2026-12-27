@@ -711,11 +711,21 @@ fn by_id(state: &AppState, typed: &str) -> Option<(String, String)> {
 /// The slug and id of the one stored agent `typed` names, when it is not already an id.
 /// An exact slug wins. A different letter case counts only when one stored agent has it.
 /// None or more than one keeps the bare name. A store error does the same, and does not fail the move.
+/// A display name is not a slug, and the named-agent registry is not consulted.
 fn stored_by_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
-    match crate::backend::agent_resolve::resolve_agent_id(&state.mstore, typed) {
-        Ok(id) => slug_of(state, &id).map(|slug| (slug, id)),
-        Err(_) => folded_slug(state, typed),
+    exact_slug(state, typed).or_else(|| folded_slug(state, typed))
+}
+
+/// The stored agent whose slug is `typed`, letter for letter. A template or a hidden row is not.
+fn exact_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    let id = match state.mstore.instance_get_by_slug(typed) {
+        Ok(Some(instance)) if !instance.id.is_empty() => instance.id,
+        _ => return None,
+    };
+    if !assignable(state, &id) {
+        return None;
     }
+    slug_of(state, &id).map(|slug| (slug, id))
 }
 
 /// The slug `id` is stored under. A local row, else the shared definition registry.

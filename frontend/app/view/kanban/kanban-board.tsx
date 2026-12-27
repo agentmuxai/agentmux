@@ -52,6 +52,19 @@ function moveOnto(group: BacklogGroup, id: string): { action: "move"; id: string
     return { action: "move", id, agent: group.uid || group.key, rank };
 }
 
+/** The words srv uses when the id names an agent this computer no longer has. */
+const AGENT_GONE = "that agent is no longer on this computer";
+
+/** Drop `id` on `group`. A reorder whose list id is gone is refused whole, so the rank is sent on its own. */
+async function placeDropped(model: KanbanModel, group: BacklogGroup, id: string): Promise<void> {
+    const move = moveOnto(group, id);
+    const res = await model.act(move);
+    if (res !== null || !move.agent) return;
+    if (!group.tasks.some((t) => t.id === id)) return;
+    if (model.error() !== AGENT_GONE) return;
+    await model.act({ action: "move", id, rank: move.rank });
+}
+
 /** A drop target for Kanban cards; `hover` shows it will take the card. */
 export function useCardDrop(
     el: () => HTMLElement | undefined,
@@ -98,7 +111,7 @@ function BacklogGroupView(props: {
     const hover = useCardDrop(
         () => el,
         (id) => {
-            void props.model.act(moveOnto(props.group, id));
+            void placeDropped(props.model, props.group, id);
         }
     );
     const busyOn = () => {
