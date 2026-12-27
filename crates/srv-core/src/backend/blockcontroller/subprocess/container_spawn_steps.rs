@@ -676,12 +676,15 @@ impl Turn {
     /// background (an upgrade waits for no such turn; a restart ends the command). A finished background task's notice
     /// followed by a fresh `system/init` is a pass the CLI starts by itself, and the agent reads busy for it again.
     fn note_pass_frame(&self, line: &str, read: &mut Read) {
-        if !(line.contains("\"result\"") || line.contains("task_notification") || line.contains("\"init\"")) {
+        let pass = line.contains("\"result\"") || line.contains("task_notification") || line.contains("\"init\"");
+        if !(pass || crate::backend::subagent_watcher::live_end::may_change_helpers(line)) {
             return;
         }
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return };
         let kind = frame.get("type").and_then(|v| v.as_str());
         let subtype = frame.get("subtype").and_then(|v| v.as_str());
+        // Its helpers' starts and ends, from whichever line says so, as for an agent on the host.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id, &frame);
         let flipped = match (kind, subtype) {
             // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
             // `finish`, which classifies it: ending the pass here would record the turn as completed first.
