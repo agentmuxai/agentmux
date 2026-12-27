@@ -60,8 +60,8 @@ use crate::state::AppState;
 static HANDOVER: Handover = Handover::new();
 
 /// The window under the pointer takes the released tab, or leaves it to its source. False when it is too late to say.
-pub fn answer_tab_drop(tab_id: &str, taken: bool) -> bool {
-    HANDOVER.answer(tab_id, taken)
+pub fn answer_tab_drop(drag: u64, taken: bool) -> bool {
+    HANDOVER.answer(drag, taken)
 }
 
 /// Whether another window takes the released tab. Waits up to a second: for the blocking pool.
@@ -594,7 +594,7 @@ fn handle_button_up(event: &CGEvent) {
         // whether it does (handover.rs), and the source tears the tab
         // off only when it doesn't. A release over the source window
         // (in-window reorder) or over nothing is the source's alone.
-        HANDOVER.released(&ctx.tab_id, candidate.is_some());
+        let drag = HANDOVER.released(&ctx.tab_id, candidate.is_some());
         if let Some(target_label) = &candidate {
             if target_label != &ctx.source_label {
                 crate::events::emit_event_to_window(
@@ -606,6 +606,7 @@ fn handle_button_up(event: &CGEvent) {
                         "fromWsId": ctx.source_ws_id,
                         "sourceWindowLabel": ctx.source_label,
                         "isLastTab": ctx.is_last_tab,
+                        "drag": drag,
                         "cursorX": cursor_x,
                         "cursorY": cursor_y,
                     }),

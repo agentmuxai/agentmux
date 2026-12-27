@@ -868,7 +868,8 @@ fn tab_id_arg(args: &serde_json::Value) -> Result<String, String> {
 /// counts.
 pub fn answer_tab_drop(args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let taken = args.get("taken").and_then(|v| v.as_bool()).unwrap_or(false);
-    let counts = crate::commands::tear_off_hook::answer_tab_drop(&tab_id_arg(args)?, taken);
+    let drag = args.get("drag").and_then(|v| v.as_u64()).ok_or_else(|| "missing drag".to_string())?;
+    let counts = crate::commands::tear_off_hook::answer_tab_drop(drag, taken);
     Ok(serde_json::json!(counts))
 }
 

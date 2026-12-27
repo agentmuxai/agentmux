@@ -22,7 +22,7 @@ import { Logger } from "@/util/logger";
 import { markEscaped } from "@/app/drag/drag-session";
 import { noteHostEscape } from "@/app/drag/host-escape";
 import { acceptWindowTabsFromOtherWindows, type WindowTabDragData } from "@/app/drag/foreign-drop";
-import { declineTab, takeTab } from "@/app/drag/tab-handover";
+import { declineTab, takeTab, type TabOverHere } from "@/app/drag/tab-handover";
 import { letTabsLeave, type Leaving } from "@/app/drag/tab-leaving";
 
 /**
@@ -103,7 +103,7 @@ export function useTabTearOffEvents(
 
         /** A window tab from another window was let go over this one, at `clientX`, `clientY`. */
         const mergeTabFromAnotherWindow = (
-            payload: WindowTabDragData,
+            payload: TabOverHere,
             clientX: number,
             clientY: number,
             via: string,
@@ -111,7 +111,7 @@ export function useTabTearOffEvents(
             setInsertionPoint(null);
             const ownWsId = takesInto(workspace()?.oid, payload, overStrip(clientY), via);
             // The source waits for the answer, and tears the tab off when nobody takes it.
-            if (!ownWsId) return declineTab(payload.tabId);
+            if (!ownWsId) return declineTab(payload);
             const at = computeInsertionPoint(clientX);
             const stillHere = () => mounted && workspace()?.oid === ownWsId;
             fireAndForget(() => joinTab(payload, { ownWsId, at, tabIds, stillHere, via }));
@@ -234,7 +234,7 @@ export function useTabTearOffEvents(
             );
 
             trackOrDispose(
-                await listenEvent<WindowTabDragData & { cursorX: number; cursorY: number }>(
+                await listenEvent<TabOverHere & { cursorX: number; cursorY: number }>(
                     "tabdrag:merge-direct",
                     (payload) =>
                         mergeTabFromAnotherWindow(
@@ -377,7 +377,7 @@ function leavingNow(tabId: string, ownLabel: string, tabIds: string[]): Leaving 
  * A window's last tab is restored here and its emptied window closed.
  */
 async function joinTab(
-    payload: WindowTabDragData,
+    payload: TabOverHere,
     to: { ownWsId: string; at: InsertionPoint | null; tabIds: () => string[]; stillHere: () => boolean; via: string },
 ): Promise<void> {
     const { ownWsId, via } = to;

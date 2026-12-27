@@ -73,7 +73,7 @@ pub fn stop_active_hook_session() {}
 pub use macos::{answer_tab_drop, start_tab_drag_tracking, tab_drop_taken};
 
 #[cfg(not(target_os = "macos"))]
-pub fn answer_tab_drop(_tab_id: &str, _taken: bool) -> bool {
+pub fn answer_tab_drop(_drag: u64, _taken: bool) -> bool {
     false
 }
 

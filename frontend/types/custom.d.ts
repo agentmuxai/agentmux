@@ -920,9 +920,9 @@ declare global {
          *  degrades every mouse event on the system, so dragend calls
          *  this unconditionally. Idempotent. */
         stopTabDragTracking: () => Promise<void>;
-        /** macOS: this window takes the tab let go over it (`tabdrag:merge-direct`), or leaves it to its source.
-         *  False when it is too late to say: the source has the tab. */
-        answerTabDrop?: (tabId: string, taken: boolean) => Promise<boolean>;
+        /** macOS: this window takes the tab let go over it (`drag` of `tabdrag:merge-direct`), or leaves it to its
+         *  source. False when it is too late to say: the source has the tab, or it was dragged again. */
+        answerTabDrop?: (drag: number, taken: boolean) => Promise<boolean>;
         /** macOS: whether another window takes the tab just let go. Waits for its answer, up to a second. */
         tabDropTaken?: (tabId: string) => Promise<boolean>;
         /** Windows: the picture of the source window that follows the cursor while a window-tab drag would

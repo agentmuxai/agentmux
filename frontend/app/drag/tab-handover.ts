@@ -15,28 +15,32 @@ import { isMacOS } from "@/util/platformutil";
 import type { WindowTabDragData } from "./foreign-drop";
 import { askForTab, type Leaving } from "./tab-leaving";
 
+/** A window tab let go over this window. `drag`, from the macOS hook, tells the drag from an earlier one of the tab. */
+export type TabOverHere = WindowTabDragData & { drag?: number };
+
 /** Tells the host whether this window takes the tab. False when that no longer counts: the source has the tab. */
-async function answer(tabId: string, taken: boolean): Promise<boolean> {
+async function answer({ tabId, drag }: TabOverHere, taken: boolean): Promise<boolean> {
     try {
-        return (await getApi().answerTabDrop?.(tabId, taken)) ?? false;
+        return (await getApi().answerTabDrop?.(drag ?? 0, taken)) ?? false;
     } catch (err) {
-        Logger.warn("dnd:cross", "answer_tab_drop failed", { tabId, taken, error: String(err) });
+        Logger.warn("dnd:cross", "answer_tab_drop failed", { tabId, drag, taken, error: String(err) });
         return false;
     }
 }
 
 /** This window leaves the tab that was let go over it to its source. */
-export function declineTab(tabId: string): void {
-    if (isMacOS()) void answer(tabId, false);
+export function declineTab(dropped: TabOverHere): void {
+    if (isMacOS()) void answer(dropped, false);
 }
 
 /**
  * This window wants the tab that was let go over its strip. Resolves with how it leaves its window once it may be
  * moved, or null when it must be left alone: the answer came too late, or the person keeps it for its unsaved text.
  */
-export async function takeTab({ tabId, sourceWindowLabel, isLastTab }: WindowTabDragData): Promise<Leaving | null> {
+export async function takeTab(dropped: TabOverHere): Promise<Leaving | null> {
+    const { tabId, sourceWindowLabel, isLastTab } = dropped;
     if (!isMacOS()) return { isLastTab };
-    if (!(await answer(tabId, true))) {
+    if (!(await answer(dropped, true))) {
         Logger.info("dnd:cross", "too late to take the tab; leaving it to its window", { tabId });
         return null;
     }

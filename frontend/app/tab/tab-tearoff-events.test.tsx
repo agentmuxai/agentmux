@@ -154,14 +154,14 @@ describe("tearoff:merge", () => {
 });
 
 describe("tabdrag:merge-direct", () => {
-    const payload = { tabId: "t9", fromWsId: "ws-from", sourceWindowLabel: "window-2", isLastTab: false, cursorX: 120, cursorY: ON_STRIP };
+    const payload = { tabId: "t9", fromWsId: "ws-from", sourceWindowLabel: "window-2", isLastTab: false, drag: 7, cursorX: 120, cursorY: ON_STRIP };
 
     it("on the strip: says that it takes the tab before it moves it, and puts it where it was dropped", async () => {
         source();
         const fire = await mount();
         fire("tabdrag:merge-direct", payload);
         await vi.waitFor(() => expect(hub.move).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1));
-        expect(hub.answer.mock.calls).toEqual([["t9", true]]);
+        expect(hub.answer.mock.calls).toEqual([[7, true]]);
         expect(hub.answer.mock.invocationCallOrder[0]).toBeLessThan(hub.move.mock.invocationCallOrder[0]);
     });
 
@@ -171,7 +171,7 @@ describe("tabdrag:merge-direct", () => {
         fire("tabdrag:merge-direct", { ...payload, isLastTab: true });
         await vi.waitFor(() => expect(hub.closeWindow).toHaveBeenCalledWith("window-2"));
         expect(hub.restore).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1);
-        expect(hub.answer.mock.calls).toEqual([["t9", true]]);
+        expect(hub.answer.mock.calls).toEqual([[7, true]]);
     });
 
     it("moves nothing when its answer comes too late: the source has torn the tab off", async () => {
@@ -181,7 +181,7 @@ describe("tabdrag:merge-direct", () => {
         fire("tabdrag:merge-direct", payload);
         fire("tabdrag:merge-direct", { ...payload, isLastTab: true });
         await settle();
-        expect(hub.answer).toHaveBeenCalledWith("t9", true);
+        expect(hub.answer).toHaveBeenCalledWith(7, true);
         expect(hub.ask).not.toHaveBeenCalled();
         expect(hub.move).not.toHaveBeenCalled();
         expect(hub.restore).not.toHaveBeenCalled();
@@ -242,7 +242,7 @@ describe("tabdrag:merge-direct", () => {
         const fire = await mount();
         fire("tabdrag:merge-direct", { ...payload, ...release });
         await settle();
-        expect(hub.answer.mock.calls).toEqual([["t9", false]]);
+        expect(hub.answer.mock.calls).toEqual([[7, false]]);
         expect(hub.ask).not.toHaveBeenCalled();
         expect(hub.move).not.toHaveBeenCalled();
         expect(hub.restore).not.toHaveBeenCalled();
