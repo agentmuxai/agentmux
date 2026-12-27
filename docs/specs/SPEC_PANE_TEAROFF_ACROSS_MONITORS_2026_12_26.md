@@ -1,6 +1,6 @@
 # SPEC: A pane being torn off can be carried to another monitor
 
-**Status:** proposed — approved 2026-12-26 with the suggested answers in §10; the pull request that adds this file builds it for Windows: pane, pane tab and window
+**Status:** implemented — PR #11646, approved 2026-12-26 with the suggested answers in §10. Built for Windows: pane, pane tab and window
 tab (§3 to §6). The window tab release rule in §6 applies on every system; the picture and the choice of monitor on
 macOS and Linux are unchanged (§7).
 **Scope:** tearing off a pane, a pane tab or a window tab. Windows first.
