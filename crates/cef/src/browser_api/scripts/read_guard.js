@@ -118,7 +118,8 @@
     };
     // More than the host gives an agent.
     const LONGEST = 80_000;
-    const say = (how, what, text) => stringify([how, what, text.slice(0, LONGEST)]);
+    // Half of a pair (from the page, or by the cut) is no text for the host.
+    const say = (how, what, text) => stringify([how, what, text.slice(0, LONGEST).toWellFormed()]);
     // An error's own way to its text counts as a change for the browser, so its parts are read.
     const said = (e) => {
         try {
@@ -134,11 +135,10 @@
         } catch (e) {
             return say("threw", "", said(e));
         }
-        if (value instanceof Promise) return say("stopped", "promise", "");
-        const kind = value === null ? "null" : isArray(value) ? "array" : typeof value;
-        if (kind !== "object" && kind !== "array") return say("value", kind, String(value));
         try {
-            return say("value", kind, stringify(value) ?? kind);
+            if (value instanceof Promise) return say("stopped", "promise", "");
+            const kind = value === null ? "null" : isArray(value) ? "array" : typeof value;
+            return say("value", kind, kind === "object" || kind === "array" ? (stringify(value) ?? kind) : String(value));
         } catch {
             return say("stopped", "unsendable", "");
         }

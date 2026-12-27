@@ -40,8 +40,6 @@ const PAGE_CHANGED: &str = "AgentMux: the page changed";
 const STOPPED: &str = "stopped: the script would change or send something, or the browser can't tell that it wouldn't. Nothing was changed. getElementById, closest, matches, matchMedia, timers and var are stopped too: use querySelector, const and let, and Browser watch for what moves";
 
 const HAS_ASYNC: &str = "eval is refused: a reading script can't have an async function, as the browser goes on with it after the script. The word itself can be there as a name or a text, as in 'async', [async] or .async;";
-/// How the function of a script with statements begins.
-const BLOCK: &str = "() => {";
 const NO_ANSWER: &str = "the script gave nothing back: a script of more than one statement needs return before its answer";
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +112,7 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
     for _ in 0..TRIES {
         let name = format!("agentmux{}", uuid::Uuid::new_v4().simple());
         let world = prepared_world(cdp, &name).await?;
-        let function = match function_of(cdp, world, script).await? {
+        let (function, one_expression) = match function_of(cdp, world, script).await? {
             Ok(f) => f,
             Err(wrong) => return Ok(Answer::Threw(wrong)),
         };
@@ -123,7 +121,7 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
             Some(Answer::Stopped(why)) if why == STOPPED && !runs(cdp, world, &name).await => {
                 return Err("this page couldn't be checked for a reading script; use snapshot, find or watch".to_string());
             }
-            Some(Answer::Value { kind, .. }) if kind == "undefined" && function.starts_with(BLOCK) && !script.contains("return") => {
+            Some(Answer::Value { kind, .. }) if kind == "undefined" && !one_expression && !script.contains("return") => {
                 return Ok(Answer::Stopped(NO_ANSWER.to_string()));
             }
             Some(answer) => return Ok(answer),
@@ -146,24 +144,26 @@ async fn runs(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
 }
 
 /// The check of `read_guard.js`, the script and the making of its answer as one step: the page can't do anything between them,
-/// and the browser looks on until the answer is text.
+/// and the browser looks on until the answer is text. `answer` lets nothing out; should it once, what comes is left as it is.
 fn in_one_step(name: &str, function: &str) -> String {
-    format!("\"use strict\";\n{name}();\n{name}.answer({function})")
+    format!("\"use strict\";\n{name}();\ntry {{ {name}.answer({function}) }} catch {{ '[\"stopped\",\"unsendable\",\"\"]' }}")
 }
 
-/// The script as a function: its value when it is one expression, else what it returns. Each form is first read by the browser on
-/// its own and not run (`throw null` comes first), so that a script can't end the function and go on outside of it: a bracket that
-/// closes the function has nothing to close there. `Err` holds the browser's words on a script it can't read.
-async fn function_of(cdp: &mut CdpSession, world: i64, script: &str) -> Result<Result<String, String>, String> {
+/// The script as a function, and whether it is one expression: that one's value, else what the script returns. The browser first
+/// reads the same body in a function declaration and doesn't run it (`throw null` comes first). So no script closes the function
+/// and goes on outside of it: after a declaration no comma can come, and after an arrow function in a call nothing but a comma or
+/// the call's bracket. `Err` holds the browser's words on a script it can't read.
+async fn function_of(cdp: &mut CdpSession, world: i64, script: &str) -> Result<Result<(String, bool), String>, String> {
     let one = script.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
-    if syntax_error(&evaluate_reading(cdp, world, &format!("\"use strict\"; throw null; (\n{one}\n)")).await?).is_none() {
-        return Ok(Ok(format!("() => (\n{one}\n)")));
+    let mut wrong = String::new();
+    for (body, one_expression) in [(format!("return (\n{one}\n)"), true), (script.to_string(), false)] {
+        let read = evaluate_reading(cdp, world, &format!("\"use strict\"; throw null; {{ function script() {{\n{body}\n}} }}")).await?;
+        match syntax_error(&read) {
+            None => return Ok(Ok((format!("() => {{\n{body}\n}}"), one_expression))),
+            Some(said) => wrong = said,
+        }
     }
-    let alone = evaluate_reading(cdp, world, &format!("\"use strict\"; throw null; {{ function script() {{\n{script}\n}} }}")).await?;
-    Ok(match syntax_error(&alone) {
-        None => Ok(format!("{BLOCK}\n{script}\n}}")),
-        Some(wrong) => Err(wrong),
-    })
+    Ok(Err(wrong))
 }
 
 fn syntax_error(reply: &Value) -> Option<String> {
@@ -308,6 +308,8 @@ mod tests {
             json!({ "type": "string", "value": "made-up" }),
             json!({ "type": "string", "value": "[\"value\",\"string\"]" }),
             json!({ "type": "undefined" }),
+            // Half of a pair: the guard sends none, as it can't be read here.
+            json!({ "type": "string", "value": "[\"value\",\"string\",\"\\ud83d\"]" }),
         ] {
             assert!(answer_of(Ok(json!({ "result": result }))).is_err(), "{result}");
         }
@@ -379,7 +381,8 @@ mod tests {
 
     #[test]
     fn the_script_and_its_answer_come_after_the_check_in_the_same_step() {
-        assert_eq!(in_one_step("agentmux1", "() => (\n1\n)"), "\"use strict\";\nagentmux1();\nagentmux1.answer(() => (\n1\n))");
+        let step = in_one_step("agentmux1", "() => {\nreturn 1\n}");
+        assert_eq!(step, "\"use strict\";\nagentmux1();\ntry { agentmux1.answer(() => {\nreturn 1\n}) } catch { '[\"stopped\",\"unsendable\",\"\"]' }");
         let read = |said: &str| syntax_error(&json!({ "exceptionDetails": { "exception": { "description": said } } }));
         assert_eq!(read("SyntaxError: Unexpected token ')'\n    at x"), Some("SyntaxError: Unexpected token ')'".to_string()));
         assert_eq!(syntax_error(&json!({ "exceptionDetails": { "exception": { "type": "object", "subtype": "null", "value": null } } })), None);
