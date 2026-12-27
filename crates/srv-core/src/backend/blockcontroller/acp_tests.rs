@@ -951,10 +951,10 @@ async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_ch
 fn a_compact_command_is_refused_by_the_queue_itself() {
     let c = controller();
     let mut inner = c.inner.lock().unwrap();
-    let _ = inner.queue("/compact".to_string());
+    let _ = inner.queue("/compact".to_string().into());
     assert!(inner.pending_prompt.is_none(), "not queued for the next start");
     inner.pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
-    let _ = inner.hold_for_model_choice("/compact keep the plan");
+    let _ = inner.hold_for_model_choice(&"/compact keep the plan".to_string().into());
     assert!(inner.pending_prompt.is_none(), "not held behind a choice");
 }
 

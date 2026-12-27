@@ -79,6 +79,12 @@ impl std::ops::Deref for WaitingPrompt {
     }
 }
 
+impl std::fmt::Display for WaitingPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.joined)
+    }
+}
+
 impl From<String> for WaitingPrompt {
     fn from(text: String) -> Self {
         Self::new(text, None)
