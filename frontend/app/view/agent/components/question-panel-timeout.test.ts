@@ -320,11 +320,16 @@ describe("question-panel-timeout", () => {
         await flushMicrotasks();
         expect(timerSpies.startQuestionTimer).toHaveBeenCalled();
 
-        // When countdown reaches 30s, user has arrived and panel is unread
-        readableMock.fitQuestion.mockReturnValue(false);
-        setLastInputForTests(5_000); // attended
+        // Advance 29_999 ms while panel is readable so countdown reaches the zero threshold
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(env.answers.submit).not.toHaveBeenCalled();
 
-        await vi.advanceTimersByTimeAsync(30_000);
+        // Just before zero, user arrives and panel becomes unread
+        readableMock.fitQuestion.mockReturnValue(false);
+        setLastInputForTests(5_000); // attended (< PERSON_HERE_MS)
+
+        // Advance the final 1 ms to reach 30_000 ms expiration
+        await vi.advanceTimersByTimeAsync(1);
 
         // look() at zero returned true (unread and attended), so submit was suppressed
         expect(env.answers.submit).not.toHaveBeenCalled();
@@ -432,6 +437,10 @@ describe("question-panel-timeout", () => {
     });
 
     it("cleans up timers, observers, listeners, and held state on unmount", async () => {
+        // Mount while unread so holdQuestionTimer("q-cleanup", true) is active
+        readableMock.fitQuestion.mockReturnValue(false);
+        setLastInputForTests(10_000);
+
         const env = setup({ id: "q-cleanup", blockId: "block-cleanup" });
         const removeEventListenerSpy = vi.spyOn(env.rootEl!, "removeEventListener");
 
@@ -441,6 +450,10 @@ describe("question-panel-timeout", () => {
         });
 
         await flushMicrotasks();
+        expect(timerSpies.holdQuestionTimer).toHaveBeenCalledWith("q-cleanup", true);
+
+        // Clear spy before dispose so we strictly assert onCleanup's holdQuestionTimer(id, false)
+        timerSpies.holdQuestionTimer.mockClear();
 
         dispose();
 
@@ -483,6 +496,10 @@ describe("question-panel-timeout", () => {
     });
 
     it("resets waits to false when tool_use_id becomes falsy", async () => {
+        // Start unread and attended so waits() is true
+        readableMock.fitQuestion.mockReturnValue(false);
+        setLastInputForTests(10_000);
+
         let timeout!: ReturnType<typeof useQuestionTimeout>;
         const env = setup({ id: "q-disappear" });
 
@@ -492,9 +509,9 @@ describe("question-panel-timeout", () => {
         });
 
         await flushMicrotasks();
-        expect(timerSpies.startQuestionTimer).toHaveBeenCalled();
+        expect(timeout.waits()).toBe(true);
 
-        // Set request to null
+        // Set request to null: effect on tool_use_id sees !id and calls setWaits(false)
         env.setReq(null);
         await flushMicrotasks();
 
