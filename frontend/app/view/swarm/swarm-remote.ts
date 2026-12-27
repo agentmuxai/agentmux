@@ -225,7 +225,7 @@ export function remoteRows(sections: RemoteSection[]): RemoteRow[] {
 interface RemoteChip {
     status: AgentDisplayStatus;
     awaitingUser: boolean;
-    /** The exact state, for the tooltip: the chip folds stopped and error into idle. */
+    /** The exact state, for the tooltip: the chip folds error into idle. */
     label: string;
     /** Set when the agent can't start a turn: the chip says out of quota or signed out, not idle. */
     unavailable?: UnavailableReason;
@@ -254,7 +254,7 @@ const REMOTE_CHIPS: Record<RemoteAgentState, RemoteChip> = {
         },
     },
     stopped: {
-        status: "idle",
+        status: "stopped",
         awaitingUser: false,
         get label() {
             return t("atlas.state.stopped");

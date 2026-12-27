@@ -25,6 +25,11 @@ pub(super) enum TakeBack {
     Done(Value),
 }
 
+/// What was sent is an id, and neither a running nor a stored agent has it.
+fn unknown_agent_id(regs: &[AgentRegistration], typed: &str, uid: &str) -> bool {
+    uid.is_empty() && agent_named(regs, typed).is_none() && uuid::Uuid::parse_str(typed.trim()).is_ok()
+}
+
 /// How a task is written (`#12`, or `work#12` off the default board).
 /// Who makes the move, as the turn gate's tasks read it.
 fn who_of(actor: &Actor) -> crate::server::turn_gate_tasks::Who<'_> {
@@ -176,6 +181,10 @@ impl Act<'_> {
         let id = &t.item.id;
         if let Some(agent) = req.agent.as_deref() {
             let (name, uid) = target_of(state, regs, agent);
+            // An id no running or stored agent has must not be written down as a name.
+            if unknown_agent_id(regs, agent, &uid) {
+                return Err("that agent is no longer on this computer".into());
+            }
             if !name.is_empty() {
                 self.receiver_sees_board(&t.item.id, &name, &uid)?;
             }
