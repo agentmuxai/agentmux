@@ -582,6 +582,7 @@ mod tests {
         let client = tokio::net::TcpStream::connect(addr).await.unwrap();
         let (_server_side, _) = held.accept().await.unwrap();
         drop(client);
+        crate::server::streamed_browser::forget_own_port(addr.port());
     }
 
     #[test]

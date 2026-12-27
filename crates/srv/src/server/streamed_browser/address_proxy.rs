@@ -366,7 +366,12 @@ mod tests {
         let (proxy, echo) = proxy_and_echo(Scripted::new(&[])).await;
         // Suppose another listener on this machine noted this port earlier and has since closed.
         address_policy::note_own_port(echo);
-        // The listener is gone; a development server is now running on this port.
+        let (code, _) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
+        assert_eq!(code, NOT_ALLOWED);
+
+        // Once the server's listener is closed and the port is forgotten, a loopback development
+        // server that reuses the port is carried again.
+        address_policy::forget_own_port(echo);
         let (code, mut s) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
         assert_eq!(code, OK);
         s.write_all(b"hello").await.unwrap();
@@ -388,7 +393,7 @@ mod tests {
     async fn a_page_cannot_reach_this_servers_own_ports_through_the_proxy() {
         let (proxy, echo) = proxy_and_echo(Scripted::new(&[])).await;
         // The echo server stands for one of the server's own listeners: once its port is noted, it is refused.
-        address_policy::note_own_port(echo);
+        let _guard = address_policy::note_own_port_scoped(echo);
         let (code, _) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
         assert_eq!(code, NOT_ALLOWED);
         let (code, _) = ask(proxy, &connect_name("localhost", echo)).await;

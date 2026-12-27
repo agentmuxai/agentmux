@@ -26,6 +26,34 @@ pub fn note_own_port(port: u16) {
     }
 }
 
+/// Forget a port this server no longer listens on (for example after a listener closes or a test finishes).
+pub fn forget_own_port(port: u16) {
+    let mut ports = OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner());
+    ports.retain(|p| *p != port);
+}
+
+/// An RAII guard that removes a port from the server's own ports list when dropped.
+#[must_use = "the port stays on the list while this guard is held"]
+pub struct OwnPortGuard(u16);
+
+impl OwnPortGuard {
+    pub fn port(&self) -> u16 {
+        self.0
+    }
+}
+
+impl Drop for OwnPortGuard {
+    fn drop(&mut self) {
+        forget_own_port(self.0);
+    }
+}
+
+/// Note a port this server listens on for as long as the returned guard is held.
+pub fn note_own_port_scoped(port: u16) -> OwnPortGuard {
+    note_own_port(port);
+    OwnPortGuard(port)
+}
+
 /// Other loopback ports the person who runs this server wants kept from pages (a gateway or another service in the
 /// same network namespace), as a comma-separated list. Read by the server's own process: a page, or an agent, cannot
 /// set it.
@@ -213,8 +241,16 @@ mod tests {
 
     #[test]
     fn own_ports_are_kept_once() {
-        note_own_port(40111);
+        let _guard = note_own_port_scoped(40111);
         note_own_port(40111);
         assert_eq!(own_ports().iter().filter(|p| **p == 40111).count(), 1);
+    }
+
+    #[test]
+    fn a_port_taken_off_is_no_longer_an_own_port() {
+        let guard = note_own_port_scoped(40112);
+        assert!(own_ports().contains(&40112));
+        drop(guard);
+        assert!(!own_ports().contains(&40112));
     }
 }

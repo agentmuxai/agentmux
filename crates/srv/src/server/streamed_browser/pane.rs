@@ -1124,7 +1124,7 @@ mod tests {
         super::super::chromium::use_profile_root(std::env::temp_dir().join(format!("amx-pane-test-{}", std::process::id())));
         // Something the policy refuses (a port of this server's own), a local file, and one of the browser's own pages.
         let (secret_port, hits) = secret_server().await;
-        super::super::address_policy::note_own_port(secret_port);
+        let _guard = super::super::address_policy::note_own_port_scoped(secret_port);
         let marker = std::env::temp_dir().join(format!("amx-secret-{}.txt", std::process::id()));
         std::fs::write(&marker, "SECRET-MARKER-FILE").unwrap();
         let (refused, file, own) = (format!("http://127.0.0.1:{secret_port}/secret"), format!("file://{}", marker.display()), "chrome://version/".to_string());
