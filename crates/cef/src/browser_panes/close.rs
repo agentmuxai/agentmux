@@ -158,6 +158,21 @@ impl BrowserPaneManager {
         crate::commands::window_pool::spawn_pool_window(state);
     }
 
+    /// Close the browser panes open in window `window_label`, which is closing. Windows keeps a closed window hidden, for
+    /// the next new one or for good, so its panes don't end by themselves. Call it before the window's own close is
+    /// posted: each pane's native window is destroyed by a task of its own, which must come first.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn close_with_window(&self, state: &Arc<AppState>, window_label: &str) {
+        let blocks = state.host_state.lock().panes_closing_with(window_label);
+        for block_id in blocks {
+            // Not a pane that moved to another window since the list was made.
+            if state.browser_pane_window_label(&block_id).as_deref() == Some(window_label) {
+                tracing::info!(block_id = %block_id, window = window_label, "browser pane goes with its window");
+                self.close(&block_id, state);
+            }
+        }
+    }
+
     /// The testable side-effect body of `close()`. Given a pane's `label`,
     /// remove its Browser handle and destroy its HWND. The state-machine
     /// transition (Live→Closing) and the entry removal (CompleteBrowserPaneClose)
