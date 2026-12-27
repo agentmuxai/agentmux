@@ -172,6 +172,8 @@ impl Answers {
 impl LanDiscoveryController {
     /// The entry to send to for install `install_id`, none when no listed entry with an address has it. Whatever sends to
     /// an install chooses here, so two entries of one computer are told apart in one way.
+    /// An install id belongs to one channel's identity store, so two channels of one computer have two ids. Entries that
+    /// share one are starts of one channel (two versions side by side share its pairings, so either may take a message).
     pub fn entry_of_install(&self, install_id: &str) -> Option<LanInstance> {
         self.choose_entry(install_id, None)
     }
