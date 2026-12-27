@@ -97,8 +97,10 @@ fn open_row(row_id: &str, aad: &str, sealed: &[u8]) -> Result<String, StoreError
     }
     let key = match seal::cached() {
         Some(key) => key,
-        None => seal::key(false)
-            .map_err(|e| StoreError::Other(format!("{e}; connector secrets: {RESTORE}")))?,
+        // A locked keyring is said as it is: restoring a key would not help.
+        None => seal::key(false).map_err(|e| {
+            StoreError::Other(if crate::identity::linux_keyring::is_locked() { e } else { format!("{e}; connector secrets: {RESTORE}") })
+        })?,
     };
     let parts = seal::open(&key, aad, sealed).map_err(|e| {
         StoreError::Other(format!("the sealed connector secret for {row_id} can't be opened: {e}; {RESTORE}"))
