@@ -1034,6 +1034,24 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
+/// What the pane's strip is told of the keyring that holds the Vault key.
+#[derive(serde::Serialize)]
+pub struct KeyringState {
+    pub keyring_locked: bool,
+    /// Whether the Vault's entries open all the same: its key has been read.
+    pub vault_opens: bool,
+    /// Whether this keyring can lock at all, so is worth another look.
+    pub can_lock: bool,
+}
+
+/// Reads the lock state only: no dialog, and nothing noted.
+pub fn keyring_state() -> KeyringState {
+    let vault_opens = seal::cached().is_some();
+    let keyring_locked = !vault_opens && crate::identity::linux_keyring::is_locked();
+    let can_lock = cfg!(target_os = "linux") && crate::identity::secret_store::backend_name() == "keychain";
+    KeyringState { keyring_locked, vault_opens, can_lock }
+}
+
 /// What a sign-in is told when a login's one-time code seed can't be read: the lock when that is why, else that there
 /// is none.
 pub fn no_code_seed(read_error: String) -> String {

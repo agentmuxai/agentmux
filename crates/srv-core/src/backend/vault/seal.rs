@@ -410,10 +410,47 @@ mod tests {
         assert_eq!(entries[0].parts_set, ["text"]);
     }
 
+    /// The strip is shown for any lock, and says whether the Vault still opens: it does while its key is already read.
+    #[test]
+    fn the_pane_is_told_of_a_lock_after_the_vault_key_was_read() {
+        use super::super::keyring_state;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+
+        fake::set_locked(true);
+        let state = keyring_state();
+        assert!(state.keyring_locked && !state.vault_opens);
+
+        fake::set_locked(false);
+        key(false).unwrap();
+        assert!(!keyring_state().keyring_locked);
+
+        fake::set_locked(true);
+        let state = keyring_state();
+        assert!(state.keyring_locked && state.vault_opens);
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+    }
+
+    /// With the key already read a login's parts open, so a code that isn't there is missing and not locked away.
+    #[test]
+    fn a_missing_code_is_told_as_missing_while_the_vault_still_opens() {
+        use super::super::no_code_seed;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+        key(false).unwrap();
+        fake::set_locked(true);
+        assert!(no_code_seed("no such part".into()).contains("no one-time code seed"));
+        fake::set_locked(false);
+    }
+
     #[test]
     fn a_locked_keyring_is_not_told_as_a_login_without_a_code() {
         use super::super::no_code_seed;
         use crate::identity::linux_keyring::fake;
+        forget_cached();
         fake::set_locked(true);
         assert_eq!(no_code_seed("the keyring is locked".into()), "the keyring is locked");
         fake::set_locked(false);
