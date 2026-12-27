@@ -8,6 +8,8 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
+import { deriveInk } from "../../../backdrop/ink";
+import { scopeVars } from "../../../backdrop/scope";
 
 const app = resolve(__dirname, "../../..");
 const read = (path: string) => readFileSync(join(app, path), "utf8").replace(/\r\n/g, "\n");
@@ -39,9 +41,17 @@ describe("the jump mark", () => {
         const start = theme.indexOf('[data-theme-polarity="light"] {');
         const light = theme.slice(start, theme.indexOf("\n}", start));
         const values = (token: string) => [...theme.matchAll(new RegExp(`${token}\\s*:\\s*([^;]+);`, "g"))].map((m) => m[1]);
-        expect(values("--jump-mark-edge")).toEqual(["transparent", "rgba(0, 0, 0, 0.55)"]);
+        expect(values("--jump-mark-edge-pale")).toEqual(["rgba(0, 0, 0, 0.55)"]);
+        expect(values("--jump-mark-edge")).toEqual(["transparent", "var(--jump-mark-edge-pale)"]);
         expect(values("--jump-mark-outline")).toEqual(["0px", "1px"]);
-        expect(light).toContain("--jump-mark-edge: rgba(0, 0, 0, 0.55);");
+        expect(light).toContain("--jump-mark-edge: var(--jump-mark-edge-pale);");
         expect(light).toContain("--jump-mark-outline: 1px;");
+    });
+
+    it("follows a pane's backdrop, not the window's theme, for the dark line", () => {
+        const pale = scopeVars(deriveInk("#ffffff"));
+        expect([pale["--jump-mark-edge"], pale["--jump-mark-outline"]]).toEqual(["var(--jump-mark-edge-pale)", "1px"]);
+        const dark = scopeVars(deriveInk("#101014"));
+        expect([dark["--jump-mark-edge"], dark["--jump-mark-outline"]]).toEqual(["transparent", "0px"]);
     });
 });
