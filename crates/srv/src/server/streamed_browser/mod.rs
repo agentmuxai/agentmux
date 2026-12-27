@@ -46,12 +46,14 @@ pub fn note_own_port(port: u16) {
     address_policy::note_own_port(port);
 }
 
-/// Forget a port this server no longer listens on: a development server that reuses the port is no longer refused (`address_policy`).
+/// Forget a port this server no longer listens on: a test that reuses the port is no longer refused (`address_policy`).
+#[cfg(test)]
 pub fn forget_own_port(port: u16) {
     address_policy::forget_own_port(port);
 }
 
 /// Note a port this server listens on for as long as the returned guard is held (`address_policy`).
+#[cfg(test)]
 pub fn note_own_port_scoped(port: u16) -> address_policy::OwnPortGuard {
     address_policy::note_own_port_scoped(port)
 }

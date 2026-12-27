@@ -573,6 +573,7 @@ mod tests {
     async fn the_address_the_server_holds_is_not_given_to_a_second_binder() {
         let held = bind_exclusive("127.0.0.1:0").await.unwrap();
         let addr = held.local_addr().unwrap();
+        let _guard = crate::server::streamed_browser::note_own_port_scoped(addr.port());
         assert!(bind_exclusive(&addr.to_string()).await.is_err(), "a second exclusive bind");
         let sharing = tokio::net::TcpSocket::new_v4().unwrap();
         sharing.set_reuseaddr(true).unwrap();
@@ -582,7 +583,6 @@ mod tests {
         let client = tokio::net::TcpStream::connect(addr).await.unwrap();
         let (_server_side, _) = held.accept().await.unwrap();
         drop(client);
-        crate::server::streamed_browser::forget_own_port(addr.port());
     }
 
     #[test]

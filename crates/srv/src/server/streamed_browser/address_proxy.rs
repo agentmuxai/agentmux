@@ -364,13 +364,13 @@ mod tests {
     #[tokio::test]
     async fn the_proxy_carries_a_connection_to_a_loopback_development_server_on_a_reused_port() {
         let (proxy, echo) = proxy_and_echo(Scripted::new(&[])).await;
-        // Suppose another listener on this machine noted this port earlier and has since closed.
+        // Suppose an earlier test noted this port as the server's own and has since finished.
         address_policy::note_own_port(echo);
         let (code, _) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
         assert_eq!(code, NOT_ALLOWED);
 
-        // Once the server's listener is closed and the port is forgotten, a loopback development
-        // server that reuses the port is carried again.
+        // Once the earlier test's guard drops or the port is forgotten, another test that reuses
+        // the port can connect.
         address_policy::forget_own_port(echo);
         let (code, mut s) = ask(proxy, &connect_ip([127, 0, 0, 1], echo)).await;
         assert_eq!(code, OK);

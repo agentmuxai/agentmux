@@ -2,4 +2,4 @@
 type: patch
 ---
 
-fix: allow loopback development server on port previously used by server
+tests: streamed browser tests clean up noted ports so subsequent tests can reuse them

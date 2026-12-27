@@ -27,21 +27,25 @@ pub fn note_own_port(port: u16) {
 }
 
 /// Forget a port this server no longer listens on (for example after a listener closes or a test finishes).
+#[cfg(test)]
 pub fn forget_own_port(port: u16) {
     let mut ports = OWN_PORTS.lock().unwrap_or_else(|e| e.into_inner());
     ports.retain(|p| *p != port);
 }
 
 /// An RAII guard that removes a port from the server's own ports list when dropped.
+#[cfg(test)]
 #[must_use = "the port stays on the list while this guard is held"]
 pub struct OwnPortGuard(u16);
 
+#[cfg(test)]
 impl OwnPortGuard {
     pub fn port(&self) -> u16 {
         self.0
     }
 }
 
+#[cfg(test)]
 impl Drop for OwnPortGuard {
     fn drop(&mut self) {
         forget_own_port(self.0);
@@ -49,6 +53,7 @@ impl Drop for OwnPortGuard {
 }
 
 /// Note a port this server listens on for as long as the returned guard is held.
+#[cfg(test)]
 pub fn note_own_port_scoped(port: u16) -> OwnPortGuard {
     note_own_port(port);
     OwnPortGuard(port)
