@@ -110,6 +110,7 @@ pub mod vault_fill;
 pub mod vault_slots;
 pub mod wait;
 pub mod watch;
+mod whole_page;
 pub mod zoom;
 
 /// Register `/agentmux/browser/*` routes on the given axum Router.

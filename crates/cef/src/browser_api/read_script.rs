@@ -10,11 +10,13 @@
 //! The browser's mode ends with the script. So nothing that could still run something comes out of it: the answer, or what the
 //! script threw, is made into text in the same step, and a script that could leave something for later (`async`) isn't run.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -23,6 +25,7 @@ use super::page_gate::{self, PAGE_LEFT};
 use super::secret::words_of;
 use super::snapshot::{self, DomFacts};
 use super::types::ApiResponse;
+use super::whole_page;
 use crate::state::AppState;
 
 const GUARD: &str = include_str!("scripts/read_guard.js");
@@ -33,6 +36,8 @@ pub(super) const MAX_SCRIPT: usize = 8_000;
 const MAX_ANSWER: usize = 32_000;
 /// How often a read is started again because the page changed right before it.
 const TRIES: u32 = 3;
+/// At which read of a pane, counted from the last time, the browser is asked to clean up.
+const CLEAN_UP_EVERY: u32 = 20;
 /// What `read_guard.js` throws when the page changed since it was prepared.
 const PAGE_CHANGED: &str = "AgentMux: the page changed";
 
@@ -40,6 +45,10 @@ const PAGE_CHANGED: &str = "AgentMux: the page changed";
 const STOPPED: &str = "stopped: the script would change or send something, or the browser can't tell that it wouldn't. Nothing was changed. getElementById, closest, matches, matchMedia and timers are stopped too: use querySelector, const and let, and Browser watch for what moves";
 
 const HAS_ASYNC: &str = "eval is refused: a reading script can't have an async function, as the browser goes on with it after the script. The word itself can be there as a name or a text, as in 'async', [async] or .async;";
+/// Not which word, nor where: it may be a key.
+const HOLDS_KEY: &str = "eval is refused on this page: it holds a Vault value or something that looks like a secret shown once, drawn or not; use snapshot, find or watch";
+const TOO_SLOW: &str = "eval is refused on this page: AgentMux's check of the page took too long, so nothing of it is given; use snapshot, find or watch";
+const NEVER_ENDED: &str = "stopped after 2 seconds: the script didn't end";
 const NO_ANSWER: &str = "the script gave nothing back: a script of more than one statement needs return before its answer";
 
 #[derive(Debug, Deserialize)]
@@ -67,11 +76,32 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &ReadReq) -> Result<Value, S
     let mut cdp = super::routes::open_dedicated_pane(state, &req.block_id, "eval").await?;
     let _turn = page_gate::take_turn(&req.block_id, "eval")?;
     let page = page_gate::admit(state, &mut cdp, &req.block_id, "eval").await?;
+    if clean_up_due(&req.block_id) {
+        // Only makes the next reads faster: no reason to refuse this one when it fails.
+        let _ = cdp.call("HeapProfiler.collectGarbage", json!({})).await;
+    }
     let answer = read(&mut cdp, &req.script).await?;
     page_gate::still(state, &mut cdp, &req.block_id, "eval", &page).await?;
     let mut data = answer.into_data();
     data["frames"] = json!(super::frames::sites_of_frames(&mut cdp).await);
     Ok(data)
+}
+
+/// The reads in each pane since its last clean-up.
+static READS: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
+
+/// Counts a read in pane `block_id`; whether the browser should clean up before it. Reads leave something behind that slows the
+/// read-only mode down and goes only with the browser's own full clean-up, which can be long in coming. Measured on a page of 13,000
+/// elements: 0.15 s in a new browser, 4.4 s after some 300 reads of other pages, 0.23 s after a clean-up, which took 0.1 s.
+fn clean_up_due(block_id: &str) -> bool {
+    let mut reads = READS.lock();
+    let n = reads.entry(block_id.to_string()).or_default();
+    *n += 1;
+    let due = *n >= CLEAN_UP_EVERY;
+    if due {
+        reads.remove(block_id);
+    }
+    due
 }
 
 /// How a script ended.
@@ -124,7 +154,13 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
             Some(Answer::Value { kind, .. }) if kind == "undefined" && !one_expression && !script.contains("return") => {
                 return Ok(Answer::Stopped(NO_ANSWER.to_string()));
             }
-            Some(answer) => return Ok(answer),
+            // Ended by the browser, but was it the script? The check alone, in half the time, tells.
+            Some(Answer::Stopped(why)) if why == NEVER_ENDED && !checked_in_time(cdp, world, &name).await => return Err(TOO_SLOW.to_string()),
+            Some(answer) => {
+                // One that the page put there meanwhile, as `page_gate::still` asks for some of those that are drawn.
+                no_secret(cdp, world, &name).await?;
+                return Ok(answer);
+            }
             None => {}
         }
     }
@@ -133,14 +169,23 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
 
 /// `expression` in script world `world`, stopped at the first thing that would change something, and after [`LIMIT_MS`].
 async fn evaluate_reading(cdp: &mut CdpSession, world: i64, expression: &str) -> Result<Value, String> {
+    evaluate_reading_for(LIMIT_MS, cdp, world, expression).await
+}
+
+async fn evaluate_reading_for(limit_ms: u32, cdp: &mut CdpSession, world: i64, expression: &str) -> Result<Value, String> {
     // Not by value: what an object does when it is read would run after the browser stopped looking. Only text is taken.
-    let ask = json!({ "expression": expression, "contextId": world, "returnByValue": false, "throwOnSideEffect": true, "timeout": LIMIT_MS });
+    let ask = json!({ "expression": expression, "contextId": world, "returnByValue": false, "throwOnSideEffect": true, "timeout": limit_ms });
     cdp.call("Runtime.evaluate", ask).await.map_err(|e| if page_gate::page_went(&e) { PAGE_LEFT.to_string() } else { e })
 }
 
 /// Whether the check of `read_guard.js` alone gets through the browser's read-only mode.
 async fn runs(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
     !matches!(answer_of(evaluate_reading(cdp, world, &in_one_step(name, "() => 1")).await), Ok(Some(Answer::Stopped(why))) if why == STOPPED)
+}
+
+/// Whether the check of `read_guard.js` alone ends in half of a script's time.
+async fn checked_in_time(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
+    evaluate_reading_for(LIMIT_MS / 2, cdp, world, &in_one_step(name, "() => 1")).await.is_ok()
 }
 
 /// The check of `read_guard.js`, the script and the making of its answer as one step: the page can't do anything between them,
@@ -207,7 +252,9 @@ async fn prepared_world(cdp: &mut CdpSession, name: &str) -> Result<i64, String>
             "eval is refused while a secret field on this page holds something ({why}): clear it if it is a field you can fill, or use snapshot, find or watch"
         ));
     }
-    evaluate(cdp, id, &format!("{name}.allow()")).await?;
+    no_secret(cdp, id, name).await?;
+    // Again, for functions of its own that never ran (see there).
+    evaluate(cdp, id, &format!("({GUARD})({name:?}, true)")).await?;
     Ok(id)
 }
 
@@ -228,6 +275,34 @@ fn is_expiry(field: &DomFacts) -> bool {
     let slots = slot::slots(field);
     slots.iter().all(|s| matches!(*s, slot::CARD_EXPIRY | slot::CARD_EXP_MONTH | slot::CARD_EXP_YEAR))
         && (!slots.is_empty() || snapshot::secret_reason(field).is_some_and(|why| why.ends_with("card expiry")))
+}
+
+/// Refuses a page that holds a secret a script could read: in the places a page shows one, drawn or not (`keys`), and wherever a
+/// snapshot withholds one. The quick looks come first. A page that can't be judged, or not in time, is refused too.
+async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str) -> Result<(), String> {
+    let looks = async {
+        no_key(cdp, world, name).await?;
+        let tree = evaluate(cdp, world, &format!("{name}look.tree()")).await.map_err(left)?;
+        if whole_page::holds_secret(&tree)? || whole_page::snapshot_withholds(cdp).await.map_err(left)? {
+            return Err(HOLDS_KEY.to_string());
+        }
+        Ok(())
+    };
+    tokio::time::timeout(whole_page::LIMIT, looks).await.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
+}
+
+/// `error` of a call to the page, in the words for a page that went away when it did.
+fn left(error: String) -> String {
+    if page_gate::page_went(&error) { PAGE_LEFT.to_string() } else { error }
+}
+
+async fn no_key(cdp: &mut CdpSession, world: i64, name: &str) -> Result<(), String> {
+    let keys = evaluate(cdp, world, &format!("{name}look.keys()")).await.map_err(left)?;
+    let words = keys.get("words").and_then(Value::as_array).ok_or("the page's text couldn't be checked for secrets")?;
+    if keys.get("vault").and_then(Value::as_bool) != Some(false) || words.iter().filter_map(Value::as_str).any(agentmux_common::shown_once::looks_shown_once) {
+        return Err(HOLDS_KEY.to_string());
+    }
+    Ok(())
 }
 
 /// Why no script runs while this field holds something: what [`snapshot::secret_reason`] says of it. A form's hidden anti-forgery
@@ -269,7 +344,7 @@ fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
     let reply = match reply {
         Ok(r) => r,
         Err(e) if e.contains("xecution was terminated") => {
-            return Ok(Some(Answer::Stopped(format!("stopped after {} seconds: the script didn't end", LIMIT_MS / 1000))))
+            return Ok(Some(Answer::Stopped(NEVER_ENDED.to_string())))
         }
         Err(e) => return Err(e),
     };
@@ -421,6 +496,13 @@ mod tests {
     fn what_the_browser_says_of_a_call_that_failed_is_passed_on() {
         assert_eq!(answer_of(Err(PAGE_LEFT.into())), Err(PAGE_LEFT.to_string()));
         assert_eq!(answer_of(Err("CDP timeout".into())), Err("CDP timeout".to_string()));
+    }
+
+    #[test]
+    fn a_clean_up_is_due_at_every_twentieth_read_of_a_pane() {
+        let due: Vec<u32> = (1..=45).filter(|_| clean_up_due("clean-a")).collect();
+        assert_eq!(due, [20, 40]);
+        assert!(!clean_up_due("clean-b"), "another pane is counted on its own");
     }
 
     #[test]

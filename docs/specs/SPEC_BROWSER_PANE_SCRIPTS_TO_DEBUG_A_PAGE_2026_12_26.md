@@ -57,8 +57,8 @@ A **container agent** has the same rules.
 
 ## 4. What a script never does
 
-1. **No script runs on a page that holds a value from the Vault or shows a secret once.** This is today's rule, for all three ways. It is lifted when the page is left.
-2. **Read and Watch never return** cookies, stored values (local and session storage, databases, caches), or what is in a secret field (a password, a code, a card, bank or ID number, a key). While such a field holds something, Read doesn't run and the answer says so and why. A field is an input, a text area, a dropdown or an editable box; a value the page wrote on a radio button, a checkbox or a dropdown's entry counts when it has six digits or more. Text anywhere else on the page is the page's text, and Read reads it. A form's own hidden anti-forgery token is not such a field. A Read script works beside the page's own scripts, not among them: it sees the page's HTML and how it is laid out, and not the page's variables.
+1. **No script runs on a page that holds a value from the Vault or shows a secret once.** This is today's rule, for all three ways. It is lifted when the page is left. For Read, the whole page is judged, as a script sees all of it: a secret counts where the page doesn't draw it as well (in code, in a read-only field, beside a Copy button, and, only while it isn't drawn, beside a Reveal or Show button), and so does whatever a snapshot withholds, by the snapshot's own rule. That goes for frames of the page's site, open shadow roots and templates too. AgentMux looks right before the script and again after it. A page that can't be judged, or not in time, isn't read.
+2. **Read and Watch never return** cookies, stored values (local and session storage, databases, caches), or what is in a secret field (a password, a code, a card, bank or ID number, a key). While such a field holds something, Read doesn't run and the answer says so and why. A field is an input, a text area, a dropdown or an editable box, also one in a template; a value the page wrote on a radio button, a checkbox or a dropdown's entry counts when it has six digits or more. Text anywhere else on the page is the page's text, and Read reads it. A form's own hidden anti-forgery token is not such a field. A Read script works beside the page's own scripts, not among them: it sees the page's HTML and how it is laid out, and not the page's variables.
 3. **Run is refused on a page that shows a payment**, also with the person's OK. A payment is asked about every time, as with clicks.
 4. **What Run returns** has the page's cookies and stored values taken out where they appear.
 5. A page is not a safe place for a secret from its own scripts, and a script the person allows is one of them. The question says so in plain words: it "can read and change anything on the page".
@@ -78,7 +78,7 @@ Everything is in the pane. There is no window over it. The two pictures are the 
 
 | | |
 |---|---|
-| Time | Watch 1 to 10 s (3 unless asked). Read 2 s. Run 10 s. |
+| Time | Watch 1 to 10 s (3 unless asked). Read 2 s, with the check of the fields right before the script; each look at the whole page, before and after, has 8 s of its own, and the answer says which of the two took too long. Run 10 s. |
 | Never ends | The browser stops it at the limit. A script that only waits is given up on, and the answer says so. The page goes on in both cases. |
 | The page moves on | The script ends, and the answer says that the page was left. It isn't run again. |
 | Answer | 32,000 characters, then cut, with a line that says so |
