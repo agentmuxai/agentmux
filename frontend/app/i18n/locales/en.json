@@ -3051,6 +3051,7 @@
     "beingViewed.driveContainer": "{{name}} can send messages to this agent. The agent can reach what its container can reach: its mounts and its network access.",
     "remoteBanner.title": "Remote \u00b7 {{host}}",
     "remoteBanner.connecting": "connecting\u2026",
+    "remoteBanner.unknownHost": "another computer",
     "remoteBanner.watching": "watching",
     "remoteBanner.driving": "driving",
     "remoteBanner.reconnecting": "reconnecting\u2026",
