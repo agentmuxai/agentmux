@@ -54,8 +54,8 @@ export class DiskConflicts {
     private readonly flagged = createSignal<ReadonlySet<string>>(new Set());
     /** The disk version a person chose to overwrite ("Keep mine"): not asked about again until the file changes again. */
     private readonly kept = new Map<string, string>();
-    /** What a tab's save is writing. Until its answer comes, and if none does, the disk may hold it. */
-    private readonly writing = new Map<string, string>();
+    /** What a tab's saves wrote since the last one confirmed: the disk may hold any of it, also when no answer came. */
+    private readonly writing = new Map<string, Set<string>>();
     /** Tabs whose file is gone from disk. */
     private readonly gone = createSignal<ReadonlySet<string>>(new Set());
     /** Gone tabs that had nothing unsaved before their file was removed. */
@@ -99,7 +99,7 @@ export class DiskConflicts {
 
     /** A save of the tab writes the text with this hash: found on disk, that is the tab's own. */
     noteWriting(tabId: string, contentHash: string): void {
-        this.writing.set(tabId, contentHash);
+        this.writing.set(tabId, (this.writing.get(tabId) ?? new Set()).add(contentHash));
     }
 
     /** A tab closed, or a save of it went through (the disk holds its own content): nothing more to ask about it. */
@@ -155,7 +155,7 @@ export class DiskConflicts {
         const now = this.host.current(tab.id);
         if (!now) return false;
         if (disk === null) return unreadable;
-        return disk !== now.contentHash && disk !== this.kept.get(tab.id) && disk !== this.writing.get(tab.id);
+        return disk !== now.contentHash && disk !== this.kept.get(tab.id) && !this.writing.get(tab.id)?.has(disk);
     }
 
     /** The hash of the file as it is now, or null when it cannot be read. */
