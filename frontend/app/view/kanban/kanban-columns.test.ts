@@ -221,8 +221,9 @@ describe("the Backlog", () => {
             task(6, "claimed", { target_agent: "Loap-3" }),
         ];
         const groups = backlogGroups(tasks, [agent("Loap-3", "working")]);
-        // Naki is not running and carries no id, so its list's slug is the lower-case one.
-        expect(groups.map((g) => g.label)).toEqual(["Loap-3", "naki", "Anyone"]);
+        // Naki is not running and carries no id, so the list keeps the spelling the task wrote.
+        expect(groups.map((g) => g.label)).toEqual(["Loap-3", "Naki", "Anyone"]);
+        expect(groups[1].key).toBe("Naki");
         expect(groups[0].tasks.map((t) => t.card.num)).toEqual([4, 3, 5]);
         expect(groups[0].agent?.state).toBe("working");
         expect(groups[1].agent).toBeUndefined();
@@ -322,7 +323,7 @@ describe("the Backlog", () => {
         const upper = task(4, "open", { target_agent: "Demo-Ada" });
         bothWays([lower, upper], [], (groups) => {
             expect(groups).toHaveLength(1);
-            expect(groups[0].key).toBe("demo-ada");
+            expect(groups[0].key).toBe("Demo-Ada");
             expect(groups[0].label).toBe("Ada");
             expect(groups[0].tasks.map((t) => t.card.num)).toEqual([3, 4]);
         });
@@ -336,6 +337,50 @@ describe("the Backlog", () => {
                 ["ada", "One", ["u-one"]],
                 ["ada", "Two", ["u-two"]],
             ]);
+            expect(new Set(groups.map((g) => g.id)).size).toBe(2);
+        });
+    });
+
+    it("keeps a running agent's list off a stopped agent that wrote the same slug", () => {
+        const live = { ...agent("ada", "working", "u-live"), display: "Ada" };
+        const owned = task(1, "open", { target_agent: "ada", target_agent_uid: "u-live" });
+        const stopped = task(2, "open", { target_agent: "ada", target_agent_uid: "u-stopped" });
+        bothWays([owned, stopped], [live], (groups) => {
+            expect(groups.map((g) => g.key)).toEqual(["ada", "ada"]);
+            expect(new Set(groups.map((g) => g.id)).size).toBe(2);
+            expect(groups.find((g) => g.agent)?.tasks.map((t) => t.card.num)).toEqual([1]);
+            expect(groups.find((g) => !g.agent)?.tasks.map((t) => t.card.num)).toEqual([2]);
+        });
+    });
+
+    it("matches an exact slug before a name that only differs by case", () => {
+        const lower = { ...agent("ada", "idle", "uid-lower"), display: "Lower" };
+        const upper = { ...agent("Ada", "idle", "uid-upper"), display: "Upper" };
+        const asUpper = task(1, "open", { target_agent: "Ada" });
+        const asLower = task(2, "open", { target_agent: "ada" });
+        const neither = task(3, "open", { target_agent: "ada", target_agent_uid: "uid-other" });
+        bothWays([asUpper], [lower, upper], (groups) => {
+            expect(groups.map((g) => [g.key, g.agent?.uid])).toEqual([["Ada", "uid-upper"]]);
+        });
+        bothWays([asLower], [lower, upper], (groups) => {
+            expect(groups.map((g) => [g.key, g.agent?.uid])).toEqual([["ada", "uid-lower"]]);
+        });
+        bothWays([neither, asLower, asUpper], [lower, upper], (groups) => {
+            const other = groups.find((g) => g.tasks.some((t) => t.target_agent_uid === "uid-other"));
+            expect(other?.agent).toBeUndefined();
+            expect(other?.key).toBe("ada");
+            expect(new Set(groups.filter((g) => g.agent).map((g) => g.agent?.uid))).toEqual(
+                new Set(["uid-upper", "uid-lower"])
+            );
+            expect(new Set(groups.map((g) => g.id)).size).toBe(3);
+        });
+        const same = { ...agent("ada", "idle", "uid-same"), display: "Same" };
+        const also = { ...agent("ada", "idle", "uid-also"), display: "Also" };
+        const loose = task(4, "open", { target_agent: "ada" });
+        bothWays([loose], [same, also], (groups) => {
+            expect(groups).toHaveLength(1);
+            expect(groups[0].agent).toBeUndefined();
+            expect(groups[0].key).toBe("ada");
         });
     });
 

@@ -205,6 +205,8 @@ export function rankBetween(before: number | undefined, after: number | undefine
 }
 
 export interface BacklogGroup {
+    /** Which list this is. A drop stores `key`, and two agents can share that slug. */
+    id: string;
     /** The agent's slug, or "" for Anyone. A drop on the list stores this. */
     key: string;
     /** `target_agent_name` when a task has it, else the slug. Anyone uses the Anyone word. */
@@ -213,9 +215,18 @@ export interface BacklogGroup {
     tasks: KanbanTask[];
 }
 
-/** A running agent this task names. The roster lists only agents that are running. Its id wins. Its slug
- *  matches with case aside only when that slug is one agent, and not when the task carries an id and that
- *  agent has another. A display name never matches: a drop stores a slug, and that is what a claim compares. */
+/** One agent, and not when the task carries an id and that agent has another. Two agents with the same
+ *  name stay unmatched. */
+function acceptSlug(uid: string | undefined, found: readonly KanbanAgent[]): KanbanAgent | undefined {
+    if (found.length !== 1) return undefined;
+    const match = found[0];
+    if (uid && match.uid && match.uid !== uid) return undefined;
+    return match;
+}
+
+/** A running agent this task names. The roster lists only agents that are running. Its id wins, then an
+ *  exact slug, then a slug that matches with case aside when that slug is one agent. A display name never
+ *  matches: a drop stores a slug, and that is what a claim compares. */
 function agentForBacklog(t: KanbanTask, agents: readonly KanbanAgent[]): KanbanAgent | undefined {
     const written = t.target_agent;
     if (!written) return undefined;
@@ -224,12 +235,12 @@ function agentForBacklog(t: KanbanTask, agents: readonly KanbanAgent[]): KanbanA
         const byUid = agents.find((a) => !!a.uid && a.uid === uid);
         if (byUid) return byUid;
     }
-    const folded = written.toLowerCase();
-    const byName = agents.filter((a) => a.name.toLowerCase() === folded);
-    if (byName.length !== 1) return undefined;
-    const match = byName[0];
-    if (uid && match.uid && match.uid !== uid) return undefined;
-    return match;
+    const exact = agents.filter((a) => a.name === written);
+    if (exact.length > 0) return acceptSlug(uid, exact);
+    return acceptSlug(
+        uid,
+        agents.filter((a) => a.name.toLowerCase() === written.toLowerCase())
+    );
 }
 
 interface WaitingBucket {
@@ -272,18 +283,37 @@ function stoppedBuckets(tasks: readonly KanbanTask[]): WaitingBucket[] {
     return [...byUid.values(), ...byFold.values()];
 }
 
-/** The slug a drop stores. A task that carries an id wrote the slug a claim compares; with none, the
- *  lower-case spelling is the one list. */
+/** One spelling a task wrote. Prefer one that is not all lower-case, then locale order. A claim compares
+ *  the slug as stored, so this never invents a lower-case spelling. */
+function writtenSpelling(spellings: Iterable<string>): string {
+    const list = [...new Set(spellings)].filter((s) => s);
+    const mixed = list.filter((s) => s !== s.toLowerCase());
+    const pool = (mixed.length > 0 ? mixed : list).sort((a, b) => a.localeCompare(b));
+    return pool[0] ?? "";
+}
+
+/** The slug a drop stores. A task that carries an id wrote the spelling a claim compares. */
 function dropKey(tasks: readonly KanbanTask[]): string {
-    const written = new Set<string>();
+    const withUid: string[] = [];
+    const any: string[] = [];
     for (const t of tasks) {
-        if (t.target_agent_uid && t.target_agent) written.add(t.target_agent);
+        if (!t.target_agent) continue;
+        any.push(t.target_agent);
+        if (t.target_agent_uid) withUid.push(t.target_agent);
     }
-    if (written.size > 0) return [...written].sort((a, b) => a.localeCompare(b))[0];
+    return writtenSpelling(withUid.length > 0 ? withUid : any);
+}
+
+/** Which list the board mounts. A running agent's id, else the id on its tasks, else its slug. */
+function listId(agent: KanbanAgent | undefined, tasks: readonly KanbanTask[], key: string): string {
+    if (key === "") return "";
+    if (agent?.uid) return `uid:${agent.uid}`;
+    let best = "";
     for (const t of tasks) {
-        if (t.target_agent) return t.target_agent.toLowerCase();
+        const uid = t.target_agent_uid;
+        if (uid && (!best || uid.localeCompare(best) < 0)) best = uid;
     }
-    return "";
+    return best ? `uid:${best}` : `slug:${key}`;
 }
 
 /** `target_agent_name` when a task has it, else the slug. One name either way the tasks are ordered. */
@@ -355,6 +385,7 @@ export function backlogGroups(
     const out: BacklogGroup[] = buckets.map((bucket) => {
         const key = bucket.agent ? bucket.agent.name : dropKey(bucket.tasks);
         return {
+            id: listId(bucket.agent, bucket.tasks, key),
             key,
             label: groupLabel(bucket.tasks, key),
             agent: bucket.agent,
@@ -362,7 +393,13 @@ export function backlogGroups(
         };
     });
     if (anyone.length) {
-        out.push({ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: orderedTasks(anyone, sort) });
+        out.push({
+            id: "",
+            key: "",
+            label: tr("kanban.drawer.anyone"),
+            agent: undefined,
+            tasks: orderedTasks(anyone, sort),
+        });
     }
     if (sort?.key === "agent") {
         const dir = sort.dir === "asc" ? 1 : -1;

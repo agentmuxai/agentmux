@@ -614,11 +614,11 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     const grouped = createMemo(() => groups(stage));
     return (
         <div class="kanban-column__list">
-            {/* Keyed by the group's agent name (a string), so a group, and its drop target, stays mounted
-                when the board refreshes. */}
-            <For each={grouped().map((g) => g.key)}>
-                {(key) => (
-                    <Show when={grouped().find((g) => g.key === key)}>
+            {/* Keyed by the list itself, so a group and its drop target stay mounted when the board
+                refreshes. Two agents can share a slug, and a drop stores that slug. */}
+            <For each={grouped().map((g) => g.id)}>
+                {(id) => (
+                    <Show when={grouped().find((g) => g.id === id)}>
                         {(g) => (
                             <BacklogGroupView
                                 group={g()}
@@ -637,7 +637,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
             </For>
             <Show when={stage.takes.includes("backlog") && !grouped().some((g) => g.key === "")}>
                 <BacklogGroupView
-                    group={{ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
+                    group={{ id: "", key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}
                     now={props.now}
                     agents={props.agents}
