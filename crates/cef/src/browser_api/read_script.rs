@@ -41,7 +41,8 @@ pub struct ReadReq {
     pub script: String,
 }
 
-/// `POST /agentmux/browser/eval`: `{ text, type, cut, frames }`, or `{ exception, ... }` when the script threw.
+/// `POST /agentmux/browser/eval`: `{ text, type, cut, frames }`, `{ exception, ... }` with what the script threw, or
+/// `{ stopped, ... }` with AgentMux's own words when it gave no answer for another reason.
 pub async fn read_route(State(state): State<Arc<AppState>>, Json(req): Json<ReadReq>) -> (StatusCode, Json<ApiResponse<Value>>) {
     match run(&state, &req).await {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
@@ -67,7 +68,10 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &ReadReq) -> Result<Value, S
 #[derive(Debug, PartialEq)]
 enum Answer {
     Value { text: String, kind: String },
+    /// The script's own words, or the page's.
     Threw(String),
+    /// AgentMux's words: nothing of the page is in them.
+    Stopped(String),
 }
 
 impl Answer {
@@ -78,6 +82,7 @@ impl Answer {
                 json!({ "text": text, "type": kind, "cut": cut })
             }
             Answer::Threw(why) => json!({ "exception": shown(&why).0 }),
+            Answer::Stopped(why) => json!({ "stopped": why }),
         }
     }
 }
@@ -111,7 +116,7 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
             .await;
         match answer_of(reply)? {
             // Stopped, but was it the script? The check alone tells.
-            Some(Answer::Threw(why)) if why == STOPPED && !runs(cdp, world, &name).await => {
+            Some(Answer::Stopped(why)) if why == STOPPED && !runs(cdp, world, &name).await => {
                 return Err("this page couldn't be checked for a reading script; use snapshot, find or watch".to_string());
             }
             Some(answer) => return Ok(answer),
@@ -124,7 +129,7 @@ async fn read(cdp: &mut CdpSession, script: &str) -> Result<Answer, String> {
 /// Whether the check of `read_guard.js` alone gets through the browser's read-only mode.
 async fn runs(cdp: &mut CdpSession, world: i64, name: &str) -> bool {
     let check = json!({ "expression": in_one_step(name, "1"), "contextId": world, "returnByValue": true, "throwOnSideEffect": true, "timeout": LIMIT_MS });
-    !matches!(answer_of(cdp.call("Runtime.evaluate", check).await), Ok(Some(Answer::Threw(why))) if why == STOPPED)
+    !matches!(answer_of(cdp.call("Runtime.evaluate", check).await), Ok(Some(Answer::Stopped(why))) if why == STOPPED)
 }
 
 /// The check of `read_guard.js` and the script as one step: the page can't do anything between them. The script has a block of
@@ -172,10 +177,10 @@ fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
         Ok(r) => r,
         Err(e) if page_gate::page_went(&e) => return Err(PAGE_LEFT.to_string()),
         Err(e) if e.contains("reference chain is too long") || e.contains("couldn't be returned by value") => {
-            return Ok(Some(Answer::Threw("the answer can't be sent: return text or numbers, not elements, functions or objects that hold each other".to_string())))
+            return Ok(Some(Answer::Stopped("the answer can't be sent: return text or numbers, not elements, functions or objects that hold each other".to_string())))
         }
         Err(e) if e.contains("xecution was terminated") => {
-            return Ok(Some(Answer::Threw(format!("stopped after {} seconds: the script didn't end", LIMIT_MS / 1000))))
+            return Ok(Some(Answer::Stopped(format!("stopped after {} seconds: the script didn't end", LIMIT_MS / 1000))))
         }
         Err(e) => return Err(e),
     };
@@ -184,12 +189,15 @@ fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
         if said.contains(PAGE_CHANGED) {
             return Ok(None);
         }
-        return Ok(Some(Answer::Threw(in_words(said))));
+        return Ok(Some(match said {
+            s if s.contains("Possible side-effect in debug-evaluate") => Answer::Stopped(STOPPED.to_string()),
+            s => Answer::Threw(s.to_string()),
+        }));
     }
     let result = reply.get("result").cloned().unwrap_or_default();
     let kind = result.get("subtype").or_else(|| result.get("type")).and_then(Value::as_str).unwrap_or("undefined").to_string();
     if kind == "promise" {
-        return Ok(Some(Answer::Threw("a reading script can't wait for anything, and this one returned a promise: return the value itself".to_string())));
+        return Ok(Some(Answer::Stopped("a reading script can't wait for anything, and this one returned a promise: return the value itself".to_string())));
     }
     let text = match (result.get("value"), result.get("unserializableValue").and_then(Value::as_str)) {
         (_, Some(n)) => n.to_string(),
@@ -198,14 +206,6 @@ fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
         (None, None) => kind.clone(),
     };
     Ok(Some(Answer::Value { text, kind }))
-}
-
-/// The browser's words for a script it stopped, with what to do instead.
-fn in_words(said: &str) -> String {
-    if said.contains("Possible side-effect in debug-evaluate") {
-        return STOPPED.to_string();
-    }
-    said.to_string()
 }
 
 #[cfg(test)]
@@ -231,12 +231,20 @@ mod tests {
 
     #[test]
     fn a_stopped_script_is_told_why_and_what_to_use_instead() {
-        let Some(Answer::Threw(why)) = threw("EvalError: Possible side-effect in debug-evaluate\n    at <anonymous>:1:1") else { panic!() };
+        let Some(Answer::Stopped(why)) = threw("EvalError: Possible side-effect in debug-evaluate\n    at <anonymous>:1:1") else { panic!() };
         assert!(why.contains("Nothing was changed") && why.contains("querySelector") && !why.contains("EvalError"), "{why}");
         let Some(Answer::Threw(why)) = threw("TypeError: x is null") else { panic!() };
         assert_eq!(why, "TypeError: x is null");
-        let Answer::Threw(why) = value(json!({ "type": "object", "subtype": "promise", "value": {} })) else { panic!() };
+        let Answer::Stopped(why) = value(json!({ "type": "object", "subtype": "promise", "value": {} })) else { panic!() };
         assert!(why.contains("can't wait"), "{why}");
+    }
+
+    #[test]
+    fn what_a_script_throws_is_told_apart_from_agentmuxs_own_words() {
+        let words = "stopped: the page's words";
+        assert_eq!(threw(words).unwrap().into_data(), json!({ "exception": words }));
+        let own = threw("EvalError: Possible side-effect in debug-evaluate").unwrap().into_data();
+        assert_eq!(own, json!({ "stopped": STOPPED }));
     }
 
     #[test]
@@ -255,7 +263,7 @@ mod tests {
     #[test]
     fn a_script_that_did_not_end_or_whose_answer_cannot_be_sent_is_told_so() {
         for (e, said) in [("CDP Runtime.evaluate error: Execution was terminated", "didn't end"), ("CDP Runtime.evaluate error: Object couldn't be returned by value", "can't be sent")] {
-            let Ok(Some(Answer::Threw(why))) = answer_of(Err(e.into())) else { panic!("{e}") };
+            let Ok(Some(Answer::Stopped(why))) = answer_of(Err(e.into())) else { panic!("{e}") };
             assert!(why.contains(said), "{why}");
         }
     }

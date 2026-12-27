@@ -18,6 +18,7 @@ use agentmux_common::api_types::{UiAutomationAuth, UiBrowserEvalRequest};
 use agentmux_common::browser_control_types::UiBrowserWatchRequest;
 
 use crate::backend::obj::Block;
+use crate::server::app_api::browser_profiles_list;
 use crate::server::browser_actions::{note, Kind, Note};
 use crate::server::caller::Caller;
 use crate::server::ui_handlers::{banner_for, err_response, get_host_ipc, proxy_to_host_timeout, target_block_id, target_for, verified_block_id};
@@ -64,7 +65,7 @@ pub(crate) async fn handle_ui_browser_eval(
     if req.script.chars().count() > MAX_SCRIPT {
         return log.fail(&state, StatusCode::BAD_REQUEST, format!("the script is longer than {MAX_SCRIPT} characters"));
     }
-    if let Err((code, why)) = look.own_sign_ins(&state) {
+    if let Err((code, why)) = look.apart_from_the_person(&state) {
         return log.fail(&state, code, why);
     }
     let body = json!({ "block_id": look.block_id, "script": req.script });
@@ -97,9 +98,9 @@ impl Look {
         note(&self.block_id, &self.agent, kind)
     }
 
-    /// Refuses a script in a pane that browses with the person's own sign-ins (for a popup window, the pane that opened it does).
-    /// A pane that can't be read counts as one.
-    fn own_sign_ins(&self, state: &AppState) -> Result<(), (StatusCode, String)> {
+    /// Lets a script into a pane that browses as an agent's own profile or Incognito (for a popup window, the pane that opened it
+    /// does), and into no other: a page can hold what belongs to the sign-in, and the answer would carry it away.
+    fn apart_from_the_person(&self, state: &AppState) -> Result<(), (StatusCode, String)> {
         let meta = match state.mstore.get::<Block>(&banner_for(&self.block_id).0) {
             Ok(Some(block)) => Some(block.meta),
             _ => None,
@@ -108,9 +109,9 @@ impl Look {
             let why = "this isn't a browser pane: pass the pane that Browser open or list gave you";
             return Err((StatusCode::BAD_REQUEST, why.to_string()));
         }
-        if meta.is_none_or(|m| browser_identity::browses_as_personal(&m)) {
-            let why = "eval isn't available in a pane that browses with the user's Personal sign-ins: use it in a pane of your own \
-                       profile (Browser open without profile opens one), or use Browser watch or snapshot here";
+        if !meta.is_some_and(|m| browser_identity::browses_apart_from_the_person(&m, browser_profiles_list())) {
+            let why = "eval is available only in a pane of an agent's own profile or an Incognito one, not with the user's sign-ins: use \
+                       it in a pane of your own profile (Browser open without profile opens one), or use Browser watch or snapshot here";
             return Err((StatusCode::FORBIDDEN, why.to_string()));
         }
         Ok(())

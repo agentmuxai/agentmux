@@ -41,10 +41,12 @@ pub(super) async fn run_eval(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
 
 /// What a reading script answered, or why it didn't.
 fn read_text(d: &Value) -> String {
+    // Why AgentMux gave no answer is in its own words; what a script throws can hold the page's.
+    if let Some(why) = d.get("stopped").and_then(Value::as_str) {
+        return format!("The script gave no answer: {why}");
+    }
     if let Some(why) = d.get("exception").and_then(Value::as_str) {
-        // What a script throws can hold the page's text; why AgentMux stopped it can't.
-        let from_page = if why.starts_with("stopped") { "" } else { UNTRUSTED };
-        return format!("{from_page}The script gave no answer: {why}");
+        return format!("{UNTRUSTED}The script gave no answer: {why}");
     }
     let text = d.get("text").and_then(Value::as_str).unwrap_or("undefined");
     let mut s = format!("{UNTRUSTED}{text}");
@@ -269,8 +271,10 @@ mod tests {
         assert!(cut.contains("---\nabc\n\n[The answer was longer than 3 characters"), "{cut}");
         let framed = read_text(&json!({ "text": "1", "cut": false, "frames": [{ "site": "https://pay.example", "count": 1 }] }));
         assert!(framed.contains("---\n1\n\n[Frames inside the page: https://pay.example."), "{framed}");
-        assert!(read_text(&json!({ "exception": "stopped: x" })).starts_with("The script gave no answer: stopped"));
-        let thrown = read_text(&json!({ "exception": "Error: the page's words" }));
-        assert!(thrown.starts_with(UNTRUSTED) && thrown.contains("no answer: Error: the page's words"), "{thrown}");
+        assert_eq!(read_text(&json!({ "stopped": "stopped: x" })), "The script gave no answer: stopped: x");
+        for words in ["Error: the page's words", "stopped: the page's words"] {
+            let thrown = read_text(&json!({ "exception": words }));
+            assert!(thrown.starts_with(UNTRUSTED) && thrown.ends_with(&format!("no answer: {words}")), "{thrown}");
+        }
     }
 }

@@ -35,7 +35,7 @@ Watch returns element names, numbers and script addresses. An address comes with
 | The pane | Watch | Read | Run |
 |---|---|---|---|
 | The agent's own profile, Incognito, a background session | at once | at once | **asks**, also on a page of this computer (decision 2) |
-| A profile the person lets agents use | at once | at once | **asks** |
+| A profile of the person's that agents may use | at once | **asks** | **asks** |
 | Personal, once the person let the agent drive it | at once | **asks** | **asks** |
 | A popup window | as the pane that opened it | | |
 | A pane this agent doesn't drive | it takes control first, as today (`take_control`), which doesn't reload the page | | |
@@ -48,7 +48,8 @@ A **container agent** has the same rules.
 
 ![The question in the pane: Willow asks to run scripts in this page, with what a script can do, on which site, for how long, and the buttons Allow scripts for 15 min and No](SPEC_BROWSER_PANE_SCRIPTS_TO_DEBUG_A_PAGE_2026_12_26_ask.png)
 
-- Until the question is built (slice 2), Read in Personal is refused, and the answer says to use a pane of the agent's own profile.
+- **Read sees what the page's own HTML holds, inline scripts and hidden inputs included.** So it is for the agent's own profiles and Incognito, and it asks in any profile with the person's sign-ins.
+- Until the question is built (slice 2), Read is refused in every pane that isn't an agent's own profile or Incognito, and the answer says to use a pane of the agent's own profile.
 - For the sites it names, 15 minutes unless the agent asks for 60. No "Always", and no standing grant in Settings.
 - It includes the clicks, because a script can press a button. So a script is never a way round the question a click asks: the person has answered that question too.
 - It adds one sentence when the pane has sign-ins: "A script acts as whoever is signed in there."
@@ -57,7 +58,7 @@ A **container agent** has the same rules.
 ## 4. What a script never does
 
 1. **No script runs on a page that holds a value from the Vault or shows a secret once.** This is today's rule, for all three ways. It is lifted when the page is left.
-2. **Read and Watch never return** cookies, stored values (local and session storage, databases, caches), or what is in a password, code or card field. While such a field holds something, Read doesn't run and the answer says so. A Read script works beside the page's own scripts, not among them: it sees what is on the page and how it is laid out, and not the page's variables.
+2. **Read and Watch never return** cookies, stored values (local and session storage, databases, caches), or what is in a password, code or card field. While such a field holds something, Read doesn't run and the answer says so. A Read script works beside the page's own scripts, not among them: it sees the page's HTML and how it is laid out, and not the page's variables.
 3. **Run is refused on a page that shows a payment**, also with the person's OK. A payment is asked about every time, as with clicks.
 4. **What Run returns** has the page's cookies and stored values taken out where they appear.
 5. A page is not a safe place for a secret from its own scripts, and a script the person allows is one of them. The question says so in plain words: it "can read and change anything on the page".
@@ -82,6 +83,7 @@ Everything is in the pane. There is no window over it. The two pictures are the 
 | The page moves on | The script ends, and the answer says that the page was left. It isn't run again. |
 | Answer | 32,000 characters, then cut, with a line that says so |
 | At once | One per pane. A second is refused, and the answer names the one that is running. |
+| DevTools is open | Watch is refused, and ends when DevTools is opened: both would use the page's debugger. |
 | Not on screen | The browser draws a hidden page only about once a second. Watch says how many frames it saw and that the pane was hidden. It doesn't bring the pane forward. |
 | Frames | Watch looks at the page itself. A Read script also reaches frames of the page's own site. The answer names the sites of the frames inside the page. |
 
@@ -123,7 +125,7 @@ The Read and Watch tests of section 10 run in the shipped browser runtime on eve
 
 ## 11. Decisions
 
-1. **Reading without a question**, except in Personal. *Recommended: yes.* The agent already reads such a page with `snapshot`, and a reading script can change nothing.
+1. **Reading without a question**, in the agent's own profiles and Incognito only. *Recommended: yes.* A reading script can change nothing. It sees more than `snapshot` does, as it also reads inline scripts and hidden inputs, and a site can write something of the signed-in person there. So in Personal, and in a profile of the person's that agents may use, it asks.
 2. **On a page of this computer (localhost), Run asks too.** *Recommended: yes, ask.* A script there can press a button that a click would ask about, and one OK covers 15 minutes of work. The other choice is no question for a native agent in its own profile, as these are mostly pages the agent is building.
 3. **One OK for 15 minutes**, never "Always", never on a payment. *Recommended: yes.*
 4. **A pane another agent drives:** the looking agent takes control, as today, which ends the other's hold and asks the person. A lighter "let it look for a moment, the driver keeps driving" could come later. *Recommended: as today, for now; an agent can also ask the driver to run Watch and send the answer.*

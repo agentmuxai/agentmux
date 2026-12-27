@@ -60,9 +60,16 @@ pub(crate) fn browses_incognito(meta: &MetaMapType) -> bool {
     identity_of(meta).is_some_and(is_incognito)
 }
 
-/// Whether a pane with `meta` browses with the person's own sign-ins (the Personal profile: no identity of its own).
-pub(crate) fn browses_as_personal(meta: &MetaMapType) -> bool {
-    identity_of(meta).is_none()
+/// Whether a pane with `meta` browses apart from the person's own sign-ins: in an Incognito jar, or as a profile that is an
+/// agent's own. Only these two are let in: Personal, a profile of the person's that agents may use, and an identity or a
+/// profile that isn't known all answer no. `profiles` is the list as it was read.
+pub(crate) fn browses_apart_from_the_person(meta: &MetaMapType, profiles: Result<Vec<BrowserProfile>, String>) -> bool {
+    let Some(identity) = identity_of(meta) else { return false };
+    if is_incognito(identity) {
+        return true;
+    }
+    let (Some(id), Ok(profiles)) = (profile_id(identity), profiles) else { return false };
+    profiles.iter().any(|p| p.id == id && p.owner_agent.is_some())
 }
 
 /// Whether pane `block_id` is an Incognito one. A pane srv no longer has can't be told apart, so it counts as one.
@@ -351,6 +358,34 @@ mod tests {
 
     fn agents_own(agent_id: &str) -> BrowserProfile {
         BrowserProfile { owner_agent: Some(agent_id.into()), ..profile(&agent_profile_id(agent_id), agent_id, false) }
+    }
+
+    #[test]
+    fn only_incognito_and_an_agents_own_profile_are_apart_from_the_persons_sign_ins() {
+        let own = agents_own("uid-1");
+        let list = || Ok(vec![profile("p-work", "Work", true), profile("p-home", "Home", false), own.clone()]);
+        let apart = |identity: Option<&str>, profiles| {
+            let mut meta = MetaMapType::new();
+            if let Some(i) = identity {
+                meta.insert(IDENTITY_META_KEY.into(), json!(i));
+            }
+            browses_apart_from_the_person(&meta, profiles)
+        };
+        let own_identity = format!("profile:{}", own.id);
+        assert!(apart(Some(&own_identity), list()));
+        assert!(apart(Some("incognito:3f0c1a2b"), list()));
+        assert!(apart(Some("incognito:3f0c1a2b"), Err("no list".into())), "Incognito needs no list");
+        // The person's: Personal, and their profiles, also one they let agents use.
+        for identity in [None, Some("profile:p-work"), Some("profile:p-home")] {
+            assert!(!apart(identity, list()), "{identity:?}");
+        }
+        // Not known, or not well formed.
+        for identity in ["profile:p-gone", "profile:", "profile:../x", "incognito:3f0c", "incognito:", "incognito", "x", ""] {
+            assert!(!apart(Some(identity), list()), "{identity}");
+        }
+        // The list can't be read, or is empty.
+        assert!(!apart(Some(&own_identity), Err("no list".into())));
+        assert!(!apart(Some(&own_identity), Ok(Vec::new())));
     }
 
     /// A pane asked for as Incognito carries a jar of its own and says so, a new one each time; Personal is not one a
