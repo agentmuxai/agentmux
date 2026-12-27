@@ -117,6 +117,10 @@ fn looking_again_gives_another_entry_and_never_the_one_tried() {
     assert_eq!(controller.entry_of_install(INSTALL).map(|e| e.port), Some(29701));
     assert_eq!(controller.entry_of_install_besides(&old).map(|e| e.port), Some(29703));
     assert_eq!(controller.entry_of_install("another-install").map(|e| e.port), None);
+    let mut channel = new.clone();
+    channel.channel = "dev".into();
+    controller.seed_peers_for_test(vec![old.clone(), channel]);
+    assert_eq!(controller.entry_of_install_besides(&old).map(|e| e.port), None);
     controller.seed_peers_for_test(vec![old.clone()]);
     assert_eq!(controller.entry_of_install_besides(&old).map(|e| e.port), None);
 }

@@ -79,6 +79,19 @@ async fn a_message_gets_through_when_the_old_port_refuses_the_old_key() {
 }
 
 #[tokio::test]
+async fn the_second_try_never_goes_to_another_channel_of_that_install() {
+    let state = test_state();
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let (new, asked) = answering("200 OK").await;
+    let mut entries = before_and_after(closed, new);
+    entries[1].channel = "dev".into();
+    state.lan_discovery.seed_peers_for_test(entries);
+    let peer = peer_on_network(&state, INSTALL).expect("the computer is listed");
+    assert!(post(&state, &peer, "unpair", &notice()).await.is_err());
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn a_message_that_may_have_arrived_is_not_sent_a_second_time() {
     let (old, first) = answering("500 Internal Server Error").await;
     let (sent, asked) = send_with_old_port(old).await;
