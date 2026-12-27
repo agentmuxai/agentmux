@@ -240,3 +240,85 @@ fn an_agent_and_a_connection_that_is_not_the_window_are_refused_the_lists() {
         assert_eq!(decide(command, &data, &RpcContext::operator_for_tests(), Mode::default()), Verdict::Allow, "{command}");
     }
 }
+
+/// How the pane ends: its reason and what it says.
+async fn ended(pane: &crate::backend::remote_panes::pane::RemotePane) -> (String, String) {
+    use crate::backend::remote_panes::pane::Connection;
+    for _ in 0..200 {
+        if let Some(Connection::Ended { reason, message }) = pane.facts().connection {
+            return (reason, message);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the pane did not end: {:?}", pane.facts().connection);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unticked_computer_is_told_the_access_ended_not_to_pair_again() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-ended");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    let panes = Panes::new(peers);
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    for _ in 0..200 {
+        if pane.facts().connection == Some(Connection::Live) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(pane.facts().connection, Some(Connection::Live));
+
+    tick(&host, &mine, false, false).await;
+    let (reason, message) = ended(&pane).await;
+    assert_eq!(reason, "withdrawn");
+    assert!(message.starts_with("Access ended by ") && !message.contains("Pair"), "{message}");
+
+    // As for a computer that was away at the untick: it still keeps the entry, and opens a pane later.
+    panes.close(&peer.id, &agent.name);
+    let later = panes.open(&peer.id, &agent.name).unwrap();
+    assert_eq!(ended(&later).await.0, "withdrawn");
+}
+
+/// Wait until the pane's connection is as `wanted` says, for as long as the longest wait between two tries and more.
+async fn until_connection(
+    pane: &crate::backend::remote_panes::pane::RemotePane,
+    wanted: impl Fn(&crate::backend::remote_panes::pane::Connection) -> bool,
+) -> crate::backend::remote_panes::pane::Connection {
+    for _ in 0..900 {
+        if let Some(c) = pane.facts().connection.filter(|c| wanted(c)) {
+            return c;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("not so: {:?}", pane.facts().connection);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_cut_by_a_block_says_why_and_comes_back_by_itself_once_unblocked() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-blocked");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    let panes = Panes::new(peers);
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    let block = |on: bool| {
+        let mut settings = host.state.config_watcher.get_settings();
+        settings.extra.insert(crate::server::lan_computers::SETTING_BLOCK_COMPUTERS.to_string(), serde_json::json!(on));
+        host.state.config_watcher.update_settings(settings);
+    };
+    block(true);
+    // The feed notices at its next event.
+    host.append(&agent, r#"{"type":"assistant","message":{"role":"assistant","content":"after the block"}}"#);
+    let held = until_connection(&pane, |c| matches!(c, Connection::OnHold { .. } | Connection::Ended { .. })).await;
+    assert!(matches!(&held, Connection::OnHold { message } if message.contains("is not letting this computer watch")), "{held:?}");
+
+    block(false);
+    until_connection(&pane, |c| *c == Connection::Live).await;
+}

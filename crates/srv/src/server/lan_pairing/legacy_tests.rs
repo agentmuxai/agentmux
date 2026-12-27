@@ -86,6 +86,15 @@ async fn someone_elses_makes_it_a_paired_person_machine_and_adds_the_person() {
 }
 
 #[tokio::test]
+async fn forgetting_a_pinned_computer_ends_its_list() {
+    let _turn = super::tests::TURN.lock().await;
+    let (state, _d, wan, id) = with_a_legacy_peer(49).await;
+    wan.lan_grant_set(&id, true, false, 1).unwrap();
+    assert_eq!(act(&state, do_it("legacy_unpair", &id)).await.status(), StatusCode::OK);
+    assert!(!wan.lan_grant_get(&id).unwrap().watch);
+}
+
+#[tokio::test]
 async fn unpair_makes_it_unpaired_keeps_its_pins_and_cannot_then_be_confirmed() {
     let _turn = super::tests::TURN.lock().await;
     let (state, _d, wan, id) = with_a_legacy_peer(44).await;

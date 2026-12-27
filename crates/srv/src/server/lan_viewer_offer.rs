@@ -258,10 +258,12 @@ const TOO_OLD_MAX_SECS: i64 = 3600;
 /// What the watcher remembers between two looks.
 #[derive(Default)]
 pub(crate) struct Memory {
-    /// The listener each computer was last offered, as (port, certificate).
-    told: HashMap<String, (u16, String)>,
-    /// When a send that failed may next be tried: install id to (not before, the wait that led there).
-    retry: HashMap<String, (i64, i64)>,
+    /// What each computer was last offered: (port, certificate, when its list was set). A tick after an untick is a
+    /// newer list, so it is offered again even to the same listener.
+    told: HashMap<String, (u16, String, i64)>,
+    /// When a send that failed may next be tried: install id to (not before, the wait that led there, the AgentMux
+    /// version it announced then).
+    retry: HashMap<String, (i64, i64, String)>,
 }
 
 /// Look for ticked computers from srv's start on: offer to each that appears, and again when this listener moves.
@@ -284,11 +286,12 @@ pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
         memory.told.clear();
         return;
     };
-    let here = (port, tls.fingerprint.clone());
-    let on_network: Vec<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).collect();
-    // One that left is told again when it is back.
-    memory.told.retain(|id, _| on_network.contains(id));
-    memory.retry.retain(|id, _| on_network.contains(id));
+    let fingerprint = tls.fingerprint.clone();
+    let on_network: HashMap<String, String> = state.lan_discovery.get_all_instances().into_iter().map(|i| (i.install_id, i.version)).collect();
+    // One that left is told again when it is back. One that now announces another version is tried at once: it may be
+    // new enough now.
+    memory.told.retain(|id, _| on_network.contains_key(id));
+    memory.retry.retain(|id, (_, _, then)| on_network.get(id).is_some_and(|now| now.as_str() == then.as_str()));
     for grant in wan.lan_grants_list().unwrap_or_default() {
         let id = grant.install_id;
         if !grant.watch {
@@ -296,16 +299,19 @@ pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
             memory.retry.remove(&id);
             continue;
         }
-        if !on_network.contains(&id) || memory.told.get(&id) == Some(&here) {
-            continue;
-        }
-        if memory.retry.get(&id).is_some_and(|(not_before, _)| now < *not_before) {
+        let Some(version) = on_network.get(&id) else { continue };
+        let offer = (port, fingerprint.clone(), grant.updated_at);
+        if memory.told.get(&id) == Some(&offer) || memory.retry.get(&id).is_some_and(|(not_before, ..)| now < *not_before) {
             continue;
         }
         let longest = match send(state, &id).await {
-            Ok(_) => {
+            Ok(offered) => {
                 memory.retry.remove(&id);
-                memory.told.insert(id, here.clone());
+                match offered {
+                    true => memory.told.insert(id, offer),
+                    // Unticked while this ran: nothing is offered, so nothing is remembered.
+                    false => memory.told.remove(&id),
+                };
                 continue;
             }
             Err(NotSent::Waiting(_)) => continue,
@@ -315,8 +321,8 @@ pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
                 RETRY_MAX_SECS
             }
         };
-        let wait = memory.retry.get(&id).map_or(RETRY_FIRST_SECS, |(_, wait)| (wait * 2).min(longest));
-        memory.retry.insert(id, (now + wait, wait));
+        let wait = memory.retry.get(&id).map_or(RETRY_FIRST_SECS, |(_, wait, _)| (wait * 2).min(longest));
+        memory.retry.insert(id, (now + wait, wait, version.clone()));
     }
 }
 

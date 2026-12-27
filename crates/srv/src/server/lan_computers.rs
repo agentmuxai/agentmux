@@ -273,8 +273,17 @@ mod tests {
         assert!(state.mstore.viewer_device_list().unwrap().is_empty());
     }
 
-    #[test]
-    fn a_change_of_a_list_writes_an_audit_row_that_says_what_from_and_to() {
+    #[tokio::test]
+    async fn can_drive_answers_what_was_stored_not_what_was_asked() {
+        let id = "drive-without-watch";
+        let (state, _lease) = watching(id, 10);
+        identity(&state).unwrap().lan_grant_set(id, false, false, 2).unwrap();
+        let answered = crate::server::app_api::viewer::can_send_impl(&state, &format!("{id}-device"), true).unwrap();
+        assert!(!answered.can_send, "Drive is kept only with Watch");
+    }
+
+    #[tokio::test]
+    async fn a_change_of_a_list_writes_an_audit_row_that_says_what_from_and_to() {
         let state = crate::server::tests::test_state();
         let _ = crate::server::lan_gate::test_support::peer_id(&state);
         let id = "audit-a1b2c3d4";

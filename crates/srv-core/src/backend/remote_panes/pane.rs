@@ -42,6 +42,10 @@ pub enum Connection {
     /// The host refused, and nothing more is tried: its `reason` (`unpaired`, `computers_off`, `hidden`,
     /// `outdated`, …) and what to tell the person.
     Ended { reason: String, message: String },
+    /// A computer that had let this one in by its list refuses it for now (its person blocks computers, or it can't
+    /// tell that this one is still theirs): shown as reconnecting, with the words why, and tried until it says
+    /// otherwise.
+    OnHold { message: String },
 }
 
 /// What changed in a remote pane.
@@ -87,6 +91,9 @@ pub struct Facts {
     pub connection: Option<Connection>,
     /// Whether the host lets this computer send, as its last `hello` said: `allowed`, `off`, or empty before it answered.
     pub send: String,
+    /// The host's name, when it is one of my computers that let this one in by its list: no code, so a refusal means
+    /// its person ended the access, not that a pairing is to be made again.
+    pub listed_host: Option<String>,
 }
 
 /// What to do after one event.
@@ -220,6 +227,22 @@ impl RemotePane {
     }
 }
 
+/// What a refusal ends the feed with when the host had let this computer in by its list (`listed_host`): its person
+/// unticked it, so the token is gone. `None` for any other refusal or host.
+fn access_ended(refusal: &Refusal, listed_host: Option<&str>) -> Option<Connection> {
+    let host = listed_host?;
+    let message = format!("Access ended by {host}: it no longer lets this computer watch it.");
+    matches!(refusal, Refusal::Refused { status: 401, .. }).then(|| Connection::Ended { reason: "withdrawn".to_string(), message })
+}
+
+/// A refusal from such a host that may pass: the token stands and it says computers are not let in now.
+fn on_hold(refusal: &Refusal, listed_host: Option<&str>) -> Option<Connection> {
+    let host = listed_host?;
+    let held = matches!(refusal, Refusal::Refused { status: 403, reason, .. } if reason == "computers_off");
+    let message = format!("{host} is not letting this computer watch it now. It connects again by itself once it does.");
+    held.then(|| Connection::OnHold { message })
+}
+
 /// What a refusal ends the feed with, or `None` when it is worth trying again. `host` is the computer's name (empty
 /// when unknown).
 fn ending(refusal: &Refusal, host: &str) -> Option<Connection> {
@@ -281,7 +304,11 @@ enum Lost {
 
 /// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
 async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
-    if !peers.computers().iter().any(|p| p.id == pane.peer_id) {
+    let kept = peers.computers().into_iter().find(|p| p.id == pane.peer_id);
+    if let Some(p) = kept.as_ref().filter(|p| !p.install_id.is_empty()) {
+        pane.facts.lock().listed_host = Some(p.hostname.clone());
+    }
+    if kept.is_none() {
         let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
         return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
     }
@@ -312,6 +339,11 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
                         match pane.apply(event) {
                             Step::Continue => brought_lines |= matches!(event.name.as_str(), "snapshot" | "append"),
                             Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false },
+                            // A computer that let this one in by its list says "hidden" too when it stops letting it in:
+                            // ask again, and its answer says which it is.
+                            Step::End(reason) if reason == "hidden" && pane.facts.lock().listed_host.is_some() => {
+                                return Lost::Retry { why: "the host stopped showing it".into(), brought_lines: false, resume: true };
+                            }
                             Step::End(reason) => {
                                 let message = "That agent is no longer shown to other computers.".to_string();
                                 return Lost::Ended(Connection::Ended { reason, message });
@@ -342,7 +374,7 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
             _ = pane.stop.cancelled() => return,
             r = open(&pane, peers, resume) => r,
         };
-        let (why, brought_lines) = match opened {
+        let (next_state, brought_lines) = match opened {
             Ok(feed) => {
                 pane.tell(Change::Connection(Connection::Live));
                 match follow(&pane, feed).await {
@@ -353,20 +385,24 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
                     }
                     Lost::Retry { why, brought_lines, resume: from_ring } => {
                         resume = from_ring;
-                        (why, brought_lines)
+                        (Connection::Reconnecting { why }, brought_lines)
                     }
                 }
             }
             Err(refusal) => {
                 let name = host_name(peers, &pane.peer_id);
-                if let Some(end) = ending(&refusal, &name) {
+                let listed_host = pane.facts.lock().listed_host.clone();
+                if let Some(hold) = on_hold(&refusal, listed_host.as_deref()) {
+                    (hold, false)
+                } else if let Some(end) = access_ended(&refusal, listed_host.as_deref()).or_else(|| ending(&refusal, &name)) {
                     pane.tell(Change::Connection(end));
                     return;
+                } else {
+                    (Connection::Reconnecting { why: why(&refusal, &name) }, false)
                 }
-                (why(&refusal, &name), false)
             }
         };
-        pane.tell(Change::Connection(Connection::Reconnecting { why }));
+        pane.tell(Change::Connection(next_state));
         let (wait, next) = next_wait(backoff, brought_lines);
         backoff = next;
         tokio::select! {

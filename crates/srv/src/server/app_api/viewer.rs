@@ -208,18 +208,22 @@ fn register_revoke(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_VIEWER_REVOKE, move |cmd: CommandViewerRevokeData, _ctx| {
         let state = state.clone();
-        async move {
-            let (result, listed) = remove_impl(&state, &cmd.device_id)?;
-            if let Some(install_id) = listed {
-                tokio::spawn(async move {
-                    if let Err(e) = crate::server::lan_viewer_offer::send(&state, &install_id).await {
-                        tracing::info!(error = %e, "viewer: the removed computer was not told");
-                    }
-                });
-            }
-            Ok(result)
-        }
+        async move { remove_and_tell(&state, &cmd.device_id) }
     });
+}
+
+/// [`remove_impl`], then tell a listed computer, in the background, that it may not watch now.
+pub(crate) fn remove_and_tell(state: &AppState, device_id: &str) -> Result<ViewerRevokeResult, String> {
+    let (result, listed) = remove_impl(state, device_id)?;
+    if let Some(install_id) = listed {
+        let state = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::server::lan_viewer_offer::send(&state, &install_id).await {
+                tracing::info!(error = %e, "viewer: the removed computer was not told");
+            }
+        });
+    }
+    Ok(result)
 }
 
 fn register_agent_hidden(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -260,8 +264,8 @@ pub(crate) fn can_send_impl(state: &AppState, device_id: &str, can_send: bool) -
         let watch = crate::server::lan_computers::identity(state)
             .and_then(|wan| wan.lan_grant_get(&install_id).ok())
             .is_some_and(|grant| grant.watch);
-        crate::server::lan_computers::change(state, &install_id, watch, can_send, "operator", "set from the device list")?;
-        return Ok(ViewerCanSendResult { can_send });
+        let grant = crate::server::lan_computers::change(state, &install_id, watch, can_send, "operator", "set from the device list")?;
+        return Ok(ViewerCanSendResult { can_send: grant.drive });
     }
     if can_send && device.device_key.is_empty() {
         return Err(format!(

@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::server::lan_gate::classify::{self, Dir};
 use crate::server::lan_gate::test_support::peer_id;
 use crate::server::tests::two_srv::{start_host, Host};
@@ -14,33 +15,47 @@ use crate::server::tests::two_srv::{start_host, Host};
 #[derive(Clone)]
 struct Other {
     got: Arc<Mutex<Vec<ViewerOffer>>>,
+    answers: Arc<Mutex<StatusCode>>,
+    port: u16,
 }
 
 impl Other {
     /// Start it, and announce it on `host`'s network as the install `id`.
     async fn on(host: &Host, id: &str, answers: StatusCode) -> Other {
-        let other = Other { got: Default::default() };
-        let got = other.got.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let other = Other { got: Default::default(), answers: Arc::new(Mutex::new(answers)), port };
+        let (got, answers) = (other.got.clone(), other.answers.clone());
         let router = axum::Router::new().route(
             PATH,
             axum::routing::post(move |body: Bytes| {
-                let got = got.clone();
+                let (got, answers) = (got.clone(), answers.clone());
                 async move {
                     got.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
-                    answers
+                    let status = *answers.lock().unwrap();
+                    status
                 }
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        other.announce(host, id, "0.61.0");
+        // An offer names this computer's viewer port, so there has to be one.
+        host.state.viewer.advertised_port_handle().store(host.addr.port(), std::sync::atomic::Ordering::Relaxed);
+        other
+    }
+
+    /// Announce it on `host`'s network as running AgentMux `version`.
+    fn announce(&self, host: &Host, id: &str, version: &str) {
         let found = serde_json::from_value(json!({
-            "instance_id": "v0", "hostname": "study-pc", "version": "0.61.0", "address": "127.0.0.1", "port": port, "auth_key": "k",
-            "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
+            "instance_id": "v0", "hostname": "study-pc", "version": version, "address": "127.0.0.1", "port": self.port,
+            "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
         }))
         .unwrap();
         host.state.lan_discovery.seed_peers_for_test(vec![found]);
-        other
+    }
+
+    fn answer_with(&self, status: StatusCode) {
+        *self.answers.lock().unwrap() = status;
     }
 
     fn offers(&self) -> Vec<(bool, bool)> {
@@ -54,8 +69,11 @@ fn block(host: &Host, on: bool) {
     host.state.config_watcher.update_settings(settings);
 }
 
+/// Tick or untick, each change at its own time, as the window's are.
 fn tick(host: &Host, id: &str, watch: bool) {
-    lan_computers::identity(&host.state).unwrap().lan_grant_set(id, watch, false, 1).unwrap();
+    static AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    let at = AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    lan_computers::identity(&host.state).unwrap().lan_grant_set(id, watch, false, at).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -111,6 +129,91 @@ async fn an_agentmux_too_old_for_offers_is_named_and_asked_less_and_less_often()
         look(&host.state, &mut memory, now).await;
         now += EVERY.as_secs() as i64;
     }
-    assert!((5..=9).contains(&other.offers().len()), "{}", other.offers().len());
+    let asked = other.offers().len();
+    assert!((5..=9).contains(&asked), "{asked}");
     assert_eq!(host.state.viewer.offer_trouble.lock().get(&mine), Some(&"too_old"));
+
+    // It is updated, and announces its new version: the wait it had earned is dropped.
+    other.answer_with(StatusCode::ACCEPTED);
+    other.announce(&host, &mine, "0.62.0");
+    look(&host.state, &mut memory, now).await;
+    assert_eq!(other.offers().len(), asked + 1);
+    assert_eq!(host.state.viewer.offer_trouble.lock().get(&mine), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tick_after_an_untick_is_offered_again_though_its_first_send_failed() {
+    let host = start_host();
+    let mine = peer_id(&host.state);
+    let other = Other::on(&host, &mine, StatusCode::ACCEPTED).await;
+    let mut memory = Memory::default();
+    tick(&host, &mine, true);
+    look(&host.state, &mut memory, 100).await;
+
+    // Unticked and ticked again between two looks; the withdrawal arrives, the send after the second tick does not.
+    tick(&host, &mine, false);
+    assert!(matches!(send(&host.state, &mine).await, Ok(false)));
+    tick(&host, &mine, true);
+    other.answer_with(StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(send(&host.state, &mine).await.is_err());
+
+    other.answer_with(StatusCode::ACCEPTED);
+    look(&host.state, &mut memory, 115).await;
+    assert_eq!(other.offers().last(), Some(&(true, false)));
+    assert_eq!(other.offers().len(), 4, "{:?}", other.offers());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_not_one_of_mine_now_is_sent_nothing() {
+    let host = start_host();
+    let _ = peer_id(&host.state);
+    let id = "offer-not-listed";
+    let other = Other::on(&host, id, StatusCode::ACCEPTED).await;
+    tick(&host, id, true);
+    classify::directory_says_for_test(id, Dir::NotLive);
+    assert!(matches!(send(&host.state, id).await, Err(NotSent::Waiting("that computer is not one of yours now"))));
+    assert!(other.offers().is_empty());
+    assert_eq!(host.state.viewer.offer_trouble.lock().get(id), None, "not a computer that could not be reached");
+    assert!(lan_computers::identity(&host.state).unwrap().lan_grant_get(id).unwrap().watch, "and its list is kept");
+}
+
+async fn why_not(host: &Host, id: &str) -> Option<String> {
+    let rows = crate::server::app_api::lan_computers::list_impl(&host.state).await.unwrap().computers;
+    rows.into_iter().find(|c| c.install_id == id).expect("it has a row").why_not
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticked_computers_row_says_what_stands_in_the_way() {
+    let host = start_host();
+    let mine = peer_id(&host.state);
+    tick(&host, &mine, true);
+    assert_eq!(why_not(&host, &mine).await.as_deref(), Some("not_listening"));
+    let other = Other::on(&host, &mine, StatusCode::INTERNAL_SERVER_ERROR).await;
+    assert_eq!(why_not(&host, &mine).await, None);
+    assert!(send(&host.state, &mine).await.is_err());
+    assert_eq!(why_not(&host, &mine).await.as_deref(), Some("unreached"));
+    other.answer_with(StatusCode::NOT_FOUND);
+    assert!(send(&host.state, &mine).await.is_err());
+    assert_eq!(why_not(&host, &mine).await.as_deref(), Some("too_old"));
+    host.state.lan_discovery.seed_peers_for_test(vec![]);
+    assert_eq!(why_not(&host, &mine).await.as_deref(), Some("away"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_computer_from_the_device_list_tells_it() {
+    let host = start_host();
+    let mine = peer_id(&host.state);
+    let other = Other::on(&host, &mine, StatusCode::ACCEPTED).await;
+    tick(&host, &mine, true);
+    let device = "removed-computers-device";
+    lan_computers::identity(&host.state).unwrap().lan_grant_device_add(device, &mine).unwrap();
+    host.state.mstore.viewer_device_insert_kind(device, device, "laptop", "", 1, DeviceKind::Computer).unwrap();
+    crate::server::app_api::viewer::remove_and_tell(&host.state, device).unwrap();
+    for _ in 0..100 {
+        if !other.offers().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(other.offers(), [(false, false)]);
 }

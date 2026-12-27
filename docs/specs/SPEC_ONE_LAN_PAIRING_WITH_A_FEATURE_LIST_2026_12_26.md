@@ -81,7 +81,7 @@ There is no pairing moment for these, so **one card** is that moment. It lists e
 - The card appears in the network panel, once after the upgrade, and again when a computer that is new to the list appears on the account (with only that row unanswered).
 - A row shows a short fingerprint of the computer's install key and, for an account computer, when it was first seen on the account, and it says so when its name equals one already known. A list belongs to an install id and key, never to a name.
 - **Devices paired by link before this** are kept as they are, listed below the computers, with their own "Can drive". When one of them is the same computer as a row, a tick in the row replaces the link pairing, which is revoked.
-- A computer that leaves the account loses its list. A reinstalled computer has a new install key: it is a new computer with an empty list.
+- A list ends when its computer is unpaired here, or the account revokes it. One the account merely stops listing (switched off, signed out) keeps its list: its views close and it is refused until it is listed again. A reinstalled computer has a new install key: it is a new computer with an empty list.
 
 ## 5. One pairing over both channels
 
@@ -93,6 +93,8 @@ The pairing (or the account) already proves each computer's install key. The key
 2. The other computer checks the offer against the install key it knows and connects to the listener, accepting only that certificate. Its proof signs a fresh challenge from the listener, the listener's certificate fingerprint and its own device key, so the proof cannot be passed on to another listener. It then receives its token.
 3. The listener accepts this only from an install that has such an item ticked. Every later request is checked against the current list, not against what was true when the token was made.
 
+**What is sent.** Only an untick sends a withdrawal (an offer with nothing granted). A computer that is ticked but blocked, or not known to be one of mine now, is sent nothing, and is offered to once that changes. A computer that was away at an untick is not told later: it keeps its entry, is refused, and reads "Access ended by <computer>".
+
 **Changes.** A new port or certificate is taken from a newly signed offer of the same install, and writes an Audit row on the computer that takes it. For these pairings only, this replaces the line of the remote-panes spec (5.1) by which a changed certificate is refused and the pane asks to pair again; pairings made by link keep that line. A changed **install** key is never taken this way.
 
 **Trust is checked while it is used.** It is checked again at each feed open and while a feed is open. A revoked install, or one that leaves the account, has its views closed. When the account directory cannot be reached, a computer known only through the account keeps an open view, and may open a new one, for at most ten minutes after the last answer that listed it (the time the gate already keeps that answer); after that its views close and say why. A computer also paired by code is not affected.
@@ -103,7 +105,7 @@ The pairing (or the account) already proves each computer's install key. The key
 
 - **Network panel:** a paired or account computer's row opens a panel inside the row with the same list, and **Unpair** (not for account computers, as today). No modal.
 - **Settings › Devices:** the same rows, with phones below them.
-- **A tick grants that one computer and nobody else.** For paired and account computers the list decides, item by item. Ticking never changes a machine-wide switch: phones and older link pairings keep exactly the state they had. One machine-wide block, off by default, refuses every computer whatever its list says, and each row shows it.
+- **A tick grants that one computer and nobody else.** For paired and account computers the list decides, item by item. Ticking never changes a machine-wide switch: phones and older link pairings keep exactly the state they had. One machine-wide block, off by default, refuses every computer whatever its list says, and each row shows it. A view cut by the block says why on the watching computer and comes back by itself once it is lifted.
 - **Unticking** takes effect at once: watching closes its open views ("Access ended by <computer>"), driving refuses the next send and leaves the view, Run refuses the next operation (one already running is not undone).
 - **Unpair** removes the list, revokes the viewer token and closes open views, on top of what unpairing does today.
 - The host keeps showing who is watching and who is driving, as the remote-panes spec says. Each change is an Audit row.

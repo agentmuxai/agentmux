@@ -218,7 +218,11 @@ async fn ask(state: &AppState, install_id: &str, known: bool) -> Dir {
     use crate::muxbus::wan_verify::{instance_is_live_install, instance_is_revoked, Directory, GLOBAL_BUDGET};
     #[cfg(test)]
     if let Some(dir) = TEST_DIRECTORY.lock().unwrap_or_else(|e| e.into_inner()).get(install_id) {
-        return *dir;
+        // As the real one: a revocation is only asked about for a known install.
+        return match *dir {
+            Dir::Revoked if !known => Dir::NotLive,
+            said => said,
+        };
     }
     let token = match crate::broker::get_global() {
         Some(scheduler) => crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await,
