@@ -1201,7 +1201,8 @@ describe("a page's icon on going back and forward", () => {
     const iconA = "http://127.0.0.1:47420/icon.png";
     const iconB = "http://127.0.0.1:47421/favicon.ico";
     const go = (s: BrowserPaneState, url: string) => update(s, { type: "UrlConfirmed", url }).state;
-    const report = (s: BrowserPaneState, urls: string[]) => update(s, { type: "FaviconUrlsReceived", urls }).state;
+    const report = (s: BrowserPaneState, urls: string[], pageUrl?: string) =>
+        update(s, pageUrl === undefined ? { type: "FaviconUrlsReceived", urls } : { type: "FaviconUrlsReceived", urls, pageUrl }).state;
     const icon = (s: BrowserPaneState) => activeTab(s).faviconUrl;
 
     it("shows each page its own icon twice over with no new report", () => {
@@ -1249,5 +1250,40 @@ describe("a page's icon on going back and forward", () => {
         expect(Object.keys(activeTab(s).pageIcons ?? {})).toHaveLength(50);
         expect(icon(go(s, A))).toBe("http://127.0.0.1:47420/favicon.ico");
         expect(icon(go(s, "https://site30.example/"))).toBe("https://site30.example/i.png");
+    });
+
+    it("caches an icon arriving before its address under the reporting page, keeping the previous page's icon on Back", () => {
+        // On page A with iconA.
+        let s = report(go(bootOneTab(), A), [iconA], A);
+        // Navigating to B: CEF reports B's favicon before UrlConfirmed(B) arrives.
+        s = report(s, [iconB], B);
+        // Shown icon updates right away, while pageIcons keeps A's icon and stores B's under B.
+        expect(icon(s)).toBe(iconB);
+        expect(activeTab(s).pageIcons).toEqual({ [A]: iconA, [B]: iconB });
+        // Now B's address is confirmed, then user goes Back to A and Forward to B without new icon reports.
+        s = go(s, B);
+        expect(icon(s)).toBe(iconB);
+        s = go(s, A);
+        expect(icon(s)).toBe(iconA);
+        s = go(s, B);
+        expect(icon(s)).toBe(iconB);
+    });
+
+    it("caches under pageUrl in the ordinary order (address confirmed before icon) and restores on Back", () => {
+        let s = report(go(bootOneTab(), A), [iconA], A);
+        s = report(go(s, B), [iconB], B);
+        expect(activeTab(s).pageIcons).toEqual({ [A]: iconA, [B]: iconB });
+        s = go(s, A);
+        expect(icon(s)).toBe(iconA);
+        s = go(s, B);
+        expect(icon(s)).toBe(iconB);
+    });
+
+    it("falls back to tab.url when pageUrl is empty", () => {
+        let s = report(go(bootOneTab(), A), [iconA], "");
+        expect(activeTab(s).pageIcons).toEqual({ [A]: iconA });
+        s = report(go(s, B), [iconB], B);
+        s = go(s, A);
+        expect(icon(s)).toBe(iconA);
     });
 });
