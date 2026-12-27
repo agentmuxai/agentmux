@@ -37,7 +37,7 @@ const TRIES: u32 = 3;
 const PAGE_CHANGED: &str = "AgentMux: the page changed";
 
 /// What an agent is told when the browser stopped its script.
-const STOPPED: &str = "stopped: the script would change or send something, or the browser can't tell that it wouldn't. Nothing was changed. getElementById, closest, matches, matchMedia, timers and var are stopped too: use querySelector, const and let, and Browser watch for what moves";
+const STOPPED: &str = "stopped: the script would change or send something, or the browser can't tell that it wouldn't. Nothing was changed. getElementById, closest, matches, matchMedia and timers are stopped too: use querySelector, const and let, and Browser watch for what moves";
 
 const HAS_ASYNC: &str = "eval is refused: a reading script can't have an async function, as the browser goes on with it after the script. The word itself can be there as a name or a text, as in 'async', [async] or .async;";
 const NO_ANSWER: &str = "the script gave nothing back: a script of more than one statement needs return before its answer";
@@ -182,8 +182,8 @@ fn has_async(script: &str) -> bool {
             (Some(b), _) if part_of_name(b) => false,
             (Some(b @ ('\'' | '"' | '`')), Some(a)) if a == b => false,
             (_, Some(a)) if part_of_name(a) => false,
-            // None of these can come after the keyword.
-            _ => script[at + word.len()..].trim_start().chars().next().is_some_and(|a| !matches!(a, ']' | '=' | ')' | ';' | ',' | '.' | '}' | ':')),
+            // None of these can come after the keyword: a function, a bracket or a name does, and a name can be a text or a number (`.5`).
+            _ => script[at + word.len()..].trim_start().chars().next().is_some_and(|a| !matches!(a, ']' | '=' | ')' | ';' | ',' | '}' | ':')),
         }
     })
 }
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn a_script_that_could_go_on_later_is_told_by_its_async() {
-        for script in ["(async () => 1)()", "async function f() {}", "async  x => x", "({ async a() {} })", "({ async'a'() {} })", "({ async[k]() {} })", "({ async*a() {} })", "async/**/() => 1", "({ async\u{a0}a() {} })", "async\\u0061", "'async'; async()=>1"] {
+        for script in ["(async () => 1)()", "async function f() {}", "async  x => x", "({ async a() {} })", "({ async'a'() {} })", "({ async[k]() {} })", "({ async*a() {} })", "async/**/() => 1", "({ async\u{a0}a() {} })", "async\\u0061", "'async'; async()=>1", "({ async .5() {} })", "({ async.5() {} })", "({ async 5() {} })", "class A { async #a() {} }", "s.async.length"] {
             assert!(has_async(script), "{script}");
         }
         for script in ["document.querySelectorAll('script[async]').length", "el.hasAttribute('async')", "document.scripts[0].async", "[...document.scripts].map((s) => s.async)", "asyncLoad", "isasync ", "const { async } = el; return async", "1"] {
