@@ -261,6 +261,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         loadSeq: 0,
         // Counts the places asked for, from outside or in the reader: only the newest moves it.
         placeSeq: 0,
+        // The request of the landing under way, by its number.
+        landingFor: undefined as number | undefined,
         skippedSeen: 0,
         genChangesSeen: 0,
         // What arrived while the tab was hidden:

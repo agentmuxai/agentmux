@@ -146,3 +146,74 @@ describe("usePersonMessageJump past the oldest loaded message", () => {
         t.dispose();
     });
 });
+
+describe("standing on an older message", () => {
+    const setup = (ids: string[], follows = true, later?: Parameters<typeof usePersonMessageJump>[7]) => {
+        const [nodes, setNodes] = createSignal<any[]>(ids.map(msg));
+        const [following, setFollowing] = createSignal(follows);
+        const jumpToTop = vi.fn();
+        const jumpToBottom = vi.fn();
+        const [controls, dispose] = createRoot((d) => [usePersonMessageJump("blk3", nodes, following, jumpToTop, jumpToBottom, undefined, undefined, later), d] as const);
+        return { controls, dispose, setNodes, setFollowing, jumpToTop, jumpToBottom };
+    };
+
+    it("begins with an Up that lands, not with one that finds nothing, and lasts until Next goes past the newest", () => {
+        const t = setup(["a", "b", "c"]);
+        expect(t.controls.away()).toBe(false);
+        t.controls.previous();
+        t.controls.previous();
+        t.controls.previous();
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([true, "a"]);
+        t.controls.next();
+        t.controls.next();
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([true, "c"]);
+        t.controls.next();
+        expect(t.controls.away()).toBe(false);
+        expect(t.jumpToBottom).toHaveBeenCalledTimes(1);
+        t.dispose();
+
+        const one = setup(["a"]);
+        one.controls.previous();
+        expect(one.controls.away()).toBe(false);
+        one.dispose();
+    });
+
+    it("ends when the person is back at the latest: by writing, or by scrolling to the end", () => {
+        const t = setup(["a", "b", "c"]);
+        t.controls.previous();
+        t.controls.rest();
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([false, "c"]);
+
+        t.setFollowing(false);
+        t.controls.previous();
+        expect(t.controls.away()).toBe(true);
+        t.setFollowing(true);
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([false, "c"]);
+        t.dispose();
+    });
+
+    it("goes on here from Agent History on the same message, and refuses one that is not here", () => {
+        const t = setup(["user_aa_L4_0", "user_aa_L9_0"]);
+        expect(t.controls.takeOver(msg("user_L7_0"))).toBe(false);
+        expect(t.controls.away()).toBe(false);
+        expect(t.controls.takeOver(msg("user_L4_0"))).toBe(true);
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([true, "user_aa_L4_0"]);
+        expect(t.jumpToTop).toHaveBeenLastCalledWith("user_aa_L4_0");
+        // Not known to be the conversation from its start.
+        expect(t.controls.takeOverStart()).toBe(false);
+        t.dispose();
+    });
+
+    it("lets who knows more messages take the step, and steps itself when they do not", () => {
+        const take = vi.fn(() => true);
+        const t = setup(["a", "b"], true, { take });
+        t.controls.previous();
+        t.controls.next();
+        expect(take).toHaveBeenLastCalledWith(expect.objectContaining({ id: "a" }), expect.objectContaining({ id: "b" }));
+        expect(t.controls.markedId()).toBe("a");
+        take.mockReturnValue(false);
+        t.controls.next();
+        expect(t.controls.markedId()).toBe("b");
+        t.dispose();
+    });
+});

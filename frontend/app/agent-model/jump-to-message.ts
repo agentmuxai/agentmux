@@ -50,6 +50,24 @@ export function transcriptLineOf(id: string): number | null {
 }
 
 /**
+ * The one of `messages` that `message`, from another view of the same conversation, is: on the same transcript line, or,
+ * for one that has no line yet (sent since the pane opened), the same words, the nearest in time.
+ */
+export function sameMessage(messages: readonly DocumentNode[], message: DocumentNode): DocumentNode | undefined {
+    const line = transcriptLineOf(message.id);
+    const onLine = line === null ? undefined : messages.find((m) => m.id === message.id) ?? messages.find((m) => transcriptLineOf(m.id) === line);
+    if (onLine) return onLine;
+    const words = wordsOf(message);
+    const away = (m: DocumentNode): number => Math.abs((timeOf(m) ?? 0) - (timeOf(message) ?? 0));
+    return messages
+        .filter((m) => transcriptLineOf(m.id) === null && wordsOf(m) === words)
+        .sort((a, b) => away(a) - away(b))[0];
+}
+
+const timeOf = (node: DocumentNode): number | undefined => (node as { timestamp?: number }).timestamp;
+const wordsOf = (node: DocumentNode): string => ((node as { message?: string }).message ?? "").trim();
+
+/**
  * Where the walkable messages stop, as a position to ask History for "the message before this". The
  * oldest of them, else the first row that knows its line; a time, just before it, when no line is known.
  */

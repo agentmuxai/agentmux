@@ -11,7 +11,7 @@ import { Emitter } from "@/util/emitter";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
-import { messageJumpControlsFor } from "../message-jump-bridge";
+import { messageJumpControlsFor, registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 import { AgentHistoryView } from "./AgentHistoryView";
 import { HISTORY_PAGE } from "./history-reader-state";
 import { makeHistoryAt } from "./history-start-at";
@@ -63,10 +63,10 @@ vi.mock("./HistoryNavigator", async (importOriginal) => {
 let header: HistoryNavigatorProps;
 let drawHeader = false;
 let shown: DocumentNode[] = [];
-let shownList: { onLoadOlder?: () => Promise<void> } = {};
+let shownList: { onLoadOlder?: () => Promise<void>; scrollToBottomRef?: (fn: () => void) => void } = {};
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void> }) => (
-        <div class="agent-document">
+    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void>; scrollToBottomRef?: (fn: () => void) => void }) => (
+        <div class="agent-document" ref={() => p.scrollToBottomRef?.(() => {})}>
             {(() => {
                 shownList = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
@@ -79,6 +79,7 @@ vi.mock("../components/AgentDocumentView", () => ({
 const words = () => shown.filter((n) => n.type === "user_message").map((n) => (n as { message: string }).message);
 const controls = () => messageJumpControlsFor("hist")!;
 const marked = () => (shown.find((n) => n.id === controls().markedId()) as { message?: string } | undefined)?.message;
+const nextButton = () => document.querySelector(".agent-history-strip .agent-jump-next-message");
 const settle = async () => {
     for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(20);
 };
@@ -107,6 +108,7 @@ describe("opened by Up from the conversation", () => {
         return render(() => (
             <AgentHistoryView
                 blockId="hist"
+                sourceBlockId="live"
                 agentId="a1"
                 outputFormat={() => "claude-stream-json"}
                 startAt={startAt}
@@ -134,8 +136,124 @@ describe("opened by Up from the conversation", () => {
         expect(marked()).toBe("long ago");
         expect(controls().atOldest()).toBe(true);
 
+        // The conversation's tab is closed: the way forward is all here, and ends at the latest.
+        for (const message of ["one", "two", "three"]) {
+            controls().next();
+            await settle();
+            expect(marked()).toBe(message);
+            expect(back).not.toHaveBeenCalled();
+        }
         controls().next();
-        expect(back).toHaveBeenCalledTimes(1);
+        await settle();
+        expect([marked(), nextButton()]).toEqual(["three", null]);
+    });
+
+    describe("while the conversation's tab is open", () => {
+        /** The conversation's own jump: it holds these messages, and stands on `at`. */
+        let live: { holds: string[]; whole: boolean; at?: string; ended: boolean };
+        let forget = () => {};
+        beforeEach(() => {
+            live = { holds: ["three"], whole: false, ended: false };
+            const takes = (message: string | undefined): boolean => {
+                if (message === undefined || !live.holds.includes(message)) return false;
+                live.at = message;
+                return true;
+            };
+            forget = registerMessageJumpControls("live", {
+                takeOver: (m: DocumentNode) => takes((m as { message?: string }).message),
+                takeOverStart: () => live.whole && takes(live.holds[0]),
+                rest: () => (live.at = live.holds.at(-1)),
+                next: () => (live.ended = true),
+            } as unknown as MessageJumpControls);
+        });
+        afterEach(() => forget());
+
+        /** The messages in the order the presses pass them, each with the view it is in. */
+        const passed = async (press: () => void, back: { mock: { calls: unknown[] } }, times: number) => {
+            const order: string[] = [];
+            for (let i = 0; i < times; i++) {
+                press();
+                await settle();
+                if (back.mock.calls.length) return [...order, `live ${live.at}`];
+                order.push(marked()!);
+            }
+            return order;
+        };
+
+        it("passes the same messages forward as back, and goes on in the conversation at the first one that has", async () => {
+            disk.archived = [user("long ago"), user("less long ago")];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(marked()).toBe("two");
+            expect(await passed(controls().previous, back, 3)).toEqual(["one", "less long ago", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["less long ago", "one", "two", "live three"]);
+            expect(back).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves the archive for the conversation's first message when that holds all of it", async () => {
+            live = { holds: ["one", "two", "three"], whole: true, ended: false };
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(await passed(controls().previous, back, 2)).toEqual(["one", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["live one"]);
+        });
+
+        it("walks through every archived conversation in between, oldest to newest", async () => {
+            archiveRows.rows = [
+                { archive_zoneid: "agent:a1:archive:2000", archived_at_ms: 2000 },
+                { archive_zoneid: ARCHIVE, archived_at_ms: 1000 },
+            ];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            // Both archives read the same here: twice the way through is the point.
+            expect(await passed(controls().previous, back, 3)).toEqual(["one", "long ago", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["long ago", "one", "two", "live three"]);
+        });
+
+        it("goes to the conversation's end from the newest message, when the conversation does not have it", async () => {
+            live.holds = [];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(await passed(controls().next, back, 1)).toEqual(["three"]);
+            controls().next();
+            await settle();
+            expect([live.ended, back.mock.calls.length]).toEqual([true, 1]);
+        });
+
+        it("counts presses made while a page is read, and stays when the page cannot be read", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            expect(marked()).toBe("long ago");
+
+            disk.fail = true;
+            controls().next();
+            await settle();
+            expect(back).not.toHaveBeenCalled();
+            disk.fail = false;
+            disk.hold = true;
+            controls().next();
+            controls().next();
+            await release();
+            expect(marked()).toBe("two");
+            expect(back).not.toHaveBeenCalled();
+        });
+
+        it("offers Next from the landing until the person chooses the latest", async () => {
+            open(vi.fn());
+            await settle();
+            expect(nextButton()).not.toBeNull();
+            header.onLatest();
+            await settle();
+            expect(nextButton()).toBeNull();
+        });
     });
 
     it("no longer leads back once the tab is reopened at a position from somewhere else", async () => {
@@ -179,7 +297,7 @@ describe("opened by Up from the conversation", () => {
         const back = vi.fn();
         const view = open(back);
         await settle();
-        view.getByText("Back to conversation").click();
+        view.getByLabelText("Back to conversation").click();
         expect(back).toHaveBeenCalledTimes(1);
     });
 });

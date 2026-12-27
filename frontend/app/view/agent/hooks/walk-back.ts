@@ -26,6 +26,8 @@ export interface EarlierMessages {
     /** One step further back, asked only while nothing is being read. `tries` counts the steps since the last message
      *  found; `stopped` turns true when nobody waits for the answer any more. */
     reach: (tries: number, stopped: () => boolean) => Promise<Reach>;
+    /** The loaded messages are all of the conversation: it starts with them. */
+    whole?: () => boolean;
     /** Read the next older page in the background, when there is one to read here. */
     ahead?: () => void;
 }

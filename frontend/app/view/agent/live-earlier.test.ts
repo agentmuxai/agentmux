@@ -90,3 +90,20 @@ describe("before the live pane's loaded messages", () => {
         expect(open).not.toHaveBeenCalled();
     });
 });
+
+describe("whether the pane holds its conversation from the start", () => {
+    it("does when nothing is left to load and nothing was dropped", () => {
+        const gap = [msg(10), { id: "history-gap:x", type: "history_link", gap: true }, msg(700)];
+        expect(source().earlier.whole!()).toBe(true);
+        expect([{ offset: 5 }, { rolledOff: true }, { nodes: gap }, { openFailed: true }].map((o) => source(o).earlier.whole!())).toEqual([false, false, false, false]);
+    });
+
+    it("tells History whether the person has moved on meanwhile", async () => {
+        let moved = false;
+        await source({ rolledOff: true }).earlier.reach(0, () => moved);
+        const { left } = open.mock.calls[0][0] as { left: () => boolean };
+        expect(left()).toBe(false);
+        moved = true;
+        expect(left()).toBe(true);
+    });
+});

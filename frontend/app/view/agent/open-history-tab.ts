@@ -28,6 +28,9 @@ import { getLayoutModelForStaticTab, openBlockInStack, setActiveBlockInStack } f
 import { setBlockMeta } from "@/app/store/block-meta";
 import { pushNotification, MOS } from "@/app/store/global";
 import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reveal";
+import { KEPT_AT_MOST_MS, keepTabInFront, tabKeptInFront } from "@/app/store/tab-kept-in-front";
+import { focusArrow, focusedArrow, markIsInView } from "./jump-place";
+import { historyLanded } from "./history/history-landing";
 import { HISTORY_AT_META_KEY, type HistoryAt } from "./history/history-start-at";
 import { getProvider } from "./providers";
 import { retiredProviderFormat } from "./providers/retired-providers";
@@ -84,6 +87,8 @@ interface HistoryTabTarget {
     agentName?: string;
     /** Scroll the reader to this position once it shows (the Audit's "In history"). */
     at?: HistoryAt;
+    /** With `at.prompt` (Up from the conversation): the person has moved on meanwhile, so the conversation stays in front. */
+    left?: () => boolean;
 }
 
 export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<void> {
@@ -115,19 +120,50 @@ export function returnToConversation(historyBlockId: string, conversationBlockId
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(historyBlockId);
     if (!node?.data?.blockStack?.includes(conversationBlockId)) return;
-    const revealGen = holdLeafRevealGate(node.id);
-    try {
-        setActiveBlockInStack(layoutModel, node.id, conversationBlockId);
-    } finally {
-        scheduleLeafRevealLift(node.id, revealGen);
+    // No reveal gate: a pane's tabs stay laid out, so there is nothing to hide, and the gate would show an empty pane.
+    const arrow = focusedArrow();
+    setActiveBlockInStack(layoutModel, node.id, conversationBlockId);
+    focusArrow(conversationBlockId, arrow);
+}
+
+/** Frames in a row that show the message in its place: by then its rows are measured and nothing moves any more. */
+const SETTLED_FRAMES = 4;
+
+/** Resolves when `tab` stands still on its message, and when `waiting` says that nobody waits any more. */
+async function settledOn(tab: string, waiting: () => boolean): Promise<void> {
+    for (let still = 0; still < SETTLED_FRAMES && waiting(); still = markIsInView(tab) ? still + 1 : 0) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
     }
 }
 
 /** Shows the tab, and answers its block; undefined when it could not be opened. */
 async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<string | undefined> {
-    const { currentBlockId, agentId } = opts;
+    return opts.at?.prompt === "before" ? openLanded(opts, opts.at) : openBehindGate(opts);
+}
+
+/** Up from the conversation: it stays in front until History stands on the message, then they change places in one step. */
+async function openLanded(opts: HistoryTabTarget, at: HistoryAt): Promise<string | undefined> {
+    const conversation = opts.currentBlockId;
     const layoutModel = getLayoutModelForStaticTab();
-    const node = layoutModel.getNodeByBlockId(currentBlockId);
+    const node = layoutModel.getNodeByBlockId(conversation);
+    if (!node) return;
+    const showNow = keepTabInFront(node.id, conversation);
+    const landed = historyLanded(at.n, KEPT_AT_MOST_MS);
+    try {
+        const tab = await showHistoryTab(opts, node.id);
+        if (!tab) return;
+        await landed;
+        await settledOn(tab, () => tabKeptInFront(node.id) === conversation);
+        if (opts.left?.()) setActiveBlockInStack(layoutModel, node.id, conversation);
+        else focusArrow(tab, focusedArrow());
+        return tab;
+    } finally {
+        showNow();
+    }
+}
+
+async function openBehindGate(opts: HistoryTabTarget): Promise<string | undefined> {
+    const node = getLayoutModelForStaticTab().getNodeByBlockId(opts.currentBlockId);
     if (!node) return;
 
     // Hide this pane while it settles — both branches below
@@ -137,50 +173,59 @@ async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<string
     // SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22.md.
     const revealGen = holdLeafRevealGate(node.id);
     try {
-        const stack = node.data?.blockStack?.length ? node.data.blockStack : [currentBlockId];
-        const existing = stack.find((id) => isHistoryTabFor(id, agentId));
-        if (existing) {
-            setActiveBlockInStack(layoutModel, node.id, existing);
-            if (opts.at) await setBlockMeta(existing, { [HISTORY_AT_META_KEY]: opts.at });
-            return existing;
-        }
-
-        // Copy the display fields AgentHistoryTabView reads off ITS OWN block
-        // meta (mirrors how the live pane reads its own `agentOutputFormat`/
-        // `agentName` — same read shape, different block) — a bare
-        // `agent:historyTabFor` block otherwise has no provider/name info of
-        // its own, since it's never actually launched.
-        const liveMeta = MOS.getObjectValue<Block>(MOS.makeORef("block", currentBlockId))?.meta;
-        // The transcript is read through a block whose `agentId` names the agent
-        // (the server resolves its shared zone from it). The pane it joins is
-        // that block only when it is one of this agent's own panes; otherwise
-        // the history tab reads through itself, which carries `agentId`.
-        const ownPane = liveMeta?.["agentId"] === agentId;
-        const format = ownPane ? liveMeta?.["agentOutputFormat"] : opts.provider ? (getProvider(opts.provider)?.styledOutputFormat ?? retiredProviderFormat(opts.provider)) : undefined;
-
-        try {
-            return await openBlockInStack(layoutModel, { blockId: currentBlockId }, "agent", {
-                view: "agent",
-                agentId,
-                [HISTORY_TAB_FOR_META_KEY]: agentId,
-                ...(ownPane ? { [HISTORY_SOURCE_BLOCK_ID_META_KEY]: currentBlockId } : {}),
-                agentOutputFormat: format,
-                agentName: ownPane ? liveMeta?.["agentName"] : opts.agentName,
-                ...(opts.at ? { [HISTORY_AT_META_KEY]: opts.at } : {}),
-            });
-        } catch (e: unknown) {
-            pushNotification({
-                icon: "fa-triangle-exclamation",
-                title: t("historyTab.openFailed"),
-                message: e instanceof Error ? e.message : String(e),
-                timestamp: new Date().toISOString(),
-                type: "error",
-                expiration: Date.now() + 8000,
-                debug: { agentName: opts.agentName, code: "agent-history-open", detail: errorDetail(e) },
-            });
-        }
+        return await showHistoryTab(opts, node.id);
     } finally {
         // Pair with holdLeafRevealGate above — runs on every exit path.
         scheduleLeafRevealLift(node.id, revealGen);
+    }
+}
+
+/** Makes the History tab the pane's active one, opening it when there is none. */
+async function showHistoryTab(opts: HistoryTabTarget, nodeId: string): Promise<string | undefined> {
+    const { currentBlockId, agentId } = opts;
+    const layoutModel = getLayoutModelForStaticTab();
+    const node = layoutModel.getNodeByBlockId(currentBlockId);
+    const stack = node?.data?.blockStack?.length ? node.data.blockStack : [currentBlockId];
+    const existing = stack.find((id) => isHistoryTabFor(id, agentId));
+    if (existing) {
+        setActiveBlockInStack(layoutModel, nodeId, existing);
+        if (opts.at) await setBlockMeta(existing, { [HISTORY_AT_META_KEY]: opts.at });
+        return existing;
+    }
+
+    // Copy the display fields AgentHistoryTabView reads off ITS OWN block
+    // meta (mirrors how the live pane reads its own `agentOutputFormat`/
+    // `agentName` — same read shape, different block) — a bare
+    // `agent:historyTabFor` block otherwise has no provider/name info of
+    // its own, since it's never actually launched.
+    const liveMeta = MOS.getObjectValue<Block>(MOS.makeORef("block", currentBlockId))?.meta;
+    // The transcript is read through a block whose `agentId` names the agent
+    // (the server resolves its shared zone from it). The pane it joins is
+    // that block only when it is one of this agent's own panes; otherwise
+    // the history tab reads through itself, which carries `agentId`.
+    const ownPane = liveMeta?.["agentId"] === agentId;
+    const format = ownPane ? liveMeta?.["agentOutputFormat"] : opts.provider ? (getProvider(opts.provider)?.styledOutputFormat ?? retiredProviderFormat(opts.provider)) : undefined;
+
+    try {
+        const opened = await openBlockInStack(layoutModel, { blockId: currentBlockId }, "agent", {
+            view: "agent",
+            agentId,
+            [HISTORY_TAB_FOR_META_KEY]: agentId,
+            ...(ownPane ? { [HISTORY_SOURCE_BLOCK_ID_META_KEY]: currentBlockId } : {}),
+            agentOutputFormat: format,
+            agentName: ownPane ? liveMeta?.["agentName"] : opts.agentName,
+            ...(opts.at ? { [HISTORY_AT_META_KEY]: opts.at } : {}),
+        });
+        return opened ?? undefined;
+    } catch (e: unknown) {
+        pushNotification({
+            icon: "fa-triangle-exclamation",
+            title: t("historyTab.openFailed"),
+            message: e instanceof Error ? e.message : String(e),
+            timestamp: new Date().toISOString(),
+            type: "error",
+            expiration: Date.now() + 8000,
+            debug: { agentName: opts.agentName, code: "agent-history-open", detail: errorDetail(e) },
+        });
     }
 }

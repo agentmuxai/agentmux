@@ -8,6 +8,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import type { DocumentNode } from "@/app/agent-model/types";
 import type { JumpPhase } from "./hooks/walk-back";
 
 export interface MessageJumpControls {
@@ -21,6 +22,16 @@ export interface MessageJumpControls {
     canJump: () => boolean;
     /** The marked message is the person's first, here and in history, so another previous step would not move. */
     atOldest: () => boolean;
+    /** The person stands on an older message: a jump took them there, and they have not been back at the latest since. */
+    away: Accessor<boolean>;
+    /** They are back at the latest message: the mark goes to the newest. */
+    rest: () => void;
+    /** Land on this loaded message. */
+    landOn: (id: string) => void;
+    /** Go on here from Agent History: land on `message`, when it is one of the messages here. */
+    takeOver: (message: DocumentNode) => boolean;
+    /** The same for the conversation's first message, when it is held here from its start. */
+    takeOverStart: () => boolean;
     /** The message with the yellow border: the current jump target. */
     markedId: Accessor<string | null>;
     /** What the last Up is doing when it could not land at once: waiting for earlier messages, failed, or at the end. */

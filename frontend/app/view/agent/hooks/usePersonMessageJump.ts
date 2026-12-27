@@ -12,8 +12,8 @@
  */
 
 import type { DocumentNode } from "@/app/agent-model/types";
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
-import { initialJumpState, personMessages, stepJump, syncJumpState, transcriptLineOf, type JumpState } from "../../../agent-model/jump-to-message";
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
+import { initialJumpState, personMessages, sameMessage, stepJump, syncJumpState, transcriptLineOf, type JumpState } from "../../../agent-model/jump-to-message";
 import { registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 import { watchForLeaving } from "./leaving";
 import { createWalkBack, type EarlierMessages, type JumpPhase } from "./walk-back";
@@ -52,10 +52,15 @@ type Mark = ReturnType<typeof createMark>;
 function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop: (nodeId: string) => void, onNewer: () => void, onBottom: () => void) {
     const [markedId, setMarkedId] = createSignal<string | null>(null);
     let state = initialJumpState();
-    let moving = false;
+    // A jump took the person to a message, and they have not been back at the bottom since.
+    const [moving, setMoving] = createSignal(false);
     const hold = (next: JumpState): void => {
         state = next.cursor === null ? syncJumpState(next, messages()) : next;
         setMarkedId(state.cursor);
+    };
+    const rest = (): void => {
+        setMoving(false);
+        hold({ ...state, cursor: null });
     };
     createEffect(
         on(messages, (list) => {
@@ -64,7 +69,7 @@ function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop:
             state = syncJumpState(state, list);
             setMarkedId(state.cursor);
             // A newer person message during a jump becomes the mark, and the scroll follows it.
-            if (moving && state.cursor && state.cursor !== before) jumpToTop(state.cursor);
+            if (untrack(moving) && state.cursor && state.cursor !== before) jumpToTop(state.cursor);
         })
     );
     createEffect(
@@ -72,9 +77,8 @@ function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop:
             following,
             (atBottom, wasAtBottom) => {
                 if (atBottom && wasAtBottom === false) {
-                    moving = false;
                     onBottom();
-                    hold({ ...state, cursor: null });
+                    rest();
                 }
             },
             { defer: true }
@@ -82,12 +86,14 @@ function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop:
     );
     return {
         markedId,
+        moving,
+        rest,
         /** Where the mark is among the loaded messages; -1 when there is none. */
         index: () => messages().findIndex((m) => m.id === syncJumpState(state, messages()).cursor),
         land: (id: string): void => {
             const list = messages();
             hold({ cursor: id, newest: list[list.length - 1]?.id ?? null });
-            moving = true;
+            setMoving(true);
             jumpToTop(id);
         },
         /** One step among the loaded messages. True when that is past the newest: the bottom. */
@@ -95,7 +101,7 @@ function createMark(messages: Messages, following: Accessor<boolean>, jumpToTop:
             const next = stepJump(state, messages(), direction);
             hold(next.state);
             if (next.target) jumpToTop(next.target);
-            moving = next.target !== null || (moving && !next.bottom);
+            setMoving((was) => next.target !== null || (was && !next.bottom));
             return next.bottom;
         },
     };
@@ -164,12 +170,19 @@ export function usePersonMessageJump(
     jumpToTop: (nodeId: string) => void,
     jumpToBottom: (reason: string) => void,
     earlier?: EarlierMessages,
-    root?: () => HTMLElement | undefined
+    root?: () => HTMLElement | undefined,
+    later?: { take: (at: DocumentNode | undefined, next: DocumentNode | undefined) => boolean }
 ): MessageJumpControls {
     const messages = createMemo(() => personMessages(nodes()));
     const back = createLookBack(messages, () => mark, earlier, root);
     // A newer message of theirs, or the bottom again: the wait for an old one is over.
     const mark = createMark(messages, following, jumpToTop, back.leave, back.leave);
+    const takeOver = (message: DocumentNode | undefined): boolean => {
+        if (!message) return false;
+        back.leave();
+        mark.land(message.id);
+        return true;
+    };
     const controls: MessageJumpControls = {
         previous: () => {
             if (back.searching() || mark.index() <= 0) return back.further();
@@ -179,6 +192,8 @@ export function usePersonMessageJump(
         },
         next: () => {
             back.leave();
+            const at = mark.index();
+            if (later?.take(messages()[at], messages()[at + 1])) return;
             if (mark.step("next")) jumpToBottom("message-next");
         },
         newest: (beforeLine) => {
@@ -196,6 +211,14 @@ export function usePersonMessageJump(
             const id = mark.markedId();
             return !back.may() && list.length > 0 && id !== null && list[0].id === id;
         },
+        away: mark.moving,
+        rest: () => {
+            back.leave();
+            mark.rest();
+        },
+        landOn: mark.land,
+        takeOver: (message) => takeOver(sameMessage(messages(), message)),
+        takeOverStart: () => takeOver(earlier?.whole?.() ? messages()[0] : undefined),
         markedId: mark.markedId,
         phase: back.phase,
         leave: back.leave,

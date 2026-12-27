@@ -20,6 +20,7 @@ import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
 import { PaneStackMemberActiveProvider, usePaneStackMemberActive } from "@/app/tab/pane-stack-member";
 import { resetTabLandingForTests, showTabLanding } from "@/layout/lib/tabLanding";
+import { keepTabInFront } from "@/app/store/tab-kept-in-front";
 import { beginTabTearOff, endTabTearOff, tabTearOffShown } from "@/layout/lib/tabTearOff";
 
 const h = vi.hoisted(() => ({
@@ -306,6 +307,27 @@ describe("a stack of tabs", () => {
         rig.setOuterActive(true);
         rig.setActive("a2");
         await expect(out()).toMatchFileSnapshot(snap("stack-member-active"));
+    });
+
+    it("keeps drawing the tab before while the active one gets ready, and lets that one work meanwhile", async () => {
+        setView("a1", "agent");
+        setView("a2", "agent");
+        setStack(["a1", "a2"]);
+        const rig = await mount("a1");
+        const drawn = () => [...document.querySelectorAll<HTMLElement>(".pane-leaf-keepalive-slot")].filter((s) => s.style.visibility !== "hidden").map((s) => s.textContent);
+        const dormant = (id: string) => h.log.filter((l) => l.startsWith(`setKeepAliveBlockDormant ${id} `)).pop();
+        const show = keepTabInFront("node-1", "a1");
+        rig.setActive("a2");
+        expect(drawn()).toEqual(["a1"]);
+        expect(dormant("a2")).toBe("setKeepAliveBlockDormant a2 false");
+        show();
+        expect(drawn()).toEqual(["a2"]);
+        expect([dormant("a1"), dormant("a2")]).toEqual(["setKeepAliveBlockDormant a1 true", "setKeepAliveBlockDormant a2 false"]);
+
+        // A tab that is no longer in the pane is not drawn for it.
+        const gone = keepTabInFront("node-1", "elsewhere");
+        expect(drawn()).toEqual(["a2"]);
+        gone();
     });
 
     it("a stack of plain tabs mounts one Block at a time, each with a fresh wrapper", async () => {

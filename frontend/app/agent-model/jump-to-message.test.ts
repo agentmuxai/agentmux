@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from "vitest";
-import { agentMessageJumpFlags, composerJumpAllowance, initialJumpState, isPersonMessage, personMessages, stepJump, syncJumpState, earlierPosition, hasGap, transcriptLineOf } from "./jump-to-message";
+import { agentMessageJumpFlags, composerJumpAllowance, initialJumpState, isPersonMessage, personMessages, stepJump, syncJumpState, earlierPosition, hasGap, sameMessage, transcriptLineOf } from "./jump-to-message";
 
 const msg = (id: string, over: Record<string, unknown> = {}) =>
     ({ id, type: "user_message", message: id, timestamp: 1, ...over }) as any;
@@ -194,5 +194,21 @@ describe("walking back", () => {
         expect(earlierPosition([answer])).toEqual({ at_line: 2 });
         expect(earlierPosition([{ ...user("user_3"), timestamp: 100 }])).toEqual({ at_ms: 99 });
         expect(earlierPosition([])).toBeNull();
+    });
+});
+
+describe("sameMessage", () => {
+    it("finds the message on the same transcript line, whatever else its id says", () => {
+        const list = [msg("user_ab_L4_0"), msg("user_ab_L40_0"), msg("user_L9_0")];
+        expect(sameMessage(list, msg("user_L4_0"))?.id).toBe("user_ab_L4_0");
+        expect(sameMessage(list, msg("user_L9_0"))?.id).toBe("user_L9_0");
+        expect(sameMessage(list, msg("user_L5_0"))).toBeUndefined();
+    });
+
+    it("knows one that has no line yet by its words, the nearest in time of several", () => {
+        const list = [msg("s1", { message: "go on", timestamp: 100 }), msg("s2", { message: "go on ", timestamp: 900 }), msg("s3", { message: "stop", timestamp: 910 })];
+        expect(sameMessage(list, msg("user_L5_0", { message: "go on", timestamp: 880 }))?.id).toBe("s2");
+        // The same words on another line are another message.
+        expect(sameMessage([msg("user_ab_L4_0", { message: "go on" })], msg("user_L5_0", { message: "go on" }))).toBeUndefined();
     });
 });
