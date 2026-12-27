@@ -195,6 +195,26 @@ describe("resolveUnavailable: precedence", () => {
         expect(linked.detail).not.toContain("refused");
     });
 
+    it("an agent that never had an account linked is not told one was refused", () => {
+        const failure = { code: "auth" as const, title: "No account linked", turnAttempted: true, at: NOW };
+        const unlinked = resolveUnavailable(facts({ failure, verdict: "active", account: { linked: false } }));
+        expect(unlinked?.kind).toBe("no_account");
+        expect(unlinked?.sentence).toBe("This agent has no Claude account yet, so it can't take a turn. Sign in to give it one.");
+        expect(unlinked?.detail).not.toContain("refused");
+        const linked = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(linked.kind).toBe("signed_out");
+        expect(linked.sentence).toBe("This agent's Claude account isn't signed in, so it can't take a turn. Sign in again.");
+        expect(linked.detail).not.toContain("refused");
+    });
+
+    it("an agent whose sign-in WAS refused keeps today's refused words", () => {
+        const failure = { code: "auth" as const, title: "Not authenticated", turnAttempted: true, at: NOW };
+        const d = resolveUnavailable(facts({ failure, verdict: "active" }))!;
+        expect(d.kind).toBe("signed_out");
+        expect(d.sentence).toBe("The provider refused this agent's sign-in, so it can't take a turn until you sign in again.");
+        expect(d.detail).toContain("refused");
+    });
+
     it("srv's signed_out with no failure record still answers", () => {
         const d = resolveUnavailable(facts({ runtime: { state: "signed_out" } }));
         expect(d?.kind).toBe("signed_out");
