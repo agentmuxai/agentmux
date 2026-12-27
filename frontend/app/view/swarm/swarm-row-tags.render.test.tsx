@@ -16,6 +16,14 @@ const BLOCK = "tags-b1";
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { DockNodeStatusCommand: () => Promise.resolve() } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// The agent is on a Kanban task, so its card carries the task line.
+vi.mock("@/app/view/kanban/kanban-held", () => ({
+    HeldTaskChip: (props: { id?: string }) => (
+        <button id={props.id} class="kanban-held-chip">
+            #12 Build the installer
+        </button>
+    ),
+}));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
 vi.mock("@/app/store/agent-runtime-live", () => ({
     openAgentInActiveTab: async () => undefined,
@@ -218,7 +226,7 @@ describe("Fleet row marks", () => {
     it("are read out once: a row's description leaves out the name and the state that name it", () => {
         seedLocalRow();
         const live = render(() => <AgentRow node={() => node} focusedBlockId={() => null} model={model} />);
-        expectSaidOnce(live.container.querySelector(".swarm-agent-card")!, ["Leader · product", "Opus 5.5", "Privacy: limited", "64k context", "No activity yet"]);
+        expectSaidOnce(live.container.querySelector(".swarm-agent-card")!, ["Leader · product", "Opus 5.5", "Privacy: limited", "64k context", "No activity yet", "#12 Build the installer"]);
         cleanup();
         const stopped = { agent_id: "uid-1", name: "Maple", provider: "claude", state: "stopped", block_id: BLOCK } as unknown as AgentRuntime;
         const rows = render(() => (
