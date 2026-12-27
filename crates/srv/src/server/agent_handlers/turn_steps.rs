@@ -155,9 +155,8 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
     // the agent's global zone: a pane with an agentId reads
     // that on reload, so without it the frame still vanished
     // (Phase 5a-3c).
-    // A pane bound with Open here is refused once and answers it with Move here: that refusal is
-    // left out of its history (open_here_mark.rs) and reaches the recovery row below all the same.
-    if !crate::backend::open_here_mark::expected_for_block(&mstore, block_id, message) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(message) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(mstore.clone()),
             &block_id,

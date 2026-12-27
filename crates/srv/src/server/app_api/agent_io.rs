@@ -418,9 +418,8 @@ fn show_refused_spawn(state: &AppState, block_id: &str, reason: &str) {
     // PR #2164 round 2). And to the agent's global zone,
     // which is what a pane with an agentId reloads from
     // (Phase 5a-3c).
-    // Not for the refusal a pane bound with Open here expects and answers with Move here: it reaches
-    // the recovery row below, and stays out of the history (open_here_mark.rs).
-    if !crate::backend::open_here_mark::expected_for_block(&state.mstore, block_id, reason) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(reason) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(state.mstore.clone()),
             block_id,

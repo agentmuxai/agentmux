@@ -167,6 +167,13 @@ pub fn runs_here(block_id: &str, store: &Option<Arc<Store>>, event_bus: &Option<
     }
 }
 
+/// Whether `refusal` says that the agent is open in another pane. It is told in the refused pane's notice ([`tell`]) and not
+/// written into the history, which every pane of the agent reads: the pane that has the agent would say that it is open
+/// elsewhere, and a line that comes in shows an idle pane at work.
+pub fn only_in_the_notice(refusal: &str) -> bool {
+    crate::agents::failure::open_in_other_pane_holder(refusal).is_some()
+}
+
 /// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.
 pub fn tell(block_id: &str, refusal: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
     let failure = crate::agents::failure::classify(None, None, refusal, None);
