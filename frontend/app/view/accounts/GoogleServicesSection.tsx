@@ -35,6 +35,9 @@ import { GoogleServiceConnect } from "./GoogleServiceConnect";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
 
+/** One press of Turn on: its number the first time it is taken, 0 after that. */
+export type TakePress = () => number;
+
 /** Log lines shown before "Show all". */
 const CALLS_SHOWN = 10;
 
@@ -42,8 +45,8 @@ export function GoogleServicesSection(props: {
     account: Account;
     /** Only this service (a row of the Google tile): its state, the agents' access to it and its activity. */
     service?: GoogleService;
-    /** The person's latest press of Turn on outside, numbered: a new number turns the service on at once. */
-    start?: number;
+    /** The person's latest press of Turn on outside: the row that takes it turns the service on at once. */
+    start?: TakePress;
 }): JSX.Element {
     const a = () => props.account;
     const shown = () => (props.service ? SERVICES.filter((x) => x.service === props.service) : SERVICES);
@@ -243,7 +246,7 @@ export function GmailOwnConnect(props: { accounts: Account[] }): JSX.Element {
 function ServiceRow(props: {
     account: Account;
     info: ServiceInfo;
-    start?: number;
+    start?: TakePress;
     /** A row of the Google tile, which has no other card to connect Gmail from. */
     tile: boolean;
 }): JSX.Element {
@@ -261,13 +264,17 @@ function ServiceRow(props: {
     const ownConnection = () =>
         state() !== "on" &&
         gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
-    // Pressed Turn on outside: ask Google once what this build offers is known. Never for a service with no switch,
-    // or one that is its own connection.
-    let handled = 0;
+    // Pressed Turn on outside: this row takes the press as it arrives, so nothing mounted later can, and answers it once
+    // what this build offers is known. It asks Google for nothing that has no switch or is a connection of its own.
+    const [unanswered, setUnanswered] = createSignal(0);
     createEffect(() => {
-        const press = props.start ?? 0;
-        if (!press || press === handled || offered.loading || early.loading) return;
-        handled = press;
+        const press = props.start?.();
+        if (press) setUnanswered(press);
+    });
+    createEffect(() => {
+        const press = unanswered();
+        if (!press || offered.loading || early.loading) return;
+        setUnanswered(0);
         if (!ownConnection() && state() !== "on" && !comingSoon()) setTurningOn(press);
     });
     return (

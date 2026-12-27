@@ -37,7 +37,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 
 It does not cover: Slack (needs your app's client ID first), AWS and Custom (a form), Gmail while it runs as early access (the notice is read first, then one button), and a service this build does not offer (the row says so, as today).
 
-Cancel closes the panel and ends the sign-in. Opening another tile does the same.
+While a sign-in runs, the first Cancel ends the attempt and leaves the panel, and the second closes it. Opening another tile ends the sign-in and closes the panel.
 
 ## 4. Gemini and Vertex today
 

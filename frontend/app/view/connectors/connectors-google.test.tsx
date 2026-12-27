@@ -327,6 +327,132 @@ describe("a sign-in starts only when it is asked for", () => {
     });
 });
 
+// Whatever first acts on a press uses it up: nothing the tile mounts after may start a sign-in from it.
+describe("one press of Turn on starts one sign-in", () => {
+    const CALENDAR_ON = google("g1", "me@example.com", ["gmail", "drive", "calendar"]);
+    const running = { status: "url-available", authUrl: "" };
+    const succeeded = { status: "success", accountId: "g1", email: "me@example.com" };
+    const signInAnswers = (status: object) => {
+        rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status });
+        rpc.AccountOAuthPollCommand.mockResolvedValue(status);
+        rpc.AccountOAuthCancelCommand.mockResolvedValue({});
+    };
+    const accountsAre = async (...list: ReturnType<typeof account>[]) => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue(list);
+        await refreshAccountCache();
+    };
+    /** Time for a panel mounted by the last change to start by itself, if it was going to. */
+    const settle = () => new Promise((r) => setTimeout(r, 50));
+    const turnOn = (name = "calendar") => fireEvent.click(row(name).querySelector<HTMLElement>(".google-row-action")!);
+    const inRow = () => within(row("calendar"));
+    /** The first Cancel ends the attempt and leaves the panel open. */
+    const cancelAttempt = async (leaves = "Reconnect") => {
+        fireEvent.click(await inRow().findByRole("button", { name: "Cancel" }));
+        await inRow().findByRole("button", { name: leaves });
+    };
+    /** The last Google sign-in is deleted; an Antigravity one keeps the tile, and the row offers Connect. */
+    const deleted = async () => {
+        await accountsAre(AGY);
+        await inRow().findByRole("button", { name: "Connect Google" });
+    };
+    const pressed = async (status: object, accounts: ReturnType<typeof account>[]) => {
+        signInAnswers(status);
+        rpc.ListIdentityAccountsCommand.mockResolvedValue(accounts);
+        await openTile();
+        turnOn();
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        await settle();
+    };
+    const onlyOnce = async () => {
+        await settle();
+        expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1);
+    };
+
+    it.each<[string, object, () => Promise<void>]>([
+        [
+            "succeeds, and the account is deleted",
+            succeeded,
+            async () => {
+                await accountsAre(CALENDAR_ON, AGY);
+                await deleted();
+            },
+        ],
+        [
+            "is cancelled, and the account is deleted",
+            running,
+            async () => {
+                await cancelAttempt();
+                await deleted();
+            },
+        ],
+        ["fails, and the account is deleted", { status: "failed", error: "refused" }, deleted],
+        [
+            "comes back partly granted, and the account is deleted",
+            { ...succeeded, missingScopes: SERVICES.find((x) => x.service === "calendar")!.readScopes },
+            deleted,
+        ],
+        ["still waits when the account is deleted", running, deleted],
+        [
+            "is cancelled, and another account takes its place",
+            running,
+            async () => {
+                await cancelAttempt();
+                await accountsAre(ME, WORK, AGY);
+                await accountsAre(WORK, AGY);
+            },
+        ],
+        [
+            "is cancelled, and a second account is added and then removed",
+            running,
+            async () => {
+                await cancelAttempt();
+                await accountsAre(ME, WORK, AGY);
+                await accountsAre(ME, AGY);
+            },
+        ],
+    ])("with one account, when it %s", async (_, status, then) => {
+        await pressed(status, [ME, AGY]);
+        await then();
+        await onlyOnce();
+    });
+
+    it.each<[string, object, () => Promise<void>]>([
+        [
+            "succeeds, and the account it made is deleted",
+            { ...succeeded, accountId: "g9" },
+            async () => {
+                await accountsAre(google("g9", "me@example.com", ["calendar"]), AGY);
+                await deleted();
+            },
+        ],
+        [
+            "is cancelled, and the row is closed and opened again",
+            running,
+            async () => {
+                await cancelAttempt("Connect Google");
+                fireEvent.click(inRow().getByRole("button", { name: "Cancel" }));
+                await waitFor(() => expect(row("calendar").querySelector(".google-row-body")).toBeNull());
+                fireEvent.click(row("calendar").querySelector<HTMLElement>(".google-row-head")!);
+                await inRow().findByRole("button", { name: "Connect Google" });
+            },
+        ],
+    ])("with no account yet, when it %s", async (_, status, then) => {
+        await pressed(status, [AGY]);
+        await then();
+        await onlyOnce();
+    });
+
+    it("another row's Turn on leaves a sign-in that is under way alone", async () => {
+        await pressed(running, [AGY]);
+        await inRow().findByText(/Waiting for browser/);
+        turnOn("drive");
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(2));
+        await settle();
+        expect(inRow().queryByText(/Waiting for browser/)).toBeTruthy();
+        expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
+    });
+});
+
 // The services are what the one tile is for, so a long address is what gives way (the styles shorten that part).
 describe("the Google tile's line with a long address", () => {
     const LONG = "quarterly.planning.and.reports@longer-example-company.com";
@@ -367,6 +493,19 @@ describe("the Gemini row", () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, { ...AGY, status: "needs_reauth" }]);
         await openTile();
         expect(rowState("gemini")).toBe("Needs sign-in again · gem@example.com");
+    });
+
+    it("stays closed when the account selected in it is read again", async () => {
+        const region = await openTile();
+        fireEvent.click(within(region).getByRole("button", { name: "Manage Gemini" }));
+        fireEvent.click(await within(row("gemini")).findByRole("button", { name: "Details" }));
+        const head = row("gemini").querySelector<HTMLElement>(".google-row-head")!;
+        fireEvent.click(head);
+        await waitFor(() => expect(head.getAttribute("aria-expanded")).toBe("false"));
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, WORK, { ...AGY, updated_at: "2026-10-02T00:00:00Z" }]);
+        await refreshAccountCache();
+        await new Promise((r) => setTimeout(r, 50));
+        expect(head.getAttribute("aria-expanded")).toBe("false");
     });
 });
 

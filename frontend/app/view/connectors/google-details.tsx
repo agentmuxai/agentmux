@@ -4,7 +4,7 @@
 // What opens under the Google tile (docs/specs/SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md §2): a row per
 // service, each with its state and one button, then a line per Google account with its technical fields under Details.
 
-import { createEffect, createSignal, For, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
 import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -13,7 +13,7 @@ import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
 import type { GoogleService } from "@/app/view/accounts/google-services";
 import { GoogleKeyHelp } from "@/app/view/accounts/GoogleKeyHelp";
 import { GoogleServiceConnect } from "@/app/view/accounts/GoogleServiceConnect";
-import { GmailOwnConnect, GoogleServicesSection } from "@/app/view/accounts/GoogleServicesSection";
+import { GmailOwnConnect, GoogleServicesSection, type TakePress } from "@/app/view/accounts/GoogleServicesSection";
 import { clientModeTag, oauthNote } from "@/app/view/accounts/oauth-account-state";
 import { OAuthAccountSection } from "@/app/view/accounts/OAuthAccountSection";
 import { failoverToggle } from "@/app/view/identity/account-failover";
@@ -156,38 +156,42 @@ function earlyConnect(row: Element): HTMLButtonElement | null | undefined {
     return notice?.closest(".accounts-add-status")?.querySelector<HTMLButtonElement>("button:not(:disabled)");
 }
 
+const noPress: TakePress = () => 0;
+
 /** A service inside its open row: for each Google account, its state, the agents' access and what they did. */
 function ServiceBody(props: {
     service: GoogleService;
     signIns: Accessor<Account[]>;
     all: Account[];
-    /** The number of the person's press of Turn on for this service, 0 for none: opening the row is not a press. */
-    start: number;
+    /** The person's latest press of Turn on for this service, if that is the latest one: opening a row is not a press. */
+    press: TakePress | null;
     onClose: () => void;
-    /** The sign-in started here succeeded: the press that asked for it is spent. */
-    onSignedIn: () => void;
 }): JSX.Element {
     const ids = () => props.signIns().map((a) => a.id);
     // A sign-in under way keeps its panel: srv announces the new account before the panel hears that it succeeded, and
-    // the account's row in its place would lose what Google left out and take the press as not yet answered.
+    // the account's row in its place would lose what Google left out.
     const [signingIn, setSigningIn] = createSignal(false);
-    const signedIn = () => {
-        props.onSignedIn();
-        setSigningIn(false);
-    };
+    // A press of another row's Turn on must not replace this row's panel, and end the sign-in in it.
+    const latest = createMemo<TakePress>((last) => props.press ?? last, noPress);
     return (
         <Show
             when={ids().length > 0 && !signingIn()}
             fallback={
                 // Keyed: another press opens a fresh panel, which starts again.
-                <Show when={`${props.start}`} keyed>
-                    <GoogleServiceConnect
-                        info={serviceInfo(props.service)}
-                        autoStart={props.start > 0}
-                        onClose={props.onClose}
-                        onStart={() => setSigningIn(true)}
-                        onConnected={signedIn}
-                    />
+                <Show when={latest()} keyed>
+                    {(take) => {
+                        // Taken as the panel opens: one opened again later only offers Connect.
+                        const autoStart = take() > 0;
+                        return (
+                            <GoogleServiceConnect
+                                info={serviceInfo(props.service)}
+                                autoStart={autoStart}
+                                onClose={props.onClose}
+                                onStart={() => setSigningIn(true)}
+                                onConnected={() => setSigningIn(false)}
+                            />
+                        );
+                    }}
                 </Show>
             }
         >
@@ -207,7 +211,7 @@ function ServiceBody(props: {
                             <GoogleServicesSection
                                 account={account()}
                                 service={props.service}
-                                start={ids().length === 1 ? props.start : 0}
+                                start={ids().length === 1 ? (props.press ?? undefined) : undefined}
                             />
                         </>
                     );
@@ -263,6 +267,28 @@ function ServiceLine(props: {
     );
 }
 
+/**
+ * The latest press of Turn on that goes straight to Google: with no account yet, or one to turn it on for. It is used up
+ * once: whatever first acts on it, or decides not to, takes it, and nothing mounted after that can.
+ */
+function createTurnOnPress() {
+    const [pressed, setPressed] = createSignal<{ service: GoogleService; take: TakePress } | null>(null);
+    let presses = 0;
+    return {
+        press: (service: GoogleService) => {
+            let left = ++presses;
+            const take = () => {
+                const taken = left;
+                left = 0;
+                return taken;
+            };
+            setPressed({ service, take });
+        },
+        /** The press for `row`, when the latest one was its Turn on. */
+        of: (row: GoogleRow) => (pressed()?.service === row ? pressed()!.take : null),
+    };
+}
+
 /** The delete question goes with its line: an account that is gone, or the tile closing, answers it with nothing deleted. */
 function answerDeleteWithItsLine(model: IdentityViewModel, accounts: Accessor<Account[]>): void {
     createEffect(() => {
@@ -282,17 +308,16 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const who = (list: Account[]) => list.map((a) => accountLabel(a, accounts())).join(", ");
 
     answerDeleteWithItsLine(props.model, accounts);
-    // An account asked about or selected from the Gemini row opens that row, so its line is there.
-    createEffect(() => {
+    // An account asked about or selected from the Gemini row opens that row, so its line is there. Only a new selection
+    // does: a refresh hands the selected account back as a new object, and must not reopen a row the person closed.
+    const selectedGemini = createMemo(() => {
         const selected = props.model.selectedAccountAtom();
-        if (selected && isGeminiAccount(selected)) props.openRow("gemini");
+        return selected && isGeminiAccount(selected) ? selected.id : null;
     });
+    createEffect(on(selectedGemini, (id) => id && props.openRow("gemini")));
 
-    // The latest press of Turn on that goes straight to Google: with no account yet, or one to turn it on for.
-    const [pressed, setPressed] = createSignal<{ service: GoogleService; press: number } | null>(null);
-    let presses = 0;
-    const startOf = (row: GoogleRow) => (pressed()?.service === row ? pressed()!.press : 0);
-    const on = (service: GoogleService) => signIns().filter((a) => serviceOn(a, service));
+    const turnOn = createTurnOnPress();
+    const onFor = (service: GoogleService) => signIns().filter((a) => serviceOn(a, service));
     // A sign-in that has run out or failed is said here: its line is out of sight while the row is closed.
     const lostGemini = () => gemini().filter((a) => ["warn", "error"].includes(accountState(a).tone));
     const geminiState = () => {
@@ -305,9 +330,11 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const stateText = (row: GoogleRow) => {
         if (row === "vertex") return t("connectors.google.billed");
         if (row === "gemini") return geminiState();
-        return on(row).length > 0 ? t("connectors.google.onFor", { who: who(on(row)) }) : t("connectors.google.off");
+        return onFor(row).length > 0
+            ? t("connectors.google.onFor", { who: who(onFor(row)) })
+            : t("connectors.google.off");
     };
-    const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && on(row).length === 0;
+    const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
     const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);
@@ -315,13 +342,8 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
         const connect = earlyConnect(element);
         if (connect) return connect.focus();
         // Several accounts: the open row is where the account is picked.
-        if (signIns().length <= 1) setPressed({ service: row as GoogleService, press: ++presses });
+        if (signIns().length <= 1) turnOn.press(row as GoogleService);
         props.openRow(row);
-    };
-    // Opening, closing or cancelling a row forgets the press: it must not start again by itself.
-    const toggle = (row: GoogleRow) => {
-        setPressed(null);
-        props.toggleRow(row);
     };
 
     // One element: `.connector-details` is a grid, and gives each of its children a column of its own.
@@ -336,7 +358,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
                             open={props.openRows().has(row)}
                             state={stateText(row)}
                             turnOn={turnsOn(row)}
-                            onToggle={() => toggle(row)}
+                            onToggle={() => props.toggleRow(row)}
                             onPress={(element) => press(row, element)}
                         >
                             <Show when={row === "gemini"}>
@@ -355,9 +377,8 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
                                     service={row as GoogleService}
                                     signIns={signIns}
                                     all={accounts()}
-                                    start={startOf(row)}
-                                    onClose={() => toggle(row)}
-                                    onSignedIn={() => setPressed(null)}
+                                    press={turnOn.of(row)}
+                                    onClose={() => props.toggleRow(row)}
                                 />
                             </Show>
                         </ServiceLine>
