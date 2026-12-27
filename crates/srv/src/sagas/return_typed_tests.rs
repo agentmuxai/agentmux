@@ -178,7 +178,7 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     let told = told(&state);
 
     for _ in 0..2 {
-        hand_over(&state.mstore, &state.event_bus, &state.broker, &from, "pane-to", take_queued(&from));
+        hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", take_queued(&from));
     }
     let message = |text: &str, files: Vec<AttachmentRef>| ReturnedMessage { text: text.into(), files };
     let event = WordsReturnedEvent {
@@ -199,7 +199,7 @@ async fn a_pane_its_agent_has_not_left_keeps_what_it_holds_for_an_outage() {
     define_agent(&state);
     let pane = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1 }]));
     let told = told(&state);
-    hand_over(&state.mstore, &state.event_bus, &state.broker, &pane, &pane, Vec::new());
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &pane, &pane, Vec::new());
     assert!(told.lock().unwrap().is_empty());
     assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&pane).unwrap().unwrap().meta).len(), 1);
 }
@@ -209,7 +209,7 @@ async fn words_the_draft_cannot_take_are_still_told() {
     let state = test_state();
     let pane = block_holding(&state, serde_json::json!([]));
     let told = told(&state);
-    hand_over(&state.mstore, &state.event_bus, &state.broker, &pane, "pane-to", vec![Typed { text: "first".into(), ..Default::default() }]);
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &pane, "pane-to", vec![Typed { text: "first".into(), ..Default::default() }]);
     let told = told.lock().unwrap();
     assert_eq!((told.len(), told[0].0.in_draft, told[0].0.messages[0].text.as_str()), (1, false, "first"));
 }

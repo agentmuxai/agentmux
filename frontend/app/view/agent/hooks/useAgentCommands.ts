@@ -39,6 +39,7 @@ import {
     rememberRefusedSend,
     takeKeptIfSending,
 } from "../failure/refused-send";
+import { registerReturnedWords } from "../returned-words";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
@@ -439,6 +440,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     });
     // Cleanups run newest first: this one takes what is held before the queue is cleared above.
     onCleanup(registerHeldPane(opts, s, () => void flushHeldMessages(opts, s)));
+    onCleanup(registerReturnedWords(opts.blockId, opts.model));
     onCleanup(() => {
         s.isDisposed = true;
         if (s.refreshRetryTimer) clearTimeout(s.refreshRetryTimer);

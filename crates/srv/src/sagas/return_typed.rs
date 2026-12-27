@@ -57,16 +57,15 @@ pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
 
 /// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
-pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, from: &str, to: &str, queued: Vec<Typed>) {
-    let Some(block) = mstore.get::<Block>(from).ok().flatten() else { return };
-    let held = if from == to { Vec::new() } else { held_input::held_typed(&block.meta) };
+pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, queued: Vec<Typed>) {
+    let left = mstore.get::<Block>(from).ok().flatten().filter(|_| from != to);
+    let held = left.map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
     let held_any = !held.is_empty();
     let messages: Vec<Typed> = queued.into_iter().chain(held).collect();
     if messages.is_empty() {
         return;
     }
-    let agent_id = meta_get_string(&block.meta, "agentId", "");
-    let returned = save(mstore, &agent_id, &messages);
+    let returned = save(mstore, agent_id, &messages);
     // A file that was gone before is in neither.
     let gone = messages.iter().any(|m| m.lost_files);
     if held_any {
@@ -76,7 +75,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
     let event = WordsReturnedEvent {
         from_block: from.to_string(),
         to_block: to.to_string(),
-        agent_id,
+        agent_id: agent_id.to_string(),
         in_draft: returned.unsaved == 0 && (!returned.files || gone),
         messages: messages.into_iter().map(|m| ReturnedMessage { text: m.text, files: m.files }).collect(),
     };

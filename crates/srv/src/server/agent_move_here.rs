@@ -18,6 +18,7 @@ use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block};
 use crate::backend::rpc_types::AgentMoveHereResult;
 use crate::backend::storage::store::Store;
+use crate::sagas::return_typed;
 
 use super::AppState;
 
@@ -82,11 +83,17 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     // Nothing runs it: the pane this one says has it, which says from now on that it is here.
     let named = || one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(mstore, &block));
     let mut start_here = false;
+    // The agent as its message box knows it, which can be another id than the one its process goes by.
+    let box_of = obj::meta_get_string(&block.meta, "agentId", "");
+    // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
+    // the next message when the turn ends.
+    let mut waiting = running.as_deref().map(return_typed::take_queued).unwrap_or_default();
     if let Some(holder) = &running {
         start_here = stop_holder(mstore, holder).await;
         let deadline = Instant::now() + MOVE_WAIT;
         while one_live_pane::runs_in(mstore, &uid, block_id).is_some() {
             if Instant::now() >= deadline {
+                return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, holder, waiting);
                 return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -101,6 +108,9 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     if let Some(holder) = &from {
         // The pane that lost the agent says so and offers the way back.
         one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+        // And what was typed there while its turn finished.
+        waiting.extend(return_typed::take_queued(holder));
+        return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, block_id, waiting);
     }
     Ok(Moved { from, start_here })
 }
