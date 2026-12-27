@@ -389,13 +389,6 @@ describe("follow controller (one-way flow)", () => {
         };
     };
 
-    it("puts the reader back on their row when the page a scroll asked for comes in", async () => {
-        const { s, land } = scrolledNearTopWhileLoading();
-        await land();
-        flushRaf();
-        expect(s.g.top).toBe(510);
-    });
-
     // The page asked for by Up, or read ahead of it, is to go unnoticed by a reader who has moved on; so is one that failed.
     it.each([
         ["comes in", true],
@@ -694,10 +687,9 @@ describe("a pane too short to scroll fills itself from older history", () => {
         const s = await scrolledUp({ geo: { ...short, scrollHeight: 500 }, hasOlder: true, loadOlder: async () => {} });
         const before = s.onLoadOlder.mock.calls.length;
         s.onLoadOlder.mockImplementation(() => new Promise<void>(() => {})); // still loading
-        s.viewState.clearHeadAnchor?.();
         s.scrollRef.querySelector<HTMLButtonElement>(".agent-load-earlier button")!.click();
         expect(s.onLoadOlder.mock.calls.length).toBe(before + 1);
-        expect(s.viewState.headAnchor()).not.toBeNull();
+        expect(s.following()).toBe(false);
     });
 
     it("goes once no older history is left", async () => {

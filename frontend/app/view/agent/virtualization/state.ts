@@ -15,7 +15,6 @@
 
 import { batch, createMemo, createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import type { DocumentNode } from "../../../agent-model/types";
-import type { ScrollAnchor } from "./anchor";
 
 /** Growth smaller than this is layout noise (a re-measured row), not new activity. */
 const NEW_ACTIVITY_MIN_PX = 8;
@@ -48,19 +47,8 @@ export interface AgentViewState {
     /** The height of the content from the newest row the reader has seen to the end, from the list's content observer. */
     noteContentHeight: (height: number) => void;
 
-    /**
-     * Engage stick-to-bottom AND clear any captured head anchor.
-     * Atomic — these always go together because a stale anchor would
-     * later restore scroll to the wrong place after a remount.
-     * (codex P2 on PR #783.)
-     */
     engageStickToBottom: () => void;
 
-    /**
-     * Disengage stick-to-bottom without touching the anchor. Used when
-     * the user scrolls up but hasn't yet crossed the near-top threshold
-     * that triggers anchor capture.
-     */
     disengageStickToBottom: () => void;
 
     /**
@@ -97,20 +85,6 @@ export interface AgentViewState {
     isOverflowing: Accessor<boolean>;
     markOverflowing: () => void;
     markNotOverflowing: () => void;
-
-    /**
-     * Captured anchor for restoring scroll position after a prepend
-     * (history pagination) or remount (tab switch). null when sticky
-     * to bottom or when no anchor has been captured.
-     */
-    headAnchor: Accessor<ScrollAnchor | null>;
-    /**
-     * Capture an anchor and flip stickToBottom off — these always go
-     * together: capturing an anchor means "user wants to stay where
-     * they are", which is the opposite of stick-to-bottom semantics.
-     */
-    captureHeadAnchor: (anchor: ScrollAnchor) => void;
-    clearHeadAnchor: () => void;
 
     /**
      * Id of the node currently receiving streaming content. Pinned
@@ -175,33 +149,12 @@ export function createAgentViewState(docSignal: Accessor<DocumentNode[]>): Agent
     const [isOverflowing, setIsOverflowing] = createSignal(false);
     const markOverflowing = () => setIsOverflowing(true);
     const markNotOverflowing = () => setIsOverflowing(false);
-    const [headAnchor, setHeadAnchor] = createSignal<ScrollAnchor | null>(null);
     const [streamingNodeId, setStreamingNodeId] = createSignal<string | null>(null);
     const [historyReady, setHistoryReady] = createSignal(false);
     const markHistoryReady = () => setHistoryReady(true);
 
-    // Both two-signal mutations wrap in batch() so subscribers don't
-    // observe the inconsistent intermediate state — without batch, an
-    // effect listening to `headAnchor` would fire while
-    // `stickToBottom` was still its old value, breaking the documented
-    // atomic-pair invariant. (reagent P1 on PR #783 fix push.)
-    const captureHeadAnchor = (anchor: ScrollAnchor) => {
-        batch(() => {
-            setHeadAnchor(anchor);
-            setStickToBottom(false);
-        });
-    };
-
-    const clearHeadAnchor = () => setHeadAnchor(null);
-
-    // Engaging stick MUST clear any captured head anchor — otherwise
-    // a later remount would restore from the stale anchor instead of
-    // sticking to the latest. Atomic via batch().
     const engageStickToBottom = () => {
-        batch(() => {
-            setHeadAnchor(null);
-            setStickToBottom(true);
-        });
+        setStickToBottom(true);
     };
 
     const disengageStickToBottom = () => {
@@ -223,9 +176,6 @@ export function createAgentViewState(docSignal: Accessor<DocumentNode[]>): Agent
         isOverflowing,
         markOverflowing,
         markNotOverflowing,
-        headAnchor,
-        captureHeadAnchor,
-        clearHeadAnchor,
         streamingNodeId,
         setStreamingNodeId,
         indexOf,

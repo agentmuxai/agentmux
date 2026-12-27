@@ -22,7 +22,7 @@
  *  │  └──────────────────────────────────────────────────┘ │
  *  └────────────────────────────────────────────────────────┘
  *
- * Scroll state (`stickToBottom`, `headAnchor`) lives in
+ * Scroll state (`stickToBottom`) lives in
  * AgentViewState, never in scrollRef.scrollTop. Caller drives
  * scrollToBottom / scrollToNode via props; this component projects
  * the state into the DOM but never reads it back.
@@ -37,10 +37,6 @@ import type { ScrollAlign, ScrollCommand } from "../hooks/useScrollToNode";
 import type { AgentDispatch } from "../../swarm/swarm-model";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 import { agentPerfStore, startAgentLayoutShiftObserver } from "../../../agent-model/perf-probe";
-import {
-    captureTopmostAnchor,
-    restoreScrollFromAnchor,
-} from "./anchor";
 import { DocumentRow } from "./DocumentRow";
 import { attachOneWayRecorder, noteOneWay, sampleOneWayFrame } from "../scroll/one-way-recorder";
 import { OneWayFlow, scrollTranscriptTo } from "../scroll/one-way-flow";
@@ -57,8 +53,7 @@ import {
     type LayoutView,
     type RowPosition,
 } from "@/app/store/agent-pane-layout-store";
-import { computeLayoutView } from "@/app/store/agent-pane-layout/reducer";
-import { captureDomAnchor, captureOnScreen, restoreOnScreen, stopKeepingOnScreen, type DomAnchor } from "./keep-on-screen";
+import { captureDomAnchor, captureOnScreen, restoreOnScreen, rowsMeasured, stopKeepingOnScreen, type DomAnchor } from "./keep-on-screen";
 import { agentViewControls } from "../agent-view-controls";
 import { SWITCH_KEYS } from "./verbosity";
 import { useSettleOnShow } from "../scroll/settle-on-show";
@@ -85,7 +80,6 @@ import {
     TURN_TAIL_MAX_NODES,
     turnScopedFrontier,
 } from "../../../agent-model/streaming-buffer";
-import { transcriptLineOf } from "../../../agent-model/jump-to-message";
 import { t } from "@/app/i18n/i18n";
 
 /** The three numbers the scroll logic works from, in unzoomed CSS px. */
@@ -226,7 +220,7 @@ interface ListState {
     observedGeometry: () => ScrollGeometry;
     syncOverflowState: (geo?: ScrollGeometry) => void;
     dispatchScrollMargin: () => void;
-    loadOlderFrom: (scrollTop: number) => void;
+    loadOlder: () => void;
     /** The content's height from the newest row the reader has seen, for the New activity pill. */
     fromLastSeen: (scrollHeight: number) => number;
     fillOlder: () => void;
@@ -321,7 +315,7 @@ function useFollowController(props: AgentDocumentVirtualListProps, s: ListState)
                     // A send or a queued turn starting is a commit point; typing is not.
                     s.oneWayFlow.jumpToBottom(cause === "jump-to-bottom:sent" || cause === "jump-to-bottom:queued-turn");
                 },
-                loadOlder: (geo) => s.loadOlderFrom(geo.scrollTop), // perf:allow-layout-read — the batch's stored geometry, not a DOM read
+                loadOlder: () => s.loadOlder(),
                 fillOlder: () => s.fillOlder(),
                 fillStalled: (stalled) => s.setFillStalled(stalled),
                 transition: s.followLog.project,
@@ -697,21 +691,38 @@ function useLayoutSliceFeed(props: AgentDocumentVirtualListProps, s: ListState):
 }
 
 /**
- * A page of older rows comes in above the reader: the row they are at now stays where it is. Now, not when the page was
- * asked for: they can have jumped since. It is read from the page before the rows change, as the row can be in the
- * turn's tail, which the layout slice does not hold. Set up after the slice's feed, so the slice has the new rows.
- * The row is one of the transcript's own: a day's divider moves up to the first row the page has of that day.
+ * The rows the view puts in among those of the conversation. They are made anew from what is around them, so one of them
+ * can stay in front of a page of older messages. Every other row is stored, and an older page goes in front of it.
+ */
+const PUT_IN: Record<DocumentNode["type"], boolean> = {
+    day_divider: true, history_link: true, hidden_run: true, resume_preflight: true,
+    markdown: false, tool: false, shell: false, user_message: false, agent_message: false, jekt_message: false, system_note: false,
+    agent_error: false, context_compacted: false, compaction_started: false, memory_reinjection: false, context_delivery: false,
+    session_outcome: false, cli_notice: false, ambient_narration: false,
+};
+
+/**
+ * Rows come in above the oldest one, a page of older messages: the row the reader is at now stays where it is. Now, not
+ * when the page was asked for: they can have scrolled or jumped since. It is read from the page before the rows change,
+ * as the row can be in the turn's tail, which the layout slice does not hold, and it is one of the conversation's own: a
+ * day's divider goes to the first row the page has of that day. This is the only thing that keeps the reader's place,
+ * whatever asked for the page. Set up after the slice's feed, so the slice has the new rows.
  */
 function useOlderPageHold(props: AgentDocumentVirtualListProps, s: ListState): void {
     if (!props.blockId) return;
     const blockId = props.blockId;
-    const isOfTranscript = (id: string): boolean => transcriptLineOf(id) !== null;
-    const oldestLine = createMemo(() => props.viewState.nodes().find((n) => isOfTranscript(n.id))?.id ?? null);
     const [hold, setHold] = createSignal<DomAnchor | null>(null);
-    createComputed<string | null>((before) => {
-        const now = oldestLine();
-        if (before && now !== before && untrack(() => props.viewState.indexOf(before)) > 0) setHold(drawnRow(props, s, isOfTranscript));
-        return now;
+    createComputed<{ id: string; at: number } | null>((before) => {
+        const nodes = props.viewState.nodes();
+        // The oldest message, also one inside a run: a run that opens or closes brings in nothing older.
+        const at = nodes.findIndex((n) => n.type === "hidden_run" || !PUT_IN[n.type]);
+        const oldest = nodes[at];
+        const id = oldest?.type === "hidden_run" ? oldest.hiddenIds[0] : oldest?.id;
+        if (before && id !== before.id && nodes.findIndex((n) => n.id === before.id || (n.type === "hidden_run" && n.hiddenIds.includes(before.id))) > before.at) {
+            const own = (rowId: string): boolean => !PUT_IN[nodes[untrack(() => props.viewState.indexOf(rowId))]?.type ?? "hidden_run"];
+            setHold(drawnRow(props, s, own));
+        }
+        return id === undefined ? null : { id, at };
     }, null);
     createEffect(() => {
         const dom = hold();
@@ -893,9 +904,6 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
         s.settleNode?.cancel(); // a newer jump replaces the one still landing
-        // The place a page of older rows was to be restored to is not where the person is going: a restore still to
-        // come would put the pane back after the jump has landed.
-        props.viewState.clearHeadAnchor();
         if (props.blockId) stopKeepingOnScreen(props.blockId);
         // Detach first, so no pin can pull the pane back while it scrolls there.
         s.follow?.jumpToNode(nodeId);
@@ -1002,8 +1010,6 @@ function createHandleScrollNow(props: AgentDocumentVirtualListProps, s: ListStat
         if (!s.follow) return;
         const wasFollowing = s.follow.following();
         if (!wasFollowing) s.oneWayFlow.noteDetachedScroll(geo);
-        // The reader moves on while an older page is being read: the place it was asked for from is not theirs any more.
-        if (hadUserInput && s.loadingOlderInFlight) props.viewState.clearHeadAnchor();
         s.follow.scrolled(geo, hadUserInput);
         if (!s.follow.following()) s.oneWayFlow.noteDetachedScroll(geo);
         // Re-baseline the rows. Not after a re-attach: its pin did it.
@@ -1044,80 +1050,17 @@ function defineFillOlder(props: AgentDocumentVirtualListProps, s: ListState): vo
 }
 
 function defineLoadOlder(props: AgentDocumentVirtualListProps, s: ListState): void {
-    /** Capture the topmost visible row as an anchor, page in older history, restore the anchor. */
-    s.loadOlderFrom = (scrollTop: number): void => {
-        // Anchor on the topmost visible node: from the slice's window when the document is large
-        // enough to virtualize (row.start already includes scrollMargin), else, when it fits
-        // entirely in the streaming buffer and the window is empty, the buffer's first node via
-        // DOM. The latter is the common initial-pagination case (#784).
-        const v = props.layoutView?.();
-        const topRow = v && v.window.endIndex >= v.window.startIndex
-            ? v.rows[v.window.startIndex]
-            : undefined;
-        let anchorId: string | null = null;
-        let anchorOffsetPx = 0;
-        if (topRow) {
-            anchorId = topRow.nodeId;
-            anchorOffsetPx = topRow.start;
-        } else if (s.partition().streamingNodes.length > 0) {
-            anchorId = s.partition().streamingNodes[0].id;
-            const el = s.scrollRef.querySelector(
-                `[data-node-id="${anchorId}"]`,
-            ) as HTMLElement | null;
-            anchorOffsetPx = el?.offsetTop ?? 0; // perf:allow-layout-read — user scrolled near the top: older-history anchor capture
-        }
-        if (anchorId != null) {
-            const anchor = captureTopmostAnchor(
-                [{ id: anchorId, offsetPx: anchorOffsetPx }],
-                scrollTop,
-            );
-            if (anchor) {
-                s.followLog.transitionFollow("load-older", `scrollTop=${Math.round(scrollTop)}`, () => props.viewState.captureHeadAnchor(anchor));
-            }
-        }
-
+    /** Page in older history for a reader who is not at the bottom. Their place is kept as the page lands (useOlderPageHold). */
+    s.loadOlder = (): void => {
+        if (!s.scrollRef || !props.onLoadOlder) return;
         s.loadingOlderInFlight = true;
-        props.onLoadOlder().then(() => {
+        // One more frame: the page's rows are laid out before the next page can be asked for.
+        const landed = (): void => {
             requestAnimationFrame(() => {
-                // Restore from the anchor by id: the prepended nodes are in partition, so its new
-                // index gives a fresh measured offset. Use the same `partition()` memo the DOM
-                // renders from: the raw `partitionForVirtualization()` is a count-based split that
-                // ignores the sticky frontier, so an anchor actually in the streaming buffer could
-                // read a slice row past the virtualized region and the restore would silently fail
-                // (#1101).
-                const anchor = props.viewState.headAnchor();
-                if (anchor != null && s.scrollRef) {
-                    const newIdx = props.viewState.indexOf(anchor.nodeId);
-                    if (newIdx >= 0) {
-                        const newP = s.partition();
-                        if (newIdx < newP.splitIndex) {
-                            // Still virtualized: read the new offset from a FRESH slice snapshot
-                            // (the prepend shifted every position); synchronous, so no
-                            // projection-timing dependency. start includes scrollMargin, like the
-                            // captured anchorOffsetPx.
-                            const snap = props.blockId ? snapshotLayout(props.blockId) : null;
-                            const offset = snap ? computeLayoutView(snap).rows[newIdx]?.start : undefined;
-                            if (offset != null) {
-                                const target = restoreScrollFromAnchor(anchor, offset);
-                                scrollTranscriptTo(s.scrollRef, target);
-                            }
-                        } else {
-                            // Now in streaming buffer — query DOM.
-                            const el = s.scrollRef.querySelector(
-                                `[data-node-id="${anchor.nodeId}"]`,
-                            ) as HTMLElement | null;
-                            if (el) {
-                                const target = restoreScrollFromAnchor(anchor, el.offsetTop); // perf:allow-layout-read — older-history restore, one rAF after the page loaded
-                                scrollTranscriptTo(s.scrollRef, target);
-                            }
-                        }
-                    }
-                }
                 s.loadingOlderInFlight = false;
             });
-        }).catch(() => {
-            s.loadingOlderInFlight = false;
-        });
+        };
+        props.onLoadOlder().then(landed, landed);
     };
 }
 
@@ -1129,7 +1072,7 @@ function useScrollHandling(props: AgentDocumentVirtualListProps, s: ListState): 
         if (!s.scrollRef || s.disposed || s.loadingOlderInFlight || props.loadingOlder?.()) return false;
         // A following pane stays at the bottom; a reader scrolled up keeps their row.
         if (props.viewState.stickToBottom()) s.fillOlder();
-        else s.loadOlderFrom(s.scrollRef.scrollTop); // perf:allow-layout-read — once per older page
+        else s.loadOlder();
         return true;
     });
 
@@ -1194,6 +1137,7 @@ function createMeasureObserver(
                 }
             }
             dispatchLayoutIfRegistered(blockId, { type: "RowsMeasured", rows });
+            rowsMeasured(blockId);
         })
         : undefined;
     return measureRO;
@@ -1213,6 +1157,12 @@ function useOneWayFlow(props: AgentDocumentVirtualListProps, s: ListState): Acce
             s.pendingProgrammaticScroll = true;
             s.pinnedGeometry = geo;
             s.follow?.noteGeometry(geo);
+            // Farther than the rows drawn around the screen reach (a page came in above): the rows there are drawn now.
+            // The scroll event says it a frame later, and that frame would be painted without them.
+            const blockId = props.blockId;
+            const snap = blockId ? snapshotLayout(blockId) : null;
+            if (!blockId || !snap || Math.abs(geo.scrollTop - snap.scrollTop) <= snap.overscanPx) return; // perf:allow-layout-read — the geometry the pin read, not a DOM read
+            dispatchLayoutIfRegistered(blockId, { type: "Scrolled", scrollTop: geo.scrollTop, viewportPx: geo.clientHeight }); // perf:allow-layout-read — the geometry the pin read, not a DOM read
         },
         // Collapsing held-open tools that scrolled off the top changes layout, so it
         // runs before the observation is measured and is compensated in the same frame.
@@ -1482,7 +1432,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
                             s.follow?.restartFill();
                             // A following pane stays at the bottom; a reader scrolled up keeps their row.
                             if (props.viewState.stickToBottom()) s.fillOlder();
-                            else s.loadOlderFrom(s.scrollRef.scrollTop); // perf:allow-layout-read — a click
+                            else s.loadOlder();
                         }}
                     >
                         {t("agentDocumentList.loadEarlier")}

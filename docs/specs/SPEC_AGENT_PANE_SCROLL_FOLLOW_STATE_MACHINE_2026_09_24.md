@@ -151,7 +151,7 @@ The initial state is `FOLLOWING`. `isOverflowing` stays a derived signal, update
 | FOLLOWING | `Scroll` with no open user-intent window | Ignored. Record geometry only. |
 | DETACHED | `ContentResized` / `ViewportResized` | Don't move. Update the "new below" indicator (§5.7). |
 | DETACHED | `Scroll` inside a user-intent window, ending within `REATTACH_PX` of the true bottom | → FOLLOWING, and pin. |
-| DETACHED | `Scroll` inside a user-intent window, within `NEAR_TOP_PX` of the top, **and** older history exists | Effect: request an older-history page. Capture the anchor, then restore it after the prepend. The state stays DETACHED. |
+| DETACHED | `Scroll` inside a user-intent window, within `NEAR_TOP_PX` of the top, **and** older history exists | Effect: request an older-history page. When it comes in, whoever asked for it, the row the reader is at **then** stays where it is (`useOlderPageHold`), also while they scroll on. Nothing is remembered from when the page was asked for, so a read that fails moves nothing. The state stays DETACHED. |
 | any | `JumpToBottom` (typing, send, a queued turn starting, the "jump to latest" button) | → FOLLOWING, and pin. |
 | any | `JumpToNode` (search, deep link) | → DETACHED, then scroll to the node. |
 | any | `BecameZeroSize` (RO reports a 0-height viewport) | → SUSPENDED(current). |
@@ -162,7 +162,7 @@ Rules that are invariants, not just transitions:
 
 - **I1.** Only `UserEscape`, `JumpToNode` and a user scroll that doesn't end at the bottom can leave FOLLOWING. No geometry reading, pagination step, anchor capture, clamp or anchoring adjustment can.
 - **I2.** Pagination never changes the follow state, and it only runs from a user-attributed scroll. §2.1 is then impossible by construction.
-- **I3.** There is exactly one function that writes `scrollTop` to the bottom, and one that restores a pagination anchor. Nothing else in the pane writes `scrollTop` on the transcript scroller.
+- **I3.** There is exactly one function that writes `scrollTop` to the bottom, and one that keeps rows in place when others change around them (`keep-on-screen.ts`), an older page included. Nothing else in the pane writes `scrollTop` on the transcript scroller.
 - **I4.** Every state change emits one telemetry line: `[scroll-follow] pane=… FOLLOWING→DETACHED cause=wheel-up gap=…`. A stuck pane then always has a cause in `muxlog fe grep scroll-follow`. That closes the "only live, unreproducible" gap in §3.
 
 ### 5.4 What counts as the user
@@ -198,7 +198,7 @@ Outside a window, a scroll event only updates the last observed geometry.
 - **One `pinToBottom()`**, called only from ResizeObserver callbacks (content and viewport) and from `JumpToBottom`. It writes `scrollTop = scrollHeight - clientHeight`. It reads geometry only where layout is already clean, keeping the zero-forced-layout property #3599 bought and satisfying [`tools/lint/check-input-handler-layout-reads.sh`](../../tools/lint/check-input-handler-layout-reads.sh).
 - **The scroll handler reads live geometry only inside a user-intent window.** Otherwise it reuses the last RO observation. So an ordinary streaming frame costs the same as today's `pinnedGeometry` fast path, without the one-shot flag.
 - **Observers attach through ref callbacks.** `observe` when an element mounts, `unobserve` in its cleanup, so a recreated streaming buffer or virtualizer can't escape observation (§2.2, second contributing factor).
-- **`overflow-anchor`:** keep `auto` on the scroller for the DETACHED case (it keeps a reader's place when content above changes), and set `overflow-anchor: none` on the streaming buffer's last row while FOLLOWING, so anchoring never selects the growing row as the anchor. Anchoring adjustments are neutral anyway under I1. This only removes jitter.
+- **`overflow-anchor`:** keep `auto` on the scroller for the DETACHED case (it keeps a reader's place when content above changes), and set `overflow-anchor: none` on the streaming buffer's last row while FOLLOWING, so anchoring never selects the growing row as the anchor. It is off for the few frames in which rows are put back, which then tell the reader's own scroll from what the rows above do. Anchoring adjustments are neutral anyway under I1. This only removes jitter.
 
 ### 5.7 "Jump to latest"
 
@@ -209,7 +209,7 @@ When DETACHED and content has grown below the viewport since detaching, show a s
 | Today | After |
 |---|---|
 | `handleScrollNow`'s engage/disengage branches, `pendingProgrammaticScroll`, `userScrollInput`, `pinnedGeometry`, first-overflow force-pin (VL:969-1107) | `createFollowScroll` + reducer |
-| Pagination block inside `handleScrollNow` (VL:1110-1201) | A reducer effect `LoadOlder`, emitted only per I2. The anchor restore stays in VL, called by the binding. |
+| Pagination block inside `handleScrollNow` (VL:1110-1201) | A reducer effect `LoadOlder`, emitted only per I2. Keeping the reader's row stays in VL (`useOlderPageHold`). |
 | `captureHeadAnchor` turning `stickToBottom` off (`state.ts:156-160`) | Anchor capture no longer touches follow state. `stickToBottom` becomes a read-only projection of the controller's state, kept for existing readers. |
 | `isNearBottom` + 200 px + halving (`anchor.ts:66-85`) | Deleted; replaced by `REATTACH_PX`. |
 | Two ROs + no-RO fallback effect (VL:774-881) | The binding's two ROs. The no-RO fallback is deleted: CEF always has ResizeObserver, and jsdom tests use the existing RO shim. |
