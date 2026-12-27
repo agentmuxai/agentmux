@@ -173,6 +173,24 @@ fn nodes_needing_facts(nodes: &[Value]) -> Vec<(i64, String)> {
         .collect()
 }
 
+/// The site of each frame inside the page, once per site, with how many are of it: what a look at the page itself left out.
+pub async fn sites_of_frames(root: &mut CdpSession) -> Vec<Value> {
+    count_sites(&current_frames(root).await.0)
+}
+
+fn count_sites(frames: &[RawFrame]) -> Vec<Value> {
+    let mut sites: Vec<(&str, usize)> = Vec::new();
+    for f in frames.iter().filter(|f| f.parent_id.is_some()) {
+        // A blank frame, or one without a site of its own.
+        let site = if f.origin.contains("://") && f.origin != "://" { f.origin.as_str() } else { "no address" };
+        match sites.iter_mut().find(|(s, _)| *s == site) {
+            Some((_, n)) => *n += 1,
+            None => sites.push((site, 1)),
+        }
+    }
+    sites.into_iter().map(|(site, n)| json!({ "site": site, "count": n })).collect()
+}
+
 /// Every frame the pane has now, the main one first, and the sessions of the
 /// frames running in their own process.
 pub async fn current_frames(root: &mut CdpSession) -> (Vec<RawFrame>, Vec<super::cdp::AttachedTarget>) {
@@ -655,6 +673,18 @@ mod tests {
             origin: origin.into(),
             session: session.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn the_frames_of_a_page_are_counted_by_site_and_the_page_itself_is_not() {
+        let all = [
+            frame("0", None, "https://a.example", None),
+            frame("1", Some("0"), "https://pay.example", Some("s")),
+            frame("2", Some("1"), "https://pay.example", Some("s")),
+            frame("3", Some("0"), "", None),
+        ];
+        assert_eq!(count_sites(&all), vec![json!({ "site": "https://pay.example", "count": 2 }), json!({ "site": "no address", "count": 1 })]);
+        assert!(count_sites(&all[..1]).is_empty());
     }
 
     #[test]

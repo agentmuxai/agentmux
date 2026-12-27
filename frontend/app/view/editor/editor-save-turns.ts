@@ -9,7 +9,7 @@
  * never answered, and the saves after it would wait for good.
  */
 
-import { addWSCloseHandler, addWSReconnectHandler } from "@/app/store/ws";
+import { whenLost } from "./editor-connection";
 
 /** What a save knows of its turn. */
 export interface Turn {
@@ -21,23 +21,6 @@ export interface Turn {
 
 /** By tab: the end of the last save asked for. */
 const lastTurn = new Map<string, Promise<void>>();
-/** What ends each turn that is under way. */
-const running = new Set<() => void>();
-
-// A failed try to connect again closes too. What was asked for while the connection was down is only sent once it is back.
-let connected = true;
-const endAll = () => {
-    for (const end of [...running]) end();
-};
-addWSCloseHandler(() => {
-    if (connected) endAll();
-    connected = false;
-});
-addWSReconnectHandler(() => {
-    // A new connection and no close before it: a restarted server's address came before the old socket was seen closing.
-    if (connected) endAll();
-    connected = true;
-});
 
 /** Whether a save of `tab` is under way. */
 export const hasTurn = (tab: string): boolean => lastTurn.has(tab);
@@ -60,19 +43,18 @@ export function inTurn<T>(tab: string, save: (turn: Turn) => Promise<T>, lost: (
 function take<T>(waited: boolean, save: (turn: Turn) => Promise<T>, lost: () => T): Promise<T> {
     return new Promise<T>((resolve, reject) => {
         let live = true;
-        const end = () => {
+        const stop = whenLost(() => {
             live = false;
-            running.delete(end);
+            stop();
             // Runs inside the socket's own handlers: an error there would keep the page from connecting again.
             try {
                 resolve(lost());
             } catch (e) {
                 reject(e);
             }
-        };
-        running.add(end);
+        });
         save({ waited, live: () => live })
             .then(resolve, reject)
-            .finally(() => running.delete(end));
+            .finally(stop);
     });
 }
