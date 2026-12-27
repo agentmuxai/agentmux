@@ -25,23 +25,54 @@ pub(crate) struct Screen {
 
 /// The rectangle around every monitor's work area: a picture stops only there.
 pub(crate) fn desktop(screens: &[Screen]) -> Option<Area> {
-    screens.first().map(|s| s.work)
+    let edges = |(left, top, width, height): Area| (left, top, left + width, top + height);
+    let (left, top, right, bottom) = screens
+        .iter()
+        .map(|s| edges(s.work))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+    Some((left, top, right - left, bottom - top))
 }
 
 /// The monitor the pointer is on, or the nearest one.
-pub(crate) fn under(screens: &[Screen], _pointer: (i32, i32)) -> Option<Screen> {
-    screens.first().copied()
+pub(crate) fn under(screens: &[Screen], pointer: (i32, i32)) -> Option<Screen> {
+    // The squared distance from the pointer to a monitor: 0 on it.
+    let away = |(left, top, width, height): Area| {
+        let outside = |at: i32, from: i32, len: i32| (from - at).max(at - (from + len - 1)).max(0) as i64;
+        let (x, y) = (outside(pointer.0, left, width), outside(pointer.1, top, height));
+        x * x + y * y
+    };
+    screens.iter().copied().min_by_key(|s| away(s.bounds))
 }
 
 /// A size in DIP, in the physical pixels of a monitor at `scale`.
-pub(crate) fn sized(size_dip: (f64, f64), _scale: f64) -> (i32, i32) {
-    (size_dip.0.round() as i32, size_dip.1.round() as i32)
+pub(crate) fn sized(size_dip: (f64, f64), scale: f64) -> (i32, i32) {
+    let px = |dip: f64| ((dip * scale).round() as i32).clamp(MIN_DIM, MAX_DIM);
+    (px(size_dip.0), px(size_dip.1))
 }
 
 /// Where a window of `size_dip` opens on `screen` for a picture left at `at`: there, moved as little as needed to be
 /// whole inside the work area.
-pub(crate) fn opening_place(_screen: &Screen, at: (i32, i32), _size_dip: (f64, f64)) -> (i32, i32) {
-    at
+pub(crate) fn opening_place(screen: &Screen, at: (i32, i32), size_dip: (f64, f64)) -> (i32, i32) {
+    let ((w, h), (left, top, width, height)) = (sized(size_dip, screen.scale), screen.work);
+    let (x, y, _, _) = crate::commands::window_pool::clamp_rect_within(at.0, at.1, w, h, left, top, width, height);
+    (x, y)
+}
+
+/// Where the picture was when the pane was let go, for the window that opens there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Landing {
+    /// The picture's top-left.
+    pub at: (i32, i32),
+    /// The pointer, and the monitor under it: the one the window opens on.
+    pub pointer: (i32, i32),
+    pub screen: Option<Screen>,
+}
+
+impl Landing {
+    /// The top-left for a window of `size_dip` (`opening_place`).
+    pub fn open_at(&self, size_dip: (f64, f64)) -> (i32, i32) {
+        self.screen.map_or(self.at, |screen| opening_place(&screen, self.at, size_dip))
+    }
 }
 
 #[cfg(test)]

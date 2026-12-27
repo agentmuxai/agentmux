@@ -182,6 +182,7 @@ mod win {
     };
 
     use crate::commands::live_follow_picture::{compose, crop_bgra, crop_rect, Landed, LandedPictures, Wash};
+    use crate::commands::tear_monitors::{desktop, sized, under, Area, Landing, Screen};
     use crate::state::AppState;
 
     const CLASS_NAME: &str = "AgentMuxLiveFollow";
@@ -193,6 +194,8 @@ mod win {
     const WM_FOLLOW_RESIZE: u32 = WM_APP + 0x63;
     /// Sent to the picture's window: fade to the opacity in `TARGET_ALPHA`.
     const WM_FOLLOW_FADE: u32 = WM_APP + 0x64;
+    /// Sent to the picture's window: the pointer reached a monitor of another scale, paint at the follower's size.
+    const WM_FOLLOW_RESCALE: u32 = WM_APP + 0x65;
     const TIMER_ID: usize = 1;
     /// The timer of a fade: a step of `fade_step` every `FADE_TICK_MS`, about 120 ms from solid to faded.
     const FADE_TIMER_ID: usize = 2;
@@ -201,9 +204,6 @@ mod win {
     const FAILSAFE_MS: u32 = 120_000;
     /// How long a picture stays after the drag ends: the real window is promoted at its place meanwhile.
     const GRACE_MS: u32 = 1_500;
-    /// The window sizes taken from the page, in physical pixels.
-    const MIN_DIM: i32 = 100;
-    const MAX_DIM: i32 = 8_000;
     /// The JPEG quality a pane's window is pictured at for `capture`.
     const CAPTURE_QUALITY: u8 = 80;
 
@@ -216,19 +216,21 @@ mod win {
         offset: (i32, i32),
         /// The grab the pane was pressed with, physical pixels, kept as is across resizes.
         grab: (i32, i32),
-        /// DIP to the source window's physical pixels.
+        /// DIP to the physical pixels of the monitor the picture is sized for: the one under the pointer.
         scale: f64,
+        /// The size wanted now, DIP: the pane's own, or the landing rect's (`resize`).
+        size_dip: (f64, f64),
+        /// The monitors as they were when the drag began.
+        screens: Vec<Screen>,
+        /// Where the picture stops: around all of them (`tear_monitors::desktop`). Fixed for the drag.
+        desktop: Option<Area>,
+        /// A change of scale is being painted: that paint places the picture, a move does not.
+        rescaling: bool,
         /// The picture as first shown, BGRA at `source_size`: another size is resized from it (`compose`).
         source: Arc<Vec<u8>>,
         source_size: (i32, i32),
         /// Screen y below which a window tab's picture is shown; a pane has none and shows everywhere.
         tear_line_y: Option<i32>,
-        /// A pane's picture stays on the monitor its window is on: that monitor's work area, physical pixels
-        /// (left, top, width, height). Carried onto a second monitor, the whole picture jumped across the
-        /// moment its corner passed the edge (the operator, 2026-11-12: "simply not allow the pane to make
-        /// out of the monitor agentmux is running on, so it behaves like a typical edge of the screen").
-        /// A window tab has none: it is torn off onto whichever monitor it is carried to.
-        home: Option<(i32, i32, i32, i32)>,
         /// The body of the layout a pane's drag began in, screen pixels (left, top, right, bottom): the picture
         /// is not shown over it (`picture_wanted`). None for a window tab, and for a pane whose page gave none.
         quiet: Option<(i32, i32, i32, i32)>,
@@ -238,7 +240,7 @@ mod win {
         /// Where the hook last saw the cursor, screen pixels: a new size is placed around it (`resize`).
         cursor: Option<(i32, i32)>,
         shown: bool,
-        /// Where the picture was last put (clamped to the work area).
+        /// Where the picture was last put (clamped to the desktop).
         last: (i32, i32),
         /// `landing` has handed `last` to a promote.
         landed: bool,
@@ -324,13 +326,11 @@ mod win {
             (if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }, origin.x, origin.y, client.right - client.left)
         };
         let px = |dip: f64| (dip * scale).round() as i32;
-        let size = (
-            px(num(args, "windowWidth")?).clamp(MIN_DIM, MAX_DIM),
-            px(num(args, "windowHeight")?).clamp(MIN_DIM, MAX_DIM),
-        );
+        let size_dip = (num(args, "windowWidth")?, num(args, "windowHeight")?);
+        let size = sized(size_dip, scale);
         let offset = (px(num(args, "offsetX")?), px(num(args, "offsetY")?));
         let tear_line_y = args.get("tearLineY").and_then(|v| v.as_f64()).map(|line| client_top + px(line));
-        let home = if tear_line_y.is_none() { crate::app::window_work_area_physical(source as isize) } else { None };
+        let screens = crate::app::all_screens();
         let quiet = if tear_line_y.is_none() { quiet_area(args, (client_left, client_top), client_width)? } else { None };
         let bgra = Arc::new(decode_bgra(&jpeg, size.0 as u32, size.1 as u32)?);
 
@@ -345,10 +345,13 @@ mod win {
             offset: super::offset_within(offset, size, size),
             grab: offset,
             scale,
+            size_dip,
+            desktop: desktop(&screens),
+            screens,
+            rescaling: false,
             source: bgra,
             source_size: size,
             tear_line_y,
-            home,
             quiet,
             quiet_on: true,
             cursor: None,
@@ -390,13 +393,9 @@ mod win {
         }
     }
 
-    /// The size the page asks for (`windowWidth`, `windowHeight`, DIP), in the picture's physical pixels.
-    fn asked_size(args: &serde_json::Value, scale: f64) -> Result<(i32, i32), String> {
-        let px = |dip: f64| (dip * scale).round() as i32;
-        Ok((
-            px(num(args, "windowWidth")?).clamp(MIN_DIM, MAX_DIM),
-            px(num(args, "windowHeight")?).clamp(MIN_DIM, MAX_DIM),
-        ))
+    /// The size the page asks for (`windowWidth`, `windowHeight`), DIP.
+    fn asked_size(args: &serde_json::Value) -> Result<(f64, f64), String> {
+        Ok((num(args, "windowWidth")?, num(args, "windowHeight")?))
     }
 
     /// Give the picture another size (`windowWidth`, `windowHeight`, DIP): the shape of the rect the drop
@@ -410,10 +409,11 @@ mod win {
     pub fn resize(args: &serde_json::Value) -> Result<serde_json::Value, String> {
         let key = args.get("landingKey").and_then(|v| v.as_str());
         let adopt = args.get("adopt").and_then(|v| v.as_bool()).unwrap_or(false);
-        let (hwnd, size, kept, source, source_size) = {
+        let (hwnd, scale, size, kept, source, source_size) = {
             let mut guard = FOLLOWER.lock().map_err(|_| "follower state poisoned".to_string())?;
             let Some(f) = guard.as_mut() else { return Ok(serde_json::Value::Null) };
-            let size = asked_size(args, f.scale)?;
+            f.size_dip = asked_size(args)?;
+            let size = sized(f.size_dip, f.scale);
             if let Some(key) = key.filter(|_| adopt) {
                 f.pictures.adopt(key);
             }
@@ -422,17 +422,20 @@ mod win {
             if f.size == size && f.shows.as_deref() == shows {
                 return Ok(serde_json::Value::Null);
             }
-            (f.hwnd, size, kept, f.source.clone(), f.source_size)
+            (f.hwnd, f.scale, size, kept, f.source.clone(), f.source_size)
         };
         let shows = kept.as_ref().and(key).map(str::to_string);
         let bgra = kept.unwrap_or_else(|| Arc::new(compose(&source, source_size, size)));
         let mut guard = FOLLOWER.lock().map_err(|_| "follower state poisoned".to_string())?;
         // The picture ended, or another began, while this one was composed.
-        let Some(f) = guard.as_mut().filter(|f| f.hwnd == hwnd) else { return Ok(serde_json::Value::Null) };
+        // Or the pointer reached another scale meanwhile: that paint takes the size asked for (`rescale`).
+        let Some(f) = guard.as_mut().filter(|f| f.hwnd == hwnd && f.scale == scale) else {
+            return Ok(serde_json::Value::Null);
+        };
         f.size = size;
         f.shows = shows;
         f.offset = super::offset_within(f.grab, f.source_size, size);
-        let at = if f.shown { f.cursor.map(|cursor| place(cursor, f.offset, size, f.home)) } else { None };
+        let at = if f.shown { f.cursor.map(|cursor| place(cursor, f.offset, size, f.desktop)) } else { None };
         if let Some(at) = at {
             f.last = at;
         }
@@ -500,6 +503,15 @@ mod win {
     fn track(f: &mut Follower, x: i32, y: i32, over_other_window: bool) {
         f.cursor = Some((x, y));
         let hwnd = f.hwnd as HWND;
+        // The size follows the monitor under the pointer, so it changes once as the pointer crosses.
+        if let Some(screen) = under(&f.screens, (x, y)).filter(|s| s.scale != f.scale) {
+            f.scale = screen.scale;
+            f.size = sized(f.size_dip, f.scale);
+            f.offset = super::offset_within(f.grab, f.source_size, f.size);
+            f.shows = None;
+            f.rescaling = true;
+            unsafe { PostMessageW(hwnd, WM_FOLLOW_RESCALE, 0, 0) };
+        }
         let quiet = if f.quiet_on { f.quiet } else { None };
         if !super::picture_wanted((x, y), f.tear_line_y, over_other_window, quiet) {
             if f.shown {
@@ -519,8 +531,11 @@ mod win {
             }
             return;
         }
-        let (px, py) = place((x, y), f.offset, f.size, f.home);
+        let (px, py) = place((x, y), f.offset, f.size, f.desktop);
         f.last = (px, py);
+        if f.shown && f.rescaling {
+            return;
+        }
         let (insert_after, flags) = if f.shown {
             (std::ptr::null_mut(), SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
         } else {
@@ -531,14 +546,36 @@ mod win {
         unsafe { SetWindowPos(hwnd, insert_after, px, py, 0, 0, flags) };
     }
 
-    /// Where the picture goes for the cursor: at its offset, pulled inside a work area, as the window promote
-    /// does, so the real window opens exactly here. The area is `home` for a pane (its window's monitor), and
-    /// for a window tab the monitor the picture lands on.
-    fn place(cursor: (i32, i32), offset: (i32, i32), size: (i32, i32), home: Option<(i32, i32, i32, i32)>) -> (i32, i32) {
-        let (ox, oy) = super::follow_origin(cursor, offset);
-        match home.or_else(|| crate::app::get_monitor_work_area_physical(ox, oy)) {
+    /// Where the picture goes for the cursor: at its offset, stopped only by the outer edges of the desktop, so it
+    /// may lie across two monitors, as a window does.
+    fn place(cursor: (i32, i32), offset: (i32, i32), size: (i32, i32), desktop: Option<Area>) -> (i32, i32) {
+        match desktop {
             Some(area) => super::place_within(cursor, offset, size, area),
-            None => (ox, oy),
+            None => super::follow_origin(cursor, offset),
+        }
+    }
+
+    /// Picture thread: paint the picture at the size for the monitor now under the pointer, and put it in place in
+    /// the same call, so the grabbed spot stays under the pointer. Composed outside the follower's lock.
+    unsafe fn rescale(hwnd: HWND) {
+        let taken = FOLLOWER.lock().ok().and_then(|g| {
+            g.as_ref().filter(|f| f.hwnd == hwnd as usize).map(|f| (f.source.clone(), f.source_size, f.size))
+        });
+        let Some((source, source_size, size)) = taken else { return };
+        let bgra = compose(&source, source_size, size);
+        let at = {
+            let Ok(mut guard) = FOLLOWER.lock() else { return };
+            // Another crossing since: its own message composes.
+            let Some(f) = guard.as_mut().filter(|f| f.hwnd == hwnd as usize && f.size == size) else { return };
+            f.rescaling = false;
+            let at = f.cursor.filter(|_| f.shown).map(|cursor| place(cursor, f.offset, size, f.desktop));
+            if let Some(at) = at {
+                f.last = at;
+            }
+            at
+        };
+        if let Err(e) = paint(hwnd, &bgra, size, at) {
+            tracing::warn!(target: "dnd:tearoff", error = %e, "[live-follow] the picture could not be rescaled");
         }
     }
 
@@ -570,7 +607,7 @@ mod win {
         };
         let guard = FOLLOWER.lock().map_err(|_| "follower state poisoned".to_string())?;
         let Some(f) = guard.as_ref() else { return Ok(None) };
-        let size = asked_size(args, f.scale)?;
+        let size = sized(asked_size(args)?, f.scale);
         if f.pictures.kept_for(key, size).is_some() {
             return Ok(None);
         }
@@ -643,13 +680,14 @@ mod win {
         PICTURE_HELD.load(Ordering::Acquire)
     }
 
-    /// Where the real window should open: the picture's last place, if the picture is on screen. Handed out
-    /// once, so a later tear-off can't reuse it.
-    pub fn landing() -> Option<(i32, i32)> {
+    /// Where the real window should open: the picture's last place and the monitor under the pointer, if the
+    /// picture is on screen. Handed out once, so a later tear-off can't reuse it.
+    pub fn landing() -> Option<Landing> {
         let mut guard = FOLLOWER.lock().ok()?;
         let f = guard.as_mut().filter(|f| f.shown && !f.landed)?;
+        let pointer = f.cursor?;
         f.landed = true;
-        Some(f.last)
+        Some(Landing { at: f.last, pointer, screen: under(&f.screens, pointer) })
     }
 
     /// Escape: the tear-off is cancelled, so the picture goes at once.
@@ -845,6 +883,10 @@ mod win {
                 DestroyWindow(hwnd);
                 0
             }
+            WM_FOLLOW_RESCALE => {
+                rescale(hwnd);
+                0
+            }
             WM_FOLLOW_GRACE => {
                 SetTimer(hwnd, TIMER_ID, GRACE_MS, None);
                 0
@@ -933,22 +975,6 @@ mod tests {
         assert_eq!(fade_step(77, 77), 77);
         assert_eq!(fade_step(250, 255), 255);
         assert_eq!(fade_step(5, 0), 0);
-    }
-
-    #[test]
-    fn a_panes_picture_stops_whole_at_the_edge_of_its_monitor_while_the_cursor_goes_on() {
-        // A 1920 by 1040 work area, with a second monitor to its right. The picture is 600 by 400, held at (100, 20).
-        let (home, size, offset) = ((0, 0, 1920, 1040), (600, 400), (100, 20));
-        // Well inside: at its offset from the cursor.
-        assert_eq!(place_within((900, 500), offset, size, home), (800, 480));
-        // Its right edge would pass the monitor's: it stops flush with the edge.
-        assert_eq!(place_within((1700, 500), offset, size, home), (1320, 480));
-        // The cursor is on the second monitor, corner and all: the picture is still on the first, whole.
-        assert_eq!(place_within((2600, 500), offset, size, home), (1320, 480));
-        // The other edges stop it the same way, and a monitor that does not start at 0 is its own area.
-        assert_eq!(place_within((50, -300), offset, size, home), (0, 0));
-        assert_eq!(place_within((900, 2000), offset, size, home), (800, 640));
-        assert_eq!(place_within((100, 500), offset, size, (1920, 0, 2560, 1400)), (1920, 480));
     }
 
     #[test]
