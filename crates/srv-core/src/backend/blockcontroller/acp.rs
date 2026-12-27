@@ -1190,7 +1190,8 @@ impl Controller for AcpController {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
         }
         let (vertex, vertex_project, signs_in_with) =
-            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
+            vertex_route::at_launch(&provider, &cmd, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())
+                .inspect_err(|_| crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, None))?; // no address from the last run
         crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, signs_in_with.as_ref());
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
