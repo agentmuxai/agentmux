@@ -232,7 +232,7 @@ A menu opened from a themed pane should look like the pane. Mechanism: **a scope
 - A pick on an agent's pane, None included, is saved with the agent. Its other open panes keep theirs.
 - While the agent is `border`, a new Border Color on a pane changes that pane's backdrop with it.
 - The agent launched again in a pane it already ran in leaves the pane's backdrop as it is.
-- Existing agents get one once (migration 0061). An agent with a backdrop on a saved pane keeps it: every pane keeps its own, and the one most of its panes have is saved with the agent (between equals, the first pane by id). Every other agent is `border`, and its saved panes with no backdrop and no `bg` get its hue. A backdrop removed before this can't be told from one never set, so such a pane gets one once.
+- Existing agents get one once (migration 0061). An agent with a backdrop on a saved pane keeps it: every pane keeps its own, and the one most of its panes have is saved with the agent (between equals, the first pane by id). Every other agent is `border`, and its saved panes with no backdrop and no `bg` get the hue of the border each shows (the pane's own pick, the colour it was opened with, then the agent's). A backdrop removed before this can't be told from one never set, so such a pane gets one once.
 - An agent moved to another computer takes its border colour and its backdrop with it.
 
 ## 10. The UI

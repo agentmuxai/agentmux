@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::backend::agent_backdrop::{readable, record_for, CONTENT_TYPE, FOLLOW_BORDER, META_KEY};
 use crate::backend::obj::{self, Block};
-use crate::backend::palette::slot_by_id;
+use crate::backend::palette::{slot_by_id, slot_of_hsl_hue};
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::store::{AgentContent, Store};
 use crate::backend::storage::StoreError;
@@ -122,10 +122,7 @@ fn give(
         if pane.meta.contains_key(META_KEY) || !obj::meta_get_string(&pane.meta, "bg", "").is_empty() {
             continue;
         }
-        // The hue of the border the pane shows: its own pick, else the agent's colour.
-        let hex = slot_by_id(&obj::meta_get_string(&pane.meta, "frame:color", ""))
-            .map_or_else(|| color.clone(), |slot| slot.hex.clone());
-        if let Some(record) = record_for(FOLLOW_BORDER, &hex) {
+        if let Some(record) = record_for(FOLLOW_BORDER, &border_color(&pane, &color)) {
             pane.meta.insert(META_KEY.to_string(), record);
             if let Err(e) = store.update(&mut pane) {
                 tracing::warn!(block_id = %pane.oid, error = %e, "agent_backdrop: skipped a pane");
@@ -133,6 +130,25 @@ fn give(
         }
     }
     Ok(())
+}
+
+/// The colour of the border the pane shows, in the frontend's order (`resolvePaneIdentity`): its own pick
+/// (`frame:color`, or an older HSL `frame:hue`), the colour it was opened with, then the agent's.
+fn border_color(pane: &Block, agent_color: &str) -> String {
+    // A slot id or a `#rrggbb`.
+    let as_hex = |value: String| slot_by_id(&value).map_or(value, |slot| slot.hex.clone());
+    let pick = obj::meta_get_string(&pane.meta, "frame:color", "");
+    if !pick.is_empty() {
+        return as_hex(pick);
+    }
+    if let Some(slot) = pane.meta.get("frame:hue").and_then(Value::as_f64).and_then(slot_of_hsl_hue) {
+        return slot.hex.clone();
+    }
+    let opened = obj::meta_get_string(&pane.meta, "frame:activebordercolor", "");
+    if !opened.is_empty() {
+        return as_hex(opened);
+    }
+    agent_color.to_string()
 }
 
 /// The pick most of the panes have, as `ui:backdrop` holds it; between equals, the first pane's.
@@ -224,6 +240,23 @@ mod tests {
         assert_eq!(backdrop(&store, "p1"), Some(hue("teal")));
         // The pane's own border colour, where it has one.
         assert_eq!(backdrop(&store, "p2"), Some(hue("amber")));
+    }
+
+    #[test]
+    fn the_hue_is_that_of_the_border_the_pane_shows() {
+        let store = Store::open_in_memory().unwrap();
+        let id = agent(&store, "one", "teal", 0);
+        // The panes were opened while the agent was rose; 222 is an older HSL pick that reads as blue.
+        let rose = hex("rose");
+        agent_pane(&store, "p1", &id, json!({ "frame:hue": 222, "frame:activebordercolor": rose }));
+        agent_pane(&store, "p2", &id, json!({ "frame:activebordercolor": rose }));
+        agent_pane(&store, "p3", &id, json!({ "frame:color": "amber", "frame:hue": 222 }));
+
+        run(&store);
+
+        assert_eq!(backdrop(&store, "p1"), Some(hue("blue")));
+        assert_eq!(backdrop(&store, "p2"), Some(hue("rose")));
+        assert_eq!(backdrop(&store, "p3"), Some(hue("amber")));
     }
 
     #[test]
