@@ -35,14 +35,14 @@ body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}
 
 const box = (w: number, h = w) => `<i style="display:inline-block;flex:none;width:${w}px;height:${h}px;background:#888"></i>`;
 const tag = (text: string, cls = "", tone = "neutral") => `<span class="ui-tag ui-tag--chip ui-tag--${tone} ui-tag--sm ${cls}">${text}</span>`;
-const seat = `<span class="swarm-seat-slot">${tag("Worker", "swarm-seat-badge")}</span>`;
+const seat = `<span class="swarm-seat-slot">${tag("Worker", "swarm-seat-badge ui-tag--xs").replace(" ui-tag--sm", "")}</span>`;
 const model = `<span class="ui-tag-anchor">${tag("Sonnet 5.5", "swarm-model-tag")}</span>`;
 
 /** Every mark a local agent's row can carry after its model, in the row's order. */
 const EVERY_MARK = [
     tag("Steady · 3/15 · 2 initiatives", "swarm-supervisor-words"),
     tag("No pane", "", "ok"),
-    tag("MuxAPI only"),
+    `<span data-testid="swarm-gate-chip">${tag("MuxAPI only")}</span>`,
     tag("Privacy: limited"),
     `<span class="block-frame-unseen-turns" style="width:6px;height:6px"></span>`,
     `<span class="messages-unread-chip"><span class="ui-pill ui-pill--accent">${box(10)}12</span></span>`,
@@ -81,15 +81,17 @@ interface Row {
 }
 
 /** A row as `RowHead` lays it out. */
-function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", stopped = false }: Row = {}): string {
+function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", stopped = false }: Row = {}, zoom = 1): string {
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
-    return `<div class="pane" style="width:${width}px"><div class="swarm-tree" id="${id}"><div class="swarm-agent-group"><div class="swarm-agent-row">
+    return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="swarm-agent-group"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
 <div class="swarm-row-line"><span class="swarm-row-status">${status(stopped ? "idle" : state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span>${seat}${model}${marks}</div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div>`;
 }
 
+// Pane widths, before the pane's own 200% zoom halves them.
+const ZOOMED = [128, 280, 300, 520];
 const LONG_NAME = "Quillmaster-the-third-of-its-name";
 // From the narrowest a pane goes (128 px) up.
 const WIDTHS = [128, 160, 200, 240, 260, 280, 281, 300, 320, 360, 400, 440, 480, 520, 560, 700, 900];
@@ -103,6 +105,17 @@ const SETS: Array<[string, Row]> = [
 ];
 
 const MEASURE = `
+// Tags that share a line must share its top and bottom.
+const unevenTags = (line) => {
+  const tags = [...line.querySelectorAll('.ui-tag, .ui-pill, .swarm-agent-collapsed-count')].map((el) => ({ words: el.textContent, box: el.getBoundingClientRect() })).sort((a, b) => a.box.top - b.box.top);
+  const rows = [];
+  for (const t of tags) {
+    const row = rows.find((r) => Math.abs((r[0].box.top + r[0].box.bottom) - (t.box.top + t.box.bottom)) < r[0].box.height);
+    if (row) row.push(t); else rows.push([t]);
+  }
+  return rows.flatMap((r) => r.filter((t) => Math.abs(t.box.top - r[0].box.top) > 0.5 || Math.abs(t.box.bottom - r[0].box.bottom) > 0.5)
+    .map((t) => t.words + ' ' + t.box.top.toFixed(1) + '-' + t.box.bottom.toFixed(1) + ' beside ' + r[0].words + ' ' + r[0].box.top.toFixed(1) + '-' + r[0].box.bottom.toFixed(1)));
+};
 const result = {};
 for (const tree of document.querySelectorAll('.swarm-tree')) {
   const r = tree.querySelector('.swarm-agent-row');
@@ -135,8 +148,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     statusWhole: !status || (whole(status) && R(status).right <= rr.right + 0.5),
     supervisor: q('.swarm-supervisor-chip') ? R(q('.swarm-supervisor-chip')).width >= 14 && R(q('.swarm-supervisor-chip')).right <= rr.right + 0.5 : null,
     cutTags: [...line.querySelectorAll('.ui-tag')].filter((el) => !whole(el)).map((el) => el.textContent),
-    seatHeight: Math.round(R(q('.swarm-seat-badge')).height),
-    modelHeight: Math.round(R(q('.swarm-model-tag')).height),
+    uneven: unevenTags(line),
     iconLeft: +(R(icon).left - rr.left).toFixed(1),
     wrappedLeft: wrappedLefts.length ? +(Math.min(...wrappedLefts) - rr.left).toFixed(1) : null,
     summaryLeft: parseFloat(getComputedStyle(tree.querySelector('.swarm-activity-summary')).paddingLeft),
@@ -157,8 +169,7 @@ interface Measured {
     statusWhole: boolean;
     supervisor: boolean | null;
     cutTags: string[];
-    seatHeight: number;
-    modelHeight: number;
+    uneven: string[];
     iconLeft: number;
     wrappedLeft: number | null;
     actions: { tops: number; ownLine: boolean; past: number } | null;
@@ -171,7 +182,10 @@ const each = (check: (m: Measured, set: string, width: number) => void) => {
 };
 
 if (BROWSER) beforeAll(async () => {
-    const html = SETS.flatMap(([set, options]) => WIDTHS.map((w) => row(`${set}-${w}`, w, options))).join("");
+    const html = [
+        ...SETS.flatMap(([set, options]) => WIDTHS.map((w) => row(`${set}-${w}`, w, options))),
+        ...ZOOMED.map((w) => row(`zoomed-${w}`, w, { marks: EVERY_MARK }, 2)),
+    ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${html}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -236,8 +250,9 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
         each((m, set, w) => expect(m.summaryLeft, `${set} at ${w}px`).toBe(w > 280 ? 66 : 14));
     });
 
-    it("draws the role badge the height of the tags beside it, not stretched by its slot", () => {
-        each((m, set, w) => expect(m.seatHeight, `${set} at ${w}px`).toBe(m.modelHeight));
+    it("gives the tags on one line the same top and bottom, whatever their size or wrapper, zoomed or not", () => {
+        each((m, set, w) => expect(m.uneven, `${set} at ${w}px`).toEqual([]));
+        for (const w of ZOOMED) expect(measured[`zoomed-${w}`].uneven, `at ${w}px, 200%`).toEqual([]);
     });
 
     it("keeps a stopped agent's Start and Open together, on a line of their own in a thin pane", () => {
