@@ -19,7 +19,7 @@ import { useAgentList } from "@/app/view/agent/use-agent-list";
 import { describeCron } from "../warden-jobs/jobs-format";
 import { EVENT_SOURCES, eventSourceLabel, isTriggerOff, triggerKindLabel } from "./drone-trigger-kind";
 import type { DroneViewModel } from "./drone-model";
-import { Whole, WholeSelect } from "./drone-whole";
+import { breakable, Whole, WholeSelect } from "./drone-whole";
 import { noCostStep, NO_COST_TIMEOUT_MINUTES, type NoCostStep } from "./drone-no-cost";
 
 /** A trigger's editable fields, as text (numbers blank when unset), mirroring the Jobs editor's draft. */
@@ -334,7 +334,7 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
                     <Field
                         label={t("jobs.fields.cron")}
                         layout="compact"
-                        hint={props.form.cron.trim() ? describeCron(props.form.cron, props.form.tz || "UTC") : undefined}
+                        hint={props.form.cron.trim() ? breakable(describeCron(props.form.cron, props.form.tz || "UTC")) : undefined}
                         description={t("jobs.fields.cronHelp")}
                     >
                         <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} />

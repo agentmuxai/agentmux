@@ -12,8 +12,9 @@ import { Select } from "@/app/element/ui";
 /** A choice longer than this is cut a step sooner than a short one. */
 const LONG = 14;
 
-/** An id ("agent.turn_ended") has no space to wrap at: let it break after its dots and underscores. */
-const breakable = (text: string) => text.replace(/[._](?=\S)/g, "$&\u200B");
+/** An id or a zone name ("agent.turn_ended", "Europe/Berlin") has no space to wrap at: let it break after its dots,
+ *  underscores and slashes. */
+export const breakable = (text: string) => text.replace(/[._/](?=\S)/g, "$&\u200B");
 
 /** A box's choice or example in words. Hidden from assistive tech, which has it from the box. */
 export const Whole = (p: { text: string | undefined; example?: boolean }): JSX.Element => (
