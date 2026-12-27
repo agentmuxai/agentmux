@@ -92,6 +92,14 @@ fn returned_calls(line: &Value) -> Vec<HelperChange> {
         .collect()
 }
 
+/// Whether a raw stream line could be one `changes_in` reads: a check on the text, for a reader that parses only
+/// the lines it needs (a container's). Every line `changes_in` acts on passes it.
+pub fn may_change_helpers(line: &str) -> bool {
+    ["task_started", "task_updated", "task_notification"].iter().any(|kind| line.contains(kind))
+        || line.contains("\"tool_result\"")
+            && ["\"completed\"", "\"is_error\":true", "\"is_error\": true"].iter().any(|end| line.contains(end))
+}
+
 /// Read one parsed line of an agent's stdout for its helpers. Cheap for the lines that say nothing.
 pub fn note_stream_line(parent_block_id: &str, line: &Value) {
     let Some(watcher) = super::global() else {

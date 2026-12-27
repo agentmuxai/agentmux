@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::super::types::*;
 use super::super::SubagentWatcher;
-use super::changes_in;
+use super::{changes_in, may_change_helpers};
 use crate::backend::eventbus::EventBus;
 
 const BLOCK: &str = "live-end-block";
@@ -135,6 +135,23 @@ fn a_helper_started_again_is_running_again() {
     assert_eq!(pane.status("again"), SubAgentStatus::Active);
 }
 
+/// A container's reader parses only the lines that pass the text check.
+#[test]
+fn every_line_that_changes_a_helper_passes_the_containers_text_check() {
+    for line in [
+        notification("a", "completed"),
+        json!({"type": "system", "subtype": "task_started", "task_id": "a", "task_type": "local_agent"}),
+        json!({"type": "system", "subtype": "task_updated", "task_id": "a", "patch": {"status": "killed"}}),
+        result("a", json!({"status": "completed"}), false),
+        result("a", json!("Error: interrupted"), true),
+    ] {
+        assert!(!changes_in(&line).is_empty(), "{line}");
+        assert!(may_change_helpers(&line.to_string()), "{line}");
+    }
+    // An ordinary tool result is not parsed for it.
+    assert!(!may_change_helpers(&result("a", json!("file contents"), false).to_string()));
+}
+
 #[test]
 fn lines_that_name_no_helper_change_nothing() {
     for line in [
@@ -151,7 +168,7 @@ fn lines_that_name_no_helper_change_nothing() {
 }
 
 #[test]
-fn maop_probe_a_stopped_helper_stays_stopped_when_its_last_line_is_read_late() {
+fn a_stopped_helper_stays_stopped_when_its_last_line_is_read_late() {
     let pane = Pane::new();
     pane.helper("late");
     pane.hears(notification("late", "killed"));

@@ -193,7 +193,7 @@ pub(super) fn parent_tool_results(reader: impl BufRead) -> ParentResults {
             continue;
         };
         let launch = value.get("toolUseResult").is_some_and(|r| {
-            r.get("status").and_then(|v| v.as_str()) == Some("async_launched")
+            matches!(r.get("status").and_then(|v| v.as_str()), Some("async_launched" | "teammate_spawned"))
                 || r.get("isAsync").and_then(serde_json::Value::as_bool) == Some(true)
         });
         for block in content {
@@ -456,6 +456,12 @@ not json at all
         let got = parent_tool_results(Cursor::new(LAUNCH));
         assert_eq!(terminal_status(Some("toolu_bg"), &got, true), SubAgentStatus::Active);
         assert_eq!(terminal_status(Some("toolu_bg"), &got, false), SubAgentStatus::Abandoned, "its process is gone");
+    }
+
+    #[test]
+    fn a_teammates_start_is_not_a_return() {
+        let got = parent_tool_results(Cursor::new(LAUNCH.replace(r#""isAsync":true,"status":"async_launched""#, r#""status":"teammate_spawned""#)));
+        assert_eq!(terminal_status(Some("toolu_bg"), &got, true), SubAgentStatus::Active);
     }
 
     #[test]
