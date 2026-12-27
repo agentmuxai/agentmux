@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
     rows: [] as string[],
     defs: [] as { id: string; name: string; slug: string; is_seeded: number }[],
     defsFail: false,
-    go: vi.fn(async (_agent: { agent_id: string; name: string }) => {}),
+    go: vi.fn<(agent: { agent_id: string; name: string }) => Promise<void>>(async () => {}),
 }));
 vi.mock("@/app/store/trail-hooks", () => ({ asGesture: (run: () => Promise<void>) => run() }));
 vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "Here" }));
@@ -37,10 +37,12 @@ beforeEach(() => {
     h.defs = [
         { id: "uid-0", name: "Claude", slug: "claude", is_seeded: 1 },
         { id: "uid-1", name: "Name #2", slug: "name-2", is_seeded: 0 },
-        { id: "uid-2", name: "Ada", slug: "korp", is_seeded: 0 },
-        { id: "uid-3", name: "Korp", slug: "korp-old", is_seeded: 0 },
+        { id: "uid-2", name: "Ada", slug: "dora", is_seeded: 0 },
+        { id: "uid-3", name: "Dora", slug: "dora-old", is_seeded: 0 },
         { id: "uid-4", name: "Bo", slug: "twin", is_seeded: 0 },
         { id: "uid-5", name: "Cy", slug: "twin", is_seeded: 0 },
+        { id: "uid-6", name: "Éva", slug: "va", is_seeded: 0 },
+        { id: "uid-7", name: "éva", slug: "va-2", is_seeded: 0 },
     ];
     h.defsFail = false;
     h.go.mockClear();
@@ -51,7 +53,8 @@ describe("a link to an agent", () => {
         ["its id", "name-2", { agent_id: "uid-1", name: "Name #2" }],
         ["its id in other letter case", "NAME-2", { agent_id: "uid-1", name: "Name #2" }],
         ["its name", "name #2", { agent_id: "uid-1", name: "Name #2" }],
-        ["a name that is another agent's id too", "korp", { agent_id: "uid-3", name: "Korp" }],
+        ["a name that is another agent's id too", "dora", { agent_id: "uid-3", name: "Dora" }],
+        ["a name that differs from another only in an accented letter's case", "éva", { agent_id: "uid-7", name: "éva" }],
     ])("goes to the agent by %s", async (_how, id, agent) => {
         expect(await link(id)).toEqual({ ok: true });
         expect(h.go).toHaveBeenCalledWith(agent);

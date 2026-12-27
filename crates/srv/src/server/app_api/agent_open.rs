@@ -1185,8 +1185,8 @@ mod record_agent_open_launch_tests {
     fn agent_open_finds_an_agent_by_its_slug_after_its_uid_and_its_name() {
         let agents = vec![
             def_with_slug("uid-1", "Name #2", "name-2"),
-            def_with_slug("uid-2", "Ada", "korp"),
-            def_with_slug("uid-3", "Korp", "korp-old"),
+            def_with_slug("uid-2", "Ada", "dora"),
+            def_with_slug("uid-3", "Dora", "dora-old"),
             def("codex", "Codex", 1),
         ];
         let pick = |wanted| select_openable_agent(&agents, wanted).map(|a| a.id.as_str());
@@ -1194,7 +1194,7 @@ mod record_agent_open_launch_tests {
         for wanted in ["name-2", "Name-2", " name-2 ", "name #2", "uid-1"] {
             assert_eq!(pick(wanted), Ok("uid-1"), "{wanted}");
         }
-        assert_eq!(pick("korp"), Ok("uid-3"), "a name wins over another agent's slug");
+        assert_eq!(pick("dora"), Ok("uid-3"), "a name wins over another agent's slug");
         assert!(pick("codex").unwrap_err().starts_with("TEMPLATE_NOT_OPENABLE"));
         assert!(pick("").unwrap_err().starts_with("AGENT_NOT_FOUND"));
     }

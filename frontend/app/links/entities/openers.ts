@@ -71,11 +71,13 @@ async function linkedAgent(dest: AgentDestination): Promise<{ agent_id: string; 
     const { TabRpcClient } = await import("@/app/store/rpc-util");
     const all = (await RpcApi.ListAgentDefinitionsCommand(TabRpcClient).catch(() => null)) ?? [];
     const agents = all.filter((a) => !a.is_seeded);
-    const wanted = dest.id.trim().toLowerCase();
-    const bySlug = agents.filter((a) => a.slug.toLowerCase() === wanted);
+    // A to Z only, as srv folds: "Éva" and "éva" are two names.
+    const folded = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const wanted = folded(dest.id.trim());
+    const bySlug = agents.filter((a) => folded(a.slug) === wanted);
     const found =
         agents.find((a) => a.id === dest.id.trim()) ??
-        agents.find((a) => a.name.toLowerCase() === wanted) ??
+        agents.find((a) => folded(a.name) === wanted) ??
         (bySlug.length === 1 ? bySlug[0] : undefined);
     return found ? { agent_id: found.id, name: found.name } : asWritten;
 }

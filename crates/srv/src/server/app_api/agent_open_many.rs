@@ -144,14 +144,14 @@ mod tests {
     #[tokio::test]
     async fn an_agent_is_found_as_agent_open_finds_it() {
         let state = test_state();
-        for (id, name, slug) in [("om-a", "Ada", "korp"), ("om-b", "Korp", "korp-2"), ("om-c", "Cy", "twin"), ("om-d", "Di", "twin")] {
+        for (id, name, slug) in [("om-a", "Ada", "dora"), ("om-b", "Dora", "dora-2"), ("om-c", "Cy", "twin"), ("om-d", "Di", "twin")] {
             let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
             def.slug = slug.to_string();
             state.mstore.agent_def_insert(&mut def).unwrap();
         }
         state.mstore.test_force_slug("om-d", "twin").unwrap();
-        assert_eq!(resolve(&state, "korp").unwrap().id, "om-b", "a name wins over another agent's slug");
-        assert_eq!(resolve(&state, "KORP-2").unwrap().id, "om-b");
+        assert_eq!(resolve(&state, "dora").unwrap().id, "om-b", "a name wins over another agent's slug");
+        assert_eq!(resolve(&state, "DORA-2").unwrap().id, "om-b");
         let shared = resolve(&state, "twin").unwrap_err();
         assert!(shared.starts_with("AGENT_AMBIGUOUS"), "{shared}");
     }
