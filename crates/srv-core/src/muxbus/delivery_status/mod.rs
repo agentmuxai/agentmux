@@ -447,6 +447,17 @@ mod tests {
     }
 
     #[test]
+    fn a_call_refused_for_a_locked_keyring_is_said_at_once() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        keyring_refused_a_call();
+        let locked = status().keyring_locked;
+        fake::set_locked(false);
+        assert!(locked, "not left to the next tick");
+    }
+
+    #[test]
     fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
