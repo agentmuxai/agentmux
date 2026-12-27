@@ -137,10 +137,15 @@ pub(crate) fn added<'a>(text: &'a str, previous: Option<&str>) -> Vec<&'a str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !had.contains(l)).collect()
 }
 
-/// `text` with every line but the added ones left blank, so that added lines keep their paragraphs.
+/// `text` with every line but the added ones left blank, so that added lines keep their paragraphs. A kept heading or
+/// rule stays as a rule: it ends any lead-in above it, as it does in the whole text.
 fn in_place(text: &str, added: &[&str]) -> String {
     let added: std::collections::HashSet<&str> = added.iter().copied().collect();
-    text.lines().map(|l| if added.contains(l.trim()) { l } else { "" }).collect::<Vec<_>>().join("\n")
+    let kept = |line: &str| {
+        let line = line.trim_start_matches('>').trim();
+        if line.starts_with('#') || line == "---" || line == "***" { "---" } else { "" }
+    };
+    text.lines().map(|l| if added.contains(l.trim()) { l } else { kept(l) }).collect::<Vec<_>>().join("\n")
 }
 
 fn check_added(lines: &[&str], in_place: &str, against: Against) -> Result<(), Refusal> {
@@ -182,6 +187,15 @@ struct Lead {
     text: String,
 }
 
+/// What has been read under the lead-ins.
+#[derive(Default, PartialEq)]
+enum Under {
+    #[default]
+    Nothing,
+    List,
+    Table,
+}
+
 /// `text` cut where a sentence ends without a full stop: at a blank line, a heading, a list item and a table row. A
 /// line that only wraps the one before stays with it. A lead-in is read with what is under it.
 #[derive(Default)]
@@ -191,8 +205,7 @@ struct Blocks {
     /// Where a list under the open block would start.
     open_from: usize,
     leads: Vec<Lead>,
-    /// A list item has been read under the lead-ins.
-    listed: bool,
+    under: Under,
 }
 
 impl Blocks {
@@ -213,8 +226,7 @@ impl Blocks {
         } else if let Some(item) = item {
             self.item(indented.len() - line.len(), item);
         } else if line.starts_with('|') {
-            self.close();
-            self.out.push(line.to_string());
+            self.row(indented.len() - line.len(), line);
         } else if self.open.is_empty() {
             self.paragraph(line);
         } else {
@@ -229,7 +241,7 @@ impl Blocks {
         }
         if as_read(&self.open).ends_with(':') {
             self.leads.push(Lead { from: self.open_from, paragraphs: true, text: self.open.clone() });
-            self.listed = false;
+            self.under = Under::Nothing;
         }
         self.out.push(std::mem::take(&mut self.open));
     }
@@ -237,7 +249,7 @@ impl Blocks {
     fn heading(&mut self, line: &str) {
         self.close();
         self.leads.clear();
-        self.listed = false;
+        self.under = Under::Nothing;
         let read = as_read(line);
         let colon = read.ends_with(':');
         if colon || read.contains("always") || read.contains("never") {
@@ -248,22 +260,38 @@ impl Blocks {
         self.out.push(line.to_string());
     }
 
-    fn item(&mut self, indent: usize, item: &str) {
-        // A line that breaks off unfinished straight into a list leads it.
+    /// Ends the open block before a list item or table row, and gives the lead-in that reaches it at `indent`.
+    fn lead_for(&mut self, indent: usize) -> &str {
+        // A line that breaks off unfinished straight into a list or table leads it.
         if !self.open.is_empty() && !as_read(&self.open).ends_with(['.', '!', '?', ';', ':']) {
             self.leads.push(Lead { from: self.open_from, paragraphs: false, text: self.open.clone() });
         }
         self.close();
         self.leads.retain(|lead| lead.from <= indent);
-        let lead = self.leads.last().map_or("", |lead| &lead.text);
-        self.open = format!("{lead} {item}");
+        self.leads.last().map_or("", |lead| &lead.text)
+    }
+
+    fn item(&mut self, indent: usize, item: &str) {
+        self.open = format!("{} {item}", self.lead_for(indent));
         self.open_from = indent + 1;
-        self.listed = true;
+        self.under = Under::List;
+    }
+
+    fn row(&mut self, indent: usize, row: &str) {
+        // A table in the margin after a list is not part of it.
+        if indent == 0 && self.under == Under::List {
+            self.leads.clear();
+        }
+        let row = format!("{} {row}", self.lead_for(indent));
+        self.out.push(row);
+        if self.under == Under::Nothing {
+            self.under = Under::Table;
+        }
     }
 
     fn paragraph(&mut self, line: &str) {
-        // The list the lead-ins were for has ended.
-        if std::mem::take(&mut self.listed) {
+        // The list or table the lead-ins were for has ended.
+        if std::mem::take(&mut self.under) != Under::Nothing {
             self.leads.clear();
         }
         let goes_on = line.starts_with(char::is_lowercase);
