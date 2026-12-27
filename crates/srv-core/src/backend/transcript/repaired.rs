@@ -72,9 +72,12 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
     let close = || said().try_for_each(|i| incidents::append_ack(&path, &i.id, now_ms));
     let written = match last.filter(|l| owed(Some(l))) {
         None => close(),
-        Some(last) if tried && open.iter().any(|i| i.kind == INCIDENT_KIND) => {
+        Some(last) => {
             let line = if last.error.is_some() { AFTER_A_REPAIR } else { TRIED_AGAIN };
-            if said().any(|i| i.did.iter().any(|d| d == line)) {
+            // A start that tried says where things stand. One that tried nothing only corrects a line that no longer holds:
+            // another version's repair was given up.
+            let due = tried && open.iter().any(|i| i.kind == INCIDENT_KIND) || last.error.is_some() && said().next().is_some();
+            if !due || said().any(|i| i.did.iter().any(|d| d == line)) {
                 Ok(())
             } else {
                 let mut i = Incident::new(WAITING_KIND, "Some saved conversations are not put back yet", "srv");
@@ -83,7 +86,6 @@ fn say_if_owed(dir: &Path, db: &Path, tried: bool, now_ms: u64) {
                 incidents::append(&path, &i).and_then(|()| close())
             }
         }
-        Some(_) => Ok(()),
     };
     if let Err(e) = written {
         tracing::warn!(error = %e, "history repair: couldn't update the notice of what is still to be put back");

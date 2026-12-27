@@ -219,3 +219,22 @@ fn a_loss_is_not_laid_on_an_agent_that_is_only_owed_a_put_back() {
     let older: Last = serde_json::from_str(r#"{"at_ms":1,"damaged_zones":["agent:aa:current"]}"#).unwrap();
     assert!(older.put_back_only.is_empty(), "a record without the field still reads");
 }
+
+#[test]
+fn a_tried_again_line_is_corrected_by_a_start_that_tried_nothing_once_the_repair_was_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let record = |error: Option<&str>| {
+        let last = Last { at_ms: 3, restore_pending: true, error: error.map(String::from), damaged_zones: vec![ELM.into()], ..Default::default() };
+        std::fs::write(repair::Paths::for_db(&db).last, serde_json::to_vec(&last).unwrap()).unwrap();
+    };
+    let said = || open(dir.path()).into_iter().filter(|i| i.kind == WAITING_KIND).map(|i| i.did.join(" ")).collect::<Vec<_>>();
+    write_incident(dir.path(), ELM, incident_for(ELM, "read")).unwrap();
+    record(None);
+    say_if_owed(dir.path(), &db, true, 5);
+    // Another version tries the repair and gives it up; this one has nothing to try.
+    record(Some("no space"));
+    say_if_owed(dir.path(), &db, false, 6);
+    let now = said();
+    assert!(now.len() == 1 && now[0].contains("after a repair that works"), "{now:?}");
+}
