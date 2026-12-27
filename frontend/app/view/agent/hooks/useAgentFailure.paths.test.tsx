@@ -1179,6 +1179,26 @@ describe("Take over and Move here", () => {
                 });
             });
 
+            it("the row stays, with its message, while the agent works in the other pane and completes turns there", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk({ onGoThere: vi.fn(), onMoveHere: vi.fn(async () => {}) });
+                    await flush();
+                    fire(held());
+                    restoreRefusedSendMock.mockClear();
+                    for (let turn = 0; turn < 3; turn++) {
+                        vi.advanceTimersByTime(20_000);
+                        fireEvent(BLOCK_ID, { type: "turn-ended", outcome: "completed", statsMerged: false, stoppingCleared: false });
+                    }
+                    await flush();
+                    expect(ui.row()?.actions.map((a) => a.label)).toEqual(expect.arrayContaining(["Go there", "Move here"]));
+                    expect(restoreRefusedSendMock).not.toHaveBeenCalled();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
             it("a move under way is left to end the row and to send the refused message", async () => {
                 await inRoot(async () => {
                     const [, set] = stored();

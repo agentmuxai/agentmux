@@ -595,6 +595,15 @@ async fn asks_for_the_address(state: &AppState, name: &str, id: &str) -> bool {
     crate::server::reactive::handle_reactive_register(axum::extract::State(state.clone()), None, axum::Json(req)).await.status().is_success()
 }
 
+/// The agent with a row of its own, which gives it a name.
+fn named(state: &AppState, agent: &Agent) -> String {
+    let name = format!("Starter-{}", &agent.uid[4..12]);
+    let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, &name, "claude", "agent", 1, "");
+    def.slug = name.to_lowercase();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    name
+}
+
 /// AgentMux was started again with a duplicate: nothing is registered, and the windows of both panes ask, in either order. The
 /// address is the pane that has the agent, also before its own window has asked, and what another agent sends goes there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -603,10 +612,7 @@ async fn after_a_restart_the_agents_address_is_the_pane_that_has_it() {
     for kind in ["persistent", "acp", "msp", "app-server", "subprocess"] {
         for duplicate_first in [true, false] {
             let Some(agent) = Agent::new(kind) else { return };
-            let name = format!("Starter-{}", &agent.uid[4..12]);
-            let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, &name, "claude", "agent", 1, "");
-            def.slug = name.to_lowercase();
-            state.mstore.agent_def_insert(&mut def).unwrap();
+            let name = named(&state, &agent);
             let holder = agent.pane(&state, None);
             let duplicate = agent.pane(&state, Some(&holder));
             for id in [&holder, &duplicate] {
@@ -636,6 +642,36 @@ async fn after_a_restart_the_agents_address_is_the_pane_that_has_it() {
             assert_eq!(address().as_deref(), Some(duplicate.as_str()), "{case}");
             state.reactive_handler.unregister_block(&duplicate);
             end(&[&duplicate]);
+        }
+    }
+}
+
+/// Two panes of an agent, and neither says where it is. The window of the one that will not run it asks first and gets the
+/// address. Once the agent runs, the address is the pane it runs in, whichever asked first, with nothing typed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn once_the_agent_runs_its_address_is_that_pane_whoever_asked_first() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        for other_first in [true, false] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let name = named(&state, &agent);
+            let (runs, other) = (agent.pane(&state, None), agent.pane(&state, None));
+            for id in [&runs, &other] {
+                change(&state, id, serde_json::json!({ "agentName": name }));
+            }
+            let address = || state.reactive_handler.block_for_uid(&agent.uid);
+            let case = format!("{kind}, the other pane asks first: {other_first}");
+
+            let first = if other_first { &other } else { &runs };
+            assert!(asks_for_the_address(&state, &name, first).await, "{case}");
+            assert_eq!(address().as_deref(), Some(first.as_str()), "{case}: nothing runs yet");
+            assert_eq!(show(&state, &runs), "running", "{case}");
+            assert_eq!(address().as_deref(), Some(runs.as_str()), "{case}: it runs");
+            assert_eq!(state.reactive_handler.get_agent(&name).map(|a| a.block_id).as_deref(), Some(runs.as_str()), "{case}: by name");
+            assert!(!asks_for_the_address(&state, &name, &other).await, "{case}: the other one asks again");
+            assert_eq!(address().as_deref(), Some(runs.as_str()), "{case}");
+            state.reactive_handler.unregister_block(&runs);
+            end(&[&runs, &other]);
         }
     }
 }
