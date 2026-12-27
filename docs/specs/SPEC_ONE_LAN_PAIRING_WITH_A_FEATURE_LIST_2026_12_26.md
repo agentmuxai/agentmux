@@ -107,7 +107,7 @@ The pairing (or the account) already proves each computer's install key. The key
 - **Settings › Devices:** the same rows, with phones below them.
 - **A tick grants that one computer and nobody else.** For paired and account computers the list decides, item by item. Ticking never changes a machine-wide switch: phones and older link pairings keep exactly the state they had. One machine-wide block, off by default, refuses every computer whatever its list says; its switch is in Settings under Paired devices, and each row shows it. A view cut by the block says why on the watching computer and comes back by itself once it is lifted.
 - **Unticking** takes effect at once: watching closes its open views ("Access ended by <computer>"), driving refuses the next send and leaves the view, Run refuses the next operation (one already running is not undone).
-- **Unpair** removes the list, revokes the viewer token and closes open views, on top of what unpairing does today.
+- **Unpair** removes the list, revokes the viewer token and closes open views, on top of what unpairing does today. Each side also forgets what it kept to watch the other, so nothing is left to reconnect with.
 - The host keeps showing who is watching and who is driving, as the remote-panes spec says. Each change is an Audit row.
 
 ### 6.1 Who may change a list

@@ -28,6 +28,7 @@ use crate::backend::lan::gate::Surface;
 use crate::backend::reactive::types::LanOrigin;
 use crate::backend::remote_panes::by_list::{self, Offered};
 use crate::backend::remote_panes::host::{stopped_letting, Host};
+use crate::backend::remote_panes::pane::Panes;
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::backend::tower::peers::{Peer, Peers};
 use crate::server::lan_gate::layer::OriginExt;
@@ -219,6 +220,20 @@ async fn forget(peers: &'static Peers, id: String) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => tracing::warn!(error = %e, "viewer offer: could not forget an earlier pairing"),
         Err(e) => tracing::warn!(error = %e, "viewer offer: forgetting an earlier pairing did not finish"),
+    }
+}
+
+/// The pairing with `install_id` ended, from either side: what this computer kept to watch it goes, and its open views
+/// end. Kept, it would go on answering a click in Fleet with a view that reconnects for ever.
+pub(crate) fn unpaired(panes: &Panes, install_id: &str) {
+    if install_id.is_empty() {
+        return;
+    }
+    for peer in panes.peers().computers().into_iter().filter(|p| p.install_id == install_id) {
+        match panes.peers().forget(&peer.id) {
+            Ok(()) => panes.end_computer(&peer.id),
+            Err(e) => tracing::warn!(error = %e, "lan unpair: could not forget what was kept to watch that computer"),
+        }
     }
 }
 

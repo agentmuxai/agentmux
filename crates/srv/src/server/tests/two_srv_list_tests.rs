@@ -195,6 +195,28 @@ async fn unpairing_from_either_side_leaves_no_device_and_no_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn unpairing_on_the_watching_computer_forgets_how_it_watched_and_ends_its_view() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-unpaired-here");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    // Another computer's pairing ending leaves it.
+    crate::server::lan_viewer_offer::unpaired(&panes, "another-install");
+    assert_eq!(peers.computers().len(), 1);
+
+    crate::server::lan_viewer_offer::unpaired(&panes, &own);
+    assert!(peers.computers().is_empty(), "nothing is left for a click to reconnect with");
+    let (reason, _) = ended(&pane).await;
+    assert_eq!(reason, "forgotten");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn removing_it_in_the_device_list_unticks_it_so_it_does_not_come_back() {
     let (host, own, mine) = host_with_my_computer();
     let dir = tempfile::tempdir().unwrap();

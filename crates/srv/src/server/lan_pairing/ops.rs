@@ -75,6 +75,11 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     let (who, why) = if by == "me" { ("operator", "unpaired here") } else { ("peer", "the other computer unpaired") };
     crate::server::lan_computers::end_list(state, install_id, who, why);
     wan.lan_pairing_end(install_id, now, by).ok()?;
+    // This computer's own side of it, what it kept to watch that one. Keychain deletes may wait on the OS.
+    if let (Some(panes), Ok(runtime)) = (crate::backend::remote_panes::pane::Panes::installed(), tokio::runtime::Handle::try_current()) {
+        let install_id = install_id.to_string();
+        runtime.spawn_blocking(move || crate::server::lan_viewer_offer::unpaired(panes, &install_id));
+    }
     let others = wan.lan_pairings_list().unwrap_or_default();
     if !others.iter().any(|p| p.person_id == pairing.person_id) {
         let _ = wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &[], now);
