@@ -61,6 +61,51 @@ async fn a_lead_out_of_quota_cannot_work_and_the_reason_says_so() {
     assert_eq!(Desk(state).cannot_work(&block.oid), None);
 }
 
+/// What the desk says of a lead whose last turn failed with `failure`; `in_a_turn` is its controller's, and `None` is no controller.
+fn says_after(state: &AppState, failure: serde_json::Value, in_a_turn: Option<bool>) -> Option<String> {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert(META_LAST_FAILURE.to_string(), failure);
+    state.mstore.insert(&mut block).unwrap();
+    if let Some(in_a_turn) = in_a_turn {
+        crate::backend::agent_state::test_support::register_stub(&block.oid, "persistent", "running", in_a_turn);
+    }
+    let says = Desk(state.clone()).cannot_work(&block.oid);
+    crate::backend::blockcontroller::delete_controller(&block.oid);
+    says
+}
+
+/// After AgentMux restarts, a parked lead has no controller until something starts it. What its last turn failed on is still stored.
+#[tokio::test]
+async fn a_lead_with_no_controller_that_is_out_of_quota_or_signed_out_cannot_work() {
+    let (state, now) = (test_state(), agentmux_common::time::now_ms_u64());
+    let limit = serde_json::json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": now + 3_600_000});
+    let why = says_after(&state, limit, None).expect("it can't work now");
+    assert!(why.starts_with("Out of quota until "), "{why}");
+
+    let refused = serde_json::json!({"code": "auth", "title": "Sign-in refused", "detail": "", "retryable": false});
+    assert_eq!(says_after(&state, refused, None).as_deref(), Some("Needs sign-in"));
+
+    let no_license = serde_json::json!({"code": "account_refused", "title": "Account refused", "detail": "", "retryable": false});
+    assert_eq!(says_after(&state, no_license, None).as_deref(), Some("Account refused"));
+}
+
+#[tokio::test]
+async fn a_stored_failure_that_no_longer_holds_leaves_the_lead_able_to_work() {
+    let (state, now) = (test_state(), agentmux_common::time::now_ms_u64());
+    let limit = |resets: Option<u64>| {
+        let mut limit = serde_json::json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false});
+        if let Some(at) = resets {
+            limit["resetsAtMs"] = serde_json::json!(at);
+        }
+        limit
+    };
+    assert_eq!(says_after(&state, limit(Some(now - 1_000)), None), None, "the reset has passed");
+    assert_eq!(says_after(&state, limit(None), None), None, "with no known reset, a turn is how it finds out");
+    let transient = serde_json::json!({"code": "rate_limited", "title": "x", "detail": "", "retryable": true});
+    assert_eq!(says_after(&state, transient, None), None);
+    assert_eq!(says_after(&state, limit(Some(now + 3_600_000)), Some(true)), None, "one in a turn is working, whatever is stored");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_parked_lead_is_found_and_is_started_without_a_pane() {
     let state = test_state();
