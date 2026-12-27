@@ -100,8 +100,8 @@ const OUTSIDE: &[&str] = &[
     "} (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); {",
     "1) } (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); { (1",
     "1) }, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
-    "}\\n((() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })());{",
-    "1) }\\n--> x\\n, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
+    "}\n((() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })());{",
+    "1) }\n--> x\n, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
 ];
 
 /// Scripts that answer something which would change the page if it were looked at. What makes the text doesn't look at it.
