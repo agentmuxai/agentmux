@@ -6,13 +6,14 @@
 //! - **Finding the PR.** When an agent holding one task opens a PR, the card
 //!   gets the PR's address once GitHub lists it, so the card links to it
 //!   without the agent naming it. A result that names one PR ("PR #12") does
-//!   the same at hand-in, when that PR is from the branch the agent is on: a
+//!   the same at hand-in, when that PR is from the branch the agent is on. A
 //!   result that only mentions someone else's PR links nothing, so that PR's
-//!   merge can't close the task.
+//!   merge can't close the task. Naming the pull request already on the card
+//!   records who handed the task in and leaves the address as it is.
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
-//!   repository merged, or one of another repository did and the agent who handed the task in
-//!   linked it, and no other linked pull request is still open or was closed unmerged.
-//!   Off with the setting `kanban:closeonmerge`.
+//!   repository merged, or of a card that names none. One of another repository counts when
+//!   no other linked pull request is still open or was closed unmerged, and the agent who
+//!   handed the task in linked it. Off with the setting `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
 //!   the board can show the task in Merged even while its agent still holds
@@ -301,29 +302,64 @@ fn history(identity: &Store, work_id: &str, kind: &str, from: &str, to: &str, bo
 /// `gh pr create`, or a hand-in's text). A link that names another repository than the task's gives way to a pull
 /// request of the task's own. Returns whether it did.
 pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_ms: i64) -> bool {
+    link_as(identity, work_id, pr, source, None, now_ms)
+}
+
+/// As [`link`], and `by` is the caller who linked it. `None` leaves an id already stored. An empty one is
+/// stored as a value no agent has, so the row cannot pass for one from before the column. When the card
+/// already names this pull request and the address does not give way, `by` is still recorded on that row.
+/// The address stays, and no new history line is written. One that is not already there is not added.
+fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Option<&str>, now_ms: i64) -> bool {
     let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
     if !t.card.pr_url.is_empty() && !crate::backend::storage::work_prs::gives_way(&t.card.repo, &t.card.pr_url, &pr.repo) {
-        return false;
+        return note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, &t);
     }
     let url = pr.url();
-    if identity.work_card_update(work_id, &CardUpdate { pr_url: Some(url.clone()), pr_source: Some(source), ..Default::default() }, now_ms).is_err() {
+    let update = CardUpdate {
+        pr_url: Some(url.clone()),
+        pr_source: Some(source),
+        pr_by: by.map(str::to_string),
+        ..Default::default()
+    };
+    if identity.work_card_update(work_id, &update, now_ms).is_err() {
         return false;
     }
     history(identity, work_id, "linked", &t.item.state, &t.item.state, &url, now_ms);
     true
 }
 
-/// Whether this merge accepts the task. Its own repository does, and so does a card that names none.
-/// Another repository does when the agent who handed the task in linked it, or the row has no id and its
-/// source is the holder or a hand-in. Neither does while another linked pull request is still open or was
-/// closed without merging.
-fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
-    let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
-    if another_unfinished(&prs, pr) {
+/// The address does not give way. Record `by` only when this pull request is already on the card.
+/// The address stays, and no new history line is written.
+fn note_who_linked_this_one(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    source: PrSource,
+    by: Option<&str>,
+    now_ms: i64,
+    task: &BoardTask,
+) -> bool {
+    let Some(by) = by else { return false };
+    if !crate::backend::storage::work_prs::already_linked(task, &pr.repo, pr.number) {
         return false;
     }
+    identity
+        .work_card_pr_link_by(work_id, &pr.repo, pr.number, source, Some(by), false, now_ms)
+        .unwrap_or(false)
+}
+
+/// Whether this merge accepts the task. Its own repository does, and so does a card that names none, even
+/// while another linked pull request is still open or was closed unmerged: the merge loop asks GitHub only
+/// about the card's one address, so an earlier one can stay open in the list after it merged. Another
+/// repository counts when no other linked pull request is unfinished, and the agent who handed the task in
+/// linked it, or the row has no id and its source is the holder or a hand-in.
+fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
+    let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
         return true;
+    }
+    if another_unfinished(&prs, pr) {
+        return false;
     }
     prs.iter()
         .find(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number)
@@ -610,7 +646,7 @@ pub fn pick_opened(list: &Value, branch: Option<&str>, since_ms: i64) -> Option<
 /// created by then. Without `--head`, `gh` may have pushed to a fork of the
 /// user's, whose owner srv doesn't know: the last look takes the newest open
 /// PRs and matches the branch instead.
-pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch: String, seen_ms: i64) {
+pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch: String, by: String, seen_ms: i64) {
     let Some(ctx) = CONTEXT.get() else { return };
     let Some(repo) = github_repo(&repo) else { return };
     let Some((repo_owner, _)) = repo.split_once('/') else { return };
@@ -640,8 +676,9 @@ pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch:
                 let pr = PrRef { repo: repo.clone(), number };
                 let identity = ctx.identity.clone();
                 let id = work_id.clone();
+                let linked_by = by.clone();
                 if tokio::task::spawn_blocking(move || {
-                    link(&identity, &id, &pr, PrSource::Holder, agentmux_common::time::now_ms())
+                    link_as(&identity, &id, &pr, PrSource::Holder, Some(&linked_by), agentmux_common::time::now_ms())
                 })
                 .await
                 .unwrap_or(false)
@@ -658,7 +695,7 @@ pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch:
 /// `origin`): link it if that PR is from that branch of that repository, so a
 /// PR the result only mentions (someone else's, one it built on, a fork's
 /// same-named branch) isn't taken for the task's own.
-pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String) {
+pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String, by: String) {
     let Some(ctx) = CONTEXT.get() else { return };
     if branch.is_empty() {
         return;
@@ -672,7 +709,7 @@ pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String) {
         }
         let identity = ctx.identity.clone();
         if tokio::task::spawn_blocking(move || {
-            link(&identity, &work_id, &pr, PrSource::HandIn, agentmux_common::time::now_ms())
+            link_as(&identity, &work_id, &pr, PrSource::HandIn, Some(&by), agentmux_common::time::now_ms())
         })
         .await
         .unwrap_or(false)

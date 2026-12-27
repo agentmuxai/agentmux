@@ -503,7 +503,7 @@ const STEPS: &[Step] = &[
     // Who linked the pull request: the holder's id, written when they link it or hand it in. Empty before that.
     Step {
         version: 19,
-        release: "0.60.100",
+        release: "0.60.101",
         actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN linked_by TEXT NOT NULL DEFAULT ''"])],
     },
 ];

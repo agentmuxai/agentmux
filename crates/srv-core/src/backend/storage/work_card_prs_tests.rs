@@ -62,8 +62,10 @@ fn a_holder_or_a_hand_in_records_its_id_and_a_later_report_leaves_it() {
     hold(&s, "a");
     s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Open, 10), PrSource::Event, 100).unwrap();
     assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "");
-    s.work_card_pr_link("a", "o/r", 1, PrSource::Holder, 101).unwrap();
-    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-a");
+    s.work_card_pr_link("a", "o/r", 9, PrSource::Holder, 100).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap().iter().find(|p| p.number == 9).unwrap().linked_by, "");
+    s.work_card_pr_link_by("a", "o/r", 1, PrSource::Holder, Some("uid-a"), false, 101).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap().iter().find(|p| p.number == 1).unwrap().linked_by, "uid-a");
     s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Merged, 40), PrSource::Read, 102).unwrap();
     let row = s.work_card_prs("a").unwrap().into_iter().next().unwrap();
     assert_eq!((row.linked_by.as_str(), row.state.as_str(), row.source.as_str()), ("uid-a", "merged", "holder"));
@@ -71,13 +73,51 @@ fn a_holder_or_a_hand_in_records_its_id_and_a_later_report_leaves_it() {
     hold(&s, "b");
     s.work_card_pr_link("b", "o/r", 2, PrSource::Person, 110).unwrap();
     assert_eq!(s.work_card_prs("b").unwrap()[0].linked_by, "");
-    s.work_card_pr_link("b", "o/r", 2, PrSource::Holder, 111).unwrap();
+    s.work_card_pr_link_by("b", "o/r", 2, PrSource::Holder, Some("uid-a"), false, 111).unwrap();
     let row = &s.work_card_prs("b").unwrap()[0];
     assert_eq!((row.source.as_str(), row.linked_by.as_str()), ("person", "uid-a"));
 
     hold(&s, "c");
-    s.work_card_pr_link("c", "o/r", 3, PrSource::HandIn, 120).unwrap();
+    s.work_card_pr_link_by("c", "o/r", 3, PrSource::HandIn, Some("uid-a"), false, 120).unwrap();
     assert_eq!(s.work_card_prs("c").unwrap()[0].linked_by, "uid-a");
+}
+
+#[test]
+fn an_annotate_keeps_an_id_and_a_missing_caller_matches_no_agent() {
+    let (s, _d) = store();
+    add(&s, "a");
+    s.work_card_pr_link_by("a", "o/r", 1, PrSource::Holder, Some("uid-a"), false, 10).unwrap();
+    let annotate = |by: &str, keep: bool, now: i64| {
+        s.work_card_update(
+            "a",
+            &CardUpdate {
+                pr_url: Some("https://github.com/o/r/pull/1".into()),
+                pr_by: Some(by.into()),
+                pr_by_keep: keep,
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+    };
+    annotate("uid-b", true, 11);
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-a");
+    annotate("uid-c", false, 12);
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-c");
+
+    add(&s, "b");
+    s.work_card_update(
+        "b",
+        &CardUpdate {
+            pr_url: Some("https://github.com/o/r/pull/2".into()),
+            pr_by: Some(String::new()),
+            pr_by_keep: true,
+            ..Default::default()
+        },
+        13,
+    )
+    .unwrap();
+    assert_eq!(s.work_card_prs("b").unwrap()[0].linked_by, NO_AGENT);
 }
 
 fn states(s: &Store, id: &str) -> Vec<(String, u64, String)> {

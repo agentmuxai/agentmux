@@ -149,8 +149,8 @@ pub struct WorkCardPr {
     pub updated_at: i64,
     /// One of [`PrSource`]: where the link came from.
     pub source: String,
-    /// The id of the agent who linked it, while holding the task or handing it in.
-    /// Empty when that was not recorded (a row from before, or a link from anyone else).
+    /// The id of the agent who linked it. Empty only on a row from before this column: those still count
+    /// when `source` is the holder or a hand-in. A link whose caller has no id stores a value no agent has.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub linked_by: String,
     /// The latest verdict of each reviewer kind (the review, checks and merge notices srv was told of).
@@ -525,23 +525,34 @@ fn touch(tx: &Transaction, work_id: &str, now_ms: i64) -> Result<(), StoreError>
     Ok(())
 }
 
-/// The holder or a hand-in records who linked it, including when the row was already there. A later report of
-/// the pull request's state does not call this, so an id already written stays. An empty id writes nothing.
-fn note_holder(tx: &Transaction, work_id: &str, repo: &str, number: u64, source: PrSource) -> Result<bool, StoreError> {
+/// Stored when the caller who linked a pull request has no id. An empty `linked_by` is only a row from before
+/// this column, and those still count for a holder or a hand-in.
+pub(crate) const NO_AGENT: &str = "-";
+
+/// The holder or a hand-in records who linked it, including when the row was already there. `by` is that
+/// caller, passed with the link: `None` leaves the row's id alone, and an empty one is stored as [`NO_AGENT`].
+/// `keep` writes it only when the row has none yet (an annotate). A holder's own link and a hand-in replace it.
+/// A later report of the pull request's state does not call this.
+fn note_holder(
+    tx: &Transaction,
+    work_id: &str,
+    repo: &str,
+    number: u64,
+    source: PrSource,
+    by: Option<&str>,
+    keep: bool,
+) -> Result<bool, StoreError> {
     if !matches!(source, PrSource::Holder | PrSource::HandIn) {
         return Ok(false);
     }
-    let id: String = tx
-        .query_row("SELECT claimed_by_uid FROM db_work_queue WHERE id = ?1", params![work_id], |r| r.get(0))
-        .optional()?
-        .unwrap_or_default();
-    if id.is_empty() {
-        return Ok(false);
-    }
-    let n = tx.execute(
-        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by <> ?4",
-        params![work_id, repo, number as i64, id],
-    )?;
+    let Some(raw) = by else { return Ok(false) };
+    let id = if raw.is_empty() { NO_AGENT } else { raw };
+    let sql = if keep {
+        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by = ''"
+    } else {
+        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by <> ?4"
+    };
+    let n = tx.execute(sql, params![work_id, repo, number as i64, id])?;
     Ok(n > 0)
 }
 
@@ -549,7 +560,16 @@ fn note_holder(tx: &Transaction, work_id: &str, repo: &str, number: u64, source:
 /// already there stays, a stronger source takes its place, and a pull request that was taken off the card
 /// comes back only for a holder or a person (`explicit`). The holder or a hand-in also records who did it.
 /// Returns whether the list changed.
-pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
+pub(crate) fn link_in(
+    tx: &Transaction,
+    work_id: &str,
+    repo: &str,
+    number: u64,
+    source: PrSource,
+    by: Option<&str>,
+    keep: bool,
+    now_ms: i64,
+) -> Result<bool, StoreError> {
     let existing: Option<(String, bool)> = tx
         .query_row(
             "SELECT source, unlinked FROM db_work_card_prs WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
@@ -593,7 +613,7 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
         }
         Some(_) => false,
     };
-    let noted = if on_card { note_holder(tx, work_id, repo, number, source)? } else { false };
+    let noted = if on_card { note_holder(tx, work_id, repo, number, source, by, keep)? } else { false };
     if changed || noted {
         touch(tx, work_id, now_ms)?;
     }
@@ -635,7 +655,7 @@ fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head
 /// Apply what a source learned. Older than the row, or the same moment, is ignored; a merge is never undone;
 /// a pull request taken off the card stays off.
 fn apply_in(tx: &Transaction, work_id: &str, r: &PrReport, source: PrSource, now_ms: i64) -> Result<Applied, StoreError> {
-    link_in(tx, work_id, &r.repo, r.number, source, now_ms)?;
+    link_in(tx, work_id, &r.repo, r.number, source, None, false, now_ms)?;
     let (state, unlinked, updated_at, merged_at): (String, i64, i64, Option<i64>) = tx.query_row(
         "SELECT state, unlinked, updated_at, merged_at FROM db_work_card_prs WHERE work_id = ?1 AND repo = ?2 AND number = ?3",
         params![work_id, r.repo, r.number as i64],
@@ -908,9 +928,24 @@ impl Store {
     /// takes this one, and so does a card whose address names another repository when this one is the task's own: the
     /// address is what the merge loop asks GitHub about. Returns whether the list changed.
     pub fn work_card_pr_link(&self, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
+        self.work_card_pr_link_by(work_id, repo, number, source, None, false, now_ms)
+    }
+
+    /// As [`Self::work_card_pr_link`], and `by` is the caller who linked it. `None` leaves an id already stored.
+    /// An empty `by` is stored as a value no agent has. `keep` writes `by` only when the row has none yet.
+    pub fn work_card_pr_link_by(
+        &self,
+        work_id: &str,
+        repo: &str,
+        number: u64,
+        source: PrSource,
+        by: Option<&str>,
+        keep: bool,
+        now_ms: i64,
+    ) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
-        let changed = link_in(&tx, work_id, repo, number, source, now_ms)?;
+        let changed = link_in(&tx, work_id, repo, number, source, by, keep, now_ms)?;
         if changed {
             let (card_repo, card_url): (String, String) = tx
                 .query_row("SELECT repo, pr_url FROM db_work_cards WHERE work_id = ?1", params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))

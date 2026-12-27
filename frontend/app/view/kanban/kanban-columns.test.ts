@@ -560,8 +560,7 @@ describe("what a card says", () => {
     });
 });
 
-const OTHER_REPO =
-    "This pull request is in another repository and was not linked by the agent who handed the task in.";
+const OTHER_REPO = "The merged pull request is in another repository. If the work is done, accept this task yourself.";
 
 function pull(repo: string, source: string, over: Partial<KanbanCardPr> = {}): KanbanCardPr {
     return {

@@ -327,6 +327,32 @@ fn send_back(s: &Store, id: &str, now: i64) {
     history(s, id, "sent_back", "review", "open", "", now);
 }
 
+fn link_as(s: &Store, id: &str, repo: &str, number: u64, source: PrSource, by: &str, now: i64) {
+    s.work_card_pr_link_by(id, repo, number, source, Some(by), false, now).unwrap();
+}
+
+fn annotate_pr(s: &Store, id: &str, url: &str, by: &str, now: i64) {
+    s.work_card_update(
+        id,
+        &CardUpdate { pr_url: Some(url.into()), pr_by: Some(by.into()), pr_by_keep: true, ..Default::default() },
+        now,
+    )
+    .unwrap();
+}
+
+fn mark_closed(s: &Store, id: &str, repo: &str, number: u64, now: i64) {
+    let report = PrReport {
+        repo: repo.into(),
+        number,
+        state: CardPrState::Closed,
+        head: None,
+        opened_at: Some(now - 1),
+        merged_at: None,
+        updated_at: now,
+    };
+    s.work_card_pr_apply(id, &report, PrSource::Read, now).unwrap();
+}
+
 fn mark_merged(s: &Store, id: &str, repo: &str, number: u64, source: PrSource, now: i64) {
     let report = PrReport {
         repo: repo.into(),
@@ -379,7 +405,7 @@ fn another_repositorys_merge_linked_by_the_holder_accepts_the_task() {
     filed(&s, "t", "o/app");
     with_follower(&s, "t");
     let attempt = claim_as(&s, "ada", "uid-a", 2000);
-    s.work_card_pr_link("t", "o/engine", 7, PrSource::Holder, 2500).unwrap();
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
     assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
     hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
     mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
@@ -394,7 +420,7 @@ fn a_link_from_an_earlier_holder_does_not_accept_the_task() {
     filed(&s, "t", "o/app");
     with_follower(&s, "t");
     let first = claim_as(&s, "ada", "uid-a", 2000);
-    s.work_card_pr_link("t", "o/engine", 7, PrSource::Holder, 2500).unwrap();
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
     hand_in(&s, "t", "ada", "uid-a", first, 3000);
     send_back(&s, "t", 4000);
     assert!(s.work_assign("t", "bee", "uid-b", 4500).unwrap());
@@ -405,6 +431,32 @@ fn a_link_from_an_earlier_holder_does_not_accept_the_task() {
     assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
     let pr = PrRef { repo: "o/engine".into(), number: 7 };
     expect_close(&s, "t", &pr, false);
+}
+
+#[test]
+fn a_hand_in_of_a_pull_request_already_on_the_card_records_who_handed_it_in() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::Person, 1500).unwrap();
+    let address = s.work_board_get("t").unwrap().unwrap().card.pr_url.clone();
+    assert!(!address.is_empty());
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    assert!(super::link_as(&s, "t", &pr, PrSource::HandIn, Some("uid-b"), 2500));
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-b");
+    assert_eq!(s.work_card_prs("t").unwrap()[0].source, "person", "a person stays the stronger source");
+    assert_eq!(s.work_board_get("t").unwrap().unwrap().card.pr_url, address);
+    assert!(!s.work_events("t", 20).unwrap().iter().any(|e| e.kind == "linked"));
+    let other = PrRef { repo: "o/docs".into(), number: 3 };
+    assert!(!super::link_as(&s, "t", &other, PrSource::HandIn, Some("uid-b"), 2600), "one that is not on the card is not added");
+    assert!(s.work_card_prs("t").unwrap().iter().all(|p| p.number != 3));
+    assert!(!super::link_as(&s, "t", &pr, PrSource::HandIn, None, 2700));
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-b");
+    let attempt = claim_as(&s, "bee", "uid-b", 3000);
+    hand_in(&s, "t", "bee", "uid-b", attempt, 3500);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-b");
+    expect_close(&s, "t", &pr, true);
 }
 
 #[test]
@@ -420,17 +472,81 @@ fn the_tasks_own_repository_accepts_whoever_linked_it() {
 }
 
 #[test]
-fn a_second_pull_request_that_is_still_open_keeps_the_task_in_review() {
+fn the_tasks_own_repository_accepts_with_another_pull_request_open_or_closed() {
+    for closed in [false, true] {
+        let (s, _d) = open_store();
+        filed(&s, "t", "o/app");
+        with_follower(&s, "t");
+        let attempt = claim_as(&s, "ada", "uid-a", 2000);
+        mark_merged(&s, "t", "o/app", 12, PrSource::Holder, 2500);
+        s.work_card_pr_link("t", "o/app", 13, PrSource::Holder, 2600).unwrap();
+        if closed {
+            mark_closed(&s, "t", "o/app", 13, 2700);
+        }
+        hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+        expect_close(&s, "t", &PrRef { repo: "o/app".into(), number: 12 }, true);
+        let sibling = s.work_card_prs("t").unwrap().into_iter().find(|p| p.number == 13).unwrap();
+        assert_eq!(sibling.state, if closed { "closed" } else { "open" });
+    }
+}
+
+#[test]
+fn another_repository_stays_while_another_pull_request_is_open_or_closed_unmerged() {
+    for closed in [false, true] {
+        let (s, _d) = open_store();
+        filed(&s, "t", "o/app");
+        with_follower(&s, "t");
+        let attempt = claim_as(&s, "ada", "uid-a", 2000);
+        link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+        s.work_card_pr_link("t", "o/engine", 8, PrSource::Event, 2600).unwrap();
+        if closed {
+            mark_closed(&s, "t", "o/engine", 8, 2700);
+        }
+        hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+        mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+        assert_eq!(s.work_card_prs("t").unwrap().iter().find(|p| p.number == 7).unwrap().linked_by, "uid-a");
+        expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, false);
+    }
+}
+
+#[test]
+fn a_link_while_waiting_by_another_agent_keeps_the_task_in_review() {
     let (s, _d) = open_store();
     filed(&s, "t", "o/app");
     with_follower(&s, "t");
+    annotate_pr(&s, "t", "https://github.com/o/engine/pull/7", "uid-b", 1500);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-b");
     let attempt = claim_as(&s, "ada", "uid-a", 2000);
-    mark_merged(&s, "t", "o/app", 12, PrSource::Holder, 2500);
-    s.work_card_pr_link("t", "o/app", 13, PrSource::Holder, 2600).unwrap();
     hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
-    let pr = PrRef { repo: "o/app".into(), number: 12 };
-    expect_close(&s, "t", &pr, false);
-    assert_eq!(s.work_card_prs("t").unwrap().iter().find(|p| p.number == 13).unwrap().state, "open");
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-b");
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, false);
+}
+
+#[test]
+fn a_link_while_waiting_by_the_same_agent_accepts_the_task() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    annotate_pr(&s, "t", "https://github.com/o/engine/pull/7", "uid-a", 1500);
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, true);
+}
+
+#[test]
+fn a_link_while_waiting_with_no_caller_id_keeps_the_task_in_review() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    annotate_pr(&s, "t", "https://github.com/o/engine/pull/7", "", 1500);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, work_card_prs::NO_AGENT);
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, false);
 }
 
 #[test]
@@ -452,7 +568,7 @@ fn the_same_agent_handed_in_again_after_a_send_back_still_accepts() {
     filed(&s, "t", "o/app");
     with_follower(&s, "t");
     let first = claim_as(&s, "ada", "uid-a", 2000);
-    s.work_card_pr_link("t", "o/engine", 7, PrSource::HandIn, 2500).unwrap();
+    link_as(&s, "t", "o/engine", 7, PrSource::HandIn, "uid-a", 2500);
     hand_in(&s, "t", "ada", "uid-a", first, 3000);
     send_back(&s, "t", 4000);
     let second = claim_as(&s, "ada", "uid-a", 5000);
