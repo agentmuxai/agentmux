@@ -73,8 +73,7 @@ async function writeTab(host: SaveHost, tab: EditorTab, turn: Turn, opts?: { ove
         host.report("Save", new Error(t("editorModel.saveNotLoaded")));
         return;
     }
-    if (!opts?.overwrite && !(await host.diskConflicts.guardSave(tab))) return;
-    if (!turn.live()) return;
+    if (!opts?.overwrite && !(await host.diskConflicts.guardSave(tab, turn.live))) return;
 
     // Refuse to save a file that decoded with replacement characters
     // (likely the wrong encoding) — re-encoding the lossy buffer would
@@ -181,7 +180,7 @@ async function moveScratch(
         return null;
     } catch (e: unknown) {
         const message = errorSentence(e);
-        if (report) fail(host, tab.id, t("editorModel.saveAsFailed", { message }));
+        if (report && turn.live()) fail(host, tab.id, t("editorModel.saveAsFailed", { message }));
         return message;
     }
 }

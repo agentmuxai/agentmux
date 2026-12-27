@@ -118,11 +118,16 @@ export class DiskConflicts {
         if ((await this.diverged(tab, false)) && this.host.current(tab.id)?.dirty) this.setFlag(tab.id, true);
     }
 
-    /** Before a save writes: true to go ahead, false when the file changed under the edits (the question is shown). */
-    async guardSave(tab: DiskConflictTab): Promise<boolean> {
+    /**
+     * Before a save writes: true to go ahead, false when the file changed under the edits (the question is shown) or the
+     * save ended while the file was read (`live`): a newer one may have gone through, so nothing is asked.
+     */
+    async guardSave(tab: DiskConflictTab, live: () => boolean = () => true): Promise<boolean> {
         // The tab says the file is deleted: the save writes it again. Unless it is back and not yet reported.
-        if (this.isGone(tab.id) && (await this.diskHash(tab)) === null) return true;
-        if (this.has(tab.id) || (await this.diverged(tab, true))) {
+        if (this.isGone(tab.id) && (await this.diskHash(tab)) === null) return live();
+        const ask = this.has(tab.id) || (await this.diverged(tab, true));
+        if (!live()) return false;
+        if (ask) {
             this.saving.add(tab.id);
             this.setFlag(tab.id, true);
             return false;

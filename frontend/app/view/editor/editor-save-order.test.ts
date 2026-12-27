@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
     pending: [] as PendingWrite[],
     /** Whether writes wait for the test to land them. */
     slow: false,
+    /** When set, a read waits here for the test to fail it. */
+    reads: null as null | ((why: string) => void)[],
     closed: [] as (() => void)[],
     opened: [] as (() => void)[],
 }));
@@ -36,6 +38,8 @@ vi.mock("@/app/store/rpc-api", () => {
     const specific: Record<string, (c: unknown, req: Record<string, string>) => Promise<unknown>> = {
         FileProbeCommand: async () => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" } }),
         ReadEditorFileCommand: async (_c, req) => {
+            const { reads } = h;
+            if (reads) await new Promise<void>((_, reject) => reads.push((why) => reject(new Error(why))));
             const content = h.files.get(req.path);
             if (content === undefined) throw new Error("readeditorfile: No such file or directory (os error 2)");
             return { content };
@@ -113,6 +117,7 @@ beforeEach(() => {
     h.writes.length = 0;
     h.pending.length = 0;
     h.slow = false;
+    h.reads = null;
     for (const open of h.opened) open();
 });
 afterEach(async () => {
@@ -387,6 +392,50 @@ describe("a save whose answer never comes, because the connection to the server 
         await model.saveFile();
         expect(model.diskConflicts.has(tabAt(model, A).id)).toBe(true);
         expect(h.files.get(A)).toBe("somebody else's");
+    });
+
+    it("asks nothing when its own look at the file fails after a newer save went through", async () => {
+        const model = modelOf();
+        await model.openFile(A);
+        await flush();
+        model.onContentChange("v1");
+        const reads: ((why: string) => void)[] = [];
+        h.reads = reads;
+        const first = model.saveFile();
+        await flush();
+        expect(reads).toHaveLength(1);
+        connectionCloses();
+        await first;
+        for (const open of h.opened) open();
+        h.reads = null;
+        model.onContentChange("v2");
+        await model.saveFile();
+        expect(h.files.get(A)).toBe("v2");
+        reads[0]("timeout");
+        await flush();
+        expect(model.diskConflicts.has(tabAt(model, A).id)).toBe(false);
+        expect(tabAt(model, A).dirty).toBe(false);
+        expect(tabAt(model, A).loadError).toBeNull();
+    });
+
+    it("says nothing more about a Save As once a newer one went through", async () => {
+        const model = modelOf();
+        h.files.set("/tmp/scratch-1.md", "");
+        await model.openScratch(false);
+        model.onContentChange("v1");
+        h.slow = true;
+        const first = model.saveFileAs("/home/u/kept.txt");
+        await flush();
+        const [old] = h.pending.splice(0);
+        connectionCloses();
+        expect(await first).toContain("the connection to AgentMux closed");
+        for (const open of h.opened) open();
+        h.slow = false;
+        expect(await model.saveFileAs("/home/u/kept.txt")).toBeNull();
+        old.refuse("timeout");
+        await flush();
+        expect(tabAt(model, "/home/u/kept.txt").loadError).toBeNull();
+        expect(tabAt(model, "/home/u/kept.txt").dirty).toBe(false);
     });
 
     it("ends quietly when its pane is gone by then: the page goes on to connect again", async () => {

@@ -118,7 +118,7 @@ describe("saveTab", () => {
 
         // Without overwrite: blocked
         await saveTab(host);
-        expect(host.diskConflicts.guardSave).toHaveBeenCalledWith(tab);
+        expect(host.diskConflicts.guardSave).toHaveBeenCalledWith(tab, expect.any(Function));
         expect(RpcApi.WriteEditorFileCommand).not.toHaveBeenCalled();
 
         // With overwrite: bypasses guard
