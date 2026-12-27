@@ -600,7 +600,7 @@ function buildView(
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
-    const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+    const ids: UnavailableActionId[] = [...(d.primary ? [d.primary] : []), ...d.secondaries];
     const actions: UnavailableAction[] = ids.map((id) => {
         const { label, title } = labelFor(d, id);
         return {
@@ -615,7 +615,7 @@ function buildView(
     return {
         descriptor: d,
         actions,
-        primary: actions[0],
+        ...(d.primary ? { primary: actions[0] } : {}),
         held: opts.offline.held(),
         waiting: d.waiting,
         expanded: state.expanded(),

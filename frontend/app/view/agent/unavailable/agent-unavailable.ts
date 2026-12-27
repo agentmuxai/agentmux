@@ -176,7 +176,8 @@ export interface UnavailableDescriptor {
     /** The failure's own detail, shown in Details. */
     rawDetail?: string;
     stderrTail?: string;
-    primary: UnavailableActionId;
+    /** The one primary action, when the state has one (omitted for held_waiting while a turn runs). */
+    primary?: UnavailableActionId;
     secondaries: UnavailableActionId[];
     /** Why `cant_start` cannot start yet. */
     blockedReason?: string;
@@ -206,7 +207,7 @@ export interface AgentUnavailableView {
     descriptor: UnavailableDescriptor;
     /** The primary first, then the secondaries in display order. */
     actions: UnavailableAction[];
-    primary: UnavailableAction;
+    primary?: UnavailableAction;
     /** The pane's held messages: the panel's waiting chip and list. */
     held: HeldInput[];
     /** Messages waiting for this agent, for the chip. */
@@ -682,7 +683,6 @@ function describeHeld(f: UnavailableFacts): DescribedState {
             tone: "neutral",
             sigil: "✉",
             title: t("unavailable.title.heldWaiting"),
-            primary: "details",
             secondaries: [],
             dismissible: false,
             dismissKey: "held_waiting:turn",
@@ -822,7 +822,7 @@ export function panelTier(visualWidth: number): PanelTier {
 
 /** The actions that stay on screen for a tier, and the rest that go behind "More". */
 interface SplitActions {
-    primary: UnavailableActionId;
+    primary?: UnavailableActionId;
     inline: UnavailableActionId[];
     more: UnavailableActionId[];
 }

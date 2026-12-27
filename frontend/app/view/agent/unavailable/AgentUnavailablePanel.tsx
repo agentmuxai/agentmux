@@ -208,7 +208,7 @@ function PanelActions(props: {
 
     return (
         <div class="agent-unavailable-actions">
-            {buttonFor(props.view.primary, true)}
+            <Show when={props.view.primary}>{(primary) => buttonFor(primary(), true)}</Show>
             <For each={props.inline}>{(action) => buttonFor(action)}</For>
             <Show when={props.more.length > 0}>
                 <Button
@@ -316,9 +316,9 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     const tier = createMemo(() => panelTier(width() || 9999));
     const d = () => props.view.descriptor;
     const closeAction = createMemo(() => props.view.actions.find((a) => a.close));
-    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary.id && !a.close));
+    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary?.id && !a.close));
     const split = createMemo(() =>
-        splitActions(tier(), { ...d(), primary: props.view.primary.id, secondaries: secondaries().map((a) => a.id) })
+        splitActions(tier(), { ...d(), primary: props.view.primary?.id, secondaries: secondaries().map((a) => a.id) })
     );
     const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
     const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
@@ -345,7 +345,9 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
 
             <Show when={props.view.cloudProject}>{(form) => <PanelCloudProject form={form()} />}</Show>
 
-            <PanelActions view={props.view} inline={inline()} more={more()} />
+            <Show when={props.view.primary || inline().length > 0 || more().length > 0}>
+                <PanelActions view={props.view} inline={inline()} more={more()} />
+            </Show>
 
             <Show when={props.view.expanded}>
                 <PanelDetails descriptor={d()} copyState={props.view.copyState} />

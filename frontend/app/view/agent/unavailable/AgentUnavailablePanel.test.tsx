@@ -71,7 +71,7 @@ function view(over: Partial<AgentUnavailableView> = {}, descriptorOver: Partial<
         ...descriptorOver,
     };
     const actions: UnavailableAction[] = [
-        action(descriptor.primary, "Add another account…", { title: "Add another account…" }),
+        ...(descriptor.primary ? [action(descriptor.primary, "Add another account…", { title: "Add another account…" })] : []),
         ...descriptor.secondaries.map((id) => {
             const label =
                 id === "dismiss" ? "Dismiss" : id === "details" ? "Details" : id === "copy_details" ? "Copy details" : id === "open_accounts" ? "Open Connectors → Accounts" : "Upgrade plan";
@@ -119,7 +119,7 @@ describe("AgentUnavailablePanel", () => {
             expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close"), `${width}px`).toBeTruthy();
             expect(document.querySelector(".agent-unavailable-actions .agent-unavailable-close"), `${width}px`).toBeNull();
             const row = document.querySelector(".agent-unavailable-actions") as HTMLElement;
-            expect((row.firstElementChild as HTMLElement).textContent, `${width}px`).toContain(view().primary.label);
+            expect((row.firstElementChild as HTMLElement).textContent, `${width}px`).toContain(view().primary!.label);
             unmount();
         }
     });
@@ -211,15 +211,14 @@ describe("AgentUnavailablePanel", () => {
         expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
     });
 
-    it("hides Send now in the held list when onSendNow is absent, while keeping Cancel", () => {
+    it("draws no action buttons while a turn runs with held messages, keeping only the waiting list and Cancel", () => {
         const held = [{ id: "h-1", text: "after this turn", heldAt: 1 }];
-        const details = action("details", "Details");
         const v = view({
             waiting: 1,
             held,
             onSendNow: undefined,
-            actions: [details],
-            primary: details,
+            actions: [],
+            primary: undefined,
         });
         v.descriptor = {
             ...v.descriptor,
@@ -227,16 +226,42 @@ describe("AgentUnavailablePanel", () => {
             tone: "neutral",
             title: "Messages waiting",
             sentence: "This message goes out when the current turn ends.",
-            primary: "details",
+            primary: undefined,
             secondaries: [],
             dismissible: false,
         };
         render(() => <AgentUnavailablePanel view={v} />);
+        expect(document.querySelector(".agent-unavailable-actions")).toBeNull();
+        expect(screen.queryByText("Details")).toBeNull();
+        expect(screen.queryByText("Send now")).toBeNull();
         fireEvent.click(screen.getByText("1 message waiting"));
         expect(screen.getByText("after this turn")).toBeTruthy();
         expect(screen.queryByText("Send now")).toBeNull();
         fireEvent.click(screen.getByText("Cancel"));
         expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
+
+        // When idle, the action row with Send now is drawn as before.
+        cleanup();
+        const sendNowAction = action("send_now", "Send now");
+        const idle = view({
+            waiting: 1,
+            held,
+            actions: [sendNowAction],
+            primary: sendNowAction,
+        });
+        idle.descriptor = {
+            ...idle.descriptor,
+            kind: "held_waiting",
+            tone: "neutral",
+            title: "Messages waiting",
+            sentence: "These messages were written while the agent couldn't be reached, so they are still waiting to go out. Send them now, or cancel one to take it back.",
+            primary: "send_now",
+            secondaries: [],
+            dismissible: false,
+        };
+        render(() => <AgentUnavailablePanel view={idle} />);
+        expect(document.querySelector(".agent-unavailable-actions")).toBeTruthy();
+        expect(screen.getByText("Send now")).toBeTruthy();
     });
 
     it("opens Details with the reset, the raw code and what Copy did", () => {

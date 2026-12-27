@@ -227,7 +227,7 @@ describe("useAgentUnavailable: the Google Cloud project", () => {
         const view = c.result().view()!;
         expect(view.descriptor.primary).toBe("use_cloud_project");
         expect(view.cloudProject?.open).toBe(false);
-        view.primary.onClick();
+        view.primary!.onClick();
         return c;
     }
 
@@ -412,7 +412,7 @@ describe("useAgentUnavailable", () => {
         expect(view.descriptor.kind).toBe("moved");
         expect(view.descriptor.sentence).toContain("Personal");
         // Undo picks the account the failover left, not just the first candidate.
-        view.primary.onClick();
+        view.primary!.onClick();
         expect(switchToAccount).toHaveBeenCalledWith(work);
 
         // srv clears the move on the pane's first completed turn on the new account
@@ -513,8 +513,8 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const outage = c.result().view()!;
         expect(outage.descriptor.kind).toBe("api_offline");
-        expect(outage.primary.id).toBe("retry_now");
-        outage.primary.onClick();
+        expect(outage.primary!.id).toBe("retry_now");
+        outage.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
 
@@ -538,7 +538,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(failed.result().view()?.descriptor.kind).toBe("api_offline");
-        failed.result().view()!.primary.onClick();
+        failed.result().view()!.primary!.onClick();
         expect(retryLastTurn).toHaveBeenCalledTimes(1);
         expect(sendNow).toHaveBeenCalledTimes(1);
     });
@@ -562,8 +562,8 @@ describe("useAgentUnavailable", () => {
         expect(view.descriptor.kind).toBe("held_waiting");
         expect(view.held).toHaveLength(1);
         expect(view.waiting).toBe(1);
-        expect(view.primary.id).toBe("send_now");
-        view.primary.onClick();
+        expect(view.primary!.id).toBe("send_now");
+        view.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         view.onCancelHeld("m1");
         expect(cancel).toHaveBeenCalledWith("m1");
@@ -600,14 +600,14 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(c.result().view()?.descriptor.kind).toBe("api_offline");
-        expect(c.result().view()!.primary.id).toBe("retry_now");
-        c.result().view()!.primary.onClick();
+        expect(c.result().view()!.primary!.id).toBe("retry_now");
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
 
         // A retry already on its way: the click sends nothing more.
         busy = true;
-        c.result().view()!.primary.onClick();
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
     });
@@ -634,7 +634,7 @@ describe("useAgentUnavailable", () => {
         });
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
-        c.result().view()!.primary.onClick();
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).toHaveBeenCalledTimes(1);
     });
@@ -705,7 +705,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const view = c.result().view()!;
         expect(view.descriptor.kind).toBe("spend_cap");
-        view.primary.onClick();
+        view.primary!.onClick();
         await vi.advanceTimersByTimeAsync(0);
         await Promise.resolve();
         expect(c.result().view()?.refused).toContain("no agent runs in block b");
@@ -726,7 +726,7 @@ describe("useAgentUnavailable", () => {
         expect(outage.descriptor.kind).toBe("api_offline");
         // The row's time is not the outage's: a dismissed outage panel stays dismissed.
         expect(outage.descriptor.dismissKey).toBe("api_offline:offline:");
-        outage.primary.onClick();
+        outage.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
     });
@@ -752,7 +752,7 @@ describe("useAgentUnavailable", () => {
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const click = new MouseEvent("click");
-        c.result().view()!.primary.onClick(click);
+        c.result().view()!.primary!.onClick(click);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
     });
 
@@ -780,7 +780,7 @@ describe("useAgentUnavailable", () => {
         const prelaunch = c.result().view()!;
         expect(prelaunch.descriptor.kind).toBe("sign_in_expired");
         const click = new MouseEvent("click");
-        prelaunch.primary.onClick(click);
+        prelaunch.primary!.onClick(click);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
 
         // A real turn's 401 keeps the retry, and the click is still forwarded.
@@ -792,7 +792,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(signedOut.result().view()?.descriptor.kind).toBe("signed_out");
         const click2 = new MouseEvent("click");
-        signedOut.result().view()!.primary.onClick(click2);
+        signedOut.result().view()!.primary!.onClick(click2);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
     });
 
@@ -904,7 +904,8 @@ describe("useAgentUnavailable", () => {
         expect(workingView.descriptor.kind).toBe("held_waiting");
         expect(workingView.descriptor.title).toBe("Messages waiting");
         expect(workingView.descriptor.sentence).toBe("This message goes out when the current turn ends.");
-        expect(workingView.actions.map((a) => a.id)).not.toContain("send_now");
+        expect(workingView.primary).toBeUndefined();
+        expect(workingView.actions).toEqual([]);
         expect(workingView.onSendNow).toBeUndefined();
 
         // Once the turn ends and the held message is released, the panel clears; if still held while idle, Send now returns.
@@ -912,6 +913,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         const idleView = c.result().view()!;
         expect(idleView.descriptor.primary).toBe("send_now");
+        expect(idleView.primary?.id).toBe("send_now");
         expect(idleView.onSendNow).toBeDefined();
         setHeld([]);
         await vi.advanceTimersByTimeAsync(0);
