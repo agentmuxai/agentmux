@@ -6,6 +6,7 @@ import type { Accessor } from "solid-js";
 import type { Account } from "@/app/view/identity/identity-model";
 import type { PrepMeta } from "./prep-window";
 import { agyRoute } from "../unavailable/cloud-project";
+import type { RunIdentity } from "../components/run-identity";
 import { useAccountBinding } from "./useAccountBinding";
 
 /**
@@ -24,7 +25,10 @@ export function useAgentAccountBinding(opts: {
 }) {
     const meta = (key: "agentId" | "agentName" | "agent:pending_account") => () =>
         getBlockMetaKeyAtom(opts.blockId, key)() as string | undefined;
-    return useAccountBinding({
+    // Only an Antigravity launch notes one; a pane since moved to another harness must not show it.
+    const runIdentity = (): RunIdentity | undefined =>
+        opts.providerId() === "agy" ? (getBlockMetaKeyAtom(opts.blockId, "agent:run_identity")() ?? undefined) : undefined;
+    const binding = useAccountBinding({
         blockId: opts.blockId,
         agentDefinitionId: meta("agentId"),
         providerId: opts.providerId,
@@ -37,4 +41,5 @@ export function useAgentAccountBinding(opts: {
         busy: opts.busy,
         route: () => (opts.providerId() === "agy" ? agyRoute(getBlockMetaKeyAtom(opts.blockId, "cmd:env")()) : undefined),
     });
+    return { ...binding, runIdentity };
 }

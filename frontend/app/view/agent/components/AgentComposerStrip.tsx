@@ -51,6 +51,7 @@ import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
 import { SeatTag } from "@/app/agent-model/seat-tag";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { fitChipLabel, unknownAccount } from "./account-unknown";
+import { type RunIdentity, runIdentityHow } from "./run-identity";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -89,6 +90,9 @@ interface AgentComposerStripProps {
      *  address, shortened to 22 characters (`shortenEmail`); the tooltip keeps
      *  it whole. Ignored unless `authStatus` is "authenticated" (or see `signInCheckedLater`). */
     authEmail?: string;
+    /** What the run signed in with when that is not the linked account (a Google Cloud key or sign-in, an API key): its
+     *  address is shown in place of `authEmail`, and none of the linked account's. */
+    runIdentity?: RunIdentity;
     /** A container agent: its sign-in is checked when a turn starts, so `authStatus` stays "unknown"
      *  and the chip still shows the account (when known and switchable). */
     signInCheckedLater?: boolean;
@@ -352,16 +356,17 @@ function authSlot(props: AgentComposerStripProps): Slot {
             // srv holds a switch asked for in a turn until it ends (agent.account.switch).
             const busy = () => !!props.loading || props.compacting != null;
             const canSwitch = () => hasOthers();
+            const email = () => (props.runIdentity ? props.runIdentity.email : props.authEmail);
             // `cut` shortens an address: the full form cuts it to 22 characters, the budgeted form starts from the
             // whole address, so an address is cut once, not twice.
             const labelWith = (cut: (email: string) => string) => {
                 const base = accountKnown(props)
-                    ? (props.authEmail ? cut(props.authEmail) : t("composerStrip.account"))
+                    ? (email() ? cut(email()!) : t("composerStrip.account"))
                     : !authed()
                     ? t("composerStrip.notLoggedIn")
-                    : props.authEmail
-                    ? cut(props.authEmail)
-                    : unknownAccount(props.providerId)?.label ?? t("composerStrip.loggedIn");
+                    : email()
+                    ? cut(email()!)
+                    : unknownAccount(props.providerId).label;
                 return props.pendingAccountLabel ? t("composerStrip.switchingLabel", { base, to: cut(props.pendingAccountLabel) }) : base;
             };
             const label = () => labelWith(shortenEmail);
@@ -383,13 +388,18 @@ function authSlot(props: AgentComposerStripProps): Slot {
             };
             const title = () => {
                 if (!authed() && !accountKnown(props)) return hasOthers() ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
-                const kind = accountKindLabel(props.providerId, props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
+                const run = props.runIdentity;
+                const kind = run
+                    ? runIdentityHow(run)
+                    : accountKindLabel(props.providerId, props.authEmail, (k) => t(k === "personal" ? "composerStrip.kindPersonal" : "composerStrip.kindWorkspace"));
                 const withKind = (text: string) => (kind ? t("composerStrip.withKind", { text, kind }) : text);
                 const base = accountKnown(props)
-                    ? (props.authEmail ? withKind(t("composerStrip.accountEmail", { email: props.authEmail })) : t("composerStrip.noAccount"))
-                    : props.authEmail
-                    ? withKind(t("composerStrip.signedInAs", { email: props.authEmail }))
-                    : unknownAccount(props.providerId)?.why ?? t("composerStrip.signedInProvider");
+                    ? (email() ? withKind(t("composerStrip.accountEmail", { email: email()! })) : t("composerStrip.noAccount"))
+                    : email()
+                    ? withKind(t("composerStrip.signedInAs", { email: email()! }))
+                    : run
+                    ? t("composerStrip.runUnknownWhy", { how: runIdentityHow(run) })
+                    : unknownAccount(props.providerId).why;
                 if (props.prepCountdown) {
                     return t("composerStrip.switchingPrep", { base, to: props.pendingAccountLabel ?? t("composerStrip.anotherAccount"), countdown: props.prepCountdown });
                 }

@@ -26,6 +26,7 @@ pub mod agent_env;
 pub mod agy_signin;
 pub mod gemini_signin;
 pub mod agy_vertex;
+pub mod run_identity;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
 pub mod install_events;

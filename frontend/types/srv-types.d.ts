@@ -784,6 +784,9 @@ declare global {
         "agent:last_completed_turn"?: number | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
+        /** What an Antigravity launch signed in with when that is not the agent's linked account (srv
+         *  `run_identity.rs`): the route, the address when it is known and the Google Cloud project. Null when none. */
+        "agent:run_identity"?: { source: "cloud_key" | "cloud_sign_in" | "api_key"; email?: string; project?: string } | null;
         "agent:pending_account"?: string;
         "agent:pending_account_by"?: string;
         /** The window an agent has to reach a safe point and leave a handoff before a switch restarts its session
