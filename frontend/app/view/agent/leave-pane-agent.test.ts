@@ -35,6 +35,8 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
             "agentId", "agentName", "agentMode", "agentInstanceId", "controller",
             "agent:container_image", "agent:container_volumes", "agent:container_command",
             "cmd", "cmd:args", "cmd:cwd", "cmd:env", "agent:sessionid", "agent:runtime",
+            // the address its run signed in with: the next agent here must not show it
+            "agent:run_identity",
         ]) {
             expect(LEFT_AGENT_META, key).toHaveProperty(key, null);
         }

@@ -147,3 +147,61 @@ fn the_record_finds_the_older_version_beside_this_one_after_both_are_moved() {
     assert_eq!(read(&new, "move-in/undo.json").unwrap(), "the only copy");
     assert!(waiting(&new).is_empty());
 }
+
+#[test]
+fn a_pack_record_that_cannot_be_copied_is_waited_on_and_tried_again() {
+    use super::super::carry_forward::{from_previous_version, mark_prepared};
+    let root = tempfile::tempdir().unwrap();
+    let (old, new) = (data(root.path(), OLD), data(root.path(), NEW));
+    std::fs::create_dir_all(old.join("db")).unwrap();
+    let db = rusqlite::Connection::open(old.join("db/objects.db")).unwrap();
+    db.execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    let files = ["pack-kept.json", "pack-unsettled.json", "widget-approvals.json"];
+    for name in files {
+        put(&old, name, name);
+        block(&new, name);
+    }
+
+    assert!(from_previous_version(&new.join("db"), NEW).is_some());
+    assert_eq!(waiting(&new), ["pack-kept.json", "pack-unsettled.json"], "an approval is asked again instead");
+
+    mark_prepared(&new);
+    for name in files {
+        unblock(&new, name);
+    }
+    #[cfg(unix)]
+    let shared = {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        || std::fs::metadata(&new).unwrap().permissions().mode() & 0o777
+    };
+    assert!(from_previous_version(&new.join("db"), NEW).is_none());
+    for name in ["pack-kept.json", "pack-unsettled.json"] {
+        assert_eq!(read(&new, name).unwrap(), name);
+    }
+    #[cfg(unix)]
+    assert_eq!(shared(), 0o755, "trying a file again leaves the data folder's access alone");
+    assert!(!new.join(CARRY_MISSED_FILE).exists());
+}
+
+#[test]
+fn the_supervisor_is_told_to_wait_only_while_the_try_takes_long() {
+    let said = std::sync::atomic::AtomicUsize::new(0);
+    let say = || {
+        said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+    let count = || said.load(std::sync::atomic::Ordering::SeqCst);
+
+    when_slow(Duration::from_secs(60), say, || {});
+    assert_eq!(count(), 0, "over at once: nothing to wait for");
+
+    // The work ends only once it has been said, so this does not depend on how the threads are scheduled.
+    when_slow(Duration::from_millis(10), say, || {
+        let give_up = std::time::Instant::now() + Duration::from_secs(30);
+        while count() == 0 && std::time::Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(count(), 1, "said while the work still runs");
+    });
+    assert_eq!(count(), 1);
+}

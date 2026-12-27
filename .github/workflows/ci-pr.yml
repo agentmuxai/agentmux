@@ -156,6 +156,8 @@ jobs:
       docs_index: ${{ steps.classify.outputs.docs_index }}
       # The agentmux-cef crate's tests (the `cef-crate` job): a PR that changes what the crate is built from (R10).
       cef: ${{ steps.classify.outputs.cef }}
+      # Browser watch and eval against the real browser engine (the `browser-look` job): the CEF runtime or that code changed (R13).
+      look: ${{ steps.classify.outputs.look }}
       # The srv binary's tests in one process, on the Ubuntu leg (the classifier's R12): a srv crate or this step's files changed.
       srv: ${{ steps.classify.outputs.srv }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
@@ -229,12 +231,12 @@ jobs:
         # dependents skipped — i.e. green — which is the exact outcome this
         # whole design exists to prevent.
         run: |
-          # $2 is whether the agentmux-cef crate's checks run too: yes unless a caller says no (a push to main,
-          # where the nightly owns that crate's builds and tests).
+          # $2 is whether the agentmux-cef crate's checks and the `browser-look` job run too: yes unless a caller says no (a push to
+          # main, where the nightly owns that crate's builds and tests).
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -279,7 +281,7 @@ jobs:
             else
               echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
             fi
-            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
             echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
             exit 0
@@ -586,7 +588,7 @@ jobs:
       # what catches platform-conditional code failing to BUILD — cfg'd
       # branches, platform APIs, path types) but no longer executes the suite.
       # Windows test EXECUTION is what made this job 14-15 min, and the
-      # nightly already runs `cargo test --workspace` on windows-latest.
+      # nightly already runs the suite on windows-latest.
       #
       # The trade, stated so it can be re-evaluated: a Windows-only RUNTIME
       # regression now lands on main and surfaces at 07:07 UTC instead of
@@ -659,7 +661,7 @@ jobs:
         timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 4 || 42 }}
         shell: bash
         run: bash scripts/ci-nextest-run.sh
-      # The srv binary's tests again, in ONE process on one thread: how the nightly runs them (`cargo test --workspace --
+      # The srv binary's tests again, in ONE process on one thread: how the nightly's Linux leg runs them (`cargo test --workspace --
       # --test-threads=1`), which the nextest step above (one process per test) never does. A test that shares a
       # process-wide value with another passed every PR and failed four nights running (2026-11-21 to 11-24); here it
       # fails on the PR that adds it. Builds nothing: it runs the binary the nextest step built (the script says how).
@@ -888,8 +890,8 @@ jobs:
       # The server's two big compiles one after the other, then the rest. The runner has 16 GB and no swap, and one rustc of
       # the server (its unit test binary, the binary itself) grows to ~8 GB or more; two at once, which `CARGO_BUILD_JOBS: 3`
       # allows, ran it out of memory on small pull requests (`rustc-LLVM ERROR: out of memory`, 2026-12-05, four of them,
-      # after the cap above was already in). The nightly builds them in this order for the same reason. The same package list
-      # as the archive below, so cargo resolves the same features and the archive reuses these builds.
+      # after the cap above was already in). The same package list as the archive below, so cargo resolves the same
+      # features and the archive reuses these builds.
       - name: Build the server's test binaries one at a time
         shell: bash
         run: |
@@ -1133,6 +1135,66 @@ jobs:
           save-if: false
       - name: cargo test -p agentmux-cef
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
+
+  # Browser watch and eval, run in the CEF runtime AgentMux ships (docs/specs/SPEC_BROWSER_PANE_SCRIPTS_TO_DEBUG_A_PAGE_2026_12_26.md
+  # §10, the classifier's R13). They rest on what the browser engine does, so a new runtime can break them with no change of ours:
+  # this runs on every change of the runtime or of their code, and blocks through `CI required` when a line fails. Linux only: the
+  # engine's part is the same on every platform.
+  browser-look:
+    name: Browser watch and eval in the real browser (ubuntu-latest)
+    needs: changes
+    # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.look != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Install build deps (Linux — CEF)
+        timeout-minutes: 20
+        env:
+          CI_APT_BUDGET: 600
+          CI_APT_DNS_WAIT: 180
+          CI_APT_UPDATE_LIMIT: 120
+          CI_APT_INSTALL_LIMIT: 240
+        run: |
+          # The same list and steps as the nightly's "Install build deps (Linux — CEF + launcher Wayland/GTK)".
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update --strict
+          bash scripts/ci-apt.sh install -y ninja-build cmake libwayland-dev libxkbcommon-dev libgtk-3-dev
+      - name: Check the build tools are on PATH
+        run: bash scripts/ci-require-tools.sh ninja cmake
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Nothing saves here, as in `cef-crate`.
+          save-if: false
+      - name: The CEF runtime's own libraries
+        timeout-minutes: 10
+        run: bash scripts/ci-apt.sh install -y libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libgbm1 libasound2t64 libxcomposite1 libxdamage1 libxrandr2
+      - name: scripts/browser-look-check.sh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+        run: bash scripts/browser-look-check.sh
 
   # The agentmux-cef Windows compile check (the classifier's R10). A `#[cfg(windows)]` break in crates/cef
   # passed PR CI, the merge queue and main before this job existed, and only appeared in the nightly or the
@@ -1996,7 +2058,8 @@ jobs:
   demo:
     name: landing demo tour
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    # Not for a release PR (R7): it has `frontend` true for the vitest job, whose shards run the demo's tests too.
+    if: ${{ !cancelled() && needs.changes.outputs.version_only != 'true' && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -2093,7 +2156,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look]
     if: always()
     runs-on: ubuntu-latest
     steps:

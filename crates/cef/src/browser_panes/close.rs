@@ -93,8 +93,7 @@ impl BrowserPaneManager {
         // ids are not reused in practice — but if one ever were, a stale entry
         // would silently hand a new pane the previous occupant's camera grant.
         // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.2.
-        state.media_grants.lock().clear_pane(block_id);
-        crate::browser_panes::media_prompt::cancel_pane_any_thread(block_id);
+        crate::browser_panes::media_capture::forget_pane(state, block_id);
         crate::client::downloads::forget_pane(block_id);
         // The page is going: its references (and a Vault fill's, which rides on them) end with it.
         state.browser_api.forget_pane(block_id);
@@ -157,6 +156,21 @@ impl BrowserPaneManager {
         // drain_closed_label is a no-op and never reaches its
         // spawn_pool_window() call (codex P2 on PR #788).
         crate::commands::window_pool::spawn_pool_window(state);
+    }
+
+    /// Close the browser panes open in window `window_label`, which is closing. Windows keeps a closed window hidden, for
+    /// the next new one or for good, so its panes don't end by themselves. Call it before the window's own close is
+    /// posted: each pane's native window is destroyed by a task of its own, which must come first.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn close_with_window(&self, state: &Arc<AppState>, window_label: &str) {
+        let blocks = state.host_state.lock().panes_closing_with(window_label);
+        for block_id in blocks {
+            // Not a pane that moved to another window since the list was made.
+            if state.browser_pane_window_label(&block_id).as_deref() == Some(window_label) {
+                tracing::info!(block_id = %block_id, window = window_label, "browser pane goes with its window");
+                self.close(&block_id, state);
+            }
+        }
     }
 
     /// The testable side-effect body of `close()`. Given a pane's `label`,
@@ -223,8 +237,7 @@ impl BrowserPaneManager {
             // the SAME block id — handing the new pane the previous occupant's
             // camera/mic access with no prompt. Hence: before the replay, not
             // after (codex P2 on PR #2897).
-            state.media_grants.lock().clear_pane(&block_id);
-            crate::browser_panes::media_prompt::cancel_pane_any_thread(&block_id);
+            crate::browser_panes::media_capture::forget_pane(state, &block_id);
             crate::client::downloads::forget_pane(&block_id);
             state.browser_api.forget_pane(&block_id);
             // As in close(): the async on_before_close drain also destroys the pane HWND.

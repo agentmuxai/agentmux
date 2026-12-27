@@ -62,7 +62,7 @@ pub const SPECS: [Spec; 2] = [
 ];
 
 /// A `LocalPorts` list as a set; `None` for any port (`*` or empty) and for anything that is not ports and ranges.
-fn port_set(spec: &str) -> Option<BTreeSet<u16>> {
+pub fn port_set(spec: &str) -> Option<BTreeSet<u16>> {
     let mut ports = BTreeSet::new();
     for part in spec.split(',') {
         let (low, high) = part.split_once('-').unwrap_or((part, part));

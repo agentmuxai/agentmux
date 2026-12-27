@@ -24,6 +24,13 @@
  * action. Dismissal (Escape, backdrop) denies, and so does closing the pane. If
  * this component never mounts or never answers, the host's own timeout denies.
  * There is no path where silence becomes permission.
+ *
+ * # A question is never lost to a window that wasn't listening yet
+ *
+ * A page can ask while its window is still loading (a pane moved to a window of
+ * its own is made again there, and a window can be reloaded under an open
+ * question). So the window first listens, then asks the host for the questions
+ * of its panes that are still open.
  */
 
 import { onCleanup, onMount } from "solid-js";
@@ -38,16 +45,6 @@ const DEVICE_AUDIO_CAPTURE = 1 << 0;
 const DEVICE_VIDEO_CAPTURE = 1 << 1;
 const DESKTOP_AUDIO_CAPTURE = 1 << 2;
 const DESKTOP_VIDEO_CAPTURE = 1 << 3;
-
-/** How long the host waits before it denies on its own (`PROMPT_TIMEOUT_MS`, crates/cef media_prompt.rs). */
-const HOST_TIMEOUT_MS = 60_000;
-
-interface PermissionRequest {
-    requestId: number;
-    blockId: string;
-    origin: string;
-    requested: number;
-}
 
 /**
  * Human names for exactly the bits requested.
@@ -91,7 +88,7 @@ export function displayOrigin(origin: string): string {
 }
 
 /** The question, drawn over the one pane that asked it. */
-function MediaPermissionAsk(props: { req: PermissionRequest; onAnswer: (allow: boolean) => void } & PaneRequestProps): JSX.Element {
+function MediaPermissionAsk(props: { req: PaneMediaQuestion; onAnswer: (allow: boolean) => void } & PaneRequestProps): JSX.Element {
     return (
         <ConfirmModal
             open={true}
@@ -110,7 +107,7 @@ function MediaPermissionAsk(props: { req: PermissionRequest; onAnswer: (allow: b
     );
 }
 
-const question = (req: PermissionRequest): string =>
+const question = (req: PaneMediaQuestion): string =>
     `${displayOrigin(req.origin)} wants to use your ${describeRequestedDevices(req.requested)}`;
 
 interface Asking {
@@ -123,6 +120,8 @@ interface Asking {
 export function PaneMediaPermissionPrompt(): JSX.Element {
     // The open prompt of each pane: panes ask independently, but one pane has one question at a time.
     const asking = new Map<string, Asking>();
+    // Every request shown once: it can come both as an event and in the host's list.
+    const known = new Set<number>();
 
     /** Ends pane `blockId`'s prompt `requestId` with `allow` (a no-op if it already ended). */
     const finish = (blockId: string, requestId: number, allow: boolean) => {
@@ -134,33 +133,54 @@ export function PaneMediaPermissionPrompt(): JSX.Element {
         void respond(requestId, allow);
     };
 
+    const show = (req: PaneMediaQuestion) => {
+        if (!req || typeof req.requestId !== "number" || typeof req.blockId !== "string") return;
+        if (known.has(req.requestId)) return;
+        known.add(req.requestId);
+        // A second request from the same pane would otherwise replace the open one, and the
+        // user's click would land on a different question than the one they read. The displaced
+        // request is denied immediately rather than left parked. The host's ids only go up.
+        const open = asking.get(req.blockId);
+        if (open && open.requestId > req.requestId) return void respond(req.requestId, false);
+        if (open) finish(req.blockId, open.requestId, false);
+        const deny = () => finish(req.blockId, req.requestId, false);
+        asking.set(req.blockId, {
+            requestId: req.requestId,
+            handle: openPaneModal(
+                req.blockId,
+                MediaPermissionAsk,
+                { req, onAnswer: (allow: boolean) => finish(req.blockId, req.requestId, allow) },
+                // Closing the pane with the question open denies it.
+                { source: "media-permission", operatorOnly: true, text: question(req), what: `asks to use your ${describeRequestedDevices(req.requested)}`, kind: "browser", onGone: deny }
+            ),
+            // The host has denied by now: take the stale question away rather than leave it for
+            // a pane that was out of sight.
+            timer: setTimeout(deny, req.expiresInMs),
+        });
+    };
+
     onMount(() => {
         let dispose: (() => void) | undefined;
-        void getApi().listen<PermissionRequest>("pane-media-permission-request", (req) => {
-            if (!req || typeof req.requestId !== "number" || typeof req.blockId !== "string") return;
-            // A second request from the same pane would otherwise replace the open one, and the
-            // user's click would land on a different question than the one they read. The displaced
-            // request is denied immediately rather than left parked.
-            const open = asking.get(req.blockId);
-            if (open) finish(req.blockId, open.requestId, false);
-            const deny = () => finish(req.blockId, req.requestId, false);
-            asking.set(req.blockId, {
-                requestId: req.requestId,
-                handle: openPaneModal(
-                    req.blockId,
-                    MediaPermissionAsk,
-                    { req, onAnswer: (allow: boolean) => finish(req.blockId, req.requestId, allow) },
-                    // Closing the pane with the question open denies it.
-                    { source: "media-permission", operatorOnly: true, text: question(req), what: `asks to use your ${describeRequestedDevices(req.requested)}`, kind: "browser", onGone: deny }
-                ),
-                // The host has denied by now: take the stale question away rather than leave it for
-                // a pane that was out of sight.
-                timer: setTimeout(deny, HOST_TIMEOUT_MS),
+        let disposed = false;
+        /** What was asked before this window listened. */
+        const catchUp = async () => {
+            try {
+                const open = await getApi().browserPanes.mediaQuestions();
+                if (!disposed) open.forEach(show);
+            } catch (e) {
+                // The host's timeout still denies what wasn't shown.
+                console.error("[pane-media] couldn't ask which questions are open", e);
+            }
+        };
+        void getApi()
+            .listen<PaneMediaQuestion>("pane-media-permission-request", show)
+            .then((d) => {
+                if (disposed) return d();
+                dispose = d;
+                void catchUp();
             });
-        }).then((d) => {
-            dispose = d;
-        });
         onCleanup(() => {
+            disposed = true;
             dispose?.();
             for (const [blockId, a] of [...asking]) finish(blockId, a.requestId, false);
         });

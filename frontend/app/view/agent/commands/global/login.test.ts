@@ -46,6 +46,9 @@ vi.mock("../../flows/shell-sign-in", () => ({
 
 import { loginCommand } from "./login";
 import type { SlashCommandContext } from "../types";
+import { registerPane, unregisterPane } from "@/app/store/agent-pane-registration";
+import { raiseFailure } from "../../failure/failure-writer";
+import { refusedMessageFailure } from "../../failure/refused-message";
 
 const claude = {
     id: "claude",
@@ -98,6 +101,23 @@ beforeEach(() => {
 afterEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+});
+
+describe("/login — what it retries afterwards", () => {
+    it("resends nothing when the row up is for a message that was not sent", async () => {
+        vi.useFakeTimers();
+        hub.persistAndLinkAccount.mockResolvedValue(true);
+        const ctx = makeCtx();
+        const model = registerPane(ctx.blockId, { agentId: "agent-1" });
+        raiseFailure(model, { source: "command", failure: refusedMessageFailure("no controller for block 1"), at: Date.now(), endsTurn: false });
+
+        const promise = loginCommand.handler(ctx, "");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await promise;
+
+        expect(ctx.beginRecoveryFlow).toHaveBeenCalledWith(false);
+        unregisterPane(ctx.blockId);
+    });
 });
 
 describe("/login — tier-1 'opened' branch persist-failure gating", () => {

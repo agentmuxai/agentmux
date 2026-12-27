@@ -751,3 +751,35 @@ async fn a_message_for_an_agent_agentmux_stopped_goes_back_to_the_relay_while_it
     assert!(!told, "it was only asleep: no note that it could not work");
     crate::muxbus::server_hooks::TEST_SLEEPING.lock().unwrap().retain(|a| a != &agent);
 }
+
+/// A stopped agent's relayed message is waiting, not left because the agent could not work: no note about it, and it is
+/// not claimed and handed back again on every pull.
+#[tokio::test]
+async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note_is_queued() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // Notes are held on the process's own handler.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    let block = format!("notes-{agent}");
+    global.register_agent(&agent, &block, None).unwrap();
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().push(agent.clone());
+    let pulled = || rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }]));
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked).len(), 2, "not claimed again while it waits: {:?}", lines(&asked));
+    assert!(typed.lock().unwrap().is_empty());
+
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().retain(|a| a != &agent);
+    let (base, asked) = relay(vec![won(&["inj-1"])]).await;
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack"]);
+    assert_eq!(typed.lock().unwrap().join("").matches("[muxreview] reviewed").count(), 1);
+
+    let (message, notes) = crate::backend::reactive::held_notes::attach(&block, "hi");
+    notes.delivered();
+    assert_eq!(message, "hi", "nothing to tell: the message only waited");
+    global.unregister_block(&block);
+}

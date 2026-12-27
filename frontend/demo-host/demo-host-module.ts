@@ -9,11 +9,12 @@
 import type { HostModule } from "@/app/host/host-module";
 import { buildWebApi } from "@/web-host/web-api";
 import { endpointsFor } from "@/web-host/web-host-module";
-import { DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, showDemoNotice } from "./banner";
+import { DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, offerDemoReset, showDemoNotice } from "./banner";
 import { installDemoGuards } from "./guards";
 import { installScrollLock } from "./scroll-lock";
 import { registerDemoUnavailableView } from "./unavailable";
 import { installDemoTransport } from "./transport/fake-transport";
+import { openMemory } from "./transport/persist";
 import { startFromQuery } from "./tour";
 
 const DEMO_UPDATES_OFF = "Updates are off in the demo.";
@@ -35,7 +36,14 @@ export const hostModule: HostModule = {
         installDemoBanner();
         hideQuestionCountdown();
         const mode = spikeMode();
-        const log = installDemoTransport(mode);
+        const memory = openMemory();
+        const log = installDemoTransport(mode, memory);
+        memory?.onKept(() =>
+            offerDemoReset(() => {
+                memory.forget();
+                window.location.reload();
+            })
+        );
         installDemoGuards(log);
         installScrollLock();
         startFromQuery(log, mode, window.location.search);

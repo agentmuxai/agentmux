@@ -112,6 +112,8 @@ describe("Jump between person messages (palette)", () => {
             canJump: () => true,
             atOldest: () => false,
             markedId: () => "m",
+            phase: () => "idle",
+            leave: vi.fn(),
         });
         expect(isCommandAvailable(entry("agent:message:previous"))).toBe(true);
         expect(isCommandAvailable(entry("agent:message:next"))).toBe(true);

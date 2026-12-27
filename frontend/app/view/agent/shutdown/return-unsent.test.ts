@@ -21,7 +21,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("../attachments/attachment-draft", () => ({ getAttachmentDraft: () => ({ restoreRefs: hub.restoreRefs }) }));
 
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
-import { getComposerDraft } from "../reload-persistence";
+import { getComposerDraft, setComposerDraft } from "../reload-persistence";
 import { putBackUnsent, registerUnsentTaker, saveUnsent, takeUnsentForShutdown } from "./return-unsent";
 
 const BLOCK = "block-shutdown";
@@ -40,6 +40,7 @@ describe("what the pane holds at Shut down", () => {
         hub.meta = { agentId: "agent-1" };
         kept = "half typed";
         keptFiles = [];
+        setComposerDraft(BLOCK, "");
         hub.restoreRefs.mockClear();
         hub.draft.mockReset().mockImplementation(async (_id: string, text?: string, d?: any) => {
             kept = text ?? kept;
@@ -126,6 +127,22 @@ describe("what the pane holds at Shut down", () => {
         await putBackUnsent(BLOCK, { agentId: null, messages: [{ text: "", attachments: [file], draftOf: "agent-1" }] });
         expect(hub.restoreRefs).toHaveBeenCalledWith([file, other]);
         expect(keptFiles).toEqual([]);
+    });
+
+    it("puts each file back once when several messages with files went to the same draft", async () => {
+        const [one, two] = [file, { id: "att-2", name: "b.png" } as any];
+        const older = { id: "att-3", name: "older.png" } as any;
+        keptFiles = [older, one, two];
+        await putBackUnsent(BLOCK, {
+            agentId: null,
+            messages: [
+                { text: "first", attachments: [one], draftOf: "agent-1" },
+                { text: "second", attachments: [two, one], draftOf: "agent-1" },
+            ],
+        });
+        expect(hub.restoreRefs.mock.calls).toEqual([[[one, two, older]]]);
+        expect(keptFiles).toEqual([]);
+        expect(getComposerDraft(BLOCK)).toBe("first\n\nsecond");
     });
 
     it("goes back to the pane's own box, files too, when the shutdown does not happen", async () => {

@@ -43,8 +43,18 @@ enum AtLogout {
     EndsUnlessRestarted,
     /// It is in a login session, which this machine ends whole.
     EndsWithSession,
+    /// The same, although the user lingers: lingering moves no program that already runs.
+    EndsWithOldSession,
     /// It goes on, outside the manager.
     GoesOn,
+}
+
+/// [`at_logout`], and for a user who lingers only a server left in a login session that this machine ends whole.
+fn to_tell(cgroup: &str, uid: u32, lingers: bool, restart_leaves: bool, sessions_end_whole: impl FnOnce() -> bool) -> Option<AtLogout> {
+    if lingers {
+        return (in_login_session(cgroup) && sessions_end_whole()).then_some(AtLogout::EndsWithOldSession);
+    }
+    Some(at_logout(cgroup, uid, restart_leaves, sessions_end_whole))
 }
 
 /// `restart_leaves`: a restart from here would start the server outside the manager, in the login it is typed in.
@@ -64,12 +74,14 @@ fn line(what: AtLogout) -> &'static str {
         AtLogout::EndsWithManager => "This server stops when you log out, until lingering is on (it lets your programs run while you are logged out). To turn it on: `loginctl enable-linger`",
         AtLogout::EndsUnlessRestarted => "This server stops when you log out. To keep it running: `agentmux restart` from this terminal, or `loginctl enable-linger` (it lets your programs run while you are logged out)",
         AtLogout::EndsWithSession => "This server stops when you log out, and its agents have no memory limit, until lingering is on (it lets your programs run while you are logged out). To turn it on: `loginctl enable-linger`, then `agentmux restart`",
+        AtLogout::EndsWithOldSession => "This server stops when you log out, and its agents have no memory limit, because it still runs in the login it was started from. To change that: `agentmux restart`",
         AtLogout::GoesOn => "Agents have no memory limit until lingering is on (it lets your programs run while you are logged out). To turn it on: `loginctl enable-linger`, then `agentmux restart`",
     }
 }
 
 /// The one line for the person about the server `pid`, which runs as this user: that it stops when they log out, or that its
-/// agents have no memory limit, and the command that changes it. None when the user lingers, and where systemd does not run.
+/// agents have no memory limit, and the command that changes it. None where systemd does not run, and
+/// when the user lingers, unless the server still ends with the login it was started from.
 /// `service`: the server is started by the login service, so a restart leaves it in the user's service manager.
 pub fn notice(pid: u32, service: bool) -> Option<&'static str> {
     now(pid, service).map(line)
@@ -81,13 +93,13 @@ pub fn stop_notice(pid: u32, service: bool) -> Option<&'static str> {
 }
 
 fn now(pid: u32, service: bool) -> Option<AtLogout> {
-    if !Path::new("/run/systemd/system").is_dir() || lingers() {
+    if !Path::new("/run/systemd/system").is_dir() {
         return None;
     }
     let cgroup = cgroup_of(&pid.to_string())?;
     let uid = own_uid();
     let restart_leaves = !service && cgroup_of("self").is_some_and(|own| !in_user_manager(&own, uid));
-    Some(at_logout(&cgroup, uid, restart_leaves, sessions_end_whole))
+    to_tell(&cgroup, uid, lingers(), restart_leaves, sessions_end_whole)
 }
 
 /// The cgroup v2 path of a process, by its id or `self`.
@@ -182,7 +194,19 @@ mod tests {
     }
 
     #[test]
-    fn every_line_names_the_command_and_only_a_server_that_ends_says_it_stops() {
+    fn a_user_who_lingers_hears_only_of_a_server_left_in_a_session_that_ends_whole() {
+        assert_eq!(to_tell(SSH, 1000, true, true, || true), Some(AtLogout::EndsWithOldSession), "started before lingering was on");
+        assert_eq!(to_tell(SSH, 1000, true, true, || false), None);
+        for elsewhere in [SCOPE, SERVICE, SYSTEM] {
+            assert_eq!(to_tell(elsewhere, 1000, true, true, || true), None, "{elsewhere}");
+        }
+        assert_eq!(to_tell(SSH, 1000, false, true, || true), Some(AtLogout::EndsWithSession), "without lingering the line is as before");
+        let told = line(AtLogout::EndsWithOldSession);
+        assert!(told.contains("stops when you log out") && told.contains("`agentmux restart`") && !told.contains("loginctl"), "{told}");
+    }
+
+    #[test]
+    fn without_lingering_every_line_names_the_command_and_only_a_server_that_ends_says_it_stops() {
         for what in [AtLogout::EndsWithManager, AtLogout::EndsUnlessRestarted, AtLogout::EndsWithSession, AtLogout::GoesOn] {
             assert!(line(what).contains("`loginctl enable-linger`") && !line(what).contains('\n'));
             assert_eq!(line(what).contains("stops when you log out"), what != AtLogout::GoesOn);

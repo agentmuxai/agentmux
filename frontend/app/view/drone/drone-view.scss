@@ -83,7 +83,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 6px 12px;
+    // The side padding gives way in a very narrow pane (4% of 300 px is the whole 12 px), so a button's word fits.
+    padding: 6px min(12px, 4%);
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
     position: relative;
@@ -191,6 +192,12 @@
     .drone-bar-actions {
         flex: 1 1 100%;
         margin-left: 0;
+
+        // "Back to drones" is wider than a very narrow bar: it wraps at its spaces instead of being cut.
+        > .ui-button {
+            max-width: 100%;
+            white-space: normal;
+        }
     }
 }
 
@@ -201,6 +208,12 @@
     }
     .ui-button.drone-chip {
         padding: 4px 8px 4px 8px;
+    }
+}
+
+@container (max-width: 7rem) {
+    .drone-bar-actions > .ui-button {
+        padding-inline: 2px;
     }
 }
 
@@ -402,7 +415,7 @@
     flex: none;
     max-width: 100%;
     min-width: 0;
-    padding: 4px 8px;
+    padding: 4px min(8px, 4%);
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
     font-size: var(--text-sm);
@@ -420,8 +433,17 @@
 .drone-trigger-agents {
     display: flex;
     align-items: center;
+    // The row wraps wherever it does not fit: with agents given, its buttons pushed the select past a pane of
+    // 760 px at 200% zoom and left the label no room at all.
+    flex-wrap: wrap;
     flex: none;
     gap: 6px;
+
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        text-align: center;
+    }
 
     // The agents select sizes to its longest option in a browser: cap it at the row (the same cap the bar's
     // "Open…" select has), so a long placeholder cannot push the row past the pane's edge.
@@ -432,20 +454,13 @@
     }
 }
 
-// Narrow pane: the agents row wraps instead of running past the edge. 340px is under a normal
-// 370px pane and over a 260px one; the editor container is the pane width.
+// Narrow pane: the agents row may give way. 340px is under a normal 370px pane and over a 260px one; the editor
+// container is the pane width.
 @container drone-editor (max-width: 340px) {
     .drone-trigger-agents {
-        flex-wrap: wrap;
         flex: 0 1 auto;
         min-width: 0;
         max-width: 100%;
-
-        > .ui-button {
-            max-width: 100%;
-            white-space: normal;
-            text-align: center;
-        }
     }
 }
 
@@ -599,7 +614,7 @@ div.drone-trigger-tile {
     flex: none;
     max-width: 100%;
     min-width: 0;
-    padding: 8px;
+    padding: 8px min(8px, 4%);
     border: 1px solid var(--border-color);
     background: var(--main-bg-color);
 
@@ -618,13 +633,14 @@ div.drone-trigger-tile {
         min-width: 0;
     }
 
-    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole
-    // instead of squeezing until their words spill over the neighbouring option.
+    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole. No option is narrower
+    // than its longest word (the automatic minimum, which `overflow-wrap: anywhere` or `min-width: 0` would give up),
+    // so "schedule" is never broken to fit five options in a row.
     .ui-segmented-option {
         flex: 1 1 5em;
-        min-width: 0;
+        max-width: 100%;
         white-space: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
     }
 }
 
@@ -679,9 +695,104 @@ div.drone-trigger-tile {
     .drone-trigger-tile-name {
         -webkit-line-clamp: 1;
     }
+    // The icon over the words: beside them it left "schedule" 40 px of a tile.
+    .ui-button.drone-trigger-tile-main {
+        flex-direction: column;
+        align-items: center;
+    }
+    .drone-trigger-tile-text {
+        align-self: stretch;
+        text-align: center;
+    }
+    // Less frame around each word: "trigger" in a button and "expression" in a heading fit inside it.
+    .drone-when-actions .ui-button,
+    .drone-trigger-add .ui-button,
+    .drone-trigger-agents > .ui-button {
+        padding-inline: 2px;
+    }
+    .drone-when-editor {
+        padding-inline: 2px;
+        .ui-segmented-option,
+        .ui-input {
+            padding-inline: 2px;
+        }
+        .ui-field-label {
+            font-size: var(--text-xs);
+        }
+        // The info mark goes under its box, which then has the editor's width.
+        .ui-field--ghosted .ui-field-compact-row > .ui-field-control {
+            flex-basis: 100%;
+        }
+    }
     // A word wider than the editor ("spending") breaks rather than running over its border.
     .drone-when-editor .drone-trigger-note {
         overflow-wrap: anywhere;
+    }
+}
+
+// A text box's heading is its ghost text, which a box this narrow cuts ("Stop after this long (seconds)" needs a
+// box of some 216 px): the heading drops above its box, whole, as the other labels of the strip do.
+@container (max-width: 18rem) {
+    .drone-when-editor .ui-field--ghosted {
+        .ui-field-compact-row {
+            flex-wrap: wrap;
+
+            > .ui-field-heading {
+                display: block;
+                flex: 1 1 100%;
+            }
+
+            > .ui-field-control {
+                flex: 1 1 4em;
+            }
+        }
+
+        .ui-field-label--sr {
+            position: static;
+            width: auto;
+            height: auto;
+            margin: 0;
+            overflow: visible;
+            clip-path: none;
+            white-space: normal;
+        }
+
+        :is(input, textarea)::placeholder {
+            color: transparent;
+        }
+    }
+}
+
+// A box's choice or example said in words under it (drone-whole.tsx), shown only where the box cannot show it whole.
+.drone-whole {
+    display: none;
+    align-self: stretch;
+    min-width: 0;
+    font-size: var(--text-xs);
+    line-height: var(--leading-tight);
+    color: var(--secondary-text-color);
+    overflow-wrap: break-word;
+}
+
+.drone-trigger-agents > .drone-whole {
+    flex-basis: 100%;
+}
+
+@container (max-width: 10rem) {
+    .drone-whole--long,
+    .drone-whole--example {
+        display: block;
+    }
+
+    // The example is under the box, so the box does not show a cut copy of it.
+    .drone-when-editor .ui-input:has(+ .drone-whole--example)::placeholder {
+        color: transparent;
+    }
+}
+
+@container (max-width: 7rem) {
+    .drone-whole {
+        display: block;
     }
 }
 

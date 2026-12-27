@@ -614,10 +614,10 @@ function WorkspaceElem(): JSX.Element {
                     {/* Camera/mic prompts for browser panes, in the main window's DOM so the requesting page
                         cannot draw or click them (SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.5). */}
                     <PaneMediaPermissionPrompt />
-                    <PaneMediaCaptureIndicator />
                 </ErrorBoundary>
             </div>
             <AppSshApprovals />
+            <PaneMediaCaptureIndicator />
             <Show when={statusBarVisible()}>
                 <StatusBar />
             </Show>

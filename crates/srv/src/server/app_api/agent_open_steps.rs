@@ -72,7 +72,11 @@ pub(super) async fn admit_open(state: &AppState, agent: &AgentDefinition) -> Res
         &state.boot_id,
     )
     .await
-    .map_err(|refusal| format!("AGENT_LIVE_ELSEWHERE: {refusal}"))?;
+    // This server's own clean-up of the agent's files, when it lasts, is not the agent running elsewhere.
+    .map_err(|refusal| match crate::backend::agent_admission::is_admission_refusal(&refusal) {
+        true => format!("AGENT_LIVE_ELSEWHERE: {refusal}"),
+        false => refusal,
+    })?;
 
     // Identity M4b-4 (spec §6.5.8): a user agent known only from
     // the shared registry (another channel's) gets its local row
@@ -651,7 +655,7 @@ pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderC
     let filestore = state.filestore.clone();
     let app_state = state;
     // Recorded before the block is read: an unforced start leaves an agent recorded as stopped alone.
-    super::agent_attach::set_desired(&mstore, block_id, super::agent_attach::DESIRED_RUNNING);
+    super::agent_attach::set_desired(state, block_id, super::agent_attach::DESIRED_RUNNING);
     let block_for_resync = mstore.must_get::<Block>(block_id)
         .map_err(|e| format!("agent.open: reload block: {e}"))?;
     if provider.controller_type != providers::ControllerType::Terminal { blockcontroller::resync_controller(

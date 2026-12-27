@@ -103,6 +103,9 @@ pub(super) fn gate_or_prepare_data(mux_data_dir: &std::path::Path, db_dir: &std:
             );
             std::process::exit(agentmux_common::srv_stderr::NEEDS_PREPARE_EXIT);
         }
+        // The gate only asks whether data needs preparing, so what an update could not copy is tried here, on the start
+        // that has nothing to prepare and before any store opens. A srv that prepares in-process tries it there.
+        migrations::retry_carry_missed(mux_data_dir);
     } else {
         prepare_in_process(mux_data_dir, db_dir, &code_version);
     }

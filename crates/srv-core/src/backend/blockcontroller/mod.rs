@@ -387,6 +387,12 @@ pub trait Controller: Send + Sync {
         Box::pin(async { StopOutcome::Stopped })
     }
 
+    /// [`Self::shutdown`] for a pane whose window closes and is kept (it reopens later, or with its workspace): what the pane
+    /// holds elsewhere, a session on another computer, is left running for it. Default: the same as a close.
+    fn shutdown_keeping(&self, deadline: std::time::Instant) -> ShutdownFuture {
+        self.shutdown(deadline)
+    }
+
     /// Get the current runtime status.
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus;
 
@@ -894,7 +900,7 @@ pub fn deliver_agent_message_from(
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
     // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
-    let marked = from.as_model_text(message);
+    let marked = from.as_harness_text(message, crate::backend::message_origin::HarnessCommands::for_controller(ctrl.as_ref(), ""));
     let names = [ctrl.agent_id(), ctrl.stable_agent_id()];
     let names: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
     crate::backend::jekt_quotes::note_person_input(&from, &names, message, &marked);

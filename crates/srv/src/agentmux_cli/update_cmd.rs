@@ -8,7 +8,7 @@ use super::*;
 use crate::client::cmd_client;
 
 /// `update`: with a server running, it does the upgrade (it asks the server, which does it and which decides whether this run is
-/// the person's own); without one it does it itself, unless it was run in an agent's terminal (`in_an_agents_terminal`).
+/// the person's own); without one it does it itself, and only for the person's own run too.
 pub(super) fn cmd_update(paths: &DataPaths, args: &[String], check: bool, in_an_agents_terminal: bool) -> i32 {
     let before = running(paths).map(|s| s.pid);
     let code = update(paths, args, check, in_an_agents_terminal);
@@ -62,10 +62,10 @@ fn hand_to_service_update(paths: &DataPaths) -> i32 {
     winsvc_cli::update_from_staged(&paths.channel, &folder)
 }
 
-/// No server runs, so no agent does either, and there is no server to ask whether this run is the person's own. A run in an
-/// agent's terminal (a desktop's, say) is not: it only looks (`--check`). The person's own run asks and downloads in
-/// `agentmux-srv update --offline`, which leaves the plan, and the switch is carried out here: this program is the version
-/// that is being replaced, as the helper is.
+/// No server runs, so no agent does either. A run in an agent's terminal (a desktop's, say) only looks (`--check`), and so does
+/// one that nothing shows to be the person's: `agentmux-srv update --offline` tells, by the rule a server goes by. That command
+/// asks, downloads and leaves the plan, and the switch is carried out here: this program is the version that is being replaced,
+/// as the helper is.
 fn cmd_update_without_server(paths: &DataPaths, args: &[String], check: bool, in_an_agents_terminal: bool) -> i32 {
     if in_an_agents_terminal && !check {
         warn!("this ran inside an agent's terminal and no server is running to ask the person through, so nothing was changed. The person runs `agentmux update` in their own terminal.");

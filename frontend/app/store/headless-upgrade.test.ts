@@ -533,12 +533,14 @@ describe("a page whose socket never reconnects reloads from the public health pr
 
     it("reloads once when the probe answers a changed version while the link is down, and once only", () => {
         const reload = vi.fn();
-        expect(actOnProbeVersion("0.60.99", false, reload)).toBe("none");
+        // Never the running version: a literal release number stops being a change once that release is cut.
+        const changed = `${UI_VERSION}-changed`;
+        expect(actOnProbeVersion(changed, false, reload)).toBe("none");
         expect(reload).not.toHaveBeenCalled();
-        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("reload");
+        expect(actOnProbeVersion(changed, true, reload)).toBe("reload");
         expect(reload).toHaveBeenCalledTimes(1);
-        expect(readVersionReloadAttempt()).toBe("0.60.99");
-        expect(actOnProbeVersion("0.60.99", true, reload)).toBe("mismatch");
+        expect(readVersionReloadAttempt()).toBe(changed);
+        expect(actOnProbeVersion(changed, true, reload)).toBe("mismatch");
         expect(reload).toHaveBeenCalledTimes(1);
     });
 

@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::durable_mode::Backend;
 use super::durable_ssh::{
-    append_checked, backoff, login_refused, note_backend, Done, Leave, EXIT_SSH_FAILED,
+    append_checked, backoff, login_refused, note_backend, note_let_go, Done, Leave, EXIT_SSH_FAILED, OWN_CLIENT_GONE,
 };
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps;
@@ -34,6 +34,11 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
 
+/// What a tmux client draws first: the switch to the terminal's alternate screen (`smcup` of `PANE_TERM`).
+const TMUX_SCREEN: &[u8] = b"\x1b[?1049h";
+/// A client still running this long after its first words has attached, whatever it drew: an `ssh` that says why it failed
+/// ends right after. Terminal codes alone are no words: Windows' ConPTY sends some before `ssh` has said anything.
+const ATTACHED_AFTER: Duration = Duration::from_secs(3);
 /// How often a running client is asked whether it has ended.
 const EXIT_POLL: Duration = Duration::from_millis(100);
 /// An ended client's output is read until none has come for this long,
@@ -87,7 +92,7 @@ impl TmuxClient {
             let how = *leave_rx.borrow();
             if how != Leave::Stay {
                 if how == Leave::End {
-                    self.kill_session(&path, &name).await;
+                    self.end_detached(&path, &name).await;
                 }
                 return None;
             }
@@ -117,16 +122,12 @@ impl TmuxClient {
                         session_over: true,
                     })
                 }
-                Ended::EndedHere | Ended::ClosedAfterDrop => {
-                    // The pane ended the session (closed, or a signal): end it on the host too,
-                    // or it runs there with nothing able to reach it.
-                    self.kill_session(&path, &name).await;
-                    return Some(Done {
-                        code: -1,
-                        session_over: true,
-                    });
+                Ended::EndedHere => return Some(self.end_session(&path, &name, false).await),
+                Ended::ClosedAfterDrop => {
+                    return Some(self.end_session(&path, &name, true).await)
                 }
                 Ended::Left => return None,
+                Ended::Detached => return self.let_go(&mut leave_rx, stopped).await,
                 Ended::Dropped {
                     code,
                     attached,
@@ -136,10 +137,10 @@ impl TmuxClient {
                     // own and say why, as the helper path does.
                     if let Some(line) = self.stop_after_drop(code, &stderr) {
                         return self
-                            .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
+                            .wait_for_user(&line, &mut leave_rx, stopped, Some((&path, &name)))
                             .await;
                     }
-                    // A client that drew something attached: the next drop is a new failure,
+                    // The client had attached: the next drop is a new failure,
                     // with a fresh backoff and a fresh note (as the helper loop does).
                     if attached {
                         attempt = 0;
@@ -287,7 +288,7 @@ impl TmuxClient {
             _ => "",
         };
         self.note(&format!(
-            "Could not log in to {} ({why}). Press to try again.",
+            "Could not log in to {} ({why}). Press Enter to try again.",
             self.conn
         ))
         .await;
@@ -317,7 +318,7 @@ impl TmuxClient {
                 .unwrap_or("")
                 .trim();
             return Some(format!(
-                "Could not log in to {} ({why}). Press to try again.",
+                "Could not log in to {} ({why}). Press Enter to try again.",
                 self.conn
             ));
         }
@@ -327,15 +328,23 @@ impl TmuxClient {
         None
     }
 
+    /// Opened somewhere else (another attach detaches this one), or detached by hand. Taking it back would throw the other
+    /// one out, and it is not this pane's to end any more.
+    async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Stopped) -> Option<Done> {
+        let line = super::durable_ssh::let_go_note(&self.conn);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, Some(&self.conn));
+        self.wait_for_user(&line, leave_rx, stopped, None).await
+    }
+
     /// Stay (a refused login, a link the person disconnected) until the pane leaves: closing it
-    /// still ends the session, and a restart replaces this run.
+    /// still ends the session (`ends`: the tmux and the session; `None` when it isn't the pane's any
+    /// more), and a restart replaces this run.
     async fn wait_for_user(
         &mut self,
         line: &str,
         leave_rx: &mut watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
-        path: &str,
-        name: &SessionName,
+        ends: Option<(&str, &SessionName)>,
     ) -> Option<Done> {
         self.note(line).await;
         stopped(Done {
@@ -353,7 +362,9 @@ impl TmuxClient {
                 Leave::Stay => {}
                 Leave::Detach => return None,
                 Leave::End => {
-                    self.kill_session(path, name).await;
+                    if let Some((path, name)) = ends {
+                        self.end_detached(path, name).await;
+                    }
                     return None;
                 }
             }
@@ -375,10 +386,10 @@ impl TmuxClient {
             Ok(client) => client,
             Err(ended) => return ended,
         };
-        let (left, tail, saw_output, store_failed) = self
+        let (left, tail, attached, store_failed) = self
             .pump(&mut client, input_rx, leave_rx, reconnecting)
             .await;
-        self.finish(client, left, tail, saw_output, store_failed)
+        self.finish(client, left, tail, attached, store_failed)
             .await
     }
 
@@ -473,12 +484,14 @@ impl TmuxClient {
             writer,
             rx,
             read_task,
+            drew_screen: false,
         })
     }
 
     /// Move the pane's input to the client and its output to the pane until one side stops: the
     /// pane left (`Some`), or the client or its terminal ended (`None`). Returns what was drawn last,
-    /// where ssh's own reason appears.
+    /// where ssh's own reason appears, and whether the client attached: ssh runs in the same
+    /// terminal, so its error is output too and is no sign of that.
     async fn pump(
         &mut self,
         client: &mut Client,
@@ -486,8 +499,8 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
     ) -> (Option<Leave>, Vec<u8>, bool, bool) {
-        let mut saw_output = false;
-        let mut note_reconnected = reconnecting;
+        let mut attached = false;
+        let mut first_words: Option<tokio::time::Instant> = None;
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
         // Set when the pane's terminal could not be written: the client is dropped and replaced
@@ -501,18 +514,17 @@ impl TmuxClient {
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
                         end.last_output = tokio::time::Instant::now();
-                        if !saw_output {
-                            // The client drew something: this pane's session is live on the host,
-                            // as the helper path records on its Hello (§4.5, Connectors >
-                            // Remotes).
-                            crate::backend::remote::link::pane_started(&self.conn, true);
-                        }
-                        saw_output = true;
-                        if note_reconnected {
-                            self.note(&format!("Reconnected to {}.", self.conn)).await;
-                            note_reconnected = false;
-                        }
                         tail.extend_from_slice(&bytes);
+                        if first_words.is_none() && has_words(&tail) {
+                            first_words = Some(end.last_output);
+                        }
+                        if !client.drew_screen && tail.windows(TMUX_SCREEN.len()).any(|w| w == TMUX_SCREEN) {
+                            client.drew_screen = true;
+                            if !attached {
+                                attached = true;
+                                self.note_attached(reconnecting).await;
+                            }
+                        }
                         if tail.len() > 4096 {
                             let cut = tail.len() - 4096;
                             tail.drain(..cut);
@@ -524,6 +536,10 @@ impl TmuxClient {
                     }
                     None => break,
                 },
+                _ = tokio::time::sleep_until(first_words.unwrap_or_else(tokio::time::Instant::now) + ATTACHED_AFTER), if !attached && first_words.is_some() && !end.seen() => {
+                    attached = true;
+                    self.note_attached(reconnecting).await;
+                }
                 frame = input_rx.recv() => {
                     match frame {
                         None => {
@@ -561,7 +577,17 @@ impl TmuxClient {
                 }
             }
         }
-        (left, tail, saw_output, store_failed)
+        (left, tail, attached, store_failed)
+    }
+
+    /// The client reached the session: it is live on the host, as the helper path records on its Hello (§4.5, Connectors >
+    /// Remotes), and a pane that said it lost it says it has it again.
+    async fn note_attached(&self, reconnecting: bool) {
+        crate::backend::remote::link::pane_started(&self.conn, true);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, None);
+        if reconnecting {
+            self.note(&format!("Reconnected to {}.", self.conn)).await;
+        }
     }
 
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
@@ -571,7 +597,7 @@ impl TmuxClient {
         client: Client,
         left: Option<Leave>,
         tail: Vec<u8>,
-        saw_output: bool,
+        attached: bool,
         store_failed: bool,
     ) -> Ended {
         let Client {
@@ -580,12 +606,13 @@ impl TmuxClient {
             mut writer,
             read_task,
             rx,
+            drew_screen,
         } = client;
         // Drop the receiver before waiting on the reader: with the pane's output backlogged the
         // reader is blocked in `blocking_send`, which killing ssh cannot undo, and the wait would
         // hang the pane's close before it ever reaches `kill_session`.
         drop(rx);
-        if saw_output {
+        if attached {
             // The session's client is gone: this pane no longer holds a live login here, as the
             // helper path records when its ssh ends (§4.5).
             crate::backend::remote::link::pane_ended(&self.conn, None);
@@ -606,7 +633,7 @@ impl TmuxClient {
             reader_done(read_task).await;
             return Ended::Dropped {
                 code: None,
-                attached: saw_output,
+                attached,
                 stderr: "the pane's terminal could not be written".to_string(),
             };
         }
@@ -624,7 +651,10 @@ impl TmuxClient {
             let _ = tokio::task::spawn_blocking(move || child.wait()).await;
             reader_done(read_task).await;
             return match (how, itself) {
-                (Leave::End, None) => Ended::EndedHere,
+                // Without tmux's screen this `ssh` may still be connecting, or waiting for a password under the
+                // host's greeting, and the session may be open somewhere else.
+                (Leave::End, None) if drew_screen => Ended::EndedHere,
+                (Leave::End, None) => Ended::ClosedAfterDrop,
                 (Leave::End, Some(status)) if status.success() => Ended::Exited(0),
                 (Leave::End, Some(_)) => Ended::ClosedAfterDrop,
                 _ => Ended::Left,
@@ -647,32 +677,63 @@ impl TmuxClient {
             }
         });
         let stderr = String::from_utf8_lossy(&tail).into_owned();
-        if code == Some(0) {
+        if code == Some(0) && client_was_detached(&stderr, &self.session) {
+            Ended::Detached
+        } else if code == Some(0) {
             Ended::Exited(0)
         } else {
             Ended::Dropped {
                 code,
-                attached: saw_output,
+                attached,
                 stderr,
             }
+        }
+    }
+
+    /// The pane ended the session (closed, or a signal): end it on the host too, or it runs there with nothing able to reach
+    /// it. When its link had already dropped, or was not surely up yet (`dropped`), somebody may have opened it somewhere else,
+    /// and then it stays.
+    async fn end_session(&self, program: &str, name: &SessionName, dropped: bool) -> Done {
+        if dropped {
+            // The client the host still sees may be this pane's own, closed a moment ago: ask once more.
+            if self.end_detached(program, name).await == Some(false) {
+                tokio::time::sleep(OWN_CLIENT_GONE).await;
+                self.end_detached(program, name).await;
+            }
+        } else {
+            self.kill_session(program, name).await;
+        }
+        Done {
+            code: -1,
+            session_over: true,
         }
     }
 
     /// End the pane's tmux session on the host (§4.4): `kill-session` over one short ssh. Best
     /// effort and bounded; a session already gone is not an error.
     async fn kill_session(&self, program: &str, name: &SessionName) {
+        self.tell_tmux(program, tmux::kill_session_argv(name)).await;
+    }
+
+    /// End the session a pane that is not attached leaves on the host, unless somebody opened it somewhere else meanwhile:
+    /// `Some(false)` when the host left it because a client is attached, `None` when the host did not answer.
+    async fn end_detached(&self, program: &str, name: &SessionName) -> Option<bool> {
+        let said = self.tell_tmux(program, tmux::end_detached_argv(name)).await?;
+        Some(said.trim() != tmux::STILL_ATTACHED)
+    }
+
+    /// Run one tmux command on the host over a short ssh, and give back what it printed.
+    async fn tell_tmux(&self, program: &str, argv: Vec<String>) -> Option<String> {
         let mut words = tmux::Socket::agentmux().options();
-        words.extend(tmux::kill_session_argv(name));
-        let Some(remote) = crate::backend::remote::ssh::remote_command(program, &words, "") else {
-            return;
-        };
+        words.extend(argv);
+        let remote = crate::backend::remote::ssh::remote_command(program, &words, "")?;
         let mut cmd = self.host.command(&remote);
         cmd.stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
-        if let Ok(mut child) = cmd.spawn() {
-            let _ = tokio::time::timeout(Duration::from_secs(10), child.wait()).await;
-        }
+        let child = cmd.spawn().ok()?;
+        let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output()).await.ok()?.ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     /// Record which backend holds this pane's session (`remote:backend`, §4.5).
@@ -714,6 +775,11 @@ impl ClientEnd {
         }
     }
 
+    /// The client has ended, and what it wrote last is still being read.
+    fn seen(&self) -> bool {
+        self.ended.is_some()
+    }
+
     /// Returns once the client has ended and what it wrote last (that it was detached, why ssh
     /// failed) has been read. May be dropped and called again.
     async fn read_out(&mut self, child: &mut (dyn portable_pty::Child + Send + Sync)) {
@@ -747,6 +813,57 @@ fn probe_refused(error: &tmux::ProbeError) -> bool {
     }
 }
 
+/// Whether a tmux client that exited 0 was detached from `session` rather than ended with it. It says which as its last words:
+/// `[detached (from session NAME)]` or `[exited]`, before a line `ssh` may add. Blanks and line ends don't count, as Windows'
+/// ConPTY ends a line wherever a narrow pane wraps one.
+fn client_was_detached(tail: &str, session: &str) -> bool {
+    let text: String = without_escapes(tail).split_whitespace().collect();
+    let after = text.rsplit_once(&format!("[detached(fromsession{session})]"));
+    after.is_some_and(|(_, after)| !after.contains("exited]"))
+}
+
+/// Whether terminal output shows any text, and not only codes for the terminal.
+fn has_words(output: &[u8]) -> bool {
+    !without_escapes(&String::from_utf8_lossy(output)).trim().is_empty()
+}
+
+/// Terminal output as lines of text. Windows' ConPTY redraws what a program wrote: it may move the cursor to a line instead of
+/// ending the one before (a line break here), and step over blanks instead of writing them (a space). Where a row is full to its
+/// last column it may step back once (a backspace) before the line end: that, like any other control character, is no text.
+fn without_escapes(output: &str) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            if c.is_whitespace() || !c.is_control() {
+                text.push(c);
+            }
+            continue;
+        }
+        match chars.next() {
+            Some('[') => match chars.find(|c| ('\x40'..='\x7e').contains(c)) {
+                Some('A' | 'B' | 'E' | 'F' | 'H' | 'd' | 'f') => text.push('\n'),
+                Some('C') => text.push(' '),
+                _ => {}
+            },
+            // A window title or another command to the terminal, up to BEL or ESC \.
+            Some(']' | 'P' | '_' | '^' | 'X') => {
+                while let Some(c) = chars.next() {
+                    if c == '\x07' || (c == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            // A character set: one more character names it.
+            Some('(' | ')' | '*' | '+') => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
 /// A running tmux client and the pane pty it draws on.
 struct Client {
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -754,6 +871,8 @@ struct Client {
     writer: Box<dyn std::io::Write + Send>,
     rx: mpsc::Receiver<Vec<u8>>,
     read_task: tokio::task::JoinHandle<()>,
+    /// tmux drew its screen, so the client is surely attached. Windows 10's ConPTY does not pass that code on.
+    drew_screen: bool,
 }
 /// How one tmux client ended: the same shape the helper path uses.
 enum Ended {
@@ -761,9 +880,12 @@ enum Ended {
     Exited(i32),
     /// The pane left (detach or end) because it was stopped or closed.
     Left,
+    /// Another client took the session, or the person detached it: it runs on without this pane.
+    Detached,
     /// The pane's own input ended the session (a signal).
     EndedHere,
-    /// The pane closed after the client had already failed: the session may still be on the host.
+    /// The pane closed after the client had already failed, or before it was surely attached: the session may still be on the
+    /// host, and open somewhere else.
     ClosedAfterDrop,
     /// The link dropped or stalled: its exit code, whether anything was drawn,
     /// and the last bytes it wrote (where ssh's own reason appears).
