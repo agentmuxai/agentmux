@@ -140,10 +140,54 @@ interface DeadlineTimers {
     /** Arm each deadline that is not already armed or spent. */
     arm: () => void;
     clear: () => void;
+    dispose: () => void;
 }
 
 function isOnlyTabTurnPending(gates: string[]): boolean {
     return gates.length > 0 && gates.every((g) => g === "tab-turn");
+}
+
+function logAssemblyWarning(
+    label: string | undefined,
+    warnAfterMs: number,
+    stuck: string[],
+    revealTimeoutMs?: number
+): void {
+    // Loud on purpose: a pane stuck behind a cover is a bug worth
+    // seeing, even though we do NOT hide it by revealing half-built
+    // content.
+    console.error(
+        `[pane-readiness] ${label ?? "pane"}: still assembling after ${warnAfterMs}ms; ` +
+            `gate(s) pending: ${stuck.join(", ") || "(none)"}. ` +
+            `Still waiting — the cover stays up until every gate reports` +
+            (revealTimeoutMs != null ? ` or revealTimeoutMs=${revealTimeoutMs}ms elapses.` : `.`)
+    );
+}
+
+function logForcedReveal(
+    label: string | undefined,
+    revealTimeoutMs: number,
+    stuck: string[]
+): void {
+    // WARN, not error: the bound firing is the behaviour the
+    // caller asked for by setting `revealTimeoutMs`, not a pane
+    // failure. The one real caller (agent panes, `usePaneReveal`,
+    // 1.5 s) hits this on every restart: each restored pane
+    // re-runs its cold launch flow (CLI resolve + auth check)
+    // alongside all the others, and the CLI answer arrived 1.6 s
+    // after the mount (srv resolved it in tens of ms; the rest was
+    // the pane's requests queuing behind the restart's burst) —
+    // so the auth gate is routinely still
+    // pending here and reports a moment later, once the pane is
+    // already revealed and the release is a no-op. Logged at
+    // error level, that surfaced every routine restart as ~8
+    // host-log ERRORs (2026-11-08; identical after the 0.60.18
+    // and 0.60.21 upgrades).
+    console.warn(
+        `[pane-readiness] ${label ?? "pane"}: Forcing reveal after ` +
+            `revealTimeoutMs=${revealTimeoutMs}ms; gate(s) still pending: ` +
+            `${stuck.join(", ") || "(none)"}.`
+    );
 }
 
 /**
@@ -172,6 +216,7 @@ function createDeadlineTimers(
     // warn again about the same stuck pane.
     let warnFired = false;
     let revealFired = false;
+    let disposed = false;
 
     const clearTimers = () => {
         if (warnTimerId != null) {
@@ -184,8 +229,13 @@ function createDeadlineTimers(
         }
     };
 
+    const disposeTimers = () => {
+        disposed = true;
+        clearTimers();
+    };
+
     const updateTimers = () => {
-        if (phase() !== "assembling") {
+        if (disposed || phase() !== "assembling") {
             clearTimers();
             return;
         }
@@ -211,15 +261,7 @@ function createDeadlineTimers(
                 if (phase() !== "assembling") return;
                 const stuck = pending();
                 if (isOnlyTabTurnPending(stuck)) return;
-                // Loud on purpose: a pane stuck behind a cover is a bug worth
-                // seeing, even though we do NOT hide it by revealing half-built
-                // content.
-                console.error(
-                    `[pane-readiness] ${opts.label ?? "pane"}: still assembling after ${warnAfterMs}ms; ` +
-                        `gate(s) pending: ${stuck.join(", ") || "(none)"}. ` +
-                        `Still waiting — the cover stays up until every gate reports` +
-                        (revealTimeoutMs != null ? ` or revealTimeoutMs=${revealTimeoutMs}ms elapses.` : `.`)
-                );
+                logAssemblyWarning(opts.label, warnAfterMs, stuck, revealTimeoutMs);
                 opts.onTimeout?.(stuck);
             }, warnAfterMs);
         }
@@ -232,21 +274,14 @@ function createDeadlineTimers(
                 if (phase() !== "assembling") return;
                 const stuck = pending();
                 if (isOnlyTabTurnPending(stuck)) return;
-                // WARN, not error: the bound firing is the behaviour the
-                // caller asked for by setting `revealTimeoutMs`, not a pane
-                // failure.
-                console.warn(
-                    `[pane-readiness] ${opts.label ?? "pane"}: Forcing reveal after ` +
-                        `revealTimeoutMs=${revealTimeoutMs}ms; gate(s) still pending: ` +
-                        `${stuck.join(", ") || "(none)"}.`
-                );
+                logForcedReveal(opts.label, revealTimeoutMs, stuck);
                 opts.onTimeout?.(stuck);
                 toRevealing();
             }, revealTimeoutMs);
         }
     };
 
-    return { arm: updateTimers, clear: clearTimers };
+    return { arm: updateTimers, clear: clearTimers, dispose: disposeTimers };
 }
 
 /**
@@ -322,7 +357,7 @@ export function createPaneReadiness(opts: PaneReadinessOptions = {}): PaneReadin
         if (!everRegistered && phase() === "assembling") toRevealing();
     });
 
-    onCleanup(timers.clear);
+    onCleanup(timers.dispose);
     onCleanup(releaseHold);
 
     return {

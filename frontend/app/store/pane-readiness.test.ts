@@ -305,9 +305,98 @@ describe("createPaneReadiness content hold", () => {
     });
 });
 
-describe("createPaneReadiness tab-turn gate (card #53041)", () => {
+describe("createPaneReadiness tab-turn gate", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
+
+    it("refuses to arm after disposal: releasing a gate on a closed pane arms no warn timer", () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        let releaseA!: () => void;
+        const { dispose } = inRoot(() => {
+            const r = createPaneReadiness({ label: "block:closed", onTimeout });
+            releaseA = r.gate("a");
+            r.gate("b");
+            return r;
+        });
+
+        // Pane is closed while assembling
+        dispose();
+
+        // Late release arrives after disposal (e.g. async auth callback)
+        releaseA();
+
+        // 60s passes: must not arm or log an error
+        vi.advanceTimersByTime(60_000);
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+
+        errSpy.mockRestore();
+    });
+
+    it("refuses to arm after disposal: releasing a gate on a closed pane arms no reveal timer", () => {
+        const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        let releaseA!: () => void;
+        const { dispose } = inRoot(() => {
+            const r = createPaneReadiness({ revealTimeoutMs: 1500, label: "block:closed-agent", onTimeout });
+            releaseA = r.gate("a");
+            r.gate("b");
+            return r;
+        });
+
+        // Pane is closed while assembling
+        dispose();
+
+        // Late release arrives after disposal
+        releaseA();
+
+        // 60s passes: must not arm or log a warning or force reveal
+        vi.advanceTimersByTime(60_000);
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(errSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+
+        warnSpy.mockRestore();
+        errSpy.mockRestore();
+    });
+
+    it("honours revealTimeoutMs: only tab-turn pending gives no forced reveal; reveal comes 1.5 s after tab opens", () => {
+        const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const onTimeout = vi.fn();
+        const { value: r, dispose } = inRoot(() =>
+            createPaneReadiness({ revealTimeoutMs: 1500, label: "block:agent-tab", onTimeout })
+        );
+        const releaseTurn = r.gate("tab-turn");
+
+        // 60s passes while tab-turn is the only gate pending: no forced reveal
+        vi.advanceTimersByTime(60_000);
+        expect(r.phase()).toBe("assembling");
+        expect(warnSpy).not.toHaveBeenCalled();
+        expect(onTimeout).not.toHaveBeenCalled();
+
+        // Tab opens, releasing tab-turn, while another gate (e.g. slow history) is pending
+        r.gate("slow-history");
+        releaseTurn();
+        expect(r.phase()).toBe("assembling");
+        expect(r.pendingGates()).toEqual(["slow-history"]);
+
+        // 1499ms after tab opened: still assembling, no reveal yet
+        vi.advanceTimersByTime(1499);
+        expect(r.phase()).toBe("assembling");
+        expect(warnSpy).not.toHaveBeenCalled();
+
+        // At 1500ms after tab opened: revealTimeoutMs triggers forced reveal
+        vi.advanceTimersByTime(2);
+        expect(r.phase()).toBe("revealing");
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Forcing reveal"));
+        expect(onTimeout).toHaveBeenCalledWith(["slow-history"]);
+
+        warnSpy.mockRestore();
+        dispose();
+    });
 
     it("never opened for 60 s logs nothing", () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
