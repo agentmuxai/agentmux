@@ -121,6 +121,16 @@ fn look_at_keyring_with(reload: impl FnOnce()) {
     }
 }
 
+/// A read refused for a locked keyring is noted with whatever is told to the status next, not up to a tick later. It is
+/// only ever noted here, never taken back: the tick is what sees the unlock and acts on it.
+fn note_refused_read(machine: &mut Machine, broker: Option<&CredentialState>, now_ms: i64) -> Vec<Effect> {
+    if crate::identity::linux_keyring::seen_locked() {
+        machine.set_keyring_locked(true, broker, now_ms)
+    } else {
+        Vec::new()
+    }
+}
+
 fn set_keyring_locked(locked: bool) {
     let broker = broker_state();
     let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_keyring_locked(locked, broker.as_ref(), now_ms());
@@ -185,7 +195,13 @@ pub fn status() -> MuxBusDeliveryStatus {
 /// The subscriber found a stored sign-in, or a sign-in just succeeded.
 pub fn saw_session(email: Option<String>) {
     let broker = broker_state();
-    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).saw_session(email, broker.as_ref(), now_ms());
+    let now = now_ms();
+    let effects = {
+        let mut machine = rt().machine.lock().unwrap_or_else(|e| e.into_inner());
+        let mut effects = note_refused_read(&mut machine, broker.as_ref(), now);
+        effects.extend(machine.saw_session(email, broker.as_ref(), now));
+        effects
+    };
     apply(effects);
 }
 
@@ -204,7 +220,13 @@ pub fn signed_out() {
 /// What the subscriber's loop is doing now.
 pub fn set_link(link: Link) {
     let broker = broker_state();
-    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_link(link, broker.as_ref(), now_ms());
+    let now = now_ms();
+    let effects = {
+        let mut machine = rt().machine.lock().unwrap_or_else(|e| e.into_inner());
+        let mut effects = note_refused_read(&mut machine, broker.as_ref(), now);
+        effects.extend(machine.set_link(link, broker.as_ref(), now));
+        effects
+    };
     apply(effects);
 }
 
