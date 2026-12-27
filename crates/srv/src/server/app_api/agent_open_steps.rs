@@ -24,10 +24,12 @@ pub(super) fn find_openable_agent(state: &AppState, agent_ref: &str) -> Result<A
 /// The refusal for an agent that is not on this computer and that another one on the network lists, naming that computer.
 fn elsewhere_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
     let wanted = agent_ref.trim();
+    // A computer lists an agent by its route name: `Zed Bot` is `Zed-Bot` there.
+    let route = agentmux_common::slug::agent_route_name(wanted);
     let mut listed_as = None;
     let mut computers = std::collections::BTreeSet::new();
     for peer in state.lan_discovery.get_all_instances() {
-        if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted)) {
+        if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted) || a.eq_ignore_ascii_case(&route)) {
             listed_as.get_or_insert_with(|| name.clone());
             computers.insert(peer.hostname.trim().to_string());
         }
