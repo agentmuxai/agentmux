@@ -226,8 +226,10 @@ const LOOK_INPUTS = [
     /^crates\/cef\/Cargo\.toml$/,
     /^crates\/cef\/examples\/look_check\.rs$/,
     /^crates\/cef\/src\/look_check\//,
-    /^crates\/cef\/src\/browser_api\/(cdp|devtools|frames|page_gate|page_state|read_script|secret|snapshot|typed_value|vault_slots|watch)\.rs$/,
+    /^crates\/cef\/src\/browser_api\/(cdp|devtools|frames|hidden_secrets|page_gate|page_state|read_script|secret|snapshot|typed_value|vault_slots|visibility|watch|whole_page)\.rs$/,
     /^crates\/cef\/src\/browser_api\/scripts\/(read_guard|watch\w*)\.js$/,
+    // What looks like a secret.
+    /^crates\/common\/src\/(redact|secret_shape|shown_once)\.rs$/,
     /^\.github\/workflows\/ci-pr\.yml$/,
     /^scripts\/ci-classify-changes\./,
 ];
