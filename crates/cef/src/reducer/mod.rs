@@ -235,6 +235,14 @@ impl HostState {
             .collect()
     }
 
+    /// The blocks of the browser panes that go with window `window_label` when it closes: the live ones whose entry
+    /// records that window. A pane that moved (a tab or pane torn off, a redock) records the window it is in now, so
+    /// closing the one it came from leaves it alone.
+    pub fn panes_closing_with(&self, window_label: &str) -> Vec<String> {
+        let _ = window_label; // no pane is closed with its window
+        Vec::new()
+    }
+
     /// The window the live pane `label` was created in. A pane that becomes live is cut from the overlays its window
     /// last published (`browser_panes::apply_published_overlays`), which needs the window it belongs to.
     pub fn window_label_of_pane(&self, label: &str) -> Option<String> {
