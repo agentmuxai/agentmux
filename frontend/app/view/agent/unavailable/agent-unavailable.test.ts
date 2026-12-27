@@ -515,6 +515,24 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
     it("is not blocking, so it shows at once rather than after the entry debounce", () => {
         expect(isBlockingKind("held_waiting")).toBe(false);
     });
+
+    it("hides Send now and says the message goes out when the current turn ends while a turn runs", () => {
+        const one = resolveUnavailable(facts({ waiting: 1, heldHere: 1, turnRunning: true }))!;
+        expect(one.kind).toBe("held_waiting");
+        expect(one.title).toBe("Messages waiting");
+        expect(one.sentence).toBe("This message goes out when the current turn ends.");
+        expect([one.primary, ...one.secondaries]).not.toContain("send_now");
+
+        const many = resolveUnavailable(facts({ waiting: 2, heldHere: 2, turnRunning: true }))!;
+        expect(many.kind).toBe("held_waiting");
+        expect(many.title).toBe("Messages waiting");
+        expect(many.sentence).toBe("These messages go out when the current turn ends.");
+        expect([many.primary, ...many.secondaries]).not.toContain("send_now");
+
+        const idle = resolveUnavailable(facts({ waiting: 1, heldHere: 1, turnRunning: false }))!;
+        expect(idle.primary).toBe("send_now");
+        expect(idle.sentence).toContain("couldn't be reached");
+    });
 });
 
 describe("resolveUnavailable: busy provider retry vs unreachable API", () => {

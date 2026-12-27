@@ -211,6 +211,34 @@ describe("AgentUnavailablePanel", () => {
         expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
     });
 
+    it("hides Send now in the held list when onSendNow is absent, while keeping Cancel", () => {
+        const held = [{ id: "h-1", text: "after this turn", heldAt: 1 }];
+        const details = action("details", "Details");
+        const v = view({
+            waiting: 1,
+            held,
+            onSendNow: undefined,
+            actions: [details],
+            primary: details,
+        });
+        v.descriptor = {
+            ...v.descriptor,
+            kind: "held_waiting",
+            tone: "neutral",
+            title: "Messages waiting",
+            sentence: "This message goes out when the current turn ends.",
+            primary: "details",
+            secondaries: [],
+            dismissible: false,
+        };
+        render(() => <AgentUnavailablePanel view={v} />);
+        fireEvent.click(screen.getByText("1 message waiting"));
+        expect(screen.getByText("after this turn")).toBeTruthy();
+        expect(screen.queryByText("Send now")).toBeNull();
+        fireEvent.click(screen.getByText("Cancel"));
+        expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
+    });
+
     it("opens Details with the reset, the raw code and what Copy did", () => {
         const v = view({ expanded: true, copyState: "copied" });
         render(() => <AgentUnavailablePanel view={v} />);

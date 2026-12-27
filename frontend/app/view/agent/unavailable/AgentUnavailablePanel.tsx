@@ -96,9 +96,13 @@ function PanelWaitingHeld(props: { view: AgentUnavailableView }): JSX.Element {
                 <div class="agent-unavailable-held" role="group" aria-label={t("unavailable.held.title")}>
                     <div class="agent-unavailable-held-head">
                         <span>{t("unavailable.held.title")}</span>
-                        <Button density="compact" icon="paper-plane" onClick={() => props.view.onSendNow()}>
-                            {t("unavailable.action.sendNow")}
-                        </Button>
+                        <Show when={props.view.onSendNow}>
+                            {(sendNow) => (
+                                <Button density="compact" icon="paper-plane" onClick={() => sendNow()()}>
+                                    {t("unavailable.action.sendNow")}
+                                </Button>
+                            )}
+                        </Show>
                     </div>
                     <For each={props.view.held}>
                         {(msg) => (

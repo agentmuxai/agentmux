@@ -114,12 +114,15 @@ function mount(over: Record<string, unknown> = {}) {
     const [verdict, setVerdict] = createSignal<"active" | "healed" | "lapsed" | null>(null);
     const [authUrl, setAuthUrl] = createSignal<string | null>(null);
     const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+    const [turnPhase, setTurnPhase] = createSignal<{ kind: string }>({ kind: "Idle" });
     const paneModel = {
         state: {
             get failure() {
                 return failure();
             },
-            turnPhase: { kind: "Idle" },
+            get turnPhase() {
+                return turnPhase();
+            },
         },
         document: () => [],
         dispatchPane: () => {},
@@ -174,6 +177,7 @@ function mount(over: Record<string, unknown> = {}) {
         setVerdict,
         setAuthUrl,
         setHeld,
+        setTurnPhase,
     };
 }
 
@@ -883,6 +887,31 @@ describe("useAgentUnavailable", () => {
 
         // Clearing the retry stops the 5 s refresh timer.
         setRetry(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("shows the turn-running held-waiting state with no Send now while a turn runs, and restores Send now when idle", async () => {
+        const [held, setHeld] = createSignal([{ id: "h1", text: "after this turn", heldAt: NOW }]);
+        const c = mount({
+            offline: { held, apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+        });
+        c.setTurnPhase({ kind: "Streaming" });
+        await vi.advanceTimersByTimeAsync(0);
+        const workingView = c.result().view()!;
+        expect(workingView.descriptor.kind).toBe("held_waiting");
+        expect(workingView.descriptor.title).toBe("Messages waiting");
+        expect(workingView.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+        expect(workingView.actions.map((a) => a.id)).not.toContain("send_now");
+        expect(workingView.onSendNow).toBeUndefined();
+
+        // Once the turn ends and the held message is released, the panel clears; if still held while idle, Send now returns.
+        c.setTurnPhase({ kind: "Idle" });
+        await vi.advanceTimersByTimeAsync(0);
+        const idleView = c.result().view()!;
+        expect(idleView.descriptor.primary).toBe("send_now");
+        expect(idleView.onSendNow).toBeDefined();
+        setHeld([]);
         await vi.advanceTimersByTimeAsync(0);
         expect(c.result().view()).toBeNull();
     });

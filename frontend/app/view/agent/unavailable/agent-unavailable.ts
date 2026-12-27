@@ -142,6 +142,8 @@ export interface UnavailableFacts {
     containerOrHeadless: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
+    /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
+    turnRunning?: boolean;
 }
 
 /** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
@@ -214,7 +216,8 @@ export interface AgentUnavailableView {
     startBusy: boolean;
     /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
     cloudProject?: CloudProjectForm;
-    onSendNow: () => void;
+    /** Omitted while a turn is running, so Send now cannot interrupt an active turn. */
+    onSendNow?: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;
 }
@@ -390,6 +393,12 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                 sentence: t("unavailable.sentence.moved", { account: f.moved?.to ?? "", previous: f.moved?.from ?? "" }),
             };
         case "held_waiting":
+            if (f.turnRunning) {
+                const count = f.heldHere ?? f.waiting;
+                return {
+                    sentence: t(count === 1 ? "unavailable.sentence.heldWaitingTurnOne" : "unavailable.sentence.heldWaitingTurnMany"),
+                };
+            }
             return { sentence: t("unavailable.sentence.heldWaiting") };
     }
 }
@@ -661,6 +670,17 @@ function describeMoved(f: UnavailableFacts): DescribedState {
  * the only place they can be seen, sent now or cancelled, so it stays for them alone.
  */
 function describeHeld(f: UnavailableFacts): DescribedState {
+    if (f.turnRunning) {
+        return {
+            tone: "neutral",
+            sigil: "✉",
+            title: t("unavailable.title.heldWaiting"),
+            primary: "details",
+            secondaries: [],
+            dismissible: false,
+            dismissKey: "held_waiting:turn",
+        };
+    }
     return {
         tone: "neutral",
         sigil: "✉",
