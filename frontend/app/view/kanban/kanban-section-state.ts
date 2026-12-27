@@ -14,6 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { useAccountEpisodes } from "@/app/store/account-availability";
 import { settingsAtom } from "@/app/store/config-signals";
 import { revealBlock } from "@/app/util/reveal-block";
+import { afterTypingPause, createAfterTypingPause } from "@/app/view/agent/typing-pace";
 
 import {
     columnOf,
@@ -32,10 +33,18 @@ import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskFor
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
 import { reportsTo, seatOf, taskReportsTo, useSeatIndex } from "./kanban-seats";
-import type { KanbanBoard, KanbanStageCounts, KanbanTask } from "./kanban-types";
+import type { KanbanAgent, KanbanBoard, KanbanStageCounts, KanbanTask } from "./kanban-types";
 
 /** What the Kanban pane passes (kanban-props.ts); all but `visible` are optional, so the board also mounts alone. */
 export type SectionProps = Pick<KanbanSectionProps, "visible"> & Partial<Omit<KanbanSectionProps, "visible">>;
+
+/** The same things in the same order. */
+const sameItems = <T,>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** A list made from the board, which changes only when what is in it does. */
+const listMemo = <T,>(make: () => T[]) => createMemo<T[]>(make, [], { equals: sameItems });
+
+const NO_AGENTS: KanbanAgent[] = [];
 
 /** The model, followed while the pane is shown, and the Needs-you count it gives the pane. */
 function useBoardModel(props: SectionProps, selected: () => string | null): KanbanModel {
@@ -291,8 +300,9 @@ export function createKanbanSection(props: SectionProps) {
         return infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))) !== undefined;
     });
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
-    // contract); the cards memoize their age text/tooltip so an unchanged card does no DOM work on a tick.
-    const tick = useTick(10_000);
+    // contract), and waits while the person types. The cards memoize their age text and make their tooltip again
+    // only when it changes, so an unchanged card costs next to nothing on a tick.
+    const tick = createAfterTypingPause(useTick(10_000));
     const { bindContainer, narrow } = useNarrow();
     const now = () => (tick(), Date.now());
     const [query, setQuery] = createSignal("");
@@ -323,17 +333,20 @@ export function createKanbanSection(props: SectionProps) {
     const board = () => model.board();
     const boards = () => model.everything()?.boards ?? [];
     const defaultSlug = () => defaultSlugOf(model.everything());
-    const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
+    const selectedSlug = createMemo(() => resolveBoard(boards(), wanted(), defaultSlug()));
     const selectedInfo = () => infoOf(boards(), selectedSlug());
     const { stageSorts, setSort } = useSorts(props, selectedSlug);
     const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
     const episodes = useAccountEpisodes();
-    const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()));
+    const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()), {}, {
+        equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+    });
     // An archived board is read-only: no new tasks.
     const readOnly = () => selectedInfo()?.archived === true;
-    const agents = () => board()?.agents ?? [];
-    const repos = createMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
-    const tasks = createMemo(() =>
+    const agents = createMemo(() => board()?.agents ?? NO_AGENTS);
+    const agentColors = createMemo(() => board()?.agent_colors);
+    const repos = listMemo(() => [...new Set((board()?.tasks ?? []).map((t) => t.card.repo).filter(Boolean))].sort());
+    const tasks = listMemo(() =>
         (board()?.tasks ?? []).filter(
             (t) =>
                 (!repo() || t.card.repo === repo()) &&
@@ -343,7 +356,7 @@ export function createKanbanSection(props: SectionProps) {
         )
     );
     const holding = holdingOn(board);
-    const untracked = createMemo(() =>
+    const untracked = listMemo(() =>
         showUntracked()
             ? untrackedAgents(agents(), board()?.tasks ?? []).filter((a) =>
                   reportsTo(seatOf(seats(), a.uid, a.name), lead())
@@ -363,7 +376,7 @@ export function createKanbanSection(props: SectionProps) {
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
-        board, agents, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
+        board, agents, agentColors, repos, tasks, openTask, openById, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
 }
@@ -371,6 +384,9 @@ export function createKanbanSection(props: SectionProps) {
 /** The lookup of the task an agent is busy on (claimed or blocked). */
 const holdingOn = (board: () => KanbanBoard | null) => (agent: string) =>
     (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
+
+const sameCounts = (a: KanbanStageCounts, b: KanbanStageCounts): boolean =>
+    a.board === b.board && JSON.stringify(a.stages) === JSON.stringify(b.stages);
 
 /** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board
  *  changes (its stamp moves — already gated on visibility and coalesced by the shared follower, so
@@ -382,15 +398,22 @@ function useStageCounts(model: KanbanModel, slug: () => string, visible: () => b
     const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
     const [poked, setPoked] = createSignal(0);
     let shownFor: string | null = null;
+    let held: (() => void) | null = null;
     onMount(() => {
         const iv = setInterval(() => {
-            if (visible()) setPoked((n) => n + 1);
+            held?.();
+            held = visible() ? afterTypingPause(() => setPoked((n) => n + 1)) : null;
         }, 15_000);
-        onCleanup(() => clearInterval(iv));
+        onCleanup(() => {
+            clearInterval(iv);
+            held?.();
+        });
     });
+    // The stamp alone: a board read again with nothing changed in it is no reason to count again.
+    const stamp = createMemo(() => model.everything()?.stamp);
     createEffect(() => {
         const board = slug();
-        model.everything()?.stamp;
+        stamp();
         poked();
         if (!visible() || !board) return;
         if (shownFor !== board) {
@@ -401,7 +424,8 @@ function useStageCounts(model: KanbanModel, slug: () => string, visible: () => b
         void Promise.resolve()
             .then(() => RpcApi.KanbanStageCountsCommand(TabRpcClient, { board }))
             .then((res) => {
-                if (live && res.board === board) setCounts(res);
+                // The same counts again (only `now` differs) leave the strip as it is.
+                if (live && res.board === board) setCounts((old) => (old && sameCounts(old, res) ? old : res));
             })
             .catch(() => undefined);
         onCleanup(() => {

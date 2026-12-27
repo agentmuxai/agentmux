@@ -13,6 +13,10 @@ import { Key } from "@/util/keyed";
 
 /** A list this long or shorter is drawn whole. */
 export const WINDOW_MIN = 60;
+/** On a board with more tasks than this, a shorter list is windowed too (`LARGE_BOARD_WINDOW_MIN`): many short
+ *  lists are as many cards outside the view as a long one. */
+export const LARGE_BOARD = 120;
+export const LARGE_BOARD_WINDOW_MIN = 12;
 /** How far past the view, in pixels, cards are drawn, so a scroll shows no blank. */
 const OVERSCAN_PX = 800;
 /** A card's height before any card has been measured. */
