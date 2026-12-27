@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { injectDayDividers } from "./day-dividers";
 import type { DocumentNode } from "../../../agent-model/types";
 
@@ -51,6 +51,18 @@ describe("injectDayDividers (§4.4)", () => {
             nodes.filter((n) => n.type === "day_divider").map((n) => n.id);
         expect(idsIn(first)).toEqual(["day-2026-08-10"]);
         expect(idsIn(merged)).toEqual(["day-2026-08-09", "day-2026-08-10"]);
+    });
+
+    // History recomputes the dividers on every publish. Formatting a date in the reader's locale is by far the
+    // dearest step, and only a row that gets a divider has a use for the text.
+    it("formats a date once per divider, not once per row", () => {
+        const format = vi.spyOn(Date.prototype, "toLocaleDateString");
+        const nodes = Array.from({ length: 2_000 }, (_, i) => md(`n${i}`, day(2026, 8, i < 1_000 ? 9 : 10)));
+        const out = injectDayDividers(nodes);
+        const calls = format.mock.calls.length;
+        format.mockRestore();
+        expect(out.filter((n) => n.type === "day_divider")).toHaveLength(2);
+        expect(calls).toBe(2);
     });
 
     it("empty input → empty output", () => {
