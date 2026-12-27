@@ -244,15 +244,21 @@ async fn an_agent_the_cut_off_close_had_parked_is_kept_and_the_rest_is_closed() 
 /// parked already. The start keeps a parked agent's place, for a window that opens again: this pane goes all the same.
 #[tokio::test]
 async fn the_pane_of_an_agent_the_cut_off_close_had_parked_goes_from_the_layout() {
-    for (case, with_term) in [("beside a terminal", true), ("alone in its pane", false)] {
+    for case in ["beside a terminal", "beside an agent that was not parked yet", "alone in its pane"] {
         let state = test_state();
         let (_ws, tabs) = seed_workspace(&state, 1).await;
         let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
         let agent = seed_agent_block(&state, &tabs[0], "cut-off-in-place").await;
-        let term = if with_term { Some(seed_block(&state, &tabs[0], json!({ "view": "term" })).await) } else { None };
+        let (mut term, mut second) = (None, None);
+        match case {
+            "beside a terminal" => term = Some(seed_block(&state, &tabs[0], json!({ "view": "term" })).await),
+            "alone in its pane" => {}
+            _ => second = Some(seed_agent_block(&state, &tabs[0], "cut-off-second").await),
+        }
+        let members: Vec<String> = [&agent].into_iter().chain(&term).chain(&second).cloned().collect();
         let mut pane = in_row(&agent, 5.0);
-        if let (Some(term), Some(data)) = (&term, pane.data.as_mut()) {
-            data.block_stack = vec![agent.clone(), term.clone()];
+        if let Some(data) = pane.data.as_mut().filter(|_| members.len() > 1) {
+            data.block_stack = members.clone();
             data.active_block_id = agent.clone();
         }
         let tree = LayoutNode { id: "root".into(), size: 10.0, children: vec![in_row(&shown, 5.0), pane], ..Default::default() };
@@ -260,7 +266,7 @@ async fn the_pane_of_an_agent_the_cut_off_close_had_parked_goes_from_the_layout(
         if let Some(term) = &term {
             close_cut_off(&state, &[&agent, term], term, Default::default()).await;
         } else {
-            let input = json!({ "tab_id": tabs[0], "block_ids": [agent], "park_agents": true });
+            let input = json!({ "tab_id": tabs[0], "block_ids": members, "park_agents": false });
             state.saga_log.start_saga(900, "close_pane", &input).unwrap();
             dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: agent.clone() }).await;
         }
@@ -269,9 +275,11 @@ async fn the_pane_of_an_agent_the_cut_off_close_had_parked_goes_from_the_layout(
 
         let next = next_start(&state, true).await;
 
-        assert!(!on_screen(&next, &tabs[0], &agent), "{case}: the closed pane is gone");
-        assert!(stored(&next, &agent), "{case}: the agent is kept");
-        assert_eq!(in_tab(&next, &agent).await.as_deref(), Some(""), "{case}: still parked");
+        for id in [&agent].into_iter().chain(&second) {
+            assert!(!on_screen(&next, &tabs[0], id), "{case}: the closed pane is gone");
+            assert!(stored(&next, id), "{case}: the agent is kept");
+            assert_eq!(in_tab(&next, id).await.as_deref(), Some(""), "{case}: parked");
+        }
         assert!(term.iter().all(|t| !stored(&next, t) && !on_screen(&next, &tabs[0], t)), "{case}: the terminal is closed");
         assert_eq!(stored_tab(&next, &tabs[0]).0, vec![shown.clone()], "{case}");
         assert!(on_screen(&next, &tabs[0], &shown), "{case}");
