@@ -38,6 +38,8 @@ import { onSubagentNamed, withSubagentName } from "./subagent-naming";
 import { withAgentProgress, withAgentStatus } from "./swarm-updates";
 import { askOnce, dropReloads, reloadSoon } from "./swarm-reload";
 import { refetchAbsentWindowBlocks } from "./swarm-block-heal";
+import { isParkedMeta } from "./swarm-open-parked";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -1575,9 +1577,11 @@ export class SwarmViewModel {
         const progressByBlock = this.progressAtom();
 
         // Include parent block IDs from subagents as fallback for agent panes
-        // that registered subagents before their own registration propagated.
+        // that registered subagents before their own registration propagated,
+        // and open agent panes that lack controllers (e.g. launch stopped at sign-in).
         const parentIds = subagents.map((s) => s.parent_block_id).filter(Boolean);
-        const allBlockIds = [...new Set([...blockIds, ...parentIds])];
+        const openBlockIds = openAgentBlockIds();
+        const allBlockIds = [...new Set([...blockIds, ...parentIds, ...openBlockIds])];
 
         // Collected from the WorkflowDispatch rows actually produced below, not derived from the
         // raw dispatch list, so stabilizeGroupIdentity's cache retains keys only for dispatches
@@ -1585,78 +1589,20 @@ export class SwarmViewModel {
         const liveGroupKeys = new Set<string>();
         const retired = this.retiredRowKeysAtom();
         const nodes = allBlockIds.flatMap((blockId) => {
-            const blockAtom = MOS.getMuxObjectAtom<Block>(`block:${blockId}`);
-            const block = blockAtom();
-            // isLoading distinguishes "this oref hasn't resolved yet" from "resolved to nothing":
-            // both read as block == null, but only the latter means the id is genuinely phantom.
-            // getMuxObjectLoadingAtom returns `null` while loading and `false` once GetObject has
-            // resolved either way, found or a definitive "not found" (mos.ts's `startFetch`; any
-            // other fetch error leaves it `null`).
-            const isLoading = MOS.getMuxObjectLoadingAtom(`block:${blockId}`)() !== false;
-            if (!hasRenderableBlock(block, isLoading) || holdsNoAgent(block?.meta)) return [];
-            const agentName =
-                (block?.meta?.["agentName"] as string | undefined)?.trim() ||
-                "Agent";
-            const agentProvider =
-                (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
-            // The same function the pane tab tooltip uses, so the two cannot disagree.
-            const activitySummary = readSwarmSummary(block?.meta);
-            const contextTokens = swarmContextTokens(block?.meta);
-            const agentStatus = statuses.get(blockId) ?? "idle";
-            const { agentToolRows: rawAgentToolRows, workflowRows: rawWorkflowRows } = buildDispatchBuckets(
-                dispatches.filter((d) => d.parent_block_id === blockId),
-                subagents.filter((s) => s.parent_block_id === blockId)
-            );
-            for (const w of rawWorkflowRows) liveGroupKeys.add(groupCacheKey(w));
-            const workflowRows = stabilizeGroupIdentity(this.groupIdentityCache, rawWorkflowRows);
-            // Retired rows are filtered here, not inside buildDispatchBuckets
-            // (kept a pure, ViewModel-independent function) — see
-            // filterRetired's doc comment for the un-retire-on-new-activity
-            // mechanism (SPEC_SUBAGENT_LIVE_RECONCILIATION_AND_RETIRE_2026_07_20 §6).
-            const agentToolRows = filterRetired(rawAgentToolRows, retired, (s) => subagentRowKey(s.agent_id), (s) => s.last_event_at);
-            // workflowRetireSignal, NOT w.lastEventAt — see that function's
-            // doc comment (reagent P1 on PR #2677).
-            const visibleWorkflowRows = filterRetired(workflowRows, retired, (w) => w.dispatchId, (w) => workflowRetireSignal(w));
-            const shellRows = buildShellRows(shells, blockId);
-            const cronRows = buildCronRows(crons, blockId);
-            // Nested only under solo subagent rows that are actually shown;
-            // anything else stays visible at the agent level.
-            const shownSubagentToolUseIds = new Set(
-                agentToolRows.map((s) => s.tool_use_id).filter((id): id is string => !!id)
-            );
-            const backgroundRows = groupBackgroundTasks(backgroundTasks, blockId, shownSubagentToolUseIds);
-            const progress = progressByBlock.get(blockId);
-            // Same "only while running" rule as `currentTool` below: a stopped
-            // pane's last in-flight tool is stale.
-            const liveTool = agentStatus === "running" ? (progress?.currentTool ?? null) : null;
-            const line = resolveSwarmLine({
-                meta: block?.meta as Record<string, unknown> | undefined,
-                status: agentStatus,
-                currentTool: liveTool,
-                contextTokens,
-            });
-            return {
+            const node = buildAgentNode({
                 blockId,
-                agentName,
-                agentProvider,
-                activitySummary,
-                line,
-                contextTokens,
-                agentStatus,
-                agentToolRows,
-                workflowRows: visibleWorkflowRows,
-                shellRows,
-                cronRows,
-                todoRows: progress?.todos ?? [],
-                todosTruncated: progress?.todosTruncated ?? 0,
-                todosPartial: progress?.todosPartial ?? false,
-                // Only meaningful while the agent is actually running — a
-                // stopped pane's last in-flight tool is stale, and showing it
-                // would read as "still doing this" (the payload is push-only,
-                // so nothing else clears it on stop).
-                currentTool: agentStatus === "running" ? (progress?.currentTool ?? null) : null,
-                backgroundTasks: backgroundRows,
-            };
+                statuses,
+                dispatches,
+                subagents,
+                liveGroupKeys,
+                groupIdentityCache: this.groupIdentityCache,
+                retired,
+                shells,
+                crons,
+                backgroundTasks,
+                progressByBlock,
+            });
+            return node ? [node] : [];
         });
 
         // Prune once per full pass (not per-block — see stabilizeGroupIdentity).
@@ -1680,4 +1626,103 @@ export class SwarmViewModel {
         for (const timer of this.countdownTimers.values()) clearTimeout(timer);
         this.countdownTimers.clear();
     }
+}
+
+interface NodeBuildInputs {
+    blockId: string;
+    statuses: Map<string, "running" | "idle">;
+    dispatches: AgentDispatch[];
+    subagents: ActiveSubagent[];
+    liveGroupKeys: Set<string>;
+    groupIdentityCache: Map<string, WorkflowDispatch>;
+    retired: Map<string, number>;
+    shells: ActiveShell[];
+    crons: ActiveCron[];
+    backgroundTasks: BackgroundTaskView[];
+    progressByBlock: Map<string, AgentProgress>;
+}
+
+/**
+ * Block IDs of agents whose panes are open in this window/workspace but lack a live controller
+ * (e.g. an agent whose launch stopped at sign-in after an app restart). Parked blocks and blocks
+ * holding no agent are omitted.
+ */
+function openAgentBlockIds(): string[] {
+    try {
+        return sharedAgentRuntime()
+            .rows()
+            .flatMap((r) => {
+                if (!r.block_id) return [];
+                const blockAtom = MOS.getMuxObjectAtom<Block>(`block:${r.block_id}`);
+                const block = blockAtom();
+                if (!block || isParkedMeta(block.meta) || holdsNoAgent(block.meta)) return [];
+                return [r.block_id];
+            });
+    } catch {
+        return [];
+    }
+}
+
+function buildAgentNode(inputs: NodeBuildInputs): AgentTreeNode | null {
+    const {
+        blockId,
+        statuses,
+        dispatches,
+        subagents,
+        liveGroupKeys,
+        groupIdentityCache,
+        retired,
+        shells,
+        crons,
+        backgroundTasks,
+        progressByBlock,
+    } = inputs;
+    const block = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)();
+    const isLoading = MOS.getMuxObjectLoadingAtom(`block:${blockId}`)() !== false;
+    if (!hasRenderableBlock(block, isLoading) || holdsNoAgent(block?.meta)) return null;
+    const agentName = (block?.meta?.["agentName"] as string | undefined)?.trim() || "Agent";
+    const agentProvider = (block?.meta?.["agentProvider"] as string | undefined)?.trim() || null;
+    const activitySummary = readSwarmSummary(block?.meta);
+    const contextTokens = swarmContextTokens(block?.meta);
+    const agentStatus = statuses.get(blockId) ?? "idle";
+    const { agentToolRows: rawAgentToolRows, workflowRows: rawWorkflowRows } = buildDispatchBuckets(
+        dispatches.filter((d) => d.parent_block_id === blockId),
+        subagents.filter((s) => s.parent_block_id === blockId)
+    );
+    for (const w of rawWorkflowRows) liveGroupKeys.add(groupCacheKey(w));
+    const workflowRows = stabilizeGroupIdentity(groupIdentityCache, rawWorkflowRows);
+    const agentToolRows = filterRetired(rawAgentToolRows, retired, (s) => subagentRowKey(s.agent_id), (s) => s.last_event_at);
+    const visibleWorkflowRows = filterRetired(workflowRows, retired, (w) => w.dispatchId, (w) => workflowRetireSignal(w));
+    const shellRows = buildShellRows(shells, blockId);
+    const cronRows = buildCronRows(crons, blockId);
+    const shownSubagentToolUseIds = new Set(
+        agentToolRows.map((s) => s.tool_use_id).filter((id): id is string => !!id)
+    );
+    const backgroundRows = groupBackgroundTasks(backgroundTasks, blockId, shownSubagentToolUseIds);
+    const progress = progressByBlock.get(blockId);
+    const liveTool = agentStatus === "running" ? (progress?.currentTool ?? null) : null;
+    const line = resolveSwarmLine({
+        meta: block?.meta as Record<string, unknown> | undefined,
+        status: agentStatus,
+        currentTool: liveTool,
+        contextTokens,
+    });
+    return {
+        blockId,
+        agentName,
+        agentProvider,
+        activitySummary,
+        line,
+        contextTokens,
+        agentStatus,
+        agentToolRows,
+        workflowRows: visibleWorkflowRows,
+        shellRows,
+        cronRows,
+        todoRows: progress?.todos ?? [],
+        todosTruncated: progress?.todosTruncated ?? 0,
+        todosPartial: progress?.todosPartial ?? false,
+        currentTool: agentStatus === "running" ? (progress?.currentTool ?? null) : null,
+        backgroundTasks: backgroundRows,
+    };
 }
