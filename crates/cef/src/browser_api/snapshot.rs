@@ -674,9 +674,23 @@ pub fn find_candidates<'a>(nodes: &'a [Value], q: &ElementQuery) -> Vec<&'a Valu
 }
 
 /// The element a `scope` given by role and name narrows a snapshot to: the
-/// first match, as `find` would list it.
+/// first match, as `find` would list it. A word given alone that is a role as a
+/// snapshot line writes it (`main`, `tabpanel`) is the first element with that
+/// role; where there is none, it is a name.
 pub fn first_match(nodes: &[Value], q: &ElementQuery) -> Option<i64> {
-    find_candidates(nodes, q).into_iter().find_map(|n| n.get("backendDOMNodeId").and_then(|v| v.as_i64()))
+    let backend = |n: &Value| n.get("backendDOMNodeId").and_then(|v| v.as_i64());
+    if q.role().is_none() && !q.exact {
+        let word = q.name.trim();
+        let by_role = ElementQuery { role: Some(word.to_string()), ..Default::default() };
+        let found = find_candidates(nodes, &by_role)
+            .into_iter()
+            .filter(|n| shown_role(str_of(n, "role"), None) == word)
+            .find_map(backend);
+        if found.is_some() {
+            return found;
+        }
+    }
+    find_candidates(nodes, q).into_iter().find_map(backend)
 }
 
 /// `find`'s answer: the matching lines, the references on them, and how
