@@ -74,6 +74,7 @@ interface PendingTitleRequest {
     activity: string[] | undefined;
     turn: number;
     refresh: boolean;
+    cancelled?: boolean;
 }
 
 interface BaselineMeta {
@@ -84,6 +85,7 @@ interface BaselineMeta {
 
 interface BlockActivityState {
     pendingTitleRequest: PendingTitleRequest | null;
+    activeTitleRequest: PendingTitleRequest | null;
     pendingRollback: BaselineMeta | null;
     capturedBaseline: BaselineMeta | null;
     writeInFlight: Promise<unknown>;
@@ -97,6 +99,7 @@ function getBlockState(blockId: string): BlockActivityState {
     if (!s) {
         s = {
             pendingTitleRequest: null,
+            activeTitleRequest: null,
             pendingRollback: null,
             capturedBaseline: null,
             writeInFlight: Promise.resolve(),
@@ -120,10 +123,7 @@ function isStartedTurn(phase: TurnPhase): boolean {
     return true;
 }
 
-function sendPendingTitleRequest(blockId: string, s: BlockActivityState): void {
-    if (!s.pendingTitleRequest) return;
-    const req = s.pendingTitleRequest;
-    s.pendingTitleRequest = null;
+function sendPendingTitleRequest(blockId: string, req: PendingTitleRequest): void {
     RpcApi.AgentActivitySummaryCommand(
         TabRpcClient,
         {
@@ -141,10 +141,14 @@ function sendPendingTitleRequest(blockId: string, s: BlockActivityState): void {
 
 function performRollback(blockId: string): void {
     const s = getBlockState(blockId);
+    if (s.activeTitleRequest) {
+        s.activeTitleRequest.cancelled = true;
+        s.activeTitleRequest = null;
+    }
+    s.pendingTitleRequest = null;
     if (!s.pendingRollback) return;
     const rollback = s.pendingRollback;
     s.pendingRollback = null;
-    s.pendingTitleRequest = null;
     rewindHumanTurns(blockId, rollback.humanTurns);
     s.rollbackInFlight = true;
     // Let the rollback wait for any in-flight write to land first so order is preserved.
@@ -182,6 +186,11 @@ function handleSubmit(
     }
 
     const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
+
+    // Discard any retained baseline from an earlier turn unless a rollback is currently in flight.
+    if (!state.rollbackInFlight) {
+        state.capturedBaseline = null;
+    }
 
     // Capture previous values before updating. If two refused messages happen
     // in a row, preserve the existing baseline from before the first refusal
@@ -263,9 +272,9 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
     // flush the pending title request that was queued before the unmount.
     const initialPhase = turnPhase();
     if (isStartedTurn(initialPhase) && state.pendingTitleRequest) {
-        sendPendingTitleRequest(blockId, state);
-        state.pendingRollback = null;
-        state.capturedBaseline = null;
+        const req = state.pendingTitleRequest;
+        state.pendingTitleRequest = null;
+        sendPendingTitleRequest(blockId, req);
     }
 
     // `defer: true` — skip the run at mount. A freshly-opened pane whose
@@ -298,10 +307,20 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         }
 
         // Phase is a started turn (Streaming, Interrupting, Disconnected, or Done with outcome !== "errored").
-        if (isStartedTurn(phase)) {
-            sendPendingTitleRequest(blockId, state);
-            state.pendingRollback = null;
-            state.capturedBaseline = null;
+        // Keep pendingRollback so TurnStartFailed always rolls back even if a refusal frame already promoted
+        // the phase to Streaming/Done. Send title request in microtask so a synchronous TurnStartFailed cancels it.
+        if (isStartedTurn(phase) && state.pendingTitleRequest) {
+            const req = state.pendingTitleRequest;
+            state.pendingTitleRequest = null;
+            state.activeTitleRequest = req;
+            queueMicrotask(() => {
+                if (!req.cancelled) {
+                    sendPendingTitleRequest(blockId, req);
+                }
+                if (state.activeTitleRequest === req) {
+                    state.activeTitleRequest = null;
+                }
+            });
         }
     }, { defer: true }));
 }

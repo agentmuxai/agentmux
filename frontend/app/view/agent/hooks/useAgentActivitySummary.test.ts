@@ -566,6 +566,74 @@ describe("useAgentActivitySummary — trigger", () => {
         disposeHook();
         unregisterPane(BLOCK_ID);
     });
+
+    it("accepted message that errored (Done.errored) without TurnStartFailed discards old baseline on next Submitting", async () => {
+        const { setPhase, dispose } = setup();
+        hub.meta["term:last_prompt"] = "original prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Turn 1: Submitting -> Done.errored (e.g. submit timeout or failure before output)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "accepted prompt that timed out" });
+        await flush();
+        setPhase({ kind: "Done", outcome: "errored", finishedAt: 3 });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("accepted prompt that timed out");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+
+        // Turn 2: New message submitted. Must NOT keep the baseline from before Turn 1.
+        setPhase({ kind: "Submitting", submittedAt: 4, pendingContent: "refused message 2" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        // Rollback of Turn 2 must restore Turn 1 ("accepted prompt that timed out"), NOT "original prompt"
+        expect(hub.meta["term:last_prompt"]).toBe("accepted prompt that timed out");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+
+        dispose();
+    });
+
+    it("real reducer: TurnStart followed by StreamFlushObserved, TurnEnd, then TurnStartFailed restores earlier line", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        // Good turn 1
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "good task" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Turn 2 refused via surface_refusal: TurnStart -> StreamFlushObserved -> TurnEnd -> TurnStartFailed
+        hub.activitySummary.mockClear();
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused surface words" });
+        await flush();
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 7 });
+        dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+        expect(hub.meta["term:last_prompt"]).toBe("good task");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
 });
 
 const submit = (setPhase: (p: TurnPhase) => void, n: number, text = `message ${n} about the login race`) => {
