@@ -125,16 +125,24 @@
         return display.startsWith("inline") ? text : text + " ";
     };
     // The words that the elements of a box hold for a script to copy or show, in their data attributes and values. JSON is taken apart
-    // at its quotes. A path is no key, and an element that never shows anything has none for a button.
+    // at its quotes. An element that never shows anything has none for a button, and a path is no key, unless a part of it looks random:
+    // a key can have a / in it. `done`: each box once, however many buttons are in it.
     const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
-    const heldIn = (box) =>
-        [box, ...box.querySelectorAll("*")]
+    const random = (part) => /^[A-Za-z0-9+=]{12,}$/.test(part) && [/[a-z]/, /[A-Z]/, /[0-9]/].every((kind) => kind.test(part));
+    const isPath = (w) => /^\/[^/]+\//.test(w) && !w.split("/").some(random);
+    const heldIn = (box, done) => {
+        if (done.held.has(box)) return "";
+        done.held.add(box);
+        return [box, ...box.querySelectorAll("*")]
             .filter((el) => !NEVER_SHOWN.has(el.localName))
-            .flatMap((el) => [...el.attributes])
+            .flatMap((el) => [...(el.attributes ?? [])])
             .filter((a) => a.name === "value" || a.name.startsWith("data-"))
             .flatMap((a) => a.value.split(/[\s"]+/))
-            .filter((w) => !/^\/[^/]+\//.test(w))
+            .filter((w) => !isPath(w))
             .join(" ");
+    };
+    // What `el` is in: at the top of a shadow root or a template, that itself, which is no element.
+    const above = (el) => el.parentElement ?? (el.parentNode?.nodeType === 11 ? el.parentNode : null);
     // The text a page shows a key in, as page_state.rs looks for one that is drawn: code, a read-only field and what is beside a
     // Copy button. Here it counts drawn or not. Beside a Reveal or Show button only what isn't drawn does: the rest is just text.
     // What the button or an element beside it holds counts in both.
@@ -146,12 +154,18 @@
         const name = `${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`.toLowerCase();
         const copy = name.includes("copy");
         if (!copy && !/\b(reveal|show)\b/.test(name)) return "";
-        let beside = el.parentElement;
-        for (let i = 0; beside && beside.children.length <= 1 && i < 4; i++) beside = beside.parentElement;
-        if (!beside) return "";
+        // The whole of a small shadow root or template, when the button is alone in it.
+        let beside = above(el) ?? el;
+        for (let i = 0; beside.children.length <= 1 && i < 4 && above(beside); i++) beside = above(beside);
         const text = beside.textContent;
+        if (copy) {
+            const again = done.copied.has(beside);
+            done.copied.add(beside);
+            return `${heldIn(beside, done)} ${again ? "" : text}`;
+        }
         // Laying the page out is slow: not for a box in which no word is long enough.
-        return `${heldIn(beside)} ${copy ? text : /\S{20}/.test(text) ? undrawnText(beside, done) : ""}`;
+        const boxes = beside.nodeType === 11 ? [...beside.children] : [beside];
+        return `${heldIn(beside, done)} ${/\S{20}/.test(text) ? boxes.map((box) => undrawnText(box, done.undrawn)).join(" ") : ""}`;
     };
     // Every word that `looks_shown_once` can take for a key, and few others: the host has the last word.
     const couldBeKey = (w) =>
@@ -161,7 +175,7 @@
     const keys = () => {
         const words = new Set();
         const seen = new Set();
-        const done = new Set();
+        const done = { undrawn: new Set(), held: new Set(), copied: new Set() };
         let vault = false;
         const visit = (win) => {
             if (!win || seen.has(win)) return;
