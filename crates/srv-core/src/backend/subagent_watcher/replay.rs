@@ -27,14 +27,14 @@ pub(super) struct ReplayEvidence {
     /// The parent's running process, if one is known: when it started, when that is known.
     process: Option<Option<i64>>,
     /// Each parent transcript read so far.
-    parents: HashMap<PathBuf, completion::ParentResults>,
+    pub(super) parents: HashMap<PathBuf, completion::ParentResults>,
     /// Already-tracked members the pass found cut off, announced in one batch at its end.
     pub(super) abandoned_ids: Vec<String>,
 }
 
 /// What the disk says about one replayed subagent.
 pub(super) struct Proof {
-    returned: bool,
+    pub(super) returned: bool,
     background: bool,
 }
 
