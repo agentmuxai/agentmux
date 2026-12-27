@@ -28,7 +28,7 @@ export interface RemoteOpenDeps {
     kept(computer: string): Promise<boolean>;
     /** Asks my own computer `installId` to offer its agents again. */
     ask(installId: string): Promise<RemotePaneAskResult>;
-    open(computer: string, agent: string, opts: { agentName: string; provider?: string }): Promise<unknown>;
+    open(computer: string, agent: string, opts: { agentName: string; provider?: string; computerName?: string }): Promise<unknown>;
 }
 
 export const realOpenDeps: RemoteOpenDeps = {
@@ -52,7 +52,7 @@ export type RemoteOpenOutcome =
 
 /** Opens the pane for the row's agent on the paired computer `computer`. */
 export function openRemoteComputer(row: RemoteRow, computer: string, deps: RemoteOpenDeps = realOpenDeps): Promise<unknown> {
-    return deps.open(computer, row.agent.name, { agentName: row.agent.name, provider: row.agent.provider });
+    return deps.open(computer, row.agent.name, { agentName: row.agent.name, provider: row.agent.provider, computerName: row.section.host });
 }
 
 /** A click or Enter on the row: opens the pane when it can be watched, else says what stands in the way. */

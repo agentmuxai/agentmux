@@ -77,7 +77,7 @@ describe("my own computer that this one holds no pairing to watch", () => {
         await open.activate();
         fireEvent.input(screen.getByRole("textbox"), { target: { value: "agentmux://pair?x" } });
         fireEvent.click(screen.getByRole("button", { name: "Pair and watch" }));
-        await vi.waitFor(() => expect(deps.open).toHaveBeenCalledWith("c-study", "Ada", { agentName: "Ada", provider: undefined }));
+        await vi.waitFor(() => expect(deps.open).toHaveBeenCalledWith("c-study", "Ada", { agentName: "Ada", provider: undefined, computerName: "study-pc" }));
         expect(deps.pair).toHaveBeenCalledWith("agentmux://pair?x");
     });
 

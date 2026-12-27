@@ -67,7 +67,8 @@ describe("a remote row in the Swarm", () => {
     it("opens a pane for the agent on the computer its host is paired as", async () => {
         const { d, opened } = deps();
         expect(await openRemoteRow(row({ paired: "c-atrium" }), d)).toEqual({ kind: "opened" });
-        expect(opened).toEqual([["c-atrium", "Posa", { agentName: "Posa", provider: "claude" }]]);
+        // The row's name for the computer goes with the pane: its heading has it even if the pairing is gone by the time it opens.
+        expect(opened).toEqual([["c-atrium", "Posa", { agentName: "Posa", provider: "claude", computerName: "atrium" }]]);
     });
 
     it("asks again, and opens with the new pairing, when the one the row carries is no longer kept", async () => {
@@ -151,6 +152,12 @@ describe("the block a remote pane opens with", () => {
         expect(meta).toMatchObject({ view: "agent", agentId: "remote:c-atrium:Posa", "remote:computer": "c-atrium", "remote:agent": "Posa", agentName: "Posa", agentProvider: "claude" });
         expect(typeof meta.agentOutputFormat).toBe("string");
         expect(Object.keys(meta).filter((k) => /driv|write|input/i.test(k))).toEqual([]);
+    });
+
+    it("keeps the computer's name when it is given one, for its heading", () => {
+        const meta = remotePaneBlockDef({ computer: "c", agent: "a" }, { computerName: "atrium" }).meta as Record<string, unknown>;
+        expect(meta["remote:computer_name"]).toBe("atrium");
+        expect(Object.keys(remotePaneBlockDef({ computer: "c", agent: "a" }).meta as object)).not.toContain("remote:computer_name");
     });
 
     it("leaves the output format to the pane's default when the provider is not known", () => {
