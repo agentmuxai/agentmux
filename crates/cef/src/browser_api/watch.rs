@@ -81,7 +81,7 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &WatchReq) -> Result<Value, 
     let mut cdp = super::routes::open_dedicated_pane(state, &req.block_id, "watch").await?;
     let _turn = page_gate::take_turn(&req.block_id, "watch")?;
     let page = page_gate::admit(state, &mut cdp, &req.block_id, "watch").await?;
-    refuse_with_devtools(state, &cdp)?;
+    refuse_with_devtools(state, &cdp).await?;
 
     let mut sampler = Sampler::start(&cdp).await?;
     let mut tracer = Tracer::start(&cdp).await;
@@ -92,7 +92,7 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &WatchReq) -> Result<Value, 
             break;
         }
         tracer.follow(ends.min(now + LOOK_AGAIN)).await;
-        refuse_with_devtools(state, &cdp)?;
+        refuse_with_devtools(state, &cdp).await?;
         if !page_gate::same_document(&mut cdp, &page).await {
             return Err(PAGE_LEFT.to_string());
         }
@@ -107,12 +107,12 @@ pub(crate) async fn run(state: &Arc<AppState>, req: &WatchReq) -> Result<Value, 
 }
 
 /// DevTools and the tracer would both hold the page's debugger, and the person's breakpoints would stop the watch.
-fn refuse_with_devtools(state: &AppState, cdp: &CdpSession) -> Result<(), String> {
-    let open = state.get_browser(cdp.label()).and_then(|b| cef::ImplBrowser::host(&b)).is_some_and(|h| cef::ImplBrowserHost::has_dev_tools(&h) != 0);
-    if open {
-        return Err("watch is refused while DevTools is open for this pane: both would use the page's debugger; it is allowed again once DevTools is closed".to_string());
+async fn refuse_with_devtools(state: &Arc<AppState>, cdp: &CdpSession) -> Result<(), String> {
+    match super::devtools::is_open(state, cdp.label()).await {
+        Some(false) => Ok(()),
+        Some(true) => Err("watch is refused while DevTools is open for this pane: both would use the page's debugger; it is allowed again once DevTools is closed".to_string()),
+        None => Err("AgentMux couldn't tell whether DevTools is open for this pane, so there is no watch: try again".to_string()),
     }
-    Ok(())
 }
 
 /// Element names come from the page: one line each, cut.

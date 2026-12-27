@@ -48,6 +48,7 @@ pub mod clickable;
 mod click_gate;
 pub mod combobox;
 pub mod dates;
+mod devtools;
 pub mod file_chooser;
 mod filled;
 mod form_change;
