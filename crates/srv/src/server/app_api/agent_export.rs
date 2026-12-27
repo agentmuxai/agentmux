@@ -377,7 +377,12 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
         &state.boot_id,
     )
     .await
-    .map_err(|why| refuse(StatusCode::CONFLICT, format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name)))?;
+    .map_err(|why| {
+        refuse(StatusCode::CONFLICT, match crate::backend::agent_admission::is_admission_refusal(&why) {
+            true => format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name),
+            false => format!("{why} Nothing was written."),
+        })
+    })?;
     Ok(())
 }
 
