@@ -6,7 +6,8 @@
  *
  * srv seals the pane's environment with a key it keeps in the keyring. While it can't read that key, the window gets
  * the values as stored and srv refuses the start. So the pane does not try: it says the keyring is locked, offers
- * Unlock, and after the unlock reads its block again and starts.
+ * Unlock, and after the unlock reads its block again and loads anew. That also reads its history again, which srv
+ * can only attribute with the key.
  */
 
 import { createSignal } from "solid-js";
@@ -39,6 +40,13 @@ export function envIsSealed(env: unknown): boolean {
 
 const [waiting, setWaiting] = createSignal<ReadonlySet<string>>(new Set());
 
+const [loads, setLoads] = createSignal<ReadonlyMap<string, number>>(new Map());
+
+/** Which load of its view pane `blockId` is on, from 1 (reactive). The view is keyed on it. */
+export function paneLoad(blockId: string): number {
+    return loads().get(blockId) ?? 1;
+}
+
 /** Pane `blockId` is waiting for the keyring to be unlocked before it starts its agent (reactive). */
 export function waitsForKeyring(blockId: string): boolean {
     return waiting().has(blockId);
@@ -57,7 +65,8 @@ function markWaiting(blockId: string, on: boolean): void {
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface KeyringGate {
-    /** Runs `start` at once, or once the keyring that holds the pane's environment has been unlocked. */
+    /** Runs `start` at once. While the keyring that holds the pane's environment is locked it waits instead, and after
+     *  the unlock the pane is loaded anew, which starts it. */
     start: (start: () => Promise<void>) => Promise<void>;
     dispose: () => void;
 }
@@ -73,8 +82,10 @@ export function createKeyringGate(blockId: string): KeyringGate {
             () => otherwise
         );
 
-    async function untilItOpens(): Promise<void> {
-        if (await locked(false)) {
+    /** True when the keyring was found locked, so the pane was loaded without its key. */
+    async function untilItOpens(): Promise<boolean> {
+        const waited = await locked(false);
+        if (waited) {
             markWaiting(blockId, true);
             do await pause(LOOK_AGAIN_MS);
             while (!gone && (await locked(true)));
@@ -82,9 +93,10 @@ export function createKeyringGate(blockId: string): KeyringGate {
         for (let i = 0; i < REREADS && !gone; i++) {
             await MOS.reloadMuxObject(MOS.makeORef("block", blockId)).catch(() => {});
             // Still sealed with the keyring open: the key is not the one, and the start says so.
-            if (!sealed()) return;
+            if (!sealed()) break;
             await pause(REREAD_MS);
         }
+        return waited;
     }
 
     return {
@@ -93,13 +105,16 @@ export function createKeyringGate(blockId: string): KeyringGate {
             // Asked again while waiting: the one start follows the unlock.
             if (waitingNow) return;
             waitingNow = true;
+            let waited = false;
             try {
-                await untilItOpens();
+                waited = await untilItOpens();
             } finally {
                 waitingNow = false;
                 markWaiting(blockId, false);
             }
-            if (!gone) await start();
+            if (gone) return;
+            if (waited) setLoads((prev) => new Map(prev).set(blockId, paneLoad(blockId) + 1));
+            else await start();
         },
         dispose() {
             gone = true;
