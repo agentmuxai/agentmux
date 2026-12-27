@@ -126,14 +126,19 @@
     };
     // The words that the elements of a box hold for a script to copy or show, in their data attributes and values. JSON is taken apart
     // at its quotes. An element that never shows anything has none for a button, and a path is no key, unless a part of it looks random:
-    // a key can have a / in it. `done`: each box once, however many buttons are in it.
+    // a key can have a / in it. The element whose shadow root the button is in counts as well: it is often the one that is given the
+    // key. `done`: each box and each such element once, however many buttons are in it.
     const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
     const random = (part) => /^[A-Za-z0-9+=]{12,}$/.test(part) && [/[a-z]/, /[A-Z]/, /[0-9]/].every((kind) => kind.test(part));
     const isPath = (w) => /^\/[^/]+\//.test(w) && !w.split("/").some(random);
-    const heldIn = (box, done) => {
-        if (done.held.has(box)) return "";
+    const heldIn = (box, root, done) => {
+        const elements = done.held.has(box) ? [] : [box, ...box.querySelectorAll("*")];
         done.held.add(box);
-        return [box, ...box.querySelectorAll("*")]
+        // A document has none, nor has a template.
+        const host = root.nodeType === 11 ? root.host : null;
+        if (host && !done.hosts.has(host)) elements.push(host);
+        done.hosts.add(host);
+        return elements
             .filter((el) => !NEVER_SHOWN.has(el.localName))
             .flatMap((el) => [...(el.attributes ?? [])])
             .filter((a) => a.name === "value" || a.name.startsWith("data-"))
@@ -145,14 +150,16 @@
     const above = (el) => el.parentElement ?? (el.parentNode?.nodeType === 11 ? el.parentNode : null);
     // The text a page shows a key in, as page_state.rs looks for one that is drawn: code, a read-only field and what is beside a
     // Copy button. Here it counts drawn or not. Beside a Reveal or Show button only what isn't drawn does: the rest is just text.
-    // What the button or an element beside it holds counts in both.
-    const keyText = (el, done) => {
+    // What the button or an element beside it holds counts in both. An element that is named for copying is a Copy button, whatever
+    // it says: its own button can be in a closed shadow root.
+    const keyText = (el, root, done) => {
         const tag = el.localName;
         if (["code", "pre", "kbd", "samp"].includes(tag)) return el.textContent;
         if (tag === "input" || tag === "textarea") return el.readOnly ? el.value : "";
-        if (!["button", "a", "clipboard-copy"].includes(tag) && el.getAttribute("role") !== "button") return "";
+        const copies = tag.includes("-") && tag.includes("copy");
+        if (!copies && !["button", "a"].includes(tag) && el.getAttribute("role") !== "button") return "";
         const name = `${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`.toLowerCase();
-        const copy = name.includes("copy");
+        const copy = copies || name.includes("copy");
         if (!copy && !/\b(reveal|show)\b/.test(name)) return "";
         // The whole of a small shadow root or template, when the button is alone in it.
         let beside = above(el) ?? el;
@@ -161,21 +168,21 @@
         if (copy) {
             const again = done.copied.has(beside);
             done.copied.add(beside);
-            return `${heldIn(beside, done)} ${again ? "" : text}`;
+            return `${heldIn(beside, root, done)} ${again ? "" : text}`;
         }
         // Laying the page out is slow: not for a box in which no word is long enough.
         const boxes = beside.nodeType === 11 ? [...beside.children] : [beside];
-        return `${heldIn(beside, done)} ${/\S{20}/.test(text) ? boxes.map((box) => undrawnText(box, done.undrawn)).join(" ") : ""}`;
+        return `${heldIn(beside, root, done)} ${/\S{20}/.test(text) ? boxes.map((box) => undrawnText(box, done.undrawn)).join(" ") : ""}`;
     };
     // Every word that `looks_shown_once` can take for a key, and few others: the host has the last word.
     const couldBeKey = (w) =>
         w.length >= 20 && w.length <= 1024 && !/^[0-9a-f]+$/i.test(w) && !/^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i.test(w) && !w.includes("://") &&
         [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((kind) => kind.test(w)).length >= 2;
-    const keyWords = (el, done) => keyText(el, done).split(/\s+/).filter(couldBeKey);
+    const keyWords = (el, root, done) => keyText(el, root, done).split(/\s+/).filter(couldBeKey);
     const keys = () => {
         const words = new Set();
         const seen = new Set();
-        const done = { undrawn: new Set(), held: new Set(), copied: new Set() };
+        const done = { undrawn: new Set(), held: new Set(), hosts: new Set(), copied: new Set() };
         let vault = false;
         const visit = (win) => {
             if (!win || seen.has(win)) return;
@@ -187,11 +194,11 @@
                 // Another site's: the script can't read it either.
             }
             if (doc) {
-                eachElement(doc, (el) => {
+                eachElement(doc, (el, root) => {
                     if (isFrame(el)) visit(el.contentWindow);
                     // A field that the Vault marked is judged as a field.
                     if (el.hasAttribute("data-agentmux-vault") && !isField(el) && el.textContent !== "") vault = true;
-                    for (const w of keyWords(el, done)) words.add(w);
+                    for (const w of keyWords(el, root, done)) words.add(w);
                 });
             }
             for (let i = 0; i < win.length; i++) visit(win[i]);
