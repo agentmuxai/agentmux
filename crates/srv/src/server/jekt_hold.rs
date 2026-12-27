@@ -446,6 +446,24 @@ fn accept_held(replay: &mut replay::Reservation, req: &InjectionRequest, kept_he
     crate::backend::agent_resolve::record_uid_fallback("jekt.held");
 }
 
+/// `req` given by UID to its agent, registered here under another of its names. `Err` is the answer to the sender: it
+/// was delivered, or the agent refused it. `Ok` is why it is held after all.
+fn deliver_by_uid(state: &AppState, req: &InjectionRequest, uid: &str, replay: &mut replay::Reservation) -> Result<HoldReason, serde_json::Value> {
+    let resp = state.reactive_handler.inject_message(req.addressed_by_uid(uid));
+    if resp.success {
+        replay.delivered();
+        // As addressed, so the sender's echo names whom it wrote to (ReAgent P1 on #3632: this path skipped the echo).
+        echo_local_delivery(state, req, &resp);
+    }
+    match resp.error.as_deref() {
+        // It unregistered between the check and the delivery (Codex P2).
+        Some(error) if error.starts_with("agent not found") => Ok(HoldReason::NotRunning),
+        // Its pane is registered and its controller is not there yet: it is starting.
+        Some(error) if crate::backend::reactive::controller_wait::is_no_controller(error) => Ok(HoldReason::Starting),
+        _ => Err(serde_json::to_value(&resp).unwrap_or_default()),
+    }
+}
+
 /// [`hold_for_absent_target`], with the reset time of a usage limit for the
 /// answer (`held_until_ms`).
 async fn hold_with_reason(
@@ -475,20 +493,11 @@ async fn hold_with_reason(
     // display and stable ones): it is running, so deliver by UID now rather
     // than tell the sender it is not. Not for a spawn-gate refusal: that
     // target is registered, and a retry now would only be refused again.
+    let mut reason = reason;
     if reason == HoldReason::NotRunning && state.reactive_handler.has_uid_registration(&outcome.target_uid) && !super::jekt_start::registered_agent_waits(state, req, &outcome.target_uid) {
-        let by_uid = req.addressed_by_uid(&outcome.target_uid);
-        let resp = state.reactive_handler.inject_message(by_uid);
-        if resp.success {
-            replay.delivered();
-            // As addressed, so the sender's echo names whom it wrote to
-            // (ReAgent P1 on #3632: this path skipped the echo).
-            echo_local_delivery(state, req, &resp);
-        }
-        // A refusal is the target's answer; but if it unregistered between
-        // the check and the delivery, fall through and hold it (Codex P2).
-        let raced_away = resp.error.as_deref().is_some_and(|e| e.starts_with("agent not found"));
-        if !raced_away {
-            return Some(serde_json::to_value(&resp).unwrap_or_default());
+        match deliver_by_uid(state, req, &outcome.target_uid, replay) {
+            Ok(why) => reason = why,
+            Err(answer) => return Some(answer),
         }
     }
     if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
