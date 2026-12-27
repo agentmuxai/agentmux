@@ -68,6 +68,27 @@ fn a_link_names_a_pr_as_an_address_a_reference_or_a_number() {
 }
 
 #[test]
+fn a_bare_number_on_a_card_with_no_repository_is_read_in_the_checkout() {
+    assert!(bare_pr_number("12") && bare_pr_number("#12") && bare_pr_number("  #12"));
+    assert!(!bare_pr_number("o/r#12") && !bare_pr_number("https://github.com/o/r/pull/12") && !bare_pr_number("#"));
+    assert_eq!(address_for_card("#12", "", "acme/app"), Ok("https://github.com/acme/app/pull/12".into()));
+    assert_eq!(address_for_card("12", "", "Acme/App"), Ok("https://github.com/acme/app/pull/12".into()));
+    assert_eq!(address_for_card("#12", "", ""), Err(()));
+    assert_eq!(address_for_card("#12", "", "local:/tmp/x"), Err(()));
+    assert_eq!(address_for_card("#12", "kept/app", "acme/app"), Ok("#12".into()));
+    assert_eq!(address_for_card("#12", "local:/tmp/x", "acme/app"), Ok("#12".into()));
+    assert_eq!(
+        address_for_card("https://github.com/o/r/pull/7", "", "acme/app"),
+        Ok("https://github.com/o/r/pull/7".into())
+    );
+    assert_eq!(address_for_card("hello", "", "acme/app"), Ok("hello".into()));
+    assert_eq!(parse_pr_for_card("#12", "", "acme/app"), Some(("acme/app".into(), 12)));
+    assert_eq!(parse_pr_for_card("#12", "kept/app", "acme/app"), Some(("kept/app".into(), 12)));
+    assert_eq!(parse_pr_for_card("nonsense", "", "acme/app"), None);
+    assert_eq!(parse_pr_for_card("#12", "", "local:/tmp/x"), None);
+}
+
+#[test]
 fn a_card_lists_every_pull_request_newest_first() {
     let (s, _d) = store();
     add(&s, "a");
