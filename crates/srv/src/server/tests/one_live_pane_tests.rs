@@ -3,6 +3,7 @@
 
 //! One pane runs an agent at a time, for every kind of controller. The agent's CLI is a script `node` runs, which stays up and
 //! adds a line to `starts` in its folder each time it is run: every kind starts it as its own CLI, whatever it then says to it.
+//! It ends with an error once its folder has a file `crash`.
 
 use super::*;
 use crate::backend::obj::Block;
@@ -24,7 +25,7 @@ impl Agent {
             return None;
         }
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cli.js"), r#"require("fs").appendFileSync(__dirname + "/starts", process.pid + "\n"); setInterval(() => {}, 1000);"#).unwrap();
+        std::fs::write(dir.path().join("cli.js"), r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n"); setInterval(() => { if (fs.existsSync(__dirname + "/crash")) process.exit(1); }, 25);"#).unwrap();
         Some(Self { kind, uid: format!("uid-{}", uuid::Uuid::new_v4()), dir })
     }
 
@@ -156,10 +157,10 @@ const NO_LEASE: [&str; 3] = ["acp", "msp", "app-server"];
 
 impl Agent {
     /// How often its CLI was run, once at least `least` runs have said so.
-    async fn starts(&self, least: usize) -> Vec<i32> {
-        let read = || -> Vec<i32> { std::fs::read_to_string(self.dir.path().join("starts")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect() };
+    async fn starts(&self, least: usize) -> usize {
+        let read = || std::fs::read_to_string(self.dir.path().join("starts")).unwrap_or_default().lines().count();
         for _ in 0..400 {
-            if read().len() >= least {
+            if read() >= least {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -206,10 +207,10 @@ async fn an_agent_that_runs_in_one_pane_is_not_started_in_a_second() {
         assert_eq!(status(&second), "done", "{kind}: opened");
         let refused = message(&state, &second).await.unwrap_err();
         assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
-        assert_eq!(agent.starts(1).await.len(), 1, "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
         // The pane that has it is shown again, in another tab or window: it is the same pane, and its process goes on.
         assert_eq!(show(&state, &first), "running", "{kind}");
-        assert_eq!(agent.starts(1).await.len(), 1, "{kind}: the same process");
+        assert_eq!(agent.starts(1).await, 1, "{kind}: the same process");
         end(&[&first, &second]);
     }
 }
@@ -234,7 +235,7 @@ async fn two_panes_that_start_an_agent_at_the_same_moment_run_it_once() {
                 task.await.unwrap();
             }
             let running = panes.iter().filter(|id| status(id) == "running").count();
-            assert_eq!((running, agent.starts(1).await.len()), (1, 1), "{kind} round {round}");
+            assert_eq!((running, agent.starts(1).await), (1, 1), "{kind} round {round}");
             end(&[&panes[0], &panes[1]]);
         }
     }
@@ -264,7 +265,7 @@ async fn a_window_and_a_message_that_start_one_pane_at_the_same_moment_start_it_
             message(&state, &pane).await.unwrap_or_else(|e| panic!("{kind} round {round}: {e}"));
             window.await.unwrap();
             assert!(!says_open_elsewhere(&state, &pane), "{kind} round {round}");
-            assert_eq!((status(&pane).as_str(), agent.starts(1).await.len()), ("running", 1), "{kind} round {round}");
+            assert_eq!((status(&pane).as_str(), agent.starts(1).await), ("running", 1), "{kind} round {round}");
             end(&[&pane]);
         }
     }
@@ -282,11 +283,13 @@ async fn once_the_other_panes_process_is_gone_a_message_starts_the_agent_here() 
             assert_eq!(show(&state, &holder), "running", "{kind}");
             let closed = agent.pane(&state, Some(&holder));
             assert_eq!(show(&state, &closed), "done", "{kind}");
-            let pid = agent.starts(1).await[0];
+            assert_eq!(agent.starts(1).await, 1, "{kind}");
             match ended {
                 "it crashed" => {
-                    let _ = std::process::Command::new(if cfg!(windows) { "taskkill" } else { "kill" }).args(if cfg!(windows) { vec!["/F".to_string(), "/PID".to_string(), pid.to_string()] } else { vec!["-9".to_string(), pid.to_string()] }).status();
+                    let crash = agent.dir.path().join("crash");
+                    std::fs::write(&crash, "").unwrap();
                     until_status(&holder, "done").await;
+                    std::fs::remove_file(crash).unwrap();
                 }
                 "AgentMux stopped it while idle" => {
                     crate::sagas::agent_teardown::stop_by_agentmux(&state, &holder, "idle with no view").await.unwrap();
@@ -303,7 +306,7 @@ async fn once_the_other_panes_process_is_gone_a_message_starts_the_agent_here() 
             }
             message(&state, &closed).await.unwrap_or_else(|e| panic!("{kind}, {ended}: {e}"));
             assert_eq!(status(&closed), "running", "{kind}, {ended}");
-            assert_eq!(agent.starts(2).await.len(), 2, "{kind}, {ended}: started once more");
+            assert_eq!(agent.starts(2).await, 2, "{kind}, {ended}: started once more");
             end(&[&closed, &holder]);
         }
     }
@@ -328,12 +331,12 @@ async fn an_agent_kept_without_a_pane_comes_to_the_pane_that_is_shown_but_not_ou
         in_a_turn(&kept, true);
         assert_eq!(shown().await, ("running".to_string(), "done".to_string()), "{kind}: its turn is not cut off");
         assert!(message(&state, &closed).await.is_err(), "{kind}");
-        assert_eq!(agent.starts(1).await.len(), 1, "{kind}: the same process");
+        assert_eq!(agent.starts(1).await, 1, "{kind}: the same process");
 
         in_a_turn(&kept, false);
         assert_eq!(shown().await, ("done".to_string(), "running".to_string()), "{kind}: it came here");
         assert!(!says_open_elsewhere(&state, &closed) && says_open_elsewhere(&state, &kept), "{kind}");
-        assert_eq!(agent.starts(2).await.len(), 2, "{kind}");
+        assert_eq!(agent.starts(2).await, 2, "{kind}");
         end(&[&closed, &kept]);
     }
 }
@@ -366,7 +369,7 @@ async fn move_here_waits_for_the_turn_and_then_runs_the_agent_here() {
         assert_eq!((status(&holder), status(&here)), ("done".to_string(), "running".to_string()), "{kind}");
         assert!(!says_open_elsewhere(&state, &here) && says_open_elsewhere(&state, &holder), "{kind}");
         assert_eq!(crate::server::app_api::agent_attach::desired_of(&state.mstore.must_get::<Block>(&here).unwrap()).as_deref(), Some("running"), "{kind}");
-        assert_eq!(agent.starts(2).await.len(), 2, "{kind}: one process there, then one here");
+        assert_eq!(agent.starts(2).await, 2, "{kind}: one process there, then one here");
         end(&[&here, &holder]);
     }
 }
