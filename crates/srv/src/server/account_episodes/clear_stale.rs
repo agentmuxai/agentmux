@@ -77,7 +77,11 @@ pub(crate) fn clear(state: &AppState, block_id: &str) -> Option<Cleared> {
     tracing::info!(block = %block.oid, state = cleared.word(), "account episode: a stale {} state was cleared on the word of its lead or the super seat", cleared.word());
     super::after_clearing();
     if failure.code == FailureClass::Auth {
-        super::resume::start(vec![Failed { block_id: block.oid.clone(), failed_at_ms: failure.at_ms }], now as i64);
+        super::resume::start(vec![Failed {
+            block_id: block.oid.clone(),
+            failed_at_ms: failure.at_ms,
+            reason: super::resume::FailedReason::from_title(&failure.title),
+        }], now as i64);
     }
     Some(cleared)
 }

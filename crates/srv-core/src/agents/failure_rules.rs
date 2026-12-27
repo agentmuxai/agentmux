@@ -161,7 +161,7 @@ fn missing_account(ev: &Evidence<'_>) -> Option<AgentFailure> {
             .unwrap_or_else(|| "No account".to_string());
         return Some(ev.failure(
             FailureClass::Auth,
-            "No account linked",
+            NO_ACCOUNT_LINKED_TITLE,
             &format!(
                 "{provider_phrase} is bound to this agent — the spawn was refused before it could run. \
                  Sign in to link one."
