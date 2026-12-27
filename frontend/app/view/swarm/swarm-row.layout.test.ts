@@ -57,6 +57,9 @@ const EVERY_MARK = [
     `<span class="swarm-agent-collapsed-count">4 hidden</span>`,
 ].join("");
 
+// A stopped agent's status is itself a tag (AgentRuntimeChip), so it has to sit like the tags beside it.
+const stoppedPill = `<span class="ui-pill ui-pill--neutral agent-runtime-chip">${box(10)}Stopped</span>`;
+
 type State = "idle" | "question" | "quota" | "signed_out";
 
 function status(state: State): string {
@@ -85,7 +88,7 @@ function row(id: string, width: number, { name = "Quill", marks = "", state = "i
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="swarm-agent-group"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${status(stopped ? "idle" : state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span>${seat}${model}${marks}</div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span>${seat}${model}${marks}</div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div>`;
 }

@@ -319,6 +319,13 @@
         }
     }
 
+    // A status that is itself a tag (a stopped agent) is placed by the line's own text, not centred in the box, so it
+    // has the same top and bottom as the tags beside it.
+    > .swarm-row-status:has(> .ui-pill) {
+        display: block;
+        text-align: right;
+    }
+
     > .swarm-agent-icon {
         display: inline-flex;
         justify-content: center;
