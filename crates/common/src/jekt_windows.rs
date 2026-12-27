@@ -50,6 +50,16 @@ pub const REPLAY_MEMORY_SECS: i64 = 2 * REAGENT_SIG_MAX_AGE_SECS + 60;
 /// How long a message is held for an agent that cannot take it.
 pub const HELD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// A hold shorter than [`HELD_TTL_MS`], in the words of a held answer (`up to ...`).
+pub fn held_window_words(secs: u64) -> String {
+    match secs {
+        1 => "1 second".to_string(),
+        s if s < 120 => format!("{s} seconds"),
+        s if s < 2 * 3600 => format!("{} minutes", s.div_ceil(60)),
+        s => format!("{} hours", s.div_ceil(3600)),
+    }
+}
+
 /// How long a message delivered from the network is remembered, so a copy a sender's own hold or outbox brings later is not
 /// delivered again: the longest a sender keeps one ([`HELD_TTL_MS`]) and an hour more for a slow last attempt.
 pub const DELIVERED_MEMORY_SECS: i64 = HELD_TTL_MS / 1000 + 60 * 60;
