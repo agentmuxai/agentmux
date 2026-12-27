@@ -1241,7 +1241,7 @@ fn a_held_answer_names_the_senders_deadline() {
         json!({ "held_reason": "quota" }),
         json!({ "held_reason": "needs_login" }),
         json!({ "held_reason": "peer_offline" }),
-        json!({ "success": true, "held": false, "held_copy_host": "Area54" }),
+        json!({ "success": true, "held": false, "held_copy_host": "Atrium" }),
     ] {
         let t = held(more.clone());
         assert!(t.contains("up to 60 seconds") && !t.contains("24 hours"), "{more}: {t}");

@@ -493,9 +493,7 @@ pub(super) async fn handle_reactive_inject(
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
     let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
-    let own_deadline = super::jekt_terms::own_deadline_s(&req);
     let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
-    super::jekt_terms::say_deadline(&mut answer, own_deadline);
     super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
     Json(answer)
 }
@@ -518,9 +516,23 @@ pub(crate) async fn deliver(
     if crate::backend::reactive::sanitize::is_assistant_address(&req.target_agent) {
         return super::assistant::reply_to_assistant(state, caller_uid, req).await;
     }
-    let mut replay = match admit(state, auth_via, caller_uid, &mut req).await {
+    let began_ms = agentmux_common::time::now_ms();
+    let mut answer = deliver_settled(state, auth_via, caller_uid, &mut req).await;
+    // Read after `settle_terms`: only a deadline it applied is one a held copy keeps.
+    super::jekt_terms::say_deadline(&mut answer, super::jekt_terms::own_deadline_s(&req, began_ms));
+    answer
+}
+
+/// [`deliver`] for a message to an agent: settles `req`'s terms as it goes.
+async fn deliver_settled(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    caller_uid: &str,
+    req: &mut InjectionRequest,
+) -> serde_json::Value {
+    let mut replay = match admit(state, auth_via, caller_uid, req).await {
         Ok(replay) => replay,
-        Err(answer) => return flow_notes::noted(state, &req, answer),
+        Err(answer) => return flow_notes::noted(state, req, answer),
     };
     if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
 

@@ -39,11 +39,10 @@ fn apply(req: &mut InjectionRequest) -> Result<(), String> {
     Ok(())
 }
 
-/// How many seconds the sender gave the message, when that ends before the 24 hours a held one is kept. Read as it is sent.
-pub(super) fn own_deadline_s(req: &InjectionRequest) -> Option<u64> {
-    let asked = req.terms.as_ref().and_then(|terms| terms.expires_in);
-    let stated = req.expires_at_ms.map(|at| u64::try_from((at - agentmux_common::time::now_ms() + 999) / 1000).unwrap_or(0));
-    let secs = asked.into_iter().chain(stated).min()?;
+/// How many seconds the message is kept from `began_ms` (when its send started), when its own deadline ends before the 24 hours
+/// a held one is kept. Only `expires_at_ms` counts: it is what a held copy stores. Terms that were not applied to it say nothing.
+pub(super) fn own_deadline_s(req: &InjectionRequest, began_ms: i64) -> Option<u64> {
+    let secs = u64::try_from((req.expires_at_ms? - began_ms) / 1000).unwrap_or(0);
     (secs < (agentmux_common::jekt_windows::HELD_TTL_MS / 1000) as u64).then_some(secs)
 }
 
@@ -438,26 +437,39 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def("uid-away", "away-agent", "claude", "agent", 1, "");
         def.slug = "away-agent".into();
         state.mstore.agent_def_insert(&mut def).unwrap();
-        let send = |expires_in: u64| {
-            let app = crate::server::build_router(state.clone());
+        let send = |source: Option<&'static str>, expires_in: u64| {
+            let state = state.clone();
             async move {
-                let body = serde_json::json!({ "target_agent": "away-agent", "message": "hi", "reply": "none", "terms": { "expires_in": expires_in } });
-                let request = axum::http::Request::builder()
-                    .method("POST")
-                    .uri("/agentmux/reactive/inject")
-                    .header("X-AuthKey", "test-secret-key")
-                    .header("Content-Type", "application/json")
-                    .body(axum::body::Body::from(body.to_string()))
-                    .unwrap();
-                let bytes = axum::body::to_bytes(app.oneshot(request).await.unwrap().into_body(), usize::MAX).await.unwrap();
-                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                let body = serde_json::json!({ "target_agent": "away-agent", "source_agent": source, "message": "hi", "reply": "none", "terms": { "expires_in": expires_in } });
+                // The global handler's rate limiter is shared by every test (10/s): an attempt it refused is sent again.
+                for _ in 0..25 {
+                    let request = axum::http::Request::builder()
+                        .method("POST")
+                        .uri("/agentmux/reactive/inject")
+                        .header("X-AuthKey", "test-secret-key")
+                        .header("Content-Type", "application/json")
+                        .body(axum::body::Body::from(body.to_string()))
+                        .unwrap();
+                    let response = crate::server::build_router(state.clone()).oneshot(request).await.unwrap();
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                    let answer = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+                    if answer["error"] != "rate limit exceeded" {
+                        return answer;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                panic!("still rate limited");
             }
         };
-        let short = send(60).await;
-        assert_eq!((&short["held"], &short["held_for_s"]), (&serde_json::json!(true), &serde_json::json!(60)), "{short}");
+        let short = send(Some("sender"), 60).await;
+        let kept = short["held_for_s"].as_u64().unwrap_or_default();
+        assert!(short["held"] == true && (60..=65).contains(&kept), "{short}");
         let why = short["error"].as_str().unwrap();
-        assert!(why.contains("up to 60 seconds") && !why.contains("24 h"), "{why}");
-        let long = send(172_800).await;
-        assert!(long["held_for_s"].is_null() && long["error"].as_str().unwrap().contains("up to 24 h"), "{long}");
+        assert!(why.contains(&format!("up to {kept} seconds")) && !why.contains("24 h"), "{why}");
+        // A later deadline than the hold, and terms that are not applied (no sender): the message is kept the 24 hours, and says so.
+        for (source, expires_in) in [(Some("sender"), 172_800), (None, 60)] {
+            let answer = send(source, expires_in).await;
+            assert!(answer["held_for_s"].is_null() && answer["error"].as_str().unwrap().contains("up to 24 h"), "{answer}");
+        }
     }
 }
