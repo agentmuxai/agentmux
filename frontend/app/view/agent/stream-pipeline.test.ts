@@ -13,6 +13,8 @@ import {
 import type { ContextDeliveryNode, DocumentNode } from "../../agent-model/types";
 import { restoreTitleOnContinue } from "./hooks/useBlockActivity";
 
+const TEST_AGENT_NAME = "test-agent";
+
 vi.mock("./hooks/useBlockActivity", () => ({
     restoreTitleOnContinue: vi.fn(),
 }));
@@ -80,7 +82,7 @@ function makeMockDeps(overrides: Partial<Parameters<typeof createStreamPipeline>
 
     const deps: any = {
         blockId: "block-test-1",
-        agentName: "agent-a",
+        agentName: TEST_AGENT_NAME,
         model,
         documentNodes: vi.fn(() => []),
         queue,
@@ -148,7 +150,7 @@ describe("stream-pipeline", () => {
         });
 
         it("constructs a pipeline with frame sink wired up", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
             expect(pipeline.st).toBe(st);
@@ -164,7 +166,7 @@ describe("stream-pipeline", () => {
 
     describe("pushReleasedJekts", () => {
         it("drains released jekts from parser, stamps timestamp if missing, and queues as new nodes", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const jekt1 = { id: "jekt-1", type: "jekt", content: "hello" } as any;
             const jekt2 = { id: "jekt-2", type: "jekt", timestamp: 12345 } as any;
@@ -183,7 +185,7 @@ describe("stream-pipeline", () => {
         });
 
         it("deduplicates already-seen jekts", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             st.nodeIdSet.add("jekt-already-seen");
             const jekt1 = { id: "jekt-already-seen", type: "jekt" } as any;
@@ -198,7 +200,7 @@ describe("stream-pipeline", () => {
 
     describe("resetStream", () => {
         it("handles fileop replace by invalidating context and clearing awaitingCompactionSize", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.awaitingCompactionSize = { id: "card-1" } as any;
             const { deps, dispatchedPane, dispatchedDoc } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
@@ -214,7 +216,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles fileop delete identically to replace", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.awaitingCompactionSize = { id: "card-1" } as any;
             const { deps, dispatchedPane, dispatchedDoc } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
@@ -230,7 +232,7 @@ describe("stream-pipeline", () => {
         });
 
         it("suppresses truncate if doc dispatch does not honor it", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.lineBuffer = "leftover";
             st.nodeIdSet.add("n1");
             const { deps, dispatchedPane, dispatchedDoc, setTruncateHonored } = makeMockDeps();
@@ -247,7 +249,7 @@ describe("stream-pipeline", () => {
         });
 
         it("resets queue, parser, translator, nodeIdSet and dispatches TurnReset when truncate is honored", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.lineBuffer = "some-partial-line";
             st.nodeIdSet.add("node-1");
             const { deps, dispatchedPane, dispatchedDoc, setTruncateHonored } = makeMockDeps();
@@ -269,7 +271,7 @@ describe("stream-pipeline", () => {
         });
 
         it("passes new_transcript reason when newTranscript is true", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedDoc, setTruncateHonored } = makeMockDeps();
             setTruncateHonored(true);
             const pipeline = createStreamPipeline(st, deps);
@@ -282,7 +284,7 @@ describe("stream-pipeline", () => {
 
     describe("parseRecords: line buffering and error resilience", () => {
         it("buffers partial lines across calls until newline arrives", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -301,7 +303,7 @@ describe("stream-pipeline", () => {
         });
 
         it("drops line buffer if it exceeds 10MB without newline", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -317,7 +319,7 @@ describe("stream-pipeline", () => {
         });
 
         it("skips blank and empty lines", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -326,7 +328,7 @@ describe("stream-pipeline", () => {
         });
 
         it("skips non-JSON lines without parsing errors", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -335,7 +337,7 @@ describe("stream-pipeline", () => {
         });
 
         it("catches malformed JSON lines and continues processing subsequent lines", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -355,7 +357,7 @@ describe("stream-pipeline", () => {
         });
 
         it("catches errors thrown during frame processing and continues to next line", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -382,7 +384,7 @@ describe("stream-pipeline", () => {
         });
 
         it("tracks sourceLine and idLine when from is provided on empty buffer", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -415,7 +417,7 @@ describe("stream-pipeline", () => {
         });
 
         it("does not track sourceLine if buffer already had leftover characters", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.lineBuffer = "{";
             const { deps } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
@@ -436,7 +438,7 @@ describe("stream-pipeline", () => {
 
     describe("stderr handling", () => {
         it("ignores fast mode warning", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -449,7 +451,7 @@ describe("stream-pipeline", () => {
         });
 
         it("ignores short [WARN] stderr lines", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -462,7 +464,7 @@ describe("stream-pipeline", () => {
         });
 
         it("creates markdown node for legitimate stderr output", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -481,7 +483,7 @@ describe("stream-pipeline", () => {
         });
 
         it("trims stderr whitespace and creates markdown node", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -498,7 +500,7 @@ describe("stream-pipeline", () => {
         });
 
         it("creates markdown node for [WARN] stderr lines of 200 chars or longer", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -518,7 +520,7 @@ describe("stream-pipeline", () => {
 
     describe("system frames, sessions, and thinking headlines", () => {
         it("dispatches StreamSessionStarted when isNewSession returns true", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -531,7 +533,7 @@ describe("stream-pipeline", () => {
         });
 
         it("dispatches ThinkingHeadline when headline is present", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -550,7 +552,7 @@ describe("stream-pipeline", () => {
 
     describe("token usage observation and character streaming", () => {
         it("dispatches RequestStarted on user frame with tool_result", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -567,7 +569,7 @@ describe("stream-pipeline", () => {
         });
 
         it("dispatches TokensIn on message_start", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -596,7 +598,7 @@ describe("stream-pipeline", () => {
         });
 
         it("deduplicates repeated TokensIn with same messageId", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -631,7 +633,7 @@ describe("stream-pipeline", () => {
         });
 
         it("dispatches TokensOut on message_delta", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -652,7 +654,7 @@ describe("stream-pipeline", () => {
         });
 
         it("flushes streamed characters and kind to pane", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -673,8 +675,35 @@ describe("stream-pipeline", () => {
             expect(st.pendingStreamedChars).toBe(0);
         });
 
+        it("preserves pendingStreamedKind when subsequent delta carries no kind", () => {
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
+            const { deps, dispatchedPane } = makeMockDeps();
+            const pipeline = createStreamPipeline(st, deps);
+
+            const textDelta = {
+                type: "stream_event",
+                event: {
+                    type: "content_block_delta",
+                    delta: { type: "text_delta", text: "word" },
+                },
+            };
+            const nullKindDelta = {
+                type: "stream_event",
+                event: {
+                    type: "content_block_delta",
+                    delta: { type: "unknown_delta_type" },
+                },
+            };
+
+            parseRecords(pipeline, JSON.stringify(textDelta) + "\n" + JSON.stringify(nullKindDelta) + "\n");
+
+            const streamEvents = dispatchedPane.filter((e) => e.type === "OutputStreamed");
+            expect(streamEvents).toHaveLength(1);
+            expect(streamEvents[0].kind).toBe("text");
+        });
+
         it("dispatches ContextWindowsReported when result frame carries reported context windows", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -694,7 +723,7 @@ describe("stream-pipeline", () => {
         });
 
         it("dispatches ContextReported when contextReader observes context reports", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.contextReader = {
                 observe: vi.fn(() => ({
                     tokens: 45_000,
@@ -719,7 +748,7 @@ describe("stream-pipeline", () => {
 
     describe("intercepted frames: compactBoundary, sessionOutcome, memoryInjected", () => {
         it("handles automatic compactBoundary: dispatches pane command and triggers memory reinjection", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane, memoryTriggerCalls, memoryCatchUpCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -753,7 +782,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles manual compactBoundary: calls memory catchUp with deferIfBusy", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, memoryCatchUpCalls, memoryTriggerCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -781,7 +810,7 @@ describe("stream-pipeline", () => {
         });
 
         it("returns early from compactBoundary if compactBoundary data is null", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -791,7 +820,7 @@ describe("stream-pipeline", () => {
         });
 
         it("fills awaitingCompactionSize on subsequent TokensIn through rawQueue", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -819,7 +848,7 @@ describe("stream-pipeline", () => {
         });
 
         it("demotes resumed sessionOutcome without adding node", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -834,7 +863,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles fresh sessionOutcome: adds node, invalidates context, restores title if continued, triggers catchUp on idle", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.awaitingCompactionSize = { id: "card" } as any;
             const { deps, queuedNew, dispatchedPane, memoryCatchUpCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
@@ -863,7 +892,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles fresh sessionOutcome when not idleStart: calls memory.trigger", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, memoryTriggerCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -882,7 +911,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles fresh sessionOutcome with idleStart undefined: defaults to idle", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, memoryCatchUpCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -901,7 +930,7 @@ describe("stream-pipeline", () => {
         });
 
         it("drops duplicate sessionOutcome node if already present in nodeIdSet", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -919,7 +948,7 @@ describe("stream-pipeline", () => {
         });
 
         it("queues node but skips context invalidation for non-fresh non-resumed outcome", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -935,19 +964,54 @@ describe("stream-pipeline", () => {
             expect(dispatchedPane.filter((e) => e.type === "ContextInvalidated")).toHaveLength(0);
         });
 
-        it("handles memoryInjected: skips fallback when memory is hiding", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+        it("handles memoryInjected: hiding + fallback: true queues nothing and leaves id unseen for later card", () => {
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, setMemoryHiding } = makeMockDeps();
             setMemoryHiding(true);
             const pipeline = createStreamPipeline(st, deps);
 
-            pipeline.sink.memoryInjected({ fallback: true });
+            const fallbackDelivery = {
+                type: "system",
+                subtype: "agentmux_memory_injected",
+                id: "card-fallback-1",
+                fallback: true,
+                entries: [{ label: "Global Memory", source: "global", tokens: 100 }],
+            };
 
+            // While hiding, fallback card is skipped entirely and id is NOT added to nodeIdSet
+            pipeline.sink.memoryInjected(fallbackDelivery);
             expect(queuedNew).toHaveLength(0);
+            expect(st.nodeIdSet.has("card-fallback-1")).toBe(false);
+
+            // Later, when unhidden, the same card id is accepted and queued
+            setMemoryHiding(false);
+            pipeline.sink.memoryInjected(fallbackDelivery);
+            expect(queuedNew).toHaveLength(1);
+            expect(queuedNew[0].id).toBe("card-fallback-1");
+            expect(st.nodeIdSet.has("card-fallback-1")).toBe(true);
+        });
+
+        it("handles memoryInjected: hiding + no fallback queues the card", () => {
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
+            const { deps, queuedNew, setMemoryHiding } = makeMockDeps();
+            setMemoryHiding(true);
+            const pipeline = createStreamPipeline(st, deps);
+
+            const nonFallbackDelivery = {
+                type: "system",
+                subtype: "agentmux_memory_injected",
+                id: "card-non-fallback-1",
+                entries: [{ label: "Global Memory", source: "global", tokens: 100 }],
+            };
+
+            pipeline.sink.memoryInjected(nonFallbackDelivery);
+            expect(queuedNew).toHaveLength(1);
+            expect(queuedNew[0].id).toBe("card-non-fallback-1");
+            expect(st.nodeIdSet.has("card-non-fallback-1")).toBe(true);
         });
 
         it("handles memoryInjected: supersedes previous startup card, updating it with old card id", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const existingCard: ContextDeliveryNode = {
                 id: "old-card-id",
                 type: "context_delivery",
@@ -980,7 +1044,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles memoryInjected: queues as new node when there is no earlier card", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, queuedUpdated } = makeMockDeps({
                 documentNodes: () => [],
             });
@@ -1002,7 +1066,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles memoryInjected: deduplicates identical node id seen previously", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.nodeIdSet.add("already-seen-card");
             const { deps, queuedNew, queuedUpdated } = makeMockDeps({
                 documentNodes: () => [],
@@ -1022,7 +1086,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles memoryInjected: delivers fallback delivery when memory is NOT hiding", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, setMemoryHiding } = makeMockDeps({
                 documentNodes: () => [],
             });
@@ -1045,7 +1109,7 @@ describe("stream-pipeline", () => {
 
     describe("turn lifecycle: session_end, provider_waiting, tools, and chunks", () => {
         it("handles session_end: finalizes turn, flushes queue and streamed chars, and fires deferred memory", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             st.pendingStreamedChars = 15;
             st.pendingStreamedKind = "text";
 
@@ -1083,7 +1147,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles session_end with omitted stats by passing null to finalizeTurn", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, finalizeTurnCalls } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1096,7 +1160,7 @@ describe("stream-pipeline", () => {
         });
 
         it("does not queue sessionEnd reinjection node twice if already in nodeIdSet", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const reinjectionNode = { id: "reinj-dup", type: "context_delivery" } as any;
             st.nodeIdSet.add("reinj-dup");
 
@@ -1110,7 +1174,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles provider_waiting event: dispatches ProviderWaiting with retry details on rate_limit_event", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1134,7 +1198,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles provider_waiting with null retryAfterMs when retry_after_ms is omitted", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1157,7 +1221,7 @@ describe("stream-pipeline", () => {
         });
 
         it("ignores rate_limit_event when status is not rejected", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1175,7 +1239,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles tool_call start and end", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1204,7 +1268,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles subagent tool_call: sets parentId from parent_tool_use_id", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1232,7 +1296,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles tool_result: dispatches ToolEnd", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, dispatchedPane } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1258,7 +1322,7 @@ describe("stream-pipeline", () => {
         });
 
         it("handles tool_chunk: routes chunk through pushToolChunk", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedToolChunks } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1279,11 +1343,53 @@ describe("stream-pipeline", () => {
             expect(queuedToolChunks[0].chunk.kind).toBe("stdout");
             expect(deps.queue.scheduleFlush).toHaveBeenCalled();
         });
+
+        it("stamps receive timestamp on nodes lacking one while preserving existing timestamps", () => {
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
+            const { deps, queuedNew } = makeMockDeps();
+            const pipeline = createStreamPipeline(st, deps);
+
+            const FAKE_NOW = 1_700_000_555_000;
+            const nowSpy = vi.spyOn(Date, "now").mockReturnValue(FAKE_NOW);
+
+            // Node 1: no timestamp property at all
+            const nodeNoTs = { id: "node-no-ts", type: "markdown", content: "first" };
+            // Node 2: timestamp explicitly null
+            const nodeNullTs = { id: "node-null-ts", type: "markdown", content: "second", timestamp: null };
+            // Node 3: node carries its own timestamp
+            const nodeOwnTs = { id: "node-own-ts", type: "markdown", content: "third", timestamp: 1_234_567_890_000 };
+
+            vi.spyOn(st.translator, "translate").mockReturnValue([
+                { type: "markdown_event" } as any,
+            ]);
+
+            vi.spyOn(st.parser, "parseLine")
+                .mockReturnValueOnce(nodeNoTs as any)
+                .mockReturnValueOnce(nodeNullTs as any)
+                .mockReturnValueOnce(nodeOwnTs as any);
+
+            // Trigger handleStreamEvent for all three nodes
+            parseRecords(pipeline, '{"raw":1}\n{"raw":2}\n{"raw":3}\n');
+
+            expect(queuedNew).toHaveLength(3);
+            // Nodes lacking timestamp get stamped with Date.now()
+            expect(queuedNew[0].id).toBe("node-no-ts");
+            expect(queuedNew[0].timestamp).toBe(FAKE_NOW);
+
+            expect(queuedNew[1].id).toBe("node-null-ts");
+            expect(queuedNew[1].timestamp).toBe(FAKE_NOW);
+
+            // Node carrying its own timestamp keeps it untouched
+            expect(queuedNew[2].id).toBe("node-own-ts");
+            expect(queuedNew[2].timestamp).toBe(1_234_567_890_000);
+
+            nowSpy.mockRestore();
+        });
     });
 
     describe("frame sink node callback and deduplication", () => {
         it("queues new node and schedules flush when node id is seen for first time", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1296,7 +1402,7 @@ describe("stream-pipeline", () => {
         });
 
         it("drops duplicate node when update is false", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, queuedUpdated } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
@@ -1309,7 +1415,7 @@ describe("stream-pipeline", () => {
         });
 
         it("pushes updated node when update is true on already seen id", () => {
-            const st = createStreamState("claude-stream-json", "agent-a");
+            const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew, queuedUpdated } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
 
