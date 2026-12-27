@@ -26,7 +26,8 @@ export function modelFactsForRow(meta: Record<string, unknown> | undefined): Mod
 }
 
 /** What srv says of the agent of the pane `blockId` once it has no turn, where that is not idle: stopped, or crashed
- * (srv's `error`: its process was killed or crashed, or a per-turn agent's last turn failed or was interrupted). */
+ * (srv's `error`: its process was killed or crashed, or a per-turn agent's last turn failed. A Stop or an
+ * interrupt is not one: srv calls that a normal end). */
 export function restingState(blockId: string): "stopped" | "crashed" | null {
     try {
         const state = sharedAgentRuntime().rowOfBlock(blockId)?.state;

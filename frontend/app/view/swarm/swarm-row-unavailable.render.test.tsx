@@ -113,8 +113,8 @@ describe("AgentRow — an agent with no process", () => {
         expect(word("idle")).toBe("stopped");
     });
 
-    // What srv calls `error`: a process that was killed or crashed, or a per-turn agent's turn that failed or was
-    // interrupted. Its next message still starts it, so it is not stopped, and it is not idle either.
+    // What srv calls `error`: a process that was killed or crashed, or a per-turn agent's turn that failed. Its next
+    // message still starts it, so it is not stopped, and it is not idle either.
     it("says error, not idle or stopped, when srv says error and no turn runs", () => {
         seedBlockMeta({});
         runtime.state = "error";

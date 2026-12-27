@@ -196,11 +196,13 @@ pub fn current_state_at(mstore: &Store, block_id: &str, now_ms: u64) -> Option<A
     if status.shellprocstatus == blockcontroller::STATUS_INIT && !status.turn_active && launch_blocked_on_sign_in(&block) {
         return Some(AgentState::SignedOut);
     }
+    // An exit that was asked for is a normal end, whatever code the kill left.
+    let asked = blockcontroller::asked_exit::exit_was_asked_for(controller.as_ref());
     decide(&StateInputs {
         controller_type: controller.controller_type(),
         turn_active: status.turn_active,
         process_status: &status.shellprocstatus,
-        exit_code: status.shellprocexitcode,
+        exit_code: if asked { 0 } else { status.shellprocexitcode },
         // The pane's flag, or srv's own record of a request parked for the user: the second holds
         // with no window showing the agent (a headless or parked one).
         awaiting_user: crate::backend::obj::meta_get_bool(&block.meta, META_AWAITING_USER, false) || controller.awaiting_user_reply(),

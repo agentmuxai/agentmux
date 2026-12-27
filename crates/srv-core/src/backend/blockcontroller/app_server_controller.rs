@@ -58,6 +58,8 @@ impl From<String> for QueuedMessage {
 struct AppServerInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     process: Option<Arc<AppServerProcess>>,
     session: Option<Arc<CodexAppServerSession>>,
@@ -91,6 +93,7 @@ impl AppServerController {
             inner: Arc::new(Mutex::new(AppServerInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 process: None,
                 session: None,
@@ -128,8 +131,13 @@ impl AppServerController {
             let mut inner = self.inner.lock().unwrap();
             inner.proc_status = status.to_string();
             inner.status_version += 1;
+            inner.stop_asked &= status != STATUS_RUNNING;
         }
         self.publish_status();
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn publish_status(&self) {
@@ -468,6 +476,7 @@ impl AppServerController {
         let process = {
             let mut inner = self.inner.lock().unwrap();
             inner.session = None;
+            inner.stop_asked |= inner.process.is_some();
             inner.process.take()
         };
         let weak = self.self_ref.lock().unwrap().clone();
