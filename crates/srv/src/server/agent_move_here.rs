@@ -31,11 +31,14 @@ pub(crate) struct Panes {
     pub mstore: Arc<Store>,
     pub event_bus: Arc<EventBus>,
     pub broker: Arc<Broker>,
+    /// This AgentMux's own address, filed with the pane an agent came to. `None` for a turn a delivery starts: it holds the
+    /// lock of the registry of addresses, and came by the address of this pane.
+    pub local_web_url: Option<String>,
 }
 
 impl Panes {
     pub(crate) fn of(state: &AppState) -> Self {
-        Self { mstore: state.mstore.clone(), event_bus: state.event_bus.clone(), broker: state.broker.clone() }
+        Self { mstore: state.mstore.clone(), event_bus: state.event_bus.clone(), broker: state.broker.clone(), local_web_url: Some(state.local_web_url.clone()) }
     }
 
     async fn block(&self, block_id: &str) -> Result<Option<Block>, String> {
@@ -90,6 +93,9 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         }
     }
     let from = running.or_else(named);
+    if let Some(holder) = &from {
+        address_here(panes, &uid, holder, block_id).await;
+    }
     // The agent is here: the refusal this pane asked the move for no longer stands, and an Open here mark has done its work.
     crate::backend::open_here_mark::settle_after_move(block_id, mstore, &Some(panes.event_bus.clone()), &panes.broker);
     if let Some(holder) = &from {
@@ -97,6 +103,23 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
     }
     Ok(Moved { from, start_here })
+}
+
+/// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does
+/// this too, but the next message can be another agent's.
+async fn address_here(panes: &Panes, uid: &str, from: &str, block_id: &str) {
+    let Some(url) = panes.local_web_url.clone() else { return };
+    let (mstore, uid, from, block_id) = (panes.mstore.clone(), uid.to_string(), from.to_string(), block_id.to_string());
+    let filed = tokio::task::spawn_blocking(move || {
+        let Ok(Some(block)) = mstore.get::<Block>(&block_id) else { return };
+        let slug = mstore.agent_def_get(&uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
+        super::agent_handlers::turn_steps::register_turn_agent(&block, &block_id, &url, slug.as_deref(), Some(&uid));
+        crate::backend::reactive::registry::remove_for_block(&crate::backend::base::get_mux_data_dir(), &from, None);
+        crate::backend::reactive::registry::remove_shared_for_block_from_env(&from, None);
+    });
+    if let Err(e) = filed.await {
+        tracing::warn!("agent_admission.move_here: the agent's address was not moved: {e}");
+    }
 }
 
 /// Tell `holder` to stop its agent: a turn in flight may finish for [`MOVE_GRACE`], then its process is killed. Whether it is a

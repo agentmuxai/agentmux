@@ -146,6 +146,19 @@ impl AppServerController {
         self.publish_status();
     }
 
+    /// A turn that did not start is over. The process goes on, idle, unless it is gone: the status says which, as the check
+    /// for a second pane (`one_live_pane::runs_in`) and a window read it.
+    fn turn_did_not_start(&self) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.process.is_none() {
+                inner.proc_status = STATUS_DONE.to_string();
+            }
+            inner.status_version += 1;
+        }
+        self.publish_status();
+    }
+
     fn publish_status(&self) {
         if let Some(broker) = &self.broker {
             super::publish_controller_status(broker, &self.get_runtime_status());
@@ -392,7 +405,7 @@ impl AppServerController {
                             .pending_messages
                             .push_back(requeue_message);
                     } else {
-                        controller.set_status(STATUS_DONE);
+                        controller.turn_did_not_start();
                     }
                     tracing::warn!(
                         block_id = %controller.block_id,
