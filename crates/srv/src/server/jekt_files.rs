@@ -17,6 +17,7 @@ use crate::backend::attachments::{self, prompt};
 use crate::backend::reactive::sanitize::quote_in_jekt;
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest};
 use super::agent_handlers::turn_steps::rehome_for_container;
+use super::lan_retry::{self, Reach};
 use std::sync::Arc;
 
 /// Why a request's files can't be accepted at all, before anything is
@@ -475,19 +476,24 @@ async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> R
 }
 
 /// Whether the LAN peer at `url` takes files for `target`: its agent answer
-/// lists the feature (spec §3.4). `None` when the question went unanswered
+/// lists the feature (spec §3.4). `Err` when the question went unanswered
 /// (unreachable, an error status, a body that isn't JSON), which says
-/// nothing about the peer's build.
-pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Option<bool> {
-    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
+/// nothing about the peer's build; it is `Gone` when nothing was taken there (`lan_retry`).
+pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Result<bool, Reach> {
+    // The question carries no message, so nothing else it meets leaves anything open.
+    let unanswered = |reach: Reach| if reach == Reach::Gone { Reach::Gone } else { Reach::Known };
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.map_err(|_| Reach::Known)?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
     let get = crate::backend::lan::envelope_send::attach(get, url);
-    let resp = get.send().await.ok().filter(|r| r.status().is_success())?;
-    let body = resp.json::<serde_json::Value>().await.ok()?;
-    Some(
+    let resp = get.send().await.map_err(|e| unanswered(lan_retry::reach_of_error(&e)))?;
+    if !resp.status().is_success() {
+        return Err(unanswered(lan_retry::reach_of_status(resp.status())));
+    }
+    let body = resp.json::<serde_json::Value>().await.map_err(|_| Reach::Known)?;
+    Ok(
         body.get("jekt_features")
             .and_then(|f| f.as_array())
             .is_some_and(|f| f.iter().any(|v| v.as_str() == Some(jekt_files::FEATURE))),
@@ -806,18 +812,20 @@ pub(crate) async fn lan_peer_takes(
     auth_key: &str,
     too_old: &mut bool,
     candidate_seen: &mut bool,
+    reach: &mut Reach,
 ) -> Result<bool, serde_json::Value> {
     let Some(files) = req.files.as_deref() else {
         return Ok(true);
     };
     match peer_accepts_files(client, url, auth_key, &req.target_agent).await {
-        Some(true) => {}
-        Some(false) => {
+        Ok(true) => {}
+        Ok(false) => {
             *too_old = true;
             return Ok(false);
         }
-        None => {
+        Err(why) => {
             *candidate_seen = true;
+            *reach = why;
             return Ok(false);
         }
     }
@@ -1324,7 +1332,7 @@ mod tests {
         let req = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "host");
         let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().unwrap();
         let (mut too_old, mut seen) = (false, false);
-        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen).await;
+        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen, &mut Reach::Known).await;
         assert_eq!(takes.ok(), Some(false));
         assert!(!too_old && seen, "a peer that didn't answer may still be up to date");
     }

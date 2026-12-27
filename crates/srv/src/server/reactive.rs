@@ -27,6 +27,21 @@ const LAN_ENVELOPE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
+use super::lan_retry::{self, Reach};
+
+/// The answer when `forwarded_req` may not be sent to `peer` at all.
+async fn refused_before_sending(state: &AppState, req: &InjectionRequest, forwarded_req: &InjectionRequest, peer: &ForwardPeer<'_>) -> Option<serde_json::Value> {
+    // The unproven label is server state (`#[serde(skip)]`), so a peer would tier the message from its
+    // text. It is never forwarded: the refusal is the answer, not another tier.
+    if forwarded_req.unproven {
+        return Some(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
+    }
+    if let Some(why) = lan_v2::refused_forward(forwarded_req) {
+        return Some(lan_v2::refusal(req, &why));
+    }
+    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
+    super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await
+}
 
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
@@ -43,16 +58,20 @@ pub(super) async fn forward_inject_to_peer(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
 ) -> ForwardOutcome {
-    // The unproven label is server state (`#[serde(skip)]`), so a peer would tier the message from its
-    // text. It is never forwarded: the refusal is the answer, not another tier.
-    if forwarded_req.unproven {
-        return ForwardOutcome::Refused(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
+    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known).await
+}
+
+/// [`forward_inject_to_peer`], also saying in `reach` what the attempt says about the peer (`lan_retry`).
+pub(super) async fn forward_inject_reporting(
+    state: &AppState,
+    req: &InjectionRequest,
+    forwarded_req: &InjectionRequest,
+    peer: ForwardPeer<'_>,
+    reach: &mut Reach,
+) -> ForwardOutcome {
+    if let Some(refusal) = refused_before_sending(state, req, forwarded_req, &peer).await {
+        return ForwardOutcome::Refused(refusal);
     }
-    if let Some(why) = lan_v2::refused_forward(forwarded_req) {
-        return ForwardOutcome::Refused(lan_v2::refusal(req, &why));
-    }
-    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
@@ -90,6 +109,7 @@ pub(super) async fn forward_inject_to_peer(
                     channel,
                     "inject forward: 2xx with an unparseable body — not evicting"
                 );
+                *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
             if super::jekt_hold::peer_refused(&body) {
@@ -128,10 +148,12 @@ pub(super) async fn forward_inject_to_peer(
                 channel,
                 "inject forward: non-success HTTP status — not evicting"
             );
+            *reach = lan_retry::reach_of_status(r.status());
             ForwardOutcome::Inconclusive
         }
         Err(e) => {
             tracing::warn!(target = %req.target_agent, error = %e, url = %forward_url, kind = peer.kind, channel, timed_out = e.is_timeout(), "inject forward: transport failure, candidate may be stale");
+            *reach = lan_retry::reach_of_error(&e);
             if e.is_timeout() { ForwardOutcome::NoAnswer } else { ForwardOutcome::Stale }
         }
     }
