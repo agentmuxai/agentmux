@@ -599,11 +599,11 @@ async fn an_agent_pane_blocked_at_launch_on_sign_in_updates_state_on_link_and_ke
     h.state.mstore.update(&mut b).unwrap();
     assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_same, now), Some(crate::backend::agent_state::AgentState::SignedOut));
 
-    let caller_ctx = crate::backend::rpc::context::RpcContext {
+    let caller_ctx = RpcContext {
         agent_id: "agent-same-lb".into(),
         ..Default::default()
     };
-    let upsert_req = crate::backend::rpc_types::IdentityAccountUpsertReq {
+    let upsert_req = crate::server::app_api::IdentityAccountUpsertReq {
         agent_id: "agent-same-lb".into(),
         account_id: "acct-key-refused-lb".into(),
         provider: "anthropic".into(),

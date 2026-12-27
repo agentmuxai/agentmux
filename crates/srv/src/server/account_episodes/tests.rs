@@ -264,6 +264,59 @@ async fn linking_an_api_key_account_clears_the_stored_sign_in_failure_of_a_claud
     cleanup(&[&pane]);
 }
 
+/// Put the "launch stopped at sign-in" mark on `block`, with `more` pane meta beside it.
+fn mark_launch_blocked(state: &AppState, block: &str, more: serde_json::Value) {
+    let mut meta: crate::backend::obj::MetaMapType = serde_json::from_value(more).unwrap();
+    meta.insert(agent_state::LAUNCH_BLOCKED_META_KEY.to_string(), json!(agent_state::LAUNCH_BLOCKED_SIGN_IN));
+    meta.insert(agent_state::LAUNCH_BLOCKED_AT_META_KEY.to_string(), json!(1_000_u64));
+    crate::backend::wcore::object_meta::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+}
+
+fn marked(state: &AppState, block: &str) -> bool {
+    agent_state::launch_blocked_on_sign_in(&state.mstore.get::<Block>(block).unwrap().unwrap())
+}
+
+#[tokio::test]
+async fn a_sign_in_lifts_the_mark_and_leaves_a_usage_limit_on_the_same_pane() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let limit = failure("usage_limit", Some(agentmux_common::time::now_ms_u64() + 60_000), Some("five_hour"));
+    let block = pane(&state, &tab, "m1", "Limited", "acct-a", Some(limit), false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
+    assert!(!marked(&state, &block), "the sign-in answers the mark");
+    assert!(stored_failure(&state, &block).is_some(), "the limit ends at its reset or a move");
+    cleanup(&[&block]);
+}
+
+/// A pane picked only for its mark keeps a failure that is no account's: a crash is not answered by a link.
+#[tokio::test]
+async fn a_rebind_lifts_the_mark_and_leaves_a_failure_that_is_not_the_accounts() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "m2", "Crashed", "", Some(failure("unknown", None, None)), false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+    let before = failed_panes(&state.mstore, &state.identity_store, "m2", "claude");
+
+    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "acct-new"), 1);
+    assert!(!marked(&state, &block));
+    assert!(stored_failure(&state, &block).is_some());
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_host_accounts_sign_in_leaves_a_container_agents_mark() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "m3", "Boxed", "acct-a", None, false).await;
+    mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
+    assert!(marked(&state, &block), "the container's own sign-in is still missing");
+    cleanup(&[&block]);
+}
+
 /// Whether `held_jekt_wake` was notified since it was last drained.
 async fn held_wake_notified() -> bool {
     tokio::time::timeout(Duration::from_millis(200), crate::backend::reactive::held_jekt_wake().notified()).await.is_ok()
