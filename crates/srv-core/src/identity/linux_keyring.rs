@@ -106,7 +106,7 @@ static ASKING: AtomicBool = AtomicBool::new(false);
 /// Waits on a thread of its own, holding no lock, for as long as the dialog is open, then calls `done` with whether the
 /// keyring is unlocked. False, with `done` not called, while a dialog asked for earlier is still open.
 pub fn ask_unlock(done: impl FnOnce(bool) + Send + 'static) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if fake::is_locked() {
         fake::answer_dialog();
         done(true);
@@ -182,7 +182,7 @@ pub fn is_locked() -> bool {
 }
 
 fn locked_now() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if fake::is_locked() {
         return true;
     }
@@ -195,8 +195,8 @@ fn locked_now() -> bool {
 }
 
 /// A keyring a test locks and unlocks, for the test's own thread.
-#[cfg(test)]
-pub(crate) mod fake {
+#[cfg(any(test, feature = "test-support"))]
+pub mod fake {
     use std::cell::Cell;
 
     thread_local!(static LOCKED: Cell<bool> = const { Cell::new(false) });
@@ -213,7 +213,7 @@ pub(crate) mod fake {
         set_locked(false);
     }
 
-    pub(crate) fn set_locked(locked: bool) {
+    pub fn set_locked(locked: bool) {
         LOCKED.with(|l| l.set(locked));
     }
 

@@ -548,3 +548,17 @@ async fn a_sealed_row_wins_over_an_os_entry_and_leftovers_are_removed() {
         "the OS entry is not removed while the sealed row does not open"
     );
 }
+
+#[test]
+fn forgetting_a_saved_client_under_a_locked_keyring_removes_nothing() {
+    use crate::identity::linux_keyring::fake;
+    let (_dir, _store, _db) = connector_fixture();
+    let kept = super::connector_store().expect("the sealed store");
+    assert!(kept.connector_client_save("slack", r#"{"client_id":"made-up-client"}"#).unwrap(), "a sealed row is written");
+
+    fake::set_locked(true);
+    let refused = super::clear_saved_client("slack");
+    fake::set_locked(false);
+    assert!(refused.is_err());
+    assert!(kept.connector_client_load("slack").unwrap().is_some(), "the sealed copy stays");
+}

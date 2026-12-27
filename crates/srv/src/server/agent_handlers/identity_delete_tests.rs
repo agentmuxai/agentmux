@@ -93,3 +93,26 @@ async fn deleting_an_account_whose_grant_was_not_revoked_leaves_its_sign_in_valu
     assert!(done.deleted);
     assert!(all_hidden("canary-delete-D1"), "an account with no revoke at its provider keeps its values withheld");
 }
+
+#[tokio::test]
+async fn an_account_whose_secret_a_locked_keyring_keeps_is_not_deleted() {
+    use crate::identity::linux_keyring::fake;
+    let (store, identity_store) = (Arc::new(Store::open_in_memory().unwrap()), Arc::new(Store::open_in_memory().unwrap()));
+    let broker = Arc::new(Broker::new());
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = account("acct-locked", dir.path());
+    kept.secret_ref = SecretRef::Keychain { service: "agentmux".to_string(), account: "acct-locked".to_string() };
+    store.identity_upsert(&kept).unwrap();
+    crate::identity::secret_store::put("acct-locked", "made-up-key").unwrap();
+
+    fake::set_locked(true);
+    let refused = delete_identity_account(&store, &identity_store, &broker, "acct-locked", false).await;
+    fake::set_locked(false);
+    assert!(refused.is_err_and(|why| why.contains("unlock the keyring first")));
+    assert!(store.identity_get("acct-locked").unwrap().is_some(), "the row stays");
+    assert_eq!(crate::identity::secret_store::get("acct-locked").unwrap().as_str(), "made-up-key");
+
+    let done = delete_identity_account(&store, &identity_store, &broker, "acct-locked", false).await.unwrap();
+    assert!(done.deleted);
+    assert!(crate::identity::secret_store::get_optional("acct-locked").unwrap().is_none());
+}
