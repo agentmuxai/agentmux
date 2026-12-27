@@ -6,6 +6,7 @@
 // link to paste.
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteRow } from "./swarm-remote";
 import type { RemoteOpenDeps } from "./swarm-remote-open";
@@ -20,7 +21,7 @@ afterEach(cleanup);
 /** The panel after a click on a row of my own computer whose ask came out as `outcome`. */
 async function clicked(outcome: string, port = 0) {
     const row = { section: { host: "study-pc", tier: "lan", stale: false, myComputer: "i-study" }, agent: { name: "Ada" } } as unknown as RemoteRow;
-    const deps: RemoteOpenDeps = { pair: vi.fn(), open: vi.fn(), ask: vi.fn(async () => ({ outcome, computer: "", port })) };
+    const deps: RemoteOpenDeps = { pair: vi.fn(), open: vi.fn(), kept: vi.fn(async () => true), ask: vi.fn(async () => ({ outcome, computer: "", port })) };
     let open!: ReturnType<typeof createRemoteOpen>;
     const view = render(() => {
         open = createRemoteOpen(() => row, deps);
@@ -65,6 +66,7 @@ describe("my own computer that this one holds no pairing to watch", () => {
         const deps: RemoteOpenDeps = {
             pair: vi.fn(async () => ({ id: "c-study", hostname: "study-pc", address: "192.0.2.7:29705", paired_ms: 1 })),
             open: vi.fn(async () => undefined),
+            kept: vi.fn(async () => true),
             ask: vi.fn(async () => ({ outcome: "too_old", computer: "", port: 0 })),
         };
         let open!: ReturnType<typeof createRemoteOpen>;
@@ -77,6 +79,37 @@ describe("my own computer that this one holds no pairing to watch", () => {
         fireEvent.click(screen.getByRole("button", { name: "Pair and watch" }));
         await vi.waitFor(() => expect(deps.open).toHaveBeenCalledWith("c-study", "Ada", { agentName: "Ada", provider: undefined }));
         expect(deps.pair).toHaveBeenCalledWith("agentmux://pair?x");
+    });
+
+    /** A row of my own computer whose pairing changes as Fleet refreshes; asking says it is not ticked. */
+    function refreshing(paired: string | undefined, kept: boolean) {
+        const [pairedComputer, setPaired] = createSignal(paired);
+        const row = () =>
+            ({ section: { host: "study-pc", tier: "lan", stale: false, myComputer: "i-study", pairedComputer: pairedComputer() }, agent: { name: "Ada" } }) as unknown as RemoteRow;
+        const deps: RemoteOpenDeps = { pair: vi.fn(), open: vi.fn(), kept: vi.fn(async () => kept), ask: vi.fn(async () => ({ outcome: "not_ticked", computer: "", port: 0 })) };
+        let open!: ReturnType<typeof createRemoteOpen>;
+        const view = render(() => {
+            open = createRemoteOpen(row, deps);
+            return <RemotePairPanel row={row()} open={open} />;
+        });
+        return { open, deps, setPaired, text: () => view.container.textContent ?? "" };
+    }
+
+    it("shows the line, and opens no pane, when the row's pairing is gone and it is not ticked", async () => {
+        const { open, deps, text } = refreshing("c-old", false);
+        await open.activate();
+        expect(text()).toContain("On study-pc, open the network panel");
+        expect(deps.open).not.toHaveBeenCalled();
+    });
+
+    it("drops the line for good once a pairing appears", async () => {
+        const { open, setPaired, text } = refreshing(undefined, true);
+        await open.activate();
+        expect(text()).toContain("Watch my agents");
+        setPaired("c-new");
+        expect(text()).not.toContain("Watch my agents");
+        setPaired(undefined);
+        expect(text()).not.toContain("Watch my agents");
     });
 
     it("is told of a block there", async () => {

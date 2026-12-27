@@ -9,7 +9,7 @@
 import { tip } from "@/app/element/tip";
 import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { createSignal, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
 import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps, type RemoteOpenOutcome } from "./swarm-remote-open";
 
@@ -52,11 +52,13 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
             setBusy(false);
         }
     };
+    // A pairing that appears ends what stood in the way, for good: a later Forget does not bring the old line back.
+    const paired = createMemo(() => row().section.pairedComputer);
+    createEffect(on(paired, (computer) => computer && setStood(undefined), { defer: true }));
     return {
         openable: () => isOpenable(row()),
         pairing,
-        // Once there is a pairing, the row can be opened and the line is gone.
-        standing: () => (row().section.pairedComputer ? "" : standingWords(stood(), row().section.host)),
+        standing: () => standingWords(stood(), row().section.host),
         busy,
         error,
         activate: () =>

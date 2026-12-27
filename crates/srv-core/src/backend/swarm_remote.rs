@@ -119,9 +119,8 @@ pub struct RemoteChannel {
     /// a name (two machines may share one).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paired_computer: Option<String>,
-    /// One of my own computers that this one holds no pairing to watch: it has not ticked Watch for this one, so a click
-    /// on its agent says where to tick it there instead of asking for a link.
-    /// Its install id, which `remotepane.ask` takes.
+    /// One of my own computers, paired or not: its install id, which `remotepane.ask` takes. A click that finds no pairing
+    /// kept to watch it asks it to offer its agents, and says where to tick Watch there instead of asking for a link.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub my_computer: Option<String>,
 }
@@ -424,12 +423,13 @@ fn mark_paired(channels: &mut BTreeMap<String, RemoteChannel>, address: &str, di
     }
 }
 
-/// Marks the LAN instances that are one of my computers (`mine`, by install id) and not one this computer can watch yet.
+/// Marks the LAN instances that are one of my computers (`mine`, by install id). A paired one is marked too: its pairing
+/// may be gone by the time a click reads the row.
 pub fn mark_mine(snapshot: &mut SwarmOtherInstancesResult, lan: &[LanInstance], mine: impl Fn(&str) -> bool) {
     for peer in lan.iter().filter(|p| !p.install_id.is_empty() && mine(&p.install_id)) {
         let url = super::lan::discovery::peer_base_url(&peer.address, peer.port);
         for channel in snapshot.hosts.iter_mut().flat_map(|h| h.channels.iter_mut()) {
-            if channel.paired_computer.is_none() && channel.route.as_ref().is_some_and(|r| r.url == url) {
+            if channel.route.as_ref().is_some_and(|r| r.url == url) {
                 channel.my_computer = Some(peer.install_id.clone());
             }
         }
@@ -1392,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn only_my_own_computer_that_cannot_be_watched_yet_is_marked() {
+    fn only_my_own_computers_are_marked_paired_or_not() {
         let route = |url: String| Some(PeerRoute { url, auth_key: String::new() });
         let channel = |url: String, paired: Option<&str>| RemoteChannel {
             channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(),
@@ -1415,6 +1415,6 @@ mod tests {
         };
         mark_mine(&mut snapshot, &[peer("mine", 1), peer("mine", 2), peer("theirs", 3)], |id| id == "mine");
         let marked: Vec<bool> = snapshot.hosts[0].channels.iter().map(|c| c.my_computer.is_some()).collect();
-        assert_eq!(marked, [true, false, false]);
+        assert_eq!(marked, [true, true, false]);
     }
 }

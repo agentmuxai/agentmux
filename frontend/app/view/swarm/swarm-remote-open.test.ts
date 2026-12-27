@@ -32,6 +32,7 @@ function deps() {
     const d: RemoteOpenDeps = {
         pair: vi.fn(async () => ATRIUM),
         ask: vi.fn(async () => ({ outcome: "not_ticked", computer: "", port: 0 })),
+        kept: vi.fn(async () => true),
         open: async (computer, agent, opts) => {
             opened.push([computer, agent, opts]);
         },
@@ -67,6 +68,34 @@ describe("a remote row in the Swarm", () => {
         const { d, opened } = deps();
         expect(await openRemoteRow(row({ paired: "c-atrium" }), d)).toEqual({ kind: "opened" });
         expect(opened).toEqual([["c-atrium", "Posa", { agentName: "Posa", provider: "claude" }]]);
+    });
+
+    it("asks again, and opens with the new pairing, when the one the row carries is no longer kept", async () => {
+        const stale = row({ paired: "c-old" });
+        stale.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        d.ask = vi.fn(async () => ({ outcome: "connected", computer: "c-new", port: 0 }));
+        expect(await openRemoteRow(stale, d)).toEqual({ kind: "opened" });
+        expect(d.kept).toHaveBeenCalledWith("c-old");
+        expect(d.ask).toHaveBeenCalledWith("i-atrium");
+        expect(opened.map((o) => o.slice(0, 2))).toEqual([["c-new", "Posa"]]);
+    });
+
+    it("opens nothing on a pairing that is no longer kept when the ask brings none", async () => {
+        const stale = row({ paired: "c-old" });
+        stale.section.myComputer = "i-atrium";
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        expect(await openRemoteRow(stale, d)).toEqual({ kind: "not_ticked" });
+        expect(opened).toEqual([]);
+    });
+
+    it("asks for the pairing link when a pairing by link is no longer kept", async () => {
+        const { d, opened } = deps();
+        d.kept = vi.fn(async () => false);
+        expect(await openRemoteRow(row({ paired: "c-old" }), d)).toEqual({ kind: "unpaired" });
+        expect(opened).toEqual([]);
     });
 
     it("asks for the pairing link when its host is not paired, and opens nothing", async () => {

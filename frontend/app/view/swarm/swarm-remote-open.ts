@@ -8,6 +8,7 @@
  * this one holds no pairing to watch, it is asked to offer it again, and the row says what stands in the way when that
  * brings none (not ticked there, blocked there, or no connection); otherwise, and for one of mine whose AgentMux is
  * from before lists, it asks for the pairing link the host shows, and opens the pane once this computer has paired.
+ * A pairing the row still names but this computer no longer keeps counts as none.
  *
  * Which paired computer a host is comes from srv (`paired_computer` on the host: its address and name), never from
  * the host's name alone, which two machines may share.
@@ -23,6 +24,8 @@ import type { RemoteRow } from "./swarm-remote";
 /** What the click goes through, so a test can stand in for srv and the layout. */
 export interface RemoteOpenDeps {
     pair(link: string): Promise<RemoteComputerInfo>;
+    /** Whether this computer still keeps the pairing `computer`. */
+    kept(computer: string): Promise<boolean>;
     /** Asks my own computer `installId` to offer its agents again. */
     ask(installId: string): Promise<RemotePaneAskResult>;
     open(computer: string, agent: string, opts: { agentName: string; provider?: string }): Promise<unknown>;
@@ -30,6 +33,7 @@ export interface RemoteOpenDeps {
 
 export const realOpenDeps: RemoteOpenDeps = {
     pair: (link) => RpcApi.RemotePanePairCommand(TabRpcClient, { link }, { timeout: 30_000 }),
+    kept: async (computer) => (await RpcApi.RemotePaneComputersCommand(TabRpcClient, { timeout: 10_000 })).computers.some((c) => c.id === computer),
     ask: (installId) => RpcApi.RemotePaneAskCommand(TabRpcClient, { install_id: installId }, { timeout: 45_000 }),
     open: (computer, agent, opts) => openRemotePane({ computer, agent }, opts),
 };
@@ -53,7 +57,9 @@ export function openRemoteComputer(row: RemoteRow, computer: string, deps: Remot
 
 /** A click or Enter on the row: opens the pane when it can be watched, else says what stands in the way. */
 export async function openRemoteRow(row: RemoteRow, deps: RemoteOpenDeps = realOpenDeps): Promise<RemoteOpenOutcome> {
+    // The row may be a refresh old: srv says whether the pairing it names is still kept.
     let computer = row.section.pairedComputer;
+    if (computer && !(await deps.kept(computer))) computer = undefined;
     if (!computer) {
         if (!row.section.myComputer) return { kind: "unpaired" };
         const asked = await deps.ask(row.section.myComputer);

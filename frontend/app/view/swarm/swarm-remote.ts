@@ -61,7 +61,7 @@ export interface RemoteChannel {
     /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
-    /** The install id of one of my own computers that this one holds no pairing to watch. */
+    /** The install id of one of my own computers, paired or not: what `remotepane.ask` takes. */
     my_computer?: string;
 }
 
@@ -105,7 +105,7 @@ export interface RemoteSection {
     host: string;
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
-    /** My own computer that this one holds no pairing to watch: its install id. */
+    /** One of my own computers, by install id: asked to offer its agents again when no pairing to watch it is kept. */
     myComputer?: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
