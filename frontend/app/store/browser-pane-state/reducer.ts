@@ -607,7 +607,8 @@ function onFaviconUrlsReceived(state: BrowserPaneState, command: Cmd<"FaviconUrl
         state,
         state.activeTabId,
         (tab) => {
-            const pageIcons = notePageIcon(tab.pageIcons, tab.url, command.urls[0]);
+            const page = command.pageUrl ? command.pageUrl : tab.url;
+            const pageIcons = notePageIcon(tab.pageIcons, page, command.urls[0]);
             const shown = withFavicon(tab, command.urls[0]);
             return pageIcons === tab.pageIcons ? shown : { ...shown, pageIcons };
         },
