@@ -28,6 +28,9 @@ fn service(state: &AppState) -> std::sync::Arc<attachments::Service> {
     attachments::init(state.broker.clone(), state.config_watcher.clone())
 }
 
+/// The attachment store's step of the server's start.
+pub(crate) fn start(_state: &AppState) {}
+
 fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
