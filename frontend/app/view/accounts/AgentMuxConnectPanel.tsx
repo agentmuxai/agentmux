@@ -34,9 +34,11 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
+import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
@@ -371,12 +373,16 @@ function AgentMuxConnectPanel(props: {
  *  under the AgentMux card or tile. */
 export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.Element {
     const { muxbus } = props;
+    // A locked keyring keeps the stored sign-in from being read, so the status says "not connected" though it is there:
+    // unlocking is all that is needed, unless the sign-in itself was refused.
+    const onlyLocked = () => muxbusOnlyLocked(muxbusDelivery());
     return (
         <div class="accounts-chooser-modes">
             <Show when={accountSignInOffered()} fallback={<div class="oauth-byo-note">{t("signin.workspaceProvided")}</div>}>
                 <Show when={muxbus.error()}>
                     <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
                 </Show>
+                <MuxBusKeyringUnlock withLine />
 
             <Show
                 when={muxbus.isConfigured()}
@@ -389,7 +395,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                 <Show
                     when={muxbus.status()?.connected}
                     fallback={
-                        <>
+                        <Show when={!onlyLocked()}>
                             <div class="oauth-byo-note">{t("signin.panel.note")}</div>
                             <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
                                 <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
@@ -426,7 +432,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                                     )}
                                 </Show>
                             </Show>
-                        </>
+                        </Show>
                     }
                 >
                     <div class="oauth-byo-note">

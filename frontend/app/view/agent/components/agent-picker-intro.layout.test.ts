@@ -28,7 +28,7 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <div data-testid="agent-templates-hint">
 <p>Your agents work in a <strong>software factory</strong>.</p>
 <ul data-first-list>
-<li>Each card is a <strong>harness</strong>: the machine that does the work (Claude Code, Codex and others).</li>
+<li>Each tile below is a <strong>harness</strong>: the machine that does the work (Claude Code, Codex and others).</li>
 <li>Next, you pick the <strong>model</strong>: the brain that drives it.</li>
 </ul>
 </div>

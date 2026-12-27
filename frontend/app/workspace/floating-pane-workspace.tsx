@@ -45,6 +45,7 @@ import { FLOATER_RESIZE_CURSORS, floaterEdgeDirectionOver, isFloaterBandControl,
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { CenteredDiv } from "@/app/element/quickelems";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
+import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
 import { TabContent } from "@/app/tab/tabcontent";
 import { atoms, getApi } from "@/store/global";
 import * as MOS from "@/store/mos";
@@ -1382,6 +1383,7 @@ function FloatingPaneWorkspaceElem(): JSX.Element {
                     <ModalsRenderer />
                 </ErrorBoundary>
             </div>
+            <PaneMediaCaptureIndicator />
         </div>
     );
 }

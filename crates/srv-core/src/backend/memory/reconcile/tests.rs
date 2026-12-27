@@ -888,6 +888,41 @@ fn a_file_changed_on_both_sides_is_kept_as_a_copy_and_the_deletion_still_runs() 
     assert_eq!(bodies(&dir), there, "the next start changes nothing");
 }
 
+/// A note renamed onto one that changed elsewhere: its text is in the record already, under a name that goes, or one that has another text now.
+#[test]
+fn a_note_renamed_onto_one_changed_elsewhere_keeps_its_text_as_a_copy() {
+    for old_name_changed_too in [false, true] {
+        let f = fixture();
+        f.put("MEMORY.md", "idx");
+        f.put("old.md", "the text");
+        f.put("other.md", "v1");
+        f.put("still.md", "s1");
+        f.run();
+        log_start(&f, &f.cfg(), CWD);
+        f.change_elsewhere("other.md", Some("v2"));
+        f.change_elsewhere("still.md", Some("s2"));
+        if old_name_changed_too {
+            f.change_elsewhere("old.md", Some("newer"));
+        }
+        std::fs::rename(f.dir().join("old.md"), f.dir().join("other.md")).unwrap();
+        let (_config, cfg, dir) = other_account();
+        f.run_in(&cfg);
+        let there = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+        assert_eq!(there("other.md").as_deref(), Some("v2"));
+        assert_eq!(there("old.md").as_deref(), old_name_changed_too.then_some("newer"));
+        let copies = Fixture::conflict_files(&dir);
+        assert_eq!(copies.len(), 1, "one copy, and none of the note that only changed elsewhere: {copies:?}, {old_name_changed_too}");
+        assert_eq!(there(&copies[0]).as_deref(), Some("the text"));
+
+        // Merged and deleted by the agent, it is not raised again by the folder that still holds the text.
+        std::fs::remove_file(dir.join(&copies[0])).unwrap();
+        for _ in 0..2 {
+            f.run_in(&cfg);
+        }
+        assert_eq!(Fixture::conflict_files(&dir), Vec::<String>::new());
+    }
+}
+
 /// The record takes no file over the cap from any folder: it is left where it is, and holds no deletion back.
 #[test]
 fn a_file_over_the_size_cap_in_the_old_folder_holds_no_deletion_back() {

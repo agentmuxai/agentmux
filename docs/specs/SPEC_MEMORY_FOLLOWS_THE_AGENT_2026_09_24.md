@@ -571,7 +571,8 @@ that is missing, holds none of its projected files, or isn't held by this
 agent alone (§2.1.2) records nothing, and neither does a file whose head
 has moved on since. The folder's new and changed files are recorded
 before its deletions, so a note that was renamed or merged keeps its text;
-one changed there and elsewhere is recorded as a conflict copy. A file that
+one changed there and elsewhere is recorded as a conflict copy, also when
+its text came from another note that goes or has changed since. A file that
 can't be read or is over the size cap stays in that folder, as always.
 
 **Notes in the folder used before.** The same look at the agent's other

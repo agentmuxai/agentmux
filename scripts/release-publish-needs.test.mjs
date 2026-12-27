@@ -266,14 +266,26 @@ describe("headless-upgrade-check.yml: the pull-request rehearsal never runs unde
     const all = check.slice(check.search(/^  rehearsal:\n/m));
 
     it("is told apart from the post-publish call by report-only, which a called workflow sees whatever the caller's event", () => {
-        expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
+        expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && !inputs\.release-run-id && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
         // The release's call sets it.
         expect(source).toMatch(/headless-upgrade-check\.yml@main\n {4}with:\n {6}to-version: .*\n {6}report-only: true/);
     });
 
     it("applies to the Windows and macOS jobs too", () => {
-        const guard = /^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/gm;
+        const guard = /^    if: \$\{\{ inputs\.report-only != true && (?:!inputs\.release-run-id && )?\(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/gm;
         expect(all.match(guard)).toHaveLength(3);
+    });
+
+    it("runs only the macOS rehearsal when a release run is named", () => {
+        const jobs = check.slice(check.search(/^jobs:\n/m)).split(/^(?=  [a-z-]+:\n)/m).slice(1);
+        const skipped = jobs.filter((job) => /^    if: .*!inputs\.release-run-id/m.test(job)).map((job) => job.slice(2, job.indexOf(":")));
+        expect(skipped).toEqual(["published", "built", "rehearsal", "rehearsal-windows"]);
+    });
+
+    // The release's call grants `contents: read`; GitHub refuses the whole release run if a called job asks for more.
+    it("asks for no permission the release's call does not grant", () => {
+        const asked = [...check.matchAll(/^ +([a-z-]+): (read|write)$/gm)].map((m) => `${m[1]}: ${m[2]}`);
+        expect([...new Set(asked)]).toEqual(["contents: read"]);
     });
 
     it("reads only", () => {

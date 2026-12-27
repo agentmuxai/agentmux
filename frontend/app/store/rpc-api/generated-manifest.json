@@ -1456,6 +1456,11 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
+            "send": "{}"
+        },
+        {
             "command": "waveinfo",
             "method": "MuxInfoCommand",
             "send": "null"
@@ -2043,6 +2048,14 @@
         {
             "command": "skill.get",
             "method": "SkillGetCommand"
+        },
+        {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
         },
         {
             "command": "skill.list",

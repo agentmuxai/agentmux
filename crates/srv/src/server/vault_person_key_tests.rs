@@ -45,8 +45,7 @@ fn ask(agent: &str, kind: &str, label: &str, id: &str) -> String {
         fields: None::<BTreeMap<String, String>>,
     };
     match requests::requests().ask(request, true) {
-        requests::Asked::Waiting { request_id, .. } => request_id,
-        requests::Asked::Answered { request_id, .. } => request_id,
+        requests::Asked::Waiting { request_id, .. } | requests::Asked::Answered { request_id, .. } | requests::Asked::OnItsWay { request_id } => request_id,
     }
 }
 

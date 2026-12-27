@@ -3,7 +3,7 @@
 # `node scripts/check-file-sizes.mjs --update` after shrinking one. Adding a
 # file or raising a number is a hand edit that the PR has to justify.
 3151 crates/bashwrap/src/bash_wrap.rs
-1858 crates/cef/src/client/lifecycle.rs
+1857 crates/cef/src/client/lifecycle.rs
 2209 crates/cef/src/commands/window_pool.rs
 1605 crates/cef/src/state/mod.rs
 2018 crates/cef/src/ui_tasks/window.rs
@@ -16,7 +16,7 @@
 1696 crates/srv-core/src/backend/history/mod.rs
 2980 crates/srv-core/src/backend/lan/discovery.rs
 2444 crates/srv-core/src/identity/resolver/inject.rs
-2056 crates/srv-core/src/muxbus/cloud_subscriber.rs
+2042 crates/srv-core/src/muxbus/cloud_subscriber.rs
 1955 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
 1800 crates/srv/src/server/muxspect_handlers.rs
