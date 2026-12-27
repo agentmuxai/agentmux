@@ -64,8 +64,9 @@ describe("MuxBusSignOutButton", () => {
         const muxbus = controller();
         render(() => <MuxBusSignOutButton muxbus={muxbus} />);
         fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-        expect(screen.getByRole("alert").textContent).toContain("Unlock the keyring to sign out");
+        expect(screen.getByRole("alert").textContent).toContain("Unlock the keyring first, then sign out");
         expect(screen.queryByRole("button", { name: "Sign out anyway" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Unlock" }).closest("[data-operator-only]")).not.toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Keep my sign-in" }));
         expect(muxbus.disconnect).not.toHaveBeenCalled();
     });

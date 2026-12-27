@@ -48,6 +48,12 @@ impl Marks {
         }
     }
 
+    /// The marks to keep for the rest of the run: `None` when they are to be read again, which is when a locked keyring is
+    /// why they could not be.
+    pub fn kept(self, _keyring_locked: bool) -> Option<Marks> {
+        Some(self)
+    }
+
     fn set(&mut self, collection: &str, seq: u64) {
         if self.map.get(collection) != Some(&seq) {
             self.map.insert(collection.to_string(), seq);

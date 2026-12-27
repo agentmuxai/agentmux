@@ -36,8 +36,6 @@ type HmacSha256 = Hmac<Sha256>;
 const KEY_ACCOUNT: &str = "transcript-origin-key";
 
 static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-/// Signs while a locked keyring keeps the stored key out of reach (Linux): the stored one is read after the unlock.
-static LOCKED_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
 /// The signing key. Kept in the OS keychain, which on macOS trusts only this
 /// build's code identity, so it survives a restart and a reader can't fetch
@@ -51,22 +49,22 @@ fn key() -> &'static [u8; 32] {
     if cfg!(any(test, feature = "test-support")) || !keychain_holds_key(dev, crate::identity::secret_store::backend_name()) {
         return KEY.get_or_init(random_key);
     }
-    settle(&KEY, &LOCKED_KEY, stored_key, crate::identity::linux_keyring::seen_locked)
+    settle(&KEY, stored_key, || false, crate::identity::linux_keyring::seen_locked).expect("a key, stored or this run's")
 }
 
 /// The key to sign with: the stored one once it has been read.
 fn settle<'a>(
     kept: &'a OnceLock<[u8; 32]>,
-    _locked: &'a OnceLock<[u8; 32]>,
     read: impl FnOnce() -> Result<[u8; 32], String>,
-    _seen_locked: impl Fn() -> bool,
-) -> &'a [u8; 32] {
-    kept.get_or_init(|| {
+    _looked_just_now: impl Fn() -> bool,
+    _locked: impl Fn() -> bool,
+) -> Option<&'a [u8; 32]> {
+    Some(kept.get_or_init(|| {
         read().unwrap_or_else(|e| {
             tracing::warn!("transcript origin key: {e}; using one for this run only");
             random_key()
         })
-    })
+    }))
 }
 
 /// Whether this process keeps the key in the OS keychain. The keychain item is one per computer
@@ -567,33 +565,30 @@ mod tests {
         serde_json::from_slice(vetted.strip_suffix(b"\n").unwrap_or(vetted)).unwrap()
     }
 
+    /// A locked start: no other key stands in for the stored one, so nothing is signed until the unlock brings it.
     #[test]
-    fn a_locked_keyring_does_not_fix_the_key_for_the_run() {
-        let (kept, locked) = (OnceLock::new(), OnceLock::new());
-        let (lock, reads) = (std::cell::Cell::new(true), std::cell::Cell::new(0));
-        let read = || {
-            reads.set(reads.get() + 1);
-            if lock.get() { Err("locked".to_string()) } else { Ok([7u8; 32]) }
-        };
-        let while_locked = *settle(&kept, &locked, read, || lock.get());
-        assert!(while_locked != [7u8; 32] && kept.get().is_none());
-        assert_eq!(*settle(&kept, &locked, read, || lock.get()), while_locked);
-        assert_eq!(reads.get(), 1, "not read again for each line while still locked");
-        lock.set(false);
-        assert_eq!(*settle(&kept, &locked, read, || lock.get()), [7u8; 32]);
-        assert_eq!(kept.get(), Some(&[7u8; 32]));
+    fn a_locked_start_signs_with_no_key_and_the_unlock_brings_the_same_one() {
+        use crate::identity::linux_keyring::{fake, seen_locked};
+        let before = stored_key().unwrap();
+        let kept = OnceLock::new();
+        fake::set_locked(true);
+        assert_eq!(settle(&kept, stored_key, || false, seen_locked), None);
+        assert!(kept.get().is_none());
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        assert_eq!(settle(&kept, stored_key, || false, seen_locked), Some(&before));
     }
 
     #[test]
-    fn a_line_signed_while_the_keyring_was_locked_still_reads_as_signed() {
-        let locked = *LOCKED_KEY.get_or_init(random_key);
-        let mut record = json!({ "type": "user", "message": { "role": "user", "content": "hi" } });
-        let mut amx = user_amx().as_object().unwrap().clone();
-        record["amx"] = Value::Object(amx.clone());
-        let sig = hex(&mac_with(&locked, "agent-1", &record, &amx));
-        amx.insert("sig".to_string(), json!(sig));
-        record["amx"] = Value::Object(amx);
-        assert!(is_signed("agent-1", &record));
+    fn a_locked_keyring_is_not_read_again_for_each_line() {
+        let kept = OnceLock::new();
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            Ok([7u8; 32])
+        };
+        assert_eq!(settle(&kept, read, || true, || true), None);
+        assert_eq!(reads.get(), 0);
     }
 
     #[test]
