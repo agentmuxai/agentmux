@@ -468,7 +468,11 @@ fn start_new<C: LeftStopped>(ctrl: &C, leave_stopped: bool, block: &Block, rt_op
         ctrl.left_stopped();
         Ok(())
     } else {
-        ctrl.start(block.meta.clone(), rt_opts, force)
+        ctrl.start(block.meta.clone(), rt_opts, force).inspect_err(|e| {
+            if persistent::is_held_elsewhere_error(e) {
+                ctrl.left_stopped();
+            }
+        })
     }
 }
 

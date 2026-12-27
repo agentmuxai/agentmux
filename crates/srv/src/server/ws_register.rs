@@ -330,7 +330,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_CONTROLLER_RESYNC, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { controller_resync(&s, &ctx, data) }
+        async move { show_pane(&s, &ctx, data).await }
     });
 
     // controllerinput → route keyboard input / signals / resize to block controller
@@ -402,6 +402,14 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
             async move { delete_sub_block(&s, &ctx, cmd) }
         },
     );
+}
+
+/// [`controller_resync`], after the agent of a pane that was closed has come to the one that is shown.
+async fn show_pane(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
+    let block_id = data.get("blockid").and_then(|v| v.as_str()).unwrap_or_default();
+    super::pane_caller::agent_acts_on_own_pane(&state.mstore, ctx, block_id, "restarting a pane's controller")?;
+    super::agent_move_here::take_from_a_closed_pane(&super::agent_move_here::Panes::of(state), block_id).await;
+    controller_resync(state, ctx, data)
 }
 
 /// `controllerresync`: load the block from the store and create or restart its controller.

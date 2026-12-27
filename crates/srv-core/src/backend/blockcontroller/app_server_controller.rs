@@ -505,6 +505,7 @@ impl Controller for AppServerController {
         if self.inner.lock().unwrap().process.is_some() {
             return Ok(());
         }
+        let _claim = super::one_live_pane::claim(&self.mstore, &self.block_id, &block_meta)?;
         crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
         let mut command = self.command_from_meta(&block_meta)?;
         crate::backend::process_tracker::registry::place_spawn(&self.block_id, &mut command, true);

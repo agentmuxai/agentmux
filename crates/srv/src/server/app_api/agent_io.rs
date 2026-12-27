@@ -651,6 +651,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         .as_any()
         .downcast_ref::<blockcontroller::app_server_controller::AppServerController>()
     {
+        blockcontroller::Controller::start(app_server_ctrl, block.meta.clone(), None, false)?;
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&record))?;
     } else if let Some(persistent_ctrl) = ctrl
         .as_any()

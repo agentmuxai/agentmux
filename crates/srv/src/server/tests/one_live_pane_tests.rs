@@ -150,3 +150,208 @@ async fn closing_the_pane_that_has_the_agent_tells_the_window_of_its_duplicate()
     let told = std::iter::from_fn(|| window.priority.try_recv().ok()).any(|f| f["eventtype"] == "waveobj:update" && f["oref"] == format!("block:{closed}"));
     assert!(told, "the open windows are told");
 }
+
+/// The kinds that keep one process and hold no lease on their agent.
+const NO_LEASE: [&str; 3] = ["acp", "msp", "app-server"];
+
+impl Agent {
+    /// How often its CLI was run, once at least `least` runs have said so.
+    async fn starts(&self, least: usize) -> Vec<i32> {
+        let read = || -> Vec<i32> { std::fs::read_to_string(self.dir.path().join("starts")).unwrap_or_default().lines().filter_map(|l| l.parse().ok()).collect() };
+        for _ in 0..400 {
+            if read().len() >= least {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        // Time for one more, had there been one, to say so too.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        read()
+    }
+}
+
+/// A message typed in pane `id`, the whole way a message goes.
+async fn message(state: &AppState, id: &str) -> Result<(), String> {
+    use crate::server::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+    let from = crate::backend::message_origin::MessageOrigin::user();
+    run_agent_turn(&AgentTurnDeps::from_state(state), id.to_string(), "hello".to_string(), None, TurnRegistration::Skip, from, Vec::new()).await
+}
+
+async fn until_status(id: &str, wanted: &str) {
+    for _ in 0..400 {
+        if status(id) == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("{id} is {} and not {wanted}", status(id));
+}
+
+fn in_a_turn(id: &str, active: bool) {
+    blockcontroller::get_controller(id).unwrap().turn_tracker().unwrap().set_active_turn(active);
+}
+
+/// The agent runs in one pane and a second one asks for it: shown, opened (a forced restart) or with a message. It is not run
+/// twice; the second pane says where the agent is, which is what Open here and Move here act on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_runs_in_one_pane_is_not_started_in_a_second() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let (first, second) = (agent.pane(&state, None), agent.pane(&state, None));
+        assert_eq!(show(&state, &first), "running", "{kind}");
+        assert_eq!(show(&state, &second), "done", "{kind}: shown");
+        assert_eq!(blockcontroller::one_live_pane::named_holder(&state.mstore.must_get::<Block>(&second).unwrap().meta).as_deref(), Some(first.as_str()), "{kind}");
+        controller_resync(&state, &RpcContext::default(), serde_json::json!({ "blockid": second, "tabid": "t", "forcerestart": true })).unwrap();
+        assert_eq!(status(&second), "done", "{kind}: opened");
+        let refused = message(&state, &second).await.unwrap_err();
+        assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
+        assert_eq!(agent.starts(1).await.len(), 1, "{kind}");
+        // The pane that has it is shown again, in another tab or window: it is the same pane, and its process goes on.
+        assert_eq!(show(&state, &first), "running", "{kind}");
+        assert_eq!(agent.starts(1).await.len(), 1, "{kind}: the same process");
+        end(&[&first, &second]);
+    }
+}
+
+/// Two windows, or two clicks, ask for the agent in two panes at the same moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_panes_that_start_an_agent_at_the_same_moment_run_it_once() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        for round in 0..5 {
+            let Some(agent) = Agent::new(kind) else { return };
+            let panes = [agent.pane(&state, None), agent.pane(&state, None)];
+            let together = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+            let asked = panes.clone().map(|id| {
+                let (state, together) = (state.clone(), together.clone());
+                tokio::spawn(async move {
+                    together.wait().await;
+                    show(&state, &id)
+                })
+            });
+            for task in asked {
+                task.await.unwrap();
+            }
+            let running = panes.iter().filter(|id| status(id) == "running").count();
+            assert_eq!((running, agent.starts(1).await.len()), (1, 1), "{kind} round {round}");
+            end(&[&panes[0], &panes[1]]);
+        }
+    }
+}
+
+/// What the other pane had ends with its process, however it ended: the closed pane then starts the agent with a message, and
+/// nobody has to press Move here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn once_the_other_panes_process_is_gone_a_message_starts_the_agent_here() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        for ended in ["it crashed", "AgentMux stopped it while idle", "AgentMux was killed and started again", "its pane was closed"] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            assert_eq!(show(&state, &holder), "running", "{kind}");
+            let closed = agent.pane(&state, Some(&holder));
+            assert_eq!(show(&state, &closed), "done", "{kind}");
+            let pid = agent.starts(1).await[0];
+            match ended {
+                "it crashed" => {
+                    let _ = std::process::Command::new(if cfg!(windows) { "taskkill" } else { "kill" }).args(if cfg!(windows) { vec!["/F".to_string(), "/PID".to_string(), pid.to_string()] } else { vec!["-9".to_string(), pid.to_string()] }).status();
+                    until_status(&holder, "done").await;
+                }
+                "AgentMux stopped it while idle" => {
+                    crate::sagas::agent_teardown::stop_by_agentmux(&state, &holder, "idle with no view").await.unwrap();
+                }
+                // What is left of the last run is what the store has: no controller and no process.
+                "AgentMux was killed and started again" => {
+                    end(&[&holder, &closed]);
+                    assert_eq!(show(&state, &closed), "done", "{kind}: shown before the pane that has the agent");
+                }
+                _ => {
+                    end(&[&holder]);
+                    state.mstore.delete::<Block>(&holder).unwrap();
+                }
+            }
+            message(&state, &closed).await.unwrap_or_else(|e| panic!("{kind}, {ended}: {e}"));
+            assert_eq!(status(&closed), "running", "{kind}, {ended}");
+            assert_eq!(agent.starts(2).await.len(), 2, "{kind}, {ended}: started once more");
+            end(&[&closed, &holder]);
+        }
+    }
+}
+
+/// The other pane was closed and its agent kept, with no pane (parked). Between turns it comes to the pane that is shown; in a
+/// turn it is left to finish it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_kept_without_a_pane_comes_to_the_pane_that_is_shown_but_not_out_of_a_turn() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let kept = agent.pane(&state, None);
+        assert_eq!(show(&state, &kept), "running", "{kind}");
+        change(&state, &kept, serde_json::json!({ "agent:parked": true }));
+        let closed = agent.pane(&state, Some(&kept));
+        let shown = || async {
+            show_pane(&state, &RpcContext::default(), serde_json::json!({ "blockid": closed, "tabid": "t", "forcerestart": false })).await.unwrap();
+            (status(&kept), status(&closed))
+        };
+
+        in_a_turn(&kept, true);
+        assert_eq!(shown().await, ("running".to_string(), "done".to_string()), "{kind}: its turn is not cut off");
+        assert!(message(&state, &closed).await.is_err(), "{kind}");
+        assert_eq!(agent.starts(1).await.len(), 1, "{kind}: the same process");
+
+        in_a_turn(&kept, false);
+        assert_eq!(shown().await, ("done".to_string(), "running".to_string()), "{kind}: it came here");
+        assert!(!says_open_elsewhere(&state, &closed) && says_open_elsewhere(&state, &kept), "{kind}");
+        assert_eq!(agent.starts(2).await.len(), 2, "{kind}");
+        end(&[&closed, &kept]);
+    }
+}
+
+fn change(state: &AppState, id: &str, meta: serde_json::Value) {
+    update_object_meta(&state.mstore, &format!("block:{id}"), &serde_json::from_value(meta).unwrap()).unwrap();
+}
+
+/// Move here: the other pane's turn may finish, its process ends, the agent runs here, and each pane says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_here_waits_for_the_turn_and_then_runs_the_agent_here() {
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let holder = agent.pane(&state, None);
+        assert_eq!(show(&state, &holder), "running", "{kind}");
+        let here = agent.pane(&state, Some(&holder));
+        assert_eq!(show(&state, &here), "done", "{kind}");
+
+        in_a_turn(&holder, true);
+        let moving = tokio::spawn({
+            let (state, here) = (state.clone(), here.clone());
+            async move { crate::server::agent_move_here::move_here(&state, &here).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert_eq!((status(&holder), moving.is_finished()), ("running".to_string(), false), "{kind}: the turn goes on");
+        in_a_turn(&holder, false);
+
+        assert_eq!(moving.await.unwrap().unwrap().from_block.as_deref(), Some(holder.as_str()), "{kind}");
+        assert_eq!((status(&holder), status(&here)), ("done".to_string(), "running".to_string()), "{kind}");
+        assert!(!says_open_elsewhere(&state, &here) && says_open_elsewhere(&state, &holder), "{kind}");
+        assert_eq!(crate::server::app_api::agent_attach::desired_of(&state.mstore.must_get::<Block>(&here).unwrap()).as_deref(), Some("running"), "{kind}");
+        assert_eq!(agent.starts(2).await.len(), 2, "{kind}: one process there, then one here");
+        end(&[&here, &holder]);
+    }
+}
+
+/// Move here in a pane whose agent runs nowhere: there is nothing to stop, and the agent is this pane's from now on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_here_of_an_agent_that_runs_nowhere_makes_it_this_panes() {
+    let state = test_state();
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        let Some(agent) = Agent::new(kind) else { return };
+        let holder = agent.pane(&state, None);
+        let here = agent.pane(&state, Some(&holder));
+        let moved = crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+        assert_eq!(moved.from_block.as_deref(), Some(holder.as_str()), "{kind}");
+        assert!(!says_open_elsewhere(&state, &here) && says_open_elsewhere(&state, &holder), "{kind}");
+        end(&[&here, &holder]);
+    }
+}

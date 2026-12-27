@@ -207,6 +207,10 @@ pub async fn run_agent_turn_joining(
         .ok_or_else(|| format!("no controller for block {}", block_id))?;
     crate::backend::worker_failure_note::note_turn_asked(&block_id);
 
+    if ctrl.get_runtime_status().shellprocstatus != blockcontroller::STATUS_RUNNING {
+        let panes = crate::server::agent_move_here::Panes { mstore: deps.mstore.clone(), event_bus: deps.event_bus_gate.clone(), broker: deps.broker.clone() };
+        crate::server::agent_move_here::take_from_a_closed_pane(&panes, &block_id).await;
+    }
     // Re-read the spawn config from block metadata
     let block: Block = deps.mstore
         .get(&block_id)

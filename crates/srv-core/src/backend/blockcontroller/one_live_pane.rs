@@ -6,10 +6,15 @@
 //! A pane that was closed because its agent is open in another pane carries the failure `open_in_other_pane`, which names
 //! that pane. While it is true, showing the pane starts nothing (`resync_steps::leaves_stopped`). It is over once the other
 //! pane is gone or shows another agent, and the pane is an ordinary one again.
+//!
+//! Claude's controller holds a lease on its agent, which refuses a second pane. The ACP, MSP and app-server controllers hold
+//! none, so their `start` asks here ([`claim`]). What counts is only a process that runs now, read from the controllers
+//! themselves: nothing is written down that could outlive a pane, a crash or this srv.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use super::core;
+use super::{core, persistent};
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block, MetaMapType};
@@ -88,4 +93,62 @@ pub fn spawn_holder_watch(mut events: tokio::sync::broadcast::Receiver<agentmux_
             let _ = tokio::task::spawn_blocking(move || forget_holders(&deleted, &store, &event_bus, &broker)).await;
         }
     });
+}
+
+/// The controllers that run an agent.
+const RUNS_AN_AGENT: [&str; 5] =
+    [super::BLOCK_CONTROLLER_PERSISTENT, super::BLOCK_CONTROLLER_SUBPROCESS, super::BLOCK_CONTROLLER_ACP, super::BLOCK_CONTROLLER_MSP, super::BLOCK_CONTROLLER_APP_SERVER];
+
+/// The pane of this AgentMux, other than `except`, that runs `agent` now.
+pub fn runs_in(store: &Store, agent: &str, except: &str) -> Option<String> {
+    persistent::lifecycle::local_holder_of(agent, except).or_else(|| {
+        super::get_all_controllers().into_iter().find_map(|(block_id, ctrl)| {
+            let runs = block_id != except && RUNS_AN_AGENT.contains(&ctrl.controller_type()) && ctrl.get_runtime_status().shellprocstatus == super::STATUS_RUNNING;
+            let block = runs.then(|| store.get::<Block>(&block_id).ok().flatten()).flatten()?;
+            (agent_of(store, &block_id, &block.meta).as_deref() == Some(agent)).then_some(block_id)
+        })
+    })
+}
+
+/// Why the agent of pane `block_id` is not started there: another pane runs it.
+pub fn refusal(store: &Store, block_id: &str, meta: &MetaMapType) -> Option<String> {
+    let agent = agent_of(store, block_id, meta)?;
+    runs_in(store, &agent, block_id).map(|other| persistent::held_elsewhere_error(&other, false))
+}
+
+/// The agents being started now, and the pane each is started in: between a start's check and its process being up, a second
+/// start of the agent finds it here.
+static STARTING: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// Held by a controller's `start` until its process runs (its status says so from then on) or did not start.
+pub struct Claim(String);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        STARTING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Start the agent of pane `block_id` there, or the refusal when another pane runs it or is starting it. `None` for a pane
+/// whose agent is not known: nothing can be said about a second one.
+pub fn claim(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
+    let Some(store) = store else { return Ok(None) };
+    let Some(agent) = agent_of(store, block_id, meta) else { return Ok(None) };
+    let mut starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    let other = starting.get(&agent).cloned().or_else(|| runs_in(store, &agent, block_id));
+    if let Some(other) = other {
+        tracing::warn!(block_id, agent, holder_block = %other, "the agent is not started: it is open in another pane");
+        return Err(persistent::held_elsewhere_error(&other, false));
+    }
+    starting.insert(agent.clone(), block_id.to_string());
+    Ok(Some(Claim(agent)))
+}
+
+/// Say `refusal` in pane `block_id`: the notice with Go there and Move here, stored and live.
+pub fn tell(block_id: &str, refusal: &str, store: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, broker: Option<&Broker>) {
+    let failure = crate::agents::failure::classify(None, None, refusal, None);
+    core::persist_last_failure(block_id, Some(&failure), store, event_bus);
+    if let Some(broker) = broker {
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&failure, vec![format!("block:{block_id}")], 1);
+    }
 }

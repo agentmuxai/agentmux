@@ -9,11 +9,15 @@
 //! roles swapped, so the move can be undone from there.
 //! Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.3.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::blockcontroller::{self, persistent};
+use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::eventbus::EventBus;
+use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block};
 use crate::backend::rpc_types::AgentMoveHereResult;
+use crate::backend::storage::store::Store;
 
 use super::AppState;
 
@@ -22,42 +26,106 @@ const MOVE_GRACE: Duration = Duration::from_secs(10);
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.
 const MOVE_WAIT: Duration = Duration::from_secs(25);
 
+/// What a move reads and tells: the panes, and the windows that show them.
+pub(crate) struct Panes {
+    pub mstore: Arc<Store>,
+    pub event_bus: Arc<EventBus>,
+    pub broker: Arc<Broker>,
+}
+
+impl Panes {
+    pub(crate) fn of(state: &AppState) -> Self {
+        Self { mstore: state.mstore.clone(), event_bus: state.event_bus.clone(), broker: state.broker.clone() }
+    }
+
+    async fn block(&self, block_id: &str) -> Result<Option<Block>, String> {
+        let (mstore, id) = (self.mstore.clone(), block_id.to_string());
+        tokio::task::spawn_blocking(move || mstore.get::<Block>(&id)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    }
+}
+
 /// Stop the pane that holds `block_id`'s agent, wait for the agent to be free, and tell the holder
 /// pane where it went. `Ok` with no `from_block` when no other pane held it.
+///
+/// An agent whose process stays up and which holds no lease (ACP, MSP, app-server) is started here, as it ran there. Claude's
+/// starts with the message this pane refused, or its next one.
 pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentMoveHereResult, String> {
-    let mstore = state.mstore.clone();
-    let id = block_id.to_string();
-    let block = tokio::task::spawn_blocking(move || mstore.get::<Block>(&id))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "block not found".to_string())?;
-    let uid = obj::meta_get_string(&block.meta, "agentId", "");
-    if uid.is_empty() {
-        return Err("this pane has no agent".to_string());
+    let panes = Panes::of(state);
+    let moved = take(&panes, block_id).await?;
+    if moved.start_here {
+        let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
+        super::app_api::agent_attach::resync_for_start(state, &block, "")?;
+        super::app_api::agent_attach::set_desired(state, block_id, super::app_api::agent_attach::DESIRED_RUNNING);
     }
-    let Some(holder) = persistent::lifecycle::local_holder_of(&uid, block_id) else {
-        return Ok(AgentMoveHereResult { from_block: None });
-    };
-    let stopping = blockcontroller::get_controller(&holder)
-        .as_ref()
-        .and_then(|c| c.as_any().downcast_ref::<persistent::PersistentSubprocessController>())
-        .is_some_and(|p| p.release_to_other_instance(Instant::now() + MOVE_GRACE));
-    // A holder with no process to signal may already be exiting: the wait below decides.
-    tracing::info!(block_id, holder = %holder, stopping, "agent_admission.move_here: asked the holder pane to let go");
+    Ok(AgentMoveHereResult { from_block: moved.from })
+}
 
-    let deadline = Instant::now() + MOVE_WAIT;
-    while persistent::lifecycle::local_holder_of(&uid, block_id).is_some() {
-        if Instant::now() >= deadline {
-            return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
+struct Moved {
+    from: Option<String>,
+    start_here: bool,
+}
+
+async fn take(panes: &Panes, block_id: &str) -> Result<Moved, String> {
+    let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
+    let mstore = &panes.mstore;
+    let Some(uid) = one_live_pane::agent_of(mstore, block_id, &block.meta) else {
+        return Err("this pane has no agent".to_string());
+    };
+    let running = one_live_pane::runs_in(mstore, &uid, block_id);
+    // Nothing runs it: the pane this one says has it, which says from now on that it is here.
+    let named = || one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(mstore, &block));
+    let mut start_here = false;
+    if let Some(holder) = &running {
+        start_here = stop_holder(mstore, holder).await;
+        let deadline = Instant::now() + MOVE_WAIT;
+        while one_live_pane::runs_in(mstore, &uid, block_id).is_some() {
+            if Instant::now() >= deadline {
+                return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+    let from = running.or_else(named);
+    // The agent is here: the refusal this pane asked the move for no longer stands, and an Open here mark has done its work.
+    crate::backend::open_here_mark::settle_after_move(block_id, mstore, &Some(panes.event_bus.clone()), &panes.broker);
+    if let Some(holder) = &from {
+        // The pane that lost the agent says so and offers the way back.
+        one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+    }
+    Ok(Moved { from, start_here })
+}
+
+/// Tell `holder` to stop its agent: a turn in flight may finish for [`MOVE_GRACE`], then its process is killed. Whether it is a
+/// process that stays up between turns and has no lease, which the pane it goes to has to start.
+async fn stop_holder(mstore: &Arc<Store>, holder: &str) -> bool {
+    let Some(ctrl) = blockcontroller::get_controller(holder) else { return false };
+    let until = Instant::now() + MOVE_GRACE;
+    if let Some(p) = ctrl.as_any().downcast_ref::<persistent::PersistentSubprocessController>() {
+        let stopping = p.release_to_other_instance(until);
+        // A holder with no process to signal may already be exiting: the wait after this decides.
+        tracing::info!(holder, stopping, "agent_admission.move_here: asked the holder pane to let go");
+        return false;
+    }
+    while crate::backend::agent_state::in_turn(mstore, holder) && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    // The agent is here: the refusal this pane asked the move for no longer stands, and an Open here mark has done its work.
-    crate::backend::open_here_mark::settle_after_move(block_id, &state.mstore, &Some(state.event_bus.clone()), &state.broker);
-    // The pane that lost the agent says so and offers the way back.
-    super::agent_takeover::surface_failure(state, &holder, &persistent::held_elsewhere_error(block_id, false));
-    Ok(AgentMoveHereResult { from_block: Some(holder) })
+    tracing::info!(holder, "agent_admission.move_here: stopping the holder pane's process");
+    ctrl.shutdown(Instant::now() + blockcontroller::SHUTDOWN_GRACE).await;
+    ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS
+}
+
+/// Before pane `block_id` is shown or runs a turn: when it says its agent is open in another pane, and that one was closed with
+/// the agent kept (parked, in no tab), the agent comes here without being asked for, unless it is in a turn, which is not cut off.
+pub(crate) async fn take_from_a_closed_pane(panes: &Panes, block_id: &str) {
+    let Ok(Some(block)) = panes.block(block_id).await else { return };
+    let Some(holder) = one_live_pane::named_holder(&block.meta) else { return };
+    let parked = panes.block(&holder).await.ok().flatten().is_some_and(|b| obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false));
+    if !parked || crate::backend::agent_state::in_turn(&panes.mstore, &holder) {
+        return;
+    }
+    if let Err(e) = take(panes, block_id).await {
+        tracing::warn!(block_id, holder, "the agent of a closed pane was not brought here: {e}");
+    }
 }
 
 #[cfg(test)]
