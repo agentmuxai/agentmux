@@ -26,7 +26,7 @@ pub struct FailedPane {
 }
 
 /// Whether the agent's process runs in the pane now: it is on the account and route it was launched on.
-fn runs(block_id: &str) -> bool {
+pub(crate) fn process_runs(block_id: &str) -> bool {
     blockcontroller::get_controller(block_id).is_some_and(|c| {
         let status = c.get_runtime_status();
         status.turn_active || status.shellprocstatus == STATUS_RUNNING
@@ -42,7 +42,7 @@ pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: 
     let of = |b: &Block| obj::meta_get_string(&b.meta, "agentId", "");
     tab_blocks(mstore)
         .into_iter()
-        .filter(|b| of(b) == agent_id || (on_its_links.contains(&of(b)) && !runs(&b.oid)))
+        .filter(|b| of(b) == agent_id || (on_its_links.contains(&of(b)) && !process_runs(&b.oid)))
         .filter(|b| canonical(&obj::meta_get_string(&b.meta, "agentProvider", "")) == provider)
         .filter(crate::backend::spawn_env::run_account::stored_failure_is_the_accounts)
         .map(|b| FailedPane { accounts: run_accounts_of_block(identity, &b), own_link: of(&b) == agent_id, block_id: b.oid })
@@ -61,7 +61,7 @@ pub(crate) fn after_route_change(state: &AppState, def_id: &str, moved: &Moved, 
     let left: Vec<Block> = super::panes_of(state, def_id)
         .into_iter()
         .filter(|b| failure_of_block(b).is_some_and(|f| matches!(f.code, UsageLimit | Auth | AccountRefused | RouteRefused)))
-        .filter(|b| relaunched || !runs(&b.oid))
+        .filter(|b| relaunched || !process_runs(&b.oid))
         .collect();
     for block in &left {
         blockcontroller::core::persist_last_failure(&block.oid, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));

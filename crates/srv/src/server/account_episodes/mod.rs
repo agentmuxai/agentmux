@@ -70,7 +70,7 @@ use put_right::FailedPane;
 use resume::{Failed, FailedReason};
 
 pub use put_right::failed_panes;
-pub(crate) use put_right::after_route_change;
+pub(crate) use put_right::{after_route_change, process_runs};
 
 pub use crate::backend::account_availability::{
     AccountAvailabilityEvent, AccountEpisodeAgent, AccountEpisodeTask,
