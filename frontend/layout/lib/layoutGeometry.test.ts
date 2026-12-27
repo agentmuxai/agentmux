@@ -1136,7 +1136,7 @@ describe("layoutGeometry", () => {
     });
 
     describe("getLeafOrder", () => {
-        it("sorts leaves according to treeKey string comparison", () => {
+        it("sorts leaves according to treeKey hierarchical numeric order", () => {
             const root = makeRow(
                 "row",
                 10,
@@ -1149,6 +1149,69 @@ describe("layoutGeometry", () => {
 
             const order = model.leafOrder();
             expect(order.map((e) => e.nodeid)).toEqual(["a", "b", "c"]);
+        });
+
+        it("sorts more than ten panes in a row in numeric order (p0..p11)", () => {
+            const leaves = Array.from({ length: 12 }, (_, i) => makeLeaf(`p${i}`, 10));
+            const root = makeRow("row", 10, ...leaves);
+            const model = makeMockLayoutModel(root, 1200, 800);
+
+            updateTree(model);
+
+            const order = model.leafOrder();
+            expect(order.map((e) => e.nodeid)).toEqual(
+                Array.from({ length: 12 }, (_, i) => `p${i}`)
+            );
+        });
+
+        it("sorts more than ten panes in a column in numeric order (c0..c11)", () => {
+            const leaves = Array.from({ length: 12 }, (_, i) => makeLeaf(`c${i}`, 10));
+            const root = makeCol("col", 10, ...leaves);
+            const model = makeMockLayoutModel(root, 800, 1200);
+
+            updateTree(model);
+
+            const order = model.leafOrder();
+            expect(order.map((e) => e.nodeid)).toEqual(
+                Array.from({ length: 12 }, (_, i) => `c${i}`)
+            );
+        });
+
+        it("preserves numeric order for nested panes so leaf at 2, 10, 1 comes after one at 2, 9, 3", () => {
+            const branch2_9 = makeRow(
+                "branch_2_9",
+                10,
+                makeLeaf("dummy_2_9_0", 10),
+                makeLeaf("dummy_2_9_1", 10),
+                makeLeaf("dummy_2_9_2", 10),
+                makeLeaf("leaf_2_9_3", 10)
+            );
+            const branch2_10 = makeRow(
+                "branch_2_10",
+                10,
+                makeLeaf("dummy_2_10_0", 10),
+                makeLeaf("leaf_2_10_1", 10)
+            );
+            const col2Children: LayoutNode[] = [];
+            for (let i = 0; i < 9; i++) {
+                col2Children.push(makeLeaf(`dummy_2_${i}`, 10));
+            }
+            col2Children.push(branch2_9);
+            col2Children.push(branch2_10);
+
+            const child2 = makeCol("branch_2", 10, ...col2Children);
+            const root = makeRow("root", 10, makeLeaf("leaf_0", 10), makeLeaf("leaf_1", 10), child2);
+            const model = makeMockLayoutModel(root, 1000, 1000);
+
+            updateTree(model);
+
+            const order = model.leafOrder().map((e) => e.nodeid);
+            const idx2_9_3 = order.indexOf("leaf_2_9_3");
+            const idx2_10_1 = order.indexOf("leaf_2_10_1");
+
+            expect(idx2_9_3).toBeGreaterThanOrEqual(0);
+            expect(idx2_10_1).toBeGreaterThanOrEqual(0);
+            expect(idx2_10_1).toBeGreaterThan(idx2_9_3);
         });
 
         it("handles leaf with missing or undefined treeKey without throwing", () => {

@@ -388,7 +388,7 @@ function layoutChildRects(g: BranchGeometry, additionalPropsMap: Record<string, 
         additionalPropsMap[child.id] = {
             rect,
             transform: setTransform(rect),
-            treeKey: additionalProps.treeKey + i,
+            treeKey: `${additionalProps.treeKey}.${i}`,
         };
         lastChildRect = rect;
     });
@@ -961,7 +961,25 @@ function getLeafOrder(
         .sort((a, b) => {
             const treeKeyA = additionalProps[a.nodeid]?.treeKey;
             const treeKeyB = additionalProps[b.nodeid]?.treeKey;
-            if (!treeKeyA || !treeKeyB) return;
-            return treeKeyA.localeCompare(treeKeyB);
+            if (!treeKeyA && !treeKeyB) return 0;
+            if (!treeKeyA) return 1;
+            if (!treeKeyB) return -1;
+
+            const partsA = treeKeyA.split(".");
+            const partsB = treeKeyB.split(".");
+            const len = Math.min(partsA.length, partsB.length);
+            for (let i = 0; i < len; i++) {
+                const pA = partsA[i];
+                const pB = partsB[i];
+                const numA = Number(pA);
+                const numB = Number(pB);
+                if (Number.isInteger(numA) && Number.isInteger(numB)) {
+                    if (numA !== numB) return numA - numB;
+                } else {
+                    const cmp = pA.localeCompare(pB);
+                    if (cmp !== 0) return cmp;
+                }
+            }
+            return partsA.length - partsB.length;
         });
 }
