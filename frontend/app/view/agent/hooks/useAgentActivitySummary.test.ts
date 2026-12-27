@@ -19,7 +19,19 @@ const hub = vi.hoisted(() => ({
     updateMeta: vi.fn(),
     /** The block's meta as the hook reads it back; updateMeta writes merge in. */
     meta: {} as Record<string, unknown>,
+    mpsHandlers: [] as Array<{ eventType: string; scope?: string; handler: (data: unknown, event: unknown) => void }>,
 }));
+
+vi.mock("@/app/store/mps", () => {
+    const onMuxEvent = (eventType: string, handler: (data: unknown, event: unknown) => void, scope?: string) => {
+        hub.mpsHandlers.push({ eventType, scope, handler });
+        return () => {
+            const idx = hub.mpsHandlers.findIndex((h) => h.handler === handler);
+            if (idx >= 0) hub.mpsHandlers.splice(idx, 1);
+        };
+    };
+    return { onMuxEvent };
+});
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -38,8 +50,10 @@ vi.mock("@/app/store/global", () => ({
 
 import { resetHumanTurns } from "@/app/store/title-schedule";
 import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
+import { useBlockActivity } from "./useBlockActivity";
 import {
     __resetBlockActivityState,
+    clearSessionActivityState,
     resetBlockActivityState,
     rollbackAgentActivitySummary,
     TITLE_REQUEST_DELAY_MS,
@@ -51,6 +65,7 @@ const BLOCK_ID = "b";
 beforeEach(() => {
     vi.useFakeTimers();
     __resetBlockActivityState();
+    hub.mpsHandlers.length = 0;
     hub.activitySummary.mockReset().mockResolvedValue({ summary: "t", tokens: null });
     hub.meta = {};
     resetHumanTurns(BLOCK_ID);
@@ -68,6 +83,15 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+function fireControllerStatus(blockId: string, shellprocstatus: string): void {
+    const oref = `block:${blockId}`;
+    for (const sub of [...hub.mpsHandlers]) {
+        if (sub.eventType === "controllerstatus" && (!sub.scope || sub.scope === oref)) {
+            sub.handler({ shellprocstatus }, { event: "controllerstatus", data: { shellprocstatus }, scopes: [oref] });
+        }
+    }
+}
+
 function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => DocumentNode[]) {
     let setPhase!: (p: TurnPhase) => void;
     let dispose: () => void = () => {};
@@ -75,6 +99,7 @@ function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => Docu
         dispose = d;
         const [phase, setP] = createSignal<TurnPhase>(initialPhase);
         setPhase = setP;
+        useBlockActivity({ blockId: BLOCK_ID });
         useAgentActivitySummary({
             blockId: BLOCK_ID,
             turnPhase: phase,
@@ -487,7 +512,72 @@ describe("useAgentActivitySummary — trigger", () => {
         dispose();
     });
 
-    it("session end: resetBlockActivityState clears acceptedMeta so a new session starts at turn 1", async () => {
+    it("baseline after rollback: request A refused (rollback late), B accepted, C refused restores B", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const queue: (() => void)[] = [];
+        hub.updateMeta.mockImplementation((_oref: string, patch: Record<string, unknown>) => {
+            return new Promise<void>((resolve) => {
+                queue.push(() => {
+                    for (const [k, v] of Object.entries(patch)) {
+                        if (v === null) delete hub.meta[k];
+                        else hub.meta[k] = v;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        const { setPhase, dispose } = setup();
+
+        // Initial state before A
+        hub.meta["term:last_prompt"] = "initial prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        // Request A submitted and refused
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "request A" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Let A's optimistic write land, but hold A's rollback in queue
+        if (queue.length > 0) {
+            const aWrite = queue.shift()!;
+            aWrite();
+        }
+        await Promise.resolve();
+
+        // Request B submitted while A's rollback is still in flight (delayed in queue)
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "request B" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 200 });
+        setPhase({ kind: "Idle" });
+        await Promise.resolve();
+
+        // Now A's delayed rollback arrives late and runs
+        while (queue.length > 0) {
+            const pending = queue.shift()!;
+            pending();
+            await flush();
+        }
+
+        // Request C submitted and refused
+        setPhase({ kind: "Submitting", submittedAt: 4, pendingContent: "request C" });
+        fireEvent(BLOCK_ID, { type: "turn-start-failed" });
+        setPhase({ kind: "Idle" });
+
+        // Flush all writes (C's write and C's rollback)
+        while (queue.length > 0) {
+            const next = queue.shift()!;
+            next();
+            await flush();
+        }
+
+        // Afterwards, the baseline must be B's, not A's or C's!
+        expect(hub.meta["term:last_prompt"]).toBe("request B");
+        expect(hub.meta["term:human_turns"]).toBe(2);
+        dispose();
+    });
+
+    it("session end: ControllerStatus done in useBlockActivity clears acceptedMeta so new session starts at turn 1", async () => {
         const { setPhase, dispose } = setup();
         hub.meta["term:last_prompt"] = "old session prompt";
         hub.meta["term:human_turns"] = 4;
@@ -500,11 +590,9 @@ describe("useAgentActivitySummary — trigger", () => {
         await flush();
         expect(hub.meta["term:human_turns"]).toBe(5);
 
-        // Session ends: clearActivity runs (calls resetHumanTurns and resetBlockActivityState)
-        resetHumanTurns(BLOCK_ID);
-        resetBlockActivityState(BLOCK_ID);
-        hub.meta["term:human_turns"] = null;
-        hub.meta["term:last_prompt"] = null;
+        // Session ends: real ControllerStatus "done" event in useBlockActivity triggers clearActivity
+        fireControllerStatus(BLOCK_ID, "done");
+        await flush();
 
         // Session 2 starts: message 1 submitted
         setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "session 2 turn 1" });
@@ -524,6 +612,63 @@ describe("useAgentActivitySummary — trigger", () => {
         expect(hub.meta["term:human_turns"]).toBe(1);
         expect(hub.meta["term:last_prompt"]).toBe("session 2 turn 1");
 
+        dispose();
+    });
+
+    it("per-turn controller: ControllerStatus done arriving within delay does NOT cancel pending title request", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "title", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        // Turn completes quickly under a subprocess / per-turn controller
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "subprocess turn" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 50 });
+        setPhase({ kind: "Idle" });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Subprocess controller publishes done immediately on process exit (e.g. at 100 ms)
+        vi.advanceTimersByTime(100);
+        fireControllerStatus(BLOCK_ID, "done");
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Title request delay finishes at 2000 ms: request must still fire!
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS - 100);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("subprocess turn");
+        dispose();
+    });
+
+    it("preserves a scheduled title request when a hidden or startup turn arrives within the delay", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "title", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        // Turn 1 schedules a title request
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "turn 1 prompt" });
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // Within the 2s delay, a hidden turn (memory reinjection) arrives
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "hidden reinjection", hidden: true });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        // A startup message arrives
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "# Session Context\n## Identity\n- **Name:** Test" });
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // When delay elapses, turn 1's title request must fire
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        const [, payload] = hub.activitySummary.mock.calls[0];
+        expect(payload.user_message).toBe("turn 1 prompt");
         dispose();
     });
 

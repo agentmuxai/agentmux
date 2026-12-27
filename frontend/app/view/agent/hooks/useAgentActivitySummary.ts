@@ -118,6 +118,20 @@ function getBlockState(blockId: string): BlockActivityState {
 
 let moduleListenerAttached = false;
 
+/**
+ * Clears cross-session cached activity state (acceptedMeta, submittedMeta, capturedBaseline)
+ * on session end (ControllerStatus done / clearActivity).
+ * Leaves in-flight title timers and pending rollbacks intact so short turns under per-turn
+ * controllers (e.g. subprocess) or in-flight turn-start-failed rollbacks are not dropped.
+ */
+export function clearSessionActivityState(blockId: string): void {
+    const s = blockStates.get(blockId);
+    if (!s) return;
+    s.capturedBaseline = null;
+    s.submittedMeta = null;
+    s.acceptedMeta = null;
+}
+
 export function resetBlockActivityState(blockId: string): void {
     const s = blockStates.get(blockId);
     if (!s) return;
@@ -235,8 +249,8 @@ function handleSubmit(
 ): void {
     // Hidden turns (memory reinjection, PR #3502) and startup messages must never
     // reach the ambient model or roll back human-visible pane metadata.
+    // They must not cancel a pending title request from an earlier accepted turn.
     if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
-        cancelPendingTitle(state);
         state.pendingRollback = null;
         state.capturedBaseline = null;
         state.submittedMeta = null;
@@ -253,9 +267,12 @@ function handleSubmit(
     // Capture previous values before updating. If two refused messages happen
     // in a row, preserve the existing baseline from before the first refusal
     // so block meta latency doesn't treat the first refused words as the baseline.
-    if (!state.capturedBaseline) {
-        const fromMetaTurns = typeof meta?.[META_HUMAN_TURNS] === "number" ? meta[META_HUMAN_TURNS] : 0;
-        const fromAcceptedTurns = typeof state.acceptedMeta?.humanTurns === "number" ? state.acceptedMeta.humanTurns : 0;
+    // If a later message was accepted, advance baseline to the accepted message.
+    const fromMetaTurns = typeof meta?.[META_HUMAN_TURNS] === "number" ? meta[META_HUMAN_TURNS] : 0;
+    const fromAcceptedTurns = typeof state.acceptedMeta?.humanTurns === "number" ? state.acceptedMeta.humanTurns : 0;
+    const fromBaselineTurns = typeof state.capturedBaseline?.humanTurns === "number" ? state.capturedBaseline.humanTurns : -1;
+
+    if (!state.capturedBaseline || fromAcceptedTurns > fromBaselineTurns) {
         state.capturedBaseline = (state.acceptedMeta && fromAcceptedTurns >= fromMetaTurns)
             ? state.acceptedMeta
             : {
