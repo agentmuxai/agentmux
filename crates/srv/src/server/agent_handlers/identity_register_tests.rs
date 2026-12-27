@@ -290,9 +290,8 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     }));
     h.state.mstore.insert(&mut block_sealed).unwrap();
 
-    let tab_open_id = uuid::Uuid::new_v4().to_string();
-    let mut tab = Tab { oid: tab_open_id, blockids: vec![blk_open_id.clone(), blk_sealed_id.clone()], ..Default::default() };
-    h.state.mstore.insert(&mut tab).unwrap();
+    let tab = Tab { oid: "tab-open".to_string(), blockids: vec![blk_open_id.clone(), blk_sealed_id.clone()], ..Default::default() };
+    h.state.mstore.insert(&mut tab.clone()).unwrap();
 
     // Path 1: link_agent_identity RPC
     h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-open", "account_id": "acct-claude", "provider": "claude" }))
@@ -305,6 +304,7 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
 
     let sealed_p1: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
     assert!(sealed_p1.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is left as it is");
+    assert_eq!(sealed_p1.meta["cmd:env"]["UNOPENED"], "agentmux-sealed-block-env:1:unopened_ciphertext");
 
     // Path 2: app_api::identity::link_account
     let account2 = IdentityAccount {
@@ -331,6 +331,7 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
 
     let sealed_p2: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
     assert!(sealed_p2.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is still left as it is");
+    assert_eq!(sealed_p2.meta["cmd:env"]["UNOPENED"], "agentmux-sealed-block-env:1:unopened_ciphertext");
 
     // Agy account: both AGENTMUX_AGY_HOME and AGY_CLI_FORCE_FILE_TOKEN_STORAGE are set
     let account_agy = IdentityAccount {
@@ -356,9 +357,8 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     block_agy.meta.insert("cmd:env".to_string(), json!({}));
     h.state.mstore.insert(&mut block_agy).unwrap();
 
-    let tab_agy_id = uuid::Uuid::new_v4().to_string();
-    let mut tab_agy = Tab { oid: tab_agy_id, blockids: vec![blk_agy_id.clone()], ..Default::default() };
-    h.state.mstore.insert(&mut tab_agy).unwrap();
+    let tab_agy = Tab { oid: "tab-agy".to_string(), blockids: vec![blk_agy_id.clone()], ..Default::default() };
+    h.state.mstore.insert(&mut tab_agy.clone()).unwrap();
 
     h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-agy", "account_id": "acct-agy", "provider": "agy" }))
         .await
