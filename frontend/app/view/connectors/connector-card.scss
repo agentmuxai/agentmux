@@ -33,15 +33,15 @@
     background: var(--tint-1);
     color: var(--main-text-color);
     text-align: left;
+    // Every card does something wherever it is clicked: a connected one opens, any other connects.
+    cursor: pointer;
     transition:
         background var(--duration-decorative-fast) var(--ease-standard),
         border-color var(--duration-decorative-fast) var(--ease-standard);
 
-    &.is-connected {
-        cursor: pointer;
-    }
-
-    &:hover {
+    // A card that is not connected has one control, so keyboard focus on it marks the whole card, as hover does.
+    &:hover,
+    &:not(.is-connected):has(.connector-card-square:focus-visible) {
         border-color: var(--accent-color);
         background: var(--hover-bg-color);
     }

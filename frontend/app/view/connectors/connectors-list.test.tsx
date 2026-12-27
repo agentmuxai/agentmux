@@ -3,7 +3,10 @@
 //
 // Connectors' list as cards (docs/specs/SPEC_CONNECTORS_ONE_LIST_2026_11_19.md §4, §8, §4.10).
 
+import { join } from "node:path";
+
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import * as sass from "sass";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpc = vi.hoisted(() => ({
@@ -655,5 +658,90 @@ describe("Gmail, Calendar and Drive (§4.10)", () => {
         // Google's guide is about the coding agents that sign in inside the agent: not what a service's Connect is.
         expect(within(section).queryByText(/coding agents/i)).toBeNull();
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+    });
+});
+
+describe("a click anywhere on a tile that is not connected", () => {
+    const tile = (key: string) => document.querySelector<HTMLElement>(`[data-connector="${key}"]`)!;
+    const section = () => screen.queryByRole("group", { name: "Connect Gmail" });
+    const connect = () => screen.getByRole("button", { name: "Connect Gmail" });
+    const openGmail = async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        fireEvent.click(tile("gmail").querySelector(".connector-card-name")!);
+        return screen.findByRole("group", { name: "Connect Gmail" });
+    };
+
+    it.each([".connector-card-icon", ".connector-card-name", ".connector-card-line", ""])(
+        "does what its Connect button does: %s",
+        async (part) => {
+            render(() => <ConnectorsList />);
+            await ready();
+            const target = () => (part ? tile("gmail").querySelector(part)! : tile("gmail"));
+            fireEvent.click(target());
+            expect(await screen.findByRole("group", { name: "Connect Gmail" })).toBeTruthy();
+            expect(connect().getAttribute("aria-expanded")).toBe("true");
+            // As the button does: again closes it.
+            fireEvent.click(target());
+            await waitFor(() => expect(section()).toBeNull());
+        }
+    );
+
+    it("opens How to connect for an agent that signs in inside its own pane", async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        fireEvent.click(tile("xai").querySelector(".connector-card-name")!);
+        const howTo = screen.getByRole("button", { name: "How to connect xAI" });
+        await waitFor(() => expect(howTo.getAttribute("aria-expanded")).toBe("true"));
+    });
+
+    it("acts once when the click is on the button itself", async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        // Twice would open and close again.
+        fireEvent.click(connect());
+        expect(await screen.findByRole("group", { name: "Connect Gmail" })).toBeTruthy();
+        expect(connect().getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("stays open when the click ends a selection of its own words", async () => {
+        await openGmail();
+        const name = tile("gmail").querySelector(".connector-card-name")!;
+        const selected = vi.spyOn(window, "getSelection");
+        try {
+            selected.mockReturnValue({ isCollapsed: false, anchorNode: name.firstChild } as unknown as Selection);
+            fireEvent.click(name);
+            expect(connect().getAttribute("aria-expanded")).toBe("true");
+            // Words selected somewhere else don't hold it open.
+            selected.mockReturnValue({ isCollapsed: false, anchorNode: document.body } as unknown as Selection);
+            fireEvent.click(name);
+            expect(connect().getAttribute("aria-expanded")).toBe("false");
+        } finally {
+            selected.mockRestore();
+        }
+    });
+
+    it("stays open through clicks inside the section it opened", async () => {
+        const opened = await openGmail();
+        fireEvent.click(opened);
+        fireEvent.click(opened.closest(".ui-card-detail")!);
+        expect(section()).toBeTruthy();
+        expect(connect().getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("keeps one control for the keyboard and screen readers, with none nested and no second tab stop", async () => {
+        render(() => <ConnectorsList />);
+        await ready();
+        const card = tile("gmail");
+        expect([...card.querySelectorAll("button, a, input, [tabindex], [role=button]")]).toEqual([connect()]);
+        expect(card.hasAttribute("tabindex")).toBe(false);
+        expect(card.getAttribute("role")).toBeNull();
+        expect(connect().querySelector("button")).toBeNull();
+    });
+
+    it("shows the pointer on the whole tile, and marks it when its button has the keyboard", () => {
+        const css = sass.compile(join(__dirname, "connector-card.scss")).css;
+        expect(css).toMatch(/\n\.connector-card \{[^}]*cursor: pointer;/);
+        expect(css).toContain(".connector-card:not(.is-connected):has(.connector-card-square:focus-visible)");
     });
 });
