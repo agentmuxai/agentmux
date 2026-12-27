@@ -8,14 +8,15 @@
 use std::time::Duration;
 
 use serde::Deserialize;
+use tokio::time::Instant;
 
 use super::close_pane::{self, CloseOpts};
 use super::log::{SagaOutcome, UnresolvedSaga};
 use crate::server::AppState;
 
-/// How long the start waits for one close. Nothing of the last run is left to stop, so it takes a moment; one that takes
-/// longer (a container that is slow to stop) goes on beside the start, as a close the person makes does.
-const START_WAITS: Duration = Duration::from_secs(5);
+/// How long the start waits for all of them together. Nothing of the last run is left to stop, so each takes a moment; what
+/// takes longer (a container that is slow to stop) goes on beside the start, as a close the person makes does.
+pub(super) const START_WAITS: Duration = Duration::from_secs(5);
 
 /// What the close was asked, as its row in the saga log says.
 #[derive(Deserialize)]
@@ -37,8 +38,8 @@ pub(super) fn cut_off_close(saga: &UnresolvedSaga) -> Option<CutOffClose> {
 
 /// Close again what the close had not got to, by the same path, so an agent it would have parked is parked. The row stays
 /// `running` until that is done: a start that is itself cut off leaves it to the next one. Should it fail, the blocks are
-/// in the pane the start gave them.
-pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose) {
+/// in the pane the start gave them. The start waits for it no longer than `until`.
+pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose, until: Instant) {
     let st = state.clone();
     let closing = tokio::spawn(async move {
         let outcome = match close_what_is_left(&st, close).await {
@@ -55,7 +56,7 @@ pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose) {
             tracing::warn!(saga_id, "[saga] recording a finished pane close failed: {e}");
         }
     });
-    if tokio::time::timeout(START_WAITS, closing).await.is_err() {
+    if tokio::time::timeout_at(until, closing).await.is_err() {
         tracing::warn!(saga_id, "[saga] a pane close of the last run takes long; the start goes on beside it");
     }
 }

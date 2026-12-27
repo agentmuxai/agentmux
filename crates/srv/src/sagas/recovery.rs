@@ -73,10 +73,11 @@ pub async fn compensate_unresolved(state: &AppState) -> Result<usize, String> {
     );
 
     let mut resumed = 0usize;
+    let closes_until = tokio::time::Instant::now() + cut_off_close::START_WAITS;
     for saga in &unresolved {
         // Nothing of it is undone: what the person closed stays closed.
         if let Some(close) = cut_off_close::cut_off_close(saga) {
-            cut_off_close::finish(state, saga.saga_id, close).await;
+            cut_off_close::finish(state, saga.saga_id, close, closes_until).await;
             resumed += 1;
             continue;
         }

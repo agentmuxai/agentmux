@@ -188,6 +188,39 @@ async fn finishing_a_close_leaves_the_rest_of_the_tab_as_it_was() {
     }
 }
 
+/// The start waits 5 s for all the closes together, not for each, and those that take longer are finished beside it.
+#[tokio::test(start_paused = true)]
+async fn two_closes_that_are_slow_again_hold_the_start_no_longer_than_one() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    let first = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    let second = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+    show(&state, &tabs[0], leaf(&shown, 10.0)).await;
+    for slow in [&first, &second] {
+        close_cut_off(&state, &[slow], slow, Default::default()).await;
+        blockcontroller::register_controller(slow, Arc::new(SlowStop(slow.to_string())));
+    }
+
+    let started = tokio::time::Instant::now();
+    let next = next_start(&state, true).await;
+    let waited = started.elapsed();
+
+    assert!(waited >= Duration::from_secs(5) && waited < Duration::from_secs(6), "the start waited {waited:?}");
+    assert_eq!(closes(&next)[..2], ["running", "running"], "neither is done yet");
+    // Each takes SlowStop's minute from its own start.
+    tokio::time::timeout(Duration::from_secs(120), async {
+        while !next.saga_log.unresolved_sagas().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("both closes end beside the start");
+    assert!(!stored(&next, &first) && !stored(&next, &second), "and close their blocks");
+    assert_eq!(stored_tab(&next, &tabs[0]).0, vec![shown.clone()]);
+    assert!(on_screen(&next, &tabs[0], &shown));
+}
+
 #[tokio::test]
 async fn an_agent_the_cut_off_close_had_parked_is_kept_and_the_rest_is_closed() {
     let state = test_state();
