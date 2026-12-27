@@ -487,6 +487,41 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
     });
 });
 
+describe("resolveUnavailable: busy provider retry vs unreachable API", () => {
+    it("says the provider is busy and when AgentMux sends again when retrying after a busy answer", () => {
+        const d = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(d.kind).toBe("api_offline");
+        expect(d.title).toBe("Antigravity is busy");
+        expect(d.sentence).toBe("Antigravity is busy. AgentMux sends your message again in about 30 s.");
+        expect(d.primary).toBe("stop_retrying");
+    });
+
+    it("keeps Can't reach when the API is offline or not a busy refusal", () => {
+        const offline = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: true, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(offline.title).toBe("Can't reach Antigravity");
+        expect(offline.sentence).toContain("isn't answering");
+
+        const plainRetry = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true },
+            })
+        )!;
+        expect(plainRetry.title).toBe("Can't reach Claude");
+        expect(plainRetry.sentence).toContain("isn't answering");
+    });
+});
+
 describe("the small pure pieces", () => {
     it("knows the classes the panel owns", () => {
         expect(isAbsorbedFailure("auth")).toBe(true);

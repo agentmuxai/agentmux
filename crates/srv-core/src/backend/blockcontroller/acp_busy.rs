@@ -163,12 +163,8 @@ impl AcpStdoutReader {
     }
 
     /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
-    /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
-    pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
-        !matches!(self.answer_busy_outcome(said, retry_after), Busy::Superseded)
-    }
-
-    fn answer_busy_outcome(&self, said: &str, retry_after: Option<u64>) -> Busy {
+    /// spent.
+    pub(super) fn answer_busy_outcome(&self, said: &str, retry_after: Option<u64>) -> Busy {
         let outcome = self.retry_busy_turn(said, retry_after);
         if matches!(outcome, Busy::Spent) {
             let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
@@ -306,11 +302,18 @@ impl BusyWait {
             }
             inner.busy_retry = None;
         }
-        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
         match wait {
-            Some(_) => self.send_again(),
+            Some(_) => {
+                // Publish the resent turn as active before clearing the retry banner: otherwise the pane sees the retry
+                // clear while still idle and releases a message typed during the wait ahead of the resent turn's answer.
+                self.send_again();
+                crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+            }
             // The switch was refused with every wait already spent.
-            None => self.give_up(),
+            None => {
+                crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+                self.give_up();
+            }
         }
     }
 
@@ -367,7 +370,7 @@ impl BusyWait {
     }
 
     /// Send the same prompt again, when the turn is still the one that was busy.
-    fn send_again(self) {
+    fn send_again(&self) {
         let mut inner = self.inner.lock().unwrap();
         // No prompt in flight, nothing queued, and the last thing sent is the one waiting (a newer message the person sent
         // in the wait changed it), on a process that is still there.

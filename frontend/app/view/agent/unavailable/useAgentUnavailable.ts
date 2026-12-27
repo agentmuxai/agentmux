@@ -219,7 +219,18 @@ function readFacts(args: {
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
-        api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+        api: {
+            offline: api === "offline",
+            degraded: api === "degraded",
+            retrying: retry !== null,
+            retryBusy:
+                retry !== null &&
+                (retry.errorStatus === 429 ||
+                    retry.errorStatus === 529 ||
+                    retry.error === "rate_limit" ||
+                    retry.error === "overloaded_error"),
+            retryInMs: retry ? Math.max(0, retry.nextRetryAt - Math.max(args.now, Date.now())) : undefined,
+        },
         accountRemoved: revoked,
         moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
