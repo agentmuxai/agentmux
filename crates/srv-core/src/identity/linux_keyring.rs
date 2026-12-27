@@ -146,9 +146,14 @@ fn unlock_now() -> bool {
     false
 }
 
+/// Whether the lock is why something sealed with the Vault key can't be read: it isn't once the key has been read.
+pub fn keeps_the_vault_key() -> bool {
+    crate::backend::vault::seal::cached().is_none() && is_locked()
+}
+
 /// What a person is told to do when something sealed with the Vault key can't be read.
 pub fn vault_key_fix() -> &'static str {
-    if is_locked() {
+    if keeps_the_vault_key() {
         return "unlock your keyring with Unlock in the Vault and open it again";
     }
     "restore the Vault key and open it again"

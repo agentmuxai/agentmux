@@ -1055,7 +1055,7 @@ pub fn keyring_state() -> KeyringState {
 /// What a sign-in is told when a login's one-time code seed can't be read: the lock when that is why, else that there
 /// is none.
 pub fn no_code_seed(read_error: String) -> String {
-    if seal::cached().is_none() && crate::identity::linux_keyring::is_locked() {
+    if crate::identity::linux_keyring::keeps_the_vault_key() {
         return read_error;
     }
     "this login has no one-time code seed saved, so no code was typed".to_string()
