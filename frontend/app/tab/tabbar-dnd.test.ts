@@ -162,7 +162,7 @@ describe("insertionPointToIndex", () => {
 describe("decideTabRelease", () => {
     const strip = { left: 0, right: 500, top: 0, bottom: 30 };
     const ip = { beforeTabId: "tab-a", afterTabId: "tab-b" };
-    const base = { escaped: false, ip, stripRect: strip, tabCount: 3, draggedTabId: "tab-c", canTearOff: true };
+    const base = { escaped: false, ip, stripRect: strip, tabCount: 3, draggedTabId: "tab-c", canTearOff: true, viewportWidth: 800 };
     const at = (clientX: number, clientY: number) => ({ clientX, clientY });
 
     test("a release inside the strip with an insertion point reorders", () => {
@@ -177,13 +177,35 @@ describe("decideTabRelease", () => {
         expect(decideTabRelease({ ...base, input: at(200, 30 + TEAR_PAST_PX + 1) })).toBe("tear-off");
     });
 
-    test("within TEAR_PAST_PX below the strip does nothing", () => {
-        expect(decideTabRelease({ ...base, input: at(200, 30 + TEAR_PAST_PX) })).toBe("none");
+    test("within TEAR_PAST_PX below the strip stays", () => {
+        expect(decideTabRelease({ ...base, input: at(200, 30 + TEAR_PAST_PX) })).toBe("stay");
     });
 
-    test("beside or above the strip does nothing", () => {
-        expect(decideTabRelease({ ...base, input: at(600, 15) })).toBe("none");
-        expect(decideTabRelease({ ...base, input: at(200, -20) })).toBe("none");
+    // The margin above and to the sides is one tab's height: the strip's, 30 here.
+    test.each([
+        ["beside the strip, in the window", 600, 15, "stay"],
+        ["just above the window", 200, -1, "stay"],
+        ["above, at the margin", 200, -30, "stay"],
+        ["above, past the margin", 200, -31, "outside"],
+        ["left, at the margin", -30, 15, "stay"],
+        ["left, past the margin", -31, 15, "outside"],
+        ["right, at the margin", 829, 15, "stay"],
+        ["right, past the margin", 830, 15, "outside"],
+        ["on a monitor above and to the left", -1500, -900, "outside"],
+    ])("a release %s", (_where, x, y, release) => {
+        expect(decideTabRelease({ ...base, input: at(x, y) })).toBe(release);
+    });
+
+    test("below the strip tears off beside the window too", () => {
+        expect(decideTabRelease({ ...base, input: at(1200, 200) })).toBe("tear-off");
+        expect(decideTabRelease({ ...base, input: at(-400, 200) })).toBe("tear-off");
+    });
+
+    test("a maximized window: its top edge is still the strip, and a monitor above is outside", () => {
+        const wide = { ...base, viewportWidth: 1920, stripRect: { left: 0, right: 1500, top: 0, bottom: 30 } };
+        expect(decideTabRelease({ ...wide, input: at(200, 0) })).toBe("reorder");
+        expect(decideTabRelease({ ...wide, input: at(1700, 0) })).toBe("stay");
+        expect(decideTabRelease({ ...wide, input: at(200, -500) })).toBe("outside");
     });
 
     test("a lone tab never tears off", () => {
