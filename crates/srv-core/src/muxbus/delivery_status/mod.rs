@@ -131,6 +131,14 @@ fn note_refused_read(machine: &mut Machine, broker: Option<&CredentialState>, no
     }
 }
 
+/// A call a person made was just refused for a locked keyring: the status says so now, not up to a tick later, so that
+/// what offered the call shows why.
+pub fn keyring_refused_a_call() {
+    if crate::identity::linux_keyring::seen_locked() {
+        set_keyring_locked(true);
+    }
+}
+
 fn set_keyring_locked(locked: bool) {
     let broker = broker_state();
     let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_keyring_locked(locked, broker.as_ref(), now_ms());

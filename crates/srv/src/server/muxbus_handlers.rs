@@ -697,7 +697,8 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
         "muxbus.disconnect: signing out, clearing the stored sign-in"
     );
     // Before anything is told or ended: a locked keyring would keep the sign-in, so it stays signed in.
-    if crate::identity::linux_keyring::is_locked() {
+    if crate::identity::linux_keyring::refuse_while_locked().is_err() {
+        crate::muxbus::delivery_status::keyring_refused_a_call();
         return Err(format!("muxbus.disconnect: {}", crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED));
     }
     // The presence goodbye goes first: it needs the sign-in
