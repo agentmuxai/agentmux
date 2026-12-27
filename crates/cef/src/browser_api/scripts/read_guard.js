@@ -42,6 +42,13 @@
     const holds = (el) => {
         const tag = el.localName;
         if (tag === "input") return !NO_TEXT.has(el.type) && (el.value !== "" || (el.getAttribute("value") ?? "") !== "");
+        if (tag === "select") {
+            // One the page marked, or one that was chosen. An untouched list with none marked shows its first entry that can be
+            // chosen, so a person who picks just that one can't be told from it: such a choice is not covered.
+            const entries = [...el.options];
+            const untouched = !el.multiple && !entries.some((o) => o.defaultSelected) && el.selectedIndex === entries.findIndex((o) => !o.disabled);
+            return !untouched && entries.some((o) => o.selected && o.value !== "");
+        }
         if (tag === "textarea") return el.value !== "" || el.defaultValue !== "";
         return el.isContentEditable && !el.parentElement?.isContentEditable && el.textContent !== "";
     };
@@ -55,16 +62,22 @@
         }
     };
     const isFrame = (el) => ["iframe", "frame", "object"].includes(el.localName);
-    const isField = (el) => ["input", "textarea"].includes(el.localName) || el.isContentEditable;
+    const isField = (el) => ["input", "textarea", "select"].includes(el.localName) || el.isContentEditable;
 
     // All the host judges a field by, with its label (`why_no_script` in read_script.rs; a test there compares the two): whoever
     // adds something to that judgement adds it here. Only this is told and compared, so a box that sets its own height is read.
     const JUDGED = new Set(["type", "name", "id", "autocomplete", "aria-label", "placeholder", "data-agentmux-vault"]);
     // `root` is the document or shadow root the field is in: the browser stops getRootNode in the script's step, and getElementById.
     const label = (el, root) => {
+        // Without what a dropdown lists, when the label is around it: its entries don't say what it is for, and they can still load.
+        const text = (n) => (n === el ? " " : n.nodeType === 3 ? n.data : [...n.childNodes].map(text).join(""));
+        const words = (n) => (el.localName === "select" ? text(n) : n.textContent);
         const byId = (id) => root.querySelector(`[id="${id.replace(/["\\]/g, "\\$&")}"]`);
-        const byIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && byId(id)?.textContent) || "");
-        return [...(el.labels ?? [])].map((l) => l.textContent).concat(byIds, el.getAttribute("aria-label") ?? "").join(" ").replace(/\s+/g, " ").trim();
+        const byIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => {
+            const by = id && byId(id);
+            return by ? words(by) : "";
+        });
+        return [...(el.labels ?? [])].map(words).concat(byIds, el.getAttribute("aria-label") ?? "").join(" ").replace(/\s+/g, " ").trim();
     };
     // A field as the host is told of it, and as it is compared with that in the script's step. Never what it holds.
     const described = (el, root) => {
