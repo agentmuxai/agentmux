@@ -23,6 +23,7 @@ import {
     seededCreatedBlock,
     spikeWidgets,
     STORY_DONE,
+    storyRunning,
 } from "./seed";
 import { attachShell, runsShell, terminalEvent, type ShellState, typeInto } from "./shell";
 import { addToTab, answerTabs, tabFor } from "./tabs";
@@ -45,7 +46,7 @@ export function createStore(mode: "empty" | "seed"): {
     put: (obj: Obj) => void;
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
-    made: { agents: number };
+    made: { agents: number; blocks: number };
     settings: Obj;
     saved: Record<string, string>;
     shells: Record<string, ShellState>;
@@ -62,7 +63,7 @@ export function createStore(mode: "empty" | "seed"): {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
     const seeded = new Set(seed.keys());
-    let blockSeq = 0;
+    const made = { agents: 0, blocks: 0 };
     return {
         get: (oref) => copy.get(oref),
         put(obj) {
@@ -70,9 +71,9 @@ export function createStore(mode: "empty" | "seed"): {
             copy.set(oref, obj);
         },
         seeded: (oref) => seeded.has(oref),
-        nextBlockId: () => `block-made-${++blockSeq}`,
-        /** How many second views of an agent have been made, so each shows the next teammate. */
-        made: { agents: 0 },
+        nextBlockId: () => `block-made-${++made.blocks}`,
+        /** Blocks made so far, and second views of an agent among them, so each shows the next teammate. */
+        made,
         // No first-run factory card over the board, no countdown that answers for the visitor, no language server,
         // and no looping alert for the open question: the activity beeps stay, a web page has no business ringing.
         settings: {
@@ -422,6 +423,15 @@ function appended(store: DemoStore, from: number): Obj[] {
 
 /** When each later step of the story happens after the answer, in milliseconds. */
 const STORY_STEPS = [2500, 5500, 8000];
+
+/** After a reload, the work that followed the answer has no timers left to play it: the rest is written at once. */
+export function finishStory(store: DemoStore): void {
+    if (!storyRunning(store.story)) return;
+    const from = store.story.phase ?? 1;
+    store.story.phase = STORY_DONE;
+    appended(store, from);
+    store.story.busy = (store.story.busy ?? []).filter((slug) => slug !== ASKER);
+}
 
 /** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
 function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; delay?: number; later?: LaterEvents[] } {

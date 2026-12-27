@@ -73,7 +73,7 @@ const PLAIN_OPENERS = [
     "#look# {job}. #aside#",
 ];
 const JOKE_CLOSERS = [
-    "{done}, in a universe that lasts until you refresh.",
+    "{done}, in a universe made entirely of props.",
     "{done}. The commits are imaginary, the satisfaction is not.",
     "{done}. No servers were bothered.",
     "{done}, and nothing left this page.",
