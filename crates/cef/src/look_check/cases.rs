@@ -227,6 +227,7 @@ const TURNS: &[(&str, &str, &str, &str)] = &[
     ("the text it is named by", TOP, "by.textContent = on ? 'Card number' : 'City'", "document.querySelector('#by').textContent === 'Card number'"),
     ("the label it is in", TOP, "(on ? other : plain).append(f)", "f.parentElement.id === 'other'"),
     ("its type, in a frame", "document.querySelector('iframe').contentDocument.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+    ("a dropdown's name", "document.querySelector('#m')", "f.selectedIndex = 1; f.name = on ? 'cc-exp-month' : 'town'", "f.name === 'cc-exp-month'"),
     ("its type, in a shadow root", "document.querySelector('#host').shadowRoot.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
 ];
 const TOP: &str = "document.querySelector('#f')";
@@ -244,6 +245,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.stored_values_stay_hidden().await;
     c.a_frame_added_all_the_time_gives_nothing_away().await;
     c.secret_fields_and_shown_secrets_stop_a_read().await;
+    c.a_chosen_secret_in_a_dropdown_stops_a_read().await;
     c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
     c.a_field_that_only_looks_different_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
@@ -407,6 +409,25 @@ impl Check {
         self.expect(once.as_ref().is_err_and(|e| e.contains("shows a secret once")), "refused on a page that shows a secret once", &once);
         let watched = self.watch(1.0).await;
         self.expect(watched.as_ref().is_err_and(|e| e.contains("shows a secret once")), "a watch is refused there too", &watched);
+    }
+
+    async fn a_chosen_secret_in_a_dropdown_stops_a_read(&mut self) {
+        for (what, change, reads) in [
+            ("a card form nobody has touched", "1", true),
+            ("one with a month chosen", "card.selectedIndex = 1", false),
+            ("one whose month the page marked", "card.innerHTML = '<option selected>01</option><option>07</option>'", false),
+            ("one whose first entry can't be chosen, untouched", "card.innerHTML = '<option disabled>Month</option><option>01</option>'", true),
+            ("one with a month chosen, in a frame", "const d = document.createElement('iframe'), c = card; document.body.append(d); d.contentDocument.body.append(c); c.selectedIndex = 1", false),
+            ("a chosen country", "country.selectedIndex = 1", true),
+            ("a list with a card number among its entries", "papers.selectedIndex = 1", true),
+            ("a list that keeps loading its entries", "country.selectedIndex = 1; setInterval(() => country.append(new Option('More')), 1)", true),
+        ] {
+            self.open("/lists").await;
+            self.page(&format!("{change}; 1")).await;
+            let answer = self.read("document.title").await;
+            let ok = if reads { answer.as_ref().is_ok_and(|a| a["text"] == "lists") } else { answer.as_ref().is_err_and(|e| e.contains("holds something") && e.contains("card")) };
+            self.expect(ok, &format!("{}: {what}", if reads { "read" } else { "not read" }), &answer);
+        }
     }
 
     async fn a_field_that_turns_into_a_secret_one_gives_nothing_away(&mut self) {

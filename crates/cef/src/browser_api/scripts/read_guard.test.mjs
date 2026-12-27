@@ -103,6 +103,16 @@ describe("read_guard: the check in the same step as the script", () => {
         expect(run("1")).toBe(1);
     });
 
+    it("goes on when a chosen dropdown gets more entries, and stops when it has become another one", () => {
+        guard("<label id=l>Town <select name=town><option>A<option>B</select></label>", (doc) => (doc.querySelector("select").selectedIndex = 1));
+        window.check.allow();
+        const list = window.document.querySelector("select");
+        list.append(new window.Option("Card number"));
+        expect(run("1")).toBe(1);
+        list.name = "cc-exp-month";
+        expect(() => run("1")).toThrow("the page changed");
+    });
+
     it("can't be taken away by a function the script declares", () => {
         window.document.body.append(window.document.createElement("iframe"));
         expect(() => run("function Set(){ return { has: () => true, add() {} } }\nfunction Error(){}\n1")).toThrow("the page changed");
@@ -177,6 +187,21 @@ describe("read_guard: the fields it answers", () => {
         expect(fields[0]).toEqual({ localName: "input", attributes: ["type", "password", "name", "pw"], label: "Password" });
         expect(fields[1].label).toBe("Note");
         expect(JSON.stringify(fields)).not.toMatch(/made-up/);
+    });
+
+    it("are a dropdown when something in it was chosen, without the texts of its entries", () => {
+        const month = (options) => `<label>Expiry <select name=cc-exp-month>${options}</select></label>`;
+        const choose = (at) => (doc) => (doc.querySelector("select").selectedIndex = at);
+        guard(month("<option>01<option>07"));
+        expect(fields).toEqual([]);
+        guard(month("<option disabled>Month<option>01"));
+        expect(fields).toEqual([]);
+        guard(month("<option value=''>Month<option>01"), choose(0));
+        expect(fields).toEqual([]);
+        for (const [options, before] of [["<option>01<option>07", choose(1)], ["<option selected>01<option>07"]]) {
+            guard(month(options), before);
+            expect(fields).toEqual([{ localName: "select", attributes: ["name", "cc-exp-month"], label: "Expiry" }]);
+        }
     });
 
     it("are found in a frame and in a shadow root", () => {

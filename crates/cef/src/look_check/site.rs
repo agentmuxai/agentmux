@@ -64,8 +64,13 @@ const LOGIN: &str = r#"<title>login</title><form><label>User <input id=user name
 /// Ordinary fields that hold something, for [`super::cases`] to turn into secret ones and back all the time.
 const FORM: &str = r#"<title>form</title><b id=by>City</b><label id=plain>City <input id=f name=q value=made-up-typed aria-labelledby=by></label>
 <label id=other>Card number </label><textarea id=note>made-up-note</textarea><iframe src=/field></iframe><div id=host></div>
+<select id=m name=town><option>Town</option><option>made-up-typed</option></select>
 <script>host.attachShadow({ mode: "open" }).innerHTML = "<input id=f name=q value=made-up-typed>";</script>"#;
-const FIELD: &str = "<title>field</title><input id=f name=q value=made-up-typed>";
+const FIELD: &str = "<title>field</title><input id=f name=q value=made-up-typed><select id=m><option>Month</option><option>made-up-typed</option></select>";
+/// Dropdowns: one for a card's month that nobody chose in, as a page has it, and two ordinary ones.
+const LISTS: &str = r#"<title>lists</title><form><label>Card expiry <select id=card name=cc-exp-month autocomplete=cc-exp-month><option>01</option><option>07</option></select></label>
+<label>Country <select id=country name=country><option>Here</option><option>There</option></select></label>
+<label>You have <select id=papers name=papers><option>Nothing</option><option>Passport number</option><option>Card number</option></select></label></form>"#;
 const ONCE: &str = "<title>once</title><h1>Your new key</h1><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code>";
 const STILL: &str = "<title>still</title><p>nothing moves here</p>";
 
@@ -107,6 +112,7 @@ async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl Into
         "/login" => LOGIN,
         "/form" => FORM,
         "/field" => FIELD,
+        "/lists" => LISTS,
         "/once" => ONCE,
         "/still" => STILL,
         "/shop.js" => return ([(header::CONTENT_TYPE, "text/javascript"), (header::CONTENT_SECURITY_POLICY, "")], SHOP_JS.to_string()),
