@@ -201,19 +201,61 @@ async fn a_refused_handshake_publishes_no_failure_event() {
     assert_eq!(p.failure(), None);
 }
 
-/// A busy error whose prompt was superseded by a newer message (`Busy::Superseded`) publishes no failure event:
-/// a live `rate_limited` event would end the newer turn and arm automatic resend over it.
+/// A busy error whose prompt was superseded by a newer message queued via `submit_input` (`Busy::Superseded`):
+/// the newer prompt is flushed and runs, no failure event is published, no `TURN_ENDED_BY_ERROR` is written, the
+/// error text itself stays in the transcript, and the newer prompt ends cleanly with `end_turn`.
 #[tokio::test]
 async fn a_superseded_busy_error_publishes_no_failure_event() {
     let mut p = pane("agy");
     p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
     let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
-    // Person sent a newer message while the first was in flight.
-    p.controller.inner.lock().unwrap().pending_prompt = Some("newer".to_string());
+    // Person sent a newer message while the first was in flight (queued until the first resolves).
+    p.controller.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+    assert!(p.sent.try_recv().is_err(), "second prompt waits while first is in flight");
+
     let busy_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
     p.reader.handle_line(busy_err.to_string());
+
+    let second_line = p.sent.try_recv().expect("second prompt flushed when first resolved");
+    assert!(second_line.contains("second"));
+    assert!(p.controller.health_monitor.is_active_turn(), "second turn is running");
     assert!(p.failure_events().is_empty());
     assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("429 Too Many Requests"), "error text stays in the conversation");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
+
+    p.answer_line(&second_line, "done");
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+}
+
+/// A plain prompt error while a newer message is already queued via `submit_input`: the queued prompt is flushed
+/// and runs without being ended by a failure event or late `TURN_ENDED_BY_ERROR`, the error text stays in the
+/// transcript, and the newer turn ends cleanly with `end_turn`.
+#[tokio::test]
+async fn a_plain_error_with_a_queued_next_prompt_does_not_fail_the_new_turn() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    p.controller.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+    assert!(p.sent.try_recv().is_err(), "second prompt waits while first is in flight");
+
+    let plain_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32000, "message": "stand-in refuses this." } });
+    p.reader.handle_line(plain_err.to_string());
+
+    let second_line = p.sent.try_recv().expect("second prompt flushed when first resolved");
+    assert!(second_line.contains("second"));
+    assert!(p.controller.health_monitor.is_active_turn(), "second turn is running");
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("stand-in refuses this."), "error text stays in the conversation");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
+
+    p.answer_line(&second_line, "done");
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
 }
 
 /// An error answering a prompt srv itself cancelled (`srv_cancelled_prompts`) publishes no failure event.

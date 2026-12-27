@@ -82,6 +82,9 @@ struct LineState {
     /// srv is waiting to resend this busy prompt itself (`Busy::Retrying`): do not write `TURN_ENDED_BY_ERROR` so the
     /// pane does not show "Failed" during the wait.
     busy_retrying: bool,
+    /// A queued prompt was flushed as this turn ended and is already in flight: do not publish a live failure or write
+    /// `TURN_ENDED_BY_ERROR` for the old turn over the running new one.
+    next_in_flight: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -1026,6 +1029,7 @@ impl AcpStdoutReader {
                     self.auto_compact_if_due();
                 }
                 self.flush_queued_prompt();
+                state.next_in_flight = !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty();
             }
         }
     }
@@ -1140,7 +1144,7 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error && !state.busy_retrying {
+            if state.turn_ended_by_error && !state.busy_retrying && !state.next_in_flight {
                 let end = format!("{}\n", TURN_ENDED_BY_ERROR);
                 super::super::shell::handle_append_block_file(
                     broker,

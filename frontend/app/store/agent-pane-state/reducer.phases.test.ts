@@ -990,6 +990,51 @@ describe("agent-pane-state reducer", () => {
             expect(done.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 300 });
             expect(done.sessionStats).toEqual({});
         });
+
+        it("queued next prompt after an old turn error: stays working during the new turn and ends in Done.completed", () => {
+            const mkLedger = (turnId: number, active: boolean) => ({
+                turnId,
+                seq: 1,
+                origin: null,
+                trigger: null,
+                absorbed: [],
+                startedAtMs: 100,
+                passes: 1,
+                active,
+                inputs: 1,
+                countedPasses: 0,
+                outputTokens: 0,
+                costUsd: 0,
+                steps: 0,
+                durationApiMs: 0,
+                lastPassEndedAtMs: null,
+                settleUntilMs: null,
+                endedAtMs: null,
+                end: null,
+            });
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            const t1 = update(s1, { type: "TurnObserved", ledger: mkLedger(1, true) }, 115).state;
+            // Old turn errored while a queued prompt flushed immediately: srv starts turn 2, writes the old error text
+            // without TURN_ENDED_BY_ERROR, and publishes no AgentFailed for turn 1.
+            const t2 = update(t1, { type: "TurnObserved", ledger: mkLedger(2, true) }, 120).state;
+            const errText = update(t2, { type: "StreamFlushObserved", addedCount: 1, at: 125 }).state;
+            expect(errText.turnPhase.kind).toBe("Streaming");
+            expect(isWorking(errText)).toBe(true);
+            // New turn streams its answer and finishes cleanly.
+            const reply = update(errText, { type: "StreamFlushObserved", addedCount: 1, at: 150 }).state;
+            expect(reply.turnPhase.kind).toBe("Streaming");
+            const done = update(reply, { type: "TurnEnd", stats: {} }, 200).state;
+            expect(done.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
+
+            // By contrast, a late failed TurnEnd arriving after turn 2 is already active would trap the new turn in
+            // Done.errored (new output does not revive errored), which is why srv suppresses TURN_ENDED_BY_ERROR when
+            // the queued next prompt is already in flight.
+            const lateEnd = update(t2, { type: "TurnEnd", stats: null, failed: true }, 125).state;
+            expect(lateEnd.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 125 });
+            const stuckOnOutput = update(lateEnd, { type: "StreamFlushObserved", addedCount: 1, at: 150 }).state;
+            expect(stuckOnOutput.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 125 });
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────
