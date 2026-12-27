@@ -12,10 +12,12 @@ const BLOCKING_WAIT: Duration = Duration::from_secs(2);
 /// cancelled, and it lasts as long as any process holds the terminal open, so one that ignored the
 /// hang-up would keep srv alive after its shutdown until something killed it.
 pub fn end_runtime(runtime: tokio::runtime::Runtime) {
+    // Less than the whole wait when the shutdown has already used most of the launcher's.
+    let wait = super::shutdown_deadline::within_exit_wait(BLOCKING_WAIT);
     let started = Instant::now();
-    runtime.shutdown_timeout(BLOCKING_WAIT);
-    if started.elapsed() >= BLOCKING_WAIT {
-        eprintln_lossy!("shutdown: a blocking task was still running after {BLOCKING_WAIT:?}; exiting without it");
+    runtime.shutdown_timeout(wait);
+    if started.elapsed() >= wait {
+        eprintln_lossy!("shutdown: a blocking task was still running after {wait:?}; exiting without it");
     }
 }
 

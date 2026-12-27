@@ -680,7 +680,8 @@ pub async fn shut_down(
     }
     // The helper container of Docker Desktop's gateway forwarder ends with this srv: its secret was made for this launch.
     if let Some(cm) = state.container_manager.get().await {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), backend::container::gateway_fwd::remove(&cm)).await;
+        let wait = super::shutdown_deadline::within_exit_wait(std::time::Duration::from_secs(3));
+        let _ = tokio::time::timeout(wait, backend::container::gateway_fwd::remove(&cm)).await;
     }
     tracing::info!("shutdown: container gateway removed");
     #[cfg(unix)]
