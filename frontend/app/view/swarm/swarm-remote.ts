@@ -61,6 +61,8 @@ export interface RemoteChannel {
     /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
+    /** One of my own computers that has not ticked Watch for this one. */
+    my_computer?: boolean;
 }
 
 export interface RemoteHost {
@@ -103,6 +105,8 @@ export interface RemoteSection {
     host: string;
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
+    /** It is my own computer, and has not ticked Watch for this one. */
+    myComputer?: boolean;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
     badge: string;
@@ -156,6 +160,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
                 key: `${host.host_id}/${ch.channel}`,
                 host: host.display_name,
                 pairedComputer: ch.paired_computer,
+                myComputer: ch.my_computer,
                 title: channelsOnHost > 1 ? `${host.display_name} · ${ch.channel}` : host.display_name,
                 badge: BADGES[host.tier] ?? host.tier,
                 tier: host.tier,

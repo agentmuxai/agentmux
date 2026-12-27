@@ -74,6 +74,13 @@ describe("a remote row in the Swarm", () => {
         expect(opened).toEqual([]);
     });
 
+    it("says my own computer has not ticked Watch, and asks for no link", async () => {
+        const mine = row();
+        mine.section.myComputer = true;
+        const { d } = deps();
+        expect(await openRemoteRow(mine, d)).toEqual({ kind: "not_ticked" });
+    });
+
     it("pairs with the link that was pasted, then opens the pane on the computer it paired with", async () => {
         const { d, opened } = deps();
         const computer = await pairRemoteRow("  agentmux://pair?x  ", d);

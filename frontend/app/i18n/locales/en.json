@@ -5118,6 +5118,8 @@
     "swarm.remote.pairButton": "Pair and watch",
     "swarm.remote.pairing": "Pairing…",
     "swarm.remote.cancel": "Cancel",
+    "swarm.remote.tickThere": "{{host}} does not let this computer watch its agents yet. On {{host}}, open the network panel in its status bar, then this computer's May do here, and turn on Watch my agents. If there is no such switch, update AgentMux there.",
+    "swarm.remote.close": "Close",
     "swarm.remote.failed": "Couldn't open that agent: {{message}}",
     "swarm.select.fleet": "Select for a fleet action (broadcast/stop)",
     "swarm.bucket.todos": "Todos",

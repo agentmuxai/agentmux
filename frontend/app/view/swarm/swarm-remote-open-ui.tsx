@@ -3,7 +3,7 @@
 
 /**
  * The click and Enter on another computer's agent in the Swarm, and the small panel under the row when this computer
- * is not paired with that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
+ * can't watch that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
  */
 
 import { tip } from "@/app/element/tip";
@@ -17,6 +17,8 @@ interface RemoteOpenState {
     openable: Accessor<boolean>;
     /** The row is asking for the host's pairing link. */
     pairing: Accessor<boolean>;
+    /** The row is my own computer's, which has not ticked Watch: it says where to. */
+    notTicked: Accessor<boolean>;
     busy: Accessor<boolean>;
     error: Accessor<string>;
     activate(): Promise<void>;
@@ -27,6 +29,7 @@ interface RemoteOpenState {
 /** One row's open-or-pair state. */
 export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps = realOpenDeps): RemoteOpenState {
     const [pairing, setPairing] = createSignal(false);
+    const [notTicked, setNotTicked] = createSignal(false);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal("");
     const run = async (work: () => Promise<void>) => {
@@ -44,12 +47,15 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
     return {
         openable: () => isOpenable(row()),
         pairing,
+        // Once it is ticked there, the row can be opened and the line is gone.
+        notTicked: () => notTicked() && !row().section.pairedComputer,
         busy,
         error,
         activate: () =>
             run(async () => {
                 const outcome = await openRemoteRow(row(), deps);
                 setPairing(outcome.kind === "unpaired");
+                setNotTicked(outcome.kind === "not_ticked");
             }),
         pair: (code) =>
             run(async () => {
@@ -61,6 +67,7 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
             }),
         cancel: () => {
             setPairing(false);
+            setNotTicked(false);
             setError("");
         },
     };
@@ -92,8 +99,16 @@ export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }
         void props.open.pair(input?.value ?? "");
     };
     return (
-        <Show when={props.open.pairing() || props.open.error()}>
+        <Show when={props.open.pairing() || props.open.notTicked() || props.open.error()}>
             <form class="swarm-remote-pair" onSubmit={submit} role="group">
+                <Show when={props.open.notTicked()}>
+                    <p class="swarm-remote-pair-hint">{t("swarm.remote.tickThere", { host: props.row.section.host })}</p>
+                    <div class="swarm-remote-pair-entry">
+                        <Button type="button" onClick={() => props.open.cancel()}>
+                            {t("swarm.remote.close")}
+                        </Button>
+                    </div>
+                </Show>
                 <Show when={props.open.pairing()}>
                     <p class="swarm-remote-pair-hint">{t("swarm.remote.pairHint", { host: props.row.section.host })}</p>
                     <div class="swarm-remote-pair-entry">

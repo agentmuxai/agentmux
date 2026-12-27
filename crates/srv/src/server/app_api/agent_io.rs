@@ -92,6 +92,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
     let lan_discovery = state.lan_discovery.clone();
     let http = state.local_http_client.clone();
     let id_store = state.id_store.clone();
+    let gate = state.clone();
     // The response stays `Value`: the frontend models the snapshot with its own
     // types (swarm-remote.ts), which the stub keeps (generated-manifest.json `returns`).
     engine.register_typed(COMMAND_SWARM_OTHER_INSTANCES, move |_data: serde_json::Value, _ctx| {
@@ -100,6 +101,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
         let lan_peers = lan_discovery.get_instances();
         let http = http.clone();
         let id_store = id_store.clone();
+        let gate = gate.clone();
         async move {
                 // Directory, file and store reads; off the async runtime's worker
                 // threads. The definitions give an older channel's agents their
@@ -133,6 +135,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 );
                 crate::backend::swarm_remote::fill_defined_providers(&mut snapshot, &entries, &defined);
                 crate::backend::swarm_remote::fill_account_labels(&mut snapshot, &account_labels);
+                crate::backend::swarm_remote::mark_mine(&mut snapshot, &lan_peers, |id| crate::server::lan_computers::is_mine_now(&gate, id));
                 let cloud = crate::muxbus::cloud_installs::view().await;
                 crate::backend::swarm_cloud::add_cloud(&mut snapshot, cloud.as_ref(), own_wan_id.as_deref(), &lan_peers, now_ms);
                 serde_json::to_value(&snapshot).map_err(|e| format!("swarm.other-instances: {e}"))

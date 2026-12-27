@@ -119,6 +119,10 @@ pub struct RemoteChannel {
     /// a name (two machines may share one).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paired_computer: Option<String>,
+    /// One of my own computers that this one holds no pairing to watch: it has not ticked Watch for this one, so a click
+    /// on its agent says where to tick it there instead of asking for a link.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub my_computer: bool,
 }
 
 /// A LAN peer's address and the broadcast key it advertised.
@@ -242,6 +246,7 @@ pub fn other_channels(
         .map(|(channel, (seen_at_ms, agents))| RemoteChannel {
             route: None,
             paired_computer: None,
+            my_computer: false,
             channel,
             seen_at_ms,
             stale: now_ms.saturating_sub(seen_at_ms) > STALE_AFTER_MS,
@@ -352,6 +357,7 @@ pub fn lan_hosts(
                 RemoteChannel {
                     route: Some(PeerRoute { url: super::lan::discovery::peer_base_url(&p.address, p.port), auth_key: p.auth_key.clone() }),
                     paired_computer: None,
+                    my_computer: false,
                     channel,
                     seen_at_ms,
                     stale: now_ms.saturating_sub(seen_at_ms) > STALE_AFTER_MS,
@@ -412,6 +418,18 @@ fn mark_paired(channels: &mut BTreeMap<String, RemoteChannel>, address: &str, di
                     && if c.channel.is_empty() { !several } else { c.channel == instance.channel }
             })
             .map(|c| c.id.clone());
+    }
+}
+
+/// Marks the LAN instances that are one of my computers (`mine`, by install id) and not one this computer can watch yet.
+pub fn mark_mine(snapshot: &mut SwarmOtherInstancesResult, lan: &[LanInstance], mine: impl Fn(&str) -> bool) {
+    for peer in lan.iter().filter(|p| !p.install_id.is_empty() && mine(&p.install_id)) {
+        let url = super::lan::discovery::peer_base_url(&peer.address, peer.port);
+        for channel in snapshot.hosts.iter_mut().flat_map(|h| h.channels.iter_mut()) {
+            if channel.paired_computer.is_none() && channel.route.as_ref().is_some_and(|r| r.url == url) {
+                channel.my_computer = true;
+            }
+        }
     }
 }
 
@@ -640,7 +658,7 @@ mod tests {
             remote_agent("Parlo", Some("claude:fedcba9876543210")),
             remote_agent("Maricon", None),
         ];
-        let channel = RemoteChannel { channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents, route: None, paired_computer: None };
+        let channel = RemoteChannel { channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents, route: None, paired_computer: None, my_computer: false };
         let mut snap = SwarmOtherInstancesResult {
             hostname: "niche".into(),
             channel: "stable".into(),
@@ -1337,7 +1355,7 @@ mod tests {
         let entries = [with_uid("Camper", "dev", "uid-camper")];
         let defined: DefinedProviders = [("uid-camper".to_string(), "claude".to_string())].into();
         let agent = remote_agent("Camper", None);
-        let channel = RemoteChannel { channel: "dev".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: vec![agent], route: None, paired_computer: None };
+        let channel = RemoteChannel { channel: "dev".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: vec![agent], route: None, paired_computer: None, my_computer: false };
         let mut snap = SwarmOtherInstancesResult {
             hostname: "niche".into(),
             channel: "stable".into(),
@@ -1357,5 +1375,32 @@ mod tests {
             _ => None,
         });
         assert_eq!(defined, [("u1".to_string(), "claude".to_string())].into());
+    }
+
+    #[test]
+    fn only_my_own_computer_that_cannot_be_watched_yet_is_marked() {
+        let route = |url: String| Some(PeerRoute { url, auth_key: String::new() });
+        let channel = |url: String, paired: Option<&str>| RemoteChannel {
+            channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(),
+            route: route(url), paired_computer: paired.map(str::to_string), my_computer: false,
+        };
+        let peer = |install: &str, port: u16| -> LanInstance {
+            serde_json::from_value(serde_json::json!({
+                "instance_id": "v0", "hostname": "studio", "version": "0.61.0", "address": "192.0.2.7", "port": port,
+                "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install
+            }))
+            .unwrap()
+        };
+        let url = |port: u16| crate::backend::lan::discovery::peer_base_url("192.0.2.7", port);
+        let mut snapshot = SwarmOtherInstancesResult {
+            hostname: "here".into(), channel: "stable".into(), cloud: None,
+            hosts: vec![RemoteHost {
+                host_id: "lan:studio".into(), display_name: "studio".into(), tier: "lan", needs_newer: None,
+                channels: vec![channel(url(1), None), channel(url(2), Some("c1")), channel(url(3), None)],
+            }],
+        };
+        mark_mine(&mut snapshot, &[peer("mine", 1), peer("mine", 2), peer("theirs", 3)], |id| id == "mine");
+        let marked: Vec<bool> = snapshot.hosts[0].channels.iter().map(|c| c.my_computer).collect();
+        assert_eq!(marked, [true, false, false]);
     }
 }

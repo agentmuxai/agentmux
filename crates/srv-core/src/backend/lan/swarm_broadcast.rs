@@ -213,6 +213,7 @@ mod tests {
                 agents: vec![],
                 route: Some(PeerRoute { url: "http://192.0.2.7:29700".into(), auth_key: "k".into() }),
                 paired_computer: None,
+                my_computer: false,
             }],
         }
     }
