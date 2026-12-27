@@ -773,11 +773,10 @@ pub(crate) async fn run_via_pty(
     pair: portable_pty::PtyPair,
 ) -> Result<i32> {
     let mut cmd = CommandBuilder::new(bash.as_os_str());
-    // -c <cmd> for non-interactive run, WITHOUT -l. Login shell
-    // startup costs ~1 second (sources /etc/profile, /etc/bashrc,
-    // ~/.bash_profile, etc.) which the user sees as a "Running..."
-    // delay before any chunk arrives. We pre-prepend the MSYS2 bin
-    // dirs to PATH manually (see below) so external commands like
+    #[cfg(windows)]
+    crate::child_env::use_own(&mut cmd, std::env::vars_os());
+    // -c <cmd> for non-interactive run, WITHOUT -l: a login shell's startup files cost ~1 second before any
+    // output. We pre-prepend the MSYS2 bin dirs to PATH manually (see below) so external commands like
     // `date`, `grep`, `awk` resolve without needing rc-script setup.
     cmd.arg("-c");
     // Give stdin-reading children (`cat`, `read`, prompted scripts) EOF
